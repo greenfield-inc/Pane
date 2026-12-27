@@ -22,7 +22,8 @@ import { ApprovalImageViewer } from './imageViewer/ApprovalImageViewer';
 import { noteSentFiles } from './commentImages';
 import { openImageViewer } from './imageViewer/imageViewerStore';
 import { SUMMARY_TAB_KEY, linkTabKey } from './imageViewer/useApprovalImages';
-import { linkedFileReadsHere } from './machineDoc';
+import { DownloadButton } from '../documents/DownloadButton';
+import { downloadApprovalFile, linkedFileReadsHere } from './machineDoc';
 import { ItemCloseForm, NotifyCard } from '../notify/NotifyCard';
 import { approvalPlace, relayReadOnlyLine, type ApprovalPlace } from './approvalGroups';
 import { openApprovalPlace } from './tabLinkOpen';
@@ -63,7 +64,7 @@ import { CommentFiles } from './CommentFiles';
 import { QuestionBlock } from './ApprovalOptions';
 import { ReplyBox } from './ReplyBox';
 import { splitAttached, withoutPaths } from '../../../../shared/attachedFiles';
-import { answersFirst, isSubmission, openWords, submitCommand, submittedLine, wordsReader } from '../../../../shared/approvalTalk';
+import { answersFirst, askingAgent, isSubmission, openWords, submitCommand, submittedLine, wordsReader } from '../../../../shared/approvalTalk';
 import { noteSaid, useApprovalReply, wordsGoing } from './useApprovalReply';
 import { useReplyDrop } from './useReplyDrop';
 import { replyAttachTarget, replyWithAttachments, useReplyAttachments } from './replyAttachments';
@@ -233,6 +234,7 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, closeLabel, o
   // ⌘F searches what the column shows; on the Approvals screen, the screen searches it with its list.
   useSurfaceFind(approvalFindId(surface), rootRef, surface !== 'approvals');
   const expanded = useIsExpanded(expandId ?? '');
+  const file = tab?.kind === 'link' && 'path' in tab.link ? tab.link.path : undefined;
   const expandedBar = expanded && <FindBar panelId={approvalFindId(surface)} />;
   // A card opened here (from a chat's card, the list, the pager) is what ⌘F searches next.
   useEffect(() => { noteFindInteraction(approvalFindId(surface)); }, [surface, itemId]);
@@ -253,7 +255,10 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, closeLabel, o
     <div ref={rootRef} role="region" aria-label={`Approval: ${item.title}`} tabIndex={-1} data-focus-entry={focused !== undefined || undefined} onKeyDown={cardKey} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-bg-primary outline-none" data-testid={APPROVAL_COLUMN_ID} data-surface={surface} data-item-id={item.id} data-narrow={narrow || undefined}>
       <ColumnHeader narrow={narrow} index={index} total={pager.length} closeLabel={closeLabel} onClose={onClose} onStep={step}
         goTo={place && place.panelId !== inChat ? { place, onGo: () => void openApprovalPlace(place, item.machineId ?? activeMachineId, activeMachineId) } : undefined}>
-        <TabBar tabs={shownTabs} active={grouped && tab?.kind === 'link' ? 'files' : tab?.key ?? 'qa'} focused={focused} narrow={narrow} onPick={pickTab} menuFor={menuFor} trailing={expandId && <ExpandButton id={expandId} className="mr-1 self-center" />} />
+        <TabBar tabs={shownTabs} active={grouped && tab?.kind === 'link' ? 'files' : tab?.key ?? 'qa'} focused={focused} narrow={narrow} onPick={pickTab} menuFor={menuFor} trailing={expandId && <>
+          {file && <DownloadButton path={file} read={() => downloadApprovalFile(item, file)} />}
+          <ExpandButton id={expandId} className="mr-1 self-center" />
+        </>} />
       </ColumnHeader>
       {grouped && tab?.kind === 'link' && <FileChips item={item} files={files} active={tab.key} onPick={pickTab} menuFor={menuFor} />}
       <ApprovalCardMotion surface={surface} itemId={itemId} order={pager} className="relative min-h-0 flex-1 overflow-hidden">
@@ -672,7 +677,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
     <AddComment onOpen={() => replyBox.current?.focus()}>
       <ReplyBox card={item.id} box="reply" label={commentWords} placeholder={commentWords} boxRef={replyBox} attach={attach} canAttach={canAttach} comments rests={questions.length > 0}
         onSend={() => { const submit = submitNext.current; submitNext.current = false; void say(submit); }}
-        canSend={!sending && !attach.copying && !item.unreachable && (going.trim() !== '' || reply.dictating)} sendTip={<KeyTip label={`Comment: ${item.source.agent} replies and the card stays`} keys="↩" />}
+        canSend={!sending && !attach.copying && !item.unreachable && (going.trim() !== '' || reply.dictating)} sendTip={<KeyTip label={`Comment: ${askingAgent(item)} replies and the card stays`} keys="↩" />}
         testId="approval-composer" fieldTestId={APPROVAL_REPLY_BOX_ID} sendTestId="approval-comment" />
     </AddComment>
   );
@@ -774,7 +779,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
               onSend={() => void send()} canSend={!sendDisabled} sendTip={sendTip} testId="approval-composer" fieldTestId={APPROVAL_REPLY_BOX_ID} sendTestId="approval-send" />
           ))}
           {waiting && closing && composing && (
-            <p className="mt-2 text-[12.5px] text-status-warning-on-tint" role="status" data-testid="approval-close-hint">Closing this: {item.source.agent} is told. A note is optional.</p>
+            <p className="mt-2 text-[12.5px] text-status-warning-on-tint" role="status" data-testid="approval-close-hint">Closing this: {askingAgent(item)} is told. A note is optional.</p>
           )}
           {waiting && closing && !composing && <ItemCloseForm item={item} onCommand={(command) => { void closeItem(command); }} onCancel={() => setClosing(false)} className="mt-2" />}
           {waiting && !closing && (

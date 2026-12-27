@@ -602,6 +602,15 @@ export async function signedOutAccount(tab: { paneId: string; orchestrationSessi
   return status.state === 'signed-out' ? title(config, id) : undefined;
 }
 
+/** Whether the added account a tab's agent would use can start one; undefined when it uses the login the tool already had. */
+export async function addedAccountReady(tab: AccountTab, vendor: AccountVendor): Promise<boolean | undefined> {
+  const id = tabAccounts(tab).ids[vendor];
+  if (!id) return undefined;
+  if (!isKept(getRuntimeConfigManager().getConfig(), id)) return false;
+  const { state } = await askAccount(id);
+  return state !== 'signed-out' && state !== 'other-login';
+}
+
 /** For a tab whose agent runs where this computer's accounts can't reach. */
 export function refuseUnreachableAccount(accounts: TabAccounts, vendor: AccountVendor | undefined, where: string): void {
   const id = vendor && accounts.ids[vendor];

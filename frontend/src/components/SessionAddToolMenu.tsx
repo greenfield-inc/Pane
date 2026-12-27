@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { FileText, Globe, Plus, Terminal, TerminalSquare } from 'lucide-react';
 import type { ComputerPanelState } from '../../../shared/types/computerScreen';
-import type { CustomCommandResume } from '../../../shared/types/customCommandResume';
+import type { PanelCreateOptions } from '../types/panelComponents';
 import { isNotesEnabled, useConfigStore } from '../stores/configStore';
 import { visibleAgentPresets } from '../utils/agentPresets';
 import { useComputerItems } from './ComputerMenu';
@@ -9,11 +9,8 @@ import { Dropdown, type DropdownItem } from './ui/Dropdown';
 import { getCliBrandIcon } from './ui/brandIconRegistry';
 
 /** A tool the Session "+" menu can open as a tab. */
-export interface SessionToolSpec {
+export interface SessionToolSpec extends PanelCreateOptions {
   type: 'terminal' | 'browser' | 'notes' | 'computer';
-  title: string;
-  initialCommand?: string;
-  customResume?: CustomCommandResume | null;
   /** The computer whose screen a `computer` tab shows. */
   computer?: ComputerPanelState;
 }
@@ -49,7 +46,7 @@ export function useSessionTools(): SessionTool[] {
       id: `custom-${index}`,
       name: command.name,
       icon: getCliBrandIcon(command.command, ICON) ?? <TerminalSquare className={ICON} />,
-      spec: { type: 'terminal' as const, title: command.name, initialCommand: command.command, customResume: command.resume },
+      spec: { type: 'terminal' as const, savedCommand: command },
     })),
   ], [customCommands, notesEnabled]);
 }

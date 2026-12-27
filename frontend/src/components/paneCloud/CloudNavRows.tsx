@@ -18,7 +18,7 @@ function Letter({ name }: { name: string }) {
   return <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px] border border-current text-[9px] font-semibold leading-none" aria-hidden="true">{[...name][0]}</span>;
 }
 
-/** One row for each organization the person belongs to, under Approvals, while Pane Cloud is on and signed in. */
+/** One row for each organization the person belongs to, under Approvals, while signed in to Pane Cloud. */
 export function CloudNavRows() {
   return useOrganizations().map(({ id, name, open }) => (
     <button key={id} type="button" data-testid="cloud-nav" data-sidebar-item data-sidebar-key={`cloud:${id}`} aria-pressed={open}

@@ -116,6 +116,8 @@ export interface CloudMemory {
   deleted: string[];
   /** Rules the person said yes to in the dialog that sets one, on this computer and for that group: they count for Sessions started there later. */
   agreed?: Array<{ group: string; to: string; at: number }>;
+  /** When each group's rule was set, as last seen. A rule set again since ends every yes in that group. */
+  rules?: Record<string, number>;
   /** Which sign-in every yes and `account` are for, as a hash. */
   signIn?: string;
   /** Who that is and the keys of their organizations, as the service last said. */
@@ -131,6 +133,7 @@ export const memorySchema: BoundarySchema<CloudMemory> = boundary.object({
   sessions: boundary.record(rememberedSession),
   deleted: boundary.array(boundary.string),
   agreed: boundary.optional(boundary.array(boundary.object({ group: boundary.string, to: boundary.string, at: boundary.number }))),
+  rules: boundary.optional(boundary.record(boundary.number)),
   signIn: boundary.optional(boundary.string),
   account: boundary.optional(boundary.object({ id: boundary.string, login: boundary.string, organizations: boundary.array(boundary.string) })),
   names: boundary.optional(boundary.array(boundary.object({ key: boundary.string, name: boundary.string }))),
@@ -216,8 +219,8 @@ export function decide(session: CloudSession, groups: ReadonlyArray<Pick<Session
   if (!(answered && known.answer?.yes) && !memory.account?.organizations.includes(organization)) {
     return { save: null, organization, held: 'member', reason: memory.account ? 'the account this computer is signed in with isn’t in that organization' : 'Pane Cloud hasn’t said yet which organizations you are in' };
   }
-  if (!answered) return { save: null, organization, held: true, ask: 'unanswered', reason: 'you haven’t said yes to saving it from this computer. Review it under Settings › Privacy' };
-  if (!known.answer?.yes) return { save: null, organization, ask: 'no', reason: 'you said no on this computer. Change it under Settings › Privacy' };
+  if (!answered) return { save: null, organization, held: true, ask: 'unanswered', reason: 'you haven’t said yes to saving it from this computer. Review it on its group’s page' };
+  if (!known.answer?.yes) return { save: null, organization, ask: 'no', reason: 'you said no on this computer. Change it on its group’s page' };
   const unread = session.panes.find(pane => pane.computer && known.remote[pane.paneId] === undefined);
   if (unread) return { save: null, organization, held: true, reason: `Pane has to reach ${unread.computer} first, to check whether its project there may be saved` };
   const missing = [

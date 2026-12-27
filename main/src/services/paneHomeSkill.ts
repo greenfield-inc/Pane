@@ -500,8 +500,14 @@ they may watch and drive it from any of their screens. Read it with
 \`browser_snapshot\`, which gives element refs (\`e12\`); act by ref with
 \`browser_click\`, \`browser_type\`, \`browser_press\`, \`browser_select\` and
 \`browser_scroll\`; see it with \`browser_screenshot\`. After
-\`ERR_BROWSER_STALE_REF\`, snapshot again. When a page asks
-for a sign-in, fill the saved secret with \`browser_fill\`: any Pane secret works, and
+\`ERR_BROWSER_STALE_REF\`, snapshot again.
+
+When a site asks for sign-in, check \`runpane browser signed-in --site <domain> --all-machines --json\`
+first. A cookie suggests a session. Verify it in a Pane on that computer. Signing in
+on a copy stays on that computer. For the host page, ask the person to press
+**View live**, then **Take over**, and sign in there.
+
+To sign in, fill the saved secret with \`browser_fill\`: any Pane secret works, and
 \`runpane secrets list\` shows where each starts. On another site it asks you to check the
 address and confirm. If none is saved, use \`secrets_request\`. A CAPTCHA or a purchase goes
 to the person. When a result says the site refused Pane's browser, don't retry or try another

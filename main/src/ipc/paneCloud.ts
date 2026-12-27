@@ -35,8 +35,8 @@ export function registerPaneCloudHandlers(ipcMain: IpcMain, services: AppService
   };
   register(PANE_CLOUD_CHANNELS.state, async refresh => {
     if (refresh === true) await cloud.readAccount();
-    const { signIn, ask, stopped, ...state } = cloud.state();
-    return ownersWindowCaller() ? { ...state, signIn, ask, stopped } : state;
+    const { signIn, asks, stopped, ...state } = cloud.state();
+    return ownersWindowCaller() ? { ...state, signIn, asks, stopped } : state;
   });
   register(PANE_CLOUD_CHANNELS.change, (change, yes) => { owners(); return cloud.change(decodeBoundary(change, paneCloudChangeSchema), decodeOptionalBoundary(yes, boundary.array(paneCloudAskSchema))); });
   register(PANE_CLOUD_CHANNELS.signIn, () => { owners(); return cloud.startSignIn(); });

@@ -35,7 +35,7 @@ type CustomSlot = '0' | '1' | '2' | '3';
 
 export type PanelTabId = `panel-tab-${Digit1to9}`;
 export type SwitchSessionId = `switch-session-${Digit1to9}`;
-/** Picks a Session Group by its place in the tiles; `all` is the All tile. */
+/** Picks a Session Group by its place in the tiles; `all` is the first tile, All or No group. */
 export type SwitchGroupId = `switch-group-${'all' | Digit1to9}`;
 export type CustomCommandId = `add-tool-custom-${CustomSlot}`;
 /** Opens a configured agent's terminal tab; its default key lives in the agents config. */
@@ -297,7 +297,7 @@ const switchEntries = digits.map(digit => nav({
  */
 const groupEntries = (['all', ...digits] as const).map(slot => nav({
   id: `switch-group-${slot}`,
-  label: slot === 'all' ? 'Switch to all groups' : `Switch to group ${slot}`,
+  label: slot === 'all' ? 'Switch to All or No group' : `Switch to group ${slot}`,
   category: 'navigation',
   scope: 'app',
   defaultChord: `ctrl+${slot === 'all' ? '0' : slot}`,

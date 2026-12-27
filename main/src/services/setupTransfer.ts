@@ -1,3 +1,4 @@
+import { PERMISSION_MODES } from '../../../shared/types/config';
 import { SESSION_INSTRUCTION_MODES } from '../../../shared/types/sessionProfile';
 import { isValidAutoPauseHours, isValidChatReleaseMinutes } from '../../../shared/types/autoPause';
 import { BACKGROUND_ACTIVITY_PROFILES } from '../../../shared/types/backgroundActivity';
@@ -455,7 +456,7 @@ const sectionSchemas = {
     defaultSessionProfile: stringField,
     defaultSessionInstructionMode: boundary.optional(boundary.enumeration(...SESSION_INSTRUCTION_MODES)),
     defaultSessionPinned: booleanField,
-    defaultPermissionMode: boundary.optional(boundary.enumeration('approve', 'ignore')),
+    defaultPermissionMode: boundary.optional(boundary.enumeration(...PERMISSION_MODES)),
     defaultModel: stringField,
   }),
   customCommands: boundary.array(boundary.object({
@@ -538,7 +539,7 @@ const sectionSchemas = {
       selectedTools: boundary.optional(boundary.object({ claude: booleanField })),
       claudeConfig: boundary.optional(boundary.object({
         model: boundary.optional(boundary.enumeration('auto', 'sonnet', 'opus', 'haiku')),
-        permissionMode: boundary.optional(boundary.enumeration('ignore', 'approve')),
+        permissionMode: boundary.optional(boundary.enumeration(...PERMISSION_MODES)),
         ultrathink: booleanField,
       })),
       showAdvanced: booleanField,

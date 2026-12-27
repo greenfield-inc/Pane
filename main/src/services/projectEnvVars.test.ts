@@ -22,7 +22,7 @@ describe('project environment variables', () => {
     db.initialize();
     keychain = new FakeKeychain();
     secrets = memorySecretStore(keychain);
-    service = new ProjectEnvService(db, () => keychain, () => secrets);
+    service = new ProjectEnvService(db, () => keychain, () => secrets, () => secrets);
   });
 
   afterEach(() => {

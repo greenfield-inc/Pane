@@ -2,7 +2,7 @@ import { boundary, type BoundarySchema } from '../validation/boundaryDecoder';
 import type { SessionGroup } from './sessionGroups';
 
 /**
- * Pane Cloud (docs/SESSIONS.md, "Pane Cloud"; experimental, off): which Sessions are saved to an
+ * Pane Cloud (docs/SESSIONS.md, "Pane Cloud"; off until a group is turned on): which Sessions are saved to an
  * organization. Agent Farm sends them; Pane decides which, and says so first.
  */
 
@@ -46,20 +46,22 @@ export interface PaneCloudMark {
 }
 
 export interface PaneCloudState {
-  /** The switch is on and this computer's Agent Farm can save Sessions. */
-  on: boolean;
-  /** Agent Farm here can save Sessions, so the switch is worth showing. */
+  /** Agent Farm here can save Sessions, so Pane Cloud is worth showing. */
   available: boolean;
   /** As the service last said, so also while it can't be reached. `organizations` are keys. */
   signedIn?: { id: string; login: string; organizations: string[] };
   /** `checking`: signed in, and the service hasn't said yet who that is. */
   signIn?: { url: string; code: string } | { error: string } | { starting: true } | { checking: true };
+  /** Signed in, and the service didn't answer the last time Pane asked it. */
+  unreachable?: true;
+  /** Ids of the groups whose rule the person said yes to on this computer: Sessions started there are saved without another question. */
+  agreed: string[];
   /** Every organization this computer has heard the name of, also while signed out. */
   names: Organization[];
   /** Ids of this computer's projects marked "Never save to Pane Cloud". */
   neverProjects: number[];
-  /** Sessions here that the rules save and the person hasn't said yes to: none is sent. `fresh`: they were never asked about; otherwise they were told no. */
-  ask?: PaneCloudAsk & { fresh: boolean };
+  /** One for each organization: Sessions here that the rules save and the person hasn't said yes to: none is sent. `fresh`: they were never asked about; otherwise they were told no. */
+  asks?: Array<PaneCloudAsk & { fresh: boolean }>;
   /** Sessions that stopped being saved because a Pane in a never-saved project joined, with what was sent still there. */
   stopped?: Array<{ id: string; name: string; organization: string }>;
 }
@@ -72,7 +74,7 @@ export const cloudArrivalSchema: BoundarySchema<CloudArrival> = boundary.object(
 export type PaneCloudChange =
   | { kind: 'rule'; group: string; to: string | null }
   | { kind: 'project'; projectId: number; never: boolean }
-  /** The person's answer for exactly the Sessions `PaneCloudState.ask` listed. */
+  /** The person's answer for exactly the Sessions `PaneCloudState.asks` listed. */
   | { kind: 'answer'; organization: string; sessions: string[]; yes: boolean }
   /** What was saved of these `stopped` Sessions stays. */
   | { kind: 'keep'; sessions: string[] };

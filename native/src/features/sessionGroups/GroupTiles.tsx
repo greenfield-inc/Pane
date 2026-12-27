@@ -15,11 +15,11 @@ import type { GroupCounts } from './sessionGroups';
 const TILE = 48;
 
 /**
- * Session Group tiles: All, then each group, with an amber dot while something in it waits on you.
+ * Session Group tiles: No group, then each group, with an amber dot while something in it waits on you.
  * Tapping one filters the list, and tapping the chosen one opens its page; a Session held and dragged
- * onto one moves into it (onto All: out of its group).
+ * onto one moves into it (onto No group: out of its own).
  */
-export function GroupTiles({ groups, counts }: { groups: readonly SessionGroup[]; counts: ReadonlyMap<string, GroupCounts> }) {
+export function GroupTiles({ groups, counts }: { groups: readonly SessionGroup[]; counts: ReadonlyMap<string | null, GroupCounts> }) {
   const theme = useTheme();
   const chosen = useGroupView(state => state.chosen);
   const choose = useGroupView(state => state.choose);
@@ -30,12 +30,12 @@ export function GroupTiles({ groups, counts }: { groups: readonly SessionGroup[]
     open({ pathname: '/group/[groupId]', params: { groupId } });
   };
   if (groups.length === 0) return null;
-  // A chosen group that was deleted leaves All chosen, as Home's list does.
+  // A chosen group that was deleted leaves No group chosen, as Home's list does.
   const shown = groups.some(group => group.id === chosen) ? chosen : null;
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.strip} contentContainerStyle={styles.row} testID="group-tiles" accessibilityRole="tablist" accessibilityLabel="Session Groups">
-      <Tile id={null} name="All" chosen={shown === null} onPress={() => choose(null)}>
-        <Icon ios="square.grid.2x2" android="grid_view" size={20 / theme.uiScale} color={theme.colors.textSecondary} />
+      <Tile id={null} name="No group" waiting={counts.get(null)?.waiting} chosen={shown === null} onPress={() => choose(null)}>
+        <Icon ios="square.dashed" android="select" size={20 / theme.uiScale} color={theme.colors.textSecondary} />
       </Tile>
       {groups.map(group => (
         <Tile key={group.id} id={group.id} name={group.name} waiting={counts.get(group.id)?.waiting} chosen={shown === group.id} onPress={() => (shown === group.id ? openPage(group.id) : choose(group.id))}>

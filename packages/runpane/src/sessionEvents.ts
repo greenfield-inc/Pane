@@ -53,7 +53,7 @@ export async function runAskPerson(parsed: ParsedArgs): Promise<number> {
   const ui = parsed.notifyUi ?? (parsed.notifyUpdate !== undefined ? undefined : parsed.notifyChoices || parsed.notifyQuestions ? 'options' : 'ask');
   const request = buildNotifyRequest({ ...parsed, notifyUi: ui }, process.env, process.cwd());
   if (parsed.todo !== undefined) request.todo = parsed.todo;
-  const checked = await checkNotifyCard(request, parsed.paneDir);
+  const checked = await checkNotifyCard(request, parsed);
   const posted = await invokeDaemon('runpane:ask', [request], askCardResultSchema, { paneDir: parsed.paneDir });
   const warnings = [...new Set([...checked?.warnings ?? [], ...posted.warnings ?? []])];
   const result = warnings.length > 0 ? { ...posted, warnings } : posted;

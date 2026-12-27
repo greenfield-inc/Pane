@@ -9,6 +9,7 @@ import { teammatePaneCaller } from '../daemon/commandRegistry';
 import { keychainUnsupportedError, systemKeychain, type Keychain } from './keychain';
 import { paneSecretNameProblem, paneSecretProjectProblem, teammateSecretRefusal } from '../../../shared/types/paneSecrets';
 import { paneSecretStore, type PaneSecretStore } from './paneSecrets';
+import { secretsFor, type SecretTab } from './secretUse';
 
 /** A project's variables, ready to merge into a child process environment. */
 export interface ResolvedProjectEnv {
@@ -34,7 +35,9 @@ export class ProjectEnvService {
   constructor(
     private readonly store: ProjectEnvStore,
     private readonly keychain: () => Keychain = systemKeychain,
-    private readonly secrets: () => Pick<PaneSecretStore, 'set' | 'read'> = paneSecretStore,
+    /** The person's own store, for what they save in Project Settings. */
+    private readonly secrets: () => Pick<PaneSecretStore, 'set'> = paneSecretStore,
+    private readonly secretsIn: (tab: SecretTab) => { set: PaneSecretStore['set']; read: PaneSecretStore['read'] } = secretsFor,
   ) {}
 
   list(projectId: number): ProjectEnvVar[] {
@@ -44,9 +47,10 @@ export class ProjectEnvService {
   /**
    * Replace the project's variables. A Pane secret variable that carries a value
    * creates or replaces that secret first; only its address is stored here. A dry run
-   * checks everything and returns what would be saved, writing nothing.
+   * checks everything and returns what would be saved, writing nothing. `agent` is the tab a command
+   * came from: it saves only secrets its group may use.
    */
-  async save(projectId: number, inputs: readonly ProjectEnvVarInput[], options: { dryRun?: boolean } = {}): Promise<ProjectEnvVar[]> {
+  async save(projectId: number, inputs: readonly ProjectEnvVarInput[], options: { dryRun?: boolean; agent?: SecretTab } = {}): Promise<ProjectEnvVar[]> {
     const seen = new Set<string>();
     for (const input of inputs) {
       const problem = projectEnvKeyProblem(input.key);
@@ -82,7 +86,7 @@ export class ProjectEnvService {
     if (options.dryRun) return variables;
     // Secrets first, so a failed write leaves the project's variables as they were.
     for (const input of inputs) {
-      if (input.source === 'secret' && input.value) await this.secrets().set(input.project.trim(), input.name.trim(), input.value);
+      if (input.source === 'secret' && input.value) await (options.agent ? this.secretsIn(options.agent) : this.secrets()).set(input.project.trim(), input.name.trim(), input.value);
     }
     this.store.replaceProjectEnvVars(projectId, variables);
     return this.store.getProjectEnvVars(projectId);
@@ -94,10 +98,10 @@ export class ProjectEnvService {
   }
 
   /**
-   * Read every variable of the project for a process `teammate` started (null: the owner).
+   * Read every variable of the project for a process `teammate` started (null: the owner) in `tab`.
    * A value that cannot be read is skipped with a warning.
    */
-  async resolve(projectId: number, teammate: string | null): Promise<ResolvedProjectEnv> {
+  async resolve(projectId: number, teammate: string | null, tab: SecretTab): Promise<ResolvedProjectEnv> {
     const env: Record<string, string> = {};
     const warnings: string[] = [];
     const variables = this.store.getProjectEnvVars(projectId);
@@ -114,11 +118,11 @@ export class ProjectEnvService {
       }
       if (variable.source === 'secret') {
         try {
-          env[variable.key] = await this.secrets().read(variable.project, variable.name);
+          env[variable.key] = await this.secretsIn(tab).read(variable.project, variable.name);
         } catch (error) {
           // A 1Password secret without a live lease, or one kept to its website: setting a value is not the next step.
           const code = error instanceof PaneError ? error.code : undefined;
-          const ownNext = error instanceof PaneError && code === 'SECRET_LEASE_ENDED' ? error.next
+          const ownNext = error instanceof PaneError && (code === 'SECRET_LEASE_ENDED' || code === 'SECRET_NOT_IN_GROUP') ? error.next
             : code === 'SECRET_IS_LOGIN' ? 'It works only on its website, in a browser tab. Point the variable at another secret in Project Settings → Environment Variables.'
               : undefined;
           warnings.push(
@@ -151,8 +155,8 @@ export class ProjectEnvService {
   }
 
   /** The variables of the project that owns this Pane, or none for a Pane outside any project. */
-  async resolveForSession(sessionId: string, teammate: string | null): Promise<ResolvedProjectEnv> {
+  async resolveForSession(sessionId: string, teammate: string | null, panelId?: string): Promise<ResolvedProjectEnv> {
     const projectId = this.store.getSession(sessionId)?.project_id;
-    return projectId ? this.resolve(projectId, teammate) : { env: {}, warnings: [] };
+    return projectId ? this.resolve(projectId, teammate, { paneId: sessionId, panelId }) : { env: {}, warnings: [] };
   }
 }

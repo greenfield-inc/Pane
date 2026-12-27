@@ -11,8 +11,11 @@ import { openApprovalsFromCount } from './approvals/useSessionApprovals';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { snoozedOrchestrationSessions, visibleOrchestrationSessions } from './orchestrationSessionVisibility';
-import { useChosenGroupId, useOffersGroups, useSessionGroupsStore } from '../stores/sessionGroupsStore';
-import { EmptyGroupNote } from './sessionGroups/EmptyGroupNote';
+import { useChosenGroupId, useOffersGroups, useTileGroups } from '../stores/sessionGroupsStore';
+import { moveSessionsToGroup } from '../stores/groupMoveStore';
+import { tileOfSession, type SessionGroup } from '../../../shared/types/sessionGroups';
+import { GroupMark } from './sessionGroups/GroupMark';
+import { AllInGroupsNote, EmptyGroupNote } from './sessionGroups/EmptyGroupNote';
 import { MoveToGroupItem, MoveToGroupList } from './sessionGroups/MoveToGroup';
 import { TriggerMark, TriggerMenuItem } from './triggers/TriggerMark';
 import { useSnoozeBox } from './sessionSnooze/SnoozeBox';
@@ -40,7 +43,6 @@ import { PopoverButton, TerminalPopover } from './terminal/TerminalPopover';
 import { cn } from '../utils/cn';
 import { SessionName } from './SessionName';
 import { WithCloudMark } from './paneCloud/CloudMark';
-import { askingFirst, offerToDelete, stoppedByMove } from '../stores/paneCloudStore';
 import { SessionActivityDot, SessionActivitySummary, SessionWorkingSpinner } from './SessionActivity';
 import { useSessionBlockedPaneCount } from '../hooks/useAgentStatus';
 import { useSessionActivity } from '../services/sessionActivitySync';
@@ -89,6 +91,9 @@ interface OrchestrationSessionNavProps {
   onPinnedSectionExpandedChange?: (expanded: boolean) => void;
   sessionsSectionExpanded?: boolean;
   onSessionsSectionExpandedChange?: (expanded: boolean) => void;
+  /** The "In groups" section under No group; folded unless opened. */
+  inGroupsSectionExpanded?: boolean;
+  onInGroupsSectionExpandedChange?: (expanded: boolean) => void;
 }
 
 interface SessionContextMenuState {
@@ -106,8 +111,8 @@ interface SessionContextMenuState {
 
 const NO_PANE_IDS: readonly string[] = [];
 
-type SessionRowPlacement = 'pinned' | 'sessions';
-/** The lists a Session can be reordered in. A drag reorders only the list it started in. */
+type SessionRowPlacement = 'pinned' | 'sessions' | 'grouped';
+/** The lists of Sessions. A drag reorders only the list it started in, and In groups ('grouped'), which follows the tiles, not at all. */
 type SessionOrderList = SessionRowPlacement | 'rail';
 
 interface SessionListDrop extends SessionDropTarget {
@@ -165,6 +170,8 @@ interface SessionRowActions {
 interface OrchestrationSessionRowProps {
   session: OrchestrationSessionSummary;
   placement: SessionRowPlacement;
+  /** Its group, whose icon ends the row In groups. */
+  group?: SessionGroup;
   /** Its Panes that are still listed, those the attention inbox hides too: they count toward its activity. */
   paneIds: readonly string[];
   hasPaneRows: boolean;
@@ -179,9 +186,12 @@ interface OrchestrationSessionRowProps {
   actions: RefObject<SessionRowActions>;
 }
 
+/** What the row's end shows at rest hides for the "…" on hover and keyboard focus. */
+const ROW_END_GIVES_WAY = 'group-hover/orchestration-row:invisible group-has-[[data-row-actions]:focus-visible]/orchestration-row:invisible';
+
 /** One Session's own row. A Pane switch renders the list several times; a row renders again only when what it shows changed. */
 const OrchestrationSessionRow = memo(function OrchestrationSessionRow({
-  session, placement, paneIds, hasPaneRows, expanded, isOpen, isSelected, profiles, readOnly, cursorMachine, showsInstantly, actions,
+  session, placement, group, paneIds, hasPaneRows, expanded, isOpen, isSelected, profiles, readOnly, cursorMachine, showsInstantly, actions,
 }: OrchestrationSessionRowProps) {
   const isLegacy = session.id === LEGACY_ORCHESTRATION_SESSION_ID;
   const label = session.name || 'Pane Chat';
@@ -189,6 +199,8 @@ const OrchestrationSessionRow = memo(function OrchestrationSessionRow({
   // Moving and arriving Sessions say so in place of their activity; an arriving one opens once it has arrived.
   const moveLabel = session.move && session.move.state !== 'moved' ? moveMarkLabel(session.move) : null;
   const arriving = session.move?.state === 'arriving';
+  // A group's icon takes the row's end, so the bolt goes before the counts.
+  const inRowBolt = group && !moveLabel && <TriggerMark session={session} />;
   // Profiles on (T-63): the row's first mark (avatar or paused glyph) starts at its left padding,
   // in one 16px box, and a Session with Panes shows its expand chevron there on hover or keyboard
   // focus. Off: the mark as it was, after the chevron's own column.
@@ -232,6 +244,7 @@ const OrchestrationSessionRow = memo(function OrchestrationSessionRow({
         <>
           {leading(<PausedGlyph size="sm" className="flex-shrink-0" />)}
           <WithCloudMark cloud={session.cloud}><span className="min-w-0 flex-1 truncate text-text-muted">{label}</span></WithCloudMark>
+          {inRowBolt}
         </>
       ) : profiles ? (
         <>
@@ -239,12 +252,14 @@ const OrchestrationSessionRow = memo(function OrchestrationSessionRow({
           <SessionName name={label} session={session} />
           {/* The right side reads the spinner, changed-profile dot, then the approvals badge (or Pane count) (T-63). */}
           <SessionWorkingSpinner session={session} paneIds={paneIds} />
+          {inRowBolt}
           <LocalSessionRowCounts session={session} paneIds={paneIds} />
         </>
       ) : (
         <>
           <SessionActivityDot session={session} paneIds={paneIds} />
           <SessionName name={label} session={session} />
+          {inRowBolt}
           <SessionApprovalsCount sessionId={session.id} opensApprovals otherwise={<SessionActivitySummary session={session} paneIds={paneIds} />} />
         </>
       )}
@@ -279,9 +294,11 @@ const OrchestrationSessionRow = memo(function OrchestrationSessionRow({
       <span className={cn('absolute right-8 top-1/2 z-10 flex -translate-y-1/2 justify-center opacity-0 focus-within:opacity-100 group-hover/orchestration-row:opacity-100', profiles && 'w-[18px]')}>
         <SessionApprovalsCountButton sessionId={session.id} onOpenSession={() => actions.current.open(session)} />
       </span>
-      {/* The row's end holds the bolt, and on hover or keyboard focus the "…" in its place, so nothing else on the row moves. */}
+      {/* The row's end holds the bolt, or its group's icon In groups, and on hover or keyboard focus the "…" in its place, so nothing else on the row moves. */}
       <span className="relative mr-2 flex h-[18px] w-[18px] flex-shrink-0">
-        {!moveLabel && <TriggerMark session={session} className={cn('relative z-10 h-[18px] w-[18px]', !readOnly && 'group-hover/orchestration-row:invisible group-has-[[data-row-actions]:focus-visible]/orchestration-row:invisible')} />}
+        {group
+          ? <GroupMark group={group} className={cn(!readOnly && ROW_END_GIVES_WAY)} />
+          : !moveLabel && <TriggerMark session={session} className={cn('relative z-10 h-[18px] w-[18px]', !readOnly && ROW_END_GIVES_WAY)} />}
         <button
           type="button"
           aria-label={`Actions for ${label}`}
@@ -315,14 +332,19 @@ export function OrchestrationSessionNav({
   onPinnedSectionExpandedChange,
   sessionsSectionExpanded,
   onSessionsSectionExpandedChange,
+  inGroupsSectionExpanded = false,
+  onInGroupsSectionExpandedChange,
 }: OrchestrationSessionNavProps) {
   const sessions = useOrchestrationSessionStore(state => state.sessions);
   const readOnlyHost = useReadOnlyHost();
   // The window's chosen Session Group filters the list; snoozed Sessions wait under Snoozed.
   const chosenGroupId = useChosenGroupId();
-  const chosenGroupName = useSessionGroupsStore(state => state.groups.find(group => group.id === chosenGroupId)?.name);
-  const activeSessions = useMemo(() => visibleOrchestrationSessions(sessions, { groupId: chosenGroupId }), [sessions, chosenGroupId]);
-  const snoozedSessions = useMemo(() => snoozedOrchestrationSessions(sessions, { groupId: chosenGroupId }), [sessions, chosenGroupId]);
+  const groups = useTileGroups();
+  const chosenGroupName = groups.find(group => group.id === chosenGroupId)?.name;
+  // The rail has no tiles and no In groups section, so with no group chosen it lists every Session.
+  const filter = useMemo(() => ({ groups: compact ? [] : groups, chosen: chosenGroupId }), [compact, groups, chosenGroupId]);
+  const { own: activeSessions, grouped: groupedSessions } = useMemo(() => visibleOrchestrationSessions(sessions, filter), [sessions, filter]);
+  const snoozedSessions = useMemo(() => snoozedOrchestrationSessions(sessions, filter), [sessions, filter]);
   const pinnedSessions = useMemo(
     () => activeSessions.filter(session => session.isPinned === true),
     [activeSessions],
@@ -474,8 +496,8 @@ export function OrchestrationSessionNav({
   }, [openSessionMenu]);
 
   const listSessions = useCallback((list: SessionOrderList) => (
-    list === 'pinned' ? pinnedSessions : list === 'sessions' ? restSessions : activeSessions
-  ), [activeSessions, pinnedSessions, restSessions]);
+    list === 'pinned' ? pinnedSessions : list === 'sessions' ? restSessions : list === 'grouped' ? groupedSessions : activeSessions
+  ), [activeSessions, groupedSessions, pinnedSessions, restSessions]);
 
   /** Saves a new order; `moved` are the Sessions that moved, in list order. */
   const moveSession = useCallback(async (moved: OrchestrationSessionSummary[], order: string[]) => {
@@ -494,7 +516,7 @@ export function OrchestrationSessionNav({
   const handleSessionKeyDown = useCallback((event: ReactKeyboardEvent<HTMLElement>, session: OrchestrationSessionSummary, list: SessionOrderList) => {
     if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
       event.preventDefault();
-      if (isReadOnlyHost()) return;
+      if (isReadOnlyHost() || list === 'grouped') return;
       const order = stepOrder(listSessions(list).map(item => item.id), session.id, event.key === 'ArrowUp' ? -1 : 1);
       if (!order) return;
       focusAfterMove.current = sessionTestId(session, list);
@@ -545,7 +567,7 @@ export function OrchestrationSessionNav({
     // Only a drag that started in this list, over a Session other than the dragged ones.
     const fromThisList = () => {
       const origin = dragOrigin.current;
-      return origin !== null && origin.list === list && !origin.ids.includes(session.id) ? origin : null;
+      return origin !== null && list !== 'grouped' && origin.list === list && !origin.ids.includes(session.id) ? origin : null;
     };
     return {
       source: {
@@ -711,6 +733,7 @@ export function OrchestrationSessionNav({
         <OrchestrationSessionRow
           session={session}
           placement={placement}
+          group={placement === 'grouped' ? groups.find(group => group.id === tileOfSession(session, groups)) : undefined}
           paneIds={renderPane ? visibleAssociations.map(association => association.paneId) : NO_PANE_IDS}
           hasPaneRows={paneRows.length > 0}
           expanded={expanded}
@@ -869,13 +892,28 @@ export function OrchestrationSessionNav({
             {actionError}
           </div>
         )}
-        {availability === 'ready' && activeSessions.length === 0 && !chosenGroupId && (
+        {availability === 'ready' && activeSessions.length === 0 && !chosenGroupId && (groupedSessions.length > 0 ? snoozedSessions.length === 0 && <AllInGroupsNote /> : (
           <p className="px-4 py-1 text-[11px] text-text-muted">Create a Session to keep intent and discussion together.</p>
-        )}
+        ))}
         {availability === 'ready' && activeSessions.length === 0 && chosenGroupName && <EmptyGroupNote name={chosenGroupName} />}
         {restSessions.map(session => renderSessionRow(session, 'sessions'))}
         </div>
       </div>}
+      {sessionsVisible && groupedSessions.length > 0 && (
+        <div role="group" aria-label="In groups" data-testid="in-groups-section">
+          <SidebarSectionHeader
+            label="In groups"
+            count={groupedSessions.length}
+            caretWhenFolded
+            expanded={inGroupsSectionExpanded}
+            onToggle={() => onInGroupsSectionExpandedChange?.(!inGroupsSectionExpanded)}
+            controls="orchestration-in-groups-list"
+          />
+          <div id="orchestration-in-groups-list" hidden={!inGroupsSectionExpanded}>
+            {inGroupsSectionExpanded && groupedSessions.map(session => renderSessionRow(session, 'grouped'))}
+          </div>
+        </div>
+      )}
       {sessionsVisible && <SnoozedSection sessions={snoozedSessions} profiles={profiles} onOpen={sessionId => void openSession(sessionId)} onContextMenu={handleSessionContextMenu} />}
       <SessionContextMenu
         menu={sessionMenu}
@@ -929,8 +967,8 @@ function SessionContextMenu({ menu, onClose: closeMenu, onArchive, onPin, onMove
     if (!menu) return;
     menu.returnFocusTo?.focus();
     onClose();
-    const stopped = menuSession ? stoppedByMove([{ session: menuSession }], groupId) : [];
-    void askingFirst(yes => useSessionGroupsStore.getState().assign([menu.sessionId], groupId, yes), { is: 'move' }).then(moved => { if (moved) offerToDelete(stopped); }).catch(cause => showActionError('Could not move the Session', cause));
+    void moveSessionsToGroup([{ sessionId: menu.sessionId, name: menu.sessionName }], groupId)
+      .then(failure => { if (failure) showActionError('Could not move the Session', failure); });
   };
   // Switch and Reload profile exist only with Profiles on (T-63); off, the menu is main's.
   const profiles = useConfigStore(state => isProfilesEnabled(state.config));

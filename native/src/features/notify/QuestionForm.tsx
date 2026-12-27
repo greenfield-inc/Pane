@@ -2,6 +2,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View, type TextInput } from 'react-native';
 
 import { questionsOf } from '@shared/approvalReply';
+import { askingAgent } from '@shared/approvalTalk';
 import type { NotifyAnswer, NotifyChoice, NotifyItem, NotifyLeaseTarget } from '@shared/types/notify';
 
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
@@ -80,7 +81,7 @@ export function QuestionForm({ item, answer, busy, override = false, children }:
       { testID: 'notify-save-secret', variant: 'primary', title: 'Save securely', loading: busy, disabled: !secret, onPress: () => { void answer({ text: secret }); setSecret(''); } },
     ];
   } else if (!replies && item.ui !== 'info') {
-    actions = [{ testID: 'notify-send', variant: 'primary', title: `Send to ${item.source.agent}`, loading: busy, disabled: busy || !canSend, onPress: send }];
+    actions = [{ testID: 'notify-send', variant: 'primary', title: `Send to ${askingAgent(item)}`, loading: busy, disabled: busy || !canSend, onPress: send }];
   }
 
   const fields = (

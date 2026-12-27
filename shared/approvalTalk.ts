@@ -1,3 +1,4 @@
+import { profileDisplayName } from './agentProfiles';
 import { sentenceStart } from './approvalStatus';
 import { pickedAnswer, questionsOf } from './approvalReply';
 import { leadingQn } from './leadingQn';
@@ -119,16 +120,34 @@ export function wordsNext(item: NotifyItem, said: NotifyTalkEntry, ref = leading
   return `when done: runpane notify --took ${ref} answer; to reply: ${update}`;
 }
 
-/** Who `by` is on screen: the asker's own tab reads as its agent ("Claude"), anyone else by name. */
+/** The agent that asked, as its chat shows it: its profile ("Greenfield orchestrator"), else the agent ("Claude"). */
+export function askingAgent(item: Pick<NotifyItem, 'source'>): string {
+  return item.source.profile ? profileDisplayName(item.source.profile) : item.source.agent;
+}
+
+/** Whether `by` names the asker's own tab, not an orchestrator that relayed its card. */
+function isAsker({ source }: NotifyItem, by: string): boolean {
+  return by === source.name || (source.session?.orchestrator === true && by === `the ${source.session.name} orchestrator`);
+}
+
+/** Who `by` is on screen: the asker's own tab reads as its agent, anyone else by name. */
 export function speakerName(item: NotifyItem, by: string): string {
-  const orchestrator = item.source.session?.orchestrator ? `the ${item.source.session.name} orchestrator` : undefined;
-  return by === item.source.name || by === orchestrator ? item.source.agent : sentenceStart(by);
+  return isAsker(item, by) ? askingAgent(item) : sentenceStart(by);
+}
+
+/** The profile whose picture goes beside what `by` said, or beside where the person's words stand. Only the asker's is known. */
+export function speakerProfile(item: NotifyItem, by = readerName(item)): string | undefined {
+  return by === undefined || isAsker(item, by) ? item.source.profile : undefined;
+}
+
+function readerName(item: NotifyItem): string | undefined {
+  return (unansweredWords(item).at(-1)?.reader ?? item.reply?.reader)?.name;
 }
 
 /** The agent the card's latest words are with. */
 export function wordsReader(item: NotifyItem): string {
-  const reader = unansweredWords(item).at(-1)?.reader ?? item.reply?.reader;
-  return reader ? speakerName(item, reader.name) : item.source.agent;
+  const reader = readerName(item);
+  return reader ? speakerName(item, reader) : askingAgent(item);
 }
 
 /** Where the person's latest words stand, in the agent's place in the talk. `moving` only while a reply is on its way. */

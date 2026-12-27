@@ -32,7 +32,8 @@ export const usePaneCloudStore = create<PaneCloudStore>((set, get) => ({
     const cloud = response?.success && response.data ? response.data : null;
     set({ cloud });
     if (get().question) return;
-    if (cloud?.ask?.fresh) void askToStart(cloud.ask);
+    const ask = cloud?.asks?.find(one => one.fresh);
+    if (ask) void askToStart(ask);
     else if (cloud?.stopped?.length) offerToDelete(cloud.stopped);
   },
 }));
@@ -105,7 +106,7 @@ export function useOrganizationName(): (key: string) => string {
   return key => organizationName(names, key);
 }
 
-/** Where Sessions in this group are saved; null while Pane Cloud is off. */
+/** Where Sessions in this group are saved; null where Pane can’t save. */
 export function useSavedTo(groups: readonly SessionGroup[], groupId: string | null): string | null {
-  return usePaneCloudStore(state => state.cloud?.on ? groups.find(group => group.id === groupId)?.save?.to ?? null : null);
+  return usePaneCloudStore(state => state.cloud?.available ? groups.find(group => group.id === groupId)?.save?.to ?? null : null);
 }

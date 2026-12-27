@@ -1398,14 +1398,25 @@ name.
 
 Click a tile to show only its Sessions, in this window; **New** then starts a
 Session in that group. An amber dot means something in the group waits on you.
-Drag a Session onto a tile to move it there (onto **All** to take it out), or
-choose **Move to group** in the Session's menu; a Session is in at most one
-group. Drag tiles to reorder them. In All machines
-the tiles gather the Sessions of every machine.
+Drag a Session onto a tile to move it there (onto **No group** to take it out),
+or choose **Move to group** in the Session's menu; a Session is in at most one
+group. A note says where it went, with **Undo** for six seconds. Drag tiles to
+reorder them. In All machines the tiles gather the Sessions of every machine.
+
+The first tile is **All** until you make a group. From then on it is **No
+group**: it lists only the Sessions in no group, pinned ones too, so each
+Session is under one tile. **In groups**, folded below that list, holds the
+rest in the order of the tiles, each with its group's icon; its rows drag onto a
+tile, but not among themselves. Pane remembers whether you left it open. On one
+computer a snoozed Session waits under **Snoozed** of its own tile. Opening a
+Session from search, a notification, a link or an approval chooses the tile
+that lists it, unless its row already shows. The collapsed sidebar has no tiles,
+so with no group chosen it lists every Session. Deleting the last group brings
+All back.
 
 **⌃1** to **⌃9** (**Alt+1** to **Alt+9** on Windows and Linux) show the group at
-that place in the tiles, and **⌃0** (**Alt+0**) shows All, also while you type
-or a browser tab has focus. Each tile's tooltip shows its key; change them in
+that place in the tiles, and **⌃0** (**Alt+0**) shows the first tile, also
+while you type or a browser tab has focus. Each tile's tooltip shows its key; change them in
 Settings › Shortcuts. They need the tiles on screen, so not with the sidebar
 collapsed. A shell or an agent's prompt gives these keys up only for a group
 that exists; full-screen programs such as vim and tmux keep them. If you turned
@@ -1427,7 +1438,10 @@ an older Pane's window clears the icon of a group it edits.
 
 Each Session's agent reads its group's instructions when it starts: Pane
 writes them into the Session's `AGENTS.md` (the `pane-session-group` block).
-Its workers get what it passes on. Groups sync to your other computers and the
+Its workers get what it passes on. The **Pane Cloud** row says whether its Sessions are
+[saved to your organization](#pane-cloud-experimental). The **Secrets** row on a group's page opens
+the secrets its Sessions can use, and you can
+[keep a secret to some groups](PANE_SECRETS.md#kept-to-some-session-groups). Groups sync to your other computers and the
 phone.
 
 On the phone the tiles sit above Home's list, and above the sidebar's on an
@@ -1435,7 +1449,9 @@ unfolded iPhone Duo turned to its wide side. Tap one to filter, and tap it
 again (or the group's name at the top) for its page, which is read-only: edit
 groups on a computer. **New Session** on the page, or on Home while a tile is
 chosen, starts one in that group. Hold a Session and drag it onto a tile to
-move it.
+move it, with **Undo** as on a computer. **No group** and **In groups** are there
+too; while No group is chosen, search and the **Working** filter look in every
+group.
 
 ```bash
 runpane groups create --name Storefront --icon store --instructions-file ./storefront.md
@@ -1454,23 +1470,28 @@ only, not Panes or projects.
 
 Pane Cloud saves Sessions to an organization, where everyone in it can read
 them: the conversations, the workers' too, the files in the Session's folder and
-Agent Farm's record of each launch, which names the computer, its user and folders. Agents
-in saved Sessions can search them too. It is off. The switch, in **Settings ›
-Advanced**, shows only when Pane's Agent Farm can send Sessions
-(`agent-farm history`). With it off, Pane writes no file, runs nothing and says
-nothing about it.
+Agent Farm's record of each launch, which names the computer, its user, folders and
+the agent's account email. Agents in saved Sessions can search them too. It is off
+until you turn it on, group by group; there is no switch for the whole app. It shows only when
+Pane's Agent Farm can send Sessions (`agent-farm history`). Until someone signs in,
+turns it on for a group or marks a project below, Pane writes no file for it and runs nothing.
 
-**Sign in** under **Settings › Privacy › Pane Cloud**: enter the service's
-address, then the code Pane shows on GitHub. Sign-in is per computer. Pane
+**On a group's page** the **Pane Cloud** row says **Not saved**, as every new group
+starts, or where its Sessions are saved, with how many are saved, waiting or left
+out. It also says when you have to sign in, or when the service can't be reached. The row opens beside
+the page: turn saving on or off, choose the organization when you belong to several, and
+see each Session with why it waits or is left out. A small cloud on the group's tile says it is saved. A
+group's rule counts for the whole Session, whatever projects it touches. A Session in
+no group is never saved. Rules sync to your other computers with the groups; a
+computer saves its Sessions once it is signed in and you said yes there.
+
+**Sign in** there when you turn a group on, or under **Settings › Privacy › Pane Cloud**:
+enter the service's address, then the code Pane shows on GitHub. From a group's page the
+question below opens by itself once you are signed in; with several organizations you
+pick one first. Sign-in is per computer. Pane
 remembers who that is and their organizations, so both still show while the service
 can't be reached. An organization is known by a key that never changes; Pane shows
 only its name, or "an organization" where this computer never heard it.
-
-**Rules.** Pane Cloud is turned on group by group. Each group's page says **Not
-saved**, as every new group starts, or **Saved to Acme**; click it to change it. A
-group's rule counts for the whole Session, whatever projects it touches. A Session in
-no group is never saved. Rules sync to your other computers with the groups; a
-computer saves its Sessions once it is signed in and has the switch on.
 
 **Pane says so first.** Setting a rule that saves, or moving a Session so that it
 starts being saved, asks you first and lists the Sessions. Everyone in the
@@ -1484,16 +1505,17 @@ Pane offers to delete it for everyone.
 
 **Your yes is per computer.** Nothing is sent from a computer until the person said
 yes there to that Session and that organization. When rules are already set and
-saving becomes possible (the switch goes on, you sign in, a rule syncs in, a Session
+saving becomes possible (you sign in, a rule syncs in, a Session
 moves in or is restored), Pane lists that computer's Sessions and waits. It
 remembers the answer, and asks again only about Sessions not listed before. After
-**Not now**, Settings › Privacy has **Review**.
+**Not now**, the group's page has **Review**.
 
 A yes covers the Sessions the question listed and no others. Only the question that
 sets a group's rule also covers Sessions you start there later, for that group on
-that computer. For a rule that came from another computer, pick the same rule again on
-the group's page to be asked; until then each new Session there asks. Every yes ends when
-the sign-in ends, the service's address changes or the switch goes off and on again.
+that computer. For a rule that came from another computer, or once that yes ended, the group's page has
+**Save new ones without asking**; until you say yes to that, each new Session there asks. Every yes ends when
+the sign-in ends or the service's address changes. Every yes in a group ends when the group is turned
+off and on again, on any of your computers.
 Deleting what was saved ends the yes for that Session, and deleting a group ends the yes
 to its rule, also when another computer brings the group back.
 
@@ -1504,7 +1526,7 @@ for a move that would start saving).
 **Never saved.** A project's settings have **Never save to Pane Cloud**. A Session
 with a Pane in that project, now or before, isn't saved whatever its group says, and the
 question names it. Pane finds earlier Panes in the Session's activity, also those from
-while Pane Cloud was off. It can't find one whose activity entry is gone (Pane keeps the
+before Pane Cloud was used. It can't find one whose activity entry is gone (Pane keeps the
 last 500 by default), one deleted from Pane, or one on another computer that left before Pane Cloud was on.
 The setting belongs to one computer. For a Pane on another computer, Pane asks
 that computer first and saves nothing until it answered. The mark goes along when a

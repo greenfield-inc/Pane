@@ -10,8 +10,8 @@ const ROW_DRAG_MIME = 'application/x-pane-sidebar-row';
 export interface ReorderList {
   id: string;
   keys: string[];
-  /** Saves the list's keys in their new order. */
-  save: (order: string[]) => void;
+  /** Saves the list's keys in their new order. Null: its rows can be dragged out but keep their order. */
+  save: ((order: string[]) => void) | null;
 }
 
 /** What a row needs to move within its list: drag source and target, the drop line, and Alt+Up/Down. */
@@ -59,14 +59,14 @@ export function useRowReorder(announce: (message: string) => void) {
   });
 
   const move = (list: ReorderList, keys: string[], label: string, order: string[] | null) => {
-    if (!order) return;
+    if (!order || !list.save) return;
     list.save(order);
     announce(`Moved ${label} to position ${order.indexOf(keys[0]) + 1} of ${order.length}`);
   };
 
   /** `together`: the selected rows dragging this one moves, in list order, and what to call them ("3 Sessions"). */
   return (list: ReorderList, key: string, label: string, together?: { keys: string[]; label: string }): RowReorder => {
-    const fromThisList = () => (origin.current?.list === list.id && !origin.current.keys.includes(key) ? origin.current : null);
+    const fromThisList = () => (list.save && origin.current?.list === list.id && !origin.current.keys.includes(key) ? origin.current : null);
     return {
       drag: {
         draggable: true,
@@ -107,6 +107,7 @@ export function useRowReorder(announce: (message: string) => void) {
         if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
         event.preventDefault();
         event.stopPropagation();
+        if (!list.save) return;
         const order = stepOrder(list.keys, key, event.key === 'ArrowUp' ? -1 : 1);
         if (order) focusAfterMove.current = key;
         move(list, [key], label, order);

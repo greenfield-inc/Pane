@@ -31,10 +31,16 @@ export type SharedCredentials = Partial<Record<SharedCredentialId, SharedCredent
    * A field of its own, so a machine from before it drops it and keeps the secret.
    */
   paneSecretSites?: Record<string, SharedCredential>;
+  /**
+   * Secrets that work only in some Session Groups, by `<project>/<NAME>`: `value` holds the groups and the value or
+   * `op://` address together. A field of its own, so a host from before it holds none; the other fields carry a
+   * deletion of each, so that host drops the shared copy it had.
+   */
+  paneLimitedSecrets?: Record<string, SharedCredential>;
 };
 
 /** The per-key maps that merge by newest copy. */
-const SECRET_MAPS = ['paneSecrets', 'paneSecretReferences', 'paneLogins', 'paneSecretSites'] as const;
+const SECRET_MAPS = ['paneSecrets', 'paneSecretReferences', 'paneLogins', 'paneSecretSites', 'paneLimitedSecrets'] as const;
 
 /** When and where a host's copy of a key was set; stored next to the key in host config. */
 export interface SharedCredentialMeta extends Pick<SharedCredential, 'updatedAt' | 'source'> {

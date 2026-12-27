@@ -5,14 +5,17 @@ import Svg, { Path } from 'react-native-svg';
 
 import { splitAttached } from '@shared/attachedFiles';
 import { answerMarkdown, approvalTimeline, foldedTalk, submittedNote, type ApprovalRound, type VersionChange } from '@shared/approvalConversation';
-import { speakerName, talkLine, type TalkLine } from '@shared/approvalTalk';
+import { askingAgent, speakerName, speakerProfile, talkLine, type TalkLine } from '@shared/approvalTalk';
+import type { AgentFarmProfileList } from '@shared/types/agentFarmProfiles';
 import type { NotifyItem } from '@shared/types/notify';
 
+import { useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useClock } from '@/features/home/HomeNotes';
 import { rowTime } from '@/features/home/homeSessions';
 import { WorkingRing } from '@/features/home/SessionRows';
 import { useLinkRenderer } from '@/features/links/LinkMenu';
-import { LOGO_PATHS } from '@/features/newSession/ProfileAvatar';
+import { LOGO_PATHS, ProfileAvatar } from '@/features/newSession/ProfileAvatar';
+import { PICTURES_READ, profilePicture, type ProfilePictures } from '@/features/newSession/profilePictures';
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
@@ -34,7 +37,7 @@ export function ApprovalConversation({ item, latest = false, add }: { item: Noti
   const [showAll, setShowAll] = useState(false);
   const going = useCommentGoing(item);
   const timeline = approvalTimeline(item);
-  const status: TalkLine | null = going ? { text: `Sending to ${item.source.agent}`, moving: true, tone: 'muted' } : talkLine(item);
+  const status: TalkLine | null = going ? { text: `Sending to ${askingAgent(item)}`, moving: true, tone: 'muted' } : talkLine(item);
   if (timeline.length === 0 && !going && !add) return null;
   const fold = foldedTalk(timeline);
   const from = latest ? Math.max(0, timeline.length - 1) : showAll ? 0 : fold.from;
@@ -110,8 +113,11 @@ function You({ approval, text, at, note }: { approval?: string; text: string; at
   );
 }
 
-function AgentMark({ item }: { item: NotifyItem }) {
+/** `by` said the words beside it; without it, whoever has the person's. */
+function AgentMark({ item, by }: { item: NotifyItem; by?: string }) {
   const { colors } = useTheme();
+  const profile = speakerProfile(item, by);
+  if (profile) return <ProfileMark profile={profile} />;
   const logo = LOGO_PATHS[item.source.agent.toLowerCase()];
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.mark, styles.agent, { backgroundColor: colors.skeleton }]}>
@@ -121,13 +127,23 @@ function AgentMark({ item }: { item: NotifyItem }) {
   );
 }
 
+/** The profile's picture from the card's own computer, and until it comes its initials. */
+function ProfileMark({ profile }: { profile: string }) {
+  // A Read only phone is refused both reads.
+  const quiet = { meta: { onScreen: false }, refetchOnWindowFocus: false, refetchOnReconnect: false, enabled: !useReadOnlyHost() };
+  const profiles = useInvokeQuery<AgentFarmProfileList>('chat-tab:profiles', [], { retry: false, staleTime: 60_000, ...quiet });
+  const pictures = useInvokeQuery<ProfilePictures>('profiles:photos', [], { ...PICTURES_READ, ...quiet });
+  const title = profiles.data?.profiles.find(entry => entry.ref === profile.split(':')[0])?.title;
+  return <ProfileAvatar profileRef={profile} title={title} picture={profilePicture(pictures.data, profile)} size={MARK} />;
+}
+
 function Name({ name, at }: { name: string; at?: string }) {
   return <Text variant="rowValue" style={styles.bold}>{name}{at ? <Text variant="rowDetail" tone="muted">{`  ${at}`}</Text> : null}</Text>;
 }
 
 function Answer({ item, by, at, putAs, text }: { item: NotifyItem; by: string; at: string; putAs?: string; text: string }) {
   return (
-    <TalkRow mark={<AgentMark item={item} />}>
+    <TalkRow mark={<AgentMark item={item} by={by} />}>
       <Name name={speakerName(item, by)} at={at} />
       {putAs ? <Text testID="approval-put-as" variant="subhead" tone="secondary" selectable>{`On your question, as the agent put it: ${putAs}`}</Text> : null}
       <AgentWords text={text} />

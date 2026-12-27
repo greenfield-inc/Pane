@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { BrowserDownload } from '../../components/documents/DownloadButton';
 import { Check, Copy, ExternalLink, List, Loader2, Radio, RotateCw } from 'lucide-react';
 import type { BrowserPanelState, ToolPanel } from '../../../../shared/types/panels';
 import type { ListeningPortsSnapshot } from '../../../../shared/types/listeningPorts';
@@ -13,6 +14,7 @@ import { copyLoading, copyText } from '../../utils/copyText';
 
 interface RemoteBrowserPanelProps {
   panel: ToolPanel;
+  readFile?: (url: string) => Promise<string | undefined>;
   ports: ListeningPortsSnapshot | null;
   /** Asks the host to read and check its ports now, as the Ports menu opens or a new one shows up in a list. */
   onRefreshPorts: () => void;
@@ -37,7 +39,7 @@ const TOOL_BUTTON = 'flex h-8 w-8 flex-shrink-0 items-center justify-center roun
  * address, with the host-relative address in the bar. A cross-origin frame cannot report a page
  * that refuses framing, so "Open in Safari" is always offered.
  */
-export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, onRequestAddress, onError, onRelayAddress, onViewLive }: RemoteBrowserPanelProps) {
+export function RemoteBrowserPanel({ panel, readFile, ports, onRefreshPorts, onNavigate, onRequestAddress, onError, onRelayAddress, onViewLive }: RemoteBrowserPanelProps) {
   // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
   const url = (panel.state.customState as BrowserPanelState | undefined)?.currentUrl ?? '';
   const [draft, setDraft] = useState<string | null>(null);
@@ -54,6 +56,8 @@ export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, o
     setReloadKey(key => key + 1);
   }, [reopenedAt]);
   const [loading, setLoading] = useState(false);
+  // The preview has its own origin. After it navigates we no longer know which file it shows.
+  const [leftEntry, setLeftEntry] = useState(false);
   // The copy button's label while it shows its check mark; null when it doesn't.
   const [copied, setCopied] = useState<string | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
@@ -197,6 +201,7 @@ export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, o
               <span className="min-w-0 max-w-[35%] truncate text-xs text-text-tertiary" title={`on ${page.host}`}>on {page.host}</span>
             )}
           </form>
+          {readFile && !leftEntry && <BrowserDownload url={url} read={readFile} />}
           {onViewLive && (
             <button type="button" className={TOOL_BUTTON} aria-label="View live" title="View live" data-testid="browser-view-live" onClick={onViewLive}>
               <Radio className="h-4 w-4" />
@@ -269,7 +274,11 @@ export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, o
           // Each page keeps its own origin; leaving out allow-top-navigation stops it from navigating Pane away.
           sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
           allow="clipboard-read; clipboard-write; fullscreen"
-          onLoad={() => setLoading(false)}
+          onLoad={({ currentTarget }) => {
+            setLoading(false);
+            setLeftEntry(currentTarget.dataset.loaded === 'true');
+            currentTarget.dataset.loaded = 'true';
+          }}
           className="min-h-0 w-full flex-1 border-0"
         />
       )}

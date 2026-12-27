@@ -48,6 +48,8 @@ export function registerSharedCredentialHandlers(
     const incoming = decodeBoundary(input, sharedCredentialsSchema);
     const { changed } = await applySharedCredentials(configManager, incoming);
     const changedSecrets = [
+      // First, so a secret kept to its groups is here before its shared copy goes.
+      ...(incoming.paneLimitedSecrets ? await secrets.applyLimitedFromSync(incoming.paneLimitedSecrets) : []),
       ...(incoming.paneSecrets ? await secrets.applyFromSync(incoming.paneSecrets) : []),
       ...(incoming.paneSecretReferences ? await secrets.applyReferencesFromSync(incoming.paneSecretReferences) : []),
       ...(incoming.paneLogins ? await secrets.applyLoginsFromSync(incoming.paneLogins) : []),

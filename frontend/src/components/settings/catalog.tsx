@@ -48,13 +48,13 @@ export function terminalSettingsFor(platform: TerminalPlatform): Pick<SettingsCa
     settingIds: [
       'terminal-font-family', 'terminal-font-size', 'terminal-power-mode',
       ...(isMac ? ['terminal-option-as-meta'] as const : []),
-      'terminal-taken-keys', 'terminal-copy-on-select',
+      'terminal-confirm-close', 'terminal-taken-keys', 'terminal-copy-on-select',
       ...(isWindows ? ['terminal-ctrl-c-copies-selection'] as const : []),
       'terminal-references-enabled', 'terminal-reference-paste-mode', 'terminal-reference-line-count', 'terminal-shell',
     ],
     aliases: [
       'font', 'shell', 'scrollback', 'gpu', 'battery', 'copy', 'select', 'selection', 'clipboard', 'popover', '@', 'mention', 'picker',
-      'keyboard', 'keys', 'shortcuts', 'give back',
+      'keyboard', 'keys', 'shortcuts', 'give back', 'close', 'confirm', 'running processes',
       ...(isMac ? ['option', 'meta', 'alt'] : []),
       ...(isWindows ? ['ctrl+c', 'interrupt'] : []),
     ],
@@ -98,8 +98,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     label: 'AI & Agents',
     description: 'Agent defaults, context, and CLI installations.',
     icon: Bot,
-    settingIds: ['chat-tabs', 'chat-prompt-suggestions', 'chat-tab-keys', 'default-pane-chat-agent', 'mcp-registration', 'mcp-toolsets', 'answer-prompts-from-pane', 'agent-farm-telemetry', 'agent-skill', 'agent-context', 'session-import', 'session-defaults', 'snooze-morning', 'claude-executable'],
-    aliases: ['chat tabs', 'chat', 'pane chat', 'suggest next prompt', 'autocomplete', 'permission', 'prompts', 'hooks', 'agents.md', 'mcp', 'tools', 'skill', 'import', 'migrate', 'conductor', 'agent farm', 'telemetry', 'snooze', 'morning'],
+    settingIds: ['chat-tabs', 'chat-prompt-suggestions', 'chat-tab-keys', 'default-pane-chat-agent', 'mcp-registration', 'mcp-toolsets', 'answer-prompts-from-pane', 'usage-limit-mode', 'usage-limit-fallbacks', 'usage-limit-return', 'agent-farm-telemetry', 'agent-skill', 'agent-context', 'session-import', 'session-defaults', 'snooze-morning', 'claude-permissions', 'claude-executable'],
+    aliases: ['usage limit', 'fallback', 'switch back', 'chat tabs', 'chat', 'pane chat', 'suggest next prompt', 'autocomplete', 'permission', 'auto mode', 'bypass', 'prompts', 'hooks', 'agents.md', 'mcp', 'tools', 'skill', 'import', 'migrate', 'conductor', 'agent farm', 'telemetry', 'snooze', 'morning'],
   },
   {
     id: 'agents',
@@ -210,7 +210,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     label: 'Privacy',
     description: 'Analytics, data-sharing choices, and browser logins.',
     icon: Shield,
-    settingIds: ['analytics', 'pane-cloud-service', 'pane-cloud-account', 'pane-cloud-ask', 'browser-data'],
+    settingIds: ['analytics', 'pane-cloud-service', 'pane-cloud-account', 'browser-data'],
     aliases: ['analytics', 'telemetry', 'tracking', 'browser', 'cookies', 'logins', 'sign out'],
   },
   {
@@ -226,7 +226,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     label: 'Advanced',
     description: 'Diagnostics, terminal backend, environment paths, and experimental features.',
     icon: SlidersHorizontal,
-    settingIds: ['verbose-logging', 'journey-timings', 'pty-host', 'additional-paths', 'mission-control', 'notes', 'session-groups', 'pane-cloud', 'session-workers', 'session-workers-existing', 'remote-screen', 'remote-screen-computers', 'auto-continue', 'profiles', 'attention-inbox'],
+    settingIds: ['verbose-logging', 'journey-timings', 'pty-host', 'additional-paths', 'mission-control', 'notes', 'session-groups', 'session-workers', 'session-workers-existing', 'remote-screen', 'remote-screen-computers', 'auto-continue', 'profiles', 'attention-inbox'],
     aliases: ['debug', 'verbose', 'developer', 'performance', 'timings', 'pty', 'path', 'experimental', 'mission control', 'inbox', 'attention', 'session groups', 'groups', 'branches', 'workers', 'auto-continue', 'auto continue sessions', 'wake orchestrator', 'profiles', 'agent farm', 'telemetry'],
   },
 ] as const;

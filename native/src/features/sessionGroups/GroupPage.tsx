@@ -38,7 +38,7 @@ function Page({ group }: { group: SessionGroup }) {
   const insets = useSafeAreaInsets();
   const { here, all, feeds, current, saved } = useHomeFeeds({ active: useIsFocused() });
   const { rows } = homeSessions(feeds, useArchiveHold().hidden, { machineKey: here.profile.id, read: useTodosRead() });
-  const { sessions, waiting } = groupCounts(rows).get(group.id) ?? { sessions: 0, waiting: 0 };
+  const { sessions, waiting } = groupCounts(rows, [group]).get(group.id) ?? { sessions: 0, waiting: 0 };
   const canCreate = all ? saved.some(machine => !machine.readOnly) : !current?.readOnly;
   const instructions = group.instructions?.trim();
   const newSession = () => router.push({ pathname: '/new', params: { kind: 'session', groupId: group.id } });

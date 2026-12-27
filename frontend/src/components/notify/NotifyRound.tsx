@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, CornerDownLeft, X } from 'lucide-react';
 import { approvalTime } from '../../../../shared/approvalOrder';
+import { askingAgent } from '../../../../shared/approvalTalk';
 import { notifyAnswerCommand, type NotifyCommand, type NotifyItem, type NotifySnapshot } from '../../../../shared/types/notify';
 import { setBoxText } from '../../stores/approvalDrafts';
 import { ReplyBox } from '../approvals/ReplyBox';
@@ -211,7 +212,7 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
   }, [approval, ask, item.id, lease, onCommand, rows.length, takesNote]);
 
   const canSend = !item.unreachable && (secret ? text.trim().length > 0 : lease ? selected >= 0 : reply.canSend);
-  const action = canSend ? (secret ? 'Save securely' : `Send to ${item.source.agent}`)
+  const action = canSend ? (secret ? 'Save securely' : `Send to ${askingAgent(item)}`)
     : ask ? 'Type your answer' : approval ? 'Press Y or N' : several ? 'Choose in Pane' : 'Pick a choice';
   const replyBox = (label: string, placeholder: string) => (
     <div className="px-[26px] pb-3">
@@ -311,7 +312,7 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
           ))}
         </div>
       )}
-      {takesNote && noteOpen && replyBox('Note', approval ? `Reason for ${item.source.agent}, or a reply on its own` : `Add a note for ${item.source.agent}, or reply on its own`)}
+      {takesNote && noteOpen && replyBox('Note', approval ? `Reason for ${askingAgent(item)}, or a reply on its own` : `Add a note for ${askingAgent(item)}, or reply on its own`)}
 
       <div className="flex items-center gap-[22px] border-t border-border-secondary px-[26px] py-3.5 text-[13.5px] text-text-tertiary">
         <FooterKey label="Close" cap="Esc" onClick={() => onCommand({ type: 'close-round' })} />

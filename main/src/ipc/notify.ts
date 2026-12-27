@@ -5,6 +5,8 @@ import { readOriginalImage } from '../services/pageAssets/originalImage';
 import { readCommentImage } from '../services/commentImage';
 import { getAppSubdirectory } from '../utils/appDirectory';
 import { getChatTabManager, setChatTabNotify } from '../services/chatTabs';
+import { panelProfileRef } from '../services/chatTabs/launch';
+import { profilesOn } from '../services/agentFarm/profilesFeature';
 import { app, BrowserWindow, powerMonitor, type IpcMain } from 'electron';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
@@ -55,9 +57,11 @@ import type { JsonStoreImportOutcome } from '../database/jsonStoreImport';
 import type { AgentState } from '../../../shared/types/agentStatus';
 import { leaseReferenceText, paneSecretNameProblem, paneSecretProjectProblem, teammateSecretRefusal } from '../../../shared/types/paneSecrets';
 import { paneSecretStore, secretLeaseStore } from '../services/paneSecrets';
+import { allowSecretInGroup, secretsFor, type SecretGroupAsk } from '../services/secretUse';
 import { secretLeaseService } from '../services/secretLeaseRuntime';
 import type { SecretLeaseStart } from '../services/secretLeaseService';
 import { agentLabel } from '../../../shared/agents';
+import { plainProfileAgent } from '../../../shared/agentProfiles';
 import { openExternalUrl } from '../utils/openExternalUrl';
 import { DEFAULT_BROWSER_SETTINGS } from '../../../shared/types/browser';
 import { activeTodoService } from '../services/todos/todosFeature';
@@ -300,6 +304,7 @@ const notifyItemSchema = boundary.object({
   agentPrompt: boundary.optional(boundary.object({ yes: boundary.string, no: boundary.string, inTerminal: boundary.optional(boundary.boolean) })),
   secret: boundary.optional(boundary.object({ project: boundary.string, name: boundary.string, replaces: boundary.optional(boundary.boolean) })),
   secretError: boundary.optional(boundary.string),
+  secretGroup: boundary.optional(boundary.object({ project: boundary.string, name: boundary.string, groupId: boundary.string, allow: boundary.string })),
   lease: boundary.optional(boundary.object({
     project: boundary.string,
     names: boundary.array(boundary.string),
@@ -318,6 +323,7 @@ const notifyItemSchema = boundary.object({
     panelId: boundary.optional(boundary.string),
     name: boundary.string,
     agent: boundary.string,
+    profile: boundary.optional(boundary.nonEmptyString),
     project: boundary.optional(boundary.string),
     session: boundary.optional(sessionSchema),
     autopilot: boundary.optional(boundary.boolean),
@@ -577,6 +583,7 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     secrets: {
       exists: (project, name) => paneSecretStore().has(project, name),
       save: async (project, name, value) => { await paneSecretStore().replaceValue(project, name, value); },
+      allowGroup: allowSecretInGroup,
     },
     leases: {
       describe: (project, names) => {
@@ -649,6 +656,11 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     wslDistros: () => (services.databaseService?.getAllProjects() ?? [])
       .flatMap(project => project.wsl_enabled && project.wsl_distribution ? [project.wsl_distribution] : []),
     sessionOf: (paneId, panelId) => services.orchestrationSessionManager?.approvalSession(paneId, panelId),
+    profileOf: (panelId) => {
+      // With Profiles off a chat shows its agent alone, even where the tab runs a profile.
+      const ref = profilesOn() ? panelProfileRef(panelManager.getPanel(panelId)) : undefined;
+      return ref && !plainProfileAgent(ref) ? ref : undefined;
+    },
     projectOf: (paneId) => {
       const projectId = services.databaseService?.getSession?.(paneId)?.project_id;
       return projectId === undefined || projectId === null ? undefined : services.databaseService?.getAllProjects().find(project => project.id === projectId)?.name;
@@ -731,7 +743,7 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
 
   // `runpane ask` passes `returnAtOnce`: the card is posted, and its answer comes as an event.
   commandRegistry.register('runpane:notify', async (request: PaneCommandValue, returnAtOnce?: PaneCommandValue): Promise<NotifyResult> => {
-    const parsed = parseNotifyRequest(request);
+    let parsed = parseNotifyRequest(request);
     if (returnAtOnce === true) parsed.returnAfterMs = 0;
     const todoRef = decodeOptionalBoundary(request, boundary.object({ todo: boundary.optional(boundary.string) }))?.todo?.trim();
     if (todoRef) parsed.todoRef = todoRef;
@@ -739,8 +751,11 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     // A secret card writes the owner's secret store, so a teammate cannot post one.
     if (teammate && parsed.ui === 'secret') throw teammateSecretRefusal(teammate, 'ask for a secret');
     if (teammate && parsed.lease) throw teammateSecretRefusal(teammate, 'ask for a lease');
+    if (parsed.lease) secretsFor(parsed.caller).check(parsed.lease.project, parsed.lease.names);
+    const groupAsk = parsed.secret && secretsFor(parsed.caller).askFor(parsed.secret.project, parsed.secret.name);
+    if (groupAsk) parsed = secretGroupCard(groupAsk, parsed);
     const stored = notify.storedCard(parsed);
-    const warnings = [...admitNotifyCard(parsed, stored)];
+    const warnings = parsed.secretGroup ? [] : [...admitNotifyCard(parsed, stored)];
     // The CLIs print these from runpane:notify:check before the card waits; here they ride with the
     // result, so the card posts at once (in the order cards were sent) while its pages are read.
     const pages = pageWarningsFor(parsed, stored);
@@ -1176,6 +1191,32 @@ function revisionOf(stored: CardFields, request: NotifyRequest): CardFields {
   if (compact) card.compact = compact;
   const summaryPage = request.summaryPage ?? stored.summaryPage;
   if (summaryPage) card.summaryPage = summaryPage;
+  return card;
+}
+
+/**
+ * The card for a secret that exists but not for the caller's group. Pane words it, so it says what a yes does;
+ * the agent's own reason is quoted, and its title is left out.
+ */
+function secretGroupCard({ project, name, group, session, worksIn }: SecretGroupAsk, { context, returnAfterMs, caller }: NotifyRequest): NotifyRequest {
+  const key = `${project}/${name}`;
+  const home = worksIn.length > 0 ? `works only in ${worksIn.join(', ')}` : 'works in no group now, because its groups were deleted';
+  const reason = context?.replace(/\s+/g, ' ').trim();
+  const allow = `Let ${group.name} use it${worksIn.length > 0 ? ' too' : ''}`;
+  const keep = worksIn.length === 1 ? `Keep it in ${worksIn[0]}` : 'Keep it as it is';
+  const card: NotifyRequest = {
+    ui: 'options',
+    title: `Let ${group.name} use ${key}?`,
+    context: `It ${home}. The Session “${session.name}” is in ${group.name}.${reason ? ` The agent's reason: “${reason}”` : ''}`,
+    choices: [
+      { label: keep, short: 'Keep', detail: 'The agent goes on without it.' },
+      { label: allow, short: 'Allow', detail: `Every Session in ${group.name} can use it from now on.` },
+    ],
+    optionsOnly: true,
+    secretGroup: { project, name, groupId: group.id, allow },
+    caller,
+  };
+  if (returnAfterMs !== undefined) card.returnAfterMs = returnAfterMs;
   return card;
 }
 

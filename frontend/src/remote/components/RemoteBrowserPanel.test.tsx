@@ -64,3 +64,21 @@ it('opens a fresh one-time link outside Pane', async () => {
   expect(opened.opener).toBeNull();
   expect(opened.location.href).toBe('https://p5173.abc.runpane.net/checkout?pane-ticket=T2&step=2');
 });
+
+it('stops offering the entry file after the preview follows a link and restores it on reload', async () => {
+  const file = { ...panel, state: { isActive: true, customState: { currentUrl: 'file:///work/report.html' } } };
+  const readFile = vi.fn(async () => { throw new Error('gone'); });
+  await act(async () => root.render(
+    <RemoteBrowserPanel panel={file} readFile={readFile} ports={{ host: 'mini', ports: [], phone: { state: 'on', filesUrl: 'https://files.example.org' } }}
+      onRefreshPorts={noop} onNavigate={noop} onRequestAddress={noop} onError={noop} />,
+  ));
+  const load = () => act(async () => { document.querySelector('iframe')?.dispatchEvent(new Event('load')); });
+  await load();
+  await act(async () => button('Download report.html')?.click());
+  expect(readFile).toHaveBeenCalledWith('file:///work/report.html');
+  await load();
+  expect(button('Download report.html')).toBeNull();
+  await act(async () => button('Reload')?.click());
+  await load();
+  expect(button('Download report.html')).not.toBeNull();
+});

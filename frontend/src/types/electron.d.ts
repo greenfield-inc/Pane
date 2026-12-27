@@ -204,14 +204,14 @@ interface ElectronAPI {
   };
   paneSecrets: {
     list: () => Promise<IPCResponse<PaneSecretsOverview>>;
-    /** Data is true when it replaced a saved value. Without `website`, a saved secret keeps the one it has. */
-    set: (project: string, name: string, value: string, website?: PaneSecretWebsite) => Promise<IPCResponse<boolean>>;
+    /** Data is true when it replaced a saved value. Without `website` or `groups`, a saved secret keeps what it has; null groups means every group. */
+    set: (project: string, name: string, value: string, website?: PaneSecretWebsite, groups?: string[] | null) => Promise<IPCResponse<boolean>>;
     /** Saves what the person changed in a secret's Edit form. A website with no sites means any website. */
     edit: (project: string, name: string, edit: PaneSecretEdit) => Promise<IPCResponse<boolean>>;
     /** Deletes a typed secret, or removes a 1Password reference. */
     delete: (project: string, name: string) => Promise<IPCResponse<boolean>>;
     /** Points a name at a 1Password item. Data is true when it replaced (deleted) a typed secret of that name. */
-    setReference: (project: string, name: string, reference: string, website?: PaneSecretWebsite) => Promise<IPCResponse<boolean>>;
+    setReference: (project: string, name: string, reference: string, website?: PaneSecretWebsite, groups?: string[] | null) => Promise<IPCResponse<boolean>>;
     /** Reads 1Password once (it may ask for Touch ID or Windows Hello) and leases to the machines named. */
     startLease: (request: SecretLeaseStartRequest) => Promise<IPCResponse<SecretLeaseStartResult>>;
     /** Ends a lease here and on every machine that holds it. */
@@ -236,6 +236,7 @@ interface ElectronAPI {
     (channel: 'notes:list', paneId: string, scope: import('../../../shared/types/notes').NoteScope): Promise<import('../../../shared/types/notes').Note[]>;
     (channel: 'notes:mutate', paneId: string, input: import('../../../shared/types/notes').NoteMutation): Promise<{ note?: import('../../../shared/types/notes').Note; exports: import('../../../shared/types/notes').NoteExportResult[] }>;
     (channel: 'panels:get-layout', sessionId: string): Promise<IPCResponse<SessionPanelLayout | null>>;
+    (channel: 'terminal:close-check', panelId: string): Promise<import('../../../shared/types/panels').TerminalCloseCheck>;
     (channel: 'panels:set-layout', sessionId: string, layout: SessionPanelLayout | null): Promise<IPCResponse<void>>;
     (channel: 'panels:emitEvent', panelId: string, eventType: PanelEventType, data: JsonValue): Promise<void>;
     (channel: 'panels:clearUnviewedContent', panelId: string): Promise<IPCResponse<void>>;
@@ -720,6 +721,8 @@ interface ElectronAPI {
       repositoriesSectionExpanded: boolean;
       sshHostsSectionExpanded: boolean;
       sessionsSectionExpanded: boolean;
+      /** Absent from a Pane too old for it. */
+      inGroupsSectionExpanded?: boolean;
       expandedSessions: string[];
       archivedSectionExpanded: boolean;
       expandedArchivedProjects: number[];
@@ -728,7 +731,7 @@ interface ElectronAPI {
     saveExpandedProjects: (projectIds: number[]) => Promise<IPCResponse>;
     saveExpandedFolders: (folderIds: string[]) => Promise<IPCResponse>;
     saveSessionSortAscending: (ascending: boolean) => Promise<IPCResponse>;
-    saveSidebarSectionExpanded: (section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'archived', expanded: boolean) => Promise<IPCResponse>;
+    saveSidebarSectionExpanded: (section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'inGroups' | 'archived', expanded: boolean) => Promise<IPCResponse>;
     saveExpandedSessions: (sessionIds: string[]) => Promise<IPCResponse>;
     saveExpandedArchivedProjects: (projectIds: number[]) => Promise<IPCResponse>;
     getNavigationMemory: (hostId: string | null) => Promise<IPCResponse<HostNavigationMemory | null>>;
@@ -855,7 +858,7 @@ interface ElectronAPI {
   // Panel operations
   panels: {
     getSessionPanels: (sessionId: string) => Promise<IPCResponse<ToolPanel[]>>;
-    createPanel: (sessionId: string, type: string, name: string, config?: CreatePanelRequest['initialState']) => Promise<IPCResponse<ToolPanel>>;
+    createPanel: (sessionId: string, type: string, name: string, config?: CreatePanelRequest['initialState'], metadata?: CreatePanelRequest['metadata']) => Promise<IPCResponse<ToolPanel>>;
     deletePanel: (panelId: string) => Promise<IPCResponse>;
     renamePanel: (panelId: string, name: string) => Promise<IPCResponse>;
     setActivePanel: (sessionId: string, panelId: string) => Promise<IPCResponse>;

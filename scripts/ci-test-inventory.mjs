@@ -60,6 +60,7 @@ export const LANES = [
   { workflow: 'quality.yml', job: 'functional-smoke-electron', list: { named: ['scripts/test-worktree-trash-electron.cjs'] } },
   { workflow: 'quality.yml', job: 'cross-os-main-tests', list: { named: ['scripts/test-worktree-trash-electron.cjs'] } },
   { workflow: 'quality.yml', job: 'runpane-wrapper-tests', list: { named: [
+    'packages/runpane/tests/socketAccess.test.ts',
     'scripts/test-runpane-package-smoke.js',
     'scripts/test-runpane-contract.js',
     'scripts/test-runpane-handoff.js',

@@ -1,9 +1,10 @@
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryConfig } from '../test/memorySecretStore';
 import { ConfigManager } from './configManager';
+import { syncSharedCredentials, type SharedCredentials } from '../../../shared/types/sharedCredentials';
 import { paneSecretReferenceProblem } from '../../../shared/types/paneSecrets';
 import { LoginUseLog } from './paneLogins';
 import { SecretLeaseStore } from './secretLeases';
@@ -480,6 +481,183 @@ describe('PaneSecretStore normal secrets on websites', () => {
     expect(await two.store.readLogin('shop', 'PASSWORD')).toEqual({ value: VALUE, sites: [SITE], anySite: true });
     expect(await older.store.read('shop', 'PASSWORD')).toBe(VALUE);
     expect(JSON.stringify((await one.store.exportForSync()).paneSecretSites)).not.toContain(VALUE);
+  });
+
+  describe('kept to some Session Groups', () => {
+    type Machine = Awaited<ReturnType<typeof machine>>;
+    /** Sends `from`'s secrets to `to`; one from before groups reads only the maps it knows. */
+    async function send(from: Machine, to: Machine, old = false) {
+      const { paneSecrets, paneLogins, paneSecretReferences, paneLimitedSecrets } = await from.store.exportForSync();
+      if (!old) await to.store.applyLimitedFromSync(paneLimitedSecrets);
+      await to.store.applyFromSync(paneSecrets);
+      await to.store.applyLoginsFromSync(paneLogins);
+      await to.store.applyReferencesFromSync(paneSecretReferences);
+    }
+
+    it('keeps the limit through a new value, a website, strict and a 1Password address, until the person lifts it', async () => {
+      const { store } = await machine();
+      await store.set('shop', 'KEY', VALUE);
+      await store.setGroups('shop', 'KEY', ['g1'], null);
+      await store.set('shop', 'KEY', 'newer');
+      await store.setStartSites('shop', 'KEY', [SITE]);
+      expect(await store.readLogin('shop', 'KEY')).toEqual({ value: 'newer', sites: [SITE], anySite: true });
+      await store.setSites('shop', 'KEY', [SITE]);
+      await expect(store.read('shop', 'KEY')).rejects.toMatchObject({ code: 'SECRET_IS_LOGIN' });
+      expect(await store.readLogin('shop', 'KEY')).toEqual({ value: 'newer', sites: [SITE] });
+      await store.setNormal('shop', 'KEY', []);
+      expect(await store.read('shop', 'KEY')).toBe('newer');
+      await store.setReference('shop', 'KEY', 'op://Dev/Shop/key');
+      expect(store.listReferences()).toMatchObject([{ name: 'KEY', groups: ['g1'] }]);
+      await expect(store.setGroups('shop', 'KEY', null, ['g2'])).rejects.toMatchObject({ code: 'SECRET_CHANGED' });
+      await store.setGroups('shop', 'KEY', null, ['g1']);
+      expect(store.referenceOf('shop', 'KEY')).toBe('op://Dev/Shop/key');
+      expect(store.groupsOf('shop', 'KEY')).toBeNull();
+    });
+
+    it('syncs the value and its groups together, and an older Pane loses the secret instead of offering it everywhere', async () => {
+      const [one, two, older] = [await machine(), await machine(), await machine()];
+      await one.store.set('shop', 'KEY', VALUE);
+      await send(one, two);
+      await send(one, older, true);
+      expect(await older.store.read('shop', 'KEY')).toBe(VALUE);
+      await new Promise(resolve => setTimeout(resolve, 5));
+
+      await one.store.setGroups('shop', 'KEY', ['g1']);
+      await send(one, two);
+      await send(one, older, true);
+      expect(await two.store.read('shop', 'KEY')).toBe(VALUE);
+      expect(two.store.groupsOf('shop', 'KEY')).toEqual(['g1']);
+      expect(older.store.list()).toEqual([]);
+
+      // What the older Pane sends back changes nothing here. A value typed again there stays usable on it.
+      await send(older, one);
+      expect(one.store.groupsOf('shop', 'KEY')).toEqual(['g1']);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      await older.store.set('shop', 'KEY', 'typed on the older one');
+      await send(older, one);
+      await send(one, older, true);
+      await send(one, two);
+      for (const { store } of [one, two]) {
+        expect(await store.read('shop', 'KEY')).toBe(VALUE);
+        expect(store.groupsOf('shop', 'KEY')).toEqual(['g1']);
+      }
+      expect(await older.store.read('shop', 'KEY')).toBe('typed on the older one');
+
+      await new Promise(resolve => setTimeout(resolve, 5));
+      await one.store.setGroups('shop', 'KEY', null);
+      await send(one, two);
+      await send(one, older, true);
+      expect(two.store.groupsOf('shop', 'KEY')).toBeNull();
+      expect(await two.store.read('shop', 'KEY')).toBe(VALUE);
+      expect(await older.store.read('shop', 'KEY')).toBe(VALUE);
+    });
+  });
+
+  describe('kept to some Session Groups, never lost in a sync unless the person deleted it', () => {
+    type Machine = Awaited<ReturnType<typeof machine>>;
+    const MINUTE = 60_000;
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-27T12:00:00Z') }); });
+    afterEach(() => { vi.useRealTimers(); });
+    const later = (ms = MINUTE) => vi.setSystemTime(Date.now() + ms);
+
+    /** One sync between `machines`, as the app runs it. A phone from before groups carries every field but the limited secrets. */
+    async function sync(machines: Machine[], carrier: 'updated' | 'older phone' = 'updated') {
+      const carried = (credentials: SharedCredentials) => (carrier === 'updated' ? credentials : { ...credentials, paneLimitedSecrets: undefined });
+      await syncSharedCredentials(machines.map(({ store }) => ({
+        read: async () => carried(await store.exportForSync()),
+        apply: async incoming => {
+          await store.applyLimitedFromSync(incoming.paneLimitedSecrets ?? {});
+          await store.applyFromSync(incoming.paneSecrets ?? {});
+          await store.applyReferencesFromSync(incoming.paneSecretReferences ?? {});
+          await store.applyLoginsFromSync(incoming.paneLogins ?? {});
+          await store.applyStartSitesFromSync(incoming.paneSecretSites ?? {});
+        },
+      })));
+      later();
+    }
+
+    /** Two machines holding shop/KEY for one group only. `aheadMs` is how far the first one's clock runs ahead. */
+    async function limited(aheadMs = 0) {
+      const machines = [await machine(undefined, aheadMs), await machine()];
+      await machines[0].store.set('shop', 'KEY', VALUE);
+      await machines[0].store.setGroups('shop', 'KEY', ['g1']);
+      later(aheadMs);
+      await sync(machines);
+      expect(machines[1].store.groupsOf('shop', 'KEY')).toEqual(['g1']);
+      return machines;
+    }
+
+    const relayedTwice = async (machines: Machine[]) => {
+      await sync(machines, 'older phone');
+      await sync(machines, 'older phone');
+    };
+
+    it('let out again, with an older phone syncing before the two machines do', async () => {
+      const machines = await limited();
+      await machines[0].store.setGroups('shop', 'KEY', null);
+      await relayedTwice(machines);
+      expect(await machines[0].store.read('shop', 'KEY')).toBe(VALUE);
+      // The other machine keeps the limit until it hears that it was lifted.
+      expect(machines[1].store.groupsOf('shop', 'KEY')).toEqual(['g1']);
+      await sync(machines);
+      for (const { store } of machines) {
+        expect(await store.read('shop', 'KEY')).toBe(VALUE);
+        expect(store.groupsOf('shop', 'KEY')).toBeNull();
+      }
+    });
+
+    it('deleted and added again', async () => {
+      const machines = await limited();
+      await machines[0].store.delete('shop', 'KEY');
+      later();
+      await machines[0].store.replaceValue('shop', 'KEY', 'added again');
+      await relayedTwice(machines);
+      await sync(machines);
+      for (const { store } of machines) expect(await store.read('shop', 'KEY')).toBe('added again');
+    });
+
+    it('still deletes it everywhere when the person deletes it', async () => {
+      const machines = await limited();
+      await machines[0].store.delete('shop', 'KEY');
+      await relayedTwice(machines);
+      await sync(machines);
+      for (const { store } of machines) expect(store.has('shop', 'KEY')).toBe(false);
+    });
+
+    it('a 1Password reference let out again', async () => {
+      const machines = await limited();
+      await machines[0].store.setReference('shop', 'KEY', 'op://Dev/Shop/key');
+      await sync(machines);
+      await machines[0].store.setGroups('shop', 'KEY', null);
+      await relayedTwice(machines);
+      await sync(machines);
+      for (const { store } of machines) expect(store.listReferences()).toMatchObject([{ name: 'KEY', reference: 'op://Dev/Shop/key' }]);
+      expect(machines[1].store.groupsOf('shop', 'KEY')).toBeNull();
+    });
+
+    it.each(['ahead', 'behind'])('let out on a machine whose clock is 10 minutes %s of the other', async side => {
+      const machines = await limited(10 * MINUTE);
+      const [here, there] = side === 'ahead' ? machines : [...machines].reverse();
+      await here.store.setGroups('shop', 'KEY', null);
+      for (let round = 0; round < 3; round++) await sync(machines);
+      expect(await here.store.read('shop', 'KEY')).toBe(VALUE);
+      later(10 * MINUTE);
+      await sync(machines);
+      for (const { store } of [here, there]) {
+        expect(await store.read('shop', 'KEY')).toBe(VALUE);
+        expect(store.groupsOf('shop', 'KEY')).toBeNull();
+      }
+    });
+
+    it('made for one group on a machine a little ahead, then let out on the other', async () => {
+      const [ahead, here] = [await machine(undefined, 4 * MINUTE), await machine()];
+      await ahead.store.replaceValue('shop', 'KEY', VALUE, false, ['g1']);
+      await sync([ahead, here]);
+      await here.store.setGroups('shop', 'KEY', null);
+      await relayedTwice([ahead, here]);
+      await sync([ahead, here]);
+      for (const { store } of [ahead, here]) expect(await store.read('shop', 'KEY')).toBe(VALUE);
+    });
   });
 
   it('from 1Password, fills under its live lease, and a lease started while strict keeps it strict', async () => {

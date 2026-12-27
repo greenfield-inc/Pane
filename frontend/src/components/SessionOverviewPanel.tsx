@@ -13,8 +13,9 @@ import type { ToolPanelType } from '../../../shared/types/panels';
 import { Button } from './ui/Button';
 import { Bone, LoadingStatus, Skeleton, SkeletonSwap } from './ui/Skeleton';
 import { Input } from './ui/Input';
+import { WorktreeDownload } from './documents/DownloadButton';
 import { SessionStatusPage } from './SessionStatusPage';
-import { openBesideChat, useSessionStatusPage } from '../hooks/useSessionStatusPage';
+import { openBesideChat, useSessionStatusPage, SESSION_STATUS_PAGE } from '../hooks/useSessionStatusPage';
 import { cn } from '../utils/cn';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { useNavigationStore } from '../stores/navigationStore';
@@ -290,6 +291,7 @@ export function SessionOverviewPanel({ record, folderSessionId, overview, error,
           <button type="button" aria-label="Refresh Session overview" title="Refresh" onClick={() => void onRefresh()} className={OVERVIEW_ACTION}><RefreshCw className="h-3.5 w-3.5" /></button>
           <button type="button" aria-label={editing ? 'Cancel renaming Session' : 'Rename Session'} title={editing ? 'Cancel renaming' : 'Rename Session'} onClick={() => setEditing(value => !value)} className={cn('needs-full-access', OVERVIEW_ACTION)}>{editing ? <X className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}</button>
           {statusPage && <>
+            {showPage && <WorktreeDownload sessionId={folderSessionId} filePath={SESSION_STATUS_PAGE} />}
             <button type="button" aria-label="Open as a browser tab" title="Open as a browser tab" className={OVERVIEW_ACTION}
               onClick={() => void openBesideChat(folderSessionId, statusPage).catch((cause: unknown) => console.error('[SessionOverview] Did not open the status page beside chat:', cause))}>
               <PanelRight className="h-3.5 w-3.5" />

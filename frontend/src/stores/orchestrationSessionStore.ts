@@ -42,6 +42,11 @@ interface OrchestrationSessionState {
    * the app made itself or a create's own: how a page or a create under way tells you moved on.
    */
   personSelections: number;
+  /**
+   * The Session the person last opened (a row, search, a notification, a link), a new object each
+   * time: the sidebar shows the tile that lists it. Not one a resting cursor settled on by itself.
+   */
+  opened: { sessionId: string } | null;
   selectionVisits: Record<string, number>;
   /** Bumps on every host switch, so host-scoped UI state (such as a pending Undo) can tell hosts apart. */
   hostRevision: number;
@@ -210,6 +215,7 @@ function landedState(state: OrchestrationSessionState, { sessionId, quiet }: { s
     quietSessionId: quiet ? sessionId : undefined,
     selectionRevision: state.selectionRevision + 1,
     personSelections: state.personSelections + 1,
+    opened: quiet ? state.opened : { sessionId },
     selectionVisits: { ...state.selectionVisits, [sessionId]: (state.selectionVisits[sessionId] ?? 0) + 1 },
     selectionError: null,
   };
@@ -251,6 +257,7 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
   selectionError: null,
   selectionRevision: 0,
   personSelections: 0,
+  opened: null,
   selectionVisits: {},
   hostRevision: 0,
   cursorSessionId: undefined,
@@ -305,7 +312,7 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
     const resume = options?.resume !== false;
     const listsBefore = listsApplied;
     // What the cursor showed becomes the selection in the same render: the tile keeps it.
-    set(state => ({ selectedSessionId: intended.id, cursorSessionId: undefined, quietSessionId: resume ? undefined : intended.id, selectionRevision: state.selectionRevision + 1, personSelections: state.personSelections + 1, availability: 'ready', error: null, selectionError: null }));
+    set(state => ({ selectedSessionId: intended.id, cursorSessionId: undefined, quietSessionId: resume ? undefined : intended.id, selectionRevision: state.selectionRevision + 1, personSelections: state.personSelections + 1, opened: resume ? { sessionId: intended.id } : state.opened, availability: 'ready', error: null, selectionError: null }));
     try {
       const result = await openSessionView({ sessionId: intended.id, internalSessionId: intended.internalSessionId, hostId }, { select: true, resume });
       // `resume: false` leaves it to main (#1777 review F-2). The chat stops being quiet only when main
@@ -438,9 +445,10 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
     }
     const generation = ++operationGeneration;
     pendingSelectionGeneration = generation;
-    set(state => ({ selectionRevision: state.selectionRevision + 1, personSelections: state.personSelections + (options?.automatic ? 0 : 1),
-      selectionError: null, cursorSessionId: undefined, quietSessionId: undefined }));
     const intended = get().sessions.find(session => session.id === selector.sessionId || session.name === selector.name);
+    const openedId = options?.automatic ? undefined : intended?.id ?? selector.sessionId;
+    set(state => ({ selectionRevision: state.selectionRevision + 1, personSelections: state.personSelections + (options?.automatic ? 0 : 1),
+      opened: openedId ? { sessionId: openedId } : state.opened, selectionError: null, cursorSessionId: undefined, quietSessionId: undefined }));
     if (intended && !isArchivedOrchestrationSession(intended)) {
       set(state => ({ selectedSessionId: intended.id, availability: 'ready', error: null, selectionError: null,
         selectionVisits: { ...state.selectionVisits, [intended.id]: (state.selectionVisits[intended.id] ?? 0) + 1 } }));

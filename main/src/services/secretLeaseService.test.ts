@@ -34,7 +34,7 @@ function fakeOp(items: Record<string, string>) {
 }
 
 /** A saved machine that keeps what the desktop pushes in its own lease store. */
-async function fakeHost(name: string, clock: { now: number }, options: { online?: boolean; refuse?: string; memoryOnly?: boolean } = {}) {
+async function fakeHost(name: string, clock: { now: number }, options: { online?: boolean; refuse?: string; memoryOnly?: boolean; groups?: boolean } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-lease-host-'));
   dirs.push(dir);
   const store = new SecretLeaseStore({ directory: dir, values: fileSecretBackend(path.join(dir, 'secrets.json'), plain), now: () => clock.now });
@@ -51,7 +51,7 @@ async function fakeHost(name: string, clock: { now: number }, options: { online?
         return { ok: true, lease: await store.grant({ ...pushed, secrets: pushedSecrets(pushed) }) };
       }
       if (channel === 'secrets:lease:end') return { ok: true, ended: await store.end(decodeBoundary(args[0], leaseEndSchema).id) };
-      if (channel === 'secrets:lease:list') return { leases: store.list(), memoryOnly: options.memoryOnly ?? false, refusal: null };
+      if (channel === 'secrets:lease:list') return { leases: store.list(), memoryOnly: options.memoryOnly ?? false, refusal: null, ...(options.groups && { groups: true }) };
       throw new Error(`unexpected ${channel}`);
     },
   };
@@ -123,6 +123,26 @@ describe('SecretLeaseService', () => {
     await secrets.setSites('stripe', 'STRIPE_KEY', ['https://connect.stripe.com']);
     await service.start({ project: 'stripe', names: ['STRIPE_KEY'], machines: [], requestedBy: 'Settings', renews: started.leaseId });
     expect((await devbox.store.readLogin('stripe', 'STRIPE_KEY'))?.sites).toEqual(['https://connect.stripe.com']);
+    service.dispose();
+  });
+
+  it('leases a secret kept to some groups only to a machine that keeps the limit, and ends one there when the limit comes later', async () => {
+    const clock = { now: Date.parse('2026-11-18T12:00:00Z') };
+    const devbox = await fakeHost('devbox', clock, { groups: true });
+    const old = await fakeHost('old-box', clock);
+    const { service, secrets } = await desktop(clock, [devbox.link, old.link], ITEMS);
+    await secrets.setReference('stripe', 'STRIPE_KEY', 'op://Dev/Stripe/credential');
+    const request = { project: 'stripe', names: ['STRIPE_KEY'], machines: ['devbox-id', 'old-box-id'], requestedBy: 'Settings' };
+    await service.start(request);
+    expect([devbox.store.list().length, old.store.list().length]).toEqual([1, 1]);
+
+    await secrets.setGroups('stripe', 'STRIPE_KEY', ['g1']);
+    await service.endWhereGroupsUnknown();
+    expect([devbox.store.list().length, old.store.list().length]).toEqual([1, 0]);
+
+    const again = await service.start(request);
+    expect(again.refused).toEqual([{ machine: 'old-box', reason: 'Pane on old-box needs an update to keep this secret to its groups' }]);
+    expect(old.store.list()).toEqual([]);
     service.dispose();
   });
 

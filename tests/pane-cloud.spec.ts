@@ -82,7 +82,7 @@ async function openCloud(page: Page, state: Partial<PaneCloudState> = {}, saved:
   await page.setViewportSize({ width: 1440, height: 900 });
   await installElectronApiMock(page, {
     platform: 'darwin',
-    initialConfig: { appearanceMode: 'light', sessionProfilesEnabled: true, sessionGroupsEnabled: true, paneCloudEnabled: state.on !== false, paneCloudService: 'https://history.example' },
+    initialConfig: { appearanceMode: 'light', sessionProfilesEnabled: true, sessionGroupsEnabled: true, paneCloudService: 'https://history.example' },
   });
   await page.addInitScript(({ sessions, groups, initial, saved, outOf }: { outOf: NonNullable<PaneCloudAsk['out']>; sessions: ReturnType<typeof session>[]; groups: SessionGroup[]; initial: PaneCloudState; saved: typeof SAVED }) => {
     let cloud = initial;
@@ -121,7 +121,7 @@ async function openCloud(page: Page, state: Partial<PaneCloudState> = {}, saved:
         change: (change: PaneCloudChange, yes?: PaneCloudAsk[]) => {
           if (change.kind === 'answer') {
             calls.push(`${change.yes ? 'yes' : 'no'} ${change.sessions.join()} ${change.organization}`);
-            cloud = { ...cloud, ask: change.yes || !cloud.ask ? undefined : { ...cloud.ask, fresh: false } };
+            cloud = { ...cloud, asks: change.yes ? [] : cloud.asks?.map(ask => ({ ...ask, fresh: false })) };
           }
           if (change.kind === 'keep') { calls.push(`keep ${change.sessions.join()}`); cloud = { ...cloud, stopped: [] }; }
           if (change.kind !== 'rule') { changed(); return ok([]); }
@@ -130,6 +130,9 @@ async function openCloud(page: Page, state: Partial<PaneCloudState> = {}, saved:
           if (change.to && !said(yes, ask)) return refuse(ask);
           calls.push(`rule ${change.group} ${change.to}`);
           for (const item of groups) if (item.id === change.group) item.save = { to: change.to, at: 2 };
+          cloud = { ...cloud, agreed: [...cloud.agreed.filter(id => id !== change.group), ...change.to ? [change.group] : []] };
+          move(members.map(one => one.id), change.to);
+          window.dispatchEvent(new CustomEvent('orchestration-sessions-changed', { detail: { sessionId: '', kind: 'updated', selectionChanged: false } }));
           changed();
           return ok([]);
         },
@@ -158,7 +161,7 @@ async function openCloud(page: Page, state: Partial<PaneCloudState> = {}, saved:
     outOf: out,
     saved: { ...SAVED, ...saved },
     groups: [group('storefront', 'Storefront', 0, '#3c7aa8', 'acme'), group('personal', 'Personal', 1, '#4b8467', null)],
-    initial: { on: true, available: true, signedIn: MAYA, names: NAMES, neverProjects: [], ...state },
+    initial: { available: true, agreed: ['storefront'], signedIn: MAYA, names: NAMES, neverProjects: [], ...state },
   });
   await gotoApp(page);
 }
@@ -167,21 +170,35 @@ async function openCloud(page: Page, state: Partial<PaneCloudState> = {}, saved:
 const calls = (page: Page) => page.evaluate(() => (window as Window & { cloudCalls?: string[] }).cloudCalls);
 // SAFETY: as above.
 const setState = (page: Page, next: Partial<PaneCloudState>) => page.evaluate(value => (window as Window & { cloudState?: (next: Partial<PaneCloudState>) => void }).cloudState?.(value), next);
+const panel = (page: Page) => page.getByTestId('group-cloud');
+const toggle = (page: Page) => panel(page).getByRole('switch');
+const cloudRow = (page: Page) => page.getByTestId('session-group-page').getByRole('button', { name: /^Pane Cloud/ });
+/** A group's page, with Pane Cloud open beside it. */
+async function openPanel(page: Page, groupId: string) {
+  await pickTile(page, groupId);
+  await pickTile(page, groupId);
+  await cloudRow(page).click();
+}
+const pickTile = (page: Page, groupId: string) => page.getByTestId(`session-group-tile-${groupId}`).getByRole('tab').click();
 const row = (page: Page, name: string) => page.locator('[data-sidebar-row]').filter({ hasText: name });
 
 test('the cloud after a name tells the truth about each Session, and a Session that isn’t saved has none', async ({ page }) => {
   await openCloud(page);
+  await pickTile(page, 'storefront');
   const words = (name: string) => row(page, name).getByTestId('session-cloud');
   await expect(words('Pay button')).toHaveAttribute('aria-label', 'Saved to Acme. Everyone there can read it.');
   await expect(words('Search is slow')).toHaveAttribute('aria-label', 'Waiting to save to Acme: can’t reach the history service. Not included: what runs on mini.');
   await expect(words('Chart export')).toHaveAttribute('aria-label', 'Not saved to Acme: it has a Pane in Clinic, which is never saved to Pane Cloud.');
-  await expect(words('Holiday card')).toHaveCount(0);
   await words('Pay button').hover();
   await expect(page.getByRole('tooltip')).toContainText('Saved to Acme. Everyone there can read it.');
+  await pickTile(page, 'personal');
+  await expect(row(page, 'Holiday card')).toBeVisible();
+  await expect(words('Holiday card')).toHaveCount(0);
 });
 
 test('moving a Session into a saving group asks first, and No leaves it where it is', async ({ page }) => {
   await openCloud(page);
+  await pickTile(page, 'personal');
   const move = () => row(page, 'Holiday card').getByRole('button', { name: /^Open Session/ }).dragTo(page.getByTestId('session-group-tile-storefront'));
   await move();
   const dialog = page.getByRole('dialog', { name: 'Save “Holiday card photos” to Acme?' });
@@ -202,9 +219,11 @@ test('Move to group in a Session’s menu asks first and offers to delete, as dr
     await page.getByRole('menuitem', { name: 'Move to group' }).click();
     await page.getByRole('menuitemradio', { name: group }).click();
   };
+  await pickTile(page, 'personal');
   await pick('Holiday card', 'Storefront');
   await page.getByRole('dialog', { name: 'Save “Holiday card photos” to Acme?' }).getByRole('button', { name: 'Move and save' }).click();
   await expect.poll(() => calls(page)).toEqual(['move cards storefront']);
+  await pickTile(page, 'storefront');
   await pick('Pay button', 'Personal');
   await expect(page.getByRole('dialog', { name: '“Pay button charges twice” is no longer saved to Acme' })).toBeVisible();
   expect(await calls(page)).toEqual(['move cards storefront', 'move pay personal']);
@@ -212,10 +231,8 @@ test('Move to group in a Session’s menu asks first and offers to delete, as dr
 
 test('a list that changed while the question was open is asked again', async ({ page }) => {
   await openCloud(page);
-  await page.getByTestId('session-group-tile-personal').getByRole('tab').click();
-  await page.getByTestId('session-group-tile-personal').getByRole('tab').click();
-  await page.getByTestId('session-group-page').getByTestId('save-rule').click();
-  await page.getByRole('menuitem', { name: /Saved to Acme/ }).or(page.getByRole('menuitemradio', { name: /Saved to Acme/ })).click();
+  await openPanel(page, 'personal');
+  await toggle(page).click();
   const dialog = page.getByRole('dialog', { name: 'Save Personal’s Sessions to Acme?' });
   await expect(dialog.getByRole('listitem')).toHaveText(['Holiday card photos', 'Plan the trip']);
   await page.evaluate(() => {
@@ -236,22 +253,23 @@ test('a new group starts as not saved, and says so', async ({ page }) => {
   await page.getByLabel('Group name').fill('Orders');
   await expect(page.getByTestId('new-group-dialog')).toContainText('Its Sessions aren’t saved to Pane Cloud.');
   await page.getByRole('button', { name: 'Create group' }).click();
-  await expect(page.getByTestId('session-group-page').getByTestId('save-rule')).toHaveText('Not saved');
+  await expect(cloudRow(page)).toContainText('Not saved');
   expect(await calls(page)).toEqual([]);
 });
 
 test('organizations go by their key and show their name as given: two alike stay apart, and an unknown one shows no key', async ({ page }) => {
   await openCloud(page, { signedIn: { ...MAYA, organizations: ['acme', 'org-2'] }, names: [...NAMES, { key: 'org-2', name: 'Acme' }] });
   await expect(page.getByTestId('cloud-nav')).toHaveText(['AAcme', 'AAcme']);
-  await page.getByTestId('session-group-tile-personal').getByRole('tab').click();
-  await page.getByTestId('session-group-tile-personal').getByRole('tab').click();
-  await page.getByTestId('session-group-page').getByTestId('save-rule').click();
-  await page.getByRole('menuitem', { name: /Saved to Acme/ }).or(page.getByRole('menuitemradio', { name: /Saved to Acme/ })).nth(1).click();
+  await openPanel(page, 'personal');
+  await panel(page).getByRole('combobox', { name: 'Organization' }).click();
+  await page.getByRole('option', { name: 'Acme' }).nth(1).click();
+  expect(await calls(page)).toEqual([]);
+  await toggle(page).click();
   await page.getByRole('dialog', { name: 'Save Personal’s Sessions to Acme?' }).getByRole('button', { name: 'Save to Acme' }).click();
   await expect.poll(() => calls(page)).toEqual(['rule personal org-2']);
   await setState(page, { names: [{ key: 'acme', name: 'acme labs' }] });
   await expect(page.getByTestId('cloud-nav').first()).toHaveText('aacme labs');
-  await expect(page.getByTestId('save-rule')).toHaveText('Saved to an organization');
+  await expect(cloudRow(page)).toContainText('Saved to an organization');
   await expect(page.locator('body')).not.toContainText('org-2');
 });
 
@@ -274,6 +292,7 @@ test('a delete that didn’t happen says others can still read it', async ({ pag
 
 test('moving a Session out happens at once, then offers to delete what was saved', async ({ page }) => {
   await openCloud(page);
+  await pickTile(page, 'storefront');
   await row(page, 'Pay button').getByRole('button', { name: /^Open Session/ }).dragTo(page.getByTestId('session-group-tile-personal'));
   const dialog = page.getByRole('dialog', { name: '“Pay button charges twice” is no longer saved to Acme' });
   await expect(dialog).toBeVisible();
@@ -283,17 +302,16 @@ test('moving a Session out happens at once, then offers to delete what was saved
   expect(await calls(page)).toEqual(['move pay personal', 'delete pay acme']);
 });
 
-test('Sessions a rule from another computer would save are listed first, once, and Settings keeps the way back', async ({ page }) => {
-  await openCloud(page, { ask: { organization: 'acme', sessions: [{ id: 'cards', name: 'Holiday card photos' }, { id: 'trip', name: 'Plan the trip (archived)' }], fresh: true } });
+test('Sessions a rule from another computer would save are listed first, once, and the group’s page keeps the way back', async ({ page }) => {
+  await openCloud(page, { asks: [{ organization: 'acme', sessions: [{ id: 'cards', name: 'Holiday card photos' }, { id: 'trip', name: 'Plan the trip (archived)' }], fresh: true }] });
   const dialog = page.getByRole('dialog', { name: 'Save 2 Sessions to Acme?' });
   await expect(dialog.getByRole('listitem')).toHaveText(['Holiday card photos', 'Plan the trip (archived)']);
   await expect(dialog).toContainText('Nothing is sent before you say yes.');
   await dialog.getByRole('button', { name: 'Not now' }).click();
   await expect.poll(() => calls(page)).toEqual(['no cards,trip acme']);
   await expect(dialog).toBeHidden();
-  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
-  await page.getByRole('button', { name: /^Privacy/ }).click();
-  await page.getByRole('button', { name: 'Review' }).click();
+  await openPanel(page, 'storefront');
+  await panel(page).getByRole('button', { name: 'Review' }).click();
   await dialog.getByRole('button', { name: 'Save to Acme' }).click();
   await expect.poll(() => calls(page)).toEqual(['no cards,trip acme', 'yes cards,trip acme']);
   await expect(page.getByRole('button', { name: 'Review' })).toHaveCount(0);
@@ -307,30 +325,104 @@ test('a Session that a never-saved project took out offers to delete what was se
   await expect(dialog).toBeHidden();
 });
 
-test('a group’s page says its rule, and changing it lists the Sessions that start being saved', async ({ page }) => {
+test('a group’s page says whether it is saved, and turning it on lists the Sessions that start being saved', async ({ page }) => {
   await openCloud(page);
-  await page.getByTestId('session-group-tile-personal').getByRole('tab').click();
-  await page.getByTestId('session-group-tile-personal').getByRole('tab').click();
-  const rule = page.getByTestId('session-group-page').getByTestId('save-rule');
-  await expect(rule).toHaveText('Not saved');
-  await rule.click();
-  await page.getByRole('menuitem', { name: /Saved to Acme/ }).or(page.getByRole('menuitemradio', { name: /Saved to Acme/ })).click();
+  await expect(page.getByTestId('session-group-tile-storefront').getByTestId('session-group-cloud')).toBeVisible();
+  await expect(page.getByTestId('session-group-tile-personal').getByTestId('session-group-cloud')).toHaveCount(0);
+  await openPanel(page, 'personal');
+  await expect(cloudRow(page)).toContainText('Not saved');
+  await expect(panel(page)).toContainText('Before anything is sent, Pane lists the Sessions and who can read them.');
+  await toggle(page).click();
   const dialog = page.getByRole('dialog', { name: 'Save Personal’s Sessions to Acme?' });
   await expect(dialog.getByRole('listitem')).toHaveText(['Holiday card photos', 'Plan the trip']);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(toggle(page)).not.toBeChecked();
+  expect(await calls(page)).toEqual([]);
+  await toggle(page).click();
   await dialog.getByRole('button', { name: 'Save to Acme' }).click();
-  await expect(rule).toHaveText('Saved to Acme');
+  await expect(toggle(page)).toBeChecked();
+  await expect(cloudRow(page)).toContainText('Saved to Acme, 2 Sessions');
+  await expect(panel(page)).toContainText('Sessions you start here are saved too.');
   expect(await calls(page)).toEqual(['rule personal acme']);
+});
+
+test('beside the page each Session says whether it is saved and why not, and turning it off offers to delete', async ({ page }) => {
+  await openCloud(page);
+  await openPanel(page, 'storefront');
+  await expect(cloudRow(page)).toContainText('Saved to Acme, 1 Session, 1 waiting, 1 left out');
+  await expect(panel(page).getByRole('listitem')).toHaveText([
+    'Pay button charges twiceSaved',
+    'Search is slowcan’t reach the history serviceNot included: what runs on miniWaiting',
+    'Chart exportLeft out: it has a Pane in Clinic, which is never saved to Pane CloudNot saved',
+  ]);
+  await toggle(page).click();
+  await expect(page.getByRole('dialog', { name: '2 Sessions are no longer saved to Acme' })).toBeVisible();
+  expect(await calls(page)).toEqual(['rule storefront null']);
+  await page.getByRole('button', { name: 'Keep it' }).click();
+  await expect(cloudRow(page)).toContainText('Not saved');
+});
+
+test('someone signed out signs in beside the page, and the question opens by itself', async ({ page }) => {
+  await openCloud(page, { signedIn: undefined, agreed: [] });
+  await openPanel(page, 'personal');
+  await expect(panel(page)).toContainText('You sign in here first.');
+  await toggle(page).click();
+  const form = panel(page).getByRole('form', { name: 'Sign in to Pane Cloud' });
+  await expect(form.getByLabel('Service address')).toHaveValue('https://history.example');
+  await form.getByRole('button', { name: 'Cancel' }).click();
+  await expect(form).toHaveCount(0);
+  await toggle(page).click();
+  await form.getByRole('button', { name: 'Sign in with GitHub' }).click();
+  await expect(panel(page).getByTestId('pane-cloud-code')).toContainText('ABCD-1234');
+  await panel(page).getByRole('button', { name: 'Open GitHub' }).click();
+  expect(await calls(page)).toEqual(['open https://github.com/login/device']);
+  await setState(page, { signIn: undefined, signedIn: MAYA });
+  const dialog = page.getByRole('dialog', { name: 'Save Personal’s Sessions to Acme?' });
+  await dialog.getByRole('button', { name: 'Save to Acme' }).click();
+  await expect(cloudRow(page)).toContainText('Saved to Acme, 2 Sessions');
+  expect(await calls(page)).toEqual(['open https://github.com/login/device', 'rule personal acme']);
+});
+
+test('after signing in, someone in several organizations picks one first; a sign-in that failed says why', async ({ page }) => {
+  await openCloud(page, { signedIn: undefined, agreed: [] });
+  await openPanel(page, 'personal');
+  await toggle(page).click();
+  await setState(page, { signIn: { error: 'the code ran out' } });
+  await expect(panel(page).getByRole('alert')).toHaveText('Not signed in: the code ran out');
+  await setState(page, { signIn: undefined, signedIn: { ...MAYA, organizations: ['acme', 'globex'] }, names: [...NAMES, { key: 'globex', name: 'Globex' }] });
+  await panel(page).getByRole('combobox', { name: 'Organization' }).click();
+  await page.getByRole('option', { name: 'Globex' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await toggle(page).click();
+  await page.getByRole('dialog', { name: 'Save Personal’s Sessions to Globex?' }).getByRole('button', { name: 'Save to Globex' }).click();
+  await expect.poll(() => calls(page)).toEqual(['rule personal globex']);
+});
+
+test('a saving group says when sign-in ended, when the service can’t be reached, and when it was turned on elsewhere', async ({ page }) => {
+  await openCloud(page, { signedIn: undefined });
+  await openPanel(page, 'storefront');
+  await expect(cloudRow(page)).toContainText('Sign in to save to Acme');
+  await expect(panel(page).getByRole('form', { name: 'Sign in to Pane Cloud' })).toContainText('Nothing is sent from this computer until you do.');
+  await setState(page, { signedIn: MAYA, unreachable: true });
+  await expect(cloudRow(page)).toContainText('Saved to Acme, which can’t be reached now');
+  await expect(panel(page).getByRole('status')).toContainText('It keeps trying');
+  await setState(page, { unreachable: undefined, agreed: [] });
+  await expect(panel(page)).toContainText('Pane asks about each Session you start on this computer.');
+  await panel(page).getByRole('button', { name: 'Save new ones without asking' }).click();
+  await page.getByRole('dialog', { name: 'Save Storefront’s Sessions to Acme?' }).getByRole('button', { name: 'Save to Acme' }).click();
+  await expect.poll(() => calls(page)).toEqual(['rule storefront acme']);
+  await panel(page).getByRole('button', { name: 'See what Acme sees' }).click();
+  await expect(page.getByTestId('cloud-page')).toBeVisible();
+  await expect(page.getByTestId('session-group-page')).toHaveCount(0);
 });
 
 test('the question says who can read it, now or later, and which Session stays out and why', async ({ page }) => {
   await openCloud(page, {}, {}, [{ name: 'Plan the trip', reason: 'it has a Pane in Clinic, which is never saved to Pane Cloud' }]);
-  await page.getByTestId('session-group-tile-personal').getByRole('tab').click();
-  await page.getByTestId('session-group-tile-personal').getByRole('tab').click();
-  await page.getByTestId('session-group-page').getByTestId('save-rule').click();
-  await page.getByRole('menuitem', { name: /Saved to Acme/ }).or(page.getByRole('menuitemradio', { name: /Saved to Acme/ })).click();
+  await openPanel(page, 'personal');
+  await toggle(page).click();
   const dialog = page.getByRole('dialog', { name: 'Save Personal’s Sessions to Acme?' });
   await expect(dialog).toContainText('Everyone in Acme, now or later, will be able to read them');
-  await expect(dialog).toContainText('Agent Farm’s record of each launch, which names this computer, your user name and folders');
+  await expect(dialog).toContainText('Agent Farm’s record of each launch, which names this computer, your user name, folders and the agent’s account email');
   await expect(dialog).toContainText('Agents in Sessions saved to Acme can search them too.');
   await expect(dialog).toContainText('This starts with “Holiday card photos”.');
   await expect(dialog).toContainText('“Plan the trip” stays out: it has a Pane in Clinic, which is never saved to Pane Cloud.');
@@ -347,12 +439,13 @@ test('Settings › Privacy shows the code to enter on GitHub, then who is signed
   await expect(page.getByTestId('pane-cloud-code')).toHaveCount(0);
 });
 
-test('with the switch off nothing speaks of it, and it isn’t offered when Agent Farm can’t save', async ({ page }) => {
-  await openCloud(page, { on: false, available: false });
+test('nothing speaks of it when Agent Farm can’t save', async ({ page }) => {
+  await openCloud(page, { available: false });
   await page.getByTestId('session-group-tile-storefront').getByRole('tab').click();
   await page.getByTestId('session-group-tile-storefront').getByRole('tab').click();
   await expect(page.getByTestId('session-group-page')).toBeVisible();
-  await expect(page.getByTestId('save-rule')).toHaveCount(0);
+  await expect(cloudRow(page)).toHaveCount(0);
+  await expect(page.getByTestId('session-group-cloud')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
   for (const category of [/^Privacy/, /^Advanced/]) {
@@ -472,12 +565,12 @@ test('a Session the service did not delete stays, and the question says others c
   await expect(page.getByTestId('cloud-row')).toHaveCount(1);
 });
 
-test('an organization has a row only while Pane Cloud is on and signed in', async ({ page }) => {
+test('an organization has a row only while signed in to Pane Cloud', async ({ page }) => {
   await openCloud(page);
   await page.getByTestId('cloud-nav').click();
   await expect(page.getByTestId('cloud-page')).toBeVisible();
   await setState(page, { signedIn: undefined });
   await expect(page.getByTestId('cloud-nav')).toHaveCount(0);
-  await setState(page, { on: false });
+  await setState(page, { available: false });
   await expect(page.getByTestId('cloud-page')).toHaveCount(0);
 });

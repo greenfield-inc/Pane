@@ -61,7 +61,7 @@ export class SavedSessionReader {
   }
 
   private async read(organization: string, route: string, body?: SearchBody): Promise<Buffer> {
-    if (!this.cloud.state().on) throw new PaneError('ERR_PANE_CLOUD_OFF', 'Pane Cloud is off on this computer.', 'Turn it on in Settings › Advanced › Experimental.');
+    if (!this.cloud.state().available) throw new PaneError('ERR_PANE_CLOUD_OFF', 'This Pane’s Agent Farm can’t read saved Sessions.', 'Update Pane, then try again.');
     const signIn = this.cloud.signIn;
     const signedOut = () => new PaneError(SAVED_PROBLEMS.signedOut, 'This computer is signed out of Pane Cloud.', 'Sign in under Settings › Privacy.');
     if (!signIn) throw signedOut();

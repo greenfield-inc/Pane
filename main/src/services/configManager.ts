@@ -225,7 +225,6 @@ export class ConfigManager extends EventEmitter {
       chatTabsEnabled: true,
       notesEnabled: false,
       sessionGroupsEnabled: false,
-      paneCloudEnabled: false,
       sessionWorkersEnabled: false,
       sessionWorkersInExistingEnabled: false,
       remoteScreenEnabled: false,
