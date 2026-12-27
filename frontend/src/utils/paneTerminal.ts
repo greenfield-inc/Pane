@@ -280,6 +280,11 @@ export function createPaneTerminal(
 export function attachPaneTerminalKeys(terminal: Terminal, keyboard: PaneTerminalKeyboard, host: PaneTerminalHost): void {
   trackPaneTerminalKeyboard(terminal, keyboard);
   terminal.attachCustomKeyEventHandler(event => {
+    // xterm needs the IME's 229 keydown to read edits such as punctuation
+    // from the textarea. Its keyup would send a stray Windows key record.
+    if (event.keyCode === 229) return event.type === 'keydown';
+    // Enter can accept a prediction. Encoding it would also send the unfinished word.
+    if (event.isComposing) return false;
     syncOptionAsMeta(terminal, event);
     return handleTerminalKey(event, terminal, host);
   });
