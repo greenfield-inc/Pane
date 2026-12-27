@@ -137,14 +137,15 @@ describe('interactive terminal close check', () => {
     await expect(check()).resolves.toEqual({ state: 'running', names: ['pwsh.exe'] });
     const bash = [{ ...shell, executable: 'bash.exe' }, { ...child, executable: 'bash.exe' }];
     read.mockResolvedValue(bash);
-    const snapshot = vi.spyOn(terminalPanelManager, 'getTerminalSnapshot');
-    snapshot.mockReturnValue(partial({ screenText: 'Waiting for your input\n  gpt-5.1-codex · ~/src/C#' }));
+    const snapshot = vi.spyOn(terminalPanelManager, 'getTerminalSnapshot')
+      .mockReturnValue(partial({ screenText: 'user@pc MINGW64 ~/work\n$ ' }));
+    const line = vi.spyOn(terminalPanelManager, 'getCleanTerminalScrollback').mockResolvedValue(null);
     await expect(check()).resolves.toEqual({ state: 'unknown' });
-    snapshot.mockReturnValue(partial({ screenText: 'user@pc MINGW64 ~/work\n$ ' }));
+    line.mockResolvedValue('  gpt-5.1-codex · ~/src/C#');
+    await expect(check()).resolves.toEqual({ state: 'unknown' });
+    line.mockResolvedValue('$ ');
     await expect(check()).resolves.toEqual({ state: 'idle' });
-    vi.spyOn(terminalPanelManager, 'waitForTerminalState').mockImplementationOnce(async () => {
-      snapshot.mockReturnValue(partial({ isAlternateScreen: true, screenText: 'Waiting for your input' }));
-    });
+    snapshot.mockReturnValue(partial({ isAlternateScreen: true }));
     await expect(check()).resolves.toEqual({ state: 'unknown' });
     read.mockResolvedValue([...bash, { pid: 44, parentPid: 43, uid: null, executable: 'C:\\Windows\\ssh.exe' }]);
     await expect(check()).resolves.toEqual({ state: 'running', names: ['ssh.exe'] });

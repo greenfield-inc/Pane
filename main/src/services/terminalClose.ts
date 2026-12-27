@@ -20,11 +20,11 @@ async function windowsProcesses(pid: number, id: string): Promise<TerminalCloseC
     const programs = programsUnderShell(table, pid, gitBash);
     if (programs.length) return running(table.filter(row => programs.includes(row.pid)).map(row => row.executable));
     // Git Bash scripts can launch an agent outside the Windows process tree.
-    // Flush pending output and require a prompt on its own line. An agent's
-    // footer can end with a path like ~/src/C#.
-    if (gitBash) await terminalPanelManager.waitForTerminalState(id);
+    // Read the last line live: a failed refresh can leave an old prompt in
+    // the cached snapshot. A footer ending in a path like ~/src/C# is ambiguous.
+    const lastLine = gitBash ? await terminalPanelManager.getCleanTerminalScrollback(id, 1) : null;
     const snapshot = terminalPanelManager.getTerminalSnapshot(id);
-    if (gitBash && (snapshot?.isAlternateScreen || !/(?:^|\n)\s*[$#]$/u.test(snapshot?.screenText?.trimEnd() ?? ''))) {
+    if (gitBash && (!snapshot || snapshot.isAlternateScreen || !/^[$#]$/u.test(lastLine?.trim() ?? ''))) {
       return { state: 'unknown' };
     }
     if (!snapshot?.agentType) break;
