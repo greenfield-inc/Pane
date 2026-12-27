@@ -253,8 +253,19 @@ test('step 1 lists the agents this computer supports and links a missing one to 
     .toContain('https://antigravity.google/docs/getting-started');
   await expect(dialog.getByText(/permission prompts off/)).toHaveCount(0);
 
+  const saved = await page.evaluateHandle(() => {
+    const agents: Record<string, string> = {};
+    window.electronAPI.paneChat.setAgent = async agent => { agents.default = agent; return { success: true }; };
+    Object.assign(window.electronAPI, {
+      orchestrationSessions: {
+        setAgent: async (_selector: OrchestrationSessionSelector, agent: string) => { agents.session = agent; return { success: true }; },
+      },
+    });
+    return agents;
+  });
   await dialog.getByRole('button', { name: 'Pi', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Open your project' })).toBeVisible();
+  expect(await saved.jsonValue()).toEqual({ default: 'pi', session: 'pi' });
 });
 
 test('step 2 counts the sessions from the last 7 days, and Yes opens the Onboarding Session (J1)', async ({ page }) => {

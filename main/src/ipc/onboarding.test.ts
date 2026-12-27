@@ -1,5 +1,5 @@
 import type { IpcMain } from 'electron';
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { expect, it, vi } from 'vitest';
@@ -18,6 +18,7 @@ it('offers supported agents and finds their CLIs on the terminal PATH each time 
   registerOnboardingHandlers(ipc as IpcMain, {} as AppServices);
   const find = handlers.get('onboarding:find-agents');
   try {
+    vi.stubEnv('PATHEXT', '.COM;.EXE;.BAT;.CMD');
     const agents = [
       { id: 'claude', found: false },
       { id: 'codex', found: false },
@@ -27,11 +28,14 @@ it('offers supported agents and finds their CLIs on the terminal PATH each time 
       { id: 'agy', found: true },
     ];
     expect(await find?.()).toEqual({ success: true, data: agents.map(({ id }) => ({ id, found: false })) });
-    for (const name of ['cursor-agent', 'opencode', 'pi', 'agy']) {
-      writeFileSync(join(bin, process.platform === 'win32' ? `${name}.cmd` : name), '', { mode: 0o755 });
-    }
+    mkdirSync(join(bin, 'claude'));
+    const files = process.platform === 'win32'
+      ? ['cursor-agent.cmd', 'opencode.exe', 'pi.com', 'agy.cmd']
+      : ['cursor-agent', 'opencode', 'pi', 'agy'];
+    for (const name of files) writeFileSync(join(bin, name), '', { mode: 0o755 });
     expect(await find?.()).toEqual({ success: true, data: agents });
   } finally {
+    vi.unstubAllEnvs();
     path.mockRestore();
     rmSync(bin, { recursive: true, force: true });
   }
