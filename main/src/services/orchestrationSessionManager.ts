@@ -167,6 +167,7 @@ import type { TranscriptCursor } from './agentTranscript';
 
 /** The desktop's saved machines, as the Session manager reads remote members through them. */
 export interface RemoteMachineAccess {
+  installId?(machineId: string): string | undefined;
   /** A remote member's row from its machine, or why it could not be read. */
   readPane(machineId: string, paneId: string): Promise<OrchestrationPaneOverview | 'unreachable' | 'older-pane'>;
   /** Whether the machine's Pane sends its reports here; undefined until it has connected once. */
@@ -261,6 +262,16 @@ export class OrchestrationSessionManager extends EventEmitter {
   /** The list a read answers with, from the store data it just read or wrote. */
   private listed(data: OrchestrationSessionStoreData, options: OrchestrationSessionListOptions | undefined): OrchestrationSessionListResult<OrchestrationSessionSummary> {
     const sessions = orderedSessions(data).map(record => this.withComputed(options?.summary ? summaryOf(record) : clone(record)));
+    if (options?.summary) {
+      for (const session of sessions) {
+        for (const { machine } of session.associations) {
+          if (!machine) continue;
+          const installId = this.remoteMachines?.installId?.(machine.id)
+            ?? this.configManager.getConfig().remoteDaemon?.client.computers.find(computer => computer.id === machine.id)?.machineId;
+          if (installId) machine.installId = installId;
+        }
+      }
+    }
     return { sessions, selectedSessionId: data.selectedSessionId };
   }
 
