@@ -2004,6 +2004,12 @@ def help_text(topic: Optional[str], todos: bool = True) -> str:
         raise todos_disabled_error()
     help_topics = RUNPANE_CONTRACT["help"]["pip"]
     lines = [*help_topics.get(topic or "default", help_topics["default"]), *help_notes(topic)]
+    if topic in ("report", "reply"):
+        lines.extend([
+            "",
+            "If your runpane report answers a pending message from your orchestrator, reply with one line.",
+            'Use its message id, for example `runpane reply M-12 "Done; see my report."`',
+        ])
     return "\n".join(lines if todos else without_todo_lines(lines))
 
 

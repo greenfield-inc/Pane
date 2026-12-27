@@ -58,6 +58,12 @@ contents.
 
 ## Replying
 
+As a worker, put the full result in `runpane report`. Your orchestrator gets
+it through `runpane watch`. If the report answers a pending message from
+your orchestrator, reply in one line using the message id, for example
+`runpane reply M-12 "Done; see my report."`. The reply line on messages
+from your orchestrator includes this reminder.
+
 ```sh
 runpane reply M-12 "Yes: the API is frozen until Friday."
 runpane reply M-12 --input-file answer.md
