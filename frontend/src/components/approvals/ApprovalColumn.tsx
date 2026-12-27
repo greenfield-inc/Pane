@@ -22,7 +22,8 @@ import { ApprovalImageViewer } from './imageViewer/ApprovalImageViewer';
 import { noteSentFiles } from './commentImages';
 import { openImageViewer } from './imageViewer/imageViewerStore';
 import { SUMMARY_TAB_KEY, linkTabKey } from './imageViewer/useApprovalImages';
-import { linkedFileReadsHere } from './machineDoc';
+import { DownloadButton } from '../documents/DownloadButton';
+import { downloadApprovalFile, linkedFileReadsHere } from './machineDoc';
 import { ItemCloseForm, NotifyCard } from '../notify/NotifyCard';
 import { approvalPlace, relayReadOnlyLine, type ApprovalPlace } from './approvalGroups';
 import { openApprovalPlace } from './tabLinkOpen';
@@ -233,6 +234,7 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, closeLabel, o
   // ⌘F searches what the column shows; on the Approvals screen, the screen searches it with its list.
   useSurfaceFind(approvalFindId(surface), rootRef, surface !== 'approvals');
   const expanded = useIsExpanded(expandId ?? '');
+  const file = tab?.kind === 'link' && 'path' in tab.link ? tab.link.path : undefined;
   const expandedBar = expanded && <FindBar panelId={approvalFindId(surface)} />;
   // A card opened here (from a chat's card, the list, the pager) is what ⌘F searches next.
   useEffect(() => { noteFindInteraction(approvalFindId(surface)); }, [surface, itemId]);
@@ -253,7 +255,10 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, closeLabel, o
     <div ref={rootRef} role="region" aria-label={`Approval: ${item.title}`} tabIndex={-1} data-focus-entry={focused !== undefined || undefined} onKeyDown={cardKey} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-bg-primary outline-none" data-testid={APPROVAL_COLUMN_ID} data-surface={surface} data-item-id={item.id} data-narrow={narrow || undefined}>
       <ColumnHeader narrow={narrow} index={index} total={pager.length} closeLabel={closeLabel} onClose={onClose} onStep={step}
         goTo={place && place.panelId !== inChat ? { place, onGo: () => void openApprovalPlace(place, item.machineId ?? activeMachineId, activeMachineId) } : undefined}>
-        <TabBar tabs={shownTabs} active={grouped && tab?.kind === 'link' ? 'files' : tab?.key ?? 'qa'} focused={focused} narrow={narrow} onPick={pickTab} menuFor={menuFor} trailing={expandId && <ExpandButton id={expandId} className="mr-1 self-center" />} />
+        <TabBar tabs={shownTabs} active={grouped && tab?.kind === 'link' ? 'files' : tab?.key ?? 'qa'} focused={focused} narrow={narrow} onPick={pickTab} menuFor={menuFor} trailing={expandId && <>
+          {file && <DownloadButton path={file} read={() => downloadApprovalFile(item, file)} />}
+          <ExpandButton id={expandId} className="mr-1 self-center" />
+        </>} />
       </ColumnHeader>
       {grouped && tab?.kind === 'link' && <FileChips item={item} files={files} active={tab.key} onPick={pickTab} menuFor={menuFor} />}
       <ApprovalCardMotion surface={surface} itemId={itemId} order={pager} className="relative min-h-0 flex-1 overflow-hidden">

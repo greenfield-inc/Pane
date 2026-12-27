@@ -51,6 +51,7 @@ export function mergeClaudeSettingsFlag(input: {
   for (const value of values) {
     const settings = readSettingsValue(value, input.cwd);
     if (!settings) return undefined;
+    if (value === input.file) removePreviousTabHooks(settings);
     sources.push(settings);
   }
 
@@ -61,6 +62,23 @@ export function mergeClaudeSettingsFlag(input: {
   const insertAt = spans[0].end;
   command = `${command.slice(0, insertAt)} --settings ${fileWord}${command.slice(insertAt)}`;
   return { command, settings: [...sources, input.extra].reduce(mergeClaudeSettings, {}) };
+}
+
+/** Pane writes each token-bearing HTTP hook in its own group. Keep the user's hooks on restart. */
+function removePreviousTabHooks(settings: ClaudeSettings): void {
+  const hooks = asObject(settings.hooks);
+  if (!hooks) return;
+  for (const [event, groups] of Object.entries(hooks)) {
+    if (!Array.isArray(groups)) continue;
+    hooks[event] = groups.filter(group => {
+      const entries = asObject(group)?.hooks;
+      if (!Array.isArray(entries) || entries.length !== 1) return true;
+      const hook = asObject(entries[0]);
+      if (hook?.type !== 'http' || !asObject(hook.headers)?.['X-Pane-Hook-Token']) return true;
+      return !/^http:\/\/127\.0\.0\.1:\d+\/(?:claude\/(?:prompt|release)|check-back)$/.test(String(hook.url));
+    });
+  }
+  settings.hooks = hooks;
 }
 
 /** A `--settings` value (inline JSON or a file) as settings; undefined when unreadable. */

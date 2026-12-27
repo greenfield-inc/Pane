@@ -105,6 +105,23 @@ describe('NotifyQueue: comment, or submit and move on', () => {
       expect(typed).toHaveLength(2);
     });
 
+    it('answered in words on a stale card gives the person three more days', async () => {
+      const queue = posted();
+      const days = 24 * 60 * 60_000;
+      await vi.advanceTimersByTimeAsync(4 * days);
+      queue.sweep();
+      expect(card(queue).staleSince).toBeDefined();
+      comment(queue, 'Why not the list?');
+      await settle();
+      await reply(queue, 'Names wrap on small phones.');
+      await vi.advanceTimersByTimeAsync(60_000);
+      queue.sweep();
+      expect(card(queue).staleSince).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(3 * days);
+      queue.sweep();
+      expect(card(queue).staleSince).toBeDefined();
+    });
+
     it('two before one reply are both answered by it', async () => {
       const queue = posted();
       comment(queue, 'Why not the list?');

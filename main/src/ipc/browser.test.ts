@@ -110,6 +110,11 @@ function fakePage(id: number, url: string): BrowserPageContents & EventEmitter &
   return page;
 }
 
+class TestCookies extends EventEmitter {
+  readonly entries: Array<Pick<Electron.Cookie, 'domain' | 'name' | 'value' | 'expirationDate'>> = [];
+  async get() { return this.entries; }
+}
+
 interface Fixture {
   registry: PaneCommandRegistry;
   tabs: ToolPanel[];
@@ -140,7 +145,7 @@ function agentTab(id: string, paneId: string, agent: string): ToolPanel {
   return { id, sessionId: paneId, type: 'terminal', title: agent, state: { isActive: false, customState: { agent } }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } };
 }
 
-function setup(initial: ToolPanel[] = [], options: { cursors?: string[]; held?: string[]; painting?: string[]; holds?: Partial<BrowserHoldSettings>; loading?: boolean; window?: { open: boolean; mountsTabs?: boolean | 'unreported'; neverMounts?: boolean }; mounted?: string[]; sized?: string[]; released?: string[]; openers?: Record<string, string>; logins?: BrowserLogins } = {}): Fixture {
+function setup(initial: ToolPanel[] = [], options: { cursors?: string[]; held?: string[]; painting?: string[]; holds?: Partial<BrowserHoldSettings>; loading?: boolean; window?: { open: boolean; mountsTabs?: boolean | 'unreported'; neverMounts?: boolean }; mounted?: string[]; sized?: string[]; released?: string[]; openers?: Record<string, string>; logins?: BrowserLogins; cookies?: TestCookies } = {}): Fixture {
   const archived = new Set<string>();
   const goneListeners: Array<() => void> = [];
   const worktree = mkdtempSync(path.join(os.tmpdir(), 'pane-browser-tools-'));
@@ -243,7 +248,12 @@ function setup(initial: ToolPanel[] = [], options: { cursors?: string[]; held?: 
     return saveAt;
   };
   const services: BrowserServices = {
-    sessionManager: { getSession: (id: string) => (id === 'pane-a' || id === 'pane-b' ? { name: id, worktreePath: worktree, archived: archived.has(id) } : undefined) },
+    cookies: options.cookies ?? new TestCookies(),
+    databaseService: { getActivePanels: type => tabs.filter(tab => tab.type === type && !archived.has(tab.sessionId)) },
+    sessionManager: {
+      getAllSessions: () => ['pane-a', 'pane-b'].filter(id => !archived.has(id)).map(id => ({ id, name: id })),
+      getSession: (id: string) => (id === 'pane-a' || id === 'pane-b' ? { name: id, worktreePath: worktree, archived: archived.has(id) } : undefined),
+    },
     configManager: { getConfig: () => ({ browser: { agentTools: tools } }) },
   };
   const registry = new PaneCommandRegistry();
@@ -274,7 +284,11 @@ async function code(work: Promise<unknown>): Promise<string> {
 describe('browser tools: who may call', () => {
   it('refuses a call from outside any Pane tab', async () => {
     const fixture = setup([browserTab('person-tab', 'pane-a')]);
-    expect(await code(call(fixture, 'tabs', {}, null))).toBe('ERR_BROWSER_NO_PANE');
+    await expect(call(fixture, 'tabs', {}, null)).rejects.toMatchObject({
+      code: 'ERR_BROWSER_NO_PANE',
+      next: expect.stringMatching(/pane-a.*pane-b.*panels create --pane.*agents start --pane.*browser signed-in/),
+    });
+    await expect(call(fixture, 'tabs', {}, null)).rejects.not.toMatchObject({ next: expect.stringContaining('exec -- runpane browser') });
     expect(await code(call(fixture, 'tabs', {}, { paneId: 'gone' }))).toBe('ERR_BROWSER_NO_PANE');
   });
 
@@ -289,6 +303,52 @@ describe('browser tools: who may call', () => {
   it('refuses a call that came from another computer', async () => {
     const fixture = setup([browserTab('person-tab', 'pane-a')]);
     expect(await code(fixture.registry.invokeRemote('runpane:browser:tabs', [{}], { caller: claudeInA }))).toBe('ERR_BROWSER_LOCAL_ONLY');
+  });
+});
+
+describe('browser signed-in', () => {
+  it('checks a whole site locally or for a paired owner, even outside a Pane', async () => {
+    const cookies = new TestCookies();
+    const fixture = setup([
+      browserTab('www', 'pane-a', undefined, 'https://www.example.co.uk/private'),
+      browserTab('account', 'pane-b', undefined, 'https://account.example.co.uk/'),
+      browserTab('other', 'pane-b', undefined, 'https://other.co.uk/'),
+    ], { cookies });
+    fixture.pages.delete('account');
+    const { registry } = fixture;
+    const request = { site: 'shop.example.co.uk' };
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+    onTestFinished(() => { now.mockRestore(); });
+    cookies.entries.push(
+      { domain: '.example.co.uk', expirationDate: 1_699_999_999, name: 'expired', value: 'private' },
+      { domain: 'notexample.co.uk', name: 'lookalike', value: 'private' },
+    );
+    await expect(call(fixture, 'signed-in', request, null)).resolves.toEqual({
+      hasCookie: false, newestCookieAgeSeconds: null, tabIds: ['www', 'account'],
+    });
+    const first = { domain: '.example.co.uk', name: 'private-key', value: 'private-data' };
+    const last = { domain: 'www.example.co.uk', name: 'private-key-2', value: 'private-data-2' };
+    cookies.entries.push(first, last);
+    cookies.emit('changed', {}, first, 'inserted', false);
+    now.mockReturnValue(1_700_000_030_000);
+    cookies.emit('changed', {}, last, 'inserted', false);
+    now.mockReturnValue(1_700_000_042_000);
+    await expect(registry.invokeRemote('runpane:browser:signed-in', [request], { owner: 'own' })).resolves.toEqual({
+      hasCookie: true, newestCookieAgeSeconds: 12, tabIds: ['www', 'account'],
+    });
+  });
+
+  it('keeps the check behind the browser switch and owner access', async () => {
+    const fixture = setup();
+    const request = { site: 'instagram.com' };
+    await expect(fixture.registry.invokeRemote('runpane:browser:signed-in', [request], { teammate: 'other' }))
+      .rejects.toMatchObject({ code: 'ERR_BROWSER_OWNER_REQUIRED' });
+    const agent = fixture.tabs.find(tab => tab.id === 'claude-a');
+    if (agent) agent.metadata.teammate = 'other';
+    await expect(call(fixture, 'signed-in', request)).rejects.toMatchObject({ code: 'ERR_BROWSER_OWNER_REQUIRED' });
+    fixture.setTools(false);
+    await expect(call(fixture, 'signed-in', request)).rejects.toMatchObject({ code: 'ERR_BROWSER_OWNER_REQUIRED' });
+    await expect(call(fixture, 'signed-in', request, null)).rejects.toMatchObject({ code: 'ERR_BROWSER_TOOLS_OFF' });
   });
 });
 

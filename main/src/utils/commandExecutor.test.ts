@@ -18,7 +18,7 @@ describe('CommandExecutor.execFileAsync', () => {
       ['diff', '$HOME', "quote'arg"],
       {
         cwd: '/repo with space',
-        env: { PANE_DIFF_TEST_ENV: 'value with space' },
+        env: { PANE_DIFF_TEST_ENV: 'value with space', GIT_COMMITTER_EMAIL: '' },
         silent: true,
       },
       { enabled: true, distribution: 'Ubuntu-Test', linuxPath: '/repo with space' },

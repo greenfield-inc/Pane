@@ -216,6 +216,28 @@ describe('buildAllMachinesTree', () => {
     ]);
   });
 
+  it('resolves remote members by machine even when a local Pane has the same id', () => {
+    const session = record('s1', 'Checkout', ['p1', 'p2']);
+    session.associations[1].machine = { id: build.id, label: 'old name' };
+    const local = view(studio, snapshot([project(1, 'shop', [pane('p1', 'cart'), pane('p2', 'unrelated')])], { sessions: [session] }));
+    const remote = view(build, snapshot([project(2, 'shop', [pane('p2', 'payments')])]));
+
+    expect(buildAllMachinesTree([local]).sessions[0].panes.map(row => row.key)).toEqual(['local:p1']);
+    const tree = buildAllMachinesTree([local, remote]);
+    expect(tree.sessions[0].panes.map(row => row.key)).toEqual(['local:p1', 'build-box-profile:p2']);
+    expect(tree.panes.map(row => row.pane.name)).toEqual(['cart', 'unrelated', 'payments']);
+  });
+
+  it('shows this computer’s Pane under a Session hosted elsewhere using the shared install id', () => {
+    const session = record('s1', 'Checkout', ['p1']);
+    session.associations[0].machine = { id: 'studio-on-build', label: 'studio', installId: 'studio-install' };
+    const tree = buildAllMachinesTree([
+      view(build, snapshot([], { sessions: [session] })),
+      view({ ...studio, installId: 'studio-install' }, snapshot([project(1, 'shop', [pane('p1', 'cart')])])),
+    ]);
+    expect(tree.sessions[0].panes.map(row => row.key)).toEqual(['local:p1']);
+  });
+
   it('lists a Session an older computer still marks with a to-do\'s number, and its Panes, once each', () => {
     const tree = buildAllMachinesTree([
       view(build, snapshot([project(1, 'infra', [pane('p1', 'nightly-backup'), pane('p2', 'invoice-pdfs')])], {

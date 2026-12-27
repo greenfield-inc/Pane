@@ -617,7 +617,7 @@ export async function runNotify(parsed: ParsedArgs, env: NodeJS.ProcessEnv = pro
   if (parsed.todo !== undefined) request.todo = parsed.todo;
   const asks = request.resume === undefined && request.took === undefined && request.close === undefined;
   if (parsed.notifyCheck) {
-    const checked = await checkNotifyCard(request, parsed.paneDir);
+    const checked = await checkNotifyCard(request, parsed);
     if (!checked) throw new RunpaneError('ERR_NOTIFY_CHECK_UNAVAILABLE', 'This Pane can\'t check a card without posting it (it is not running, or is older than this runpane). Nothing was shown to the person.', 'Start or update Pane (runpane update), then run runpane notify --check again.');
     const older = droppedCompactWarning(request, checked);
     const shown = older ? { ...checked, warnings: [...checked.warnings, older] } : checked;
@@ -627,7 +627,7 @@ export async function runNotify(parsed: ParsedArgs, env: NodeJS.ProcessEnv = pro
   // The call waits on the person, often in the background: say what Pane changed or would warn
   // about now, on stderr, rather than after they answer.
   if (asks) {
-    const checked = await checkNotifyCard(request, parsed.paneDir);
+    const checked = await checkNotifyCard(request, parsed);
     const older = checked ? droppedCompactWarning(request, checked) : undefined;
     for (const warning of [...checked?.warnings ?? [], ...(older ? [older] : [])]) process.stderr.write(`Warning: ${warning}\n`);
   }
@@ -636,8 +636,9 @@ export async function runNotify(parsed: ParsedArgs, env: NodeJS.ProcessEnv = pro
     result = await invokeDaemon('runpane:notify', [request], notifyResultSchema, { paneDir: parsed.paneDir, timeoutMs: Infinity });
   } catch (error) {
     if (!(error instanceof PaneDaemonClientError)) throw error;
-    // An older Pane has no notify channel.
-    if (error.connectionFailure) {
+    if (error.accessBlocked) {
+      result = { unavailable: error.message, next: error.next ?? NOTIFY_UNAVAILABLE_NEXT };
+    } else if (error.connectionFailure) {
       result = { unavailable: 'Pane is not running.', next: NOTIFY_UNAVAILABLE_NEXT };
     } else if (error.code === 'ERR_UNKNOWN_CHANNEL') {
       result = { unavailable: 'This Pane doesn\'t support notify yet.', next: NOTIFY_UNAVAILABLE_NEXT };
@@ -730,11 +731,14 @@ const checkedCardSchema = boundary.object({
  * Pane's card check without posting: a refusal throws before anything is shown. Undefined when no
  * Pane is listening or it is older than the check, so asking goes on as before.
  */
-export async function checkNotifyCard(request: NotifyRequest, paneDir: string | undefined): Promise<NotifyCheckResult | undefined> {
+export async function checkNotifyCard(request: NotifyRequest, { paneDir, notifyCheck }: Pick<ParsedArgs, 'paneDir' | 'notifyCheck'>): Promise<NotifyCheckResult | undefined> {
   try {
     return await invokeDaemon('runpane:notify:check', [request], notifyCheckSchema, { paneDir });
   } catch (error) {
-    if (error instanceof PaneDaemonClientError && (error.connectionFailure || error.code === 'ERR_UNKNOWN_CHANNEL')) return undefined;
+    if (error instanceof PaneDaemonClientError) {
+      if (notifyCheck && error.accessBlocked) throw error;
+      if (error.connectionFailure || error.code === 'ERR_UNKNOWN_CHANNEL') return undefined;
+    }
     throw error;
   }
 }

@@ -5,7 +5,8 @@ import type { ChatTabStatus, ChatTurnTime } from '../../../shared/types/chatTab'
 import type { TerminalAgentReport } from '../../../shared/types/panels';
 import type { CliAgentType } from './agents/agentIdentity';
 import { agentFarmProfileOf } from './sessionMove/rules';
-import { USAGE_LIMIT_WORDS, usageLimitNotice } from './agents/agentScreenSignature';
+import { usageLimitNotice } from './agents/agentScreenSignature';
+import { usageLimitReply } from './usage/sessionLimit';
 
 /**
  * `runpane workers`: a Session's workers by short name, and what each is doing, read only from what
@@ -77,12 +78,6 @@ export function freeName(base: string, taken: ReadonlySet<string>): string {
 export function moveWorker(names: Record<string, string>, from: string, to: string): Record<string, string> {
   const { [from]: name, ...others } = names;
   return name ? { ...others, [to]: name } : names;
-}
-
-/** A chat's last reply, or the error its last turn failed with, when it is the vendor's notice and nothing more. */
-function usageLimitReply(text: string | undefined): string | undefined {
-  const line = text?.trim().replace(/^The agent reported an error: /u, '');
-  return line && line.length < 300 && !line.includes('\n') && USAGE_LIMIT_WORDS.test(line) ? line : undefined;
 }
 
 export interface TerminalWorkerEvidence {

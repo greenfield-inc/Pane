@@ -862,7 +862,8 @@
           }
         },
         "onboarding": {
-          "description": "Offered on the first-run screen.",
+          "description": "Offer this agent on the first-run screen on supported platforms.",
+          "default": true,
           "type": "boolean"
         },
         "onboardingPanelId": {
@@ -1069,6 +1070,7 @@
         "devices free",
         "browser",
         "browser open",
+        "browser signed-in",
         "browser tabs",
         "browser close",
         "browser snapshot",
@@ -1319,6 +1321,9 @@
           "$ref": "#/$defs/helpLines"
         },
         "browser open": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "browser signed-in": {
           "$ref": "#/$defs/helpLines"
         },
         "browser tabs": {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NotifyItem } from '../../../../shared/types/notify';
-import { machineDocFailure, machineFileLinks, readMachineDoc, readMachineFileBytes } from './machineDoc';
+import { downloadApprovalFile, machineDocFailure, machineFileLinks, readMachineDoc, readMachineFileBytes } from './machineDoc';
 
 const stubRead = (read: (machineId: string, channel: string, args: unknown[]) => Promise<{ machineId: string; data: unknown }>) => {
   const spy = vi.fn(read);
@@ -16,6 +16,12 @@ const item: NotifyItem = {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('reading a linked document from its machine', () => {
+  it('downloads from the approval owner using its local approval id', async () => {
+    const read = stubRead(async () => ({ machineId: 'mini', data: { kind: 'file', data: 'YWJj' } }));
+    expect(await downloadApprovalFile(item, '/a/plan.html')).toBe('YWJj');
+    expect(read).toHaveBeenCalledWith('mini', 'autopilot:read-doc', ['/a/plan.html', { download: true, approval: 'q7' }]);
+  });
+
   it('lists only the files', () => {
     expect(machineFileLinks(item)).toEqual([{ path: '/a/plan.html', label: 'plan.html' }]);
   });

@@ -476,7 +476,7 @@ function SessionRow({ row, group, active, expanded, onToggle, onMenu, renderPane
   const workingIconProps = row.activity === 'working'
     ? {
       working: row.workingPanes,
-      names: <WorkingPaneNames names={row.panes.flatMap(pane => pane.status === 'working' ? [paneLabel(pane)] : [])} />,
+      names: <WorkingPaneNames names={row.panes.flatMap(pane => pane.machine.id === machine.id && pane.status === 'working' ? [paneLabel(pane)] : [])} />,
       className: 'relative z-10',
       onClick: open,
     }

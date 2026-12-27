@@ -33,7 +33,8 @@ import { OUTER_PANEL_CONFIGS } from '../utils/outerPanelSizing';
 import { OuterResizeSeparator } from './ui/OuterResizeSeparator';
 import { usePanelStore } from '../stores/panelStore';
 import { useProjectViewActionsStore } from '../stores/projectViewActionsStore';
-import { panelApi } from '../services/panelApi';
+import { panelApi, toolPanelRequest } from '../services/panelApi';
+import { confirmTerminalClose } from './terminalClose';
 import { requestBrowserNavigation } from './panels/browser/browserNavigation';
 import { setPendingViewCommit, type ViewCommitEventDetail, type ViewCommitRequest } from './panels/diff/pendingViewCommit';
 import { PanelTabBar } from './panels/PanelTabBar';
@@ -43,7 +44,7 @@ import { PanelContainer } from './panels/PanelContainer';
 import { getDockTerminalPanel } from '../../../shared/utils/terminalDock';
 import { SplitLayout } from './panels/SplitLayout';
 import { SessionProvider } from '../contexts/SessionContext';
-import { ToolPanel, ToolPanelType, PANEL_CAPABILITIES, SessionPanelLayout, PanelGroupNode, type PanelActivationRequest, type TerminalPanelState } from '../../../shared/types/panels';
+import { ToolPanel, ToolPanelType, PANEL_CAPABILITIES, SessionPanelLayout, PanelGroupNode, type PanelActivationRequest } from '../../../shared/types/panels';
 import { PanelCreateOptions, type PanelTabPresentationResolver } from '../types/panelComponents';
 import {
   createSingleGroupLayout,
@@ -1021,7 +1022,9 @@ export const SessionView = memo(() => {
   const handlePanelClose = useCallback(
     async (panel: ToolPanel) => {
       if (!activeSession || isReadOnlyHost()) return;
+      if (panel.type === 'terminal' && !await confirmTerminalClose(panel)) return;
       const sid = activeSession.id;
+      const { activePanels, panels } = usePanelStore.getState();
 
       // Remove from store first for immediate UI update
       removePanel(sid, panel.id);
@@ -1061,8 +1064,10 @@ export const SessionView = memo(() => {
         }
       } else {
         // Fallback: no layout, use old logic
-        const activeId = currentActivePanel?.id;
-        const nextId = panelCloseSuccessor(tabBarPanels.map(p => p.id), activeId, panel.id);
+        const activeId = activePanels[sid];
+        const dock = getDockTerminalPanel(panels[sid]);
+        const tabs = panels[sid].filter(p => !isInspectorPanel(p) && p.id !== dock?.id);
+        const nextId = panelCloseSuccessor(tabs.map(p => p.id), activeId, panel.id);
         if (nextId && nextId !== activeId) {
           setActivePanelInStore(sid, nextId);
           await panelApi.setActivePanel(sid, nextId);
@@ -1072,7 +1077,7 @@ export const SessionView = memo(() => {
       // Delete on backend
       await panelApi.deletePanel(panel.id);
     },
-    [activeSession, currentActivePanel, tabBarPanels, removePanel, setActivePanelInStore, applyLayout]
+    [activeSession, isInspectorPanel, removePanel, setActivePanelInStore, applyLayout]
   );
 
   const handlePanelCreate = useCallback(
@@ -1084,22 +1089,7 @@ export const SessionView = memo(() => {
       }
       const sid = activeSession.id;
 
-      // For terminal panels with initialCommand (e.g., Terminal (Claude))
-      let initialState = options?.initialState;
-      if (type === 'terminal' && options?.initialCommand) {
-        const customState: Pick<TerminalPanelState, 'initialCommand' | 'customResume'> = {
-          initialCommand: options.initialCommand,
-        };
-        if (options.customResume !== undefined) customState.customResume = options.customResume;
-        initialState = { customState };
-      }
-
-      const newPanel = await panelApi.createPanel({
-        sessionId: sid,
-        type,
-        title: options?.title,
-        initialState
-      });
+      const newPanel = await panelApi.createPanel(toolPanelRequest(sid, type, options));
 
       // Immediately add the panel and set it as active
       addPanel(newPanel);
@@ -1337,7 +1327,7 @@ export const SessionView = memo(() => {
             label: cmd.name,
             icon: getCliBrandIcon(cmd.command, 'h-3.5 w-3.5') || <TerminalSquare className="h-3.5 w-3.5" />,
             hotkeyId: `add-tool-custom-${index}`,
-            onClick: () => handlePanelCreate('terminal', { initialCommand: cmd.command, title: cmd.name, customResume: cmd.resume }),
+            onClick: () => handlePanelCreate('terminal', { savedCommand: cmd }),
           })),
         ].map(item => (
           <button
@@ -1436,11 +1426,7 @@ export const SessionView = memo(() => {
         label: `Add ${cmd.name}`,
         category: 'tools',
         enabled: () => isInSessionViewRef.current,
-        action: () => handlePanelCreateRef.current('terminal', {
-          initialCommand: cmd.command,
-          title: cmd.name,
-          customResume: cmd.resume,
-        }),
+        action: () => handlePanelCreateRef.current('terminal', { savedCommand: cmd }),
       });
     }
 

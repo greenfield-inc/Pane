@@ -18,6 +18,9 @@ import type { AnalyticsEnvironment } from './analyticsEnvironment';
 import type { KeyboardShortcutOverrides } from '../utils/keyboardBindings';
 import type { SessionRetention } from './orchestrationSession';
 
+export const PERMISSION_MODES = ['ignore', 'auto', 'approve'] as const;
+export type PermissionMode = typeof PERMISSION_MODES[number];
+
 export interface TerminalShortcut {
   id: string;
   label: string;
@@ -77,6 +80,8 @@ export interface SettingsFileProblem {
   neverRead: boolean;
 }
 
+export type UsageLimitMode = 'ask' | 'auto' | 'off';
+
 /**
  * The settings both processes read: the renderer's whole view of the config.
  * Main adds the fields only it reads in main/src/types/config.ts.
@@ -108,7 +113,7 @@ export interface AppConfig {
   // Custom claude executable path (for when it's not in PATH)
   claudeExecutablePath?: string;
   // Permission mode for all sessions
-  defaultPermissionMode?: 'approve' | 'ignore';
+  defaultPermissionMode?: PermissionMode;
   // Default model for new sessions
   defaultModel?: string;
   // Default agent used by the global Pane Chat orchestrator terminal
@@ -181,7 +186,7 @@ export interface AppConfig {
     };
     claudeConfig?: {
       model?: 'auto' | 'sonnet' | 'opus' | 'haiku';
-      permissionMode?: 'ignore' | 'approve';
+      permissionMode?: PermissionMode;
       ultrathink?: boolean;
     };
     showAdvanced?: boolean;
@@ -236,6 +241,9 @@ export interface AppConfig {
   sessionProfilesEnabled?: boolean;
   // Claude tabs Pane starts ask their permission and plan prompts in Notify and on the phone too (on when absent).
   answerPromptsFromPane?: boolean;
+  usageLimitMode?: UsageLimitMode;
+  usageLimitFallbacks?: PaneChatAgent[];
+  usageLimitReturn?: UsageLimitMode;
   // Settings › AI & Agents: Pane's Agent Farm saves launch telemetry under <PANE_DIR>/agent-farm/telemetry on this computer (off when absent).
   agentFarmTelemetry?: boolean;
   // Profiles pinned in the Profiles tab (`plugin/profile`), shown first there and in New Session (T-63).
@@ -285,6 +293,8 @@ export interface AppConfig {
   terminalCtrlCCopiesSelection?: boolean;
   // Whether selecting terminal text copies it at once instead of offering the selection popover (off when absent)
   terminalCopyOnSelect?: boolean;
+  // Ask before closing a terminal tab with running programs (on when absent).
+  terminalConfirmClose?: boolean;
   // Whether typing @ in a terminal opens the picker for another terminal's scrollback (on when absent)
   terminalReferencesEnabled?: boolean;
   // Worktree file sync — files/dirs to copy from main repo into new worktrees
@@ -319,7 +329,7 @@ export interface UpdateConfigRequest {
   voiceDictationLanguage?: VoiceDictationLanguage;
   claudeExecutablePath?: string;
   systemPromptAppend?: string;
-  defaultPermissionMode?: 'approve' | 'ignore';
+  defaultPermissionMode?: PermissionMode;
   defaultModel?: string;
   defaultOrchestratorAgent?: PaneChatAgent;
   chatTabsEnabled?: boolean;
@@ -378,6 +388,9 @@ export interface UpdateConfigRequest {
   sessionProfilesEnabled?: boolean;
   // Claude tabs Pane starts ask their permission and plan prompts in Notify and on the phone too (on when absent).
   answerPromptsFromPane?: boolean;
+  usageLimitMode?: UsageLimitMode;
+  usageLimitFallbacks?: PaneChatAgent[];
+  usageLimitReturn?: UsageLimitMode;
   // Settings › AI & Agents: Pane's Agent Farm saves launch telemetry under <PANE_DIR>/agent-farm/telemetry on this computer (off when absent).
   agentFarmTelemetry?: boolean;
   // Profiles pinned in the Profiles tab (`plugin/profile`), shown first there and in New Session (T-63).
@@ -407,6 +420,7 @@ export interface UpdateConfigRequest {
   terminalOptionAsMeta?: TerminalOptionAsMeta;
   terminalCtrlCCopiesSelection?: boolean;
   terminalCopyOnSelect?: boolean;
+  terminalConfirmClose?: boolean;
   terminalReferencesEnabled?: boolean;
   worktreeFileSync?: WorktreeFileSyncEntry[];
   preferredShell?: PreferredShell;

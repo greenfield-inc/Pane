@@ -1,9 +1,11 @@
 import { exec, execFile, ExecOptions, ExecFileOptions } from 'child_process';
 import { promisify } from 'util';
+import { PaneError } from '../../../shared/paneError';
 import { shellPathWhenReady } from './shellPath';
 import { WSLContext, buildWSLENV, escapeForBash, getWSLExecArgs } from './wslUtils';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { windowsProgramToStart, windowsShellCommand, windowsSystemProgram } from './windowsProgram';
+import { createWindowsJob } from './windowsJobObject';
 
 const nodeExecAsync = promisify(exec);
 /**
@@ -22,21 +24,42 @@ type FileExecutor = (file: string, args: readonly string[], options: ExecFileOpt
  * running in its folder, which Windows then could not delete (EBUSY).
  */
 const execFileStoppingTree: FileExecutor = (file, args, options) => {
-  if (process.platform !== 'win32' || !options.timeout) return nodeExecFileAsync(file, args, options);
+  if (process.platform !== 'win32') return nodeExecFileAsync(file, args, options);
   const { timeout, ...rest } = options;
   return new Promise((resolve, reject) => {
     let timedOut = false;
-    const child = execFile(file, args, rest, (error, stdout, stderr) => {
+    let timer: NodeJS.Timeout | undefined;
+    const job = createWindowsJob();
+    const complete = (error: Error | null, stdout: string | Buffer, stderr: string | Buffer) => {
       clearTimeout(timer);
-      if (!error) {
+      if (!error && !timedOut) {
+        job?.release();
         resolve({ stdout, stderr });
         return;
       }
+      job?.close();
       // Match Node's timeout failure, which callers read as `killed`.
-      reject(Object.assign(error, { stdout, stderr }, timedOut ? { killed: true, signal: 'SIGTERM' } : {}));
-    });
-    const timer = setTimeout(() => {
+      const failure = error ?? new PaneError('COMMAND_TIMEOUT', 'The command timed out.', 'Retry with a longer timeout.');
+      reject(Object.assign(failure, { stdout, stderr }, timedOut ? { killed: true, signal: 'SIGTERM' } : {}));
+    };
+    let child;
+    try {
+      child = execFile(file, args, rest, complete);
+    } catch (error) {
+      job?.close();
+      throw error;
+    }
+    const assigned = job?.assign(child.pid);
+    if (!assigned) job?.close();
+    // A failed command's descendants can hold the callback's pipes open.
+    child.once('exit', code => { if (code !== 0) job?.close(); });
+    if (!timeout) return;
+    timer = setTimeout(() => {
       timedOut = true;
+      if (assigned) {
+        job?.close();
+        return;
+      }
       if (child.pid === undefined) {
         child.kill();
         return;
@@ -74,7 +97,7 @@ function decodeStringCwd(cwd: string | URL): string | undefined {
  */
 function withWSLENV(env: NodeJS.ProcessEnv, mergedEnv?: Record<string, string | undefined>): NodeJS.ProcessEnv {
   const extra = getExtraEnvVars(mergedEnv);
-  return extra ? { ...env, WSLENV: buildWSLENV(Object.keys(extra)) } : env;
+  return extra ? { ...env, WSLENV: buildWSLENV(Object.keys(extra), env) } : env;
 }
 
 /**
@@ -148,7 +171,7 @@ export class CommandExecutor {
       };
 
       try {
-        const result = await nodeExecFileAsync(wslProgram(file), args, wslOptions);
+        const result = await execFileStoppingTree(wslProgram(file), args, wslOptions);
 
         if (result.stdout && !silentMode) {
           const stdout = String(result.stdout);
@@ -200,7 +223,9 @@ export class CommandExecutor {
     }
 
     try {
-      const result = await nodeExecAsync(commandLine, enhancedOptions);
+      const result = startsWindowsPrograms()
+        ? await execFileStoppingTree(commandLine, [], enhancedOptions)
+        : await nodeExecAsync(commandLine, enhancedOptions);
 
       if (result.stdout && !silentMode) {
         const stdout = String(result.stdout);
