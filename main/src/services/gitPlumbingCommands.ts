@@ -68,7 +68,8 @@ export async function fastCheckWorkingDirectory(cwd: string, wslContext?: WSLCon
   try {
     const { stdout } = await commandExecutor.execFileAsync(
       'git', ['status', '--porcelain=v2', '-z', '--untracked-files=normal', '--ignore-submodules=all', '--no-renames'],
-      { cwd, silent: true }, wslContext,
+      // Without the optional lock, git leaves the index alone; a write would wake the file watcher for another refresh.
+      { cwd, silent: true, env: { GIT_OPTIONAL_LOCKS: '0' } }, wslContext,
     );
     // Without renames, each entry is one field: "1 XY ..." changed (X staged, Y not), "u ..." conflicted, "? path" untracked.
     const entries = stdout.split('\0');
@@ -128,9 +129,9 @@ async function readBranchFromGitHead(worktreePath: string): Promise<string | und
  * Read from the worktree's HEAD file when it names one, and from git otherwise (a detached HEAD, a
  * folder inside a repository, WSL, reftable). Rejects when git can't answer.
  */
-export async function currentBranch(cwd: string, runner: Pick<CommandRunner, 'execAsync' | 'wslContext'>): Promise<string> {
+export async function currentBranch(cwd: string, runner: Pick<CommandRunner, 'execFile' | 'wslContext'>): Promise<string> {
   const known = runner.wslContext ? undefined : await readBranchFromGitHead(cwd);
-  return known ?? (await runner.execAsync('git branch --show-current', cwd, { silent: true })).stdout.trim();
+  return known ?? (await runner.execFile('git', ['branch', '--show-current'], cwd, { silent: true })).stdout.trim();
 }
 
 /**

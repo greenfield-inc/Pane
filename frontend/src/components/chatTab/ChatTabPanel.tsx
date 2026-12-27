@@ -139,14 +139,15 @@ function useDockSize(rootRef: RefObject<HTMLElement | null>, footerRef: RefObjec
 }
 
 /**
- * The input fits its height to its text only when it renders or the window resizes, so a draft
- * also renders again when the chat itself gets narrower or wider (a side panel, a split).
+ * Where the browser doesn't size the input (`GROWING_INPUT`), it fits its height to its text only when it
+ * renders or the window resizes, so a draft also renders again when the chat gets narrower or wider (a side
+ * panel, a split).
  */
 function useDraftRefit(inputRef: RefObject<HTMLTextAreaElement | null>) {
   const [, refit] = useState(0);
   useEffect(() => {
     const input = inputRef.current;
-    if (!input) return;
+    if (!input || GROWING_INPUT) return;
     let width = input.clientWidth;
     const observer = new ResizeObserver(() => {
       if (input.clientWidth === width) return;

@@ -4,6 +4,7 @@ import type { OrchestrationSessionSummary } from '../../../../shared/types/orche
 import { TRIGGER_KEPT_RUNS, triggerFailed, triggerUnseen, type SessionTrigger } from '../../../../shared/types/sessionTrigger';
 import { sessionWhenExact, sessionWhenIn, sessionWhenPast } from '../../../../shared/utils/sessionWhen';
 import { cn } from '../../utils/cn';
+import { useNow } from '../notify/useNow';
 import { Tooltip } from '../ui/Tooltip';
 import { RUN_CLASS, compactText, deleteTrigger, runTrigger, seeTrigger, setTriggerOn, useTriggerSheet, waitingText, type TriggerPlace } from './triggerView';
 
@@ -29,10 +30,16 @@ function boltItems(session: OrchestrationSessionSummary): BoltItem[] {
  * is the copy a Session row's hover buttons hide once the row has focus, so Tab skips it for the one that
  * shows. `machineId` names the Session's computer in All machines.
  */
-export function TriggerMark({ session, machineId, className, covered = false }: { session: OrchestrationSessionSummary; machineId?: string; className?: string; covered?: boolean }) {
-  const items = boltItems(session);
+export function TriggerMark(props: TriggerMarkProps) {
+  const items = boltItems(props.session);
+  return items.length ? <Bolt {...props} items={items} /> : null;
+}
+
+interface TriggerMarkProps { session: OrchestrationSessionSummary; machineId?: string; className?: string; covered?: boolean }
+
+function Bolt({ session, machineId, className, covered = false, items }: TriggerMarkProps & { items: BoltItem[] }) {
+  const now = useNow(60_000);
   const lead = items[0];
-  if (!lead) return null;
   const place: TriggerPlace = { sessionId: session.id, machineId };
   const triggers = session.triggers ?? [];
   const failed = triggers.some(triggerFailed);
@@ -40,7 +47,7 @@ export function TriggerMark({ session, machineId, className, covered = false }: 
   const leadTrigger = lead.kind === 'trigger' ? lead.trigger : undefined;
   const label = !leadTrigger ? 'Claude checks back'
     : triggerFailed(leadTrigger) ? `Trigger ${leadTrigger.name} did not run`
-      : `Trigger ${leadTrigger.name}: ${leadTrigger.nextRunAt ? sessionWhenExact(Date.parse(leadTrigger.nextRunAt), Date.now()) : 'paused'}`;
+      : `Trigger ${leadTrigger.name}: ${leadTrigger.nextRunAt ? sessionWhenExact(Date.parse(leadTrigger.nextRunAt), now) : 'paused'}`;
   const open = () => {
     if (!leadTrigger) return;
     // A one-time trigger has nothing more to show than its card: the click changes it.
@@ -75,12 +82,8 @@ export function TriggerMark({ session, machineId, className, covered = false }: 
 }
 
 function BoltCard({ session, place, items }: { session: OrchestrationSessionSummary; place: TriggerPlace; items: BoltItem[] }) {
-  const [now, setNow] = useState(() => Date.now());
+  const now = useNow();
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
   // Pointing at the bolt is seeing what the agent set: its bolt turns gray.
   const unseenIds = (session.triggers ?? []).filter(trigger => triggerUnseen(trigger, session.openedAt)).map(trigger => trigger.id).join(',');
   useEffect(() => {

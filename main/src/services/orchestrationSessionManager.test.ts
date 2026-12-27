@@ -4356,7 +4356,7 @@ describe('OrchestrationSessionManager overview concurrency and fast HEAD branch 
       pathResolver: {},
       commandRunner: {
         wslContext: null,
-        execAsync: vi.fn(async () => {
+        execFile: vi.fn(async () => {
           enteredBranchRead();
           await branchReadGate;
           return { stdout: 'feat/unblocked\n', stderr: '' };
@@ -4416,7 +4416,7 @@ describe('OrchestrationSessionManager overview concurrency and fast HEAD branch 
       await fixture.manager.associate({ sessionId: created.session.id }, { paneId: pane.id });
     }
 
-    const execAsync = vi.fn(async (_cmd: string, cwd: string) => {
+    const execFile = vi.fn(async (_file: string, _args: readonly string[], cwd: string) => {
       if (cwd === reftableRepo) return { stdout: 'feat/from-reftable\n', stderr: '' };
       return { stdout: '\n', stderr: '' };
     });
@@ -4424,7 +4424,7 @@ describe('OrchestrationSessionManager overview concurrency and fast HEAD branch 
     vi.mocked(fixture.sessionManager.getProjectContext).mockReturnValue({
       project: { id: 1, name: 'p', path: root },
       pathResolver: {},
-      commandRunner: { wslContext: null, execAsync },
+      commandRunner: { wslContext: null, execFile },
     } as never);
 
     const overview = await fixture.manager.overview({ sessionId: created.session.id });
@@ -4435,7 +4435,7 @@ describe('OrchestrationSessionManager overview concurrency and fast HEAD branch 
       ['pane-reftable', 'feat/from-reftable'],
     ]);
     // Regular and linked worktrees must NOT spawn git; only detached and reftable fall back.
-    expect(execAsync).toHaveBeenCalledTimes(2);
-    expect(execAsync.mock.calls.map(([, cwd]) => cwd).sort()).toEqual([detachedRepo, reftableRepo].sort());
+    expect(execFile).toHaveBeenCalledTimes(2);
+    expect(execFile.mock.calls.map(([, , cwd]) => cwd).sort()).toEqual([detachedRepo, reftableRepo].sort());
   });
 });

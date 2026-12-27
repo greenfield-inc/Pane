@@ -514,5 +514,5 @@ keepSessionListsFrom(() => {
   return availability === 'ready' ? { sessions, selectedSessionId } : undefined;
 });
 useOrchestrationSessionStore.subscribe((state, previous) => {
-  if (state.sessions !== previous.sessions && state.availability === 'ready') noteSessionListShown();
+  if (state.availability === 'ready' && (state.sessions !== previous.sessions || previous.availability !== 'ready')) noteSessionListShown();
 });
