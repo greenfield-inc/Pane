@@ -206,9 +206,11 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
   const insetStyle = isMac() ? MAC_INSET_STYLE : OVERLAY_INSET_STYLE;
   // On macOS the name stays centered on the window, so both sides clear the wider of the two.
   const macInset = clearance ? Math.max(MAC_INSET, clearance.left, clearance.right) : MAC_INSET;
+  // Never over half the bar each: two paddings wider than the window would stretch the bar past its edge, controls and all.
+  const pad = (px: number) => `min(${px}px, 50%)`;
   const clearanceStyle: CSSProperties | null = !clearance ? null
-    : isMac() ? { paddingLeft: macInset, paddingRight: macInset }
-      : { paddingLeft: clearance.left, paddingRight: clearance.right };
+    : isMac() ? { paddingLeft: pad(macInset), paddingRight: pad(macInset) }
+      : { paddingLeft: pad(clearance.left), paddingRight: pad(clearance.right) };
 
   return (
     <div

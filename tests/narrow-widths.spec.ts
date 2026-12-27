@@ -20,7 +20,7 @@ async function open(page: Page, width: number) {
   // Without its slide the sidebar is at rest as soon as it opens or closes.
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await installSessionsFixture(page,
-    [sessionFixture('launch', 'Launch the new order page', 'Goal.', 'Context.', at, [{ paneId: 'pane-auth', panelIds: [], attachedAt: at }])],
+    [sessionFixture('session-launch', 'Launch', 'Goal.', 'Context.', at, [{ paneId: 'pane-auth', panelIds: [], attachedAt: at }])],
     [paneFixture('pane-auth', 'auth-refactor')],
     {
       notifySnapshot: notifyFixture(),
@@ -52,8 +52,8 @@ function widthFaults(page: Page, scope: string) {
       const texts = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
       for (let text = texts.nextNode(); text; text = texts.nextNode()) {
         const holder = text.parentElement;
-        // Text shortened with an ellipsis is cut on purpose, and screen-reader text is a 1px box.
-        if (!holder?.checkVisibility() || !text.textContent?.trim() || holder.closest('.truncate, .sr-only') || getComputedStyle(holder).textOverflow === 'ellipsis') continue;
+        // Text shortened with an ellipsis is cut on purpose, and text for screen readers alone is a 1px box.
+        if (!holder?.checkVisibility() || !text.textContent?.trim() || holder.offsetWidth === 1 || holder.closest('.truncate') || getComputedStyle(holder).textOverflow === 'ellipsis') continue;
         const range = document.createRange();
         range.selectNodeContents(text);
         const words = range.getBoundingClientRect();
@@ -103,7 +103,7 @@ for (const width of WIDTHS) {
     });
 
     test('a Session fits, with its details open too', async ({ page }) => {
-      await page.getByTestId('orchestration-session-launch').click();
+      await page.getByTestId('orchestration-session-session-launch').click();
       await collapseSidebar(page);
       await expect(page.getByRole('button', { name: 'Show details', exact: true })).toBeVisible();
       await expectFits(page, 'Session');
@@ -133,3 +133,29 @@ for (const width of WIDTHS) {
     });
   });
 }
+
+test("a narrow Session's details give way to an approval, and stand beside the chat once there is room", async ({ page }) => {
+  await open(page, 390);
+  await page.getByTestId('orchestration-session-session-launch').click();
+  await collapseSidebar(page);
+  const details = page.getByTestId('session-overview');
+  const showDetails = page.getByRole('button', { name: 'Show details', exact: true });
+  await showDetails.click();
+  await expect(details).toBeVisible();
+
+  await page.getByTestId('session-approvals-button').click();
+  await expect(page.getByTestId('approval-column').getByRole('radio', { name: /Keep Redis/ })).toBeVisible();
+  await expect(details).toBeHidden();
+  await page.getByRole('radio', { name: /Keep Redis/ }).click();
+
+  await showDetails.click();
+  await expect(details).toBeVisible();
+  await expect(page.getByTestId('approval-column')).toHaveCount(0);
+
+  await page.setViewportSize({ width: 1200, height: 844 });
+  await expect(page.getByRole('button', { name: /^Restore/ })).toHaveCount(0);
+  await expect(details).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Expand terminal' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Expand terminal' }).click();
+  await expect(page.getByRole('button', { name: 'Collapse terminal' })).toBeVisible();
+});

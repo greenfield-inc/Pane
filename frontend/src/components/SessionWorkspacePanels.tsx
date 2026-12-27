@@ -240,6 +240,8 @@ export function SessionWorkspacePanels({
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(960);
   const [asideMaximized, setAsideMaximized] = useState(false);
+  // Set while the sidebar is maximized only because it had no room beside the chat, not by the person.
+  const maximizedForRoom = useRef(false);
   const showStage = useCallback(() => setAsideMaximized(false), []);
   // Too narrow for the chat, an approval and the sidebar, the one opened last shows: asking for the
   // sidebar closes the approval it gave way to, and opens it maximized where it has no room beside
@@ -635,9 +637,17 @@ export function SessionWorkspacePanels({
     // A hidden Session measures 0 wide, which says nothing about its room.
     makeRoomForSidebar.current = sidebarWaits && width > 0 ? () => {
       closeApproval?.();
-      if (sidebarBounds(width).cap === 0) setAsideMaximized(true);
+      if (sidebarBounds(width).cap > 0) return;
+      maximizedForRoom.current = true;
+      setAsideMaximized(true);
     } : null;
+    if (maximizedForRoom.current && sidebarBounds(width).cap > 0) {
+      maximizedForRoom.current = false;
+      setAsideMaximized(false);
+    }
   }, [sidebarWaits, closeApproval, width, sidebarBounds]);
+  // An approval opens on the stage, which a maximized sidebar covers.
+  useEffect(() => { if (approvalOpen) showStage(); }, [approvalOpen, showStage]);
   const toggleSidebar = () => keepSidebarOpen(!showSidebar);
 
   const sidebarToggle = (
