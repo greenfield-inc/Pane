@@ -100,6 +100,7 @@ export const REMOTE_READ_CHANNELS = new Set([
   'projects:list-branches',
   'projects:detect-branch',
   'remote:pwa-affordances',
+  'remote:host-settings:get',
   'mobile:push-status',
   // A computer's last two hours as letters, for the phone's Status board widget; nothing on the host changes.
   'mobile:status-history',

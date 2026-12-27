@@ -55,7 +55,7 @@ export function WorktreesGitSettings({ persistence, onDirtyChange }: WorktreesGi
   };
 
   return (
-    <SettingsPage title="Worktrees & Git" description="Application-wide defaults for commits, pull requests, and newly created worktrees.">
+    <SettingsPage title="Worktrees & Git" description="Defaults for commits, pull requests and new worktrees.">
       <SettingsSection title="Git behavior">
         <SettingRow
           settingId="commit-footer"

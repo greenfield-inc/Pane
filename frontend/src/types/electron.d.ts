@@ -574,9 +574,9 @@ interface ElectronAPI {
   // Configuration
   config: {
     get: () => Promise<IPCResponse<AppConfig>>;
-    update: (updates: UpdateConfigRequest) => Promise<IPCResponse<AppConfig>>;
+    update: (updates: UpdateConfigRequest, hostId?: string | null) => Promise<IPCResponse<AppConfig>>;
     getSessionPreferences: () => Promise<IPCResponse>;
-    updateSessionPreferences: (preferences: SessionCreationPreferences) => Promise<IPCResponse>;
+    updateSessionPreferences: (preferences: SessionCreationPreferences, hostId?: string | null) => Promise<IPCResponse>;
     getMonospaceFonts: () => Promise<IPCResponse>;
     chooseApnsKey: () => Promise<IPCResponse<{ privateKey: string; keyId: string | null } | null>>;
     checkDeepgramKey: (key: string) => Promise<VoiceKeyCheck>;

@@ -56,6 +56,8 @@ const PROJECT_CHANNELS = [
 
 const CONFIG_CHANNELS = [
   'remote:pwa-affordances',
+  'remote:host-settings:get',
+  'remote:host-settings:update',
   'remote:settings:update',
   'terminal:get-shell-settings',
   'terminal:set-preferred-shell',

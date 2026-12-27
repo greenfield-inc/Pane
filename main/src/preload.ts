@@ -817,9 +817,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Configuration
   config: {
     get: (): Promise<IPCResponse<AppConfig>> => invokeIpc('config:get'),
-    update: (updates: UpdateConfigRequest): Promise<IPCResponse> => invokeIpc('config:update', updates),
+    update: (updates: UpdateConfigRequest, hostId?: string | null): Promise<IPCResponse> => invokeIpc('config:update', updates, hostId),
     getSessionPreferences: (): Promise<IPCResponse> => invokeIpc('config:get-session-preferences'),
-    updateSessionPreferences: (preferences: AppConfig['sessionCreationPreferences']): Promise<IPCResponse> => invokeIpc('config:update-session-preferences', preferences),
+    updateSessionPreferences: (preferences: AppConfig['sessionCreationPreferences'], hostId?: string | null): Promise<IPCResponse> => invokeIpc('config:update-session-preferences', preferences, hostId),
     getMonospaceFonts: (): Promise<IPCResponse> => invokeIpc('config:get-monospace-fonts'),
     chooseApnsKey: (): Promise<IPCResponse<{ privateKey: string; keyId: string | null } | null>> => invokeIpc('dialog:open-apns-key'),
     checkDeepgramKey: (key: string): Promise<VoiceKeyCheck> => invokeIpc('config:check-deepgram-key', key),

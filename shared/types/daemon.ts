@@ -151,6 +151,8 @@ export const DAEMON_OWNED_EXACT_CHANNELS = [
   'git:identity',
   'git:set-identity',
   'remote:pwa-affordances',
+  'remote:host-settings:get',
+  'remote:host-settings:update',
   'remote:settings:update',
   'credentials:shared:get',
   'credentials:shared:apply',
