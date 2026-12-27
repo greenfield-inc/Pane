@@ -56,9 +56,10 @@ import {
 import { sharedEmulatorThread, type RemoteTerminalEmulator, type TerminalEmulatorHostConnection } from './terminalEmulatorClient';
 import type { ScreenState } from './terminalEmulatorHost';
 import { AgentStatusMonitor } from './agentStatus/agentStatusMonitor';
+import { hasConfiguredCodexScreen, piComposer } from '../ipc/runpaneComposerEvidence';
 import { runpaneWaits, terminalMidTurn, terminalRestsWithBackgroundWork } from './agentStatus/midTurn';
 import { blockedPromptKey, blockedScreenLines, detectAgentState } from './agentStatus/manifestEngine';
-import { CLAUDE_MANIFEST, getManifestForAgent } from './agentStatus/manifests';
+import { CLAUDE_MANIFEST, CODEX_MANIFEST, PI_MANIFEST, getManifestForAgent } from './agentStatus/manifests';
 import { syncClaudeTabTitle } from './claudeTabTitle';
 import { detectionFromProgramStatus, programStatusQueryReply } from './agentStatus/programStatus';
 import { paneStartsAgent, prefersBundledConpty, spawnOnBundledConpty, withoutConsoleQueryAnswers } from '../ptyHost/bundledConpty';
@@ -1366,18 +1367,19 @@ export class TerminalPanelManager extends EventEmitter {
   /**
    * Positive evidence the agent can take typed input: its idle rule matched its screen, or its empty
    * composer is there. A window title is none: a shell sets one too, once the agent has exited.
-   * `withText` also accepts a composer that holds text, for a caller whose send waits for that text itself.
+   * A caller checking the current frame before Enter expects its staged text in the composer.
    */
-  private showsInputBox(terminal: TerminalProcess, { withText = false } = {}): boolean {
+  private showsInputBox(terminal: TerminalProcess, current?: { screen: string; detection: AgentDetectionResult }): boolean {
     // First: the last status an agent reported stays after it has exited.
     if (this.codexLeftShellPrompt(terminal) || this.firstDigitWouldChoose(terminal)) return false;
-    const detection = terminal.lastStatusScan?.detection;
+    const detection = current?.detection ?? terminal.lastStatusScan?.detection;
     if (detection?.visibleIdle === true && detection.matchedRuleId !== 'osc_title_idle') return true;
+    if (current) return detectAgentComposer(current.screen, terminal.agentType).isPresent;
     const composer = detectAgentComposer(terminal.screenEmulator?.state.screenText ?? '', terminal.agentType, {
       typedText: this.getInputScreenText(terminal.panelId),
       ghostText: this.getGhostScreenText(terminal.panelId),
     });
-    return composer.isPresent && (withText || !composer.hasUndeliveredText);
+    return composer.isPresent && !composer.hasUndeliveredText;
   }
 
   /** The starting message begins with a digit, which would choose in Codex's security banner: it waits until that is closed. */
@@ -4278,16 +4280,35 @@ export class TerminalPanelManager extends EventEmitter {
       || (terminal.agentType !== undefined && isVersionedExecutableName(member)));
   }
 
-  /**
-   * For a terminal whose foreground can't be read (readForegroundAgent is undefined): whether an agent still seems
-   * to be at its prompt. Its input box is on screen, empty or not, and, where Pane can tell, it hasn't quit: outside Windows it has
-   * the foreground, and on Windows its shell is running something. A WSL shell's programs run inside the distro, and
-   * Windows doesn't list what a script starts in Git Bash (such as an npm-installed agent) under that shell, so in
-   * those two the last screen of an agent that quit passes too.
-   */
+  /** Read the current frame before each write, including Enter after the text has been staged. */
+  readAgentInputBox(panelId: string): 'ready' | 'waiting' | 'none' {
+    const terminal = this.terminals.get(panelId);
+    if (!terminal?.agentType || terminal.destroying) return 'none';
+    const state = terminal.screenEmulator?.state;
+    if (!state) return 'waiting';
+    const last = state.screenText.trimEnd().split('\n').at(-1) ?? '';
+    if (endsAtShellPrompt(state.screenText) || /^\s*(?:(?:PS )?[A-Z]:\\.*>|\S*[$#%])\s+\S/iu.test(last)) return 'none';
+    // WSL Bash marks each prompt. A frame above that row belongs to an earlier command.
+    const screen = state.shellPromptRow === undefined ? state.screenText
+      : state.screenText.split('\n').slice(state.shellPromptRow + 1).join('\n');
+    if (state.shellPromptRow !== undefined && !screen.trim()) return 'none';
+    // An idle title or report can outlive its input box. A new blocker still stops a staged Enter.
+    const manifest = getManifestForAgent(terminal.agentType);
+    const detection = detectAgentState(manifest, { screen, oscTitle: state.oscTitle, oscProgress: state.oscProgress });
+    if (state.programStatus?.state === 'blocked' || detection.state !== 'idle') return 'waiting';
+    // Shell themes also use Codex's prompt glyph. Require the live footer below it.
+    if (manifest === CODEX_MANIFEST && !CODEX_FOOTER.test(last) && !hasConfiguredCodexScreen(screen)) {
+      return /^\s*›\s*$/u.test(screen) ? 'none' : 'waiting';
+    }
+    // The status rule also matches a Pi frame with a shell command below its footer.
+    if (manifest === PI_MANIFEST && detection.visibleIdle && piComposer(screen) === undefined) return 'none';
+    return this.showsInputBox(terminal, { screen, detection }) ? 'ready' : 'waiting';
+  }
+
+  /** Check the process group or shell's children as well where the OS reports them. */
   async seemsAtAgentPrompt(panelId: string): Promise<boolean> {
     const terminal = this.terminals.get(panelId);
-    if (!terminal || terminal.destroying || !this.showsInputBox(terminal, { withText: true })) return false;
+    if (!terminal || this.readAgentInputBox(panelId) !== 'ready') return false;
     if (process.platform !== 'win32') return this.agentHasForeground(terminal);
     if (terminal.isWSL || terminal.shellProcessName === 'bash') return true;
     return !await this.shellRunsNothing(terminal).catch(() => false);

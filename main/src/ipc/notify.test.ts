@@ -1417,6 +1417,25 @@ describe('tabTakesText', () => {
 describe('typeIntoLocalTab', () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it.each([
+    ['ready', 'delivered'],
+    ['waiting', 'busy'],
+    ['none', 'unsupported'],
+  ] as const)('checks the input box when the foreground is unknown: %s', async (box, outcome) => {
+    const registry = new PaneCommandRegistry();
+    const submit = vi.fn(() => ({ ok: true }));
+    registry.register('runpane:panels:submit', submit);
+    vi.spyOn(panelManager, 'getPanel').mockReturnValue({
+      id: 'tab', sessionId: 'pane', type: 'terminal', title: 'Pi',
+      state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 },
+    });
+    vi.spyOn(terminalPanelManager, 'getAgentStatus').mockReturnValue('idle');
+    vi.spyOn(terminalPanelManager, 'readForegroundAgent').mockResolvedValue(undefined);
+    vi.spyOn(terminalPanelManager, 'readAgentInputBox').mockReturnValue(box);
+    expect(await typeIntoLocalTab(registry, 'tab', 'reply')).toBe(outcome);
+    expect(submit).toHaveBeenCalledTimes(outcome === 'delivered' ? 1 : 0);
+  });
+
   it('delivers at a prompt with a background watch, but waits during a turn and checks the foreground agent', async () => {
     const registry = new PaneCommandRegistry();
     const submit = vi.fn(() => ({ ok: true }));
