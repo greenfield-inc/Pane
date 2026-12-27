@@ -175,11 +175,12 @@ run as you ([Who can read a secret](#who-can-read-a-secret)).
 - **On another computer**, Pane there can't tell which group a worker's Session is in, so the worker
   gets only the shared secrets.
 
-The groups and the value sync together. A computer whose Pane is from before this deletes its copy of
-the secret when it syncs, so the secret stops working there rather than working everywhere. Until it
-syncs, it keeps the copy it had. Saving the same name on it doesn't replace the limited secret. An
-older phone that carries secrets between computers doesn't carry limited ones; a newer device does. A
-[lease](#leases) on a limited secret isn't sent to such a computer, and one it holds is ended.
+The groups and the value sync together. A computer whose Pane is from before this deletes its copy
+of the secret when it syncs, so the secret stops working there rather than working everywhere. Until
+it syncs, it keeps the copy it had. A value typed there again under the same name stays usable on
+it, and doesn't replace the limited secret. An older phone that carries secrets between computers
+doesn't carry limited ones; a newer device does. A [lease](#leases) on a limited secret isn't sent
+to such a computer, and one it holds is ended.
 
 ## Leases
 

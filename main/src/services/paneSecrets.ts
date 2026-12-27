@@ -550,7 +550,8 @@ export class PaneSecretStore {
     let undo: (() => Promise<void>) | null = null;
     if (saved) {
       if (saved.stored !== undefined && saved.kind !== 'paneSecretReferences') undo = await this.stage(saved.kind, key, saved.stored);
-      records[saved.kind] = { ...this.stamp(config[saved.kind]?.[key]), ...saved.record };
+      // Newer than the limited record too, so a machine that still holds it sees that this was saved later.
+      records[saved.kind] = { ...this.stamp(config[saved.kind]?.[key], config.paneLimitedSecrets?.[key]), ...saved.record };
       if (saved.kind === 'paneSecrets') this.known.delete(key);
     }
     if (Object.keys(records).length === 0) return;
@@ -1029,7 +1030,12 @@ export class PaneSecretStore {
         else delete records[key];
       };
       for (const key of Object.keys(this.liveLimited())) {
-        for (const kind of SHARED_KINDS) withhold(shared[kind], key, Boolean(paneLimitedSecrets[key]));
+        const limited = paneLimitedSecrets[key];
+        // A shared copy saved after the limited one may be the only one its machine has, so it is left out, never sent as a deletion.
+        for (const kind of SHARED_KINDS) {
+          const copy = shared[kind][key];
+          if (copy) withhold(shared[kind], key, Boolean(limited) && !isNewer(copy, limited));
+        }
       }
       for (const key of Object.keys(paneSecrets)) {
         const address = parsePaneSecretKey(key);

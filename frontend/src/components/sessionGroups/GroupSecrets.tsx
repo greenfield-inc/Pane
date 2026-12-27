@@ -1,9 +1,10 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { MoreHorizontal, Plus, X } from 'lucide-react';
 import { paneSecretKey, paneSecretNameProblem, paneSecretProjectProblem, type PaneSecretsOverview } from '../../../../shared/types/paneSecrets';
 import type { SessionGroup } from '../../../../shared/types/sessionGroups';
 import type { RunSecretChange } from '../../hooks/usePaneSecrets';
 import { useSessionGroupsStore } from '../../stores/sessionGroupsStore';
+import { isImeComposing } from '../../utils/ime';
 import { canSaveGroups, secretsOfGroup, type ListedSecret, type SecretGroups } from '../secrets/secretGroups';
 import { WhereItWorks } from '../secrets/WhereItWorks';
 import { Button } from '../ui/Button';
@@ -21,6 +22,9 @@ export function GroupSecrets({ group, overview, error, run, onClose }: {
   onClose: () => void;
 }) {
   const [adding, setAdding] = useState(false);
+  const addRef = useRef<HTMLButtonElement>(null);
+  // Focus goes back to Add, so the next Esc closes the panel and not the page.
+  const closeForm = () => { setAdding(false); requestAnimationFrame(() => addRef.current?.focus()); };
   const { own, shared } = overview ? secretsOfGroup(overview, group.id) : { own: [], shared: [] };
   return (
     <aside aria-label="Secrets" data-testid="group-secrets" className="m-2 ml-0 w-[360px] shrink-0 overflow-y-auto rounded-lg bg-surface-secondary px-[18px] pb-6 pt-4 max-[1100px]:absolute max-[1100px]:inset-y-0 max-[1100px]:right-0 max-[1100px]:z-20 max-[1100px]:shadow-lg">
@@ -30,10 +34,10 @@ export function GroupSecrets({ group, overview, error, run, onClose }: {
       </div>
       <div className="mb-4 mt-2.5 flex items-start justify-between gap-3">
         <p className="text-[13px] leading-snug text-text-tertiary">Agents use these in commands and on websites. Values are never shown.</p>
-        {!adding && <Button type="button" variant="ghost" size="sm" className="needs-full-access shrink-0" icon={<Plus className="h-4 w-4" />} onClick={() => setAdding(true)}>Add</Button>}
+        {!adding && <Button ref={addRef} type="button" variant="ghost" size="sm" className="needs-full-access shrink-0" icon={<Plus className="h-4 w-4" />} onClick={() => setAdding(true)}>Add</Button>}
       </div>
       {error && <p role="alert" className="mb-3 text-[13px] text-status-error">{error}</p>}
-      {adding && overview && <AddForm group={group} overview={overview} run={run} onDone={() => setAdding(false)} />}
+      {adding && overview && <AddForm group={group} overview={overview} run={run} onDone={closeForm} />}
       {overview && (
         <>
           <SecretList title="For this group" empty={`None yet. One added here works only in ${group.name}.`} group={group} secrets={own} run={run} />
@@ -113,7 +117,12 @@ function AddForm({ group, overview, run, onDone }: { group: SessionGroup; overvi
     if (ok) onDone();
   };
   return (
-    <form className={CARD} aria-label="Add a secret" onSubmit={event => void add(event)}>
+    <form className={CARD} aria-label="Add a secret" onSubmit={event => void add(event)}
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || event.defaultPrevented || isImeComposing(event)) return;
+        event.preventDefault();
+        onDone();
+      }}>
       <Input aria-label="Secret project" placeholder="Project, e.g. stripe" value={typedProject} onChange={event => setProject(event.target.value)} error={projectProblem ?? undefined} className="font-mono text-sm" autoFocus fullWidth />
       <Input aria-label="Secret name" placeholder="NAME, e.g. STRIPE_SECRET_KEY" value={typedName} onChange={event => setName(event.target.value)} error={nameProblem ?? undefined} className="font-mono text-sm" fullWidth />
       <SecretValueInput aria-label="Secret value" placeholder="Value" value={value} onValueChange={setValue} className="font-mono text-sm" />

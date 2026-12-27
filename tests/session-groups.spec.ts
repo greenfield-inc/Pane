@@ -458,8 +458,8 @@ const secretCalls = (page: Page) => page.evaluate(() => (
   window as typeof window & { __paneTestElectronMock: { getPaneSecretCalls: () => JsonValue[] } }
 ).__paneTestElectronMock.getPaneSecretCalls());
 
-async function openPlatformSecrets(page: Page) {
-  await openGroups(page, GROUPS, 0, { paneSecrets: SECRETS });
+async function openPlatformSecrets(page: Page, groups = GROUPS) {
+  await openGroups(page, groups, 0, { paneSecrets: SECRETS });
   const tile = page.getByTestId('session-group-tile-platform').getByRole('tab');
   await tile.click();
   await tile.click();
@@ -506,6 +506,30 @@ test('a secret added on a group\'s page works only there, and one already saved 
   expect(await secretCalls(page)).toEqual([{ action: 'set', project: 'github', name: 'DEPLOY_KEY', groups: ['platform'] }]);
 });
 
+test('Esc in the Add form closes the form, then the panel, then the page', async ({ page }) => {
+  const { panel } = await openPlatformSecrets(page);
+  await panel.getByRole('button', { name: 'Add', exact: true }).click();
+  const form = panel.getByRole('form', { name: 'Add a secret' });
+  await form.getByRole('textbox', { name: 'Secret project' }).fill('github');
+  await page.keyboard.press('Escape');
+  await expect(form).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Add', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByTestId('session-group-page')).toBeVisible();
+});
+
+test('a long group name stays inside the card that says where a secret works', async ({ page }) => {
+  const name = 'A group with a very long name that would not fit on one line of this card';
+  const { panel } = await openPlatformSecrets(page, GROUPS.map(group => (group.id === 'support' ? { ...group, name } : group)));
+  await panel.getByRole('button', { name: 'Change where stripe/LIVE_KEY works' }).click();
+  const card = panel.getByRole('group', { name: 'Where stripe/LIVE_KEY works' });
+  await expect(card.getByText(name)).toBeVisible();
+  const right = (box: { x: number; width: number } | null) => (box ? box.x + box.width : NaN);
+  expect(right(await card.getByText(name).boundingBox())).toBeLessThanOrEqual(right(await panel.boundingBox()) - 18);
+  expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+});
+
 test('changing where a shared secret works sends what the person saw', async ({ page }) => {
   const { row, panel } = await openPlatformSecrets(page);
   await panel.getByRole('button', { name: 'Change where github/TOKEN works' }).click();
@@ -537,7 +561,15 @@ test('Settings says where each secret works, and changes it', async ({ page }) =
 
   // A new one starts as every group.
   await page.getByRole('button', { name: 'Add secret' }).click();
-  await expect(page.getByRole('form', { name: 'Add a secret' }).getByRole('radio', { name: 'In every group' })).toBeChecked();
+  const form = page.getByRole('form', { name: 'Add a secret' });
+  await expect(form.getByRole('radio', { name: 'In every group' })).toBeChecked();
+  // Over a name kept to some groups, it says the groups that stay.
+  await form.getByRole('textbox', { name: 'Secret project' }).fill('mail');
+  await form.getByRole('textbox', { name: 'Secret name' }).fill('INBOX_PASSWORD');
+  await expect(form.getByRole('checkbox', { name: 'Support' })).toBeChecked();
+  await expect(form.getByRole('checkbox', { name: 'Platform' })).not.toBeChecked();
+  await form.getByRole('textbox', { name: 'Secret name' }).fill('OTHER');
+  await expect(form.getByRole('radio', { name: 'In every group' })).toBeChecked();
   expect(await secretCalls(page)).toEqual([{ action: 'edit', project: 'stripe', name: 'LIVE_KEY', groups: { to: ['platform'], was: ['platform', 'support'] } }]);
 });
 

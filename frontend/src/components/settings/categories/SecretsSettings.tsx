@@ -37,7 +37,7 @@ import {
 import { usePaneSecrets, type RunSecretChange } from '../../../hooks/usePaneSecrets';
 import { reportActionFailure } from '../../../stores/errorStore';
 import { useOffersGroups, useSessionGroupsStore } from '../../../stores/sessionGroupsStore';
-import { canSaveGroups, whereItWorks, type SecretGroups } from '../../secrets/secretGroups';
+import { canSaveGroups, whereItWorks, type ListedSecret, type SecretGroups } from '../../secrets/secretGroups';
 import { WhereItWorks } from '../../secrets/WhereItWorks';
 
 const DOCS_URL = 'https://github.com/greenfield-inc/Pane/blob/main/docs/PANE_SECRETS.md';
@@ -164,11 +164,19 @@ function WebsiteFields({ address, draft, onChange }: { address: string; draft: W
   );
 }
 
-/** Where a new secret works: everywhere, sent only once the person picks, so adding over a saved name keeps its groups. */
-function useNewSecretGroups() {
+/** Where the secret typed in an Add form will work: every group, or the groups a saved one of that name keeps. Sent only once the person picks. */
+function useNewSecretGroups(listed: readonly ListedSecret[], project: string, name: string) {
+  const offered = useOffersGroups();
   const groups = useSessionGroupsStore((state) => state.groups);
   const [chosen, choose] = useState<SecretGroups | undefined>(undefined);
-  return { groups, chosen, choose, ready: chosen === undefined || canSaveGroups(chosen, groups) };
+  const kept = listed.find((secret) => secret.project === project.trim() && secret.name === name.trim())?.groups ?? null;
+  return {
+    chosen,
+    ready: chosen === undefined || canSaveGroups(chosen, groups),
+    field: (address: string) => (offered || kept) && (
+      <WhereItWorks key={kept?.join() ?? 'every'} address={address} value={chosen === undefined ? kept : chosen} groups={groups} onChange={choose} />
+    ),
+  };
 }
 
 /** Whether a secret's row says where it works: when there are groups to choose, or it is kept to some. */
@@ -404,9 +412,9 @@ function ReferenceRow({ reference, uses, leasedUntil, now, onSave, onDelete }: {
   );
 }
 
-function AddReferenceForm({ typed, chooseGroups, onAdd, onCancel }: {
-  chooseGroups: boolean;
+function AddReferenceForm({ typed, listed, onAdd, onCancel }: {
   typed: PaneSecretSummary[];
+  listed: readonly ListedSecret[];
   onAdd: (project: string, name: string, reference: string, website?: PaneSecretWebsite, groups?: SecretGroups) => Promise<boolean>;
   onCancel: () => void;
 }) {
@@ -414,7 +422,7 @@ function AddReferenceForm({ typed, chooseGroups, onAdd, onCancel }: {
   const [name, setName] = useState('');
   const [reference, setReference] = useState('');
   const [draft, setDraft] = useState(NO_WEBSITE);
-  const where = useNewSecretGroups();
+  const where = useNewSecretGroups(listed, project, name);
   const website = websiteOf(draft);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -461,7 +469,7 @@ function AddReferenceForm({ typed, chooseGroups, onAdd, onCancel }: {
         fullWidth
       />
       <WebsiteFields address="the new reference" draft={draft} onChange={setDraft} />
-      {chooseGroups && <WhereItWorks address="the new reference" value={where.chosen ?? null} groups={where.groups} onChange={where.choose} />}
+      {where.field('the new reference')}
       {confirming ? (
         <ConfirmBar
           label={`Replace ${address}`}
@@ -673,12 +681,12 @@ function ActiveLeases({ leases, now, run }: { leases: SecretLeaseOnMachine[]; no
   );
 }
 
-function AddSecretForm({ chooseGroups, onAdd, onCancel }: { chooseGroups: boolean; onAdd: (project: string, name: string, value: string, website?: PaneSecretWebsite, groups?: SecretGroups) => Promise<boolean>; onCancel: () => void }) {
+function AddSecretForm({ listed, onAdd, onCancel }: { listed: readonly ListedSecret[]; onAdd: (project: string, name: string, value: string, website?: PaneSecretWebsite, groups?: SecretGroups) => Promise<boolean>; onCancel: () => void }) {
   const [project, setProject] = useState('');
   const [name, setName] = useState('');
   const [value, setValue] = useState('');
   const [draft, setDraft] = useState(NO_WEBSITE);
-  const where = useNewSecretGroups();
+  const where = useNewSecretGroups(listed, project, name);
   const website = websiteOf(draft);
   const [busy, setBusy] = useState(false);
   const projectProblem = project ? paneSecretProjectProblem(project.trim()) : null;
@@ -706,7 +714,7 @@ function AddSecretForm({ chooseGroups, onAdd, onCancel }: { chooseGroups: boolea
       </div>
       <SecretValueInput aria-label="Secret value" placeholder="Value" value={value} onValueChange={setValue} className="font-mono text-sm" />
       <WebsiteFields address="the new secret" draft={draft} onChange={setDraft} />
-      {chooseGroups && <WhereItWorks address="the new secret" value={where.chosen ?? null} groups={where.groups} onChange={where.choose} />}
+      {where.field('the new secret')}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
         <Button type="submit" size="sm" disabled={!ready || busy}>Save securely</Button>
@@ -869,8 +877,8 @@ export function SecretsSettings() {
             {shownProjects.length === 0 && <p className="text-sm text-text-tertiary">No secrets match “{search.trim()}”.</p>}
           </div>
         )}
-        {adding === 'typed' && <AddSecretForm chooseGroups={offered} onAdd={set} onCancel={() => setAdding(null)} />}
-        {adding === 'reference' && <AddReferenceForm typed={overview?.secrets ?? []} chooseGroups={offered} onAdd={setReference} onCancel={() => setAdding(null)} />}
+        {adding === 'typed' && <AddSecretForm listed={listed} onAdd={set} onCancel={() => setAdding(null)} />}
+        {adding === 'reference' && <AddReferenceForm typed={overview?.secrets ?? []} listed={listed} onAdd={setReference} onCancel={() => setAdding(null)} />}
         {!adding && (
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="secondary" size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => setAdding('typed')}>

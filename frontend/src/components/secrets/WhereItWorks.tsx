@@ -15,7 +15,7 @@ export function WhereItWorks({ address, value, groups, onChange }: {
   const [ticked, setTicked] = useState<string[]>(value ?? []);
   const only = (next: string[]) => { setTicked(next); onChange(next); };
   return (
-    <fieldset className="space-y-2" aria-label={`Where ${address} works`}>
+    <fieldset className="min-w-0 space-y-2" aria-label={`Where ${address} works`}>
       <legend className="mb-2 text-xs font-medium text-text-secondary">Where it works</legend>
       <label className="flex items-center gap-2.5 text-sm text-text-primary">
         <input type="radio" name={radio} checked={value === null} onChange={() => onChange(null)} className="h-4 w-4 shrink-0 accent-interactive" />
