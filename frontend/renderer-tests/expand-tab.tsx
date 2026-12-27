@@ -188,7 +188,7 @@ createRoot(document.getElementById('root')!).render(
     <div className="flex h-screen flex-col bg-bg-primary">
       <div className="h-[38px] shrink-0 bg-bg-chrome" data-testid="window-title-bar" />
       <div className="flex min-h-0 flex-1">
-        <aside className="w-[240px] shrink-0 border-r border-border-primary p-3 text-text-primary" data-testid="sidebar">Sidebar</aside>
+        <aside className="shrink-0 border-r border-border-primary p-3 text-text-primary" style={{ width: 240 }} data-testid="sidebar">Sidebar</aside>
         {/* The main content: both splits, and the details sidebar kept on its right. */}
         <div className="relative flex min-w-0 flex-1" data-expand-stage data-testid="main-content">
         <div className="flex w-[420px] shrink-0 flex-col border-r border-border-primary" data-testid="split-left">

@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Alert, Pressable, StyleSheet, View } from 'react-native';
 
 import { originLine } from '@shared/approvalReceipts';
-import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSession';
+import type { OrchestrationSessionSummary } from '@shared/types/orchestrationSession';
 
 import { askerLine, questionDetail, type ApprovalList } from '@/features/approvals/approvals';
 import { NewBadge } from '@/features/approvals/NewBadge';
@@ -37,7 +37,7 @@ export interface CurrentMachineActions {
   togglePanePinned(paneId: string): void;
   archivePane(pane: { id: string; name: string }): void;
   toggleSessionPinned(sessionId: string, pinned: boolean): void;
-  archiveSession(session: OrchestrationSessionRecord): void;
+  archiveSession(session: OrchestrationSessionSummary): void;
   setPanePaused(paneId: string, paused: boolean): void;
   setSessionPaused(sessionId: string, paused: boolean): void;
 }

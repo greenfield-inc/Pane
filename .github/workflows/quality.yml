@@ -241,7 +241,7 @@ jobs:
     # result, which runs it every time at the end of the critical path.
     - name: Test the CI result gate and the pre-push hook
       if: ${{ !cancelled() }}
-      run: node --test scripts/ci-gate.test.mjs scripts/ci-timings.test.mjs scripts/pre-push.test.mjs scripts/ci-test-inventory.test.mjs scripts/playwright-shard.test.mjs scripts/todo-key-lint.test.mjs scripts/lint-disable-hygiene.test.mjs scripts/pane-lint-rules.test.mjs scripts/check-repo-budgets.test.mjs scripts/ci-asc-build-number.test.mjs scripts/ci-asc-testflight.test.mjs scripts/ci-asc-app-store.test.mjs scripts/ci-ios-release-plan.test.mjs scripts/ci-asc-key-check.test.mjs scripts/verify-chat-adapters.test.mjs scripts/electron-sqlite.test.mjs
+      run: node --test scripts/ci-gate.test.mjs scripts/ci-timings.test.mjs scripts/pre-push.test.mjs scripts/ci-test-inventory.test.mjs scripts/playwright-shard.test.mjs scripts/todo-key-lint.test.mjs scripts/lint-disable-hygiene.test.mjs scripts/pane-lint-rules.test.mjs scripts/check-repo-budgets.test.mjs scripts/ci-asc-build-number.test.mjs scripts/ci-asc-testflight.test.mjs scripts/ci-asc-app-store.test.mjs scripts/ci-ios-release-plan.test.mjs scripts/ci-asc-key-check.test.mjs scripts/ci-native-runtime.test.mjs scripts/repeat-changed-tests.test.mjs scripts/verify-chat-adapters.test.mjs scripts/electron-sqlite.test.mjs
 
     # The authored AGENTS.md stays within its size budget and this workflow
     # keeps the settings that make it fast (shards, cache saves on main only).
@@ -293,8 +293,8 @@ jobs:
         './**/*.md'
 
   # The smoke suites run beside quality-checks. The browser shards split the
-  # browser suite (playwright.ci.minimal.config.ts), which loads the renderer
-  # from Vite with a mocked Electron API; the two renderer selection race shards
+  # browser suite (playwright.ci.minimal.config.ts), which loads the built
+  # renderer from Vite with a mocked Electron API; the two renderer selection race shards
   # also run from Vite alone. The Electron lanes launch real Electron.
   # scripts/playwright-shard.mjs splits a suite into shards of about equal
   # time, from the seconds per test in scripts/ci-test-durations.json, and
@@ -970,13 +970,76 @@ jobs:
     - name: Build remote PWA assets
       run: pnpm run build:frontend
 
+  # The test files a pull request adds or changes, 10 times over, so a flaky one
+  # fails here and not on the next person's pull request. A suite with no changed
+  # tests stops after the plan. scripts/repeat-changed-tests.mjs keeps each suite
+  # within a time budget and says how many passes it made; it names the specs it
+  # leaves out (those that launch Electron).
+  repeat-changed-tests:
+    name: Repeat Changed Tests (${{ matrix.suite }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [unit, browser]
+
+    steps:
+    # The merge commit and its parents: the first is the base the changes are read against.
+    - name: Checkout code
+      uses: actions/checkout@v7
+      with:
+        fetch-depth: 2
+
+    - name: Find changed tests
+      id: plan
+      if: github.event_name == 'pull_request'
+      run: node scripts/repeat-changed-tests.mjs plan >> "$GITHUB_OUTPUT"
+
+    - name: Setup Node.js and pnpm
+      if: steps.plan.outputs[matrix.suite] == 'true'
+      uses: ./.github/actions/setup-pnpm
+
+    # Every workspace: the phone and glasses apps have unit tests too.
+    - name: Install dependencies
+      if: steps.plan.outputs[matrix.suite] == 'true'
+      run: pnpm install --ignore-scripts --os=current --cpu=current
+
+    - name: Fetch Electron
+      if: matrix.suite == 'unit' && steps.plan.outputs.main == 'true'
+      uses: ./.github/actions/fetch-electron
+
+    - name: Rebuild native modules for Node tests
+      if: matrix.suite == 'unit' && steps.plan.outputs.main == 'true'
+      run: pnpm rebuild better-sqlite3-multiple-ciphers
+
+    - name: Install Playwright browsers
+      if: matrix.suite == 'browser' && steps.plan.outputs.browser == 'true'
+      uses: ./.github/actions/playwright-browsers
+
+    - name: Repeat changed tests
+      if: steps.plan.outputs[matrix.suite] == 'true'
+      run: node scripts/repeat-changed-tests.mjs ${{ matrix.suite }}
+      env:
+        PANE_DIR: ${{ runner.temp }}/pane-repeat-changed-tests
+
+    # Traces of a failed pass, to find what differed without running it again.
+    - name: Upload repeated test results
+      if: ${{ failure() && matrix.suite == 'browser' }}
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: repeated-test-results
+        path: test-results/
+        retention-days: 14
+        if-no-files-found: ignore
+
   # The one check branch protection requires. It runs even when the run is
   # cancelled, and fails unless every job in scripts/ci-gate.mjs EXPECTED_JOBS
   # succeeded or skipped with a reason from Detect changed areas' manifest.
   # A missing, cancelled, failed or unexpectedly skipped job fails it.
   ci-result:
     name: CI result
-    needs: [changes, quality-checks, main-tests, typecheck-lint, markdown-links, functional-smoke-browser, functional-smoke-webgl, renderer-selection, functional-smoke-electron, runpane-wrapper-tests, cross-os-main-tests, relay-rust, relay-tests, pwa-build]
+    needs: [changes, quality-checks, main-tests, typecheck-lint, markdown-links, functional-smoke-browser, functional-smoke-webgl, renderer-selection, functional-smoke-electron, runpane-wrapper-tests, cross-os-main-tests, relay-rust, relay-tests, pwa-build, repeat-changed-tests]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -13,6 +13,8 @@ import { useSessionPreferencesStore, type SessionCreationPreferences } from '../
 import { useSessionStore } from '../stores/sessionStore';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
+import { useAsOpened } from '../hooks/useAsOpened';
+import { startOwnPaneCreation } from '../utils/ownPaneCreations';
 import { areKeyboardShortcutsEnabled, isProfilesEnabled, useConfigStore } from '../stores/configStore';
 import { generatePaneName, sanitizePaneName } from '../../../shared/utils/paneName';
 
@@ -47,6 +49,8 @@ interface CreateSessionDialogProps {
     listBranches: (projectId: number) => Promise<{ success: boolean; data?: BranchInfo[] }>;
     create: (request: CreateSessionRequest) => Promise<{ success: boolean; error?: string; details?: string; command?: string }>;
   };
+  /** The Session New was opened on, when this form can appear later than New did: the only one it offers to add to. */
+  openedOnSessionId?: string;
   /**
    * Create New (T-63, Profiles on): the form is split over two screens and has no Advanced toggle.
    * false shows the repository, branch and name; true shows only the advanced options.
@@ -86,6 +90,7 @@ export function CreatePaneForm({
   onSessionCreated,
   machineName,
   otherMachine,
+  openedOnSessionId,
   optionsScreen,
   renderFooter,
 }: CreateSessionDialogProps) {
@@ -115,7 +120,9 @@ export function CreatePaneForm({
   const [addToSession, setAddToSession] = useState(true);
   const openSession = useOrchestrationSessionStore(state => state.sessions.find(session => session.id === state.selectedSessionId && session.archived !== true));
   const sessionViewShowing = useNavigationStore(state => state.activeView === 'pane-chat');
-  const targetSession = sessionViewShowing && !otherMachine ? openSession : undefined;
+  // One the app shows in its place later (this one was archived elsewhere) is not the one you asked to add to.
+  const [formOpenedOnSessionId] = useAsOpened(openSession?.id);
+  const targetSession = sessionViewShowing && !otherMachine && openSession?.id === (openedOnSessionId ?? formOpenedOnSessionId) ? openSession : undefined;
   // A Pane that joins a Session is listed under it, so it cannot start pinned.
   const joiningSession = addToSession && targetSession !== undefined;
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -370,6 +377,8 @@ export function CreatePaneForm({
 
     setIsSubmitting(true);
     onSubmittingChange?.(true);
+    // Going elsewhere counts from here, also while the folder is made; another machine's create starts its own.
+    const clientRequestId = otherMachine ? undefined : startOwnPaneCreation();
 
     try {
       // Determine if we need to create a folder
@@ -402,7 +411,8 @@ export function CreatePaneForm({
         isMainRepo: !useWorktree,
         baseBranch: formData.baseBranch,
         startPinned: joiningSession ? undefined : startPinned,
-        associateSessionId: joiningSession ? targetSession.id : undefined
+        associateSessionId: joiningSession ? targetSession.id : undefined,
+        clientRequestId
       });
 
       if (!response.success) {

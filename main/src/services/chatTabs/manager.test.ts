@@ -1225,8 +1225,9 @@ describe('chat tab manager', () => {
     expect(replyText(view)).toBe('You said: waiting');
     expect(view.controls.find(control => control.id === 'model')?.currentValue).toBe('fast');
     // The new session was created, not loaded: the agent never saw the old messages in it.
-    const saved = JSON.parse(readFileSync(path.join(directory, 'agent', `${after.acpSessionId}.json`), 'utf8'));
-    expect(JSON.stringify(saved.updates)).not.toContain('opening');
+    const saved = readFileSync(path.join(directory, 'agent', `${after.acpSessionId}.updates.jsonl`), 'utf8');
+    expect(saved).toContain('waiting');
+    expect(saved).not.toContain('opening');
   });
 
   it('never starts the agent of an Autopilot chat tab left from before Autopilot was removed (D-770)', async () => {

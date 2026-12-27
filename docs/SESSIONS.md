@@ -79,8 +79,12 @@ comes back when you leave. **Esc** (on the page or in the sidebar), **Close** or
 going anywhere from the sidebar, Home included, leaves it; opened from a
 maximized sidebar, it gives the main area back. While it is open, the covered
 view's tab, Pane and terminal shortcuts (such as **⌘W**) do nothing; the
-sidebar's and the app's keep working. A create keeps the page until it is done,
-and one you leave meanwhile finishes without moving you. Opened from Approvals,
+sidebar's and the app's keep working. A Session's create keeps the page until it
+is done, and a Pane is set up after the page closes. Either opens when it is
+ready if you are still where you left it; go anywhere else meanwhile, New
+included, and it waits in the sidebar without moving you. What Pane moves by
+itself (a Session or Pane archived elsewhere, a list still loading) leaves the
+page, its draft and its project as they are. Opened from Approvals,
 it leaves Approvals for the view and Session it was opened from, as going
 anywhere else does, and covers the whole main area.
 
@@ -1583,7 +1587,7 @@ associated Pane when all of these hold:
 - **No agent in it is mid-turn.** A Pane with a working agent is kept as
   `agent-busy`; archiving would stop it. A Pane with a tab holding text typed
   but not sent, or an editor with unsaved edits, is kept as `unsent-input`;
-  archiving would lose it. `runpane panes archive --pane <id>` checks the same.
+  archiving would lose it. `runpane panes archive --pane <id> --yes` checks the same.
 - **Its worktree holds no unsaved work.** It has no uncommitted or untracked
   changes, and every commit is on its upstream after a fresh `git fetch`, or,
   without an upstream, on a remote-tracking branch or the base branch. A
@@ -1796,7 +1800,7 @@ phone, and `panels:list` leaves chat tabs out.
 
 `orchestration-sessions:create` takes `model` and `effort` for an agent on its
 own: the Session's chat sets them before its first message, as
-`runpane panels create --chat --model --effort` does. Create refuses them with
+`runpane panels create --pane <id> --chat --agent <agent> --model <model> --effort <level> --yes` does. Create refuses them with
 a profile (`ERR_SESSION_CHOICES`; pick a variant, `plugin/profile:variant`,
 instead), including one the launch command or the computer's default launch
 command names, and for a Session that would start in a terminal. The Session
@@ -1810,8 +1814,9 @@ to a computer that answers `chatChoices`, checked again before each try.
 as their last argument. The answer then leaves each Session's `activity` log and
 `profile` out, which are most of a record's size: on one machine with 123
 Sessions the list fell from 4.5 MB to 262 KB. The sidebar, the All machines feed,
-a host switch and the phone ask for it; `get` and `overview` still carry the
-full record. A host older than this ignores the argument and sends full records.
+a host switch, the phone's web page, the phone app and its widgets ask for it;
+`get` and `overview` still carry the full record. A host older than this ignores
+the argument and sends full records.
 Desktop requests to another machine also ask for gzip, and the host compresses
 answers of 1 KB or more.
 
@@ -2482,10 +2487,21 @@ Inside a Pane terminal `runpane report` finds its own panel through
 `--question` is required with `--state blocked`, `--pr` is a positive integer,
 and `--head` is 7 to 40 hex characters.
 
+A `--state done` report is refused (`ERR_REPORT_LEFTOVERS`) while the tab still
+runs what its agent started: a simulator or emulator it opened with Pane's
+device tools, or a dev server or other command still running in the background,
+in the tab or detached from it. The error names each one with its memory. The
+agent stops them and reports again, or passes `--keep "<reason>"`, which stays on
+the report as `keep`. The agent itself, its MCP and language servers, the command
+that reports and daemons the machine shares (adb, Gradle, gpg-agent) never count
+(`main/src/services/machineHealth/tabLeftovers.ts`). Pane
+can't see a simulator booted with `simctl` directly, a process inside WSL, or, on
+Windows, one detached from the tab.
+
 The daemon then:
 
 - keeps the latest report in the panel's custom state, so it survives a
-  restart: `{ state, pr, head, summary, summaryPath, question, reportedAt }`,
+  restart: `{ state, pr, head, summary, summaryPath, question, keep, reportedAt }`,
   with up to 16,000 characters of summary (a longer one ends with a truncation
   marker and sets `summaryTruncated`);
 - journals an `agent.report` entry with the same fields (summary cut to 2,000

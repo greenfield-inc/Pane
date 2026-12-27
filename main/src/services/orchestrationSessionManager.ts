@@ -102,6 +102,7 @@ import {
   LEGACY_ORCHESTRATION_SESSION_ID,
   ORCHESTRATION_SESSION_DETAIL_FIELDS,
   ORCHESTRATION_SESSION_INTERNAL_ID_PREFIX,
+  nextOrchestrationSessionName,
   resolveSessionRetention,
   type OrchestrationActivity,
   type OrchestrationAssociation,
@@ -678,7 +679,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         if (sourcePanelId) throw new Error('Moving a chat cannot change its runtime');
       } else if (input.wslDistribution) throw new Error('A native Session cannot specify a WSL distribution');
       const data = this.store.read();
-      const name = input.name.trim();
+      const name = this.freeDefaultName(data, input);
       const claimed = this.claimName(data, name);
       const sourcePanel = sourcePanelId ? panelManager.getPanel(sourcePanelId) : undefined;
       const sourcePane = sourcePanel ? this.sessionManager.getSession(sourcePanel.sessionId) : undefined;
@@ -3041,6 +3042,16 @@ export class OrchestrationSessionManager extends EventEmitter {
 
   private trimActivity(record: OrchestrationSessionRecord): void {
     record.activity = record.activity.slice(-resolveSessionRetention(this.configManager.getConfig().retention).sessionActivity);
+  }
+
+  /**
+   * The name a new Session gets. A default one nobody typed ("New chat") is the client's guess from the
+   * list it last read, so two creates close together ask for the same one: the later gets the next free.
+   */
+  private freeDefaultName(data: OrchestrationSessionStoreData, input: OrchestrationSessionCreateInput): string {
+    const name = input.name.trim();
+    const taken = data.sessions.some(session => session.archived !== true && normalizeSessionName(session.name) === normalizeSessionName(name));
+    return input.nameFromFirstMessage && taken ? nextOrchestrationSessionName(data.sessions) : name;
   }
 
   /**

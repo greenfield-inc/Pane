@@ -64,7 +64,10 @@ beforeEach(() => {
   checkpoint.mockReset().mockImplementation(() => { throw new PaneError('ERR_TEST_END', 'reached the checkpoint', ''); });
   inApp.mockReset().mockReturnValue({ state: 'installing', fromVersion: '2.4.201', version: '2.4.202' });
   vi.stubEnv('RUNPANE_TELEMETRY_DISABLED', '1');
-  vi.spyOn(console, 'log').mockImplementation((line: string) => { output.push(line); });
+  vi.spyOn(console, 'log').mockImplementation((line: string) => {
+    // An earlier file's timer can still log in this worker ("[ArchiveProgressManager] …"); the CLI prints no such line.
+    if (!/^\[[A-Za-z]+\] /.test(line)) output.push(line);
+  });
 });
 
 afterEach(async () => {

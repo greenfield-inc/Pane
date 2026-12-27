@@ -62,7 +62,7 @@ import { useTakeShare } from '../receive/useTakeShare';
 import { addToChatDraft, onChatDraftAdded, takeChatDraftAddition } from './chatDraftAdditions';
 import { chatDrafts } from './chatDraftFiles';
 import { chatPlaces } from './chatPlaces';
-import { keyboardFollow } from './keyboardFollow';
+import { AT_END, keyboardFollow } from './keyboardFollow';
 import { useChatAgents, useChatTab } from './useChatTab';
 import { insertAtSelection } from '../composer/insertText';
 import { isDemoProfile } from '../demo/demoHost';
@@ -203,6 +203,7 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
   };
   /** The message just sent is what the person looks at next; why the agent wouldn't take one shows there too. */
   const showSent = () => {
+    follow.sent();
     if (snapshot.hasNewer) void viewer.jumpToLatest();
     else if (away) requestAnimationFrame(toLatest);
   };
@@ -616,22 +617,30 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
             contentContainerStyle={[styles.rows, { paddingTop: listTop }, floats ? { paddingBottom: dockHeight + styles.rows.paddingBottom } : null]} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd={!opening?.at} initialScrollIndex={opening?.at}
             onLoad={() => {
               placed.current = true;
-              if (opening?.at && chatPlaces.left(viewer)) follow.openedUp();
+              const up = !!opening?.at && !!chatPlaces.left(viewer);
+              follow.opened(up);
               // Always: messages that came in while it first drew can leave it partway up, and nobody has scrolled yet.
-              else jumpToLatest();
+              if (!up) jumpToLatest();
             }}
             onMetricsChange={({ headerSize }) => { headerHeight.current = headerSize; }}
             // Dragging the conversation puts the keyboard away, as it does in Messages.
             keyboardDismissMode="on-drag"
             onContentSizeChange={(_width, height) => {
               contentHeight.value = height;
-              follow.grew();
+              const shown = list.current?.getState();
+              // Not before it stands where it opened, nor in a window that stops short of the newest message.
+              if (!shown || !placed.current || snapshot.hasNewer) return;
+              const at = { contentOffset: { y: shown.scroll }, contentSize: { height }, layoutMeasurement: { height: shown.scrollLength } };
+              follow.grew(at);
+              // Messages that come in below a chat scrolled up a little put its newest out of reach without a scroll.
+              if (follow.held()) setAway(awayFromLatest(at));
             }}
-            onScrollBeginDrag={follow.dragStart} onScrollEndDrag={follow.dragEnd}
+            onScrollBeginDrag={follow.dragStart} onScrollEndDrag={event => follow.dragEnd(event.nativeEvent)}
+            onMomentumScrollBegin={follow.dragStart} onMomentumScrollEnd={event => follow.dragEnd(event.nativeEvent)}
             scrollEventThrottle={64} onScroll={event => {
               const up = awayFromLatest(event.nativeEvent);
               setAway(up);
-              follow.scrolled(event.nativeEvent.contentOffset.y);
+              follow.scrolled(event.nativeEvent);
               const shown = list.current?.getState();
               // A reply that ran ahead of the list left nobody reading further up.
               if (placed.current && shown) chatPlaces.leave(viewer, up && follow.held() ? placeShown(shown, listTop + headerHeight.current) : undefined);
@@ -639,7 +648,7 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
             // Pull down at the top to read the conversation from the computer again.
             refreshing={refreshing} onRefresh={refresh}
             // A window that stops short of the newest message must not chase the end.
-            maintainScrollAtEnd={snapshot.hasNewer ? false : { animated: false }} maintainScrollAtEndThreshold={0.05}
+            maintainScrollAtEnd={snapshot.hasNewer ? false : { animated: false }} maintainScrollAtEndThreshold={AT_END}
             ListHeaderComponent={(snapshot.transcript?.start ?? 0) > 0 ? <DockButton testID="chat-earlier" title={`Earlier messages (${snapshot.transcript?.start})`} disabled={!live} busy={snapshot.loadingEarlier} onPress={() => void viewer.loadEarlier()} style={styles.earlier} /> : null}
             ListFooterComponent={footer}
             renderItem={({ item }) => <View style={styles.row}><ChatRowView row={item} actions={rowActions} /></View>} /></KeyboardList>}

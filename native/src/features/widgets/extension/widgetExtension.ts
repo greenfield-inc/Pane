@@ -1,3 +1,5 @@
+import { SESSION_LIST_SUMMARY } from '@shared/types/orchestrationSession';
+
 import { unwrap } from '@/daemon/invoke';
 import { refusedWhenReadOnly } from '@/daemon/readOnlyAnswers';
 import type { SavedStateFiles } from '@/daemon/machineFiles';
@@ -73,7 +75,7 @@ export function widgetReads(readOnly: boolean): ExtensionRead[] {
     { channel: 'runpane:workspace:state', args: [{}] },
     { channel: 'permission:getPending', args: [] },
     { channel: 'notify:remote-snapshot', args: [] },
-    { channel: 'orchestration-sessions:list', args: [] },
+    { channel: 'orchestration-sessions:list', args: [SESSION_LIST_SUMMARY] },
     { channel: 'orchestration-sessions:activity-list', args: [] },
     { channel: HISTORY, args: [] },
   ];

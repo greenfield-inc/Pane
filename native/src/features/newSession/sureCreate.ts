@@ -1,5 +1,5 @@
 import { RemoteUnconfirmedResultError } from '@shared/remoteClient';
-import type { OrchestrationSessionCreateInput, OrchestrationSessionListResult, SessionRuntimes } from '@shared/types/orchestrationSession';
+import { SESSION_LIST_SUMMARY, type OrchestrationSessionCreateInput, type OrchestrationSessionListResult, type OrchestrationSessionSummary, type SessionRuntimes } from '@shared/types/orchestrationSession';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
 import type { MachineCommand } from '@/daemon/machines';
@@ -73,7 +73,7 @@ export async function createSurely({ profile, name, input, attempt, before, send
 
   /** The Session the last try made, or undefined when it certainly made none. */
   async function findMade(session: NonNullable<Attempt['session']>): Promise<CreatedSession | undefined> {
-    const answer = await send<CreatedSession | OrchestrationSessionListResult>(profile, 'orchestration-sessions:list', [], unconfirmed, tryMs, createId()).catch((error: Error) => {
+    const answer = await send<CreatedSession | OrchestrationSessionListResult<OrchestrationSessionSummary>>(profile, 'orchestration-sessions:list', [SESSION_LIST_SUMMARY], unconfirmed, tryMs, createId()).catch((error: Error) => {
       if (error instanceof RemoteUnconfirmedResultError) throw error;
       // The create's own refusal, or a list that failed. The computer repeats either for ten minutes, so the
       // next press looks under a new id. It still compares with `before`: a refused create can leave its

@@ -1,5 +1,5 @@
 import type { AgentDisplayStatus } from '@shared/types/agentStatus';
-import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSession';
+import type { OrchestrationSessionSummary } from '@shared/types/orchestrationSession';
 import type { TerminalPausedMark } from '@shared/types/panels';
 
 /** The fields of `sessions:get-all-with-projects` the app reads (shared/types/session.ts). */
@@ -52,7 +52,7 @@ export type SidebarItem =
   | {
     type: 'session';
     key: string;
-    session: OrchestrationSessionRecord;
+    session: OrchestrationSessionSummary;
     label: string;
     paneCount: number;
     nestedExpanded: boolean;
@@ -70,7 +70,7 @@ interface StatusLookup {
 export interface SidebarInput {
   projects: ProjectWithPanes[];
   /** `unavailable` on hosts without Sessions; undefined while they load. */
-  sessions: OrchestrationSessionRecord[] | 'unavailable' | undefined;
+  sessions: OrchestrationSessionSummary[] | 'unavailable' | undefined;
   sessionsError?: string;
   archivedError?: string;
   /** Loaded the first time Archived opens; undefined until then. */
@@ -128,7 +128,7 @@ export function buildSidebar(input: SidebarInput): SidebarItem[] {
   const activeSessions = allSessions.filter(session => !session.archived && matches(session.name));
   const pinnedSessions = activeSessions.filter(session => session.isPinned);
 
-  const sessionRows = (session: OrchestrationSessionRecord, placement: 'pinned' | 'sessions'): SidebarItem[] => {
+  const sessionRows = (session: OrchestrationSessionSummary, placement: 'pinned' | 'sessions'): SidebarItem[] => {
     const panes = session.associations.flatMap(association => paneById.get(association.paneId) ?? []);
     const nestedKey = `${placement}:${session.id}`;
     const nestedExpanded = input.openSessions.includes(session.id);

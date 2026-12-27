@@ -18,9 +18,10 @@ for WSL path conversion when present.
 
 ## Dispatch and check ownership
 
-- Reuse the feature's Pane. Use `panels create --pane <id>` for another tab.
-  For a new feature use `panes create --repo <repo> --name <name>`. For an
-  authorized launch from the owning Session, add `--source agent --yes --json`.
+- Reuse the feature's Pane. Use `panels create --pane <id> --agent <agent>` for
+  another tab. For a new feature use `panes create --repo <repo> --name <name>
+  --agent <agent>` (or `--tool-command <command>`). For an authorized launch
+  from the owning Session, add `--source agent --yes --json`.
   Prefix remote Pane and tab commands with `runpane workspace <machine>`.
 - Use the requested agent, model and launch settings. Check the installed
   command options with `runpane agent-context --command "panes create" --json`.

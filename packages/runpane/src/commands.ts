@@ -215,6 +215,8 @@ export interface ParsedArgs {
   notifySubhead?: string;
   /** `report --state blocked --act-in <panel-id>`: the tab the person must act in. */
   reportActIn?: string;
+  /** `report --state done --keep <reason>`: why what the tab still runs stays up. */
+  reportKeep?: string;
   notifyChoices?: string;
   notifyDetail?: string;
   notifyDetailLabel?: string;
@@ -408,6 +410,7 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--instructions', ['groups show']],
   ['--remind-me', ['todos snooze']],
   ['--todo', ['notify', 'report', 'agents start']],
+  ['--keep', ['report']],
   ['--conversation', ['panels conversation']],
   ['--hook', ['panels conversation']],
   ['--web', ['links create']],
@@ -800,6 +803,9 @@ function validateReportArgs(parsed: ParsedArgs): void {
   }
   if (parsed.reportState !== 'blocked' && parsed.reportActIn !== undefined) {
     throw new Error('runpane report takes --act-in only with --state blocked: it is the tab the person must act in to answer its question.');
+  }
+  if (parsed.reportState !== 'done' && parsed.reportKeep !== undefined) {
+    throw new Error('runpane report takes --keep only with --state done: it is why what this tab still runs stays up after its work.');
   }
 }
 
@@ -1778,6 +1784,10 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
   }
   if (flag === '--act-in') {
     parsed.reportActIn = value;
+    return;
+  }
+  if (flag === '--keep') {
+    parsed.reportKeep = value;
     return;
   }
   if (flag === '--detail') {

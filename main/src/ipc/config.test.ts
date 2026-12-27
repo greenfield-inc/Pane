@@ -2,7 +2,7 @@ import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { nativeTheme, type IpcMain } from 'electron';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Project } from '../database/models';
 import type { AppServices } from './types';
 import type { AppConfig } from '../types/config';
@@ -176,6 +176,9 @@ describe('config IPC handlers', () => {
       platformSpy.mockRestore();
     }
   });
+
+  // Pane sends no analytics in CI, where these tests also run.
+  beforeEach(() => vi.stubEnv('CI', ''));
 
   afterEach(async () => {
     vi.unstubAllEnvs();

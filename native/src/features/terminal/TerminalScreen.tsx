@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import * as Clipboard from 'expo-clipboard';
 import { router, Stack, useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
-import { use, useEffect, useEffectEvent, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
+import { use, useEffect, useEffectEvent, useRef, useState, type Dispatch, type ReactElement, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { Alert, BackHandler, Keyboard, Platform, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -91,13 +91,13 @@ import { controllerLayout } from './controllerLayout';
 import { useControllerShown } from './controllerPreference';
 import { FloatingController } from './FloatingController';
 import { KEYS } from './keys';
-import { followsHost, isOwnTab, overviewSessionId, pickPanel, sessionApprovalsPanel, sessionFilesPanel, sessionFilesTabId, sessionWorkspacePanels, stripPanels, tabView } from './panels';
+import { followsHost, isOwnTab, overviewSessionId, phoneTab, pickPanel, sessionApprovalsPanel, sessionFilesPanel, sessionFilesTabId, sessionWorkspacePanels, stripPanels, tabView } from './panels';
 import { offerClose, PanelTabs, TAB_TYPES, type LeadingTab, type TabMenuAction } from './PanelTabs';
 import { PausedTerminal } from './PausedTerminal';
 import { RefitVeil } from './RefitVeil';
 import { tabSwitchRefused } from './tabSwitchFailure';
 import { ERR_TERMINAL_SIZE_UNANSWERED } from './terminalSession';
-import { besideOwnTab, closeBeside, expandSide, focusedTab, followOpen, homeColumn, openBeside, pickLeft, selectTab, sidePanelFocus, sidePanelView, splitColumns, splitFits, splitFromLayout, type Column, type SplitState } from './sessionSplit';
+import { besideOwnTab, closeBeside, expandSide, focusedTab, followOpen, openBeside, pickLeft, selectTab, sidePanelFocus, sidePanelView, splitColumns, splitFits, splitFromLayout, type Column, type SplitState } from './sessionSplit';
 import { useSidePanel } from './sidePanelPreference';
 import { comeBackOn } from './lastTabs';
 import { useLastTabs } from './useLastTabs';
@@ -274,9 +274,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const tabsView = sidePanelView({ fits: fitsTwo, beside: right !== undefined, expanded });
   const twoColumns = tabsView.split;
   // Beside the docked Home a screen's own tab (an approval) takes the right column, and the Pane's
-  // chat or terminal keeps the left one: the same rule as the Pane's own tabs (`homeColumn`).
-  const besideOwn = leadingTab && wide ? besideOwnTab(panels.map(candidate => ({ id: candidate.id, view: tabView(candidate) })), session?.panel.id) : null;
-  const ownBeside = panels.find(candidate => candidate.id === besideOwn) ?? null;
+  // chat or terminal keeps the left one: the same rule as the Pane's own tabs (`phoneTab`).
+  const ownBeside = leadingTab && wide ? besideOwnTab(panels, session?.panel.id) : null;
   const ownView = sidePanelView({ fits: fitsTwo, beside: ownBeside !== null, expanded });
   const ownSplit = ownView.split;
   const sidePanel = leadingTab ? ownView : tabsView;
@@ -291,7 +290,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const focusedPanel = right && !rightCovered && focusedTab(split) === right.id ? right : panel;
   // Beside the docked Home a tab opens in its own column: agents and terminals left, the rest right.
   // The Duo opens one of a Session's views beside its chat, and any other tab only when the person asks.
-  const columnOf = (tab: ToolPanel | undefined): Column | undefined => (besideView(tab) ? 'right' : wide && !duo && tab ? homeColumn(tabView(tab)) : undefined);
+  const columnOf = (tab: ToolPanel | undefined): Column | undefined => (besideView(tab) ? 'right' : wide && !duo && tab ? phoneTab(tab).column : undefined);
   // The left tab this screen last put in the route; any other `panelId` came from outside (a link, a new tab, View diff).
   const ownLeft = useRef(panelId);
   // The tab the route named when the screen opened (an alert or a link), else the one last in use here: it wins over the desktop's split.
@@ -928,7 +927,7 @@ function TabBody({ panel, title, panels, uploads }: { panel: ToolPanel; title: s
   return <LinkPane value={{ paneId: panel.sessionId, follows: view !== 'approvals' && view !== 'files' }}><TabView panel={panel} title={title} panels={panels} uploads={uploads} /></LinkPane>;
 }
 
-function TabView({ panel, title, panels, uploads }: { panel: ToolPanel; title: string; panels: readonly ToolPanel[]; uploads: ReturnType<typeof useUploads> }) {
+function TabView({ panel, title, panels, uploads }: { panel: ToolPanel; title: string; panels: readonly ToolPanel[]; uploads: ReturnType<typeof useUploads> }): ReactElement | null {
   switch (tabView(panel)) {
     case 'chat':
       return <ChatTabBody panel={panel} panels={panels} title={title} uploads={uploads} />;
@@ -952,8 +951,10 @@ function TabView({ panel, title, panels, uploads }: { panel: ToolPanel; title: s
       return <SessionFilesTab key={panel.id} sessionId={panel.id.slice(panel.id.indexOf(':') + 1)} />;
     case 'device':
       return <DeviceTab key={panel.id} panel={panel} panels={panels} />;
-    default:
+    case 'placeholder':
       return <PlaceholderTab panel={panel} />;
+    case 'terminal':
+      return null;
   }
 }
 

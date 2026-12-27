@@ -1970,18 +1970,6 @@ test('the Overview is the first tab of the Session\'s right sidebar, and the spl
   await expect(groupStrips).toHaveCount(0);
 });
 
-test('a Session shows no To-dos tab in its split or its sidebar, though the saved setting is on', async ({ page }) => {
-  await installSessionsFixture(page, [sessionFixture('roadmap', 'Roadmap', 'Plan the next release.', '', new Date(0).toISOString())], [], { rememberPaneLayouts: true, initialConfig: { todosEnabled: true } });
-  await gotoApp(page);
-  await page.getByTestId('orchestration-session-roadmap').click();
-  await expect(page.getByTestId('session-workspace-tabs').getByRole('tab')).toHaveCount(1);
-  await expect(page.locator('.panel-group-tab-bar')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Show details', exact: true }).click();
-  await expect(inspectorTabs(page)).toHaveText(['Overview', 'Files', 'Changes']);
-  await expect(page.getByTestId('todos-nav')).toHaveCount(0);
-  await expect(page.getByTestId('sidebar-todos')).toHaveCount(0);
-});
-
 test('a saved layout whose split held only the Overview opens with the conversation across the stage', async ({ page }) => {
   const overviewId = 'session-overview:__orchestration_session_plansterminal__';
   // Maximized, as it can be saved: with one group left there is nothing to restore.

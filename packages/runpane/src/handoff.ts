@@ -438,7 +438,7 @@ function receiverInstructions(origin: NoteOrigin, state: GitState, remote: strin
     '1. Read the repository\'s AGENTS.md or CLAUDE.md, then this whole note.',
     `2. Check the git state: your worktree starts at sender commit ${state.head}; \`git log -1 --format=%H\` must print ${state.head}. If it does not, stop and report.`,
     '3. Run the commands under "How to verify" to confirm the state the note describes, then continue from "Next steps".',
-    `4. Push your commits to the original branch: \`git push ${remote} HEAD:${state.branch}\`. Never force-push.`,
+    `4. Push your commits to the original branch: \`git push ${quote(remote, 'sh')} ${quote(`HEAD:${state.branch}`, 'sh')}\`. Never force-push.`,
     `5. When you finish or get blocked, report back to the sender: ${reportTarget}`,
   ].join('\n');
 }

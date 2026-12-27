@@ -113,8 +113,19 @@ export async function pinEditorPanel(panel: ToolPanel): Promise<void> {
   await updateEditorPanel(panel, { isPreview: false });
 }
 
+/**
+ * The editor tab each session is still creating. The store lists it only once the host answers, so
+ * an open that comes meanwhile (a double click is three) waits for it and then finds it.
+ */
+const creating = new Map<string, Promise<ToolPanel>>();
+
 export async function openFileInEditor(options: OpenFileInEditorOptions): Promise<ToolPanel> {
   const { sessionId, filePath, pin = false, cursorPosition, diff } = options;
+  // Looped, because several opens wake together and the first of them may create a tab of its own.
+  for (let pending = creating.get(sessionId); pending; pending = creating.get(sessionId)) {
+    // A failed creation is reported to the open that asked for it; this one then tries for itself.
+    await pending.catch(() => undefined);
+  }
   const store = usePanelStore.getState();
   const editors = store.getSessionPanels(sessionId).filter((p) => p.type === 'editor');
 
@@ -155,13 +166,17 @@ export async function openFileInEditor(options: OpenFileInEditorOptions): Promis
     return panel;
   }
 
-  const created = await panelApi.createPanel({
+  const creation = panelApi.createPanel({
     sessionId,
     type: 'editor',
     title: editorTitleFor(filePath, false, diff),
     initialState: { customState: withoutUndefined({ filePath, diff, isPreview: !pin, isDirty: false, cursorPosition }) },
-  });
-  store.addPanel(created);
+  }).then((panel) => {
+    store.addPanel(panel);
+    return panel;
+  }).finally(() => creating.delete(sessionId));
+  creating.set(sessionId, creation);
+  const created = await creation;
   await activatePanel(sessionId, created.id);
   return created;
 }

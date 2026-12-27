@@ -3977,6 +3977,7 @@ print(json.dumps([
     [['report', '--state', 'ready', '--summary', 'a', '--summary-file', '/tmp/x'], /either --summary or --summary-file/],
     [['report', '--state', 'ready', '--headline', 'Pick a key'], /runpane report takes --headline and --subhead only with --state blocked: they are the small text of its question card\.$/],
     [['report', '--state', 'ready', '--act-in', 'panel-2'], /runpane report takes --act-in only with --state blocked: it is the tab the person must act in to answer its question\.$/],
+    [['report', '--state', 'ready', '--keep', 'The preview is in review'], /runpane report takes --keep only with --state done: it is why what this tab still runs stays up after its work\.$/],
     [['report', '--state', 'done', '--subhead', 'Why'], /runpane report takes --headline and --subhead only with --state blocked: they are the small text of its question card\.$/],
   ];
   for (const [args, pattern] of parseErrors) {
@@ -4035,6 +4036,9 @@ print(json.dumps(errors))
     exitCodes.push(await localControl.runReport(parseRunpaneArgs([
       'report', '--state', 'blocked', '--question', 'Which API version?', '--panel', 'panel-1',
     ]), {}));
+    exitCodes.push(await localControl.runReport(parseRunpaneArgs([
+      'report', '--state', 'done', '--keep', 'The preview is in review', '--panel', 'panel-1',
+    ]), {}));
     exitCodes.push(await localControl.runPanelsLastMessage(parseRunpaneArgs(['panels', 'last-message', '--panel', 'panel-1', '--json'])));
     exitCodes.push(await localControl.runPanelsLastMessage(parseRunpaneArgs(['panels', 'last-message', '--panel', 'panel-1'])));
     exitCodes.push(await localControl.runPanelsLastMessage(parseRunpaneArgs(['panels', 'last-message', '--panel', 'panel-2', '--limit', '500'])));
@@ -4069,7 +4073,7 @@ print(json.dumps(errors))
     process.stdout.write = originalWrite;
   }
 
-  assert.deepStrictEqual(exitCodes, [0, 0, 0, 0, 1, 0, 0]);
+  assert.deepStrictEqual(exitCodes, [0, 0, 0, 0, 0, 1, 0, 0]);
   // Requests travel as JSON, which drops undefined fields.
   const reportRequests = calls.filter((call) => call.channel === 'runpane:report').map((call) => JSON.parse(JSON.stringify(call.request)));
   assert.strictEqual(reportRequests[0].paneId, 'session-1');
@@ -4080,6 +4084,8 @@ print(json.dumps(errors))
   assert.strictEqual(reportRequests[0].summary.length, 16_001, 'the CLI bounds the summary one past the daemon limit');
   assert.ok(!reportRequests[0].summary.startsWith('\uFEFF'));
   assert.deepStrictEqual(reportRequests[1], { panelId: 'panel-1', state: 'blocked', question: 'Which API version?' });
+  // Only a done report is checked for what its tab still runs, so only it names the reporting process.
+  assert.deepStrictEqual(reportRequests[2], { panelId: 'panel-1', state: 'done', keep: 'The preview is in review', callerPid: process.pid });
   assert.deepStrictEqual(calls.find((call) => call.channel === 'runpane:panels:last-message').request, { panelId: 'panel-1', limit: undefined });
   assert.strictEqual(calls.filter((call) => call.channel === 'runpane:panels:last-message')[2].request.limit, 500);
 
@@ -4122,13 +4128,14 @@ codes = []
 with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
     codes.append(local_control.run_report(parse_args(["report", "--state", "ready", "--pr", "747", "--head", "FC5DCE9", "--summary-file", ${JSON.stringify(summaryFile)}]), {"PANE_SESSION_ID": "session-1", "PANE_PANEL_ID": "panel-1"}))
     codes.append(local_control.run_report(parse_args(["report", "--state", "blocked", "--question", "Which API version?", "--panel", "panel-1"]), {}))
+    codes.append(local_control.run_report(parse_args(["report", "--state", "done", "--keep", "The preview is in review", "--panel", "panel-1"]), {}))
     codes.append(local_control.run_panels_last_message(parse_args(["panels", "last-message", "--panel", "panel-1"])))
     codes.append(local_control.run_panels_last_message(parse_args(["panels", "last-message", "--panel", "panel-2"])))
 print(json.dumps({"codes": codes, "calls": calls, "stdout": stdout.getvalue().splitlines(), "stderr": stderr.getvalue().splitlines()}))
 `);
   fs.rmSync(tempDir, { recursive: true, force: true });
   const python = JSON.parse(pythonOutput);
-  assert.deepStrictEqual(python.codes, [0, 0, 0, 1]);
+  assert.deepStrictEqual(python.codes, [0, 0, 0, 0, 1]);
   const pythonReports = python.calls.filter((call) => call.channel === 'runpane:report').map((call) => call.request);
   assert.deepStrictEqual(
     { ...pythonReports[0], summary: pythonReports[0].summary.length },
@@ -4136,6 +4143,8 @@ print(json.dumps({"codes": codes, "calls": calls, "stdout": stdout.getvalue().sp
     'Python sends the same report request as npm',
   );
   assert.deepStrictEqual(pythonReports[1], reportRequests[1]);
+  assert.ok(Number.isInteger(pythonReports[2].callerPid), 'Python names its own process on a done report');
+  assert.deepStrictEqual({ ...pythonReports[2], callerPid: process.pid }, reportRequests[2]);
   assert.ok(python.stdout.includes('Reported ready pr#747 fc5dce9 for panel panel-1. Recorded on Session session-a.'), python.stdout.join('\n'));
   assert.ok(python.stdout.includes('Opened PR #747.'), python.stdout.join('\n'));
   assert.ok(python.stderr.includes('transcript-unavailable: No claude transcript reply found.'), python.stderr.join('\n'));

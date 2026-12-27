@@ -7,6 +7,7 @@ import { afterAll, vi } from 'vitest';
 import type { ToolPanel } from '../../../shared/types/panels';
 import { guardFileState } from '../../../shared/testing/fileStateGuard';
 import type { JsonValue } from '../../../shared/validation/boundaryDecoder';
+import { gitCeiling } from './gitCeiling';
 import { DEFAULT_WAIT_TIMEOUT_MS } from './waitTimeout';
 
 // Isolation is off (vitest.config.ts), so one worker runs many test files and
@@ -43,6 +44,8 @@ if (waitFor.name === 'waitFor') {
 // and runs the startup migrations at import time. Point that at a scratch
 // directory so a test run can never touch the developer's live ~/.pane.
 process.env.PANE_DIR = mkdtempSync(join(tmpdir(), 'pane-vitest-'));
+
+process.env.GIT_CEILING_DIRECTORIES = gitCeiling();
 
 // Voice and model provider keys fall back to these variables when config has
 // none, so a key in the developer's shell would change what tests observe.

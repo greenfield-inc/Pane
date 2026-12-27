@@ -2,6 +2,7 @@ import type { Logger } from '../utils/logger';
 import type { AnalyticsManager } from './analyticsManager';
 import { CommandRunner } from '../utils/commandRunner';
 import type { ExecFileAsyncOptions, ExecFileResult } from '../utils/commandExecutor';
+import { createReadStream } from 'fs';
 import * as fs from 'fs/promises';
 import { isAbsolute } from 'path';
 import type {
@@ -343,14 +344,13 @@ export class GitDiffManager {
     try {
       // Get commit log with stats for commits in HEAD not in the comparison branch.
       // Two-dot range: commits reachable from HEAD but not from comparisonBranch.
-      const logFormat = '%H|%s|%ai|%an';
-      const gitCommand = `git log --format="${logFormat}" --numstat -n ${limit} ${comparisonBranch}..HEAD --`;
+      const logArgs = ['log', '--format=%H|%s|%ai|%an', '--numstat', '-n', String(limit), '--end-of-options', `${comparisonBranch}..HEAD`, '--'];
 
       console.log(`[GitDiffManager] Getting commit history for worktree: ${worktreePath}`);
       console.log(`[GitDiffManager] Comparison branch: ${comparisonBranch}`);
-      console.log(`[GitDiffManager] Git command: ${gitCommand}`);
+      console.log(`[GitDiffManager] Git command: git ${logArgs.join(' ')}`);
 
-      const logOutput = (await commandRunner.execAsync(gitCommand, worktreePath)).stdout;
+      const logOutput = (await commandRunner.execFile('git', logArgs, worktreePath)).stdout;
       console.log(`[GitDiffManager] Git log output length: ${logOutput.length} characters`);
 
       const commits: GitCommit[] = [];
@@ -446,9 +446,9 @@ export class GitDiffManager {
       // Use %x00 (NUL) as field delimiter since commit messages can contain pipes
       // Use %x01 as record delimiter to separate commits (--shortstat adds extra lines)
       const logFormat = '%x01%h%x00%p%x00%s%x00%ai%x00%an%x00%ae';
-      const gitCommand = `git log --format="${logFormat}" --shortstat -n ${limit} ${comparisonBranch}..HEAD --`;
+      const logArgs = ['log', `--format=${logFormat}`, '--shortstat', '-n', String(limit), '--end-of-options', `${comparisonBranch}..HEAD`, '--'];
 
-      const logOutput = (await commandRunner.execAsync(gitCommand, worktreePath)).stdout;
+      const logOutput = (await commandRunner.execFile('git', logArgs, worktreePath)).stdout;
 
       if (!logOutput.trim()) {
         return [];
@@ -691,8 +691,7 @@ export class GitDiffManager {
           try {
             const cleanFile = file.trim();
             const filePath = `${worktreePath}/${cleanFile}`;
-            const lines = (await commandRunner.execAsync(`wc -l < "${filePath}"`, worktreePath)).stdout;
-            untrackedAdditions += parseInt(lines.trim()) || 0;
+            untrackedAdditions += await this.countLines(filePath, worktreePath, commandRunner);
           } catch {
             // Skip files that can't be counted
           }
@@ -772,6 +771,33 @@ export class GitDiffManager {
   }
 
   /**
+   * Whether Pane reads a new file itself. Git for Windows' `cat` and `wc` rewrite quotes and
+   * brackets in their arguments, so there `it's.txt` or `{a,b}.txt` would not be found.
+   */
+  private readsFilesItself(commandRunner: CommandRunner): boolean {
+    return process.platform === 'win32' && !commandRunner.wslContext;
+  }
+
+  private async countLines(filePath: string, worktreePath: string, commandRunner: CommandRunner): Promise<number> {
+    if (!this.readsFilesItself(commandRunner)) {
+      return parseInt((await commandRunner.execFile('wc', ['-l', filePath], worktreePath)).stdout.trim()) || 0;
+    }
+    let lines = 0;
+    for await (const chunk of createReadStream(filePath, 'latin1')) lines += String(chunk).split('\n').length - 1;
+    return lines;
+  }
+
+  /** The text of a new file, or an error past 1 MB. */
+  private async readNewFile(filePath: string, worktreePath: string, commandRunner: CommandRunner): Promise<string> {
+    const limit = 1024 * 1024;
+    if (!this.readsFilesItself(commandRunner)) {
+      return (await commandRunner.execFile('cat', [filePath], worktreePath, { maxBuffer: limit })).stdout;
+    }
+    if ((await fs.stat(filePath)).size > limit) throw new Error('larger than 1 MB');
+    return fs.readFile(filePath, 'utf8');
+  }
+
+  /**
    * Create diff-like output for untracked files
    */
   private async createDiffForUntrackedFiles(worktreePath: string, untrackedFiles: string[], commandRunner: CommandRunner): Promise<string> {
@@ -786,7 +812,7 @@ export class GitDiffManager {
       try {
         const cleanFile = file.trim();
         const filePath = `${worktreePath}/${cleanFile}`;
-        const fileContent = (await commandRunner.execAsync(`cat "${filePath}"`, worktreePath, { maxBuffer: 1024 * 1024 })).stdout;
+        const fileContent = await this.readNewFile(filePath, worktreePath, commandRunner);
         
         // Create a diff-like format for the new file
         diffOutput += `diff --git a/${cleanFile} b/${cleanFile}\n`;

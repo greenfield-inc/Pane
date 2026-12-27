@@ -130,11 +130,13 @@ cards still arrive.
 
 Every way of asking goes through one check
 (`main/src/services/notify/cardCheck.ts`): Pane refuses a title over 160
-characters or with a line break, and two recommended options in one question,
-and returns a warning for each softer miss (among them no Explainer page and no
-linked `.html` page, and links that are mostly `.md`, `.json`, `.log` or
-`.txt` files), which `runpane
-notify` and `runpane report` print. A file the title, context, a question or an option
+characters or with a line break, two recommended options in one question, and a
+title or question asking the person to sign in when the card has no web page,
+tab link or `--act-in` tab to do it in (`ERR_NOTIFY_SIGNIN_LINK`). It returns a
+warning for each softer miss (among them a subtitle asking for a sign-in with
+no such link, no Explainer page and no linked `.html` page, and links that are
+mostly `.md`, `.json`, `.log` or `.txt` files), which `runpane notify` and
+`runpane report` print. A file the title, context, a question or an option
 names by absolute, `~/` or drive path (whole when it is in backticks or
 quotes, so spaces are fine) but no link opens is attached as a link, with a
 warning; when the card's 6 links are full it is refused instead
@@ -701,9 +703,8 @@ reader of a reply still has to pass `--asked`, and the refusal quotes the reply
 so nothing is hidden. It replaces whichever of
 `--title`, `--context`, `--choices`, `--questions`
 and `--links` it passes. A reworded choice carries `"was"`, its old label.
-`--update` then waits for the answer like any notify call (`waiting`,
-`unavailable` and `--return-after` work the same). It never adds a second
-approval.
+`--update` then waits for the answer like any notify call (`waiting` and
+`unavailable` work the same). It never adds a second approval.
 
 **Versions.** Each `--update` saves a new version on the same item: the
 question asked, What changed, who changed it and when. An item keeps at most 10

@@ -27,7 +27,8 @@ export function LogsTab({ panel }: { panel: ToolPanel }) {
   const queryClient = useQueryClient();
   const state = panel.state.customState as LogsPanelState | undefined;
   const key = useDaemonQueryKey('sessions:get-logs', [panel.sessionId]);
-  const logs = useInvokeQuery<LogLine[]>('sessions:get-logs', [panel.sessionId]);
+  // A line never changes, so there is nothing to compare: each new line would be held against all the others.
+  const logs = useInvokeQuery<LogLine[]>('sessions:get-logs', [panel.sessionId], { structuralSharing: false });
   useDaemonEvent('session-log', event => {
     const payload = event.args[0] as { sessionId?: string; entry?: unknown } | undefined;
     const entry = payload?.sessionId === panel.sessionId ? decodeLogEntry(payload.entry) : null;

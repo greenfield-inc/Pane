@@ -206,25 +206,3 @@ test('an agent turn shows when it finished on hover, and the latest keeps it in 
   expect(time!.x + time!.width).toBeGreaterThan(row!.x + row!.width - 2);
   if (shots) await page.screenshot({ path: `${shots}/hover-time-${test.info().project.name}.png` });
 });
-
-if (shots) for (const theme of ['light', 'dark']) {
-  test(`screenshots: bullets, a tall input and the floating dock (${theme})`, async ({ page }) => {
-    const project = test.info().project.name;
-    await open(page, `status=1&conversation=1&long=1&permission=1&width=${width()}&theme=${theme}`);
-    await page.locator('.chat-viewport').evaluate(element => { element.scrollTop = element.scrollHeight - element.clientHeight - 260; });
-    await page.mouse.move(0, 0);
-    await page.screenshot({ path: `${shots}/dock-approval-${theme}-${project}.png` });
-    await input(page).click();
-    await page.keyboard.type('Notes for the next round:');
-    await page.keyboard.press('Shift+Enter');
-    for (const [index, line] of ['- check the approval card', 'and the status row', 'nested point', 'back out', 'last one'].entries()) {
-      if (index) await page.keyboard.press('Enter');
-      await page.keyboard.type(line);
-      if (index === 2) await page.keyboard.press('Tab');
-      if (index === 3) await page.keyboard.press('Shift+Tab');
-    }
-    await page.screenshot({ path: `${shots}/bullets-${theme}-${project}.png` });
-    await input(page).fill(Array.from({ length: 40 }, (_, line) => `- line ${line + 1} of a long message`).join('\n'));
-    await page.screenshot({ path: `${shots}/tall-input-${theme}-${project}.png` });
-  });
-}

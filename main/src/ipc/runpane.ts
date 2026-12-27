@@ -41,13 +41,14 @@ import { checkUnlessHung } from '../utils/hungPath';
 import { PathResolver, ProjectEnvironment, expandUserRepoPath } from '../utils/pathResolver';
 import { commandEndReason } from '../../../shared/utils/terminalCommand';
 import { sanitizeTerminalOutput } from '../utils/terminalOutputSanitizer';
-import { escapeShellArg } from '../utils/shellEscape';
 import { mapWithConcurrency } from '../utils/concurrency';
 import {
   boundSanitizedLines,
   selectPanelScreenText,
 } from '../services/panels/terminalScreenText';
 import { panelManager } from '../services/panelManager';
+import { readTabLeftovers } from '../services/machineHealth/tabLeftovers';
+import { devicesOpenedBy } from './devices';
 import { terminalPanelManager, type PauseOutcome, type TerminalPanelSnapshot } from '../services/terminalPanelManager';
 import { databaseService as panelDatabase } from '../services/database';
 import { ProjectEnvService } from '../services/projectEnvVars';
@@ -2471,6 +2472,7 @@ export function registerRunpaneHandlers(
           // Nothing to add.
         }
       }
+      if (report.state === 'done' && report.keep === undefined && normalized.callerPid !== undefined) await refuseLeftovers(panel, normalized.callerPid);
       if (todoCheck?.warning) warnings.push(todoCheck.warning);
       if (panel.type === 'chat') getChatTabManager().setReport(panel.id, report);
       else await storePanelAgentReport(panel, report);
@@ -6530,6 +6532,46 @@ function reportActIn(actIn: string | undefined, paneId: string): { panel: string
   return { panel: tab.id, label: tab.title?.trim() || 'the tab' };
 }
 
+/** A status line, a hook or a process still shutting down is gone when it is looked for again this much later. */
+const LEFTOVER_RECHECK_MS = 1_500;
+/** How many leftovers a refused report names; the biggest come first. */
+const LEFTOVERS_NAMED = 10;
+
+/**
+ * A worker says it is done while its tab still runs what it started: a simulator or emulator, a dev
+ * server, a background command. The report is refused with each one and its memory, unless `--keep`
+ * says why it stays. A process table that can't be read never refuses a report.
+ */
+async function refuseLeftovers(panel: ToolPanel, callerPid: number): Promise<void> {
+  const roots = [...terminalPanelManager.getPanelPids(), ...getChatTabManager().getPanelPids()].filter(root => root.panelId === panel.id);
+  const readProcesses = () => readTabLeftovers(panel.id, roots, callerPid).catch((error) => {
+    console.warn('[runpane report] could not read what the tab still runs:', error);
+    return [];
+  });
+  const [devices, seen] = await Promise.all([devicesOpenedBy(panel), readProcesses()]);
+  let processes = seen;
+  if (seen.length) {
+    await sleep(LEFTOVER_RECHECK_MS);
+    processes = (await readProcesses()).filter(proc => seen.some(before => before.pid === proc.pid));
+  }
+  const left = [
+    ...devices.map(device => `${device.name} (${device.platform === 'ios' ? 'iOS simulator' : 'Android emulator'}), ${memoryText(device.memoryMB)}`),
+    ...processes.map(proc => `pid ${proc.pid} ${proc.command ?? proc.name}, ${memoryText(proc.rssMB)}`),
+  ];
+  if (!left.length) return;
+  const more = left.length > LEFTOVERS_NAMED ? `; and ${left.length - LEFTOVERS_NAMED} more` : '';
+  throw new PaneError(
+    'ERR_REPORT_LEFTOVERS',
+    `This tab still runs ${left.length === 1 ? 'something' : `${left.length} things`} you started, so the report was not recorded: ${left.slice(0, LEFTOVERS_NAMED).join('; ')}${more}.`,
+    `Stop what you no longer need (${[...(devices.length ? ['runpane devices close for a simulator or emulator'] : []), ...(processes.length ? ['kill <pid> for a process'] : [])].join(', ')}), then report again. To leave something running on purpose, say why with --keep "<reason>".`,
+  );
+}
+
+function memoryText(megabytes: number | undefined): string {
+  if (megabytes === undefined) return 'memory unknown';
+  return megabytes >= 1024 ? `${(megabytes / 1024).toFixed(1)} GB` : `${Math.max(1, Math.round(megabytes))} MB`;
+}
+
 const reportRequestSchema = boundary.object({
   paneId: boundary.optional(boundary.string),
   panelId: boundary.nonEmptyString,
@@ -6542,6 +6584,7 @@ const reportRequestSchema = boundary.object({
   ...agentReportOptionFields,
   // As the CLI sends it: the panel id alone. The stored report keeps its title too.
   actIn: boundary.optional(boundary.string),
+  callerPid: boundary.optional(boundary.number),
   todo: boundary.optional(boundary.string),
 });
 
@@ -7136,7 +7179,7 @@ async function fetchRemoteOnce(
 ): Promise<void> {
   const runFetch = () =>
     commandRunner
-      .execAsync(`git fetch --no-tags --prune ${escapeShellArg(remote)}`, worktreePath, { timeout: 30000 })
+      .execFile('git', ['fetch', '--no-tags', '--prune', '--', remote], worktreePath, { timeout: 30000 })
       .then(() => undefined);
 
   if (!fetchedRemotes) {
@@ -7214,7 +7257,7 @@ async function isBranchRef(worktreePath: string, ref: string, commandRunner: Com
 
 async function refExists(worktreePath: string, ref: string, commandRunner: CommandRunner): Promise<boolean> {
   try {
-    await commandRunner.execAsync(`git rev-parse --verify --quiet ${escapeShellArg(`${ref}^{commit}`)}`, worktreePath, { silent: true });
+    await commandRunner.execFile('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], worktreePath, { silent: true });
     return true;
   } catch {
     return false;
@@ -8404,7 +8447,8 @@ function trackRunpaneAction(
       !(status === 'success' && (metadata.timedOut || metadata.available === false))) {
     let limiter = runpaneFailureLimiters.get(analyticsManager);
     if (!limiter) {
-      limiter = new FailureLimiter();
+      // An agent's loop repeats the same failure for hours: once a day still counts the installs that hit it.
+      limiter = new FailureLimiter(24 * 60 * 60 * 1000);
       runpaneFailureLimiters.set(analyticsManager, limiter);
     }
     const details = failureDetails(cause);

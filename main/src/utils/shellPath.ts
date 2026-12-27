@@ -198,13 +198,24 @@ function probeShellPathSync(plan: ShellPathProbePlan): string {
   return shellPath;
 }
 
+/**
+ * Runs one probe without blocking the main thread. Commands wait for it, so it has to end: an
+ * interactive shell ignores the usual SIGTERM at its time limit, and a profile that reads its
+ * input would wait for some forever.
+ */
+async function runProbe(probe: ShellPathProbe): Promise<string> {
+  const running = execAsync(probe.command, { ...probe.options, killSignal: 'SIGKILL' });
+  running.child.stdin?.end();
+  return (await running).stdout.trim();
+}
+
 /** Same as probeShellPathSync, without blocking the main thread. */
 async function probeShellPath(plan: ShellPathProbePlan): Promise<string> {
   let shellPath: string | undefined;
   let lastError: unknown;
   for (const probe of plan.probes) {
     try {
-      shellPath = (await execAsync(probe.command, probe.options)).stdout.trim();
+      shellPath = await runProbe(probe);
       break;
     } catch (error) {
       lastError = error;
@@ -217,7 +228,7 @@ async function probeShellPath(plan: ShellPathProbePlan): Promise<string> {
   }
   if (plan.merge) {
     try {
-      shellPath = mergePaths(shellPath, (await execAsync(plan.merge.command, plan.merge.options)).stdout.trim());
+      shellPath = mergePaths(shellPath, await runProbe(plan.merge));
     } catch {
       // The merge source is optional
     }
@@ -276,6 +287,12 @@ export async function warmShellPath(): Promise<void> {
   } finally {
     if (pendingWarmup === warmup) pendingWarmup = undefined;
   }
+}
+
+/** The shell's PATH for work that can wait: joins the lookup already running at startup instead of blocking on a second. */
+export async function shellPathWhenReady(): Promise<string> {
+  await warmShellPath();
+  return getShellPath();
 }
 
 /**
