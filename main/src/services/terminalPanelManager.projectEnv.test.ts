@@ -26,7 +26,8 @@ class FakePtyHandle implements PtyHandleLike {
     for (const listener of this.listeners) listener(data);
   }
   onExit() { return { dispose: () => undefined }; }
-  async write(): Promise<void> {}
+  readonly writes: string[] = [];
+  async write(data: string): Promise<void> { this.writes.push(data); }
   async resize(): Promise<void> {}
   async kill(): Promise<void> {}
   async pause(): Promise<void> {}
@@ -56,6 +57,7 @@ class FakePtyHost implements PtyHostRuntime {
 describe('terminal panels and project environment variables', () => {
   let tempDir: string;
   let ptyHost: FakePtyHost;
+  let configManager: ConfigManager;
   let managers: TerminalPanelManager[];
   let curaId: number;
   let lastManager: TerminalPanelManager | undefined;
@@ -71,7 +73,7 @@ describe('terminal panels and project environment variables', () => {
     keychain = new FakeKeychain();
     const secrets = memorySecretStore(keychain);
     projectEnv = new ProjectEnvService(databaseService, () => keychain, () => secrets);
-    const configManager = new ConfigManager();
+    configManager = new ConfigManager();
     vi.spyOn(configManager, 'getUsePtyHost').mockReturnValue(true);
     setPaneRuntime({
       eventSink: {
@@ -104,6 +106,7 @@ describe('terminal panels and project environment variables', () => {
     panelManagerMock.getPanel.mockReset();
     resetPaneRuntimeForTests();
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
@@ -182,6 +185,46 @@ describe('terminal panels and project environment variables', () => {
     const shown = lastManager?.getTerminalSnapshot(panel.id)?.scrollbackBuffer ?? '';
     expect(shown).toContain('User interaction is not allowed');
     expect(shown).not.toContain('sk-test-secret');
+  });
+
+  it('applies the repository permission mode on a built-in Claude launch and resume in WSL', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    databaseService.updateProject(curaId, { default_permission_mode: 'auto' });
+    const panel = panelIn('cura', 'agent', { agentType: 'claude', initialCommand: 'claude --dangerously-skip-permissions' });
+    await start(panel, { enabled: true, distribution: 'Ubuntu', linuxPath: '/home/u/cura' });
+    const first = ptyHost.handles.get('pty-1')!;
+    first.emit('$ ');
+    await vi.waitFor(() => expect(first.writes.join('')).toMatch(/^claude --permission-mode auto --session-id /));
+    const id = first.writes.join('').trim().split(' ').at(-1);
+    await lastManager!.respawnAll();
+    const second = ptyHost.handles.get('pty-2')!;
+    second.emit('$ ');
+    await vi.waitFor(() => expect(second.writes.join('').trim()).toBe(`claude --permission-mode auto --resume "${id}"`));
+  });
+
+  it('rebuilds WSLENV from populated variables at launch and after a supervisor restart', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    vi.stubEnv('WSLENV', 'MY_PATH/p:GIT_COMMITTER_NAME');
+    vi.stubEnv('GIT_COMMITTER_NAME', undefined);
+    vi.stubEnv('GIT_COMMITTER_EMAIL', '');
+    const config = vi.spyOn(configManager, 'getConfig').mockReturnValue({ gitAttributionEnabled: false });
+    const first = await start(panelIn('cura', 'terminal'), { enabled: true, distribution: 'Ubuntu', linuxPath: '/home/u/cura' });
+    const names = first.env.WSLENV.split(':');
+    expect(names).toEqual(expect.arrayContaining(['MY_PATH/p', 'PANE_PANEL_ID', 'NODE_ENV']));
+    expect(names).not.toContain('GIT_COMMITTER_NAME');
+    expect(names).not.toContain('GIT_COMMITTER_EMAIL');
+    expect(names).not.toContain('PANE_UPDATE_RESUME_NONCE');
+
+    config.mockReturnValue({ gitAttributionEnabled: true });
+    await lastManager!.respawnAll();
+    const second = ptyHost.spawnOptions[1];
+    expect(second.args).toContain('Ubuntu');
+    expect(second.env.WSLENV.split(':')).toEqual(expect.arrayContaining(['GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL']));
+    expect(second.env.GIT_COMMITTER_NAME).toBe('Pane');
+
+    config.mockReturnValue({ gitAttributionEnabled: false });
+    await lastManager!.respawnAll();
+    expect(ptyHost.spawnOptions[2].env.WSLENV).not.toContain('GIT_COMMITTER_');
   });
 
   it('forwards the project\'s variables into a WSL shell', async () => {

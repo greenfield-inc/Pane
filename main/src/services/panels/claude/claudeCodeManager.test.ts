@@ -1,0 +1,41 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, expect, it, vi } from 'vitest';
+import * as claudeCodeTest from '../../../utils/claudeCodeTest';
+import { ConfigManager } from '../../configManager';
+import { databaseService } from '../../database';
+import { SessionManager } from '../../sessionManager';
+import { getAppDirectory } from '../../../utils/appDirectory';
+import { ClaudeCodeManager } from './claudeCodeManager';
+
+afterEach(() => { vi.restoreAllMocks(); });
+
+it('keeps project MCP servers when the app selects Auto, even with permission IPC available', async () => {
+  vi.spyOn(claudeCodeTest, 'testClaudeCodeInDirectory').mockResolvedValue({ success: true });
+  vi.spyOn(claudeCodeTest, 'testClaudeCodeAvailability').mockResolvedValue({ available: false, error: 'offline' });
+  const config = new ConfigManager();
+  await config.initialize();
+  expect(config.getConfig().defaultPermissionMode).toBe('ignore');
+  await config.updateConfig({ defaultPermissionMode: 'auto' });
+  const restarted = new ConfigManager();
+  await restarted.initialize();
+  const repo = join(getAppDirectory(), 'repo');
+  mkdirSync(repo, { recursive: true });
+  writeFileSync(join(repo, '.mcp.json'), '{"mcpServers":{}}');
+  const project = databaseService.createProject('Example', repo);
+  databaseService.createSession({
+    id: 'example', project_id: project.id, name: 'Example', initial_prompt: '',
+    worktree_name: 'example', worktree_path: repo,
+  });
+  const manager = new ClaudeCodeManager(new SessionManager(databaseService), undefined, restarted, 'socket');
+  const output = vi.fn();
+  manager.on('output', output);
+  manager.on('error', () => {});
+  // The launch event exposes the complete command before the installation check.
+  await expect(manager.startSession('example', repo, 'Review')).rejects.toMatchObject({ code: 'CLAUDE_NOT_AVAILABLE' });
+  expect(output).toHaveBeenCalledWith(expect.objectContaining({
+    data: expect.objectContaining({
+      claude_command: `claude --verbose --output-format stream-json --permission-mode auto -p Review --mcp-config ${join(repo, '.mcp.json')}`,
+    }),
+  }));
+});

@@ -6,7 +6,7 @@ import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
 import { SettingsSection } from '../../ui/SettingsSection';
 import { SettingRow, SettingsPage } from '../SettingRow';
-import { ImmediateToggle, SegmentedControl } from '../SettingsControls';
+import { DefaultPermissions, ImmediateToggle, SegmentedControl } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
 import { API } from '../../../utils/api';
 import { isChatTabsEnabled, isProfilesEnabled } from '../../../stores/configStore';
@@ -232,6 +232,17 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
       </SettingsSection>
 
       <SettingsSection title="Claude CLI">
+        <SettingRow
+          settingId="claude-permissions"
+          label="Claude permissions"
+          description="For built-in Claude terminal tabs. Bypass skips permission checks. Auto lets Claude Code assess each action. Approve asks for permission."
+          saveState={persistence.saveStates['claude-permissions']}
+        >
+          <DefaultPermissions
+            value={config.defaultPermissionMode ?? 'ignore'}
+            onChange={defaultPermissionMode => void persistence.saveConfig('claude-permissions', { defaultPermissionMode })}
+          />
+        </SettingRow>
         <SettingRow
           settingId="claude-executable"
           label="Custom Claude executable"

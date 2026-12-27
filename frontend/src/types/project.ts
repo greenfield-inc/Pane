@@ -1,3 +1,4 @@
+import type { PermissionMode } from '../../../shared/types/config';
 import type { ProjectEnvironment } from '../../../shared/types/panels';
 
 export interface Project {
@@ -5,6 +6,7 @@ export interface Project {
   name: string;
   path: string;
   mainSessionId?: string;
+  default_permission_mode?: PermissionMode | null;
   system_prompt?: string | null;
   run_script?: string | null;
   build_script?: string | null;
@@ -46,6 +48,7 @@ export interface CreateProjectRequest {
 export interface UpdateProjectRequest {
   name?: string;
   path?: string;
+  default_permission_mode?: PermissionMode | null;
   system_prompt?: string | null;
   run_script?: string | null;
   build_script?: string | null;

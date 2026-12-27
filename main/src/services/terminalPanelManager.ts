@@ -220,7 +220,7 @@ import {
   usesPanelSessionIdLog,
   withSessionIdLog,
 } from './agents/chosenSessionLaunch';
-import { agentConfig, agentLabel } from '../../../shared/agents';
+import { agentConfig, agentLabel, agentTerminalCommand } from '../../../shared/agents';
 import { isPosixShell, quoteShellWord } from './agents/shellWord';
 import { withClaudePromptHooks } from './claudePrompts';
 import { forgetTab } from './tabListener';
@@ -994,6 +994,19 @@ export class TerminalPanelManager extends EventEmitter {
       !initialCommand.includes('--session-id') &&
       !hasClaudeResumeFlag(initialCommand)
     ) {
+      // Apply the current preference to Pane's built-in launch, including a
+      // Session folder's settings. Saved custom commands own their flags.
+      const preset = nextState.agentType && agentTerminalCommand(nextState.agentType);
+      const sessionId = this.terminals.get(panelId)?.sessionId;
+      if (sessionId && preset && (initialCommand === preset || initialCommand.startsWith(`${preset} --settings `))) {
+        const mode = (customState.orchestrationSessionId ? undefined : databaseService.getPermissionMode(sessionId))
+          ?? getRuntimeConfigManager().getConfig().defaultPermissionMode;
+        if (mode === 'auto' || mode === 'approve') {
+          const executable = preset.split(' ')[0];
+          const permission = mode === 'auto' ? 'auto' : 'default';
+          initialCommand = `${executable} --permission-mode ${permission}${initialCommand.slice(preset.length)}`;
+        }
+      }
       const existingClaudeSessionId = customState.hasClaudeSessionId && customState.agentSessionId
         ? customState.agentSessionId
         : isValidUuid(customState.agentSessionId)
@@ -2662,29 +2675,6 @@ export class TerminalPanelManager extends EventEmitter {
     }
     const panelCustomState = launchResolution?.customState ?? existingState;
     const updateResumeNonce = updateOperationId ? randomUUID() : undefined;
-    const wslEnvVars: Record<string, string> = isWSL
-      ? {
-          WSLENV: buildWSLENV([
-            'GIT_COMMITTER_NAME',
-            'GIT_COMMITTER_EMAIL',
-            'PANE_PORT',
-            'PANE_SESSION_ID',
-            'PANE_PANEL_ID',
-            AGENT_FARM_HOST_ENV.reportSessionId,
-            'PANE_PANEL_KIND',
-            'PANE_UPDATE_RESUME_NONCE',
-            'PANE_ORCHESTRATION_SESSION_ID',
-            'PANE_SESSION_DIR',
-            'PANE_SCRATCH_DIR',
-            'GIT_CEILING_DIRECTORIES',
-            'WORKTREE_PATH',
-            'PANE_WORKSPACE_PATH',
-            PROGRAM_RESUME_TOKEN_ENV,
-            ...Object.keys(projectEnv.env),
-          ]),
-        }
-      : {};
-
     // Build spawn env once so legacy and ptyHost paths receive identical values.
     const spawnCols = initialDimensions?.cols || 80;
     const spawnRows = initialDimensions?.rows || 30;
@@ -2735,7 +2725,6 @@ export class TerminalPanelManager extends EventEmitter {
       PANE_WORKSPACE_PATH: cwd,
       ...programResumeEnv,
       ...sessionDirectoryEnv,
-      ...wslEnvVars,
     } satisfies Record<string, string>;
     // T-110 (D-4): the Session's Agent Farm snapshot from when the tab opened; WSL and SSH shells can't read this machine's path.
     const snapshotEnv = withSnapshotEnv(baseSpawnEnv, terminalSnapshot(panelCustomState, isWSL), profilesOn());
@@ -2750,6 +2739,26 @@ export class TerminalPanelManager extends EventEmitter {
       : withRunpaneOnPath({ name: shellType, args: shellArgs }, roleEnv);
     shellArgs = launch.args;
     const spawnEnv = launch.env;
+    if (isWSL) {
+      spawnEnv.WSLENV = buildWSLENV([
+        'GIT_COMMITTER_NAME',
+        'GIT_COMMITTER_EMAIL',
+        'PANE_PORT',
+        'PANE_SESSION_ID',
+        'PANE_PANEL_ID',
+        AGENT_FARM_HOST_ENV.reportSessionId,
+        'PANE_PANEL_KIND',
+        'PANE_UPDATE_RESUME_NONCE',
+        'PANE_ORCHESTRATION_SESSION_ID',
+        'PANE_SESSION_DIR',
+        'PANE_SCRATCH_DIR',
+        'GIT_CEILING_DIRECTORIES',
+        'WORKTREE_PATH',
+        'PANE_WORKSPACE_PATH',
+        PROGRAM_RESUME_TOKEN_ENV,
+        ...Object.keys(projectEnv.env),
+      ], spawnEnv);
+    }
     // A tab whose agent reaches Pane's tools over HTTP gets a token; Pane knows the tab by it alone, and tools
     // run with this environment and folder. WSL and SSH agents can't reach this machine's loopback, and
     // wrapped or preserved commands run as saved, so those keep `runpane mcp` over stdio.
