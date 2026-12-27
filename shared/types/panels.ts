@@ -498,6 +498,8 @@ export interface BrowserPageSize {
 }
 
 export interface ToolPanelMetadata {
+  /** A terminal title follows the conversation until someone names the tab. Older tabs have no marker. */
+  autoTitle?: boolean;
   createdAt: string;
   lastActiveAt: string;
   position: number;              // Tab order
