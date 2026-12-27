@@ -9,9 +9,10 @@ function running(executables: string[]): TerminalCloseCheck {
   return { state: 'running', names: [...new Set(names)] };
 }
 
-async function windowsProcesses(pid: number, agent: boolean): Promise<TerminalCloseCheck> {
+async function windowsProcesses(pid: number, id: string): Promise<TerminalCloseCheck> {
+  const snapshot = terminalPanelManager.getTerminalSnapshot(id);
   // As in shellRunsNothing, double-check an empty read before dismissing an agent.
-  for (let attempt = 0; attempt < (agent ? 2 : 1); attempt++) {
+  for (let attempt = 0; attempt < (snapshot?.agentType ? 2 : 1); attempt++) {
     const table = await readProcessTable();
     const shell = table.find(row => row.pid === pid);
     // Windows can't see the programs inside a WSL distribution.
@@ -20,7 +21,9 @@ async function windowsProcesses(pid: number, agent: boolean): Promise<TerminalCl
     const programs = programsUnderShell(table, pid, gitBash);
     if (programs.length) return running(table.filter(row => programs.includes(row.pid)).map(row => row.executable));
     // Git Bash scripts can launch an agent outside the shell's Windows process tree.
-    if (gitBash && agent) return { state: 'unknown' };
+    if (gitBash && (snapshot?.isAlternateScreen || !/[$#❯➜]$/u.test(snapshot?.screenText?.trimEnd() ?? ''))) {
+      return { state: 'unknown' };
+    }
   }
   return { state: 'idle' };
 }
@@ -35,17 +38,22 @@ export async function checkTerminalClose(panel: ToolPanel): Promise<TerminalClos
   if (!pid) return { state: 'unknown' };
   const foreground = terminalPanelManager.getForegroundProcess(id);
   if (foreground && !foreground.isShell) return running([foreground.name]);
+  const activity = terminalPanelManager.getLastActivity(id);
   try {
     let result: TerminalCloseCheck;
     if (process.platform === 'win32') {
-      result = await windowsProcesses(pid, !!terminalPanelManager.getTerminalSnapshot(id)?.agentType);
+      result = await windowsProcesses(pid, id);
     } else {
       const processes = await readTerminalProcesses(pid);
       if (!processes) return { state: 'unknown' };
       if (!isShellProcessName(processes.shell)) return running([processes.shell]);
       result = processes.foreground !== pid || processes.jobs.length ? running(processes.jobs) : { state: 'idle' };
     }
-    return shellPid() === pid ? result : { state: 'unknown' };
+    // The same shell can start a new job while the process table is in flight.
+    if (result.state === 'idle' && (shellPid() !== pid || terminalPanelManager.getLastActivity(id) !== activity)) {
+      return { state: 'unknown' };
+    }
+    return result;
   } catch {
     return { state: 'unknown' };
   }

@@ -1023,6 +1023,7 @@ export const SessionView = memo(() => {
       if (!activeSession || isReadOnlyHost()) return;
       if (panel.type === 'terminal' && !await confirmTerminalClose(panel)) return;
       const sid = activeSession.id;
+      const { activePanels, panels } = usePanelStore.getState();
 
       // Remove from store first for immediate UI update
       removePanel(sid, panel.id);
@@ -1062,8 +1063,10 @@ export const SessionView = memo(() => {
         }
       } else {
         // Fallback: no layout, use old logic
-        const activeId = currentActivePanel?.id;
-        const nextId = panelCloseSuccessor(tabBarPanels.map(p => p.id), activeId, panel.id);
+        const activeId = activePanels[sid];
+        const dock = getDockTerminalPanel(panels[sid]);
+        const tabs = panels[sid].filter(p => !isInspectorPanel(p) && p.id !== dock?.id);
+        const nextId = panelCloseSuccessor(tabs.map(p => p.id), activeId, panel.id);
         if (nextId && nextId !== activeId) {
           setActivePanelInStore(sid, nextId);
           await panelApi.setActivePanel(sid, nextId);
@@ -1073,7 +1076,7 @@ export const SessionView = memo(() => {
       // Delete on backend
       await panelApi.deletePanel(panel.id);
     },
-    [activeSession, currentActivePanel, tabBarPanels, removePanel, setActivePanelInStore, applyLayout]
+    [activeSession, isInspectorPanel, removePanel, setActivePanelInStore, applyLayout]
   );
 
   const handlePanelCreate = useCallback(

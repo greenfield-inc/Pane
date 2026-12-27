@@ -47,7 +47,7 @@ The tool panel system consists of several key components:
 
 The close button and the **Close active tab** shortcut ask before stopping a running program, including
 a background job or an agent waiting for input. Pane also asks when it can’t check what’s running.
-Press Enter to cancel. An idle shell closes immediately.
+Cancel has focus when the dialog opens. When Pane can verify the shell is idle, the tab closes immediately.
 
 To skip the question, turn off **Settings > Terminal > Confirm before closing a busy terminal**.
 This preference applies only to interactive tab closes. Automation and archiving keep their own rules.

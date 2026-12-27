@@ -30,7 +30,7 @@ export async function confirmTerminalClose(panel: ToolPanel): Promise<boolean> {
     if (check?.state === 'idle') return true;
     const message = check?.state === 'running'
       ? check.names.length
-        ? `Closing this tab will stop ${new Intl.ListFormat('en').format(check.names.slice(0, 4))}.`
+        ? `Closing this tab will stop ${check.names.slice(0, 4).join(', ')}${check.names.length > 4 ? ' and other processes' : ''}.`
         : 'Closing this tab will stop the running command.'
       : 'Pane couldn’t check what’s running in this terminal. Closing it may stop running processes.';
     const confirmed = await new Promise<boolean>(resolve => {

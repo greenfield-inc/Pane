@@ -91,16 +91,25 @@ export async function readTerminalProcesses(shellPid: number) {
 
 export function terminalProcesses(psOutput: string, shellPid: number) {
   const rows = psOutput.split('\n').flatMap(line => {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(-?\d+)\s+(\S+)\s+(.+?)\s*$/u.exec(line);
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(-?\d+)\s+(\S+)(?:\s+(.+?))?\s*$/u.exec(line);
     if (!match) return [];
-    const [, pid, parent, group, foreground, tty, name] = match;
+    const [, pid, parent, group, foreground, tty, name = ''] = match;
     return [{ pid: Number(pid), parent: Number(parent), group: Number(group), foreground: Number(foreground), tty, name }];
   });
   const shell = rows.find(row => row.pid === shellPid);
   if (!shell || shell.foreground <= 0 || shell.tty.startsWith('?')) return undefined;
-  // As in shellsWithJobs, detached prompt workers and helpers on another tty don't count.
-  // Include same-group children too: a shell can run a command with job control off.
-  const jobs = rows.filter(row => row.tty === shell.tty && row.pid !== shellPid &&
-    (row.parent === shellPid || (shell.foreground !== shellPid && row.group === shell.foreground)));
+  // Teardown also reaches orphans on this tty and children that left the tty.
+  // Exempt the prompt workers described in shellsWithJobs, including a detached
+  // powerlevel10k zsh whose process group leader has exited.
+  const jobs = rows.filter(row => {
+    if (row.pid === shellPid || (row.tty !== shell.tty && row.parent !== shellPid)) return false;
+    if (row.group === shell.foreground && shell.foreground !== shellPid) return true;
+    if (/(?:^|\/)gitstatusd(?:$|-)/u.test(row.name) && row.parent !== shellPid) return false;
+    if (/(?:^|\/)-?zsh$/u.test(row.name)) {
+      if (row.tty !== shell.tty && !row.tty.startsWith('?')) return false;
+      if (row.parent === 1 && !rows.some(other => other.pid === row.group)) return false;
+    }
+    return true;
+  });
   return { shell: shell.name, foreground: shell.foreground, jobs: jobs.map(row => row.name) };
 }

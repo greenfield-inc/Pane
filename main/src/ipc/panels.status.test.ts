@@ -96,11 +96,15 @@ describe('interactive terminal close check', () => {
     vi.spyOn(terminalPanelManager, 'getForegroundProcess').mockReturnValue({ name: '-zsh', isShell: true });
     const idle = `42 1 42 42 ttys002 /bin/zsh
       43 1 43 42 ttys002 gitstatusd
+      47 1 46 42 ttys002 /bin/zsh
       44 42 44 44 ttys003 zsh`;
     const read = vi.spyOn(foreground, 'readTerminalProcesses').mockResolvedValue(foreground.terminalProcesses(idle, 42));
     await expect(check()).resolves.toEqual({ state: 'idle' });
-    read.mockResolvedValue(foreground.terminalProcesses(idle + '\n45 42 45 42 ttys002 /opt/dev tools/node', 42));
-    await expect(check()).resolves.toEqual({ state: 'running', names: ['node'] });
+    read.mockResolvedValue(foreground.terminalProcesses(`${idle}
+      45 42 45 42 ttys002 /opt/dev tools/node
+      48 1 49 42 ttys002 sleep
+      50 42 50 -1 ?? ssh`, 42));
+    await expect(check()).resolves.toEqual({ state: 'running', names: ['node', 'sleep', 'ssh'] });
   });
 
   it('recognizes a shell wrapper with its own foreground group and handles incomplete snapshots', async () => {
@@ -116,6 +120,13 @@ describe('interactive terminal close check', () => {
     await expect(check()).resolves.toEqual({ state: 'idle' });
   });
 
+  it('asks if a command could have started after the snapshot', async () => {
+    const check = terminal('linux');
+    vi.spyOn(foreground, 'readTerminalProcesses').mockResolvedValue({ shell: 'bash', foreground: 42, jobs: [] });
+    vi.spyOn(terminalPanelManager, 'getLastActivity').mockReturnValueOnce(new Date(100)).mockReturnValue(new Date(200));
+    await expect(check()).resolves.toEqual({ state: 'unknown' });
+  });
+
   it('distinguishes console hosts and Git Bash startup from Windows jobs, including nested shells', async () => {
     const check = terminal('win32');
     const shell = { pid: 42, parentPid: 1, uid: null, executable: 'pwsh.exe' };
@@ -126,6 +137,10 @@ describe('interactive terminal close check', () => {
     await expect(check()).resolves.toEqual({ state: 'running', names: ['pwsh.exe'] });
     const bash = [{ ...shell, executable: 'bash.exe' }, { ...child, executable: 'bash.exe' }];
     read.mockResolvedValue(bash);
+    const snapshot = vi.spyOn(terminalPanelManager, 'getTerminalSnapshot');
+    snapshot.mockReturnValue(partial({ screenText: 'Waiting for your input' }));
+    await expect(check()).resolves.toEqual({ state: 'unknown' });
+    snapshot.mockReturnValue(partial({ screenText: 'user@pc MINGW64 ~/work\n$ ' }));
     await expect(check()).resolves.toEqual({ state: 'idle' });
     read.mockResolvedValue([...bash, { pid: 44, parentPid: 43, uid: null, executable: 'C:\\Windows\\ssh.exe' }]);
     await expect(check()).resolves.toEqual({ state: 'running', names: ['ssh.exe'] });
