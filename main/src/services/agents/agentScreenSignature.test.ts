@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { claudeFolderTrustKey, detectAgentBackgroundWork, detectAgentComposer, detectAgentFromScreen, screenShowsQueuedMessage } from './agentScreenSignature';
+import { agentFrameOnScreen, claudeFolderTrustKey, detectAgentBackgroundWork, detectAgentComposer, detectAgentFromScreen, readAgentComposerText, readComposerFor, screenShowsQueuedMessage, showsCodexSecurityBanner } from './agentScreenSignature';
 import { CLAUDE_API_ENOTFOUND_SCREEN, CLAUDE_API_SLEEP_SCREEN } from '../agentStatus/__fixtures__/claudeApiErrorScreens';
 
 const rule = '─'.repeat(40);
@@ -64,6 +64,65 @@ describe('detectAgentComposer', () => {
   it('reports no composer for agents Pane cannot read', () => {
     expect(detectAgentComposer(`${rule}\n❯ ship it\n${rule}`, 'cursor')).toEqual({ isPresent: false, hasUndeliveredText: false });
     expect(detectAgentComposer(`${rule}\n❯ ship it\n${rule}`, undefined)).toEqual({ isPresent: false, hasUndeliveredText: false });
+  });
+});
+
+describe('Codex’s » composer (#2285 Bug 2)', () => {
+  const frame = (content: string) => `${rule}\n${content}\n${rule}`;
+  const header = '╭────────────────────────────╮\n│ >_ OpenAI Codex (v0.177.0) │\n╰────────────────────────────╯';
+
+  it('recognises the framed » composer from the screen and its header', () => {
+    const screen = `${header}\n${frame('» Ask Codex to do anything')}\n  GPT-6.3-Astra low · ~/repo`;
+    expect(detectAgentFromScreen(screen)).toBe('codex');
+    expect(agentFrameOnScreen(screen)).toBeDefined();
+    expect(detectAgentComposer(frame('» Ask Codex to do anything'), 'codex')).toEqual({ isPresent: true, hasUndeliveredText: false });
+  });
+
+  it('reads an empty prompt, held drafts and pasted content', () => {
+    expect(detectAgentComposer(frame('»'), 'codex')).toEqual({ isPresent: true, hasUndeliveredText: false });
+    expect(detectAgentComposer(frame('» Continue the existing task'), 'codex')).toEqual({ isPresent: true, hasUndeliveredText: true });
+    expect(readAgentComposerText(frame('» Continue the existing task'), 'codex')).toBe('Continue the existing task');
+    expect(readAgentComposerText(frame('» [Pasted Content 2048 chars]'), 'codex')).toBe('[Pasted Content 2048 chars]');
+    expect(readComposerFor('Continue the existing task', frame('» Continue the existing task'), 'codex', {}, false)).toBe('holds');
+    expect(readComposerFor(undefined, frame('» Ask Codex to do anything'), 'codex', {}, false)).toBe('empty');
+  });
+
+  it('keeps a numbered draft in the composer', () => {
+    expect(detectAgentComposer(frame('» 1. write the tests'), 'codex')).toEqual({ isPresent: true, hasUndeliveredText: true });
+    expect(readAgentComposerText(frame('» 1. write the tests'), 'codex')).toBe('1. write the tests');
+  });
+
+  it('does not treat numbered Codex menu rows as its composer', () => {
+    for (const glyph of ['›', '»']) {
+      const menu = [
+        '  Trust this folder? Codex can read, edit, and run files here',
+        `${glyph} 1. Trust and continue`,
+        '  2. Quit',
+        '  enter continue · esc quit',
+      ].join('\n');
+      expect(detectAgentComposer(menu, 'codex')).toEqual({ isPresent: false, hasUndeliveredText: false });
+      expect(readAgentComposerText(menu, 'codex')).toBeUndefined();
+    }
+  });
+
+  it('recognises the security setup selector with the new marker', () => {
+    const banner = [
+      '  Set up security for Daybreak mode',
+      '» 1. Set up security',
+      '  Press a number to choose · esc to dismiss · type to continue',
+    ].join('\n');
+    expect(showsCodexSecurityBanner(banner, 'codex')).toBe(true);
+  });
+
+  it('finds background work above the new prompt', () => {
+    const screen = [
+      '• STARTED',
+      '  1 background terminal running · /ps to view · /stop to close',
+      frame('» Ask Codex to do anything'),
+      '  GPT-6.3-Astra low · ~/repo',
+      '  ? for shortcuts',
+    ].join('\n');
+    expect(detectAgentBackgroundWork(screen, 'codex')).toBe('1 background terminal running');
   });
 });
 

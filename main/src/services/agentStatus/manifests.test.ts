@@ -443,6 +443,22 @@ describe('CODEX_MANIFEST', () => {
     expect(r.visibleBlocker).toBe(true);
   });
 
+  it('classifies a background server menu whose cursor uses the » marker', () => {
+    const s = [
+      '  Background server has incompatible feature settings',
+      '  This session requires api_key_model_discovery to be disabled',
+      '  Restart may interrupt active or queued work.',
+      '',
+      '  1. Run without daemon this time',
+      '  2. Restart with these settings',
+      '» 3. Cancel',
+    ].join('\n');
+    const r = detectAgentState(CODEX_MANIFEST, screen(s));
+    expect(r.state).toBe('blocked');
+    expect(r.matchedRuleId).toBe('daemon_prompt');
+    expect(r.visibleBlocker).toBe(true);
+  });
+
   it('stops matching a startup prompt once Codex moved past it', () => {
     const s = [
       '  Update available · 0.160.1 → 0.999.0',

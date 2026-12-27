@@ -22,6 +22,7 @@ describe('looksLikePendingComposer', () => {
   it.each([
     ['a Claude paste marker in the composer', `${rule}\n❯ [Pasted text #1 +14 lines]\n${rule}\n  ⏵⏵ bypass permissions on`, true],
     ['a Codex paste marker in the composer', '• Ran tests\n› [Pasted Content 2048 chars]\n  ctrl+enter to submit', true],
+    ['a Codex » paste marker above more than the composer-less tail', '» [Pasted Content 2048 chars]\none\ntwo\nthree', true],
     ['the Codex Ctrl+Enter hint under the composer', '› deploy it\n  Press Ctrl+Enter to submit', true],
     ['a composer-less screen ending in a paste marker', 'loading…\n[Pasted Content +5 lines]', true],
     ['an earlier pasted turn above an empty Claude composer', `❯ [Pasted text #1 +14 lines]\n⏺ PASTED\n${rule}\n❯\n${rule}`, false],
@@ -41,6 +42,10 @@ describe('hasConfiguredCodexScreen', () => {
 
   it.each([
     ['a framed input box over its status', framed(empty, ['  GPT-6.2-Astra low · ~/repo']), true],
+    ['a framed » input box over its status', framed(['» Ask Codex to do anything'], ['  GPT-6.3-Astra low · ~/repo']), true],
+    ['a numbered draft in a » composer', framed(['» 1. write the tests'], ['  GPT-6.3-Astra low · ~/repo']), true],
+    ['a » numbered menu where the composer would be', framed(['» 1. Trust and continue', '  2. Quit'], ['  GPT-6.3-Astra low · ~/repo']), false],
+    ['a loading header above a » composer', `model:     loading\n${framed(['» Ask Codex to do anything'], ['  GPT-6.3-Astra low · ~/repo'])}`, false],
     ['a status wrapped over three rows', framed(empty, ['  GPT-6.2-Sol low · /mnt/c/Users/me/projects/', '  a-folder-with-a-long-name/__orchestration_session_afccfc9c-', '  6aa1-49ae-898c-25ef7cf4a13c__']), true],
     ['a frame whose status is still empty', framed(empty, ['']), false],
     ['a frame with no status row', framed(empty, []), false],
@@ -197,6 +202,18 @@ describe('assessComposerEvidence', () => {
       beforeText: '› /do TM-x\n  /do  Run implementation workflow',
       afterText: '› /do TM-x',
       expected: 'staged',
+    },
+    {
+      name: 'Codex » staged input with autocomplete popup',
+      beforeText: '» /do TM-x\n  /do  Run implementation workflow',
+      afterText: '» /do TM-x\n  /do  Run implementation workflow',
+      expected: 'staged',
+    },
+    {
+      name: 'Codex » composer cleared with no echo',
+      beforeText: '» /do TM-x',
+      afterText: 'Working (1s)\n»',
+      expected: 'cleared',
     },
     {
       name: 'Claude staged input row',

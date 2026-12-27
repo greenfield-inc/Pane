@@ -4370,7 +4370,7 @@ export function markSuggestionLine(text: string, ghostText: string | undefined):
   const lines = text.split('\n');
   for (let index = lines.length - 1; index >= 0; index -= 1) {
     const line = lines[index].trim();
-    if (/^[❯›>]/u.test(line) && line.includes(ghost)) {
+    if (/^[❯›»>]/u.test(line) && line.includes(ghost)) {
       lines[index] = `${lines[index].trimEnd()}  ⟨suggestion⟩`;
       break;
     }

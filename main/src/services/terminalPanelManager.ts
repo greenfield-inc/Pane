@@ -171,7 +171,7 @@ const LAUNCH_EXIT_GRACE_MS = 1500;
 const CODEX_FOOTER = /^\s*gpt-\d[\w.-]*(?: \w+)* · /iu;
 /**
  * The screen ends in a shell's empty prompt: its last line ends in `$`, `%`, `#` or `>`, or starts or ends in a theme's
- * `❯` or `➜`. Codex's own is `›`, with its footer below: `45%`, or its model and folder (`gpt-5.1-codex · ~/src/C#`).
+ * `❯` or `➜`. Codex's own are `›`/`»`, with its footer below: `45%`, or its model and folder (`gpt-5.1-codex · ~/src/C#`).
  */
 const endsAtShellPrompt = (screenText: string): boolean => {
   const last = screenText.trimEnd().split('\n').at(-1) ?? '';

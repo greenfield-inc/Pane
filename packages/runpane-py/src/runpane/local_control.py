@@ -1892,7 +1892,7 @@ def mark_suggestion_line(text: str, ghost_text: Optional[str]) -> str:
     lines = text.split("\n")
     for index in range(len(lines) - 1, -1, -1):
         line = lines[index].strip()
-        if line[:1] in ("❯", "›", ">") and ghost in line:
+        if line[:1] in ("❯", "›", "»", ">") and ghost in line:
             lines[index] = f"{lines[index].rstrip()}  ⟨suggestion⟩"
             break
     return "\n".join(lines)

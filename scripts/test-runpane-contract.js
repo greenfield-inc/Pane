@@ -3856,6 +3856,11 @@ async function checkDeliveryParity() {
   assert.ok(stdout.includes('  Delivery: taken (argv)'), stdout.join('\n'));
   const screenOut = written.join('');
   assert.ok(screenOut.includes('❯ merge it  ⟨suggestion⟩\n'), screenOut);
+  const codexScreen = '» Ask Codex to do anything';
+  assert.strictEqual(
+    localControl.markSuggestionLine(codexScreen, 'Ask Codex to do anything'),
+    '» Ask Codex to do anything  ⟨suggestion⟩',
+  );
 
   const pythonOutput = runPythonSnippet(`
 import contextlib
@@ -3877,12 +3882,14 @@ with contextlib.redirect_stdout(stdout):
     local_control.run_panels_submit_composer(parse_args(["panels", "submit-composer", "--panel", "panel-1", "--yes"]))
     local_control.run_panels_screen(parse_args(["panels", "screen", "--panel", "panel-1"]))
     local_control.run_panes_create(parse_args(["panes", "create", "--repo", "active", "--name", "task", "--agent", "claude", "--prompt", "Start task", "--yes"]))
-print(json.dumps({"stdout": stdout.getvalue().splitlines()}))
+marked = local_control.mark_suggestion_line("» Ask Codex to do anything", "Ask Codex to do anything")
+print(json.dumps({"stdout": stdout.getvalue().splitlines(), "codexMarker": marked}))
 `);
-  const python = JSON.parse(pythonOutput);
+const python = JSON.parse(pythonOutput);
   assert.ok(python.stdout.includes('Delivery: queued (transcript) — The agent sees this only after its current turn ends. Do not resend.'), python.stdout.join('\n'));
   assert.ok(python.stdout.includes('Delivery: in-composer (screen)'), python.stdout.join('\n'));
   assert.ok(python.stdout.includes('❯ merge it  ⟨suggestion⟩'), python.stdout.join('\n'));
+  assert.strictEqual(python.codexMarker, '» Ask Codex to do anything  ⟨suggestion⟩');
   assert.ok(python.stdout.includes('  Delivery: taken (argv)'), python.stdout.join('\n'));
 }
 

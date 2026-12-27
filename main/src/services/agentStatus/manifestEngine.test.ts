@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  blockedPromptKey,
   blockedScreenLines,
   detectAgentState,
   extractRegion,
@@ -49,6 +50,17 @@ describe('extractRegion', () => {
     expect(
       extractRegion(input('output\n› typed prompt\nbelow'), 'after_last_prompt_marker'),
     ).toBe('below');
+    expect(
+      extractRegion(input('output\n» typed prompt\nbelow'), 'after_last_prompt_marker'),
+    ).toBe('below');
+    expect(
+      extractRegion(input('output\n»\nbelow'), 'after_last_prompt_marker'),
+    ).toBe('below');
+  });
+
+  it('ignores the » marker when identifying the same blocked prompt', () => {
+    expect(blockedPromptKey('question', ['» 1. Yes', '  2. No']))
+      .toBe(blockedPromptKey('question', ['1. Yes', '2. No']));
   });
 
   it('prompt_box_body returns the body between the box borders', () => {

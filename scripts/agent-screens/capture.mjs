@@ -167,7 +167,7 @@ function saveFixture(name, fixture) {
 // ---------------------------------------------------------------------------------------------
 
 const CLAUDE_READY = /❯/;
-const CODEX_READY = /›/;
+const CODEX_READY = /[›»]/;
 const ENTER = '\r';
 
 // Prompts ask for a reply that never appears in the prompt (the command's output in capitals),

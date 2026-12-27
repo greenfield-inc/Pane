@@ -91,11 +91,23 @@ interface CodexPrompt {
   heldText: string;
 }
 
-// Codex's composer is its bottom `›` prompt line.
+// Codex's composer is its bottom `›` or `»` prompt line. Numbered menu rows use the
+// same cursor glyphs while a selector is open, so a menu row is not a composer.
+const CODEX_PROMPT_LINE = /^[›»❯]\s*(.*)$/u;
+const CODEX_MENU_ITEM = /^[›»❯]\s*\d+[.)]\s+\S/u;
+const CODEX_MENU_CONTEXT = /enter\s+(?:to\s+)?(?:confirm|continue)|esc\s+(?:to\s+)?(?:back|cancel|dismiss|quit)|press\s+(?:a\s+number|enter)|trust\s+this\s+folder|set\s+up\s+security|background\s+server|do\s+you\s+want|would\s+you\s+like/iu;
+
+export function isCodexMenuRow(lines: readonly string[], index: number): boolean {
+  if (!CODEX_MENU_ITEM.test(lines[index])) return false;
+  const otherChoices = lines.some((line, lineIndex) => lineIndex !== index && /^\s*(?:[›»❯]\s*)?\d+[.)]\s+\S/u.test(line));
+  return otherChoices || CODEX_MENU_CONTEXT.test(lines.join('\n'));
+}
+
 function findCodexPrompt(lines: readonly string[]): CodexPrompt | undefined {
   for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const match = lines[index].match(/^[›❯]\s*(.*)$/u);
+    const match = lines[index].match(CODEX_PROMPT_LINE);
     if (!match) continue;
+    if (isCodexMenuRow(lines, index)) return undefined;
 
     const content = match[1].trim();
     const isPlaceholder = /^ask codex to do anything[.!]?$/iu.test(content);
@@ -162,7 +174,7 @@ export function hasReadableComposer(agent: string): boolean {
 
 /** Codex 0.160 draws this over a live composer: a typed prompt would continue past it, a leading digit would choose. */
 export function showsCodexSecurityBanner(text: string, agentType: CliAgentType | undefined): boolean {
-  return (agentType === 'codex' || /codex/i.test(text)) && /^\s*[›❯>]?\s*\d+\.\s*Set up security\s*$/im.test(text) && /esc to dismiss/i.test(text);
+  return (agentType === 'codex' || /codex/i.test(text)) && /^\s*[›»❯>]?\s*\d+\.\s*Set up security\s*$/im.test(text) && /esc to dismiss/i.test(text);
 }
 
 const PASTE_MARKER = /^\[Pasted (?:text #\d+(?: \+\d+ lines)?|Content \d+ chars)\]$/iu;
@@ -337,14 +349,15 @@ export function agentFrameOnScreen(text: string | undefined): string | undefined
   if (!detectAgentFromScreen(text)) return undefined;
   const lines = screenLines(text ?? '').filter(Boolean);
   const box = findClaudeComposerBox(lines);
-  const last = box?.closed ? box.rows.end : lines.map(line => /^›(?:\s|$)|Yes,\s+I\s+trust|Trust\s+and\s+continue/u.test(line)).lastIndexOf(true);
+  const codexPromptRow = findCodexPrompt(lines)?.row;
+  const last = box?.closed ? box.rows.end : lines.map((line, index) => index === codexPromptRow || /Yes,\s+I\s+trust|Trust\s+and\s+continue/u.test(line)).lastIndexOf(true);
   const first = box?.closed ? box.rows.start - 1 : last;
   return lines.slice(Math.max(0, first - FRAME_CONTEXT_ROWS), last + 1).join('').replace(/[\s─]+/gu, '');
 }
 
 /**
  * Identify an agent from one screen: Claude's closed rule/`❯`/rule composer
- * box, or Codex's `OpenAI Codex` header with its `›` prompt, or either
+ * box, or Codex's `OpenAI Codex` header with its `›`/`»` prompt, or either
  * agent's folder-trust prompt. Callers that persist the result require it on
  * consecutive polls, since one frame can be anything.
  */
@@ -352,7 +365,7 @@ export function detectAgentFromScreen(text: string | undefined): CliAgentType | 
   if (!text) return undefined;
   const lines = screenLines(text);
   if (findClaudeComposerBox(lines)?.closed) return 'claude';
-  if (CODEX_HEADER.test(text) && lines.some(line => /^›(?:\s|$)/u.test(line))) return 'codex';
+  if (CODEX_HEADER.test(text) && findCodexPrompt(lines)) return 'codex';
   if (CLAUDE_TRUST_PROMPT.test(text)) return 'claude';
   if (CODEX_TRUST_PROMPT.test(text)) return 'codex';
   return undefined;
