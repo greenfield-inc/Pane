@@ -282,7 +282,7 @@ const launchRecordSchema = boundary.object({ profile: boundary.optional(boundary
  * terminal resuming that launch runs, whatever its command says now (T-171, plan §3.4). Undefined when
  * there is no readable record.
  */
-export function agentFarmLaunchProfile(launchId: string | undefined): string | undefined {
+function agentFarmLaunchProfile(launchId: string | undefined): string | undefined {
   if (!launchId || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(launchId)) return undefined;
   try {
     const record: unknown = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.local', 'state', 'agent-farm', 'launches', `${launchId}.json`), 'utf8'));
