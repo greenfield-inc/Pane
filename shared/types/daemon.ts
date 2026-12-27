@@ -183,6 +183,7 @@ export const DAEMON_OWNED_EXACT_CHANNELS = [
   'file:move',
   'file:read',
   'file:read-binary',
+  'file:download',
   'file:read-project',
   'file:readAtRevision',
   'file:rename',

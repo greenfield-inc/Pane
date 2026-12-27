@@ -117,6 +117,7 @@ const PERMISSION_CHANNELS = [
 const FILE_CHANNELS = [
   'file:read',
   'file:read-binary',
+  'file:download',
   'file:exists',
   'file:write',
   'file:close-kept',

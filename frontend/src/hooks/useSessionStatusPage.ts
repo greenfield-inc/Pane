@@ -3,7 +3,7 @@ import type { OrchestrationSessionOverview } from '../../../shared/types/orchest
 import { useConfigStore } from '../stores/configStore';
 
 /** Where an orchestrator writes its Session's status page, relative to the Session folder. */
-const SESSION_STATUS_PAGE = 'session/index.html';
+export const SESSION_STATUS_PAGE = 'session/index.html';
 
 /**
  * The file URL of the Session's status page, or null while it has none. Rechecks when

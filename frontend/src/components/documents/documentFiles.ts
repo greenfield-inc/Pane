@@ -1,4 +1,5 @@
 import { DOCUMENT_BYTES_LIMIT, documentFileName } from '../../../../shared/utils/documentFile';
+import { boundary, decodeBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import { formatBytes } from '../../../../shared/utils/formatBytes';
 import { nextZoom } from '../../../../shared/utils/zoomSteps';
 
@@ -49,6 +50,15 @@ export function base64ToBytes(data: string): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
   return bytes;
+}
+
+/** A refused size has its own message. Missing files and malformed replies fail the read. */
+export function downloadBytes(reply: JsonValue): string | undefined {
+  const result = decodeBoundary(reply, boundary.union(
+    boundary.object({ data: boundary.string }),
+    boundary.object({ tooLarge: boundary.literal(true) }),
+  ));
+  return 'data' in result ? result.data : undefined;
 }
 
 /** A file a computer sent as base64, as a `File` the browser can save or share. */

@@ -97,6 +97,9 @@ describe('autopilot:read-doc', () => {
     expect(await read([file, { inline: true, approval: narrow }])).toMatchObject({ kind: 'html', html: '<img src="../current/b.png">' });
     // The to-do's attachment, or any read that names no approval: the page's own folder only.
     expect(await read([file, { inline: true }])).toMatchObject({ kind: 'html', html: '<img src="../current/b.png">' });
+    const download = (target: string) => registry.invokeRemote('autopilot:read-doc', [target, { download: true, approval: wide }]);
+    expect(await download(file)).toMatchObject({ data: Buffer.from('<img src="../current/b.png">').toString('base64') });
+    expect(await download(other)).toMatchObject({ kind: 'missing' });
     // An approval serves only its own links.
     expect(await read([other, { inline: true, approval: wide }])).toMatchObject({ kind: 'missing', message: 'This file is not linked from that approval.' });
     expect(await read([file, { inline: true, approval: 'no-such-approval' }])).toMatchObject({ kind: 'missing' });
