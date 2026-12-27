@@ -642,10 +642,15 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
         manager.off?.('session-updated', listener);
       };
     },
-    typeIntoTab: async (panelId, text, paneId) => {
+    typeIntoTab: async (panelId, text, paneId, isReply) => {
       // A Session member on another machine: that machine's Pane runs the same checks before it types.
       const member = !panelManager.getPanel(panelId) && paneId ? services.orchestrationSessionManager?.remoteMember?.(paneId) : undefined;
       if (!member) return typeHere(panelId, text);
+      // Replies can go to the relay now. An unanswered card retries the worker on the next sweep.
+      if (isReply && memberMachines) {
+        const machine = memberMachines.list().find(candidate => candidate.id === member.machine.id);
+        if (!machine || machine.status === 'offline' || machine.access === 'read') return 'gone';
+      }
       // Pane is still starting: the machine connections come after Notify, and the next sweep tries again.
       return memberMachines ? typeIntoMemberTab(memberMachines, member.machine.id, panelId, text) : 'busy';
     },
