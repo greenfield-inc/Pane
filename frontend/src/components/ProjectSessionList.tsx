@@ -66,6 +66,8 @@ interface ProjectSessionListProps {
   onSshHostsSectionExpandedChange: (expanded: boolean) => void;
   sessionsSectionExpanded: boolean;
   onSessionsSectionExpandedChange: (expanded: boolean) => void;
+  inGroupsSectionExpanded: boolean;
+  onInGroupsSectionExpandedChange: (expanded: boolean) => void;
   showRemoteDesktopLink?: boolean;
   onRemoteDesktopClick?: () => void;
   remoteDesktopTooltip?: string;
@@ -83,6 +85,8 @@ export const ProjectSessionList = memo(function ProjectSessionList({
   onSshHostsSectionExpandedChange,
   sessionsSectionExpanded,
   onSessionsSectionExpandedChange,
+  inGroupsSectionExpanded,
+  onInGroupsSectionExpandedChange,
   showRemoteDesktopLink = false,
   onRemoteDesktopClick,
   remoteDesktopTooltip,
@@ -506,6 +510,8 @@ export const ProjectSessionList = memo(function ProjectSessionList({
           onPinnedSectionExpandedChange={onPinnedSectionExpandedChange}
           sessionsSectionExpanded={sessionsSectionExpanded}
           onSessionsSectionExpandedChange={onSessionsSectionExpandedChange}
+          inGroupsSectionExpanded={inGroupsSectionExpanded}
+          onInGroupsSectionExpandedChange={onInGroupsSectionExpandedChange}
         />
 
         <SshHostsSection expanded={sshHostsSectionExpanded} onExpandedChange={onSshHostsSectionExpandedChange} />

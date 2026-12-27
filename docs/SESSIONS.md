@@ -1398,14 +1398,25 @@ name.
 
 Click a tile to show only its Sessions, in this window; **New** then starts a
 Session in that group. An amber dot means something in the group waits on you.
-Drag a Session onto a tile to move it there (onto **All** to take it out), or
-choose **Move to group** in the Session's menu; a Session is in at most one
-group. Drag tiles to reorder them. In All machines
-the tiles gather the Sessions of every machine.
+Drag a Session onto a tile to move it there (onto **No group** to take it out),
+or choose **Move to group** in the Session's menu; a Session is in at most one
+group. A note says where it went, with **Undo** for six seconds. Drag tiles to
+reorder them. In All machines the tiles gather the Sessions of every machine.
+
+The first tile is **All** until you make a group. From then on it is **No
+group**: it lists only the Sessions in no group, pinned ones too, so each
+Session is under one tile. **In groups**, folded below that list, holds the
+rest in the order of the tiles, each with its group's icon; its rows drag onto a
+tile, but not among themselves. Pane remembers whether you left it open. On one
+computer a snoozed Session waits under **Snoozed** of its own tile. Opening a
+Session from search, a notification, a link or an approval chooses the tile
+that lists it, unless its row already shows. The collapsed sidebar has no tiles,
+so with no group chosen it lists every Session. Deleting the last group brings
+All back.
 
 **⌃1** to **⌃9** (**Alt+1** to **Alt+9** on Windows and Linux) show the group at
-that place in the tiles, and **⌃0** (**Alt+0**) shows All, also while you type
-or a browser tab has focus. Each tile's tooltip shows its key; change them in
+that place in the tiles, and **⌃0** (**Alt+0**) shows the first tile, also
+while you type or a browser tab has focus. Each tile's tooltip shows its key; change them in
 Settings › Shortcuts. They need the tiles on screen, so not with the sidebar
 collapsed. A shell or an agent's prompt gives these keys up only for a group
 that exists; full-screen programs such as vim and tmux keep them. If you turned
@@ -1437,7 +1448,9 @@ unfolded iPhone Duo turned to its wide side. Tap one to filter, and tap it
 again (or the group's name at the top) for its page, which is read-only: edit
 groups on a computer. **New Session** on the page, or on Home while a tile is
 chosen, starts one in that group. Hold a Session and drag it onto a tile to
-move it.
+move it, with **Undo** as on a computer. **No group** and **In groups** are there
+too; while No group is chosen, search and the **Working** filter look in every
+group.
 
 ```bash
 runpane groups create --name Storefront --icon store --instructions-file ./storefront.md

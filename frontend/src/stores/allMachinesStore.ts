@@ -107,6 +107,9 @@ export interface AllMachinesLayout extends SeededArrangement {
   open: string[];
 }
 
+/** The layout's `open` key for In groups, the section under the No group tile; it starts folded. */
+export const IN_GROUPS_OPEN = 'section:in-groups';
+
 const DEFAULT_LAYOUT: AllMachinesLayout = { sessions: null, panes: {}, open: ['section:sessions', 'section:projects'], seeded: [] };
 
 const layoutSchema = boundary.object({

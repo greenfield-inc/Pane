@@ -58,6 +58,7 @@ import { requestOpenSettings } from '../utils/openSettings';
 const openSecrets = () => requestOpenSettings({ category: 'secrets' });
 import { OrchestrationSessionNav } from './OrchestrationSessionNav';
 import { SessionGroupTiles } from './sessionGroups/SessionGroupTiles';
+import { useShowOpenedSession } from '../hooks/useShowOpenedSession';
 import { useSessionGroupsStore } from '../stores/sessionGroupsStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { useSshHostsRefresh, useSshHostsStore } from '../stores/sshHostsStore';
@@ -155,7 +156,7 @@ interface SidebarProps {
 
 const REMOTE_DESKTOP_URL = 'https://remotedesktop.google.com/access';
 const REMOTE_DESKTOP_TOOLTIP = 'Use Remote Desktop to access the host device for Electron apps, native windows, and UI running on the remote machine.';
-type SidebarSection = 'pinned' | 'repositories' | 'sshHosts' | 'sessions';
+type SidebarSection = 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'inGroups';
 const COMPACT_RAIL_BUTTON = 'relative flex h-9 min-h-9 w-9 min-w-9 shrink-0 items-center justify-center rounded transition-colors focus:outline-none focus:ring-2 focus:ring-interactive';
 const COMPACT_RAIL_IDLE = 'text-text-tertiary hover:bg-surface-hover hover:text-text-primary';
 const COMPACT_RAIL_ACTIVE = 'bg-surface-selected text-text-primary';
@@ -192,6 +193,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
     repositories: true,
     sshHosts: true,
     sessions: true,
+    inGroups: false,
   });
   const { connectionState: remoteConnectionState, hostState: remoteHostState } = useRemoteRuntimeState();
   const { presence: remotePresence } = useConnectionPresence(remoteConnectionState);
@@ -215,6 +217,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
             repositories: result.data.repositoriesSectionExpanded ?? true,
             sshHosts: result.data.sshHostsSectionExpanded ?? true,
             sessions: result.data.sessionsSectionExpanded ?? true,
+            inGroups: result.data.inGroupsSectionExpanded ?? false,
           });
         }
       } catch (error) {
@@ -255,6 +258,10 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
 
   const handleSessionsSectionExpandedChange = useCallback((expanded: boolean) => {
     handleSidebarSectionExpandedChange('sessions', expanded);
+  }, [handleSidebarSectionExpandedChange]);
+
+  const handleInGroupsSectionExpandedChange = useCallback((expanded: boolean) => {
+    handleSidebarSectionExpandedChange('inGroups', expanded);
   }, [handleSidebarSectionExpandedChange]);
 
 
@@ -303,6 +310,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
   const switcherVisible = machines.length > 1 || remoteConnectionState.mode === 'remote';
   const paneSort = usePaneSort({ id: machineId, local: machineLocal });
   const allMachines = useAllMachinesStore(isAllMachinesOn);
+  useShowOpenedSession({ rail: collapsed === true, inGroupsOpen: sidebarSectionExpansion.inGroups });
   const readOnly = useReadOnlyHost();
   const setAllMachines = useAllMachinesStore((state) => state.setEnabled);
   // Saved machines and this computer: the ones All machines lists.
@@ -1106,6 +1114,8 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
             onSshHostsSectionExpandedChange={handleSshHostsSectionExpandedChange}
             sessionsSectionExpanded={sidebarSectionExpansion.sessions}
             onSessionsSectionExpandedChange={handleSessionsSectionExpandedChange}
+            inGroupsSectionExpanded={sidebarSectionExpansion.inGroups}
+            onInGroupsSectionExpandedChange={handleInGroupsSectionExpandedChange}
             showRemoteDesktopLink={showRemoteDesktopLink}
             onRemoteDesktopClick={handleOpenRemoteDesktop}
             remoteDesktopTooltip={REMOTE_DESKTOP_TOOLTIP}

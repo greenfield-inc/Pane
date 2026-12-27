@@ -78,6 +78,7 @@ import { KeymapNotice } from './components/KeymapNotice';
 import { MovedLoopsDialog } from './components/MovedLoopsDialog';
 import { RestartToUpdateToast } from './components/RestartToUpdateToast';
 import { ApprovalSentToast } from './components/approvals/ApprovalSentToast';
+import { GroupMoveToast } from './components/sessionGroups/GroupMoveToast';
 import { AccountSwitchToast } from './components/accounts/AccountSwitchToast';
 import { useRestartToUpdateStore, useRestartToUpdateSync } from './stores/restartToUpdateStore';
 import { createVisibilityAwareInterval } from './utils/performanceUtils';
@@ -1189,6 +1190,7 @@ function App() {
         <RestartToUpdateToast />
         <ApprovalSentToast />
         <AccountSwitchToast />
+        <GroupMoveToast />
         <HealthCardPopups suppressed={isSettingsOpen || isOnboardingOpen || isWelcomeOpen} />
         <KeySequenceHint />
         <KeymapNotice
