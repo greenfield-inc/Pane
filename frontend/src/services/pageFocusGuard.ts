@@ -26,6 +26,9 @@ export interface PageFocusGuardDeps {
 /** Main's word that an agent's call on a browser tab started or ended (BrowserLayer hears it too). */
 const BUSY_EVENT = 'browser-panel:busy';
 
+/** On the window when the person's focus settled in a page, never for an agent's click: a list or menu open over the page closes. */
+export const PAGE_KEPT_FOCUS_EVENT = 'pane:page-kept-focus';
+
 /** How long Pane's own move, or Tab, may take to reach the page. */
 const INTENT_MS = 500;
 
@@ -92,6 +95,14 @@ export function installPageFocusGuard(deps: PageFocusGuardDeps = electronDeps): 
     owner = element;
   };
 
+  /** The person moved into this page: it has their focus now. */
+  const keepIn = (page: Electron.WebviewTag) => {
+    asking = undefined;
+    if (owner !== page) window.dispatchEvent(new Event(PAGE_KEPT_FOCUS_EVENT));
+    owner = page;
+    deps.settled(page, 'kept');
+  };
+
   const check = () => {
     timer = undefined;
     const page = document.activeElement;
@@ -104,9 +115,7 @@ export function installPageFocusGuard(deps: PageFocusGuardDeps = electronDeps): 
     if (page === owner || meant) {
       moves += 1;
       intent = undefined;
-      asking = undefined;
-      owner = page;
-      deps.settled(page, 'kept');
+      keepIn(page);
       return;
     }
     moves += 1;
@@ -119,9 +128,7 @@ export function installPageFocusGuard(deps: PageFocusGuardDeps = electronDeps): 
         return;
       }
       if (keep) {
-        asking = undefined;
-        owner = page;
-        deps.settled(page, 'kept');
+        keepIn(page);
         return;
       }
       page.blur();

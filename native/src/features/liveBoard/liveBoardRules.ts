@@ -1,6 +1,6 @@
 import type { WidgetSnapshot } from '@/features/widgets/widgetSnapshot';
 
-import { boardIsBusy, buildLiveBoard, LIVE_BOARD_REMOVE_MS, LIVE_BOARD_STALE_MS, type LiveBoard } from './liveBoard';
+import { anyComputerAnswered, boardIsBusy, buildLiveBoard, LIVE_BOARD_REMOVE_MS, LIVE_BOARD_STALE_MS, type LiveBoard } from './liveBoard';
 
 /**
  * When the board starts, updates and ends (the live-activity plan's "Start, end and the 8-hour
@@ -75,7 +75,7 @@ export function decideBoard({ snapshot, memory, enabled, canStart, now, clock }:
   if (!built) return { step: { kind: 'none' }, memory };
   const busy = boardIsBusy(built);
   // With no computer answering, nothing is known: the board neither starts nor counts as quiet.
-  const known = built.state !== 'offline';
+  const known = anyComputerAnswered(snapshot);
   // Only a read a computer answered is news. With none answering the snapshot's own time can be
   // the time of this failed read, so the board's age is measured from the newest answer it had.
   const heardAt = known ? Math.max(built.updatedAt, memory.heardAt ?? 0) : memory.heardAt ?? memory.startedAt ?? now;

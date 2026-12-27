@@ -61,12 +61,13 @@ const FileEditorTabPanel: React.FC<FileEditorTabPanelProps> = ({ panel, isActive
   useEffect(() => {
     if (!isActive) stateWriter.flush();
   }, [stateWriter, isActive]);
-  // A preview tab re-targeted to another file: whatever the previous file had
+  // A preview tab re-targeted to another file or diff: whatever the previous one had
   // queued (cursor, scroll, dirty flag, its own path) must not land on the
   // new target's state.
+  const diffShown = JSON.stringify(editorState?.diff);
   useEffect(() => {
     stateWriter.cancel();
-  }, [stateWriter, filePath]);
+  }, [stateWriter, filePath, diffShown]);
 
   const handleStateChange = useCallback((newState: Partial<EditorPanelState>) => {
     stateWriter.update(panel.id, panel.sessionId, newState);
@@ -114,7 +115,7 @@ const FileEditorTabPanel: React.FC<FileEditorTabPanelProps> = ({ panel, isActive
   if (editorState?.diff) {
     return (
       <div ref={findRootRef} tabIndex={-1} className="relative h-full w-full outline-none">
-        <DiffTabView sessionId={panel.sessionId} filePath={filePath} diffRef={editorState.diff} />
+        <DiffTabView sessionId={panel.sessionId} filePath={filePath} diffRef={editorState.diff} scrollPosition={editorState.scrollPosition} onStateChange={handleStateChange} />
         <FindBar panelId={panel.id} className="top-12" />
       </div>
     );

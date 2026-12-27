@@ -777,10 +777,6 @@ export function normalizePaneRemoteConnectionImportPayload(
   return payload;
 }
 
-/**
- * Names the host whose runtime is active: a saved remote profile id, or null for
- * this computer. Per-host state keys off this on both sides of the IPC boundary.
- */
 const activeRemoteHostHintSchema = boundary.object({
   client: boundary.optional(boundary.object({
     mode: boundary.optional(boundary.string),
@@ -788,8 +784,27 @@ const activeRemoteHostHintSchema = boundary.object({
   })),
 });
 
+/**
+ * Each config's answer. The sidebar's rows ask for it on every render and store change, tens of
+ * thousands of times per Pane switch, and a config is replaced when it changes, never edited in place.
+ */
+const activeRemoteHostIds = new WeakMap<object, string | null>();
+
+/**
+ * Names the host whose runtime is active: a saved remote profile id, or null for
+ * this computer. Per-host state keys off this on both sides of the IPC boundary.
+ */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- This boundary normalizes external data with its named schema before use.
 export function getActiveRemoteHostId(value: unknown): string | null {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- Only an object can be a WeakMap key; the schemas below check what it holds.
+  if (typeof value !== 'object' || value === null) return null;
+  let id = activeRemoteHostIds.get(value);
+  if (id === undefined) activeRemoteHostIds.set(value, id = readActiveRemoteHostId(value));
+  return id;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- This boundary normalizes external data with its named schema before use.
+function readActiveRemoteHostId(value: unknown): string | null {
   // Fast path: local mode or missing activeProfileId always resolves to null without decoding host/push records.
   const hint = decodeOptionalBoundary(value, activeRemoteHostHintSchema);
   if (!hint?.client || hint.client.mode !== 'remote' || !hint.client.activeProfileId) {

@@ -79,7 +79,7 @@ test('different panels keep separate notifications while newer status replaces t
   await page.evaluate(() => {
     window.__emitNotificationStatus({ panelId: 'input-terminal-0', sessionId: 'terminal-input-session', state: 'blocked', reason: null });
     window.__emitNotificationStatus({ panelId: 'input-terminal-1', sessionId: 'terminal-input-session', state: 'working', reason: null });
-    window.__emitNotificationStatus({ panelId: 'input-terminal-1', sessionId: 'terminal-input-session', state: 'idle', reason: null });
+    window.__emitNotificationStatus({ panelId: 'input-terminal-1', sessionId: 'terminal-input-session', state: 'idle', reason: null, workedVisibly: true });
   });
   await expect.poll(() => page.evaluate(() => Object.values(window.__visibleNotifications).sort())).toEqual([
     'Bottom Terminal needs your input', 'Input Terminal finished',

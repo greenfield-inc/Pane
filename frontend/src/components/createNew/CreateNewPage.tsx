@@ -9,6 +9,7 @@ import { nextOrchestrationSessionName, type SessionRuntimes } from '../../../../
 import type { ProjectEnvironment } from '../../../../shared/types/panels';
 import { DEFAULT_SESSION_PROFILE, type SessionInstructionMode } from '../../../../shared/types/sessionProfile';
 import { DEFAULT_PANE_CHAT_AGENT, newSessionFirstMessagePrompt } from '../../../../shared/types/paneChat';
+import { useAsOpened } from '../../hooks/useAsOpened';
 import { useCoveredMainArea, useLeaveMainAreaPage } from '../../hooks/useMainAreaPage';
 import { useMachineStates } from '../../hooks/useMachineStates';
 import { useConfigStore } from '../../stores/configStore';
@@ -24,7 +25,7 @@ import type { CreateSessionRequest } from '../../../../shared/types/session';
 import { visibleAgentPresets } from '../../utils/agentPresets';
 import { cn } from '../../utils/cn';
 import type { MachineOs } from '../../utils/machineList';
-import { rememberOnMachine } from '../../utils/machineRowActions';
+import { openHere, rememberOnMachine } from '../../utils/machineRowActions';
 import {
   createPaneOn,
   createSessionOn,
@@ -195,7 +196,7 @@ export function CreateNewPage(props: NewDialogProps) {
   return host ? createPortal(<CreateNewPageContent {...props} />, host) : null;
 }
 
-function CreateNewPageContent({ projects, defaultProjectId, machines: entries, onSwitchMachine, onClose, initialMode, fromProject }: NewDialogProps) {
+function CreateNewPageContent({ projects, defaultProjectId, machines: entries, onSwitchMachine, onClose, initialMode, fromProject, request }: NewDialogProps) {
   const formId = useId();
   const nameId = useId();
   const messageId = useId();
@@ -213,12 +214,13 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const [runOnOpen, setRunOnOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [layer, setLayer] = useState<HTMLDivElement | null>(null);
-  // Already open, the + beside Sessions switches the page to a Session and keeps the draft.
+  // Already open, the + beside Sessions switches the page to a Session and keeps the draft, every
+  // time it is pressed: More options may have switched the page since.
   useEffect(() => {
     if (!initialMode) return;
     setMode(initialMode);
     setScreen('main');
-  }, [initialMode]);
+  }, [initialMode, request]);
   // Open with To first (a Pane's own fields take focus themselves). With no field to take it, the
   // page itself does, so Esc still reaches it (#1809 F-5).
   const pageRef = useRef<HTMLDivElement>(null);
@@ -236,13 +238,16 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     return () => { mounted.current = false; };
   }, []);
   const creating = useRef(false);
+  const [openedProjectId, renewProject] = useAsOpened(defaultProjectId);
+  const [openedOnSessionId, renewSession] = useAsOpened(useOrchestrationSessionStore(state => state.selectedSessionId));
   useLeaveMainAreaPage({
     onClose,
     escapeBlocked: busy || branchDropdownOpen || runOnOpen || accountOpen,
-    // A create selects the Session it made; the page stays until that create has finished with it.
-    staysOpen: () => creating.current,
-    // The view that came back may have taken focus as it mounted, before it was covered.
     onApprovalsLeft: () => {
+      // Approvals showed the waiting question's own Pane; what you came from is back now.
+      renewProject();
+      renewSession();
+      // The view that came back may have taken focus as it mounted, before it was covered.
       if (!document.activeElement?.closest('[data-testid="create-new-page"]')) (toRef.current ?? pageRef.current)?.focus({ preventScroll: true });
     },
   });
@@ -337,6 +342,12 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
 
   // Pane: a project on the Run on machine, then CreatePaneForm's own fields.
   const [chosenRepository, setChosenRepository] = useState<{ machineId: string; id: number; name: string } | null>(null);
+  // A project's + pressed again starts over in that project, on this computer.
+  useEffect(() => {
+    if (!fromProject) return;
+    setChosenRepository(null);
+    setPickedId(currentId);
+  }, [fromProject, request, currentId]);
   const [otherRepositories, setOtherRepositories] = useState<{ machineId: string; list?: RepositoryOption[]; error?: string } | null>(null);
   const machineId = machine?.id;
   const machineName = machine?.name;
@@ -358,6 +369,8 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
       const { reply, createdIds, stop } = await createPaneOn({ id: machineId }, request);
       if (reply.success) {
         rememberNewMachine(machineId);
+        // Left meanwhile: you went elsewhere, and the window stays on this machine.
+        if (!mounted.current) { stop(); return reply; }
         const entry = entries.find(candidate => candidate.id === machineId);
         void openAfterSwitch(machineName, entry ? () => onSwitchMachine(entry) : null, () => openCreatedPane(createdIds)).finally(stop);
       }
@@ -369,7 +382,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const repository = repositories && (
     (chosenRepository?.machineId === machineId ? repositories.find(item => item.id === chosenRepository?.id) : undefined)
     ?? (chosenRepository ? repositories.find(item => item.name === chosenRepository.name) : undefined)
-    ?? (!onOtherMachine ? repositories.find(item => item.id === defaultProjectId) : undefined)
+    ?? (!onOtherMachine ? repositories.find(item => item.id === openedProjectId) : undefined)
     ?? repositories[0]);
   const repositoriesError = otherRepositories?.machineId === machineId ? otherRepositories?.error : undefined;
 
@@ -398,7 +411,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   };
 
   const createSession = async () => {
-    if (busy || !machine) return;
+    if (busy || creating.current || !machine) return;
     if (!to) { setError('Pick who the Session is to: an agent or a profile.'); toRef.current?.focus(); return; }
     // The draft stays as it is until it can all be delivered (F-1, F-2, F-4).
     if (createBlocked) { setError(createBlocked); return; }
@@ -435,7 +448,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
       const store = useOrchestrationSessionStore.getState();
       await store.load();
       const sessionName = typedName || nextOrchestrationSessionName(useOrchestrationSessionStore.getState().sessions);
-      const view = await store.create({ ...input, name: sessionName, nameFromFirstMessage: !typedName });
+      const view = await store.create({ ...input, name: sessionName, nameFromFirstMessage: !typedName }, { opens: () => mounted.current });
       rememberNewMachine(machine.id);
       rememberTo(to.key);
       // As the old dialog did: an agent picked on its own, and launch settings you changed, become the defaults.
@@ -653,7 +666,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
             {recents.map(session => (
               <li key={session.id} className="min-w-0">
                 <button type="button" disabled={busy} data-testid={`create-new-recent-${session.id}`}
-                  onClick={() => { onClose(); void openCreatedSession(session.id); }}
+                  onClick={() => { onClose(); openHere({ kind: 'session', id: session.id, name: session.name }); }}
                   className="flex w-full min-w-0 items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-surface-hover focus:outline-none focus-visible:bg-surface-hover focus-visible:ring-1 focus-visible:ring-border-hover">
                   <ProfileAvatar profileRef={session.agentProfile?.ref} agent={session.agent} size={28} />
                   <span className="flex min-w-0 flex-1 flex-col leading-[1.35]">
@@ -778,9 +791,9 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
                 : repositoriesError ? paneNotice(repositoriesError)
                   : !repositories ? paneNotice(`Reading ${machine.name}'s repositories…`)
                     : !repository ? paneNotice(onOtherMachine ? `${machine.name} has no repositories yet. Switch to ${machine.name} and add one with the + beside Projects.` : 'A Pane needs a repository. Add one with the + beside Projects.')
-                      : paneCard(<CreatePaneForm key={machine.id} isOpen projectId={repository.id} projectName={repository.name} onClose={onClose}
+                      : paneCard(<CreatePaneForm key={machine.id} isOpen projectId={repository.id} projectName={repository.name} onClose={() => { if (mounted.current) onClose(); }}
                         header={<></>} repositoryPicker={projectPicker} optionsScreen={screen === 'options'}
-                        otherMachine={otherMachine} onSessionCreated={() => rememberNewMachine(machine.id)}
+                        otherMachine={otherMachine} openedOnSessionId={openedOnSessionId} onSessionCreated={() => rememberNewMachine(machine.id)}
                         onBranchDropdownOpenChange={setBranchDropdownOpen} onSubmittingChange={setBusy}
                         renderFooter={({ formId: paneFormId, submitting, blocked }: CreatePaneFooterState) => paneFooter(screen === 'main' && createPaneButton({ type: 'submit', form: paneFormId }, submitting || !!(machineUnavailable ?? blocked), submitting, machineUnavailable ?? blocked))} />)}
           </div>

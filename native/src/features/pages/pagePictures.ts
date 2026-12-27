@@ -3,11 +3,13 @@ import { attributeText, htmlParts, MAX_HTML_TAGS, type HtmlAttribute } from '@sh
 
 /** A picture in an approval's page, as the full-screen viewer shows it. */
 export interface PagePicture {
-  /** A `data:image/…` URL. */
+  /** A `data:image/…` URL; empty for one there is no small copy of. */
   src: string;
   label: string;
   /** The file the page used, when its computer shrank this copy to send it. */
   original?: string;
+  /** Sent with a comment, from this path: `src` is its chip's small copy. */
+  file?: string;
 }
 
 const SCHEME = 'pane-picture:';

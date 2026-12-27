@@ -26,11 +26,11 @@ export interface UploadReceipt {
   /** Retrying for more than five minutes without progress. */
   paused: boolean;
   error: string | null;
-  /** Where it goes, when it was attached with a target of its own. */
-  target?: UploadTarget;
+  /** Where it goes. */
+  target: UploadTarget;
 }
 
-/** One approval's box, for uploads that outlive the screen they were picked on (ReplyUploads). */
+/** The box an upload was attached in: an approval's, for uploads that outlive the screen they were picked on (ReplyUploads), or a tab's. */
 export interface UploadTarget {
   card: string;
   box: string;
@@ -49,27 +49,23 @@ interface Job {
   file: PickedFile;
   controller: AbortController;
   nudge: (() => void) | null;
-  target?: UploadTarget;
-  landing?: FileLanding;
+  target: UploadTarget;
+  landing: FileLanding;
 }
 
 /**
- * Picks files and sends them to the host one at a time, in the order picked. Each approval's files
- * have a line of their own, so one that is large or keeps failing holds up only its own card.
- * Each finished upload hands its host path to `onUploaded`. Uploads run until
+ * Picks files and sends them to the host one at a time, in the order picked. Each box's files
+ * have a line of their own, so one that is large or keeps failing holds up only its own card or tab.
+ * Each finished upload hands its host path to its target. Uploads run until
  * done, cancelled or refused; a failed one can be retried and resumes where
  * the host left off.
  */
-export function useUploads(sessionId: string, onUploaded: (path: string) => void) {
+export function useUploads() {
   const { client } = useDaemon();
   const [receipts, setReceipts] = useState<UploadReceipt[]>([]);
   const [pickError, setPickError] = useState<string | null>(null);
   const jobs = useRef(new Map<string, Job>());
   const queues = useRef(new Map<string, Promise<void>>());
-  const delivered = useRef(onUploaded);
-  useEffect(() => {
-    delivered.current = onUploaded;
-  });
 
   const update = (id: string, patch: Partial<UploadReceipt>) =>
     setReceipts(current => current.map(receipt => (receipt.id === id ? { ...receipt, ...patch } : receipt)));
@@ -90,7 +86,7 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
       const path = await uploadToHost({
         invoke: (channel, args) => client.invoke(channel, args),
         file: job.file,
-        sessionId: job.target?.paneId ?? sessionId,
+        sessionId: job.target.paneId,
         uploadId: id,
         signal: job.controller.signal,
         wait: (ms, signal) => new Promise<void>(resolve => {
@@ -111,22 +107,21 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
         }),
       });
       update(id, { state: 'done', receivedBytes: job.file.size, paused: false });
-      (job.landing?.land ?? delivered.current)(path);
+      job.landing.land(path);
       setTimeout(() => remove(id), DONE_VISIBLE_MS);
     } catch (error) {
       if (job.controller.signal.aborted) return;
       const message = error instanceof Error ? error.message : String(error);
-      job.landing?.end();
+      job.landing.end();
       update(id, { state: 'failed', paused: false, error: message });
     }
   };
 
-  const enqueue = (id: string) => {
-    const line = jobs.current.get(id)?.target?.card ?? '';
+  const enqueue = (id: string, line: string) => {
     queues.current.set(line, (queues.current.get(line) ?? Promise.resolve()).then(() => run(id)));
   };
 
-  const attach = async (source: AttachSource, target?: UploadTarget) => {
+  const attach = async (source: AttachSource, target: UploadTarget) => {
     setPickError(null);
     let files: PickedFile[];
     try {
@@ -139,10 +134,10 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
   };
 
   /** Uploads files already on the phone: a drop, a paste or a share. */
-  const attachFiles = (files: readonly PickedFile[], target?: UploadTarget) => {
+  const attachFiles = (files: readonly PickedFile[], target: UploadTarget) => {
     for (const file of files) {
       const id = createUploadId();
-      jobs.current.set(id, { file, controller: new AbortController(), nudge: null, target, landing: target?.start() });
+      jobs.current.set(id, { file, controller: new AbortController(), nudge: null, target, landing: target.start() });
       setReceipts(current => [...current, {
         id,
         name: file.name,
@@ -156,7 +151,7 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
         error: null,
         target,
       }]);
-      enqueue(id);
+      enqueue(id, target.card);
     }
   };
 
@@ -175,9 +170,9 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
       job.nudge();
       return;
     }
-    job.landing?.again();
+    job.landing.again();
     update(id, { state: 'queued', error: null });
-    enqueue(id);
+    enqueue(id, job.target.card);
   };
 
   // Leaving the pane stops its uploads, and the host deletes their partial files.
@@ -186,7 +181,7 @@ export function useUploads(sessionId: string, onUploaded: (path: string) => void
     return () => {
       for (const job of running.values()) {
         job.controller.abort();
-        job.landing?.end();
+        job.landing.end();
       }
     };
   }, []);

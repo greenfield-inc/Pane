@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,6 +7,8 @@ import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { PaneDaemonServer } from '../daemon/server';
 import { PaneError } from '../../../shared/paneError';
 import { main } from '../../../packages/runpane/src/cli';
+import { runUpdateHelper } from '../../../packages/runpane/src/update';
+import { writeUpdateJson } from '../../../packages/runpane/src/updateOperation';
 
 // Drives `runpane update` through the CLI entry point against a real daemon
 // socket, for hosts where the independent update refuses to start.
@@ -14,18 +17,23 @@ let paneDir: string;
 let server: PaneDaemonServer | null;
 let output: string[];
 const inApp = vi.fn();
+const checkpoint = vi.fn();
 const electronVersion = Object.getOwnPropertyDescriptor(process.versions, 'electron');
 const argv1 = process.argv[1];
 let runningVersion: string;
+let working: number;
+/** False for a Pane whose built-in updater stops agents without asking. */
+let asksToStopAgents: boolean;
 
 function host(executable: string) {
-  return { protocol: 1, machine: os.hostname(), bootId: 'boot', pid: process.pid, executable, version: runningVersion, paneDir, userData: path.join(root, 'profile'), packaged: true, remoteEnabled: false, remoteHealthy: true, endpointFingerprint: 'fingerprint', active: 0, idle: 0, blocked: 0 };
+  return { protocol: 1, machine: os.hostname(), bootId: 'boot', pid: process.pid, executable, version: runningVersion, paneDir, userData: path.join(root, 'profile'), packaged: true, remoteEnabled: false, remoteHealthy: true, endpointFingerprint: 'fingerprint', active: working, idle: 0, blocked: 0, asksToStopAgents: asksToStopAgents || undefined };
 }
 
 async function startDesktop({ inAppUpdate = true, updateHost = true, executable = path.join(root, 'Pane.app/Contents/MacOS/Pane') } = {}) {
   const registry = new PaneCommandRegistry();
   if (updateHost) registry.register('runpane:update:host', () => host(executable));
-  if (inAppUpdate) registry.register('runpane:update:in-app', () => inApp());
+  if (inAppUpdate) registry.register('runpane:update:in-app', request => inApp(request));
+  registry.register('runpane:update:checkpoint', () => checkpoint());
   server = new PaneDaemonServer(registry, paneDir);
   await server.start();
 }
@@ -50,9 +58,16 @@ beforeEach(() => {
   server = null;
   output = [];
   runningVersion = '2.4.201';
+  working = 0;
+  asksToStopAgents = true;
+  // The helper's tests end here, before it stops anything.
+  checkpoint.mockReset().mockImplementation(() => { throw new PaneError('ERR_TEST_END', 'reached the checkpoint', ''); });
   inApp.mockReset().mockReturnValue({ state: 'installing', fromVersion: '2.4.201', version: '2.4.202' });
   vi.stubEnv('RUNPANE_TELEMETRY_DISABLED', '1');
-  vi.spyOn(console, 'log').mockImplementation((line: string) => { output.push(line); });
+  vi.spyOn(console, 'log').mockImplementation((line: string) => {
+    // An earlier file's timer can still log in this worker ("[ArchiveProgressManager] …"); the CLI prints no such line.
+    if (!/^\[[A-Za-z]+\] /.test(line)) output.push(line);
+  });
 });
 
 afterEach(async () => {
@@ -139,6 +154,28 @@ describe('runpane update hands off to the in-app updater', () => {
     expect(printed()).toMatchObject({ phase: 'current', cliUpdated: false, next: 'Pane 2.4.202 is the latest release.' });
   });
 
+  it('tells the desktop whether the person said yes', async () => {
+    working = 2;
+    await startDesktop();
+    runAsManagedCli(path.join(root, 'empty'));
+    await update();
+    await update('--yes');
+    expect(inApp.mock.calls).toEqual([[{ yes: false }], [{ yes: true }]]);
+  });
+
+  it('asks for a desktop too old to ask before it stops agents', async () => {
+    asksToStopAgents = false;
+    working = 2;
+    await startDesktop();
+    runAsManagedCli(path.join(root, 'empty'));
+    await expect(update()).rejects.toMatchObject({ code: 'ERR_UPDATE_STOPS_AGENTS', message: expect.stringContaining('2 agents'), next: expect.stringContaining('--yes') });
+    expect(inApp).not.toHaveBeenCalled();
+    expect(await update('--yes')).toBe(0);
+    working = 0;
+    expect(await update()).toBe(0);
+    expect(inApp).toHaveBeenCalledTimes(2);
+  });
+
   it('falls through to reinstalling the release when the desktop is not running', async () => {
     runAsManagedCli(path.join(root, 'empty'));
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network disabled in test')));
@@ -188,5 +225,88 @@ describe('runpane update hands off to the in-app updater', () => {
     await expect(update('--cli-only')).rejects.toMatchObject({ code: 'ERR_UPDATE_PREFLIGHT' });
     await expect(update('--pane-path', path.join(root, 'elsewhere'))).rejects.toMatchObject({ code: 'ERR_UPDATE_PREFLIGHT' });
     expect(inApp).not.toHaveBeenCalled();
+  });
+});
+
+// Real preflight: standalone Node runs Pane's managed CLI beside a writable app. An update already holds
+// this Pane's lock, so one that gets that far answers with that operation and starts nothing.
+describe.skipIf(process.platform === 'win32')('runpane update when it can run the independent update', () => {
+  const updates = () => path.join(paneDir, 'updates');
+  const scopes = () => fs.readdirSync(updates()).filter(name => !name.startsWith('.') && name !== 'running')
+    .map(id => JSON.parse(fs.readFileSync(path.join(updates(), id, 'status.json'), 'utf8')).scope);
+
+  async function startInstalled({ pane, cli = pane, latest, agents }: { pane: string; cli?: string; latest: string; agents: number }) {
+    runningVersion = pane;
+    working = agents;
+    const executable = process.platform === 'darwin' ? path.join(root, 'Pane.app/Contents/MacOS/Pane') : path.join(root, 'Pane.AppImage');
+    fs.mkdirSync(path.dirname(executable), { recursive: true });
+    fs.writeFileSync(executable, '', { mode: 0o755 });
+    fs.mkdirSync(path.join(root, 'profile'));
+    await startDesktop({ executable });
+    fs.mkdirSync(path.join(paneDir, 'bin'));
+    fs.writeFileSync(path.join(paneDir, 'bin/runpane.cjs'), '');
+    fs.writeFileSync(path.join(paneDir, 'bin/runpane'), '#!/bin/sh\n# pane-managed-runpane-shim v1\n');
+    process.argv[1] = path.join(paneDir, 'bin/runpane.cjs');
+    // Linux asks systemctl whether this login has a supervisor; a CI runner has none.
+    fs.mkdirSync(path.join(root, 'tools'));
+    fs.writeFileSync(path.join(root, 'tools/systemctl'), '#!/bin/sh\n', { mode: 0o755 });
+    vi.stubEnv('PATH', `${path.join(root, 'tools')}${path.delimiter}${process.env.PATH}`);
+    vi.stubEnv('RUNPANE_BUNDLED_VERSION', cli);
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => Response.json({ tag_name: `v${latest}`, name: '', body: '', html_url: '', published_at: '', prerelease: false, draft: false })));
+    const statusFile = path.join(updates(), 'running/status.json');
+    writeUpdateJson(statusFile, { id: 'running', host: 'here', scope: 'both', version: latest, phase: 'stage', completed: [], helperPid: process.pid, updatedAt: '2026-12-23T08:00:00.000Z', appUpdated: false, cliUpdated: false, hostReachable: false, restored: [] });
+    writeUpdateJson(path.join(updates(), '.operation-lock/owner.json'), { id: 'running', statusFile });
+  }
+
+  it.each(['2.4.202', '2.4.203'])('leaves Pane %s and its agents running when 2.4.202 is the latest release', async pane => {
+    await startInstalled({ pane, latest: '2.4.202', agents: 3 });
+    expect(await update()).toBe(0);
+    expect(printed()).toMatchObject({ phase: 'current', version: pane, cliUpdated: false, next: expect.stringContaining('older npm runpane with `runpane doctor --fix`') });
+    expect(scopes()).toEqual([]);
+  });
+
+  it('updates only an older command when Pane is current, without asking about agents', async () => {
+    await startInstalled({ pane: '2.4.202', cli: '2.4.200', latest: '2.4.202', agents: 3 });
+    await update();
+    expect(printed()).toMatchObject({ id: 'running' });
+    expect(scopes()).toEqual(['cli']);
+  });
+
+  it('says how many agents a newer release would stop, and updates only after --yes', async () => {
+    await startInstalled({ pane: '2.4.201', latest: '2.4.202', agents: 3 });
+    await expect(update()).rejects.toMatchObject({ code: 'ERR_UPDATE_STOPS_AGENTS', message: expect.stringContaining('3 agents'), next: expect.stringContaining('--yes') });
+    await expect(update('--version', '2.4.202')).rejects.toMatchObject({ code: 'ERR_UPDATE_STOPS_AGENTS' });
+    expect(scopes()).toEqual([]);
+    await update('--yes');
+    expect(scopes()).toEqual(['both']);
+  });
+
+  it('stops before Pane does when an agent started during the download', async () => {
+    await startInstalled({ pane: '2.4.201', latest: '2.4.202', agents: 1 });
+    const executable = fs.readdirSync(root).includes('Pane.AppImage') ? path.join(root, 'Pane.AppImage') : path.join(root, 'Pane.app/Contents/MacOS/Pane');
+    const run = async (id: string, yes: boolean, setupPid?: number) => {
+      const directory = path.join(updates(), id);
+      writeUpdateJson(path.join(directory, 'status.json'), { id, host: 'here', scope: 'pane', version: '2.4.202', phase: 'accepted', completed: [], setupPid, updatedAt: '2026-12-24T08:00:00.000Z', appUpdated: false, cliUpdated: false, hostReachable: false, restored: [] });
+      writeUpdateJson(path.join(directory, 'preflight.json'), { machine: os.hostname(), paneDir, scope: 'pane', requestedVersion: 'latest', host: { ...host(executable), active: 0 }, cli: null, runtimeSource: process.execPath, lockDirectory: path.join(updates(), '.operation-lock'), additionalLockDirectories: [], limitations: [], yes });
+      writeUpdateJson(path.join(directory, 'staged.json'), { app: { version: '2.4.202', artifact: 'artifact', installPath: executable, backupPath: 'backup', sha256: 'hash' }, cli: null });
+      expect(await runUpdateHelper(directory)).toBe(1);
+      return JSON.parse(fs.readFileSync(path.join(directory, 'status.json'), 'utf8'));
+    };
+    expect(await run('unasked', false)).toMatchObject({ phase: 'failed', completed: ['stage'], error: expect.stringMatching(/1 agent that is.*--yes/) });
+    expect(checkpoint).not.toHaveBeenCalled();
+    expect(await run('agreed', true)).toMatchObject({ phase: 'failed', error: expect.stringContaining('reached the checkpoint') });
+    // One that starts while the update waits for its caller to end counts too.
+    working = 0;
+    checkpoint.mockClear();
+    const caller = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 300)']);
+    caller.on('exit', () => { working = 1; });
+    expect(await run('waited', false, caller.pid)).toMatchObject({ phase: 'failed', error: expect.stringMatching(/1 agent that is/) });
+    expect(checkpoint).not.toHaveBeenCalled();
+  });
+
+  it('updates without asking when no agent is working', async () => {
+    await startInstalled({ pane: '2.4.201', latest: '2.4.202', agents: 0 });
+    await update();
+    expect(scopes()).toEqual(['both']);
   });
 });

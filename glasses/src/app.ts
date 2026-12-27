@@ -5,7 +5,7 @@ import type { NotifyAnswer } from '../../shared/types/notify';
 import { BRIGHT, type Page } from './display';
 import type { Gesture } from './input';
 import { LIST_MARKS, homeListPage, homeRows, outlineRowAt, type HomeListView, type HomeRow, type ListMarks } from './homeList';
-import { CHOICE_KEYS, GlassesError, SCREEN_RECONNECTING, type Card, type Computer, type Dictation, type PaneEntry, type PaneSource, type SessionRequest, type TerminalKey } from './model';
+import { CHOICE_KEYS, GlassesError, KEY_WAIT_MS, SCREEN_RECONNECTING, SEND_UNCONFIRMED, spokenAnswer, type Card, type Computer, type Dictation, type PaneEntry, type PaneSource, type SessionRequest, type TerminalKey, type TerminalScreen } from './model';
 import { findMenu, type Menu } from './menu';
 import {
   HALF_PAGE,
@@ -53,6 +53,12 @@ const HOLD_FIND_MS = 5_000;
 /** Your line is found by its first characters, which fit on its first row. */
 const HOLD_MATCH_CHARS = 40;
 const MENU_CHANGED = 'The menu changed, so nothing was sent';
+/** The keys that answer a prompt; arrows and Tab only move within one. */
+const ANSWER_KEYS: ReadonlySet<TerminalKey> = new Set(['enter', 'escape']);
+const MENU_CHANGED_CODE = 'ERR_GLASSES_MENU_CHANGED';
+const KEY_DROPPED_CODE = 'ERR_GLASSES_KEY_DROPPED';
+/** A hold at least this long can hold words. */
+const SPOKEN_MS = 1_000;
 const NUMBER_IGNORED = "The menu didn't take its number; answer it with keys";
 /** How long after a choice's number the menu should be gone. */
 const PICK_SETTLE_MS = 1_000;
@@ -77,6 +83,49 @@ function sessionRequest(transcript: string): SessionRequest {
 }
 
 const menuKey = (menu: Menu) => menu.identity;
+/** What a terminal asks, to tell one question from the next. */
+interface Asked {
+  menu: string | null;
+  /** Whether its agent needs you. */
+  needsYou: boolean;
+  /** Every row read, without the cursor: what a prompt with no menu reads like. One taller than the screen can differ only near its top. */
+  rows: string;
+}
+const NOTHING_ASKED: Asked = { menu: null, needsYou: false, rows: '' };
+function askedBy({ lines, status }: Pick<TerminalScreen, 'lines' | 'status'>): Asked {
+  const menu = findMenu(lines);
+  return {
+    menu: menu && menuKey(menu),
+    needsYou: status === 'needs you',
+    rows: lines.map((row) => row.replace(/^(\s*)[❯>›]/u, '$1 ').trim()).filter(Boolean).join('\n'),
+  };
+}
+/** The same menu; or, with none, the same rows, which only matter while the agent needs you. */
+function sameQuestion(before: Asked, now: Asked): boolean {
+  if (before.menu !== null || now.menu !== null) return before.menu === now.menu;
+  return (!before.needsYou && !now.needsYou) || before.rows === now.rows;
+}
+/** What an Esc or Tab press answers. Output that only moves on asks nothing new. */
+const keysAnswer = ({ menu, needsYou, rows }: Asked) => menu ?? (needsYou ? rows : '');
+/** Changes when a card asks again: its asker updated it, or the last reply to it could not be read. */
+const cardMark = (card: Card) => `${card.version ?? 1}:${card.replyId ?? ''}`;
+/** What a card asks. An older computer sends no version, so its words count too. */
+const cardAsks = (card: Card) => JSON.stringify([card.key, card.version ?? 1, card.title, card.context ?? '', cardRows(card).map((row) => row.label)]);
+/** A failed send's title: words or keys that may have arrived are not called unsent. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- A send's failure is whatever the source threw; only GlassesError's code is read.
+const notSentTitle = (name: string, unsent: string, error: unknown, where = 'terminal') => `${name} · ${error instanceof GlassesError && error.code === SEND_UNCONFIRMED ? `check the ${where}` : unsent}`;
+/** What the glasses say went wrong, and what to do about it. */
+interface Problem { title: string; message: string; next?: string }
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Every catch in the app lands here; it reads only Error and GlassesError fields.
+function problemOf(title: string, error: unknown): Problem {
+  const problem: Problem = { title, message: error instanceof Error ? error.message : String(error) };
+  if (error instanceof GlassesError && error.next) problem.next = error.next;
+  return problem;
+}
+
+/** One terminal's keys, sent one at a time in the order pressed; a failed key drops the ones queued behind it. */
+interface KeyLine { queue: Promise<void>; failures: number }
+
 /** The last index whose row passes `test`, or -1. */
 function lastIndex(rows: readonly string[], test: (row: string) => boolean): number {
   for (let index = rows.length - 1; index >= 0; index -= 1) if (test(rows[index] ?? '')) return index;
@@ -151,6 +200,8 @@ interface TerminalState {
   /** The menu on the last screen read, and the one double press dismissed (until it leaves the screen). */
   menu: Menu | null;
   dismissed: string | null;
+  /** What you last answered here, until the screen no longer asks it. */
+  answered: Asked | null;
   /** The menu a pick is answering, while it sends keys. */
   picking: Menu | null;
   hold: Hold | null;
@@ -158,24 +209,31 @@ interface TerminalState {
 
 const NEW_TERMINAL: Omit<TerminalState, 'computerId' | 'entry'> = {
   screen: [], earlier: [], lines: [], scrollback: null, scrolledUp: 0, dim: null,
-  mode: 'scroll', refusal: null, notice: null, menu: null, dismissed: null, picking: null, hold: null,
+  mode: 'scroll', refusal: null, notice: null, menu: null, dismissed: null, answered: null, picking: null, hold: null,
 };
+
+/** An open card: the question it was last drawn with, and whether that changed since it was opened. */
+interface CardView { name: 'card'; key: string; context: string[]; asks: string; updated: boolean }
+/** `card` just opened: its own context shows at once, a terminal's rows once they are read. */
+const cardView = (card: Card): CardView => ({ name: 'card', key: card.key, context: card.context && !card.panelId ? [card.context] : [], asks: cardAsks(card), updated: false });
 
 type View =
   | { name: 'home' }
-  | { name: 'card'; key: string; context: string[] }
-  | { name: 'full'; key: string }
+  | CardView
+  | { name: 'full'; key: string; back: CardView }
   | { name: 'info'; key: string }
-  | { name: 'voice-answer'; key: string; transcript: string }
+  /** Hold on a card: `card` is the question as it read when you started to speak. */
+  | { name: 'voice-answer'; card: Card; transcript: string }
   | ({ name: 'terminal' } & TerminalState)
-  | ({ name: 'dictation'; transcript: string } & TerminalState)
+  /** Hold on a terminal: `asked` is what it asked you, and `failures` the keys that had failed, when you started to speak. */
+  | ({ name: 'dictation'; transcript: string; asked: Asked; failures: number } & TerminalState)
   /** A row of a computer that isn't live was pressed: why, and Retry. */
   | { name: 'away'; computerId: string; rowName?: string }
   /** Hold on the new-Session row: listening, then starting the Session on `computerId`. */
   | { name: 'new-session'; computerId: string; machine: string; transcript: string; starting: boolean }
   /** The row of a computer that couldn't join was pressed: why, and what to do. */
   | { name: 'unjoined'; machine: string; reason: string }
-  | { name: 'problem'; title: string; message: string; next?: string; back: View };
+  | ({ name: 'problem'; back: View } & Problem);
 
 /** The selected home row: its key, and where it was in case it is gone next time. */
 interface ListFocus {
@@ -189,8 +247,8 @@ export class GlassesApp {
   private homeFocus: ListFocus | null = null;
   /** Shown in the home header after an answer, until the next swipe. */
   private confirmation: string | undefined;
-  /** Cards answered here, hidden until the computer's next Notify state drops them. */
-  private readonly answered = new Set<string>();
+  /** Cards answered here, by key, hidden until the computer's next Notify state drops them or they ask again (cardMark). */
+  private readonly answered = new Map<string, string>();
   /** Info cards read here, gone from the list until the computer's next Notify state drops them. */
   private readonly read = new Set<string>();
   private dictation: Dictation | null = null;
@@ -200,9 +258,14 @@ export class GlassesApp {
   /** Counts screen reads; only the newest one draws or schedules the next. */
   private reads = 0;
   private holdReading = false;
-  /** Keys go out one at a time, in the order pressed; a failed key drops the ones queued behind it. */
-  private keyQueue: Promise<void> = Promise.resolve();
-  private keyFailures = 0;
+  /** Each terminal's keys, so a slow computer holds up only its own. */
+  private readonly keyLines = new Map<string, KeyLine>();
+  /** Problems with something sent earlier that wait their turn (tellLate). */
+  private readonly late: Problem[] = [];
+  /** When the current hold started; null from its release on, so a second release sends nothing. */
+  private heldAt: number | null = null;
+  /** Whether the microphone sent anything during this hold. */
+  private heard = false;
   /** The tab this open already resumed, so a tab that stops again is not restarted behind the user. */
   private resumed: string | null = null;
   /** The computer of the last Pane opened here, where a new Session starts when none was started here yet. */
@@ -243,7 +306,7 @@ export class GlassesApp {
   }
 
   private cards(): Card[] {
-    return this.deps.source.cards().filter((card) => !this.answered.has(card.key) && !this.read.has(card.key));
+    return this.deps.source.cards().filter((card) => this.answered.get(card.key) !== cardMark(card) && !this.read.has(card.key));
   }
 
   private card(key: string): Card | undefined {
@@ -286,7 +349,7 @@ export class GlassesApp {
 
   private sourceChanged(): void {
     const keys = new Set(this.deps.source.cards().map((card) => card.key));
-    for (const key of this.answered) if (!keys.has(key)) this.answered.delete(key);
+    for (const key of this.answered.keys()) if (!keys.has(key)) this.answered.delete(key);
     for (const key of this.read) if (!keys.has(key)) this.read.delete(key);
     const arrived = this.deps.source.cards().filter((card) => !this.seen.has(card.key));
     for (const card of arrived) this.seen.add(card.key);
@@ -304,7 +367,17 @@ export class GlassesApp {
   // ---------- drawing ----------
 
   private render(): void {
+    this.noteUpdate();
     this.deps.show(this.quiet ? this.quietPage(this.quiet) : this.page());
+  }
+
+  /** A card whose question changed since it was drawn says so, also when it was under another page meanwhile. */
+  private noteUpdate(): void {
+    const { view } = this;
+    const card = view.name === 'card' ? this.card(view.key) : undefined;
+    if (view.name !== 'card' || !card) return;
+    const asks = cardAsks(card);
+    if (asks !== view.asks) this.view = { ...view, asks, updated: true };
   }
 
   private quietPage(quiet: { banner: string[] }): Page {
@@ -331,7 +404,7 @@ export class GlassesApp {
         return this.homePage();
       case 'card': {
         const card = this.card(view.key);
-        return card ? cardPage(card, view.context) : this.homePage();
+        return card ? { ...cardPage(card, view.context, view.updated), asks: view.asks } : this.homePage();
       }
       case 'full': {
         const card = this.card(view.key);
@@ -341,10 +414,8 @@ export class GlassesApp {
         const card = this.card(view.key);
         return card ? infoCardPage(card) : this.homePage();
       }
-      case 'voice-answer': {
-        const card = this.deps.source.cards().find((candidate) => candidate.key === view.key);
-        return card ? voiceAnswerPage(card, view.transcript) : this.homePage();
-      }
+      case 'voice-answer':
+        return voiceAnswerPage(view.card, view.transcript);
       case 'terminal':
         return this.terminalPage(view);
       case 'dictation':
@@ -409,7 +480,7 @@ export class GlassesApp {
       case 'keys-refused':
         return keysRefusedPage(state.entry, state.refusal?.message ?? '', state.refusal?.next);
       case 'key-list':
-        return keyListPage(cursorRows(state.screen), terminalFooter(elsewhere));
+        return { ...keyListPage(cursorRows(state.screen), terminalFooter(elsewhere)), asks: `${state.entry.panelId} ${keysAnswer(askedBy({ lines: state.screen, status: state.entry.status }))}` };
       case 'keys':
         return terminalPage({
           entry: state.entry, keys: true, scrolledUp: 0, lines: terminalLines(state.screen).slice(-TERMINAL_LINES),
@@ -420,7 +491,7 @@ export class GlassesApp {
     }
     const footer = terminalFooter(elsewhere);
     const menu = this.pickerMenu(state);
-    if (menu) return pickerPage(state.entry, menu.question, menu.choices, state.picking !== null, footer);
+    if (menu) return { ...pickerPage(state.entry, menu.question, menu.choices, state.picking !== null, footer), asks: `${state.entry.panelId} ${menuKey(menu)}` };
     const page = { entry: state.entry, scrolledUp: state.scrolledUp, footer, dim: state.dim };
     const hold = state.hold;
     if (hold && hold.start !== null) {
@@ -441,6 +512,7 @@ export class GlassesApp {
 
   handle(gesture: Gesture): void {
     if (gesture.type === 'audio') {
+      if (this.dictation) this.heard = true;
       this.dictation?.push(gesture.pcm);
       return;
     }
@@ -466,11 +538,13 @@ export class GlassesApp {
       return;
     }
     this.touched();
+    // Held and released again while the first words are still on their way: those go out, and this is nothing.
+    if (gesture.type === 'release' && this.heldAt === null) return;
     const view = this.view;
     switch (view.name) {
       case 'home': this.onHome(gesture); break;
       case 'card': this.onCard(view, gesture); break;
-      case 'full': if (gesture.type === 'double' || gesture.type === 'press') this.go({ name: 'card', key: view.key, context: [] }); break;
+      case 'full': if (gesture.type === 'double' || gesture.type === 'press') this.go(view.back); break;
       case 'info':
         // Leaving an info card marks it read, so its row leaves the list.
         if (gesture.type === 'double') {
@@ -478,7 +552,7 @@ export class GlassesApp {
           this.goHome();
         }
         break;
-      case 'voice-answer': if (gesture.type === 'release') void this.finishVoiceAnswer(view.key); break;
+      case 'voice-answer': if (gesture.type === 'release') void this.finishVoiceAnswer(view.card); break;
       case 'terminal': this.onTerminal(view, gesture); break;
       case 'dictation': if (gesture.type === 'release') void this.finishDictation(view); break;
       case 'away':
@@ -492,7 +566,12 @@ export class GlassesApp {
         else if (gesture.type === 'double') this.cancelNewSession();
         break;
       case 'unjoined': if (gesture.type === 'double' || gesture.type === 'press') this.goHome(); break;
-      case 'problem': if (gesture.type === 'double' || gesture.type === 'press') this.go(view.back); break;
+      case 'problem':
+        if (gesture.type !== 'double' && gesture.type !== 'press') break;
+        this.go(view.back);
+        // The terminal behind it was not read meanwhile, and may ask something else by now.
+        if (this.view.name === 'terminal') this.readNow();
+        break;
     }
   }
 
@@ -504,6 +583,7 @@ export class GlassesApp {
     }
     this.view = view;
     this.render();
+    this.tellLate();
   }
 
   /** Home with the row `test` matches selected, or where you left it. */
@@ -592,7 +672,7 @@ export class GlassesApp {
   }
 
   private openCard(card: Card): void {
-    this.go({ name: 'card', key: card.key, context: card.context && !card.panelId ? [card.context] : [] });
+    this.go(cardView(card));
     if (!card.panelId) return;
     void this.deps.source.screen(card.computerId, card.panelId).then((screen) => {
       const view = this.view;
@@ -604,7 +684,7 @@ export class GlassesApp {
     });
   }
 
-  private onCard(view: { key: string }, gesture: Gesture): void {
+  private onCard(view: CardView, gesture: Gesture): void {
     const card = this.card(view.key);
     if (!card) {
       this.goHome();
@@ -615,15 +695,16 @@ export class GlassesApp {
     else if (gesture.type === 'select') {
       const row = cardRows(card)[gesture.index];
       if (!row) return;
-      if (row.kind === 'read-all') this.go({ name: 'full', key: card.key });
-      else if (row.kind === 'choice') void this.sendAnswer(card, { choice: row.label }, row.label);
-      else if (row.kind === 'approve') void this.sendAnswer(card, { approved: row.approved }, row.label);
+      if (row.kind === 'read-all') this.go({ name: 'full', key: card.key, back: view });
+      else if (row.kind === 'choice') void this.sendAnswer(card, { choice: row.label }, `Answered ${card.paneName}: ${row.label}`);
+      else if (row.kind === 'approve') void this.sendAnswer(card, { approved: row.approved }, `Answered ${card.paneName}: ${row.label}`);
     }
   }
 
-  private async sendAnswer(card: Card, answer: NotifyAnswer, summary: string): Promise<void> {
-    this.answered.add(card.key);
-    this.confirmation = `Answered ${card.paneName}: ${summary}`;
+  /** Answers `card` as it was shown: the computer refuses it, in plain words, once that question changed or ended. */
+  private async sendAnswer(card: Card, answer: NotifyAnswer, confirmation: string): Promise<void> {
+    this.answered.set(card.key, cardMark(card));
+    this.confirmation = confirmation;
     // The row in the answered question's place is selected: the next question, if any.
     this.go({ name: 'home' });
     try {
@@ -631,47 +712,44 @@ export class GlassesApp {
     } catch (error) {
       this.answered.delete(card.key);
       this.confirmation = undefined;
-      this.showProblem(`${card.paneName} · not answered`, error, { name: 'home' });
+      this.showLate(notSentTitle(card.paneName, 'not answered', error, 'card'), error);
     }
   }
 
   private async startVoiceAnswer(card: Card): Promise<void> {
     // A spoken secret would pass through the transcription provider.
     if (card.ui === 'secret') return;
-    this.go({ name: 'voice-answer', key: card.key, transcript: '' });
+    if (!spokenAnswer(card, 'words')) {
+      this.showProblem(card.paneName, new GlassesError('ERR_GLASSES_CHOICES_ONLY', "This question takes only its own choices, so it can't be answered by voice.", card.questions?.length ? 'Answer it on your phone or computer.' : 'Pick one from its list.'), cardView(card));
+      return;
+    }
+    this.go({ name: 'voice-answer', card, transcript: '' });
     try {
       await this.startListening(card.computerId, (text) => {
         const view = this.view;
-        if (view.name === 'voice-answer' && view.key === card.key) {
+        if (view.name === 'voice-answer' && view.card === card) {
           this.view = { ...view, transcript: text };
           this.render();
         }
       });
     } catch (error) {
-      this.showProblem(`${card.paneName} · ${card.machine}`, error, { name: 'card', key: card.key, context: [] });
+      this.showProblem(`${card.paneName} · ${card.machine}`, error, cardView(card));
     }
   }
 
-  private async finishVoiceAnswer(key: string): Promise<void> {
-    const card = this.deps.source.cards().find((candidate) => candidate.key === key);
+  /** Sends what you said to the question you heard, never to one that took its place: if it can't, you are told. */
+  private async finishVoiceAnswer(card: Card): Promise<void> {
+    const back = (): View => (this.card(card.key) ? cardView(card) : { name: 'home' });
     let text = '';
     try {
       text = await this.stopListening();
     } catch (error) {
-      this.showProblem('Not sent', error, card ? { name: 'card', key, context: [] } : { name: 'home' });
+      this.showProblem(`${card.paneName} · not answered`, error, back());
       return;
     }
-    if (!card) {
-      this.goHome();
-      return;
-    }
-    if (!text) {
-      this.go({ name: 'card', key, context: [] });
-      return;
-    }
-    // On an approval, a spoken answer is the reason for "Not yet".
-    if (card.ui === 'approve') await this.sendAnswer(card, { approved: false, note: text }, `Not yet, "${text}"`);
-    else await this.sendAnswer(card, { text }, `"${text}"`);
+    const answer = text ? spokenAnswer(card, text) : null;
+    if (answer) await this.sendAnswer(card, answer, `Replied to ${card.paneName}: "${text}"`);
+    else this.go(back());
   }
 
   // ---------- a new Session ----------
@@ -774,6 +852,7 @@ export class GlassesApp {
   private update(state: Extract<View, { name: 'terminal' }>, change: Partial<TerminalState>): void {
     this.view = { ...state, ...change };
     this.render();
+    this.tellLate();
   }
 
   /** Reads the screen now rather than at the next poll, so a key's effect shows quickly. */
@@ -805,9 +884,10 @@ export class GlassesApp {
         const next: TerminalState = { ...current, screen: screen.lines, earlier, lines, menu, entry: { ...current.entry, status: screen.status, agent: screen.agent } };
         // A dismissed menu that leaves the screen can come back as a new one.
         if (!menu) next.dismissed = null;
+        if (next.answered && !sameQuestion(next.answered, askedBy(screen))) next.answered = null;
         // A new menu takes over a held view: the picker shows it.
         if (menu && next.hold && next.dismissed !== menuKey(menu)) next.hold = null;
-        this.view = current.name === 'terminal' ? { ...next, name: 'terminal' } : { ...next, name: 'dictation', transcript: current.transcript };
+        this.view = current.name === 'terminal' ? { ...next, name: 'terminal' } : { ...next, name: 'dictation', transcript: current.transcript, asked: current.asked, failures: current.failures };
         // Scrolled up, the view stays where the person put it; press opens keys mode at live.
         const still = current.name === 'terminal' && (current.mode !== 'scroll' || !current.scrolledUp || this.pickerMenu(next));
         if (still) this.render();
@@ -910,44 +990,81 @@ export class GlassesApp {
 
   /** Presses one key, then shows `after` with the screen read again at once. */
   private async sendKey(view: Extract<View, { name: 'terminal' }>, key: TerminalKey, after: TerminalMode): Promise<void> {
-    this.update(view, { mode: after, notice: null });
+    const panelId = view.entry.panelId;
+    // Enter and Esc answer what was on screen, as a pick does: a question that changed gets nothing.
+    const answer = ANSWER_KEYS.has(key) ? { asked: askedBy({ lines: view.screen, status: view.entry.status }) } : {};
+    this.update(view, { mode: after, notice: null, answered: answer.asked ?? view.answered });
     try {
-      await this.pressKey(view.computerId, view.entry.panelId, key);
+      await this.pressKey(view.computerId, panelId, key, answer);
     } catch (error) {
-      this.keyRefused(view.entry.panelId, error);
+      this.keyRefused(view.entry, error);
       return;
     }
-    if (this.terminalOn(view.entry.panelId)) this.readNow();
+    if (this.terminalOn(panelId)) this.readNow();
   }
 
-  /** Sends one key after every key pressed before it; once one fails, the keys already queued are not sent. */
-  private pressKey(computerId: string, panelId: string, key: TerminalKey): Promise<void> {
-    const failures = this.keyFailures;
-    const sent = this.keyQueue.then(async () => {
-      if (failures !== this.keyFailures) {
-        throw new GlassesError('ERR_GLASSES_KEY_DROPPED', 'A key before this one was not sent, so this one was not sent either.', 'Look at the terminal, then try again.');
+  /** Whether the terminal still asks `asked`; rejects when it can't be read within `withinMs`. */
+  private async stillAsks(computerId: string, panelId: string, asked: Asked, withinMs: number): Promise<boolean> {
+    return sameQuestion(asked, askedBy(await this.deps.source.screen(computerId, panelId, withinMs)));
+  }
+
+  private keyLine(computerId: string, panelId: string): KeyLine {
+    const terminal = `${computerId}:${panelId}`;
+    const line = this.keyLines.get(terminal) ?? { queue: Promise.resolve(), failures: 0 };
+    this.keyLines.set(terminal, line);
+    return line;
+  }
+
+  /** How long a key pressed at `pressedAt` may still take; throws once that is over. */
+  private keyTimeLeft(computerId: string, pressedAt: number): number {
+    const left = KEY_WAIT_MS - (this.deps.now() - pressedAt);
+    if (left > 0) return left;
+    throw new GlassesError('ERR_GLASSES_KEY_LATE', `${this.computerName(computerId)} was too slow to answer, so this key was not sent.`, 'Look at the terminal, then try again.');
+  }
+
+  /**
+   * Sends one key after every key pressed before it and, with `asked`, only while the terminal still
+   * asks that; once one fails, the keys already queued are not sent. A key that waited too long is not
+   * sent either.
+   */
+  private pressKey(computerId: string, panelId: string, key: TerminalKey, { asked, pressedAt = this.deps.now() }: { asked?: Asked; pressedAt?: number } = {}): Promise<void> {
+    const line = this.keyLine(computerId, panelId);
+    const { failures } = line;
+    const sent = line.queue.then(async () => {
+      if (failures !== line.failures) {
+        throw new GlassesError(KEY_DROPPED_CODE, 'A key before this one was not sent, so this one was not sent either.', 'Look at the terminal, then try again.');
       }
       try {
-        await this.deps.source.key(computerId, panelId, key);
+        if (asked && !(await this.stillAsks(computerId, panelId, asked, this.keyTimeLeft(computerId, pressedAt)))) throw new GlassesError(MENU_CHANGED_CODE, `${MENU_CHANGED}.`);
+        await this.deps.source.key(computerId, panelId, key, this.keyTimeLeft(computerId, pressedAt));
       } catch (error) {
-        this.keyFailures += 1;
+        line.failures += 1;
         throw error;
       }
     });
-    this.keyQueue = sent.catch(() => {});
+    line.queue = sent.catch(() => {});
     return sent;
   }
 
   /** A key the computer turned away: an older Pane says so on its own screen; anything else is a problem. */
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- A key's failure is whatever the source threw; only GlassesError fields are read.
-  private keyRefused(panelId: string, error: unknown): void {
-    const current = this.terminalOn(panelId);
-    if (!current) return;
-    if (error instanceof GlassesError && (error.code === 'ERR_GLASSES_KEYS_UNSUPPORTED' || error.code === 'ERR_GLASSES_KEY_REFUSED')) {
-      this.update(current, { mode: 'keys-refused', picking: null, refusal: error.next ? { message: error.message, next: error.next } : { message: error.message } });
+  private keyRefused(entry: PaneEntry, error: unknown): void {
+    const current = this.terminalOn(entry.panelId);
+    if (!current) {
+      // You left, or started to speak, before the answer came.
+      if (!(error instanceof GlassesError && error.code === KEY_DROPPED_CODE)) this.showLate(notSentTitle(entry.name, 'keys not sent', error), error);
       return;
     }
-    this.showProblem(`${current.entry.name} · keys not sent`, error, { ...current, mode: 'scroll', picking: null });
+    if (error instanceof GlassesError && error.code === MENU_CHANGED_CODE) {
+      this.update(current, { mode: 'keys', notice: MENU_CHANGED, answered: null });
+      this.readNow();
+      return;
+    }
+    if (error instanceof GlassesError && (error.code === 'ERR_GLASSES_KEYS_UNSUPPORTED' || error.code === 'ERR_GLASSES_KEY_REFUSED')) {
+      this.update(current, { mode: 'keys-refused', picking: null, answered: null, refusal: error.next ? { message: error.message, next: error.next } : { message: error.message } });
+      return;
+    }
+    this.showProblem(notSentTitle(current.entry.name, 'keys not sent', error), error, { ...current, mode: 'scroll', picking: null, answered: null });
   }
 
   private onScroll(view: Extract<View, { name: 'terminal' }>, gesture: Gesture): void {
@@ -997,7 +1114,7 @@ export class GlassesApp {
       try {
         scrollback = terminalLines(trimChrome(await this.deps.source.scrollback(view.computerId, view.entry.panelId)));
       } catch (error) {
-        this.showProblem(view.entry.name, error, view);
+        if (this.terminalOn(view.entry.panelId)) this.showProblem(view.entry.name, error, view);
         return;
       }
     }
@@ -1027,21 +1144,23 @@ export class GlassesApp {
     const key = CHOICE_KEYS[index];
     if (!key) return;
     this.update(view, { picking: menu });
+    const answered: Asked = { ...NOTHING_ASKED, menu: menuKey(menu) };
+    const pressedAt = this.deps.now();
     try {
       // Gestures wait while picking, so no key can join the queue between this read and the press.
-      await this.keyQueue;
+      await this.keyLine(computerId, panelId).queue;
       if (!this.terminalOn(panelId)?.picking) return;
-      const found = findMenu((await this.deps.source.screen(computerId, panelId)).lines);
+      const asks = await this.stillAsks(computerId, panelId, answered, this.keyTimeLeft(computerId, pressedAt));
       const current = this.terminalOn(panelId);
       if (!current?.picking) return;
-      if (!found || menuKey(found) !== menuKey(menu)) {
+      if (!asks) {
         this.update(current, { picking: null, mode: 'keys', notice: MENU_CHANGED });
         this.readNow();
         return;
       }
-      await this.pressKey(computerId, panelId, key);
+      await this.pressKey(computerId, panelId, key, { pressedAt });
     } catch (error) {
-      this.keyRefused(panelId, error);
+      this.keyRefused(entry, error);
       return;
     }
     const ignored = await this.stillShows(computerId, panelId, menu);
@@ -1049,7 +1168,7 @@ export class GlassesApp {
     if (current) {
       this.update(current, ignored
         ? { picking: null, mode: 'keys', notice: NUMBER_IGNORED }
-        : { picking: null, dismissed: menuKey(menu), hold: null, scrolledUp: 0, dim: null });
+        : { picking: null, mode: 'scroll', notice: null, dismissed: menuKey(menu), answered, hold: null, scrolledUp: 0, dim: null });
       this.readNow();
     }
   }
@@ -1058,7 +1177,7 @@ export class GlassesApp {
   private async stillShows(computerId: string, panelId: string, menu: Menu): Promise<boolean> {
     await new Promise<void>((resolve) => { this.deps.later(resolve, PICK_SETTLE_MS); });
     try {
-      const found = findMenu((await this.deps.source.screen(computerId, panelId)).lines);
+      const found = findMenu((await this.deps.source.screen(computerId, panelId, KEY_WAIT_MS)).lines);
       return found !== null && menuKey(found) === menuKey(menu);
     } catch {
       return false;
@@ -1066,7 +1185,11 @@ export class GlassesApp {
   }
 
   private async startDictation(view: TerminalState): Promise<void> {
-    this.view = { ...view, name: 'dictation', transcript: '' };
+    // A question you just answered can still be on the last screen read: by now nothing is asked, until something new is.
+    const shown = askedBy({ lines: view.screen, status: view.entry.status });
+    const { answered } = view;
+    const asked = answered && (answered.menu !== null || answered.needsYou) && sameQuestion(answered, shown) ? NOTHING_ASKED : shown;
+    this.view = { ...view, name: 'dictation', transcript: '', asked, failures: this.keyLine(view.computerId, view.entry.panelId).failures };
     this.render();
     try {
       await this.startListening(view.computerId, (text) => {
@@ -1082,19 +1205,36 @@ export class GlassesApp {
   }
 
   private async finishDictation(view: Extract<View, { name: 'dictation' }>): Promise<void> {
-    const { transcript: _transcript, ...state } = view;
+    const { transcript: _transcript, asked, failures, ...state } = view;
     const terminal: View = { ...state, name: 'terminal' };
+    const { computerId, entry: { panelId } } = view;
+    let sending = false;
     try {
       const text = await this.stopListening();
+      if (text) {
+        // The words end with Enter, so they too go only to what was asked when you started to speak.
+        const line = this.keyLine(computerId, panelId);
+        await line.queue;
+        if (failures !== line.failures) throw new GlassesError(KEY_DROPPED_CODE, 'A key before your words was not sent, so they were not sent either.', 'Look at the terminal, then hold to try again.');
+        if (!(await this.stillAsks(computerId, panelId, asked, KEY_WAIT_MS))) throw new GlassesError(MENU_CHANGED_CODE, 'The terminal asks something else now, so your words were not sent.', 'Look at it, then hold to try again.');
+      }
       // After a send, the view holds at your line while the reply grows below it.
       const hold: Hold | null = text
         ? { text: text.slice(0, HOLD_MATCH_CHARS), sentAt: this.deps.now(), lines: [], start: null, offset: 0, readScreen: '', readAt: 0 }
         : null;
-      this.go({ ...terminal, hold });
-      if (text) await this.deps.source.submit(view.computerId, view.entry.panelId, text);
+      sending = Boolean(text);
+      this.go({ ...terminal, hold, answered: text ? asked : null });
+      if (text) await this.deps.source.submit(computerId, panelId, text);
       this.readNow();
     } catch (error) {
-      this.showProblem(`${view.entry.name} · not sent`, error, terminal);
+      const title = notSentTitle(view.entry.name, 'not sent', error);
+      if (!sending) {
+        this.showProblem(title, error, { ...terminal, answered: null });
+        return;
+      }
+      const current = this.terminalOn(panelId);
+      if (current) this.update(current, { hold: null, answered: null });
+      this.showLate(title, error);
     }
   }
 
@@ -1151,6 +1291,7 @@ export class GlassesApp {
     this.endQuiet();
     this.render();
     if (this.view.name === 'terminal') this.readNow();
+    this.tellLate();
   }
 
   private endQuiet(): void {
@@ -1211,6 +1352,8 @@ export class GlassesApp {
   private async startListening(computerId: string, onPreview: (text: string) => void): Promise<void> {
     this.dictation?.cancel();
     this.dictation = null;
+    this.heldAt = this.deps.now();
+    this.heard = false;
     const attempt = ++this.listening;
     const released = () => attempt !== this.listening;
     let dictation: Dictation;
@@ -1238,22 +1381,43 @@ export class GlassesApp {
     }
   }
 
+  /** What you said since the hold started. A hold too short to say anything in, released before the glasses listened, is nothing. */
   private async stopListening(): Promise<string> {
     this.listening += 1;
+    const heldMs = this.heldAt === null ? 0 : this.deps.now() - this.heldAt;
+    this.heldAt = null;
     await this.deps.mic(false).catch(() => false);
-    const dictation = this.dictation;
+    const { dictation, heard } = this;
     this.dictation = null;
-    return dictation ? (await dictation.finish()).trim() : '';
+    const text = dictation ? (await dictation.finish()).trim() : '';
+    if (text || heard || heldMs < SPOKEN_MS) return text;
+    throw new GlassesError('ERR_GLASSES_NOT_LISTENING', "The glasses weren't listening yet, so your words were not heard.", 'Hold to try again.');
   }
 
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Every catch in the app lands here; it reads only Error and GlassesError fields.
+  /**
+   * Shows what became of something sent earlier, over whatever is open now. While you speak, answer a
+   * menu or read another problem it waits its turn, so neither your words nor that page are lost; and
+   * while the glasses are quiet it waits for the touch that wakes them, so it is seen.
+   */
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- A send's failure is whatever the source threw; problemOf reads it.
+  private showLate(title: string, error: unknown): void {
+    this.late.push(problemOf(title, error));
+    this.tellLate();
+  }
+
+  private tellLate(): void {
+    const { view } = this;
+    if (!this.late.length || this.quiet || this.busy() || view.name === 'new-session' || view.name === 'problem') return;
+    const problem = this.late.shift();
+    if (problem) this.go({ name: 'problem', ...problem, back: view });
+  }
+
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- What a catch in the app caught; problemOf reads it.
   private showProblem(title: string, error: unknown, back: View): void {
     this.listening += 1;
     this.dictation?.cancel();
     this.dictation = null;
     void this.deps.mic(false).catch(() => false);
-    const message = error instanceof Error ? error.message : String(error);
-    const next = error instanceof GlassesError ? error.next : undefined;
-    this.go({ name: 'problem', title, message, next, back });
+    this.go({ name: 'problem', ...problemOf(title, error), back });
   }
 }

@@ -15,19 +15,15 @@ import type { DatabaseService } from '../../database/database';
 // Type for accessing private members in tests
 interface GitStatusManagerPrivates {
   fetchGitStatus(sessionId: string): Promise<GitStatus | null>;
-  processInitialLoadQueue(): Promise<void>;
   fetchPrForSession(
     branchName: string,
     projectPath: string,
     commandRunner: CommandRunner
   ): Promise<{ prNumber?: number; prUrl?: string; prTitle?: string; prState?: string; prIsDraft?: boolean; prBody?: string }>;
-  enrichWithPrData(sessionId: string): Promise<void>;
   updateCache(sessionId: string, status: GitStatus): GitStatus;
-  schedulePrEnrichment(sessionId: string, immediate?: boolean): void;
   executeWithLimit<T>(operation: () => Promise<T>): Promise<T>;
   cache: Record<string, { status: GitStatus; lastChecked: number }>;
-  initialLoadQueue: string[];
-  prCache: Map<string, { prNumber?: number; prUrl?: string; prTitle?: string; prState?: string; prIsDraft?: boolean; prBody?: string; fetchedAt: number }>;
+  prCache: Map<string, { fetchedAt: number }>;
   activeSessionId: string | null;
 }
 
@@ -67,7 +63,7 @@ const mockProject = {
 };
 
 const projectGitOutput = vi.fn<(command: string, cwd: string) => string>();
-const projectGithubCommand = vi.fn<CommandRunner['execAsync']>();
+const projectGithubCommand = vi.fn<CommandRunner['execFile']>();
 
 const mockProjectContext = {
   project: mockProject,
@@ -147,13 +143,10 @@ describe('GitStatusManager', () => {
     vi.mocked(fastGetAheadBehind).mockResolvedValue({ ahead: 0, behind: 0 });
     vi.mocked(fastGetDiffStats).mockResolvedValue({ additions: 0, deletions: 0, filesChanged: 0 });
 
-    mockProjectContext.commandRunner.execAsync.mockImplementation(async (command, cwd, options) => {
-      if (command.startsWith('git ')) return { stdout: projectGitOutput(command, cwd), stderr: '' };
-      return projectGithubCommand(command, cwd, options);
-    });
-    mockProjectContext.commandRunner.execFile.mockImplementation(async (file, args, cwd) => ({
-      stdout: projectGitOutput([file, ...args].join(' '), cwd), stderr: '', exitCode: 0,
-    }));
+    mockProjectContext.commandRunner.execAsync.mockImplementation(async (command, cwd) => ({ stdout: projectGitOutput(command, cwd), stderr: '' }));
+    mockProjectContext.commandRunner.execFile.mockImplementation(async (file, args, cwd, options) => (file === 'gh'
+      ? projectGithubCommand(file, args, cwd, options)
+      : { stdout: projectGitOutput([file, ...args].join(' '), cwd), stderr: '', exitCode: 0 }));
     // Git and GitHub CLI outputs have independent fixtures.
     vi.mocked(projectGitOutput).mockReturnValue('');
   });
@@ -522,24 +515,35 @@ describe('GitStatusManager', () => {
     it('caches PR misses for 20 seconds', async () => {
       const privates = managerPrivates(gitStatusManager);
       const commandRunner = mockProjectContext.commandRunner;
-      vi.mocked(commandRunner.execAsync).mockResolvedValue({ stdout: '[]' });
+      vi.mocked(commandRunner.execFile).mockResolvedValue({ stdout: '[]', stderr: '', exitCode: 0 });
 
       await privates.fetchPrForSession('feature-branch', mockProject.path, commandRunner);
       await privates.fetchPrForSession('feature-branch', mockProject.path, commandRunner);
 
-      expect(commandRunner.execAsync).toHaveBeenCalledTimes(1);
+      expect(commandRunner.execFile).toHaveBeenCalledTimes(1);
 
       privates.prCache.set(`${mockProject.path}:feature-branch`, { fetchedAt: Date.now() - 20_001 });
 
       await privates.fetchPrForSession('feature-branch', mockProject.path, commandRunner);
 
-      expect(commandRunner.execAsync).toHaveBeenCalledTimes(2);
+      expect(commandRunner.execFile).toHaveBeenCalledTimes(2);
+    });
+
+    it('passes the branch name to gh as one argument', async () => {
+      const branch = 'feature$PANE_AUDIT_LITERAL"&branch';
+      vi.mocked(mockProjectContext.commandRunner.execFile).mockResolvedValue({ stdout: '[]', stderr: '', exitCode: 0 });
+
+      await managerPrivates(gitStatusManager).fetchPrForSession(branch, mockProject.path, mockProjectContext.commandRunner);
+
+      expect(mockProjectContext.commandRunner.execFile).toHaveBeenCalledWith('gh', expect.arrayContaining(['--head', branch]), mockProject.path, { timeout: 5000 });
     });
 
     it('keeps PR hits cached longer than misses', async () => {
       const privates = managerPrivates(gitStatusManager);
       const commandRunner = mockProjectContext.commandRunner;
-      vi.mocked(commandRunner.execAsync).mockResolvedValue({
+      vi.mocked(commandRunner.execFile).mockResolvedValue({
+        stderr: '',
+        exitCode: 0,
         stdout: JSON.stringify([{
           number: 12,
           url: 'https://github.com/example/repo/pull/12',
@@ -551,21 +555,14 @@ describe('GitStatusManager', () => {
       });
 
       await privates.fetchPrForSession('feature-branch', mockProject.path, commandRunner);
-      privates.prCache.set(`${mockProject.path}:feature-branch`, {
-        prNumber: 12,
-        prUrl: 'https://github.com/example/repo/pull/12',
-        prTitle: 'Ready review',
-        prState: 'OPEN',
-        prIsDraft: true,
-        prBody: 'Body',
-        fetchedAt: Date.now() - 20_001,
-      });
-
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 20_001);
       const result = await privates.fetchPrForSession('feature-branch', mockProject.path, commandRunner);
+      clock.mockRestore();
 
-      expect(commandRunner.execAsync).toHaveBeenCalledTimes(1);
-      expect(commandRunner.execAsync).toHaveBeenCalledWith(
-        expect.stringContaining('isDraft'),
+      expect(commandRunner.execFile).toHaveBeenCalledTimes(1);
+      expect(commandRunner.execFile).toHaveBeenCalledWith(
+        'gh',
+        expect.arrayContaining([expect.stringContaining('isDraft')]),
         mockProject.path,
         { timeout: 5000 }
       );
@@ -576,7 +573,9 @@ describe('GitStatusManager', () => {
     it('does not attach an old closed PR to a long-lived branch that has moved past it', async () => {
       const privates = managerPrivates(gitStatusManager);
       const commandRunner = mockProjectContext.commandRunner;
-      vi.mocked(commandRunner.execAsync).mockResolvedValue({
+      const oldPr = {
+        stderr: '',
+        exitCode: 0,
         stdout: JSON.stringify([{
           number: 3370,
           url: 'https://github.com/example/repo/pull/3370',
@@ -586,8 +585,9 @@ describe('GitStatusManager', () => {
           body: '',
           headRefOid: 'old-develop',
         }]),
-      });
-      vi.mocked(commandRunner.execFile).mockImplementation(async (_file, args) => {
+      };
+      vi.mocked(commandRunner.execFile).mockImplementation(async (file, args) => {
+        if (file === 'gh') return oldPr;
         if (args[0] === 'symbolic-ref') return { stdout: 'origin/main\n', stderr: '', exitCode: 0 };
         // develop is not old-develop or behind it: it has moved on.
         return { stdout: '', stderr: '', exitCode: 1 };
@@ -596,8 +596,9 @@ describe('GitStatusManager', () => {
       const result = await privates.fetchPrForSession('develop', mockProject.path, commandRunner);
 
       expect(result).toEqual({});
-      expect(commandRunner.execAsync).toHaveBeenCalledWith(
-        expect.stringContaining('headRefOid'),
+      expect(commandRunner.execFile).toHaveBeenCalledWith(
+        'gh',
+        expect.arrayContaining([expect.stringContaining('headRefOid')]),
         mockProject.path,
         { timeout: 5000 },
       );
@@ -618,10 +619,9 @@ describe('GitStatusManager', () => {
         .mockResolvedValue({ state: 'clean', lastChecked: new Date().toISOString() });
 
       gitStatusManager.handleVisibilityChange(false);
-      await new Promise(resolve => setImmediate(resolve));
 
+      await vi.waitFor(() => expect(refreshSpy).toHaveBeenCalledWith('test-session', false));
       expect(privates.prCache.has(`${mockProject.path}:feature-branch`)).toBe(false);
-      expect(refreshSpy).toHaveBeenCalledWith('test-session', false);
     });
 
     it('uses the checked-out git branch when enriching PR data', async () => {
@@ -637,6 +637,7 @@ describe('GitStatusManager', () => {
       vi.mocked(projectGitOutput).mockReturnValue('real-feature-branch\n');
       projectGithubCommand.mockResolvedValue({
         stderr: '',
+        exitCode: 0,
         stdout: JSON.stringify([{
           number: 12,
           url: 'https://github.com/example/repo/pull/12',
@@ -650,19 +651,20 @@ describe('GitStatusManager', () => {
       const updated = new Promise<GitStatus>((resolve) => {
         gitStatusManager.once('git-status-updated', (_sessionId, status) => resolve(status));
       });
-      void privates.enrichWithPrData('test-session');
+      void gitStatusManager.lookupPrForPane('test-session');
       const status = await updated;
 
       expect(projectGitOutput).toHaveBeenCalledWith(
         'git branch --show-current',
         '/test/worktrees/not-the-branch'
       );
-      expect(mockProjectContext.commandRunner.execAsync).toHaveBeenCalledWith(
-        expect.stringContaining('real-feature-branch'),
+      expect(mockProjectContext.commandRunner.execFile).toHaveBeenCalledWith(
+        'gh',
+        expect.arrayContaining(['--head', 'real-feature-branch']),
         mockProject.path,
         { timeout: 5000 }
       );
-      expect(projectGithubCommand.mock.calls[0][0]).not.toContain('not-the-branch');
+      expect(projectGithubCommand.mock.calls[0][1]).not.toContain('not-the-branch');
       expect(status.prNumber).toBe(12);
       expect(status.prUrl).toBe('https://github.com/example/repo/pull/12');
       expect(status.prIsDraft).toBe(true);
@@ -689,7 +691,7 @@ describe('GitStatusManager', () => {
       const updated = new Promise<GitStatus>((resolve) => {
         gitStatusManager.once('git-status-updated', (_sessionId, status) => resolve(status));
       });
-      void privates.enrichWithPrData('test-session');
+      void gitStatusManager.lookupPrForPane('test-session');
       const status = await updated;
 
       expect(status.prNumber).toBeUndefined();
@@ -725,7 +727,7 @@ describe('GitStatusManager', () => {
       vi.mocked(projectGitOutput).mockReturnValue('feature-branch\n');
       projectGithubCommand.mockRejectedValue(new Error('gh unavailable'));
 
-      await privates.enrichWithPrData('test-session');
+      await gitStatusManager.lookupPrForPane('test-session');
 
       expect(privates.cache['test-session'].status).toEqual(cachedStatus);
       expect(mockDatabaseService.saveSessionGitStatusCache).not.toHaveBeenCalled();
@@ -749,29 +751,54 @@ describe('GitStatusManager', () => {
       await expect(gitStatusManager.lookupPrForPane('test-session')).resolves.toEqual({ ok: false, error: failure });
     });
 
-    it('schedules staggered PR enrichment for non-active relevant initial-load status', async () => {
-      const privates = managerPrivates(gitStatusManager);
-      privates.initialLoadQueue.push('test-session');
-      privates.activeSessionId = null;
-      const randomSpy = vi.spyOn(Math, 'random').mockReturnValue(0);
-      const fetchSpy = vi
-        .spyOn(privates, 'fetchGitStatus')
-        .mockResolvedValue({ state: 'ahead', ahead: 1, isReadyToMerge: true });
-      const scheduleSpy = vi
-        .spyOn(privates, 'schedulePrEnrichment')
-        .mockImplementation(() => {});
+    it('looks up distinct heads together, retaining an older open PR and caching a miss', async () => {
+      vi.mocked(mockSessionManager.getSession).mockImplementation(id => partialMock<Session>({ ...mockSession, worktreePath: '/work/' + id }));
+      projectGitOutput.mockImplementation((_, cwd) => cwd.endsWith('b') ? 'branch$two' : 'branch-one');
+      projectGithubCommand.mockResolvedValue({ stderr: '', exitCode: 0, stdout: JSON.stringify({ data: { repository: {
+        b0: { nodes: [{ number: 55, state: 'CLOSED' }, { number: 42, state: 'OPEN', url: 'https://github.com/acme/repo/pull/42', title: 'Title', body: 'Body', isDraft: true }] },
+        b1: { nodes: [] },
+      } } }) });
 
-      await privates.processInitialLoadQueue();
-
-      expect(fetchSpy).toHaveBeenCalledWith('test-session');
-      expect(scheduleSpy).toHaveBeenCalledWith('test-session', false);
-      randomSpy.mockRestore();
+      const found = await gitStatusManager.lookupPrsForPanes(['a', 'b', 'c']);
+      expect(found.get('a')).toEqual({ ok: true, pr: {
+        prNumber: 42, prState: 'OPEN', prUrl: 'https://github.com/acme/repo/pull/42', prTitle: 'Title', prBody: 'Body', prIsDraft: true,
+      } });
+      expect(found.get('c')).toMatchObject({ ok: true, pr: { prNumber: 42 } });
+      expect(found.get('b')).toEqual({ ok: true, pr: undefined });
+      await gitStatusManager.lookupPrForPane('b');
+      expect(projectGithubCommand).toHaveBeenCalledTimes(1);
+      expect(projectGithubCommand.mock.calls[0][1]).toEqual(expect.arrayContaining(['b0=branch-one', 'b1=branch$two']));
     });
-  });
 
-  describe('lifecycle methods', () => {
-    it('startPolling does not throw', () => {
-      expect(() => gitStatusManager.startPolling()).not.toThrow();
+    it('batches startup lookups across staggered git checks and updates each Pane', async () => {
+      vi.mocked(mockSessionManager.getSession).mockImplementation(id => partialMock<Session>({ ...mockSession, worktreePath: '/work/' + id }));
+      fastGetAheadBehind.mockResolvedValue({ ahead: 1, behind: 0 });
+      projectGitOutput.mockImplementation((cmd, cwd) => cmd.includes('branch --show-current') ? cwd.slice(6) : '');
+      projectGithubCommand.mockResolvedValue({ stderr: '', exitCode: 0, stdout: JSON.stringify({ data: { repository: {
+        b0: { nodes: [{ number: 11, state: 'OPEN' }] },
+        b1: { nodes: [{ number: 12, state: 'OPEN' }] },
+      } } }) });
+      vi.useFakeTimers();
+      try {
+        await gitStatusManager.queueInitialLoad('one');
+        await gitStatusManager.queueInitialLoad('two');
+        await vi.runAllTimersAsync();
+        await vi.waitFor(() => expect(gitStatusManager.getCachedStatus('two')?.status.prNumber).toBe(12));
+        expect(gitStatusManager.getCachedStatus('one')?.status.prNumber).toBe(11);
+        expect(projectGithubCommand).toHaveBeenCalledTimes(1);
+      } finally {
+        gitStatusManager.stopPolling();
+        vi.useRealTimers();
+      }
+    });
+
+    it('returns discovery failures without caching them as misses', async () => {
+      projectGitOutput.mockReturnValueOnce('one').mockReturnValueOnce('two').mockReturnValueOnce('one');
+      const failure = new Error('rate limited');
+      projectGithubCommand.mockRejectedValueOnce(failure).mockResolvedValueOnce({ stdout: '[]', stderr: '', exitCode: 0 });
+      const found = await gitStatusManager.lookupPrsForPanes(['a', 'b']);
+      expect(found.get('b')).toEqual({ ok: false, error: failure });
+      await expect(gitStatusManager.lookupPrForPane('a')).resolves.toEqual({ ok: true, pr: undefined });
     });
   });
 

@@ -7,18 +7,20 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import type { AppUpdater } from 'electron-updater';
 import type { AppServices } from './types';
 import { isRemotePaneCommand, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import { getAppDirectory } from '../utils/appDirectory';
 import { remoteHostRuntimeStateStore } from '../daemon/remoteHostRuntimeState';
 import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
+import { getChatTabManager } from '../services/chatTabs';
 import type { TerminalPanelState } from '../../../shared/types/panels';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { PaneError } from '../../../shared/paneError';
 import { createDefaultRemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
 import { checkpointUpdatePanel, checkpointSchema } from '../services/updateContinuation';
-import { readUpdateJournal, writeUpdateJson } from '../../../packages/runpane/src/updateOperation';
+import { readUpdateJournal, updateStopsAgents, writeUpdateJson } from '../../../packages/runpane/src/updateOperation';
 import { getAutoUpdater } from '../autoUpdater';
 import { getUpdateCapabilities } from '../utils/updateCapabilities';
 import { MAC_UPDATE_COMMAND } from './updater';
@@ -27,8 +29,19 @@ const bootId = randomUUID();
 const requestSchema = boundary.object({ id: boundary.nonEmptyString, bootId: boundary.nonEmptyString });
 
 
-export function registerUpdateOperationHandlers(services: AppServices, registry: PaneCommandRegistry): void {
+export function registerUpdateOperationHandlers(
+  services: AppServices,
+  registry: PaneCommandRegistry,
+  builtInUpdater: () => Pick<AppUpdater, 'checkForUpdates' | 'downloadUpdate' | 'quitAndInstall'> = getAutoUpdater,
+): void {
   const panels = () => services.databaseService.getAllSessions(undefined, { includeHidden: true }).flatMap(session => panelManager.getPanelsForSession(session.id)).filter(panel => panel.type === 'terminal');
+  const countAgents = () => {
+    const states = panels().map(panel => terminalPanelManager.getAgentStatus(panel.id));
+    const working = states.filter(state => state === 'working').length;
+    const blocked = states.filter(state => state === 'blocked').length;
+    const chats = getChatTabManager();
+    return { active: working + chats.runningPanelIds().filter(panelId => chats.busy(panelId)).length, blocked, idle: states.length - working - blocked };
+  };
   const directory = (id: string) => {
     if (!/^[a-zA-Z0-9-]{1,80}$/.test(id)) throw new PaneError('ERR_UPDATE_ID', 'Invalid update operation. Nothing was changed.', 'Use the ID returned by runpane update.');
     return path.join(getAppDirectory(), 'updates', id);
@@ -44,7 +57,6 @@ export function registerUpdateOperationHandlers(services: AppServices, registry:
     return request;
   };
   registry.register('runpane:update:host', async () => {
-    const all = panels();
     const remoteDaemon = services.configManager.getConfig().remoteDaemon ?? createDefaultRemoteDaemonConfig();
     const remote = remoteDaemon.host;
     // With phone access on, the listener requires a token even when "Require pairing" is off.
@@ -62,9 +74,7 @@ export function registerUpdateOperationHandlers(services: AppServices, registry:
     }
     return { protocol: 1, machine: os.hostname(), bootId, pid: process.pid, executable: getAppExecutablePath(), version: services.app.getVersion(), paneDir: getAppDirectory(), userData: services.app.getPath('userData'), packaged: services.app.isPackaged,
       remoteEnabled: remote.config.enabled, remoteHealthy, endpointFingerprint: createHash('sha256').update(JSON.stringify({ config: remote.config, baseUrl: remote.access?.baseUrl, clients: remote.clients.map(client => ({ id: client.id, tokenHash: client.tokenHash })) })).digest('hex'),
-      active: all.filter(panel => terminalPanelManager.getAgentStatus(panel.id) === 'working').length,
-      blocked: all.filter(panel => terminalPanelManager.getAgentStatus(panel.id) === 'blocked').length,
-      idle: all.filter(panel => terminalPanelManager.getAgentStatus(panel.id) !== 'working' && terminalPanelManager.getAgentStatus(panel.id) !== 'blocked').length };
+      ...countAgents(), asksToStopAgents: true };
   });
   registry.register('runpane:update:progress', (value: PaneCommandValue) => {
     const { id } = decodeBoundary(value, boundary.object({ id: boundary.nonEmptyString }));
@@ -125,16 +135,27 @@ export function registerUpdateOperationHandlers(services: AppServices, registry:
   // runpane update hands off here when this host cannot run the independent
   // update (no standalone Node, an unwritable install, the bundled CLI). It is
   // the Settings Update button: download, then quit and install.
-  registry.register('runpane:update:in-app', async () => {
+  registry.register('runpane:update:in-app', async (value: PaneCommandValue) => {
     if (isRemotePaneCommand()) throw new PaneError('ERR_UPDATE_LOCAL_ONLY', 'In-app update requires a local command on this host. Nothing was changed.', 'Run runpane update through the owning workspace shell.');
     const current = services.app.getVersion();
     if (!services.app.isPackaged) throw new PaneError('ERR_UPDATE_IN_APP_UNAVAILABLE', `In-app update is unsupported in a development build (Pane ${current}). Nothing was changed.`, 'Use a packaged Pane installation.');
     const capabilities = await getUpdateCapabilities({ platform: process.platform, isPackaged: true, executablePath: process.execPath });
     if (capabilities.mode === 'manual') throw new PaneError('ERR_UPDATE_IN_APP_UNAVAILABLE', `In-app update is unsupported for this copy of Pane ${current} (${capabilities.reason}). Nothing was changed.`, `Run \`${MAC_UPDATE_COMMAND}\` in a terminal.`);
-    const updater = getAutoUpdater();
+    const updater = builtInUpdater();
     const check = await updater.checkForUpdates();
     if (!check?.isUpdateAvailable) return { state: 'current', fromVersion: current, version: current };
+    // A runpane older than the question sends nothing and could not say yes, so it installs as before.
+    const mayStopAgents = value === undefined || decodeBoundary(value, boundary.object({ yes: boundary.boolean })).yes;
+    const assertAgentsMayStop = () => {
+      const { active, blocked } = countAgents();
+      if (mayStopAgents || active + blocked === 0) return;
+      const { code, message, next } = updateStopsAgents(active + blocked);
+      throw new PaneError(code, message, next);
+    };
+    assertAgentsMayStop();
     await updater.downloadUpdate();
+    // Agents may have started during the download.
+    assertAgentsMayStop();
     // Reply before quitting so the CLI hears that the install started.
     setTimeout(() => updater.quitAndInstall(false, true), 1000);
     return { state: 'installing', fromVersion: current, version: check.updateInfo.version };

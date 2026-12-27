@@ -27,10 +27,20 @@ function hasCommand(command) {
 /**
  * Builds the `pane-direct` helper (direct/) in release mode for one packaged platform and arch,
  * and returns the binary's path. Needs Rust (https://rustup.rs).
+ *
+ * CI's package checks set PANE_DIRECT_CACHE_DIR (.github/actions/pane-direct-cache): a helper there,
+ * built from this same source, is returned as it is, and a new one is copied there. Release builds
+ * never set it, so they always compile.
  */
 function buildPaneDirect(platform, arch) {
   const target = TARGETS[`${platform}-${arch}`];
   if (!target) throw new Error(`pane-direct has no Rust target for ${platform} ${arch}, so the package was not built. Add it to TARGETS in scripts/build-pane-direct.js.`);
+  const name = platform === 'win32' ? 'pane-direct.exe' : 'pane-direct';
+  const cached = process.env.PANE_DIRECT_CACHE_DIR && path.join(process.env.PANE_DIRECT_CACHE_DIR, target, name);
+  if (cached && fs.existsSync(cached)) {
+    console.log(`[pane-direct] Using the ${target} helper an earlier CI run built from this source`);
+    return cached;
+  }
   if (!hasCommand('cargo')) {
     throw new Error('Packaging Pane builds the pane-direct helper with Rust, and cargo is not on PATH, so the package was not built. '
       + 'Install Rust from https://rustup.rs, then build again.');
@@ -38,8 +48,12 @@ function buildPaneDirect(platform, arch) {
   if (hasCommand('rustup')) execFileSync('rustup', ['target', 'add', target], { stdio: 'inherit' });
   console.log(`[pane-direct] Building for ${target}`);
   execFileSync('cargo', ['build', '--release', '--locked', '--manifest-path', MANIFEST, '--target', target], { stdio: 'inherit' });
-  const binary = path.join(ROOT, 'direct', 'target', target, 'release', platform === 'win32' ? 'pane-direct.exe' : 'pane-direct');
+  const binary = path.join(ROOT, 'direct', 'target', target, 'release', name);
   if (!fs.existsSync(binary)) throw new Error(`cargo finished without producing ${binary}, so the package was not built. Run the cargo command above by hand to see why.`);
+  if (cached) {
+    fs.mkdirSync(path.dirname(cached), { recursive: true });
+    fs.copyFileSync(binary, cached);
+  }
   return binary;
 }
 

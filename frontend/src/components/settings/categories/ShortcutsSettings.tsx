@@ -134,7 +134,6 @@ export function ShortcutsSettings({ persistence, platform, onDirtyChange, onShow
           description="Every Pane command and its key. Record a new key (a two-step key like ⌘K ⌘S too), clear it, or reset it. Keys apply in every repository, and two commands that can be active together cannot share one."
           saveState={persistence.saveStates['keyboard-shortcut-map']}
           align="start"
-          className="sm:grid-cols-1"
         >
           <KeyboardShortcutMap
             map={shortcutMap}

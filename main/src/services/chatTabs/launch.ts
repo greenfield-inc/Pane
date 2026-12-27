@@ -34,6 +34,7 @@ import { profilesOn } from '../agentFarm/profilesFeature';
 import { agentFarmConfigRoot } from '../agentFarm/bundledAgentFarm';
 import { isAgentFarmShimPath } from '../runpaneShim';
 import { withSnapshotEnv } from '../agentFarm/sessionSnapshot';
+import { bringConversation } from '../sessionMove/conversations';
 
 /** API keys a person may set for chat tabs on this machine, kept in the OS secure store. */
 export interface ChatTabSecrets { apiKey(agent: ChatAgent): string | undefined }
@@ -106,6 +107,8 @@ export class AgentChatLauncher implements ChatTabLauncher {
     secrets: ChatTabSecrets; context: ChatLaunchContext; profiles?: ChatProfileResolver; registry?: RegistryAgentLauncher;
     /** An agent's CLI on the PATH terminal agent tabs use. */
     findExecutable?: (name: string) => string | null;
+    /** Told once a conversation is where the profile about to start keeps its own. */
+    brought?: (conversation: string) => void;
     /** Settings › Advanced › Profiles (T-63); tests pass their own. */
     profilesOn?: () => boolean;
     /** Takes a Session's profile out of its folder (sessionWorkspace.ts); tests pass their own. */
@@ -162,6 +165,11 @@ export class AgentChatLauncher implements ChatTabLauncher {
       launch.addedAccount = addedAccount;
       launch.account = account;
       launch.meta = withOwnMcpServers(launch.meta, chat.adapter?.sessionFolderSettingsMeta, claudeMcpServersFile(accounts.ids.claude));
+      // Only here is it known where this profile keeps its conversations.
+      if (state.acpSessionId) {
+        await bringConversation(state.agent, state.acpSessionId, state.cwd, launch.command.env).catch(error => console.warn(`[ChatTabs] ${panel.id}'s conversation wasn't brought to its profile's store:`, error));
+        this.options.brought?.(state.acpSessionId);
+      }
       return launch;
     }
     // The CLI is checked in the folder and environment it will run in (#1236).

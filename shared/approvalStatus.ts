@@ -1,3 +1,4 @@
+import { withoutPaths } from './attachedFiles';
 import type { NotifyItem } from './types/notify';
 
 /**
@@ -59,7 +60,7 @@ export function approvalStatus(item: Pick<NotifyItem, 'title' | 'state' | 'reply
       return item.state === 'waiting' ? { kind: 'asking', text: `${sentenceStart(reader)} is getting more context${on}${reply.status && !/^getting more context/iu.test(reply.status) ? `: ${reply.status}` : ''}`, tone: 'warning' } : null;
     case 'answer': {
       const picked = reply.picks?.filter(Boolean) ?? [];
-      const what = picked.length ? `${picked.join(' · ')}, with your note` : `“${reply.text}”`;
+      const what = picked.length ? `${picked.join(' · ')}, with your note` : `“${withoutPaths(reply.text)}”`;
       return { kind: 'taken', text: `Taken as your answer${on}: ${what}`, tone: 'success' };
     }
     case 'sent':

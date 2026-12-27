@@ -1,6 +1,8 @@
 import { use, useEffect, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
+import { withoutPaths } from '@shared/attachedFiles';
+
 import { useReadOnlyHost, useDaemon } from '@/daemon';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
@@ -33,7 +35,7 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
   const unheld = useUnheldNotify(shared.data);
   const floatTop = use(FloatTop);
   const todos = useSessionTodoScope(sessionId);
-  const { profile } = useDaemon();
+  const { profile, listsSince } = useDaemon();
   const readOnly = useReadOnlyHost();
   const rows = sessionApprovalRows(unheld, sessionId, Date.now(), todos);
   const cards = rows.flatMap(row => (row.kind === 'card' ? [row.item] : []));
@@ -88,7 +90,15 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
     <View testID="session-approvals" style={styles.fill}>
       <View style={styles.fill}>
       <SkeletonSwap loading={empty && shared.isPending} skeleton={<View style={[styles.content, { paddingTop: floatTop }]}><CardSkeleton testID="session-approvals-skeleton" label="Loading approvals" /></View>} style={styles.fill}>
-        {shared.isError && !shared.data ? <ErrorState title="Couldn’t read Approvals" error={shared.error} onRetry={() => void shared.refetch()} /> : empty ? (
+        {shared.isError && (empty || !shared.data) ? <ErrorState title="Couldn’t read Approvals" error={shared.error} onRetry={() => void shared.refetch()} /> : empty && shared.dataUpdatedAt < listsSince ? (
+          // The list is from before the live connection opened: a question may have come since.
+          <EmptyState
+            testID="session-approvals-checking"
+            icon={<Icon ios="tray" android="inbox" size={34} />}
+            title="Checking…"
+            message={`What’s waiting on you shows here once ${profile.label} answers.`}
+          />
+        ) : empty ? (
           <EmptyState
             testID="session-approvals-empty"
             icon={<Icon ios="tray" android="inbox" size={34} />}
@@ -136,7 +146,7 @@ function ApprovalsRow({ row, sessionId }: { row: SessionApprovalRow; sessionId: 
   if (row.kind === 'card') return <View style={styles.row}><AnswerCard item={row.item} sessionId={sessionId} /></View>;
   const { item } = row;
   const closed = item.state === 'expired';
-  const summary = item.answerSummary ?? item.closed?.reason;
+  const summary = item.answerSummary ? withoutPaths(item.answerSummary) : item.closed?.reason;
   return (
     <RowTouch>
       <Pressable

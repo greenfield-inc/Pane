@@ -5,6 +5,7 @@ import remarkGfm from 'remark-gfm';
 import type { NotifyItem, NotifyTalkEntry } from '../../../../shared/types/notify';
 import { answerMarkdown, approvalTimeline, foldedTalk, submittedNote, type ApprovalRound, type VersionChange } from '../../../../shared/approvalConversation';
 import { isSubmission, speakerName, talkLine, type TalkLine } from '../../../../shared/approvalTalk';
+import { splitAttached } from '../../../../shared/attachedFiles';
 import { cn } from '../../utils/cn';
 import { initialsOf } from '../../utils/initials';
 import { isWebLink } from '../../utils/openLink';
@@ -13,6 +14,8 @@ import { useConfigStore } from '../../stores/configStore';
 import { relativeAge } from '../notify/notifyFormat';
 import { getCliBrandIcon } from '../ui/brandIconRegistry';
 import { linkPane } from './ApprovalPageFrame';
+import { CommentFiles, type OpenCommentImages } from './CommentFiles';
+import { openImageViewer } from './imageViewer/imageViewerStore';
 import '../agentChat/agentChat.css';
 import './approvalTalk.css';
 
@@ -52,8 +55,8 @@ export function ApprovalConversation({ item, now, saying, add }: { item: NotifyI
       {timeline.slice(hidden).map((entry) => ('round' in entry
         ? <Round key={`v${entry.round.version}`} round={entry.round} item={item} now={now} />
         : <Said key={entry.said.id} said={entry.said} item={item} now={now} />))}
-      {pending?.text && <You at={relativeAge(pending.at, now)}>{pending.text}</You>}
-      {saying && <You>{saying}</You>}
+      {pending?.text && <You item={item} at={relativeAge(pending.at, now)} text={pending.text} />}
+      {saying && <You item={item} text={saying} />}
       {status && <TalkStatus line={status} item={item} />}
       {add}
       <span ref={end} aria-hidden="true" />
@@ -94,12 +97,16 @@ export function AddComment({ onOpen, children }: { onOpen: () => void; children:
   );
 }
 
-function You({ at, children, note }: { at?: string; children: ReactNode; note?: string }) {
+export const openCommentImages: OpenCommentImages = (item, list, at) => openImageViewer({ itemId: item.id, tabKey: list[at].tabKey, src: list[at].src, list });
+
+function You({ item, at, text, note }: { item: NotifyItem; at?: string; text: string; note?: string }) {
+  const { words, files } = splitAttached(text);
   return (
     <TalkRow mark={<PersonBadge />} testId="approval-said">
       <div className="talk-box rounded-xl border border-border-primary bg-surface-secondary px-3.5 py-2">
         <Words name="You" at={at}>
-          {children && <p className="whitespace-pre-wrap">{children}</p>}
+          {words && <p className="whitespace-pre-wrap">{words}</p>}
+          <CommentFiles item={item} files={files} onOpen={openCommentImages} />
           {note && <p className="text-[13px] text-text-secondary">{note}</p>}
         </Words>
       </div>
@@ -110,7 +117,7 @@ function You({ at, children, note }: { at?: string; children: ReactNode; note?: 
 function Said({ said, item, now }: { said: NotifyTalkEntry; item: NotifyItem; now: number }) {
   const at = relativeAge(said.at, now);
   if (said.by) return <Answer item={item} by={said.by} at={at}><AgentWords item={item} text={said.text} /></Answer>;
-  return <You at={at} note={submittedNote(said)}>{said.text}</You>;
+  return <You item={item} at={at} note={submittedNote(said)} text={said.text} />;
 }
 
 /** The agent's place in the talk while the person's words wait on it. */
@@ -138,7 +145,7 @@ function Round({ round, item, now }: { round: ApprovalRound; item: NotifyItem; n
   const at = relativeAge(round.at, now);
   return (
     <>
-      {said && <You>{said}</You>}
+      {said && <You item={item} text={said} />}
       <Answer item={item} by={round.by} at={at}>
         {putAs && <p className="text-[13px] text-text-secondary" data-testid="approval-put-as">On your question, as the agent put it: {putAs}</p>}
         <AgentWords item={item} text={lines.join('\n')} />

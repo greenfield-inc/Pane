@@ -2,12 +2,15 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
+import { useOfflineDismissed } from '@/features/home/offlineDismissed';
+
 import type { MachineSnapshot } from './allMachinesList';
 import { readMachineSnapshot } from './useOtherMachines';
 
 /** What each channel answers; an Error is a read that failed. */
 let answers: Record<string, unknown> = {};
 
+vi.mock('@/auth/secureStore', () => ({ secureStore: { getItem: async () => null, setItem: async () => undefined } }));
 vi.mock('@/daemon', () => ({ queryClient: {} }));
 vi.mock('@/daemon/machines', () => ({
   withMachineClient: (_profile: unknown, use: (client: unknown) => unknown) => use({
@@ -53,5 +56,15 @@ describe('readMachineSnapshot', () => {
   it('counts statuses as missed on a Pane that has no such read: nothing else says an agent is working', async () => {
     answers = { ...everything, 'runpane:workspace:state': new Error('No Pane daemon command registered for runpane:workspace:state') };
     expect((await readMachineSnapshot(profile, undefined)).missed).toEqual(['statuses']);
+  });
+
+  it('ends a dismissed offline note when the computer answers, not when the retry fails', async () => {
+    useOfflineDismissed.getState().dismiss([profile.id]);
+    answers = { ...everything, 'sessions:get-all-with-projects': new Error('timed out') };
+    await expect(readMachineSnapshot(profile, undefined)).rejects.toThrow('timed out');
+    expect(useOfflineDismissed.getState().ids).toEqual([profile.id]);
+    answers = everything;
+    await readMachineSnapshot(profile, undefined);
+    await vi.waitFor(() => expect(useOfflineDismissed.getState().ids).toEqual([]));
   });
 });

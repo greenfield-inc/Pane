@@ -28,6 +28,8 @@ export const REMOTE_READ_CHANNELS = new Set([
   'notify:summary-page',
   // The original of an image an approval's page shows shrunk; nothing on the host changes.
   'notify:page-image',
+  // A picture sent with a comment on an approval; nothing on the host changes.
+  'notify:comment-image',
   // Another local page a link in an approval's page names; nothing on the host changes.
   'notify:linked-page',
   'runpane:update:progress',

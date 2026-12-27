@@ -101,7 +101,7 @@ function computerTarget(computer: RemoteComputer): RemoteDaemonTarget {
     if (route.relay) remote.fingerprint = route.relay.fingerprint;
     return remote;
   });
-  return { machine: computer.label, routes };
+  return { machine: computer.label, id: computer.id, routes };
 }
 
 /** A computer linked with this one, over its saved routes (same network, Tailscale, public URL, Pane relay). */

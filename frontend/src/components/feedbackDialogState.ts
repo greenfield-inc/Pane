@@ -14,10 +14,14 @@ export interface FeedbackDialogState {
   issueUrl?: string;
   error?: string;
   fallbackUrl?: string;
+  /** Its text went to GitHub's own page in the browser. */
+  handedOff?: boolean;
 }
 
 export type FeedbackDialogAction =
   | { type: 'reset' }
+  | { type: 'open' }
+  | { type: 'handed-off' }
   | { type: 'set-type'; value: FeedbackType }
   | { type: 'set-title'; value: string }
   | { type: 'set-body'; value: string }
@@ -36,6 +40,15 @@ export function createInitialFeedbackDialogState(): FeedbackDialogState {
   };
 }
 
+/** A report not on its way to GitHub: what was said about the last attempt no longer holds. */
+const EDITED = { status: 'idle', error: undefined, fallbackUrl: undefined, handedOff: undefined } as const;
+
+/** An edit starts the report over, but not while it is being sent: the text already on its way must not go twice. */
+function edited(state: FeedbackDialogState, change: Partial<FeedbackDialogState>): FeedbackDialogState {
+  const edited = { ...state, ...change };
+  return state.status === 'submitting' ? edited : { ...edited, ...EDITED };
+}
+
 export function feedbackDialogReducer(
   state: FeedbackDialogState,
   action: FeedbackDialogAction,
@@ -43,12 +56,18 @@ export function feedbackDialogReducer(
   switch (action.type) {
     case 'reset':
       return createInitialFeedbackDialogState();
+    case 'open':
+      // Text that was never sent is still there. After a send, or one cut off by closing, it may already be a public issue.
+      return state.status === 'submitting' || state.status === 'success' || state.handedOff ? createInitialFeedbackDialogState() : { ...state, ...EDITED };
+    case 'handed-off':
+      // GitHub's page opens empty for a report too long to send: the only copy is still this one.
+      return { ...state, handedOff: state.fallbackUrl !== undefined && new URL(state.fallbackUrl).searchParams.has('body') };
     case 'set-type':
-      return { ...state, type: action.value, status: 'idle', error: undefined, fallbackUrl: undefined };
+      return edited(state, { type: action.value });
     case 'set-title':
-      return { ...state, title: action.value, status: 'idle', error: undefined, fallbackUrl: undefined };
+      return edited(state, { title: action.value });
     case 'set-body':
-      return { ...state, body: action.value, status: 'idle', error: undefined, fallbackUrl: undefined };
+      return edited(state, { body: action.value });
     case 'set-include-details':
       return { ...state, includeAppDetails: action.value };
     case 'submit-start':
@@ -56,6 +75,8 @@ export function feedbackDialogReducer(
     case 'submit-success':
       return { ...state, status: 'success', issueUrl: action.issueUrl };
     case 'submit-error':
+      // Only the link to its issue didn't open: it was sent, and sending it again would post it twice.
+      if (state.status === 'success') return { ...state, error: action.error };
       return { ...state, status: 'error', error: action.error, fallbackUrl: action.fallbackUrl };
   }
 }

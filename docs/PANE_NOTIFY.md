@@ -27,7 +27,9 @@ its question and `why`, adds its `files` as links, and turns an `ask` with no
 `suggestions` into an `options` card with the question's `options` as choices;
 other JSON shows one `summary`, `step` or `title` line, or none. On `--update`
 the new context is read the same way, but the card keeps its `ui`, and its
-choices and links unless the update passes them. Prose stays as written, even
+choices and links unless the update passes them (`--choices`, `--questions`, `--links`), and its Explainer page
+unless the context names one in `summary`. A context with a `summary` page and no words for
+the person keeps the card's text. Prose stays as written, even
 when it starts with `[` or `{`. A card shows up to 6 links; when a status file's `files` add more, the context's
 last line names the rest (`More links: …`). Any card also
 takes up to 6 `links` (`--links`), related files and pages shown as chips:
@@ -134,11 +136,13 @@ cards still arrive.
 
 Every way of asking goes through one check
 (`main/src/services/notify/cardCheck.ts`): Pane refuses a title over 160
-characters or with a line break, and two recommended options in one question,
-and returns a warning for each softer miss (among them no Explainer page and no
-linked `.html` page, and links that are mostly `.md`, `.json`, `.log` or
-`.txt` files), which `runpane
-notify` and `runpane report` print. A file the title, context, a question or an option
+characters or with a line break, two recommended options in one question, and a
+title or question asking the person to sign in when the card has no web page,
+tab link or `--act-in` tab to do it in (`ERR_NOTIFY_SIGNIN_LINK`). It returns a
+warning for each softer miss (among them a subtitle asking for a sign-in with
+no such link, no Explainer page and no linked `.html` page, and links that are
+mostly `.md`, `.json`, `.log` or `.txt` files), which `runpane notify` and
+`runpane report` print. A file the title, context, a question or an option
 names by absolute, `~/` or drive path (whole when it is in backticks or
 quotes, so spaces are fine) but no link opens is attached as a link, with a
 warning; when the card's 6 links are full it is refused instead
@@ -597,6 +601,15 @@ approval (`notify:page-image`, the same files and scope as the page); a
 machine running an older Pane can't send it, and the viewer says "Reduced to
 send".
 
+A file sent with a comment or an answer travels as a path on a line of its own,
+which is what the agent reads. Every screen shows it as a chip under the words instead
+(`shared/attachedFiles.ts`), in the talk, on the finished approval and in the
+Session's chat; a one-line quote of an answer gives only its words, or the file's
+name. A picture's chip opens that comment's pictures in the same viewers; other
+files' chips don't open. The pictures come from `notify:comment-image`, which
+serves only a path in the person's own comments or answer on that approval, inside the folders Pane keeps sent files in,
+PNG, JPEG, GIF or WebP, up to 16 MiB.
+
 ## Where approvals are kept
 
 Each machine keeps one saved list: the `approvals` table in its `sessions.db`,
@@ -607,7 +620,9 @@ runs; devices read and answer it over the connection they already use, and
 nothing is copied (D-145, D-165). Open calls, the 3-second Undo hold and the
 alert timers stay in memory beside the table.
 
-An item survives a restart, and an answer reaches its asker whether or not its
+An item survives a restart, and so does a `closed:` or `correction:` line still
+waiting for its tab, for up to 7 days. Reopening a card takes back a `closed:`
+line its tab hasn't got yet. An answer reaches its asker whether or not its
 call is still open: an open call returns it, and otherwise Pane types `answer:
 Q-n → <answer> (by you)` into the asking tab once, when its agent is idle at
 its prompt and in the terminal's foreground process group. A wrapper and the
@@ -617,8 +632,10 @@ REPL there keeps the answer owed, and the card reads "not delivered to <tab>
 yet" until it goes. Where Pane can't see what runs in the tab (Windows, WSL and
 the PTY host), or the tab closed, the answer is never typed: the card reads
 "not delivered to <tab>: <why>" with Copy answer, and `runpane inbox` lists it
-as `undelivered`. The orchestrator passes on one Pane couldn't see to type; one
-whose tab closed has no one left to tell. `runpane inbox ack` says so too: for
+as `undelivered`. A `closed:` or `correction:` line for such a tab is dropped,
+and nothing says so: tell the agent yourself. The orchestrator passes on an
+answer Pane couldn't see to type; one whose tab closed has no one left to tell.
+`runpane inbox ack` names undelivered answers too: for
 each item it clears whose answer Pane could not type into the worker's tab, it prints
 the answer, why, and the `runpane panels submit` command that passes it on
 (`undelivered` in `--json`). An answer still queued for the tab is not
@@ -683,10 +700,7 @@ surface: the round sends anything typed as a reply too,
 except on a permission prompt, whose note stays a note. On a card that takes
 comments, words are never the answer by themselves: see below.
 
-**Comment, or submit and move on.** Settings › Advanced › Experimental › Approval
-comments (`approvalCommentsEnabled`) turns this on. It is off by default and follows
-the person to their other computers. Off, a card has the one reply box and Send above; one
-whose comment still waits on its agent takes comments until that is answered. On a card its agent can answer in words, the
+**Comment, or submit and move on.** On a card its agent can answer in words, the
 column has **Add a comment** under the last options, which opens a box with
 **Comment** (or ↩), and **Submit** (or ⌘↩) in the bar at the bottom. Submit
 always takes what is typed along, so Comment is never needed first; with words
@@ -774,19 +788,21 @@ new version's `--asked` and adds a warning to the result quoting them. The
 reader of a reply still has to pass `--asked`, and the refusal quotes the reply
 so nothing is hidden. It replaces whichever of
 `--title`, `--context`, `--choices`, `--questions`
-and `--links` it passes. A reworded choice carries `"was"`, its old label.
-`--update` then waits for the answer like any notify call (`waiting`,
-`unavailable` and `--return-after` work the same). It never adds a second
-approval.
+and `--links` it passes. To add or replace the Explainer page, pass
+`--context '{"needs_you":{"summary":"/abs/page.html"}}'`, with `why` to change the text
+too; after editing the page's file, pass the same path again and open screens read it again. A reworded choice carries `"was"`, its old label.
+`--update` then waits for the answer like any notify call (`waiting` and
+`unavailable` work the same). It never adds a second approval.
 
 **Versions.** Each `--update` saves a new version on the same item: the
-question asked, What changed, who changed it and when. An item keeps at most 10
+question asked, What changed, who changed it and when. "See what changed" lists the Explainer as added or
+replaced when its path changed. For the same path it lists nothing, since Pane keeps no copy to compare:
+name the change in `--what-changed`. An earlier version's page isn't kept. An item keeps at most 10
 versions; older ones fold into the oldest. They live in the item's saved JSON,
 so older items simply have none.
 
 **An answer names the version it was given to.** Every screen that answers (the
-desktop's cards, the web app, the phone, its alert buttons, the Apple Watch, the
-glasses) sends the item's `version` as it showed it (`notifyAnswerCommand` in
+desktop's cards, the phone, its alert buttons, the Apple Watch, the glasses) sends the item's `version` as it showed it (`notifyAnswerCommand` in
 `shared/types/notify.ts`; 1 until the first `--update`). The machine that holds
 the item refuses an answer for any other version with `ERR_NOTIFY_CHANGED`:
 "This question changed: <who> updated it after the version you answered (you
@@ -822,7 +838,7 @@ An approval exists only while you can act on it and someone can take the answer
 | Situation | What happens |
 | --- | --- |
 | Its Session is closed or archived | Closes within 5 s: "closed: Session closed", "closed: Session archived". |
-| Its asker is gone: its Pane archived or deleted, its tab closed, the worker sent a newer report, or a `notify` caller from outside Pane stopped waiting | Closes within 5 s of Pane learning it, with the reason: "closed: the asking tab was closed", "closed: the worker moved on", "closed: the asker stopped waiting". A sweep every 60 seconds catches anything missed. One exception: when only its tab closed and the orchestrator that relayed it can still read a reply for it, it stays open. |
+| Its asker is gone: its Pane archived or deleted, its tab closed, the worker sent a newer report, or a `notify` caller from outside Pane stopped waiting | Closes within 5 s of Pane learning it, with the reason: "closed: the asking tab was closed", "closed: the worker moved on", "closed: the asker stopped waiting". A sweep every 60 seconds catches anything missed. When the worker reports again, or its orchestrator acknowledges the question, a button picked less than 3 seconds ago or a typed reply nobody has read yet is still the answer: it is typed at the worker's next prompt, and waits for its own D-n. An answer that goes out after its question ended, also one that was waiting for a busy tab, names its question in full (`answer: earlier question "Q-n: <title>" → <answer> (by you)`), since the worker may have used the Q-n again. Undo closes the card instead. Another exception: when only its tab closed and the orchestrator that relayed it can still read a reply for it, it stays open. |
 | The call waiting on a question asked from a Pane tab ends (killed, timed out, stopped, the agent restarted) | Nothing: it stays open while its tab lives, and its answer is typed into that tab. |
 | Its asker withdraws it (`runpane notify --close <id\|Q-n>`, from the tab that asked) | Closes at once: "closed: its asker withdrew it". Nothing is sent to anyone. |
 | Pane restarts | Items whose asking tab still exists stay waiting. |

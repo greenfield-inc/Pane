@@ -23,6 +23,8 @@ interface PageAction {
 }
 
 interface BrowserBarProps {
+  /** The tab is on screen. */
+  shown: boolean;
   /** The page's whole address; empty while the tab has no page. */
   address: string;
   placeholder: string;
@@ -72,7 +74,7 @@ function MenuRow({ icon: Icon, label, detail, end, checked, busy, ...button }: P
 const Divider = () => <hr className="mx-1 my-1 border-0 border-t border-border-primary" />;
 
 /** A browser tab's bar, one row at every width: Back, Forward, Refresh, the address, full size, and … with the rest. */
-export function BrowserBar({ address, placeholder, addressInvalid, onNavigate, onEditAddress, runsOn, canGoBack, canGoForward, loading, onBack, onForward, onRefresh, copyText, actions = [], ports, devTools, zoom, zoomUnavailable, onZoom, expandId, onMenuOpen }: BrowserBarProps) {
+export function BrowserBar({ shown, address, placeholder, addressInvalid, onNavigate, onEditAddress, runsOn, canGoBack, canGoForward, loading, onBack, onForward, onRefresh, copyText, actions = [], ports, devTools, zoom, zoomUnavailable, onZoom, expandId, onMenuOpen }: BrowserBarProps) {
   const [showPorts, setShowPorts] = useState(false);
   const [copied, setCopied] = useState(false);
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -95,6 +97,7 @@ export function BrowserBar({ address, placeholder, addressInvalid, onNavigate, o
         {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCw className="h-3.5 w-3.5" />}
       </button>
       <AddressField
+        shown={shown}
         address={address}
         placeholder={placeholder}
         invalid={addressInvalid}
@@ -153,7 +156,7 @@ export function BrowserBar({ address, placeholder, addressInvalid, onNavigate, o
             </div>
             {(ports && hasPage || devTools) && <Divider />}
             {ports && hasPage && (
-              <MenuRow icon={Plug} label="Ports" title={`Listening ports on ${ports.where}`} end={<ChevronRight className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />} onClick={() => { ports.refresh(); setShowPorts(true); }} />
+              <MenuRow icon={Plug} label="Ports" title={`Listening ports on ${ports.where}`} end={<ChevronRight className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />} onClick={() => setShowPorts(true)} />
             )}
             {devTools && (
               <MenuRow icon={Code} label="Developer tools" checked={devTools.open} disabled={!hasPage} end={devTools.open && <Check className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />} onClick={() => { close(); devTools.onToggle(); }} />

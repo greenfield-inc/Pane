@@ -247,7 +247,7 @@ export class API {
 
     async create(request: CreateSessionRequest) {
       if (!isElectron()) throw new Error('Electron API not available');
-      return window.electronAPI.sessions.create({ ...request, clientRequestId: startOwnPaneCreation() });
+      return window.electronAPI.sessions.create({ ...request, clientRequestId: request.clientRequestId ?? startOwnPaneCreation() });
     },
 
     async getGitStatus(sessionId: string) {

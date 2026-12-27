@@ -37,7 +37,9 @@ import {
   subsetInsertIndex,
   mergeAllGroups,
   placePanelInSplit,
+  showPageBeside,
   showPanelInSplit,
+  showWaitingPages,
   placeLeadingSideTab,
 } from './panelLayout';
 
@@ -506,6 +508,36 @@ describe('showPanelInSplit', () => {
   it('places a page missing from the layout beside the conversation', () => {
     const root = showPanelInSplit(group('g1', ['agent']), 'page');
     expect(allGroups(root).map(g => g.panelIds)).toEqual([['agent'], ['page']]);
+  });
+});
+
+describe('an agent page on the right side', () => {
+  const page = (id: string, shownAt?: string): Pick<ToolPanel, 'id' | 'metadata'> => ({ id, metadata: { createdAt: '', lastActiveAt: '', position: 0, shownAt } });
+
+  it('opens right of a conversation the person moved to the right, never over it', () => {
+    const root = split('s1', 'row', [group('g1', ['notes']), group('g2', ['chat'])]);
+    const shown = showPageBeside({ ...layoutOf(root), focusedGroupId: 'g2' }, page('plan'), 'chat');
+    expect(allGroups(shown.root).map(g => g.panelIds)).toEqual([['notes'], ['chat'], ['plan']]);
+    expect(shown.focusedGroupId).toBe('g2');
+  });
+
+  it('opens a right side beside a stage stacked top to bottom', () => {
+    const root = requireSplit(showPanelInSplit(split('s1', 'column', [group('g1', ['chat']), group('g2', ['logs'])]), 'plan', 'chat'));
+    expect(root.direction).toBe('row');
+    expect(allGroups(root.children[1]).map(g => g.panelIds)).toEqual([['plan']]);
+  });
+
+  it('shows over a maximized conversation', () => {
+    const root = split('s1', 'row', [group('g1', ['chat']), group('g2', ['plan'])]);
+    expect(showPageBeside({ ...layoutOf(root), zoomedGroupId: 'g1' }, page('plan'), 'chat').zoomedGroupId).toBeNull();
+  });
+
+  it('brings waiting pages forward once, the newest selected', () => {
+    const layout = { ...layoutOf(split('s1', 'row', [group('g1', ['chat', 'a']), group('g2', ['b', 'c'], 'c')])), shownAt: '1' };
+    const pages = [page('b', '3'), page('a', '2'), page('c', '1')];
+    const shown = showWaitingPages(layout, pages, 'chat');
+    expect(allGroups(shown.root).map(g => [g.panelIds, g.activePanelId])).toEqual([[['chat'], 'chat'], [['b', 'c', 'a'], 'b']]);
+    expect(showWaitingPages(shown, pages, 'chat')).toBe(shown);
   });
 });
 

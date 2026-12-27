@@ -480,6 +480,7 @@ export class PaneCloud extends EventEmitter {
 
   /** Agent Farm's launch of a chat tab, which only its start names. */
   noteLaunch(panelId: string, launch: string): void { this.transcripts.noteLaunch(panelId, launch); }
+  lookAgain(conversation: string): void { this.transcripts.lookAgain(conversation); }
   launchOf(panelId: string): string | undefined { return this.transcripts.launchOf(panelId); }
 
   private readMemory(): void {

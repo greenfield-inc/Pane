@@ -81,7 +81,7 @@ export function SidebarItemView({ item, previous, first, context }: {
           onOpenWaiting={context.onOpenWaiting ? () => context.onOpenWaiting?.(item.session.id) : undefined}
           onToggleNested={() => context.onToggleSession(item.session.id)}
           onTogglePinned={() => actions.toggleSessionPinned(item.session.id, !item.session.isPinned)}
-          onArchive={() => actions.archiveSession(item.session.id)}
+          onArchive={() => actions.archiveSession(item.session)}
           onTogglePaused={() => actions.setSessionPaused(item.session.id, !item.session.paused)}
         />
       );

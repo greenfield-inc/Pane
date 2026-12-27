@@ -1,5 +1,6 @@
 import { useDaemon } from '@/daemon';
 import type { AllMachinesFeed } from '@/features/allMachines/AllMachinesRows';
+import type { MachinePart } from '@/features/allMachines/allMachinesList';
 import { activityNow } from '@/features/allMachines/machineSnapshotRead';
 import { useOtherMachines } from '@/features/allMachines/useOtherMachines';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
@@ -9,27 +10,32 @@ import { useNotifyShared } from '@/features/notify/hooks';
 import { useAgentStatuses, usePendingPermissions, useProjects } from '@/features/panes/hooks';
 import { useSessionActivity, useSessions } from '@/features/sessions/hooks';
 
+import { waitingKnown } from './currentReads';
+
 /**
  * The machine the phone is on, read live: its Panes, agent statuses, permission requests, Notify
  * items and Sessions, as one feed for the lists that also read other machines. `unreachable`
  * marks its rows as from the last read, and collapses its approvals to one row.
  */
 export function useCurrentMachine({ name, unreachable = false, retry }: { name?: string; unreachable?: boolean; retry?: () => void } = {}) {
-  const { profile } = useDaemon();
+  const { profile, connection, listsSince } = useDaemon();
   const projects = useProjects();
   const statuses = useAgentStatuses();
   const permissions = usePendingPermissions();
   const notify = useNotifyShared();
   const sessions = useSessions();
   const activity = useSessionActivity();
+  const known = waitingKnown({ projects, statuses, permissions, notify }, { connected: connection.status === 'connected', listsSince });
+  const missed: MachinePart[] = [...known.missed, ...(sessions.isError && !sessions.unavailable ? ['sessions' as const] : [])];
   const feed: AllMachinesFeed = {
     key: profile.id,
     name: name ?? profile.label,
     // Approvals still list when only the Panes read failed.
     snapshot: projects.data || permissions.data || notify.data
-      ? { projects: projects.data ?? [], statuses: statuses.data, permissions: permissions.data, notify: notify.data, sessions: sessions.data?.sessions, activity: activityNow(activity), ...(sessions.isError && !sessions.unavailable ? { missed: ['sessions' as const] } : {}) }
+      ? { projects: projects.data ?? [], statuses: statuses.data, permissions: permissions.data, notify: notify.data, sessions: sessions.data?.sessions, activity: activityNow(activity), ...(missed.length > 0 ? { missed } : {}) }
       : undefined,
     offlineSince: unreachable ? projects.dataUpdatedAt : undefined,
+    checking: known.checking,
     // Wait for statuses too, so dots don't flip from "No agent" to their real status.
     waiting: { lists: projects.isPending || statuses.isPending, approvals: permissions.isPending || notify.isPending, sessions: sessions.isPending },
     // Connected, but the first read failed: say why, with Try again.
@@ -73,6 +79,7 @@ export function useHomeFeeds({ active }: { active: boolean }) {
         name: machine.name,
         snapshot: other?.snapshot,
         offlineSince: other?.unreachable ? other.readAt : undefined,
+        readAt: other?.readAt,
         retry: () => void other?.refetch(),
       };
     })

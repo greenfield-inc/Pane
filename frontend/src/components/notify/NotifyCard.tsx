@@ -8,6 +8,7 @@ import { approvalDraft, setBoxText } from '../../stores/approvalDrafts';
 import { ReplyBox } from '../approvals/ReplyBox';
 import { useApprovalReply } from '../approvals/useApprovalReply';
 import { canClose, canCopyAnswer, canOverride, canReopen, decisionLine, originLine, receiptLine } from '../../../../shared/approvalReceipts';
+import { withoutPaths } from '../../../../shared/attachedFiles';
 import { cn } from '../../utils/cn';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 import { askedBy, leaseRemoteMachine, leaseSummary, NOTIFY_KIND_DOT, NOTIFY_KIND_LABEL, relativeAge, SECRET_KEPT_OUT, secretSavesAs, unreachableText } from './notifyFormat';
@@ -63,7 +64,7 @@ export interface NotifyCardProps {
   onOpenUrl?: (url: string) => void;
   /** Inbox: the asking machine's mark, shown before its name. */
   machineMark?: ReactNode;
-  /** Approvals: the card's related links, shown under its context. */
+  /** Approvals: shown under the card's context, or under a finished card's receipt. */
   related?: ReactNode;
   /** Approvals: what Open in Pane does there (the card already sits in Pane). */
   onOpenInPane?: () => void;
@@ -1050,7 +1051,7 @@ function SentLine({ item, onCommand }: NotifyCardProps) {
         <Check className="h-3 w-3" strokeWidth={3} />
       </span>
       <span className="shrink-0 text-[14px] font-semibold text-text-primary">{item.answeredOn ? `Answered on ${item.answeredOn}` : `Sent to ${item.source.agent}`}</span>
-      {item.answerSummary && <span className="min-w-0 truncate">· {item.answerSummary}</span>}
+      {item.answerSummary && <span className="min-w-0 truncate">· {withoutPaths(item.answerSummary)}</span>}
       <button
         type="button"
         onClick={() => onCommand({ type: 'undo', id: item.id })}
@@ -1136,6 +1137,7 @@ function AnsweredCard(props: NotifyCardProps) {
         view="question"
         // The same controls as when it waited: what they answer goes out as a correction.
         item={{ ...item, state: 'waiting' }}
+        related={undefined}
         onCommand={(command) => {
           if (command.type !== 'answer') return undefined;
           setOverriding(false);
@@ -1153,8 +1155,8 @@ function AnsweredCard(props: NotifyCardProps) {
       <div className="px-3.5 pb-3 pt-2.5">
         <NoticePill testId="notify-receipt">
           <span className="min-w-0">
-            {[item.answerSummary, receiptLine(item) ?? (item.answeredOn ? `Answered on ${item.answeredOn}` : 'Answered'), decisionLine(item)].filter(Boolean).join(' · ')}
-            {correction && <span className="block" data-testid="notify-correction">You corrected it: {correction.summary}</span>}
+            {[item.answerSummary && withoutPaths(item.answerSummary), receiptLine(item) ?? (item.answeredOn ? `Answered on ${item.answeredOn}` : 'Answered'), decisionLine(item)].filter(Boolean).join(' · ')}
+            {correction && <span className="block" data-testid="notify-correction">You corrected it: {withoutPaths(correction.summary)}</span>}
           </span>
         </NoticePill>
       </div>

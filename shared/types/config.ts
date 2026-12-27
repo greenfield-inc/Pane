@@ -34,6 +34,13 @@ export interface CustomCommand {
 
 type TerminalPowerMode = 'performance' | 'batterySaver';
 
+/**
+ * What Pane's environment says about analytics. 'opted-out': DO_NOT_TRACK or RUNPANE_TELEMETRY_DISABLED is set.
+ * 'development': Pane runs from source or with CI set, so it is a test launch.
+ * 'asking': the login shell, which may set them, hasn't answered yet; 'unanswered': it never did. Only 'allowed' sends.
+ */
+export type EnvironmentOptOut = 'opted-out' | 'development' | 'allowed' | 'asking' | 'unanswered';
+
 export interface AnalyticsIdentity {
   distinctId: string;
   // The desktop id stored before this launch, when one was stored.
@@ -60,6 +67,15 @@ export type HtmlFileOpenMode = 'preview' | 'source';
 
 /** Settings > General > When I quit Pane. */
 export type QuitBehavior = 'ask' | 'keep-running' | 'stop-agents';
+
+/** Why config.json can't be read now. */
+export interface SettingsFileProblem {
+  path: string;
+  /** The error text, such as where the JSON stops making sense. */
+  reason: string;
+  /** Pane has not read the file since it started, so it runs with default settings. */
+  neverRead: boolean;
+}
 
 /**
  * The settings both processes read: the renderer's whole view of the config.
@@ -212,8 +228,6 @@ export interface AppConfig {
   sessionWorkersEnabled?: boolean;
   // Experimental: the same in the Sessions created before it was turned on (off by default). Counts only while sessionWorkersEnabled is on.
   sessionWorkersInExistingEnabled?: boolean;
-  // Experimental: comments on approvals (off by default). Off, a card has one reply box and one Send.
-  approvalCommentsEnabled?: boolean;
   // Experimental, Mac only: a phone linked with Full access may show and use this Mac's screen (off by default, D-758).
   remoteScreenEnabled?: boolean;
   // Experimental, Mac only: the person's own linked computers may do the same (off by default).
@@ -232,11 +246,13 @@ export interface AppConfig {
   pinnedProfiles?: string[];
   // What a click on an .html file in Explorer opens: the browser preview (default when absent) or its source
   htmlFileOpenMode?: HtmlFileOpenMode;
+  // Set only on config sent to the renderer: config.json can't be read. Never saved.
+  settingsFileProblem?: SettingsFileProblem;
   // PostHog analytics settings
   analytics?: {
     enabled: boolean;
-    // Set only on config sent to the renderer: DO_NOT_TRACK or RUNPANE_TELEMETRY_DISABLED turned analytics off. Never saved.
-    disabledByEnvironment?: boolean;
+    // Set only on config sent to the renderer: the environment holds analytics off. Never saved.
+    disabledByEnvironment?: Exclude<EnvironmentOptOut, 'allowed'>;
     posthogApiKey?: string;
     posthogHost?: string;
     installId?: string;
@@ -356,8 +372,6 @@ export interface UpdateConfigRequest {
   sessionWorkersEnabled?: boolean;
   // Experimental: the same in the Sessions created before it was turned on (off by default). Counts only while sessionWorkersEnabled is on.
   sessionWorkersInExistingEnabled?: boolean;
-  // Experimental: comments on approvals (off by default). Off, a card has one reply box and one Send.
-  approvalCommentsEnabled?: boolean;
   // Experimental, Mac only: a phone linked with Full access may show and use this Mac's screen (off by default, D-758).
   remoteScreenEnabled?: boolean;
   // Experimental, Mac only: the person's own linked computers may do the same (off by default).

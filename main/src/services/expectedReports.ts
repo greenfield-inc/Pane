@@ -67,6 +67,8 @@ export interface ExpectedReportTrackerOptions {
   subscribeDelivery?: (listener: (panelId: string) => void) => () => void;
   /** False for a panel that no longer exists; its saved expectation is dropped on load. */
   panelExists?: (panelId: string) => boolean;
+  /** Whether the panel still has its starting message to send. Any other work reserved before a restart was never sent. */
+  startingMessageWaits?: (panelId: string) => boolean;
   log?: (message: string, error: Error) => void;
 }
 
@@ -268,7 +270,9 @@ export class ExpectedReportTracker {
       const parsed = decodeBoundary(JSON.parse(fs.readFileSync(this.options.filePath, 'utf8')), expectationsFileSchema);
       for (const [panelId, value] of Object.entries(parsed.expectations)) {
         const expected = decodeOptionalBoundary(value, expectationSchema);
-        if (expected && this.options.panelExists?.(panelId) !== false) this.expectations.set(panelId, expected);
+        if (!expected || this.options.panelExists?.(panelId) === false) continue;
+        if (expected.pending && !this.options.startingMessageWaits?.(panelId)) continue;
+        this.expectations.set(panelId, expected);
       }
     } catch (error) {
       const details = decodeOptionalBoundary(error, boundary.object({ code: boundary.optional(boundary.string) }));

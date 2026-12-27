@@ -1,3 +1,7 @@
+import { create } from 'zustand';
+import { panelApi } from '../services/panelApi';
+import { selectNotifyItems, useNotifyStore } from '../stores/notifyStore';
+import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { isReadOnlyHost } from '../stores/readOnlyHostStore';
 import type { TerminalPausedMark } from '../../../shared/types/panels';
 import { DEFAULT_AUTO_PAUSE_HOURS } from '../../../shared/types/autoPause';
@@ -7,7 +11,7 @@ import { useConfigStore } from '../stores/configStore';
 import { formatDistanceToNow } from '../../../shared/utils/timestampUtils';
 
 /** What Pause and Resume act on: one tab, a Pane (its terminal tabs), or a Session (the terminal tabs of its chat and Panes). */
-export type PauseTarget = { kind: 'panel' | 'pane' | 'session'; id: string };
+export type PauseTarget = { kind: 'panel' | 'pane' | 'session'; id: string; /** A tab that runs one command: it stops, and nothing resumes it. */ command?: true };
 
 /** "Paused 2 days ago", or for a tab its Session's move stopped, "Moving to studio-b" / "Arriving from studio-b". */
 export function pausedLabel(mark: TerminalPausedMark): string {
@@ -56,9 +60,37 @@ export async function setPaused(target: PauseTarget, paused: boolean): Promise<v
   if (result?.chatTabsNotPaused && result.message) useErrorStore.getState().showError({ title: 'Chat tabs keep running', error: result.message });
 }
 
-/** Runs Pause or Resume from a menu or banner and shows why when it fails. */
-export async function runPauseAction(target: PauseTarget, paused: boolean): Promise<void> {
+/** A pause that takes back questions waiting in Approvals, until the person confirms it. */
+export const usePauseConfirmStore = create<{ request: { target: PauseTarget; noun: string; questions: number } | null }>(() => ({ request: null }));
+
+/**
+ * How many waiting questions a pause takes back, by the host's rule (`pause-changed` in main/src/ipc/notify.ts):
+ * those from the terminal tabs it stops, unless their Session has a repeating trigger on, whose next run reads the answer.
+ * One nobody answered for days (`staleSince`) goes too, and a Session is the Panes it has now, not when they asked.
+ */
+async function questionsTakenBack(target: PauseTarget): Promise<number> {
+  const { sessions } = useOrchestrationSessionStore.getState();
+  const asked = selectNotifyItems(useNotifyStore.getState()).filter(item => {
+    const { panelId, paneId } = item.source;
+    if (item.state !== 'waiting' || item.unreachable) return false;
+    const session = sessions.find(record => !record.archived
+      && (record.internalSessionId === paneId || record.associations.some(association => association.paneId === paneId)));
+    return { panel: panelId, pane: paneId, session: session?.id }[target.kind] === target.id
+      && !session?.triggers?.some(trigger => trigger.enabled && trigger.cron !== undefined);
+  });
+  const paneIds = [...new Set(asked.flatMap(item => item.source.paneId ?? []))];
+  const tabs = (await Promise.all(paneIds.map(paneId => panelApi.loadPanelsForSession(paneId)))).flat();
+  return asked.filter(item => tabs.some(tab => tab.id === item.source.panelId && tab.type === 'terminal')).length;
+}
+
+/** Runs Pause or Resume from a menu or banner and shows why when it fails. Asks first when a pause takes back waiting questions. */
+export async function runPauseAction(target: PauseTarget, paused: boolean, confirmed = false): Promise<void> {
   try {
+    const questions = paused && !confirmed ? await questionsTakenBack(target) : 0;
+    if (questions > 0) {
+      usePauseConfirmStore.setState({ request: { target, noun: NOUN[target.kind], questions } });
+      return;
+    }
     await setPaused(target, paused);
   } catch (error) {
     showActionError(`Could not ${paused ? 'pause' : 'resume'} the ${NOUN[target.kind]}`, error);

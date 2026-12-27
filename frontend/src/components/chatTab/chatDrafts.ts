@@ -15,7 +15,7 @@ export const draftAttachments = new WeakMap<ChatTabViewer, readonly ComposerAtta
  */
 export const sentMessages = new WeakMap<ChatTabViewer, SentMessage>();
 
-/** Unsent messages kept on this computer through a restart (the desktop app); undefined where nothing can be kept. */
+/** Unsent messages kept on this computer through a restart, by the desktop and the web app; undefined where nothing can be kept. */
 export const keptDrafts = openKeptDrafts({
   attachments: viewer => draftAttachments.get(viewer) ?? [],
   sent: viewer => sentMessages.get(viewer),

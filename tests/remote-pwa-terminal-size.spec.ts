@@ -40,6 +40,8 @@ async function open(page: Page) {
   // The tab that was open first may still be answering, so wait for this one.
   const panelId = 'anim-panel-1';
   await expect.poll(() => calls.some(call => call.channel === 'terminal:setVisibility' && call.args[0] === panelId && call.args[1] === true)).toBe(true);
+  // A visibility request is recorded before its answer; hydration reads the snapshot only after that answer.
+  await expect.poll(() => calls.some(call => call.channel === 'terminal:getState' && call.args[0] === panelId)).toBe(true);
   return {
     calls,
     panelId,

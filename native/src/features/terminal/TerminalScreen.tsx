@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import * as Clipboard from 'expo-clipboard';
 import { router, Stack, useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
-import { use, useEffect, useEffectEvent, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
+import { use, useEffect, useEffectEvent, useRef, useState, type Dispatch, type ReactElement, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { Alert, BackHandler, Keyboard, Platform, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -24,7 +24,7 @@ import { usePageFull } from '@/features/browser/pageFull';
 import { DuoTabHead } from '@/features/duo/DuoTabHead';
 import { DUO_LEFT } from '@/features/duo/duoLayout';
 import { closeTabBeside, openTabBeside } from '@/features/duo/duoSteps';
-import { keepDuoSplit, keptDuoSplit, useDuo } from '@/features/duo/duoStore';
+import { useDuo, useRightTab } from '@/features/duo/duoStore';
 import { LandingWidth, useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { columnWidth, RAIL_WIDTH } from '@/features/layout/windowRule';
 
@@ -50,7 +50,9 @@ import { clearPaneNotifications } from '../notifications/device';
 import { LogsTab } from '../runScript/LogsTab';
 import { useOpenedOnPhone } from '../home/useOpenedOnPhone';
 import { othersOwnBack, useOwnsBack } from '../app/backOwner';
+import { waitingTabs } from '../panes/agentStatus';
 import { useAgentStatuses, useMarkPaneSeen } from '../panes/hooks';
+import { hasUnseenFinish } from '../panes/agentStatus';
 import { SessionOverviewTab } from '../sessionBoard/SessionOverviewTab';
 import { SessionFilesTab } from '../sessionFiles/SessionFilesTab';
 import { useSessionFiles, useSessionFilesLive } from '../sessionFiles/hooks';
@@ -71,7 +73,7 @@ import { ShareDestination, useTakeShare } from '../receive/useTakeShare';
 import { AttachSheet } from '../upload/AttachSheet';
 import { toPickedFile } from '../upload/pickFiles';
 import { UploadReceipts } from '../upload/UploadReceipts';
-import { useUploads } from '../upload/useUploads';
+import { useUploads, type UploadTarget } from '../upload/useUploads';
 import { dictationMaySend, joinDictation } from '../voice/dictationRules';
 import { useVoiceDictation } from '../voice/useVoiceDictation';
 import { VoiceAudio } from '../voice/VoiceAudio';
@@ -89,14 +91,16 @@ import { controllerLayout } from './controllerLayout';
 import { useControllerShown } from './controllerPreference';
 import { FloatingController } from './FloatingController';
 import { KEYS } from './keys';
-import { followsHost, isOwnTab, overviewSessionId, pickPanel, sessionApprovalsPanel, sessionFilesPanel, sessionWorkspacePanels, stripPanels, tabView } from './panels';
+import { followsHost, isOwnTab, overviewSessionId, phoneTab, pickPanel, sessionApprovalsPanel, sessionFilesPanel, sessionFilesTabId, sessionWorkspacePanels, stripPanels, tabView } from './panels';
 import { offerClose, PanelTabs, TAB_TYPES, type LeadingTab, type TabMenuAction } from './PanelTabs';
 import { PausedTerminal } from './PausedTerminal';
 import { RefitVeil } from './RefitVeil';
 import { tabSwitchRefused } from './tabSwitchFailure';
 import { ERR_TERMINAL_SIZE_UNANSWERED } from './terminalSession';
-import { besideOwnTab, closeBeside, expandSide, focusedTab, followOpen, homeColumn, openBeside, pickLeft, selectTab, sidePanelFocus, sidePanelView, splitColumns, splitFits, splitFromLayout, type Column, type SplitState } from './sessionSplit';
+import { besideOwnTab, closeBeside, expandSide, focusedTab, followOpen, openBeside, pickLeft, selectTab, sidePanelFocus, sidePanelView, splitColumns, splitFits, splitFromLayout, type Column, type SplitState } from './sessionSplit';
 import { useSidePanel } from './sidePanelPreference';
+import { comeBackOn } from './lastTabs';
+import { useLastTabs } from './useLastTabs';
 import { TerminalInputBar } from './TerminalInputBar';
 import { KeptScreen, PanelTabsSkeleton, TerminalSkeleton } from './TerminalSkeletons';
 import { TerminalTopBar } from './TerminalTopBar';
@@ -109,6 +113,8 @@ function isAgentTerminal(panel: ToolPanel): boolean {
   // SAFETY: a terminal tab's custom state is a TerminalPanelState.
   return (panel.state.customState as TerminalPanelState | undefined)?.isCliPanel === true;
 }
+
+const KEY_NOT_SENT = 'Key not sent: the computer did not answer. Press it again when connected.';
 
 /** Room for the Duo's sidebar button (a 44 pt round button, 8 pt from the edge) at the top left. */
 const DUO_SIDEBAR_BUTTON = 52;
@@ -136,27 +142,34 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
 }) {
   // The split lives in the route, so a fold that recreates the app reopens it as it was: `beside` is
   // the right tab ('' for none), `focus` the focused side, `mirrored` the desktop split last shown.
-  const { panelId, beside, focus, mirrored } = useLocalSearchParams<{ panelId?: string; beside?: string; focus?: string; mirrored?: string }>();
+  const route = useLocalSearchParams<{ panelId?: string; beside?: string; focus?: string; mirrored?: string }>();
+  const { mirrored } = route;
   const avoidsKeyboard = useAvoidsKeyboard();
   // This screen's own params: effects below run before the navigator is ready, and while another screen has focus.
   const navigation = useNavigation<{ setParams(params: { panelId?: string; beside?: string; focus?: string; mirrored?: string }): void }>();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { client, profile } = useDaemon();
+  // Opened with no tab named (a row on Home, say), it comes back on the tabs this phone last showed here.
+  // One that is gone since shows what a first visit would: a Session's chat, or a Pane's tab in front on the desktop.
+  const screenId = session?.session.id ?? paneId;
+  const statuses = useAgentStatuses();
+  const [lastTabs] = useState(() => comeBackOn(useLastTabs.getState().last[profile.id]?.[screenId], statuses.data ? waitingTabs(statuses.data, paneId) : []));
+  const kept = leading || route.panelId ? undefined : lastTabs;
+  const { panelId, beside, focus } = kept ? { panelId: kept.left, beside: kept.right ?? '', focus: kept.focus } : route;
   const readOnly = useReadOnlyHost();
   const [terminalPans, setTerminalPans] = useState(false);
-  const { presence } = useConnectionPresence();
+  const { presence, live } = useConnectionPresence();
   const queryClient = useQueryClient();
 
   const pane = useInvokeQuery<{ name: string }>('sessions:get', [paneId], { enabled: !session });
   // Chat tabs are listed only for clients that say they understand them.
   const panelList = useInvokeQuery<ToolPanel[]>('panels:list', panelListArgs(paneId));
-  // A Session opens on its agent chat, wherever the desktop left the workspace.
+  // A Session's first visit opens on its agent chat, wherever the desktop left the workspace.
   const hostActive = useInvokeQuery<ToolPanel | null>('panels:getActive', [paneId], { enabled: !session });
   const affordances = useAffordances();
   const setActive = useInvokeMutation<[string, string]>('panels:set-active');
   const deletePanel = useInvokeMutation<[string]>('panels:delete', { invalidates: ['panels:list', 'panels:getActive'] });
-  const statuses = useAgentStatuses();
   // The desktop's split, which a wide phone mirrors; the phone never writes it.
   const hostLayout = useInvokeQuery<SessionPanelLayout | null>('panels:get-layout', [paneId], { enabled: !leading });
   const wide = useWideLayout(state => state.wide);
@@ -208,7 +221,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   }, [paneId, ownOnly]);
   // An agent that finishes while its Pane is on screen was seen finishing, so Home beside it never marks it Ready.
   const focused = useIsFocused();
-  const finishedUnseen = focused && !ownOnly && Boolean(statuses.data?.unseen[paneId]);
+  const finishedUnseen = focused && !ownOnly && statuses.data !== undefined && hasUnseenFinish(statuses.data, paneId);
   useEffect(() => {
     if (finishedUnseen) markSeen(paneId);
   }, [finishedUnseen, paneId]);
@@ -236,7 +249,14 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   // Beside the docked Home, Files follows the chat and the Overview in the strip.
   const panels = approvalsTab ? [...workspace, ...(filesTab ? [filesTab] : []), approvalsTab] : filesTab ? workspace.toSpliced(2, 0, filesTab) : workspace;
   const leadingTab = leading && (ownOnly || (panelId ?? leading.tab.id) === leading.tab.id) ? leading.tab : undefined;
-  const panel = leadingTab ? null : pickPanel(panels, panelId ?? null, hostActive.data?.id);
+  // The tab to show can be missing only because the list that holds it is still being read. Nothing shows
+  // until it is, rather than the chat first and that tab over it a moment later. Offline, the chat shows.
+  const wanted = focusedTab({ left: panelId ?? null, right: beside || null, focus: focus === 'right' ? 'right' : 'left' });
+  const missing = (id: string | null) => id !== null && !panels.some(candidate => candidate.id === id);
+  const listOf = (id: string | null) => (session !== undefined && id === sessionFilesTabId(session.session.id) ? files : { ...panelList, unread: panelList.isPending });
+  const unread = (id: string | null) => missing(id) && listOf(id).unread;
+  const unlisted = !leading && live && unread(wanted);
+  const panel = leadingTab || unlisted ? null : pickPanel(panels, panelId ?? null, hostActive.data?.id);
   // A second tab beside the route's one. Two columns show when the content is wide enough;
   // otherwise the focused side's tab shows alone, and the split comes back when there is room.
   const right = leadingTab || !beside ? undefined : panels.find(candidate => candidate.id === beside && candidate.id !== panel?.id);
@@ -254,9 +274,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const tabsView = sidePanelView({ fits: fitsTwo, beside: right !== undefined, expanded });
   const twoColumns = tabsView.split;
   // Beside the docked Home a screen's own tab (an approval) takes the right column, and the Pane's
-  // chat or terminal keeps the left one: the same rule as the Pane's own tabs (`homeColumn`).
-  const besideOwn = leadingTab && wide ? besideOwnTab(panels.map(candidate => ({ id: candidate.id, view: tabView(candidate) })), session?.panel.id) : null;
-  const ownBeside = panels.find(candidate => candidate.id === besideOwn) ?? null;
+  // chat or terminal keeps the left one: the same rule as the Pane's own tabs (`phoneTab`).
+  const ownBeside = leadingTab && wide ? besideOwnTab(panels, session?.panel.id) : null;
   const ownView = sidePanelView({ fits: fitsTwo, beside: ownBeside !== null, expanded });
   const ownSplit = ownView.split;
   const sidePanel = leadingTab ? ownView : tabsView;
@@ -271,17 +290,23 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const focusedPanel = right && !rightCovered && focusedTab(split) === right.id ? right : panel;
   // Beside the docked Home a tab opens in its own column: agents and terminals left, the rest right.
   // The Duo opens one of a Session's views beside its chat, and any other tab only when the person asks.
-  const columnOf = (tab: ToolPanel | undefined): Column | undefined => (besideView(tab) ? 'right' : wide && !duo && tab ? homeColumn(tabView(tab)) : undefined);
+  const columnOf = (tab: ToolPanel | undefined): Column | undefined => (besideView(tab) ? 'right' : wide && !duo && tab ? phoneTab(tab).column : undefined);
   // The left tab this screen last put in the route; any other `panelId` came from outside (a link, a new tab, View diff).
   const ownLeft = useRef(panelId);
-  // The tab the route named when the screen opened (an alert or a link), which wins over the desktop's split.
-  const namedAtOpen = useRef(panelId);
+  // The tab the route named when the screen opened (an alert or a link), else the one last in use here: it wins over the desktop's split.
+  const namedAtOpen = useRef(kept ? focusedTab(kept) : route.panelId);
+  const keptAtOpen = useRef(kept !== undefined);
   // The side of a tab the person picked in the strip, or a link or alert named, since the panel was
   // expanded: while it is the left one, an expanded screen keeps showing it (`sidePanelFocus`).
-  const pickedSide = useRef<Column | null>(null);
+  const pickedSide = useRef<Column | null>(kept && !duo ? kept.focus : null);
+  // What shows for a kept tab whose list couldn't be read. That tab may still be there, so the next visit tries it again.
+  const standIn = useRef<string | null>(null);
   const applySplit = (next: SplitState, extra?: { mirrored: string }) => {
+    standIn.current = null;
     if (next.left) ownLeft.current = next.left;
-    navigation.setParams({ ...(next.left && next.left !== panel?.id ? { panelId: next.left } : {}), beside: next.right ?? '', focus: next.focus, ...extra });
+    // Until the desktop's split is known, this is the tab to place in it.
+    namedAtOpen.current = focusedTab(next) ?? undefined;
+    navigation.setParams({ ...(next.left ? { panelId: next.left } : {}), beside: next.right ?? '', focus: next.focus, ...extra });
   };
   // The split as last shown: a screen that names a tab can replace the route's params (a new tab's `dismissTo`).
   const shownRoute = useRef({ beside, focus, mirrored });
@@ -300,6 +325,19 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   useEffect(() => {
     shownRoute.current = { beside, focus, mirrored };
   });
+  // The tab on screen stays put until the person or a host announcement moves it,
+  // so the host's active tab changing to one the phone doesn't follow never jumps it.
+  // This runs before the desktop's split is applied below, so that split has the last word.
+  const shownId = panel?.id;
+  const hasLeading = leading !== undefined;
+  const keptUnread = kept !== undefined && (unread(kept.left) || unread(kept.right));
+  useEffect(() => {
+    // A kept tab goes in the route once it is known to be there; what stands in for one that is gone stays put as a first visit's does.
+    if (route.panelId || hasLeading || !shownId || keptUnread) return;
+    ownLeft.current = shownId;
+    if (kept && missing(kept.left) && listOf(kept.left).isError) standIn.current = shownId;
+    navigation.setParams({ panelId: shownId, ...(kept ? { beside: right?.id ?? '', focus: split.focus } : {}) });
+  }, [route.panelId, shownId, hasLeading, keptUnread]);
   // Home folds to its rail when that makes room for both columns.
   const makeRoom = useEffectEvent(() => {
     const layout = useWideLayout.getState();
@@ -311,16 +349,17 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   useEffect(() => {
     if (right || ownBeside) makeRoom();
   }, [right?.id, ownBeside?.id, widthKnown]);
-  // Opening a Session shows the desktop's split, and follows it while open; rearranging here stays here.
+  // Opening a Session shows the desktop's split with the tab last in use here, and follows it while open; rearranging here stays here.
   const mirror = splitFromLayout(hostLayout.data, new Set(panels.map(candidate => candidate.id)));
   const mirrorKey = mirror ? `${mirror.left}|${mirror.right}|${mirror.focus}` : null;
   const followMirror = useEffectEvent(() => {
-    // A Session on a phone opens on its chat, wherever the desktop's split has its focus. The Duo keeps its own split.
-    if (leading || phoneSession || duo || fullSide || mirrorKey === (mirrored || null)) return;
+    // A Session on a phone keeps its own tab, wherever the desktop's split has its focus. The Duo keeps its own split.
+    if (leading || phoneSession || duo || unlisted || fullSide || mirrorKey === (mirrored || null)) return;
     const named = mirrored === undefined ? namedAtOpen.current : undefined;
-    namedAtOpen.current = undefined;
-    if (mirror && named) {
-      const next = selectTab(mirror, named, columnOf(panels.find(candidate => candidate.id === named)));
+    const namedTab = panels.find(candidate => candidate.id === named);
+    // A tab the route names may not be listed yet; one kept from the last visit that isn't listed is gone.
+    if (mirror && named && (namedTab || !keptAtOpen.current)) {
+      const next = selectTab(mirror, named, columnOf(namedTab));
       pickedSide.current = next.focus;
       applySplit(next, { mirrored: mirrorKey ?? '' });
     // Expanded, a tab the person picked on the left stays in view through the desktop's change.
@@ -329,7 +368,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   });
   useEffect(() => {
     followMirror();
-  }, [mirrorKey, phoneSession !== undefined, fullSide]);
+  }, [mirrorKey, phoneSession !== undefined, unlisted, fullSide]);
   // The Duo unfolds through an upright window, which takes the desktop's split as a tablet does: on its side it lets that split go.
   const dropMirrored = useEffectEvent(() => {
     if (right && mirrored?.startsWith(`${split.left}|${right.id}|`)) applySplit(closeBeside(split), { mirrored: '' });
@@ -362,13 +401,6 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     const shown = sidePanelFocus(split, sidePanelExpanded, pickedSide.current);
     if (shown.focus !== split.focus) navigation.setParams({ focus: shown.focus });
   }, [sidePanelExpanded, split.left, split.right, split.focus, fullSide]);
-  // The tab on screen stays put until the person or a host announcement moves it,
-  // so the host's active tab changing to one the phone doesn't follow never jumps it.
-  const shownId = panel?.id;
-  const hasLeading = leading !== undefined;
-  useEffect(() => {
-    if (!panelId && shownId && !hasLeading) navigation.setParams({ panelId: shownId });
-  }, [panelId, shownId, hasLeading]);
   // The page's side keeps the focus, so folding draws that side and the page stays.
   useEffect(() => {
     if (fullSide && split.focus !== fullSide) navigation.setParams({ focus: fullSide });
@@ -446,32 +478,32 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     if (tab.id === split.left && !split.right) return undefined;
     return { label: 'Open beside', onPress: () => openOnRight(tab) };
   };
-  // On the Duo the sidebar goes away while a tab shows beside the left one (`openTabBeside`), and each
-  // Pane's split is kept while the app runs, so coming back to a Session reopens it.
+  // On the Duo the sidebar goes away while a tab shows beside the left one (`openTabBeside`).
   const duoSplitOn = duo && !leading;
   const hasRight = right !== undefined;
   // It follows the route, this screen coming back into view and unfolding, not the flag itself: leaving
   // the Session from the sidebar clears the flag a moment before this screen loses focus.
   useEffect(() => {
-    // A kept split about to reopen (`restoreKept`) leaves the sidebar where it is.
-    const restoring = beside === undefined && keptDuoSplit(paneId) !== undefined;
+    // A right side about to reopen (`reopenRight`) leaves the sidebar where it is.
+    const restoring = beside === undefined && Boolean(lastTabs?.right);
     const duoState = useDuo.getState();
     if (!duoSplitOn || !focused || panelList.isPending || restoring || hasRight === duoState.tabBeside) return;
     duoState.go(hasRight ? openTabBeside : closeTabBeside);
   }, [duoSplitOn, focused, panelList.isPending, hasRight, beside, paneId]);
-  useEffect(() => {
-    if (!duoSplitOn || beside === undefined || panelList.isPending) return;
-    keepDuoSplit(paneId, panel && right ? { left: panel.id, right: right.id } : null);
-  }, [duoSplitOn, paneId, beside, panelList.isPending, panel?.id, right?.id]);
-  const restoreKept = useEffectEvent(() => {
-    const kept = keptDuoSplit(paneId);
-    // A tab the route named (an alert or a link) keeps the left side.
-    if (kept) applySplit({ left: namedAtOpen.current ?? kept.left, right: kept.right, focus: 'left' });
+  // A tab the route named (an alert or a link) takes the left side, with what last showed on the right beside it.
+  const reopenRight = useEffectEvent(() => {
+    if (panelId && lastTabs?.right) applySplit({ left: panelId, right: lastTabs.right, focus: 'left' });
   });
   useEffect(() => {
-    if (duoSplitOn && beside === undefined) restoreKept();
+    if (duoSplitOn && beside === undefined) reopenRight();
   }, [duoSplitOn, paneId]);
-  // The right side's head on the Duo: X shows the left tab alone, ⇄ swaps the sides, ⤢ fills the window with the right one.
+  // What shows here is what the next visit opens on. What stands in for a tab that is gone, or not listed yet, isn't.
+  const settled = !leading && panel?.id === panelId && (right?.id ?? '') === (beside ?? '');
+  const recordTabs = useLastTabs(state => state.record);
+  useEffect(() => {
+    if (focused && settled && split.left && split.left !== standIn.current) recordTabs(profile.id, screenId, { left: split.left, right: split.right, focus: split.focus });
+  }, [focused, settled, profile.id, screenId, split.left, split.right, split.focus]);
+  // The right side's head on the Duo: X shows the left tab alone, ⇄ swaps the sides. ⤢, on the thumb rail, fills the window with the right one.
   const closeRight = () => {
     if (sidePanel.expanded) setExpanded(false);
     applySplit(closeBeside(split));
@@ -486,6 +518,13 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   // The left side's bar stops at its column, and the right side runs up beside it.
   const [barHeight, setBarHeight] = useState(0);
   const rightBesideBar = duoSplitOn && right !== undefined && (twoColumns || focusedPanel === right);
+  const rightHead = rightBesideBar && !rightIsView && !fullSide;
+  useEffect(() => {
+    if (!rightHead || !focused) return undefined;
+    const shown = { expanded: !twoColumns, toggleFull: toggleSidePanel };
+    useRightTab.setState({ shown });
+    return () => useRightTab.setState(state => (state.shown === shown ? { shown: null } : state));
+  });
 
 
   // A long press on a tab offers Close (and View live on a page tab an agent used); a tab whose agent is still at work asks once more.
@@ -556,7 +595,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     paneId,
     title,
     panels,
-    loading: panelList.isPending,
+    loading: panelList.isPending || unlisted,
     resuming: resumePanel.isPending,
     onResume: readOnly ? undefined : resume,
     shortcuts: affordances.data?.terminalShortcuts ?? [],
@@ -720,17 +759,15 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
             onFocus={twoColumns && !fullSide ? () => { if (split.focus !== 'right') navigation.setParams({ focus: 'right' }); } : undefined}
             beside={twoColumns}
             style={fullSide === 'right' ? styles.full : fullSide ? styles.hidden : rightBesideBar ? { marginTop: -barHeight, backgroundColor: theme.colors.background } : undefined}
-            head={rightBesideBar && !rightIsView && !fullSide ? (
+            head={rightHead ? (
               <DuoTabHead
                 title={right.title}
                 icon={TAB_TYPES[right.type]}
-                expanded={!twoColumns}
                 // Filling the window, the right side leaves room for the sidebar button at the top left; a Session's is on the rail.
                 inset={twoColumns || phoneSession ? 0 : DUO_SIDEBAR_BUTTON}
                 top={insets.top}
                 onClose={closeRight}
                 onSwap={swapSides}
-                onToggleFull={toggleSidePanel}
               />
             ) : undefined}
             empty={null}
@@ -829,7 +866,7 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
     openPanel.current = panel ?? null;
     if (voice.phase === 'idle') dictatingIn.current = panel ?? null;
   });
-  const uploads = useUploads(paneId, composer.insert);
+  const uploads = useUploads();
   const paused = panel ? pausedMarkOf(panel) : undefined;
   const top = use(FloatTop);
   const view = panel ? tabView(panel) : undefined;
@@ -895,7 +932,7 @@ function TabBody({ panel, title, panels, uploads }: { panel: ToolPanel; title: s
   return <LinkPane value={{ paneId: panel.sessionId, follows: view !== 'approvals' && view !== 'files' }}><TabView panel={panel} title={title} panels={panels} uploads={uploads} /></LinkPane>;
 }
 
-function TabView({ panel, title, panels, uploads }: { panel: ToolPanel; title: string; panels: readonly ToolPanel[]; uploads: ReturnType<typeof useUploads> }) {
+function TabView({ panel, title, panels, uploads }: { panel: ToolPanel; title: string; panels: readonly ToolPanel[]; uploads: ReturnType<typeof useUploads> }): ReactElement | null {
   switch (tabView(panel)) {
     case 'chat':
       return <ChatTabBody panel={panel} panels={panels} title={title} uploads={uploads} />;
@@ -919,8 +956,10 @@ function TabView({ panel, title, panels, uploads }: { panel: ToolPanel; title: s
       return <SessionFilesTab key={panel.id} sessionId={panel.id.slice(panel.id.indexOf(':') + 1)} />;
     case 'device':
       return <DeviceTab key={panel.id} panel={panel} panels={panels} />;
-    default:
+    case 'placeholder':
       return <PlaceholderTab panel={panel} />;
+    case 'terminal':
+      return null;
   }
 }
 
@@ -968,7 +1007,6 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
   const [controllerShown, setControllerShown] = useControllerShown();
   const [terminalHeight, setTerminalHeight] = useState(0);
   const terminalWidth = useRef(0);
-  const [sendError, setSendError] = useState<string | null>(null);
   // Input waits for a live terminal. While the connection comes back the last screen stays at full
   // strength and keys wait for it (useTerminal); past the grace window it dims.
   const stopped = terminal.status === 'stopped';
@@ -994,11 +1032,11 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
 
   const sendKey = (data: string) => {
     terminal.scrollToBottom();
-    // A key held behind this phone taking the size, which went unanswered, wasn't sent: say so.
-    void terminal.sendInput(data).catch((error: unknown) => {
+    // A key held behind this phone taking the size, which went unanswered, wasn't sent: say so, until one goes through.
+    void terminal.sendInput(data).then(() => { if (composer.notice === KEY_NOT_SENT) composer.setNotice(); }, (error: unknown) => {
       if (!(error instanceof PaneError) || error.code !== ERR_TERMINAL_SIZE_UNANSWERED) return;
       failureHaptic();
-      setSendError('Key not sent: the computer did not answer. Press it again when connected.');
+      composer.setNotice(KEY_NOT_SENT);
     });
   };
   useEffect(() => {
@@ -1022,7 +1060,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
   // box, read-only, until the host confirms it reached the terminal.
   const submit = () => {
     if (composer.sending) return;
-    setSendError(null);
+    composer.setNotice();
     Keyboard.dismiss();
     terminal.scrollToBottom();
     // The client resends through a drop, so a failure here is final. Say whether it may have landed.
@@ -1036,7 +1074,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
     }).catch((error: unknown) => {
       const mayHaveLanded = textLanded || error instanceof RemoteUnconfirmedResultError || (error instanceof PaneError && error.code === 'ERR_REMOTE_DELIVERY_UNKNOWN');
       failureHaptic();
-      setSendError(mayHaveLanded
+      composer.setNotice(mayHaveLanded
         ? 'Not confirmed: this may have reached the terminal. Check it before sending again.'
         : 'Not sent. Your text is still in the box; send it again when connected.');
     });
@@ -1068,6 +1106,8 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
     composer.insert(text);
     voice.clearError();
   };
+  // A file's path goes in the box it was attached in, whichever tab is open once it has been copied.
+  const thisBox: UploadTarget = { card: `terminal:${panel.id}`, box: panel.id, paneId: panel.sessionId, start: () => ({ land: composer.insertLater(), end: () => undefined, again: () => undefined }) };
   // Files dropped on the box, pasted into it, sent from the keyboard or shared into Pane: upload each and insert its host path.
   const receiveFiles = (content: ReceivedContent) => {
     if (content.error) uploads.setPickError(content.error);
@@ -1076,7 +1116,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
       for (const file of content.files) discardReceived(file.uri);
       return explainDemoLimit('Sending files');
     }
-    uploads.attachFiles(content.files.map(file => toPickedFile(file.uri, file.name, file.mimeType)));
+    uploads.attachFiles(content.files.map(file => toPickedFile(file.uri, file.name, file.mimeType)), thisBox);
   };
   useTakeShare(use(ColumnActive) && !readOnly && !disabled, shared => {
     // Another app chose this text: nothing in it may act on the terminal.
@@ -1185,7 +1225,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
       {/* The composer: a platform docked under the terminal. */}
       <View style={[styles.inputArea, { backgroundColor: theme.colors.card, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card }]} onLayout={({ nativeEvent }) => { composerHeight = nativeEvent.layout.height; }}>
         {dictation.saved ? <VoiceSavedNotice /> : null}
-        <UploadReceipts receipts={uploads.receipts.filter(receipt => !receipt.target)} onCancel={uploads.cancel} onRetry={uploads.retry} />
+        <UploadReceipts receipts={uploads.receipts.filter(receipt => receipt.target.box === panel.id)} onCancel={uploads.cancel} onRetry={uploads.retry} />
         {voice.error ? <VoiceMessage testID="voice-error" variant="terminal" message={voice.error} onDismiss={voice.clearError} /> : null}
         <ContentReceiver accepts={ANY_FILE} enabled={!disabled} onReceive={receiveFiles}>
         <TerminalInputBar
@@ -1207,9 +1247,9 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
           disabled={disabled}
         />
         </ContentReceiver>
-        {sendError ? (
-          <Pressable testID="send-error" onPress={() => setSendError(null)} accessibilityHint="Dismiss">
-            <Text variant="footnote" tone="danger">{sendError}</Text>
+        {composer.notice ? (
+          <Pressable testID="send-error" onPress={() => composer.setNotice()} accessibilityHint="Dismiss">
+            <Text variant="footnote" tone="danger">{composer.notice}</Text>
           </Pressable>
         ) : null}
         {uploads.pickError ? (
@@ -1218,7 +1258,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
           </Pressable>
         ) : null}
       </View>
-      <AttachSheet visible={showAttach} onClose={() => setShowAttach(false)} onPick={source => void uploads.attach(source)} />
+      <AttachSheet visible={showAttach} onClose={() => setShowAttach(false)} onPick={source => void uploads.attach(source, thisBox)} />
       <ShortcutsSheet
         visible={showShortcuts}
         onClose={() => setShowShortcuts(false)}

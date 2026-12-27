@@ -7,6 +7,7 @@ import { ProfileAvatar } from './profiles/ProfileAvatar';
 import { Modal, ModalBody, ModalFooter, ModalHeader } from './ui/Modal';
 import { Button } from './ui/Button';
 import { cn } from '../utils/cn';
+import { isImeComposing } from '../utils/ime';
 import { filterProfileSwitchChoices, profileSwitchChoices, profileSwitchText, type ProfileSwitchChoice } from '../utils/sessionProfileSwitch';
 
 const readShownHostProfiles = (): Promise<AgentFarmProfileList> => window.electronAPI?.chatTab?.profiles?.() ?? Promise.resolve({ profiles: [] });
@@ -157,7 +158,7 @@ function SwitchProfileSubmenu({ session, x, y, flipY, autoFocus, computer, readP
     else if (event.key === 'ArrowUp') { event.preventDefault(); if (index <= 0) filterRef.current?.focus(); else list[index - 1]?.focus(); }
     else if (event.key === 'ArrowLeft' && document.activeElement !== filterRef.current) { event.preventDefault(); onBack(); }
     else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onBack(); }
-    else if (event.key === 'Enter' && document.activeElement === filterRef.current) {
+    else if (event.key === 'Enter' && !isImeComposing(event) && document.activeElement === filterRef.current) {
       event.preventDefault();
       const first = shown.find(choice => choice.ref !== current && !choice.unavailable);
       if (first) onPick(first);

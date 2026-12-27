@@ -271,7 +271,8 @@ export function useNotifications() {
 
   // Subscribe to panelStore.agentStatus (the unified per-panel agent state) and
   // notify on its transitions: -> blocked fires ("needs your
-  // input") unless an approval announces it; working -> idle fires after the daemon's authoritative settle.
+  // input") unless an approval announces it. "Finished" fires on lastFinish, which only an agent
+  // seen working sets.
   // Uses the unary subscribe form since panelStore does
   // not use the subscribeWithSelector middleware.
   useEffect(() => {
@@ -285,6 +286,7 @@ export function useNotifications() {
         prevAgentStatusRef.current = { ...state.agentStatus };
         return;
       }
+      if (state.lastFinish && state.lastFinish !== previousState.lastFinish) maybeNotifyPanelIdle(state.lastFinish.panelId);
       const agentStatus = state.agentStatus;
       const prev = prevAgentStatusRef.current;
       for (const [panelId, status] of Object.entries(agentStatus)) {
@@ -292,8 +294,6 @@ export function useNotifications() {
         if (prevStatus === status) continue;
         if (status === 'blocked') {
           maybeNotifyPanelBlocked(panelId);
-        } else if (prevStatus === 'working' && status === 'idle') {
-          maybeNotifyPanelIdle(panelId);
         }
       }
       prevAgentStatusRef.current = { ...agentStatus };

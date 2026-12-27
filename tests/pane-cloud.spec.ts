@@ -191,6 +191,21 @@ test('moving a Session into a saving group asks first, and No leaves it where it
   await expect.poll(() => calls(page)).toEqual(['move cards storefront']);
 });
 
+test('Move to group in a Session’s menu asks first and offers to delete, as dropping it on a tile does', async ({ page }) => {
+  await openCloud(page);
+  const pick = async (name: string, group: string) => {
+    await row(page, name).getByRole('button', { name: /^Open Session/ }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Move to group' }).click();
+    await page.getByRole('menuitemradio', { name: group }).click();
+  };
+  await pick('Holiday card', 'Storefront');
+  await page.getByRole('dialog', { name: 'Save “Holiday card photos” to Acme?' }).getByRole('button', { name: 'Move and save' }).click();
+  await expect.poll(() => calls(page)).toEqual(['move cards storefront']);
+  await pick('Pay button', 'Personal');
+  await expect(page.getByRole('dialog', { name: '“Pay button charges twice” is no longer saved to Acme' })).toBeVisible();
+  expect(await calls(page)).toEqual(['move cards storefront', 'move pay personal']);
+});
+
 test('a list that changed while the question was open is asked again', async ({ page }) => {
   await openCloud(page);
   await page.getByTestId('session-group-tile-personal').getByRole('tab').click();

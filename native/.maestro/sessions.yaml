@@ -80,13 +80,17 @@ name: Session journeys
     timeout: 10000
 - runFlow: subflows/go-back.yaml
 
-# Swipe left and tap Archive: no confirm, as on desktop. Then restore it from Archived.
+# Swipe left, tap Archive and confirm. Then restore it from Archived.
 - swipe:
     from: "${output.session}, .*"
     direction: LEFT
 - tapOn:
     id: "session-swipe-archive-.*"
     index: 0
+# The alert's buttons sit side by side on iOS 27.
+- tapOn:
+    text: "Archive"
+    rightOf: "Cancel"
 - extendedWaitUntil:
     notVisible: "${output.session}, .*"
     timeout: 10000

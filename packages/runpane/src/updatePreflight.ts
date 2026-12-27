@@ -30,6 +30,8 @@ export const updateHostSchema = boundary.object({
   active: boundary.number,
   idle: boundary.number,
   blocked: boundary.number,
+  // Pane's built-in updater asks before it stops agents. An older Pane doesn't, so runpane asks for it.
+  asksToStopAgents: boundary.optional(boundary.boolean),
 });
 export type UpdateHost = ReturnType<typeof updateHostSchema.decode>;
 

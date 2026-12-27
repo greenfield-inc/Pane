@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { getDefaultWSLDistribution, getWSLShellSpawn, validateWSLAvailable, wslMountToWindowsPath } from './wslUtils';
 
 describe('wslMountToWindowsPath', () => {
@@ -25,6 +25,15 @@ describe('getWSLShellSpawn', () => {
     expect(getWSLShellSpawn('Ubuntu', cwd).args).toEqual(['-d', 'Ubuntu', '--exec', 'bash', '-c', script]);
   });
 
+  // node-pty finds no program for a bare name that is also a file in Pane's working folder, as wsl.exe is in System32.
+  it('names wsl.exe by full path', () => {
+    vi.stubEnv('SystemRoot', 'D:\\Windows');
+    try {
+      expect(getWSLShellSpawn('Ubuntu').path).toBe('D:\\Windows\\System32\\wsl.exe');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe('validateWSLAvailable', () => {

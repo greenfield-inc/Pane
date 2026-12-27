@@ -7,6 +7,7 @@ import { PaneError } from '../../../shared/paneError';
 import type { PaneDaemonCaller } from '../../../shared/types/daemon';
 import type { BrowserPanelState, ToolPanel } from '../../../shared/types/panels';
 import { PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
+import { watchForBlockPage } from '../services/browser/blockPage';
 import { WAIT_DEFAULT_MS, type BrowserPageContents } from '../services/browser/pageDriver';
 import { registerBrowserHandlers, TOUCH_HOLD_MS, type BrowserHoldSettings, type BrowserHost, type BrowserLogins, type BrowserServices, type TabDownload } from './browser';
 import { readFileSync } from 'fs';
@@ -1232,6 +1233,21 @@ describe('browser tabs: streaming a page to another screen', () => {
     fixture.pages.get('mine')?.emit('did-navigate');
     const view = decodeBoundary(await fixture.registry.invokeRemote('browser:view', ['mine', 0], { caller: undefined }), browserTabViewSchema);
     expect(view.signIn).toBeUndefined();
+  });
+
+  it('tells the agent in one line that a site refused Pane\'s browser', async () => {
+    const fixture = setup([browserTab('mine', 'pane-a', 'claude-a')], { holds });
+    const page = fixture.pages.get('mine');
+    if (!page) throw new Error('The tab has no page.');
+    Object.assign(page, { executeJavaScriptInIsolatedWorld: async (_world: number, [{ code }]: { code: string }[]) => (code.includes('document.title +')
+      ? 'Access Denied\nReference #18.1a2b3c4d\nhttps://errors.edgesuite.net/18.1a2b3c4d' : { snapshot: '', truncated: false, url: 'http://localhost:4173/', title: 'Access Denied' }) });
+    watchForBlockPage(page, () => undefined);
+    page.emit('did-navigate', {}, 'http://localhost:4173/', 403);
+    page.emit('dom-ready');
+    const refused = expect.stringMatching(/^This site refused Pane's browser\..*don't retry\.$/);
+    expect(await call(fixture, 'snapshot', {})).toMatchObject({ note: refused });
+    expect(await call(fixture, 'navigate', { url: 'http://localhost:4173/' })).toMatchObject({ note: refused });
+    expect(await call(fixture, 'open', { url: 'http://localhost:4173/' })).toMatchObject({ next: refused });
   });
 
   it('says a tab is asleep, so the screen offers to wake it', async () => {

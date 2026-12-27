@@ -27,6 +27,7 @@ const SelectTrigger = forwardRef<
       'focus:outline-none focus:ring-2 focus:ring-focus-ring-subtle focus:ring-offset-2',
       'disabled:cursor-not-allowed disabled:opacity-50',
       'data-[placeholder]:text-text-muted',
+      '[&>span]:truncate',
       'transition-all duration-200',
       className
     )}

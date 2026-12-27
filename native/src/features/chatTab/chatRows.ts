@@ -19,7 +19,7 @@ export type ChatRow =
   | { key: string; kind: 'text'; text: string; copy: string }
   | { key: string; kind: 'thought'; text: string }
   | { key: string; kind: 'image'; mimeType: string; data: string }
-  | { key: string; kind: 'steps'; group: StepGroup }
+  | { key: string; kind: 'steps'; group: StepGroup; open: boolean }
   /** `waiting`: the running step waits on an approval. */
   | { key: string; kind: 'fold'; turnId: string; summary: string; open: boolean; running: boolean; waiting: boolean; expandable: boolean }
   | { key: string; kind: 'plan'; entries: PlanEntry[] }
@@ -38,6 +38,7 @@ export type ChatRow =
   | { key: string; kind: 'files'; files: readonly SessionFile[]; more: number };
 
 export interface ChatRowOptions {
+  /** The turns opened, by ID, and the steps, by row key. */
   open: ReadonlySet<string>;
   workers?: readonly ChatWorkerLine[];
   /** Tool call ids with an approval pending: the fold row says "Waiting for you". */
@@ -100,7 +101,8 @@ const builtRows = new WeakMap<ChatTurn, TurnRowsSource>();
 function cachedTurnRows(turn: ChatTurn, latest: boolean, options: ChatRowOptions): ChatRow[] {
   // `waiting` only changes what a running turn says.
   const waiting = turn.running ? [...options.waiting ?? []].join('\n') : '';
-  const inputs = [latest, options.open.has(turn.id), waiting, [...options.blocks ?? []].join('\n'), options.notice, options.paneLine, options.agent, options.now?.getTime(), options.locale, turn.user === options.sending];
+  // Only an open turn shows steps to open.
+  const inputs = [latest, options.open.has(turn.id) && options.open, waiting, [...options.blocks ?? []].join('\n'), options.notice, options.paneLine, options.agent, options.now?.getTime(), options.locale, turn.user === options.sending];
   const before = builtRows.get(turn);
   if (before && before.inputs.every((input, index) => input === inputs[index])) return before.rows;
   const rows = turnRows(turn, latest, options);
@@ -151,7 +153,10 @@ function turnRows(turn: ChatTurn, latest: boolean, options: ChatRowOptions): Cha
     const open = options.open.has(turn.id);
     rows.push({ key: `${turn.id}:fold`, kind: 'fold', turnId: turn.id, summary: fold.label, open, running: turn.running, waiting: fold.waiting, expandable: activity.length > 0 });
     if (open) for (const item of activity) {
-      if (item.type === 'steps') for (const group of item.groups) rows.push({ key: `${item.id}:${group.id}`, kind: 'steps', group });
+      if (item.type === 'steps') for (const group of item.groups) {
+        const key = `${item.id}:${group.id}`;
+        rows.push({ key, kind: 'steps', group, open: options.open.has(key) });
+      }
       else if (item.type === 'thought') rows.push({ key: item.id, kind: 'thought', text: item.text });
       else if (item.type === 'plan') rows.push({ key: item.id, kind: 'plan', entries: item.entries });
       else if (item.type === 'content') rows.push({ key: item.id, kind: 'content', content: item.content });

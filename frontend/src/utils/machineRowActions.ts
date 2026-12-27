@@ -14,7 +14,7 @@ import type { HostNavigationMemory } from '../../../shared/types/hostNavigation'
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 
 /** A host command that answered `{ success: false }`: it ran and refused. */
-const refusedSchema = boundary.object({ success: boundary.literal(false), error: boundary.optional(boundary.string), ask: boundary.optional(paneCloudAskSchema) });
+const refusedSchema = boundary.object({ success: boundary.literal(false), error: boundary.optional(boundary.string), code: boundary.optional(boundary.string), ask: boundary.optional(paneCloudAskSchema) });
 
 /** Runs one command on a machine and decodes its answer; throws what the machine or the connection said when it fails. */
 export async function answerFromMachine<Value>(machineId: string, command: MachineCommand, schema: BoundarySchema<Value>): Promise<Value> {
@@ -28,7 +28,7 @@ export async function answerFromMachine<Value>(machineId: string, command: Machi
 export async function commandOnMachine(machineId: string, command: MachineCommand): Promise<void> {
   const result = await window.electronAPI.machines.run(machineId, command);
   const refused = decodeOptionalBoundary(result.data, refusedSchema);
-  if (refused) throw refusalError(refused, 'The machine refused it and did not say why.');
+  if (refused) throw Object.assign(refusalError(refused, 'The machine refused it and did not say why.'), { code: refused.code });
 }
 
 /** What opening a row asks for: a Pane, a Session, a project's main workspace, or a to-do's page. */
@@ -47,7 +47,7 @@ export async function runOnMachine(machineId: string, command: MachineCommand, f
   }
 }
 
-/** Opens a row of the machine the app is on. */
+/** Opens a row of the machine the window shows, as a click on it in the sidebar does. */
 export function openHere(target: MachineTarget): void {
   const navigation = useNavigationStore.getState();
   if (target.kind === 'pane') {

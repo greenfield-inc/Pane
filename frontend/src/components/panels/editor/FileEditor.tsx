@@ -6,6 +6,7 @@ import type { ItemInstance } from '@headless-tree/core';
 import { useCommittedRef } from '../../../hooks/useCommittedRef';
 import { ExplorerPanelState } from '../../../../../shared/types/panels';
 import { isMac, isWindows } from '../../../utils/platformUtils';
+import { isImeComposing } from '../../../utils/ime';
 import { formatKeyDisplay } from '../../../utils/hotkeyUtils';
 import { TerminalPopover, PopoverButton } from '../../terminal/TerminalPopover';
 import { areKeyboardShortcutsEnabled, htmlFileOpenModeOf, useConfigStore } from '../../../stores/configStore';
@@ -1077,6 +1078,7 @@ export function HeadlessFileTree({
                   onChange={(e) => setRenamingValue(e.target.value)}
                   onClick={(e) => e.stopPropagation()}
                   onKeyDown={(e) => {
+                    if (isImeComposing(e)) return;
                     if (e.key === 'Enter') {
                       e.preventDefault();
                       commitRename(data, renamingValue);

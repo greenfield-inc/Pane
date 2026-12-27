@@ -4,6 +4,7 @@ import { AlarmClock, Bell, Bot, CalendarDays, Clock, Moon, Sun } from 'lucide-re
 import { TODO_SNOOZE_MAX_MS, type TodoSnooze, type TodoWakeAction } from '../../../../shared/types/todos';
 import { usePortalContainer } from '../../contexts/PortalContainerContext';
 import { cn } from '../../utils/cn';
+import { isImeComposing } from '../../utils/ime';
 import { useNow } from '../notify/useNow';
 import { fromDatetimeLocal, inAnHour, snoozePresets, snoozeWhen, toDatetimeLocal, tomorrowMorning, viewerZone, zoneAbbrev, type SnoozePresetId } from './snoozeTime';
 
@@ -148,6 +149,7 @@ export function SnoozeMenu({ target, anchor, onSubmit, onWake, onClose, verb = '
   };
 
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (isImeComposing(event)) return;
     const typing = event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement;
     if (event.key === 'Escape') {
       event.preventDefault();

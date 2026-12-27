@@ -63,39 +63,6 @@ describe('NotifyQueue: comment, or submit and move on', () => {
     vi.useRealTimers();
   });
 
-  describe('the Approval comments switch', () => {
-    it('off, a card takes no comments: words with a pick are its one answer', async () => {
-      const queue = posted(layout, orchestrator, { commentsOn: () => false });
-      expect(card(queue).takesComments).toBeUndefined();
-      queue.run({ type: 'answer', id: 'c1', answer: { picks: ['Grid'], text: 'Only for new accounts' }, version: 1 });
-      await settle();
-      expect(typed).toEqual([['orch', 'reply: Q-20 → "Only for new accounts" (picked: Grid) (by you)']]);
-      expect(card(queue).state).toBe('answered');
-    });
-
-    it('turned off with a comment open, the comment arrives, its answer shows, and the card is then answered as before', async () => {
-      let on = true;
-      tabs.set('orch', 'busy');
-      const queue = posted(layout, orchestrator, { commentsOn: () => on });
-      expect(card(queue).takesComments).toBe(true);
-      comment(queue, 'Why not the list?');
-      await settle();
-      on = false;
-      // Unread words: until they are answered a pick goes with them, so neither is lost.
-      expect(card(queue)).toMatchObject({ takesComments: true, talk: [{ state: 'sending' }] });
-      tabs.clear();
-      queue.flushTabMessages();
-      await settle();
-      expect(typed.map(([, line]) => line)).toEqual([expect.stringContaining('comment: Q-20 → "Why not the list?"')]);
-      void reply(queue, 'The list hides the pictures.');
-      expect(card(queue).talk?.at(-1)).toMatchObject({ text: 'The list hides the pictures.' });
-      expect(card(queue).takesComments).toBeUndefined();
-      pickAlone(queue, ['Grid']);
-      await vi.advanceTimersByTimeAsync(MINUTE);
-      expect(card(queue)).toMatchObject({ state: 'answered', answerSummary: 'Grid' });
-    });
-  });
-
   describe('a comment', () => {
     it('is typed once, as not an answer, and leaves the card with the person', async () => {
       const queue = posted();

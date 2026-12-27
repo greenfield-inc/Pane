@@ -98,6 +98,21 @@ describe('what the board shows', () => {
     expect(board({ machines: [...machines, { ...machines[1]!, key: 'c' }], live: { offline: [{ name: 'studio-mac', since: '09:40' }, { name: 'c', since: '' }] } }).offline).toBe('studio-mac and 1 more offline');
   });
 
+  it('never says all clear, or that none need you, while a computer did not say', () => {
+    const machines = [...snapshot().machines, { ...snapshot().machines[0]!, key: 'old', name: 'old-laptop', reachable: false }];
+    const counts = { ...snapshot().counts, needs: null };
+    const offline = [{ name: 'old-laptop', since: '09:40' }];
+    const quiet = { counts: { all: 7, needs: 0, working: 0, pinned: 3 }, longest: null };
+    expect(board({ machines, counts, live: { offline } })).toMatchObject({ state: 'working', android: { title: '4 working', text: 'old-laptop offline since 09:40', locked: 'Pane · 4 working', chip: '4' } });
+    expect(board({ machines, counts, live: { ...quiet, offline } })).toMatchObject({
+      state: 'offline', counts: null, offline: 'old-laptop offline since 09:40', android: { title: 'Can\'t check every computer', text: 'old-laptop offline since 09:40', locked: 'Pane · not up to date' },
+    });
+    // Every computer answered, one without its approvals.
+    expect(board({ counts, live: quiet })).toMatchObject({ state: 'offline', counts: null, offline: 'Not up to date' });
+    // What is known to wait still leads.
+    expect(board({ machines, waiting: [approval('box:question:q-1', NOW)], live: { counts: { all: 7, needs: 1, working: 3, pinned: 3 }, offline } })).toMatchObject({ state: 'needs', counts: { needs: 1 } });
+  });
+
   it('no computer answers: dashes, and Offline on the chip', () => {
     const machines = [{ ...snapshot().machines[0]!, reachable: false }];
     expect(board({ machines, live: { offline: [{ name: 'studio-mac', since: '09:40' }] } })).toMatchObject({ state: 'offline', counts: null, question: null, android: { chip: 'Offline', locked: 'Pane · offline' } });

@@ -12,7 +12,7 @@ own:
 | Loop | Becomes |
 | --- | --- |
 | Session loop | A repeating trigger on the same Session, with the same schedule and prompt. |
-| Project loop | A new Session named after the loop, with the loop's agent (`name 2` when an active Session has the name; a name only an archived Session has is taken over, as when you create a Session) and a repeating trigger on the same schedule. Each run tells the agent to start that run's worker Pane, in a worktree of its own, with `runpane panes create --name <template>-<date and time>` (the loop's worktree name, `loop-<name>` by default) and the loop's prompt. |
+| Project loop | A new Session named after the loop, with the loop's agent (`name 2` when an active Session has the name; a name only an archived Session has is taken over, as when you create a Session) and a repeating trigger on the same schedule. Each run tells the agent to start that run's worker Pane, in a worktree of its own, with `runpane panes create --repo <repo> --name <template>-<YYYYMMDD-HHMM> --agent <agent> --prompt-file <file> --yes` (the loop's worktree name, `loop-<name>` by default, and its prompt when it has one). |
 | Project loop with a custom command | The same, but the run's Pane runs the command (`--tool-command`), and the agent reports what it printed. The agent never runs it in your checkout. |
 | Session loop whose Session is gone or archived | A new Session named after the loop, whose trigger sends the loop's prompt. |
 | Paused loop | A paused trigger. |
@@ -21,8 +21,8 @@ A project loop's command and prompt are saved in its Session's folder
 (`loop-files/`), and the message passes them from there, so quotes, backticks
 and several lines reach Pane exactly. A repository whose name another one
 shares is named by its path. After reporting, the agent archives the loop's
-own finished Panes past the 10 newest, as loops did (`runpane panes archive`,
-never `--force`). A Session made from a loop says so in its
+own finished Panes past the 10 newest, as loops did (`runpane panes archive
+--pane <id> --yes`, never `--force`). A Session made from a loop says so in its
 context. Making it doesn't change the Session you have open.
 
 Pane then says where they went, once, to anyone who had loops: a dialog lists

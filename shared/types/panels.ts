@@ -65,6 +65,8 @@ export interface TerminalAgentReport {
   questions?: NotifySubQuestion[];
   /** A blocked report's small text (`--headline`, `--subhead`, or needs_you.compact), as notify takes it. */
   compact?: NotifyCompact;
+  /** A done report's `--keep`: why what the tab still runs (a dev server, a simulator) was left running. */
+  keep?: string;
   /** A blocked report's `--act-in`: the tab of the worker's Pane the person must act in, and its title then. */
   actIn?: { panel: string; label: string };
   /** To-dos (D-408): `--todo T-14`, the to-do the report (and its question) is about. */
@@ -145,6 +147,8 @@ export interface TerminalPausedMark {
   arriving?: boolean;
   /** `move` only: the agent was mid-turn when Stop now interrupted it. */
   interrupted?: boolean;
+  /** `move` only: the pause a terminal tab had before, put back when the move's hold ends here. */
+  before?: TerminalPausedMark;
 }
 
 /** The pause mark of a terminal tab, if Pause stopped it. */
@@ -218,6 +222,8 @@ export function accountSignInOf(panel: Pick<ToolPanel, 'type' | 'state'>): Accou
 }
 
 export interface TerminalPanelState {
+  /** Wait for this Session's first snapshot before starting the terminal. */
+  pendingSnapshotSessionId?: string;
   // Basic state (implemented in Phase 1-2)
   isInitialized?: boolean;       // Whether PTY process has been started
   cwd?: string;                  // Current working directory
@@ -514,6 +520,8 @@ export interface ToolPanelMetadata {
    * as tabs). Ignored once the panel is in the stored layout.
    */
   openPlacement?: PanelOpenPlacement;
+  /** When the host last asked for this tab beside the conversation. A desktop that comes to the Session or Pane later shows it then. */
+  shownAt?: string;
   /**
    * The login of the teammate whose request created this panel. Its processes
    * start without secret variables, also after a respawn or restart.
@@ -540,7 +548,8 @@ export type PanelOpenPlacement = 'split' | 'tab';
 
 /**
  * Payload of `panel:activeChanged`: the host or an agent asks clients to bring
- * a tab forward. Only clients already showing `sessionId` follow it; a client's
+ * a tab forward. Clients already showing `sessionId` follow it at once, the others
+ * by the tab's `shownAt` when they next show it (`split` only); a client's
  * own tab click never produces one. `placement` is set when `runpane panels
  * open` opens or reopens the tab.
  */
@@ -760,6 +769,8 @@ export interface SessionPanelLayout {
   focusedGroupId?: string;
   /** Id of the group that is zoomed (fills the stage); null/undefined when not zoomed. */
   zoomedGroupId?: string | null;
+  /** The newest `ToolPanelMetadata.shownAt` this layout has followed, by the host's clock. */
+  shownAt?: string;
 }
 
 const panelGroupSchema: BoundarySchema<PanelGroupNode> = boundary.object({
@@ -796,6 +807,7 @@ const sessionPanelLayoutSchema: BoundarySchema<SessionPanelLayout> = boundary.ob
   root: panelLayoutNodeSchema,
   focusedGroupId: boundary.optional(boundary.string),
   zoomedGroupId: boundary.optional(boundary.nullable(boundary.string)),
+  shownAt: boundary.optional(boundary.string),
 });
 
 /** Returns null for anything that is not a version 1 layout tree. */

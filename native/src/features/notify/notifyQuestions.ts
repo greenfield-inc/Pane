@@ -1,5 +1,6 @@
 import { approvalStatus } from '@shared/approvalStatus';
 import { isSubmission } from '@shared/approvalTalk';
+import { withoutPaths } from '@shared/attachedFiles';
 import type { NotifyAnswer, NotifyItem, NotifySharedState, NotifyUi } from '@shared/types/notify';
 
 /** The desktop card's kind labels (frontend/src/components/notify/notifyFormat.ts). */
@@ -50,7 +51,7 @@ export function replyStatus(item: NotifyItem): ReplyStatus | null {
   const line = replyStateLine(item);
   const reply = item.reply;
   if (!line || !reply || (item.state === 'waiting' && item.readyAgain !== undefined)) return line;
-  const quote = `You wrote: “${reply.text}”${reply.picks?.some(Boolean) ? ` (picked: ${reply.picks.filter(Boolean).join(' · ')})` : ''}`;
+  const quote = `You wrote: “${withoutPaths(reply.text)}”${reply.picks?.some(Boolean) ? ` (picked: ${reply.picks.filter(Boolean).join(' · ')})` : ''}`;
   return { ...line, detail: quote };
 }
 

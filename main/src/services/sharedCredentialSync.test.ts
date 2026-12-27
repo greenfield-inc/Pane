@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigManager } from './configManager';
-import { sharedCredentialsSchema, sharedNotifySwitchSchema } from './sharedCredentials';
+import { applyExperimentalSwitches, readExperimentalSwitches, sharedCredentialsSchema, sharedNotifySwitchSchema } from './sharedCredentials';
 import { SharedCredentialSync } from './sharedCredentialSync';
 import { resetPaneRuntimeForTests, setPaneRuntime } from '../core/runtime';
 import { PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
@@ -599,6 +599,22 @@ describe('SharedCredentialSync and the Approvals switch', () => {
     expect(b.getConfig().remoteScreenEnabled).toBe(false);
     expect(b.getConfig().remoteScreenComputersEnabled).toBe(false);
     expect(a.getConfig().remoteScreenEnabled).toBe(true);
+  });
+
+  it('shares the rest with an older computer that still lists the removed Approval comments switch, and never takes that one', async () => {
+    const { configManager } = await start([]);
+    let older: ExperimentalSwitches = { approvalCommentsEnabled: { on: false, changedAt: 9_000 }, notesEnabled: { on: true, changedAt: 9_000 }, sessionGroupsEnabled: { on: false, changedAt: 0 } };
+    await configManager.updateConfig({ sessionGroupsEnabled: true });
+    const sync = () => syncExperimentalSwitches([
+      { read: async () => readExperimentalSwitches(configManager.getConfig()), apply: async switches => { await applyExperimentalSwitches(configManager, switches); } },
+      { read: async () => older, apply: async switches => { older = mergeExperimentalSwitches(older, switches); } },
+    ]);
+
+    expect(await sync()).toEqual({ reached: 2, updated: 2 });
+    expect(await sync()).toEqual({ reached: 2, updated: 0 });
+    expect(configManager.getConfig()).toMatchObject({ notesEnabled: true, sessionGroupsEnabled: true });
+    expect(configManager.getConfig()).not.toHaveProperty('approvalCommentsEnabled');
+    expect(older).toMatchObject({ approvalCommentsEnabled: { on: false, changedAt: 9_000 }, sessionGroupsEnabled: { on: true } });
   });
 
   it('leaves Auto-continue Sessions on each computer: on from before the upgrade, or turned on now, it starts nothing on the other', async () => {

@@ -40,6 +40,6 @@ export const browserTabViewSchema: BoundarySchema<BrowserTabView> = boundary.obj
   logins: boundary.optional(boundary.array(boundary.object({ login: boundary.string, site: boundary.string, agent: boundary.string, at: boundary.number }))),
   page: boundary.optional(boundary.string),
   host: boundary.string,
-  signIn: boundary.optional(boundary.object({ site: boundary.string, url: boundary.string, passkey: boundary.optional(boundary.boolean) })),
+  signIn: boundary.optional(boundary.object({ site: boundary.string, url: boundary.string, passkey: boundary.optional(boundary.boolean), blocked: boundary.optional(boundary.boolean) })),
   stopped: boundary.optional(stopSchema),
 });

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { boundary, decodeBoundary } from './boundaryDecoder';
-import { RunpaneError } from './errors';
+import { RunpaneError, type RunpaneFailure } from './errors';
 
 const UPDATE_STEPS = ['stage', 'checkpoint', 'stop', 'snapshot', 'install', 'launch', 'health', 'restore'] as const;
 type UpdateStep = typeof UPDATE_STEPS[number];
@@ -29,6 +29,16 @@ export type UpdateJournal = ReturnType<typeof journalSchema.decode>;
 export const UPDATE_ID_PATTERN = /^[a-zA-Z0-9-]{1,80}$/;
 /** The operation has ended: no step runs again. */
 export const updateEnded = (journal: UpdateJournal): boolean => ['complete', 'needs-attention', 'failed'].includes(journal.phase);
+
+export const UPDATE_STOPS_AGENTS = 'ERR_UPDATE_STOPS_AGENTS';
+/** Why an update that restarts Pane waits for a yes: this many agents are mid-turn or waiting for an answer. */
+export function updateStopsAgents(agents: number): RunpaneFailure {
+  return {
+    code: UPDATE_STOPS_AGENTS,
+    message: `This update restarts Pane and stops ${agents === 1 ? '1 agent that is' : `${agents} agents that are`} working or waiting for an answer. Nothing was changed.`,
+    next: 'Wait until they finish, or ask the person first and then run runpane update with --yes.',
+  };
+}
 
 /** Commit one complete journal image; a crash leaves either the old or new image. */
 export function writeUpdateJson<T extends object>(file: string, value: T): void {

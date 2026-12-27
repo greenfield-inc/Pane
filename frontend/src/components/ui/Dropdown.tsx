@@ -7,6 +7,7 @@ import { Kbd } from './Kbd';
 import { initialActiveIndex } from './dropdownNavigation';
 import { usePortalContainer } from '../../contexts/PortalContainerContext';
 import { useGlassExit } from '../../hooks/useGlassExit';
+import { PAGE_KEPT_FOCUS_EVENT } from '../../services/pageFocusGuard';
 import { Tooltip } from './Tooltip';
 import { Check } from 'lucide-react';
 
@@ -361,10 +362,13 @@ export function Dropdown({
     const timer = setTimeout(() => {
       document.addEventListener('mousedown', handleClickOutside);
     }, 0);
+    // A press in a browser tab's page reaches only the page.
+    window.addEventListener(PAGE_KEPT_FOCUS_EVENT, handleClose);
 
     return () => {
       clearTimeout(timer);
       document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener(PAGE_KEPT_FOCUS_EVENT, handleClose);
     };
   }, [isOpen, handleClose]);
 

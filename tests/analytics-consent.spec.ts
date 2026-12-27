@@ -61,7 +61,7 @@ function parsePostHogBody(body: Buffer): CapturedPostHogPayload {
 test.beforeEach(async ({ page }) => {
   // Exercise desktop capture; the SDK drops WebDriver and HeadlessChrome client hints.
   await page.addInitScript(() => {
-    Object.defineProperty(navigator, 'webdriver', { get: () => false });
+    Object.defineProperty(navigator, 'webdriver', { configurable: true, get: () => false });
     // SAFETY: Chromium exposes these optional structured user-agent client hints.
     const clientHints = (navigator as Navigator & {
       userAgentData?: { brands: Array<{ brand: string; version: string }> };
@@ -157,11 +157,13 @@ test('bundled analytics preserves identity and opt-out without remote code, conf
   await expect.poll(() => parseCapturedEvents(requests).map((event) => event.event)).toContain('analytics_settings_disclosure_viewed');
 
   await expect.poll(() => parseCapturedEvents(requests).map((event) => event.event)).toEqual(
-    expect.arrayContaining(['$identify', '$autocapture'])
+    expect.arrayContaining(['$identify', '$create_alias'])
   );
   const identified = parseCapturedEvents(requests).find((event) => event.event === '$identify');
   expect(identified?.properties?.distinct_id).toBe(identity.distinctId);
   expect(identified?.$set).toMatchObject({ install_id: identity.installId });
+  // PostHog adds the page's own address to every event; Pane takes it out again.
+  expect(JSON.stringify(parseCapturedEvents(requests))).not.toContain(new URL(baseURL).host);
   expect(flagOrConfigRequests(requests)).toEqual([]);
   expect(remoteScripts).toEqual([]);
 
@@ -200,6 +202,64 @@ test('bundled analytics preserves identity and opt-out without remote code, conf
   });
   expect(flagOrConfigRequests(requests)).toEqual([]);
   expect(remoteScripts).toEqual([]);
+});
+
+test('a launch sends its identity once however often settings are read again, and no clicks', async ({ page }) => {
+  const requests: CapturedPostHogRequest[] = [];
+  await page.route(`${POSTHOG_HOST}/**`, async (route) => {
+    requests.push({ url: route.request().url(), body: route.request().postDataBuffer() ?? Buffer.alloc(0) });
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+  await installElectronApiMock(page, {
+    analyticsConsentShown: true,
+    analyticsIdentity: {
+      distinctId: 'email:ada@example.com', installId: 'install_ada', identitySource: 'email',
+      appVersion: '2.1.2-test', platform: 'linux', isFirstLaunch: false,
+    },
+    initialConfig: { analytics: { enabled: true, posthogApiKey: 'phc_test', posthogHost: POSTHOG_HOST } },
+    mainAnalyticsEvents: [{ eventName: 'app_opened', properties: { is_first_launch: false } }],
+  });
+  await gotoApp(page);
+  const names = () => parseCapturedEvents(requests).map((event) => event.event);
+  await expect.poll(names).toContain('app_opened');
+
+  // Another setting changes 20 times, as a phone that keeps reconnecting does to its last-seen time.
+  for (let i = 0; i < 20; i++) {
+    await page.evaluate((recentCount) => {
+      // SAFETY: installElectronApiMock installs __paneTestElectronMock before navigation.
+      const mockWindow = window as typeof window & { __paneTestElectronMock: { emitConfigUpdated(updates: JsonObject): void } };
+      mockWindow.__paneTestElectronMock.emitConfigUpdated({ uiScale: 1 + recentCount / 1000 });
+    }, i + 1);
+  }
+  await page.getByRole('button', { name: 'Settings' }).first().click();
+  // Opening Privacy sends this one, after everything above.
+  await page.getByRole('button', { name: 'Privacy', exact: true }).click();
+  await expect.poll(names).toContain('analytics_settings_disclosure_viewed');
+  // Longer than the SDK holds events before it sends them (3 s).
+  await page.waitForTimeout(4_000);
+
+  expect(names().sort()).toEqual(['$create_alias', '$identify', 'analytics_settings_disclosure_viewed', 'app_opened']);
+});
+
+test('a browser that a program drives sends nothing', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'webdriver', { get: () => true }));
+  const requests: string[] = [];
+  await page.route(`${POSTHOG_HOST}/**`, async (route) => {
+    requests.push(route.request().url());
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+  await installElectronApiMock(page, {
+    analyticsConsentShown: false,
+    initialPreferences: { analytics_default_applied: 'false' },
+    initialConfig: { analytics: { enabled: true, posthogHost: POSTHOG_HOST } },
+  });
+  await gotoApp(page);
+  await page.getByRole('button', { name: 'Settings' }).first().click();
+  await page.getByRole('button', { name: 'Privacy', exact: true }).click();
+  await expect(page.getByRole('switch', { name: 'Allow product analytics' })).toBeChecked();
+  await page.waitForTimeout(4_000);
+
+  expect(requests).toEqual([]);
 });
 
 for (const [name, analyticsConsentShown] of [
@@ -261,6 +321,33 @@ for (const [name, analyticsConsentShown] of [
   expect(requests.map((request) => request.url)).toEqual([]);
 });
 
+test('nothing is sent while the shell is asked about DO_NOT_TRACK, and onboarding does not wait for it', async ({ page }) => {
+  const requests: CapturedPostHogRequest[] = [];
+  await page.route(`${POSTHOG_HOST}/**`, async (route) => {
+    requests.push({ url: route.request().url(), body: route.request().postDataBuffer() ?? Buffer.alloc(0) });
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+  const analytics = { posthogApiKey: 'phc_test', posthogHost: POSTHOG_HOST };
+  await installElectronApiMock(page, {
+    analyticsConsentShown: false,
+    initialPreferences: { analytics_default_applied: 'false', onboarding_repo_setup: 'false' },
+    initialConfig: { analytics: { ...analytics, enabled: false, disabledByEnvironment: 'asking' } },
+    mainAnalyticsEvents: [{ eventName: 'app_opened', properties: { is_first_launch: true } }],
+  });
+
+  await gotoApp(page);
+  await expect(page.getByRole('dialog', { name: /Which agent do you use|Open your project/ })).toBeVisible();
+  expect(requests).toEqual([]);
+
+  // The shell exports nothing: main sends the config again, and what onboarding captured meanwhile goes out.
+  await page.evaluate((allowed) => {
+    // SAFETY: installElectronApiMock installs __paneTestElectronMock before navigation.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { emitConfigUpdated(updates: JsonObject): void } };
+    mockWindow.__paneTestElectronMock.emitConfigUpdated({ analytics: allowed });
+  }, { ...analytics, enabled: true });
+  await expect.poll(() => parseCapturedEvents(requests).map((event) => event.event)).toContain('onboarding_started');
+});
+
 test('DO_NOT_TRACK in the environment sends nothing and locks the Settings switch off', async ({ page }) => {
   const requests: string[] = [];
   await page.route(`${POSTHOG_HOST}/**`, async (route) => {
@@ -272,7 +359,7 @@ test('DO_NOT_TRACK in the environment sends nothing and locks the Settings switc
     analyticsConsentShown: false,
     initialPreferences: { analytics_default_applied: 'false' },
     initialConfig: {
-      analytics: { enabled: false, disabledByEnvironment: true, posthogApiKey: 'phc_test', posthogHost: POSTHOG_HOST },
+      analytics: { enabled: false, disabledByEnvironment: 'opted-out', posthogApiKey: 'phc_test', posthogHost: POSTHOG_HOST },
     },
     mainAnalyticsEvents: [{ eventName: 'app_opened', properties: { is_first_launch: true } }],
   });

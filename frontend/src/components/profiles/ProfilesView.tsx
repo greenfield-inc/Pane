@@ -313,7 +313,7 @@ function ProfileRow({ plugin, profile, pinned, sessions, first }: { plugin: Prof
           </span>
           <span className="truncate text-[12px] text-text-tertiary">{plugin.gallery ?? profile.ref}{profile.description ? ` · ${profile.description}` : ''}</span>
         </span>
-        <span className="shrink-0 whitespace-nowrap text-[12.5px] text-text-secondary">{meta}</span>
+        <span className="max-w-[40%] shrink-0 text-right text-[12.5px] text-text-secondary">{meta}</span>
       </button>
       <PinButton profile={profile} pinned={pinned} className={cn('absolute right-8', !pinned && 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100')} />
       <ChevronRight className="pointer-events-none absolute right-2.5 h-4 w-4 text-text-tertiary" aria-hidden="true" />
@@ -369,7 +369,7 @@ function ProfilesFooter() {
   const known = new Set(overview.plugins.flatMap(plugin => plugin.profiles.map(profile => profile.ref)));
   const sessions = [...used].filter(([ref]) => known.has(ref)).reduce((total, [, count]) => total + count, 0);
   return (
-    <div className="flex h-[34px] shrink-0 items-center gap-4 border-t border-border-primary px-4 text-[12px] text-text-secondary" data-testid="profiles-footer">
+    <div className="flex min-h-[34px] shrink-0 flex-wrap items-center gap-x-4 gap-y-0.5 border-t border-border-primary px-4 py-1.5 text-[12px] text-text-secondary" data-testid="profiles-footer">
       <span>{profiles} profile{profiles === 1 ? '' : 's'} · {sessions} Session{sessions === 1 ? ' uses' : 's use'} one</span>
       {syncOn && <span className="truncate text-text-tertiary" data-testid="profiles-sync-status">{syncFooterText(sync)}</span>}
       <span className="ml-auto shrink-0">

@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import type { OrchestrationSessionRecord } from '../../../shared/types/orchestrationSession';
 import {
   TRIGGER_KEPT_RUNS, TRIGGER_NAME_MAX_LENGTH, agentCompacts, agentCompactsWithMessage, triggerNameFrom, triggerScheduleError,
@@ -6,7 +7,7 @@ import {
 import { SESSION_WHEN_MAX_MS } from '../../../shared/utils/sessionWhen';
 import { PaneError, reasonOf } from '../../../shared/paneError';
 import { TRIGGER_DONE, TRIGGER_LIMIT_MAX, isTriggerLimit, triggerUntil, untilIsDate, type TriggerStops } from '../../../shared/utils/triggerStops';
-import { describeSchedule, scheduleFromCron } from '../../../shared/utils/loopSchedule';
+import { describeCron } from '../../../shared/utils/loopSchedule';
 import { nextLoopRun, previewLoopSchedule } from './loops/loopSchedule';
 
 /** A run noticed this late was missed: the computer slept or Pane was closed. The timer itself is at most a minute late. */
@@ -30,8 +31,11 @@ export interface TriggerHost {
   triggers(): SessionWithTriggers[];
   /** `change` returns null to delete the trigger (a once trigger that went out). `sent` notes a message that reached the agent. */
   advance(sessionId: string, triggerId: string, change: (trigger: SessionTrigger) => SessionTrigger | null, sent?: SessionTriggerSent): Promise<void>;
-  /** Sends to the Session's agent, starting it first when it is down. The same `sendId` is never sent twice to a chat. */
-  send(sessionId: string, text: string, sendId: string): Promise<TriggerSend>;
+  /**
+   * Sends to the Session's agent, starting it first when it is down. The same `sendId` is never sent twice to a chat.
+   * `wanted` turns false once the run was paused, replaced, deleted or given another message; a terminal then gets nothing.
+   */
+  send(sessionId: string, text: string, sendId: string, wanted: () => boolean): Promise<TriggerSend>;
   /** The run ended: a Session that was paused before it goes back to paused once its agent is idle. */
   runEnded(sessionId: string): void;
   /** Puts Sessions back to paused where it can. True while some still wait for their agent. */
@@ -139,7 +143,7 @@ export function computedTrigger(trigger: SessionTrigger, now: number): SessionTr
   return {
     ...trigger,
     nextRunAt: next === null ? undefined : new Date(next).toISOString(),
-    scheduleText: trigger.cron === undefined ? 'Once' : describeSchedule(scheduleFromCron(trigger.cron)) ?? `Cron ${trigger.cron}`,
+    scheduleText: trigger.cron === undefined ? 'Once' : describeCron(trigger.cron),
   };
 }
 
@@ -228,6 +232,8 @@ export class SessionTriggerRunner {
   private readonly retryAfter = new Map<string, number>();
   /** Runs whose agent Pane already started once; down again means it can't run. */
   private readonly started = new Set<string>();
+  /** How a send ended, by its id, until that is saved: when the save fails, only the save is tried again. */
+  private readonly unsaved = new Map<string, TriggerSend>();
   private pauseAt: number | null = null;
   /** After a pass that failed, such as a save on a full disk: nothing is due before this. */
   private notBefore = 0;
@@ -279,19 +285,32 @@ export class SessionTriggerRunner {
     const compacting = trigger.compact === true && agentCompacts(session.agent) && !waiting.compactedAt;
     const text = !compacting ? runText(session.id, trigger)
       : trigger.compactMessage && agentCompactsWithMessage(session.agent) ? `/compact ${trigger.compactMessage}` : '/compact';
-    let result: TriggerSend;
-    try {
-      result = await this.host.send(session.id, text, `${compacting ? 'compact' : 'trigger'}:${run}`);
-    } catch (error) {
-      this.host.log?.(`[Triggers] ${trigger.name} could not reach Session ${session.name}:`, error instanceof Error ? error : undefined);
-      result = { state: 'failed', reason: reasonOf(error) };
+    const wanted = () => {
+      const current = this.host.triggers().find(({ id }) => id === session.id)?.triggers.find(({ id }) => id === trigger.id);
+      return current?.waiting?.at === waiting.at && runText(session.id, current) === runText(session.id, trigger)
+        && current.compact === trigger.compact && current.compactMessage === trigger.compactMessage;
+    };
+    // Its text is part of the ID: a message changed since goes out as its own, whatever became of the old one.
+    const sendId = `${compacting ? 'compact' : 'trigger'}:${run}:${createHash('sha256').update(text).digest('hex').slice(0, 16)}`;
+    let result = this.unsaved.get(sendId);
+    if (!result) {
+      try {
+        result = await this.host.send(session.id, text, sendId, wanted);
+      } catch (error) {
+        this.host.log?.(`[Triggers] ${trigger.name} could not reach Session ${session.name}:`, error instanceof Error ? error : undefined);
+        result = { state: 'failed', reason: reasonOf(error) };
+      }
+      if (result.state === 'sent' || result.state === 'failed') this.unsaved.set(sendId, result);
     }
     if (result.state === 'starting') {
       if (this.started.has(run)) result = { state: 'failed', reason: 'Pane started the agent, but it stopped again.' };
       else this.started.add(run);
     }
     // The run may have been replaced, paused or deleted while this one was going out.
-    const advance = (change: (current: SessionTrigger) => SessionTrigger | null, sent?: SessionTriggerSent) => this.host.advance(session.id, trigger.id, current => current.waiting?.at === waiting.at ? change(current) : current, sent);
+    const advance = async (change: (current: SessionTrigger) => SessionTrigger | null, sent?: SessionTriggerSent) => {
+      await this.host.advance(session.id, trigger.id, current => current.waiting?.at === waiting.at ? change(current) : current, sent);
+      this.unsaved.delete(sendId);
+    };
     const soon = result.state !== 'busy' || waiting.compactedAt !== undefined || this.started.has(run);
     this.retryAfter.set(session.id, this.now() + (soon ? SOON_RETRY_MS : BUSY_RETRY_MS));
     if (result.state === 'starting') return;

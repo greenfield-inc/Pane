@@ -154,7 +154,7 @@ export class LogsManager {
     if (wslContext) {
       // Env vars set on the wsl.exe Windows process do not cross into the distro shell;
       // WSLENV tells WSL to copy the listed vars into the Linux env (see buildWSLENV docs)
-      childProcess = this.spawnProcess('wsl.exe', ['-d', wslContext.distribution, '--', 'bash', '-c', `cd ${escapeForBash(cwd)} && ${command}`], {
+      childProcess = this.spawnProcess('wsl.exe', ['-d', wslContext.distribution, '--exec', 'bash', '-c', `cd ${escapeForBash(cwd)} && ${command}`], {
         env: {
           ...process.env,
           ...projectEnv.env,

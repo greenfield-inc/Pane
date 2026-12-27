@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import path from 'node:path';
 import { bundleFixture } from './fixtures/bundle';
 
 let fixture: string;
@@ -51,4 +52,20 @@ test('an open preview follows its file as it is rewritten, and keeps the last te
   answer = { status: 200, body: 'item,price\nmug,14' };
   await rewrite();
   await expect(cells).toHaveText(['mug', '14']);
+});
+
+test('a preview stays where it was read to after a look at another tab', async ({ page }) => {
+  const rows = Array.from({ length: 200 }, (_, row) => `item ${row},${row}`);
+  await page.route('https://preview.test/**', route => route.fulfill({ status: 200, body: `item,price\n${rows.join('\n')}`, contentType: 'text/csv', headers: { 'Access-Control-Allow-Origin': '*' } }));
+  // Through Vite, with the app's stylesheet: without it nothing in the preview scrolls.
+  const preview = path.resolve('tests/fixtures/document-preview.tsx');
+  await page.route('**/document-preview.html', route => route.fulfill({ contentType: 'text/html', body: `<html><head><meta charset="UTF-8"></head><body><div id="root"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script><script type="module" src="/@vite/client"></script><script type="module">import "/src/index.css";</script><script type="module" src="/@fs/${preview}"></script></body></html>` }));
+  await page.goto('/document-preview.html');
+  const row = page.getByRole('cell', { name: 'item 120', exact: true });
+  await row.scrollIntoViewIfNeeded();
+  await expect(page.getByRole('cell', { name: 'item 0', exact: true })).not.toBeInViewport();
+  await page.getByRole('button', { name: 'Another tab' }).click();
+  await expect(row).toHaveCount(0);
+  await page.getByRole('button', { name: 'Back to the preview' }).click();
+  await expect(row).toBeInViewport();
 });

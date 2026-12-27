@@ -594,6 +594,8 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         setShouldSquash={() => {}}
         onConfirm={mainRepoGit.handleCommit}
         isMerging={mainRepoGit.isRunning}
+        commitMessage={mainRepoGit.failedCommit?.message}
+        error={mainRepoGit.failedCommit?.error}
       />
 
       <SetTrackingBranchDialog

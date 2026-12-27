@@ -81,10 +81,10 @@ test.describe('compact sidebar', () => {
       await page.evaluate(() => {
         // SAFETY: installElectronApiMock installs this event bridge before navigation.
         const mock = (window as typeof window & { __paneTestElectronMock: {
-          emitPanelAgentStatus(panelId: string, sessionId: string, state: string): void;
+          emitPanelAgentStatus(panelId: string, sessionId: string, state: string, reason?: string, workedVisibly?: boolean): void;
         } }).__paneTestElectronMock;
         mock.emitPanelAgentStatus('overlay-agent', 'overlay', 'working');
-        mock.emitPanelAgentStatus('overlay-agent', 'overlay', 'idle');
+        mock.emitPanelAgentStatus('overlay-agent', 'overlay', 'idle', undefined, true);
       });
       await expect(label).toHaveCSS('text-decoration-style', 'dashed');
       await page.screenshot({ path: `${evidence}-activity.png` });

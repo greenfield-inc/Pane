@@ -545,6 +545,9 @@ def print_session_result(result: Dict[str, Any], as_json: bool, action: str) -> 
     ignored = session.get("launchCommandIgnored")
     if ignored:
         print(f"launchCommand names {ignored.get('ref')}, which nothing starts; to run it: {ignored.get('next')}")
+    for trigger in session.get("triggers") or []:
+        when = "paused" if not trigger.get("enabled") else f"next {trigger['nextRunAt']}" if trigger.get("nextRunAt") else "waiting to be sent" if trigger.get("waiting") else "did not run"
+        print(f"Trigger: {trigger.get('name')} ({trigger.get('id')}) {trigger.get('scheduleText') or trigger.get('cron') or 'Once'}, {when}")
     panes = result.get("panes")
     if panes:
         print(f"Archived {len(panes.get('archivedPaneIds', []))} Pane(s)")
@@ -1231,7 +1234,8 @@ def run_panels_open(parsed: Any) -> int:
     else:
         target = result.get("url") or result.get("filePath") or result.get("title")
         action = "Reused" if result.get("reused") else "Opened"
-        print(f"{action} {result.get('type')} panel {result.get('panelId')} in pane {result.get('paneId')} ({result.get('placement')}): {target}")
+        selected = "not selected" if parsed.no_focus else "selected"
+        print(f"{action} {result.get('type')} panel {result.get('panelId')} in pane {result.get('paneId')} ({result.get('placement')}, {selected}; Pane can't tell whether it is on screen): {target}")
     return 0
 
 
@@ -1530,6 +1534,9 @@ def run_report(parsed: Any, env: Optional[Dict[str, str]] = None) -> int:
         **optional_value("summaryPath", summary_path),
         **optional_value("question", parsed.question),
         **(options or {}),
+        # A done report is checked for what its tab still runs: the pid tells Pane which processes are this command's.
+        **(optional_value("keep", parsed.report_keep) if parsed.report_state == "done" else {}),
+        **({"callerPid": os.getpid()} if parsed.report_state == "done" else {}),
         **optional_value("todo", parsed.todo),
     }
     result = invoke_daemon("runpane:report", [request], pane_dir=parsed.pane_dir)
@@ -1879,7 +1886,8 @@ def run_panels_resume(parsed: Any) -> int:
         "panelId": parsed.panel_id,
         **optional_value("waitReady", True if parsed.wait_ready else None),
         **optional_value("readyTimeoutMs", parsed.ready_timeout_ms),
-    }], pane_dir=parsed.pane_dir, timeout_ms=(parsed.ready_timeout_ms or 30_000) + 10_000)
+    # A chat tab's agent starts first, then the wait for it to be ready begins.
+    }], pane_dir=parsed.pane_dir, timeout_ms=(parsed.ready_timeout_ms or 30_000) + 40_000)
 
     if parsed.json:
         print_json(result)
@@ -2654,6 +2662,11 @@ def print_repo_add_result(result: Dict[str, Any]) -> None:
 
 
 def print_pane_list_result(result: Dict[str, Any]) -> None:
+    for late in result.get("lateCreations") or []:
+        if late.get("state") == "pending":
+            print(f"Pane \"{late.get('name')}\" is still being created.")
+        else:
+            print(f"Pane \"{late.get('name')}\" was not created: {late.get('reason') or 'no reason given'}")
     panes = result.get("panes", [])
     if not panes:
         print("No Pane sessions found.")
@@ -2964,6 +2977,8 @@ def print_agent_doctor_result(result: Dict[str, Any]) -> None:
 def print_panel_list_result(result: Dict[str, Any]) -> None:
     panels = result.get("panels", [])
     pane_id = result.get("paneId")
+    if result.get("agentTab"):
+        print(f"Agent tab {result['agentTab']}: {result.get('agentTabReason') or 'no reason given'}")
     if not panels:
         print(f"No panels found for pane {pane_id}.")
         return

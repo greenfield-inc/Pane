@@ -11,7 +11,7 @@ import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../share
 import { isRemotePaneCommand, paneCommandCaller, paneCommandSignal, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import { panelManager } from '../services/panelManager';
 import { defaultProbeEnvironment, type ProbeEnvironment } from '../services/devices/deviceProbe';
-import { DeviceBusyError, DeviceService, type DeviceCaller, type DeviceChange, type DeviceServiceOptions } from '../services/devices/deviceService';
+import { DeviceBusyError, deviceMemory, DeviceService, type DeviceCaller, type DeviceChange, type DeviceServiceOptions } from '../services/devices/deviceService';
 import { findExecutableInPath } from '../utils/shellPath';
 import { DeviceInputSockets, inputMessages } from '../services/devices/deviceInput';
 import { StreamFrameRates, hubUrl, sizeStream, streamSize } from '../services/devices/deviceStream';
@@ -465,6 +465,23 @@ export interface DeviceHandlerOptions {
 }
 let deviceOptions: DeviceHandlerOptions = {};
 
+/**
+ * The simulators and emulators the agent in `tab` opened that its Pane still holds, with what each
+ * uses. A linked Mac's device counts too; its memory is on that Mac, so it is unknown here.
+ */
+export async function devicesOpenedBy(tab: Pick<ToolPanel, 'id' | 'sessionId'>): Promise<Array<{ name: string; platform: DevicePlatform; memoryMB?: number }>> {
+  const held = devicePanels(tab.sessionId).flatMap(panel => {
+    const state = panelState(panel);
+    if (!state || state.openedBy !== tab.id) return [];
+    if (state.machineId) return remote?.leaseOf(tab.sessionId)?.platform === state.platform ? [state] : [];
+    return state.deviceId && service?.lifecycle.holderOf(state.deviceId) === tab.sessionId ? [state] : [];
+  });
+  return Promise.all(held.map(async ({ name, platform, deviceId, machineId }) => {
+    const bytes = machineId || !deviceId ? 0 : await deviceMemory(deviceId);
+    return bytes > 0 ? { name, platform, memoryMB: bytes / 1024 / 1024 } : { name, platform };
+  }));
+}
+
 export function registerDeviceHandlers(ipcMain: Pick<IpcMain, 'handle'>, services: AppServices, commandRegistry: PaneCommandRegistry, options: DeviceHandlerOptions = {}): void {
   deviceOptions = options;
   appServices = services;
@@ -910,6 +927,9 @@ function registerDeviceTabChannels(ipcMain: Pick<IpcMain, 'handle'>, services: A
     const target = targetId ? panelManager.getPanel(targetId) : undefined;
     if (!target || target.sessionId !== panel.sessionId || target.type !== 'terminal' || content === undefined) {
       throw new PaneError('ERR_DEVICE_STAGE_TARGET', 'That agent tab is gone from this Pane, so nothing was typed.', 'Open the agent tab again, then try once more.');
+    }
+    if (terminalPanelManager.showsQuestion(target.id)) {
+      throw new PaneError('ERR_DEVICE_STAGE_QUESTION', 'The agent in that tab is asking a question or showing a menu, where typed text could pick an answer, so nothing was typed.', 'Answer it first, then try once more.');
     }
     terminalPanelManager.writeToTerminal(target.id, stagedPromptText(content, terminalPanelManager.isBracketedPasteEnabled(target.id)));
     return true;

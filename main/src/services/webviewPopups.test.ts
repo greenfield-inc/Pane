@@ -28,6 +28,7 @@ function setup(registered: boolean, pageUrl = 'https://example.com/', extra: Par
       if (event === 'did-create-window') createdWindow = listener;
     }),
     once: vi.fn(),
+    executeJavaScriptInIsolatedWorld: vi.fn(),
   };
   const routing = {
     contextOf: vi.fn(() => (registered ? { panelId: 'panel-1', sessionId: 'session-1' } : undefined)),

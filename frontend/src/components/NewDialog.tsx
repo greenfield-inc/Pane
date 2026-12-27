@@ -6,6 +6,7 @@ import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStor
 import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useErrorStore } from '../stores/errorStore';
+import { useAsOpened } from '../hooks/useAsOpened';
 import { nextHostRestored } from '../hooks/useIPCEvents';
 import type { MachineSelectOutcome } from '../hooks/useMachines';
 import { nextOrchestrationSessionName } from '../../../shared/types/orchestrationSession';
@@ -45,6 +46,8 @@ export interface NewDialogProps {
   initialMode?: 'session' | 'pane';
   /** Create New only: opened from a project's +, so it starts on this computer with `defaultProjectId` picked. */
   fromProject?: boolean;
+  /** Create New only: counts the presses that asked for it, so one while it is open starts over as asked. */
+  request?: number;
   /** The repositories of the machine the app is on. */
   projects: Project[];
   defaultProjectId?: number;
@@ -166,6 +169,8 @@ export function NewDialog(props: NewDialogProps) {
 
 function ClassicNewDialog({ projects, defaultProjectId, machines: entries, onSwitchMachine, onClose }: NewDialogProps) {
   const [kind, setKind] = useState<'session' | 'pane'>('session');
+  const [openedProjectId] = useAsOpened(defaultProjectId);
+  const [openedOnSessionId] = useAsOpened(useOrchestrationSessionStore(state => state.selectedSessionId));
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [readAttempt, setReadAttempt] = useState(0);
   const [chosenRepository, setChosenRepository] = useState<{ machineId: string; id: number; name: string } | null>(null);
@@ -218,7 +223,7 @@ function ClassicNewDialog({ projects, defaultProjectId, machines: entries, onSwi
   const repository = repositories && (
     (chosenRepository?.machineId === machineId ? repositories.find(item => item.id === chosenRepository?.id) : undefined)
     ?? (chosenRepository ? repositories.find(item => item.name === chosenRepository.name) : undefined)
-    ?? (!onOtherMachine ? repositories.find(item => item.id === defaultProjectId) : undefined)
+    ?? (!onOtherMachine ? repositories.find(item => item.id === openedProjectId) : undefined)
     ?? repositories[0]);
   const environment = machine?.os ? ENVIRONMENT_BY_OS[machine.os] : undefined;
   const repositoriesError = otherRepositories?.machineId === machineId ? otherRepositories?.error : undefined;
@@ -296,7 +301,7 @@ function ClassicNewDialog({ projects, defaultProjectId, machines: entries, onSwi
           <Skeleton><Bone className="h-9 w-40 rounded-button" /></Skeleton>
         </ModalFooter>
       </>
-      : repository ? <CreatePaneForm key={machine.id} isOpen projectId={repository.id} projectName={repository.name} onClose={onClose} header={header}
+      : repository ? <CreatePaneForm key={machine.id} isOpen openedOnSessionId={openedOnSessionId} projectId={repository.id} projectName={repository.name} onClose={onClose} header={header}
         machineName={formMachineName} otherMachine={otherMachine} onSessionCreated={() => rememberNewMachine(machine.id)}
         onBranchDropdownOpenChange={setBranchDropdownOpen} onSubmittingChange={setIsSubmitting} repositoryPicker={
           <div className={cn('px-6 pt-4', repositoriesHold.reveal && 'skeleton-reveal')}>

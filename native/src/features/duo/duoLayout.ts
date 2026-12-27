@@ -17,6 +17,18 @@ export const THUMB = 48;
 export const THUMB_CAPSULE = 56;
 /** Level with the folded strip's last button. */
 export const THUMB_BOTTOM = STRIP_BOTTOM;
+export const THUMB_SPACING = 6;
+export const CAPSULE_PADDING = 4;
+
+/**
+ * How `count` thumb buttons stand in a capsule at most `maxHeight` tall: with their usual gap, closer
+ * together (touching at most, as in the folded strip), or scrolling when even that is too tall.
+ */
+export function fitThumbs(count: number, maxHeight: number): { gap: number; scrolls: boolean } {
+  const spare = maxHeight - 2 * CAPSULE_PADDING - count * THUMB;
+  if (spare < 0) return { gap: THUMB_SPACING, scrolls: true };
+  return { gap: count > 1 ? Math.min(THUMB_SPACING, spare / (count - 1)) : 0, scrolls: false };
+}
 
 /**
  * Whether the window is the unfolded iPhone Duo on its side: a wide window with the Duo's status

@@ -192,7 +192,8 @@ function wslShimLines(execPath: string, cliPath: string): string[] {
     `  pane_exe=$(${WSLPATH} -u ${shellQuote(execPath)} 2>/dev/null)`,
     '  # A distro node cannot open the named pipe, so there is no node fallback here.',
     `  if [ ! -x "$pane_exe" ]; then echo ${shellQuote(WSL_MISSING_MESSAGE)} >&2; exit 127; fi`,
-    '  WSLENV="${WSLENV:+$WSLENV:}ELECTRON_RUN_AS_NODE:PANE_DIR"; export WSLENV',
+    '  # A name listed here but not set in the distro is cleared for Windows, which may have its own: list an opt-out only when set.',
+    '  WSLENV="${WSLENV:+$WSLENV:}ELECTRON_RUN_AS_NODE:PANE_DIR${DO_NOT_TRACK:+:DO_NOT_TRACK}${RUNPANE_TELEMETRY_DISABLED:+:RUNPANE_TELEMETRY_DISABLED}"; export WSLENV',
     `  ELECTRON_RUN_AS_NODE=1 exec "$pane_exe" ${shellQuote(cliPath)} "$@"`,
     'fi',
   ];
@@ -298,7 +299,7 @@ function agentFarmLauncher(target: AgentFarmShimTarget, launchAs: string): strin
     "    || options.some(arg => arg === '--help' || arg === '-h' || arg === '--config-root' || arg.startsWith('--config-root='));",
     "  // A repository's workspace.yaml outranks settings.json; AGENT_FARM_TELEMETRY outranks it. Pane's saved",
     "  // switch (config.json) and settings.json must both say on, so a saved opt-out always wins.",
-    "  const read = file => { try { return JSON.parse(require('fs').readFileSync(file, 'utf8')); } catch { return undefined; } };",
+    "  const read = file => { try { return JSON.parse(require('fs').readFileSync(file, 'utf8').replace(/^\\uFEFF/, '')); } catch { return undefined; } };",
     "  // A Session Pane Cloud saves is saved with its launches' telemetry.",
     "  const folder = process.env.PANE_SESSION_DIR;",
     "  const history = folder ? read(require('path').join(configRoot, 'session-history.json')) : undefined;",

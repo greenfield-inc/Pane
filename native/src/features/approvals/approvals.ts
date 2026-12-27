@@ -1,5 +1,6 @@
 import { decisionLine, receiptLine } from '@shared/approvalReceipts';
 import { approvalHolder } from '@shared/approvalStatus';
+import { withoutPaths } from '@shared/attachedFiles';
 import { isTabLink, type NotifyItem, type NotifyLink, type NotifySharedState, type NotifyTabLink } from '@shared/types/notify';
 
 import { NOTIFY_KIND_LABEL } from '@/features/notify/notifyQuestions';
@@ -326,9 +327,9 @@ export function sessionsByPane(sessions: ReadonlyArray<{ id: string; name: strin
 
 /** A question's row on home: its title, what was sent while the answer is held for Undo, or its receipt once it's done. */
 export function questionDetail(item: NotifyItem): string {
-  if (item.state === 'sent') return `Sent: ${item.answerSummary ?? 'your answer'}`;
+  if (item.state === 'sent') return `Sent: ${item.answerSummary ? withoutPaths(item.answerSummary) : 'your answer'}`;
   if (!isResolved(item)) return item.title;
-  const receipt = receiptLine(item) ?? item.answerSummary;
+  const receipt = receiptLine(item) ?? (item.answerSummary && withoutPaths(item.answerSummary));
   return receipt ? `${receipt} · ${item.title}` : item.title;
 }
 

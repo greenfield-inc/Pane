@@ -115,6 +115,30 @@ test.describe('Feedback entry points', () => {
     await expect(dialog.getByRole('alert')).toContainText('GitHub CLI is not authenticated.');
   });
 
+  test('Esc keeps feedback that was not sent, Cancel drops it, and a sent one is gone', async ({ page }) => {
+    await bootApp(page);
+    const dialog = page.getByRole('dialog', { name: 'Send feedback' });
+    const open = async () => {
+      await expect(dialog).toBeHidden();
+      await page.getByRole('button', { name: 'Feedback', exact: true }).click();
+    };
+    await open();
+    await dialog.locator('textarea').fill('The sidebar jumps when I rename a Pane.');
+    await page.keyboard.press('Escape');
+    await open();
+    await expect(dialog.locator('textarea')).toHaveValue('The sidebar jumps when I rename a Pane.');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await open();
+    await expect(dialog.locator('textarea')).toHaveValue('');
+
+    await dialog.locator('textarea').fill('Another one.');
+    await dialog.getByRole('button', { name: 'Submit feedback' }).click();
+    await expect(dialog.getByText('Feedback submitted')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await open();
+    await expect(dialog.locator('textarea')).toHaveValue('');
+  });
+
   test('settings General exposes the feedback entry and opens the same dialog', async ({ page }, testInfo) => {
     await bootApp(page);
     await collapseSidebar(page);

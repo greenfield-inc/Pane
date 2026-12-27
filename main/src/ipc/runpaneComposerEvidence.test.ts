@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assessComposerEvidence, isSlashCommandInput, looksLikePendingComposer } from './runpaneComposerEvidence';
+import { assessComposerEvidence, hasConfiguredCodexScreen, isSlashCommandInput, looksLikePendingComposer } from './runpaneComposerEvidence';
 
 const stagedText = '/do TM-x';
 
@@ -29,6 +29,25 @@ describe('looksLikePendingComposer', () => {
     ['ordinary output', 'normal output without markers\n[Some other bracket]', false],
   ])('%s → %s', (_label, text, expected) => {
     expect(looksLikePendingComposer(text)).toBe(expected);
+  });
+});
+
+describe('hasConfiguredCodexScreen', () => {
+  const rule = '─'.repeat(78);
+  /** Codex 0.177's bottom rows: its framed input box, its status, then the shortcuts. */
+  const framed = (draft: string[], status: string[]) =>
+    ['  >_ OpenAI Codex (v0.177.0)', '', rule, ...draft, rule, ...status, '  ← for agents · ? for shortcuts     ⚠ 7 warnings · f2 to view'].join('\n');
+  const empty = ['› Ask Codex to do anything'];
+
+  it.each([
+    ['a framed input box over its status', framed(empty, ['  GPT-6.2-Astra low · ~/repo']), true],
+    ['a status wrapped over three rows', framed(empty, ['  GPT-6.2-Sol low · /mnt/c/Users/me/projects/', '  a-folder-with-a-long-name/__orchestration_session_afccfc9c-', '  6aa1-49ae-898c-25ef7cf4a13c__']), true],
+    ['a frame whose status is still empty', framed(empty, ['']), false],
+    ['a frame with no status row', framed(empty, []), false],
+    ['a model named only in the framed draft', framed(['› Compare these models:', '  gpt-5.6 high'], ['']), false],
+    ['a model named in output above, with no frame', '• Ran it\n  gpt-5.6 high\n  and more output\n› Ask Codex to do anything\n  ? for shortcuts', false],
+  ])('reads %s', (_label, text, expected) => {
+    expect(hasConfiguredCodexScreen(text)).toBe(expected);
   });
 });
 

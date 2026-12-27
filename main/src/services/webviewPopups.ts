@@ -1,4 +1,5 @@
 import type { BrowserWindow, BrowserWindowConstructorOptions, WebContents } from 'electron';
+import { watchForBlockPage } from './browser/blockPage';
 import { appLinkOrNull, externalUrlOrNull } from '../utils/externalUrl';
 
 interface WebviewPopupRouting {
@@ -14,8 +15,9 @@ interface WebviewPopupRouting {
   /**
    * The tab reached a sign-in that refuses to run inside apps and stayed where it was: it says so,
    * with Open this page in your browser for `url`, the page the person was on (a popup's opener).
+   * `blocked`: the tab's page itself came back as a bot check's block page.
    */
-  refuseSignIn(request: { url: string; site: string; panelId: string | undefined }): void;
+  refuseSignIn(request: { url: string; site: string; panelId: string | undefined; blocked?: true }): void;
   /**
    * How a sign-in popup from this tab opens when it becomes a tab beside its opener (a page nobody
    * sees on this screen: another screen streams it, or the host has no window), or undefined for a
@@ -87,7 +89,7 @@ type NavigationEvent = { preventDefault: () => void };
  * embedded browser stop there, with a line offering the system browser.
  */
 export function routeWebviewPopups(
-  wvContents: Pick<WebContents, 'id' | 'getURL' | 'setWindowOpenHandler' | 'on' | 'once'>,
+  wvContents: Pick<WebContents, 'id' | 'getURL' | 'setWindowOpenHandler' | 'on' | 'once' | 'executeJavaScriptInIsolatedWorld'>,
   routing: WebviewPopupRouting,
 ): void {
   const panelId = () => routing.contextOf(wvContents.id)?.panelId;
@@ -105,6 +107,10 @@ export function routeWebviewPopups(
     return true;
   };
 
+  watchForBlockPage(wvContents, () => {
+    const url = wvContents.getURL();
+    routing.refuseSignIn({ url, site: new URL(url).host, panelId: panelId(), blocked: true });
+  });
   wvContents.on('will-navigate', (event, url) => {
     if (followPaneLink(wvContents.getURL(), url, routing)) event.preventDefault();
     else leaveFor(event, url);

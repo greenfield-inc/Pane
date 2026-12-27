@@ -15,7 +15,7 @@ import { cn } from '../../utils/cn';
 import { isImeComposing } from '../../utils/ime';
 import { DialogComposerMenu } from '../chatTab/ChatComposerMenu';
 import { ComposerHighlight } from '../chatTab/ComposerHighlight';
-import { menuCommands } from '../chatTab/chatCommands';
+import { menuCommands } from '../../../../shared/chatCommands';
 import { useComposerMenu } from '../chatTab/useComposerMenu';
 import { Button } from '../ui/Button';
 import { Checkbox, Input } from '../ui/Input';
@@ -338,12 +338,13 @@ function useWhen({ when: typed, alternate }: TriggerDraft, change: (fields: Part
     const [problem, ...ways] = STOP_PROBLEMS[stopProblem];
     return refused(problem, ways.map((way: TriggerStops) => ({ label: withStops('', way).replace("'", '’'), words: withStops(when, { limit: stops.limit, ...way }) })));
   }
-  if (saved && (!when || when === savedWords)) return saved.at !== undefined && triggerStopsWords(stops) ? once() : { ...box, ...stops, reading: saved };
-  const result = readTriggerWhen(when, { now, zone: zone ?? undefined, morningMinutes });
-  if ('problem' in result) {
-    const [problem, ...times] = TIME_PROBLEMS[result.problem];
-    return refused(problem, times.map(words => ({ label: words, words })));
+  if (saved && (!when || when === savedWords)) {
+    // A time that has passed sends nothing, so it has to be picked again; a run still waiting for its agent keeps its time.
+    if (saved.at !== undefined && saved.at <= now && !trigger?.waiting) return refusedTime('past');
+    return saved.at !== undefined && triggerStopsWords(stops) ? once() : { ...box, ...stops, reading: saved };
   }
+  const result = readTriggerWhen(when, { now, zone: zone ?? undefined, morningMinutes });
+  if ('problem' in result) return refusedTime(result.problem);
   const { readings } = result;
   const count = readings.length;
   const reading = readings[alternate % count] ?? readings[0];
@@ -352,6 +353,11 @@ function useWhen({ when: typed, alternate }: TriggerDraft, change: (fields: Part
     ...box, ...stops, reading,
     other: count > 1 ? readings[(alternate + 1) % count] : undefined, takeOther: () => change({ alternate: (alternate + 1) % count }),
   };
+
+  function refusedTime(why: TriggerWhenProblem) {
+    const [problem, ...times] = TIME_PROBLEMS[why];
+    return refused(problem, times.map(words => ({ label: words, words })));
+  }
 
   function once() {
     return refused('That runs once, so it stops by itself.', [{ label: when, words: when }, { label: 'daily at 9', words: withStops('daily at 9', stops) }]);

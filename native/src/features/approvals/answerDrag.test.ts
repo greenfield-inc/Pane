@@ -8,6 +8,7 @@ import { dragSideways, drawn, drawTouchable, slippedTap, tap } from '@/testing/t
 const did = vi.hoisted((): string[] => []);
 const tabRows = vi.hoisted((): object[] => []);
 
+vi.mock('./CommentFiles', () => ({ CommentFiles: 'CommentFiles' }));
 vi.mock('react-native', async () => ({
   AccessibilityInfo: { announceForAccessibility: () => undefined, isScreenReaderEnabled: () => Promise.resolve(false), addEventListener: () => ({ remove: () => undefined }) },
   ActivityIndicator: () => null, RefreshControl: () => null, ScrollView: 'RCTView', View: 'RCTView', Pressable: (await import('@/testing/touch')).Pressable,

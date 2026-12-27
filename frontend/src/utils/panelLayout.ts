@@ -174,8 +174,8 @@ export function addPanelToGroup(
  * Where a tab created outside this client's own menu goes, without showing it. A tab that replaces
  * another (Switch to chat) goes right after it, so it holds that tab's slot once that tab closes.
  */
-export function placeCreatedPanel(root: PanelLayoutNode, focusedGroupId: string, panel: Pick<ToolPanel, 'id' | 'metadata'>): PanelLayoutNode {
-  if (panel.metadata?.openPlacement === 'split') return placePanelInSplit(root, panel.id, false);
+export function placeCreatedPanel(root: PanelLayoutNode, focusedGroupId: string, panel: Pick<ToolPanel, 'id' | 'metadata'>, chatId?: string): PanelLayoutNode {
+  if (panel.metadata?.openPlacement === 'split') return placePanelInSplit(root, panel.id, false, chatId);
   const replaced = panel.metadata?.replacesPanelId;
   const group = replaced ? findGroupContainingPanel(root, replaced) : null;
   if (!replaced || !group || allPanelIds(root).includes(panel.id)) return addPanelToGroup(root, focusedGroupId, panel.id, { activate: false });
@@ -212,18 +212,29 @@ export function applyPanelReplacements(root: PanelLayoutNode, panels: ReadonlyAr
   return next;
 }
 
+/** The conversation's group: the one holding `chatId`, or the primary group where no tab is the conversation. */
+function chatGroup(root: PanelLayoutNode, chatId?: string): PanelGroupNode {
+  return (chatId && findGroupContainingPanel(root, chatId)) || primaryGroup(root);
+}
+
+/** The groups on the right side (the last column of a side-by-side root), without the conversation's. */
+function rightGroups(root: PanelLayoutNode, chatId?: string): PanelGroupNode[] {
+  const right = root.type === 'split' && root.direction === 'row' ? root.children.at(-1) : undefined;
+  const chat = chatGroup(root, chatId);
+  return right ? allGroups(right).filter(group => group.id !== chat.id) : [];
+}
+
 /**
- * Open a panel beside the primary group: as a tab in the last other group, or
- * in a new right-hand group when the layout has only one. Idempotent like
+ * Open a panel on the right side: as a tab in its last group, or in a new
+ * right-hand column when there is none beside the conversation. Idempotent like
  * addPanelToGroup.
  */
-export function placePanelInSplit(root: PanelLayoutNode, panelId: string, activate = true): PanelLayoutNode {
+export function placePanelInSplit(root: PanelLayoutNode, panelId: string, activate = true, chatId?: string): PanelLayoutNode {
   if (allPanelIds(root).includes(panelId)) return root;
-  const primary = primaryGroup(root);
-  const side = allGroups(root).filter(group => group.id !== primary.id).pop();
-  return side
-    ? addPanelToGroup(root, side.id, panelId, { activate })
-    : splitGroup(root, primary.id, panelId, 'row', true);
+  const side = rightGroups(root, chatId).pop();
+  if (side) return addPanelToGroup(root, side.id, panelId, { activate });
+  const column: PanelGroupNode = { type: 'group', id: newId(), panelIds: [panelId], activePanelId: panelId };
+  return normalize({ type: 'split', id: newId(), direction: 'row', children: [root, column], sizes: [0.5, 0.5] });
 }
 
 /**
@@ -261,19 +272,33 @@ export function sessionTodosTabId(sessionId: string): string {
 }
 
 /**
- * Show a panel beside the primary group for an agent's split request. Unlike
- * placePanelInSplit, a tab already in the primary group moves out to the side
- * group (shown there), unless it is that group's only tab. A tab already in a
- * side group stays where it is.
+ * Show a panel on the right side for an agent's split request. Unlike
+ * placePanelInSplit, a tab that is anywhere else moves there, unless it is the
+ * conversation or the only tab in its group. A tab already there stays where it is.
  */
-export function showPanelInSplit(root: PanelLayoutNode, panelId: string): PanelLayoutNode {
-  const primary = primaryGroup(root);
-  if (!primary.panelIds.includes(panelId)) return placePanelInSplit(root, panelId);
-  if (primary.panelIds.length === 1) return root;
-  const side = allGroups(root).filter(group => group.id !== primary.id).pop();
-  return side
-    ? movePanel(root, panelId, { groupId: side.id, index: side.panelIds.length })
-    : movePanel(root, panelId, { groupId: primary.id, edge: 'right' });
+export function showPanelInSplit(root: PanelLayoutNode, panelId: string, chatId?: string): PanelLayoutNode {
+  const chat = chatGroup(root, chatId);
+  if (panelId === chatId || (chat.panelIds.length === 1 && chat.panelIds[0] === panelId)) return root;
+  if (rightGroups(root, chatId).some(group => group.panelIds.includes(panelId))) return root;
+  return placePanelInSplit(removePanelFromLayout(root, panelId) ?? root, panelId, true, chatId);
+}
+
+/**
+ * Bring a page an agent opened forward on the right side. Focus stays in the group that has it, so the
+ * keys keep going where the person types.
+ */
+export function showPageBeside(layout: SessionPanelLayout, page: Pick<ToolPanel, 'id' | 'metadata'>, chatId?: string): SessionPanelLayout {
+  const shown = activatePanelInLayout({ ...layout, root: showPanelInSplit(layout.root, page.id, chatId) }, page.id);
+  return { ...shown, focusedGroupId: layout.focusedGroupId, shownAt: page.metadata.shownAt ?? layout.shownAt };
+}
+
+/** Bring forward the pages agents opened since this desktop last showed the layout, the newest last. The same layout when there are none. */
+export function showWaitingPages(layout: SessionPanelLayout, panels: ReadonlyArray<Pick<ToolPanel, 'id' | 'metadata'>>, chatId?: string): SessionPanelLayout {
+  const seen = layout.shownAt ?? '';
+  const at = (panel: Pick<ToolPanel, 'metadata'>) => panel.metadata?.shownAt ?? '';
+  return panels.filter(panel => at(panel) > seen)
+    .sort((a, b) => (at(a) < at(b) ? -1 : 1))
+    .reduce((current, page) => showPageBeside(current, page, chatId), layout);
 }
 
 // ---------------------------------------------------------------------------
@@ -501,6 +526,7 @@ export function reconcile(
   layout: SessionPanelLayout,
   livePanelIds: string[],
   splitPanelIds: ReadonlySet<string> = new Set(),
+  chatId?: string,
 ): ReconciledPanelLayout {
   const liveSet = new Set(livePanelIds);
   let changed = false;
@@ -546,7 +572,7 @@ export function reconcile(
   for (const id of unassigned) {
     if (!splitPanelIds.has(id)) continue;
     changed = true;
-    root = placePanelInSplit(root, id, false);
+    root = placePanelInSplit(root, id, false, chatId);
   }
   if (orphans.length > 0) {
     changed = true;

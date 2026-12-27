@@ -1,3 +1,4 @@
+import { TERMINAL_NEWLINE_SEQUENCE } from '../../../../shared/terminal/terminalKeyPolicy';
 import { isPrintable } from './input';
 import type {
   InterceptHandler,
@@ -8,6 +9,8 @@ import type {
 interface TerminalInterceptorOptions {
   onStateChange: (state: InterceptorState) => void;
   onFlush: (data: string) => void;
+  /** The character the screen shows right before the cursor, for when the keys alone don't tell; '' for none. */
+  characterBeforeCursor: () => string;
 }
 
 interface InterceptorInput {
@@ -44,6 +47,20 @@ function interceptorInput(data: string): InterceptorInput {
   return { data, key };
 }
 
+/** What a shell prompt ends with; cmd.exe, for one, puts no space after its `>`. */
+const PROMPT_ENDS = ['>', '$', '#', '%'];
+
+/** Chinese and Japanese put no space between words, so an @ behind one of these starts a word. Full-width punctuation too. */
+const UNSPACED_TEXT = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/u;
+
+/** What input leaves right before the cursor: a character, '' for a new line, or null when only the screen can tell. */
+function lastTypedCharacter(data: string): string | null {
+  // Enter, Shift+Enter, Ctrl+C and Ctrl+U leave an empty line.
+  if (['\r', '\n', TERMINAL_NEWLINE_SEQUENCE, '\x03', '\x15'].includes(data)) return '';
+  const last = [...data].at(-1) ?? '';
+  return data.startsWith('\x1b') || last < ' ' || last === '\x7f' ? null : last;
+}
+
 export class TerminalInterceptor {
   private handlers: Map<string, InterceptHandler> = new Map();
   private active: boolean = false;
@@ -52,13 +69,20 @@ export class TerminalInterceptor {
   private buffer: string = ''; // printable chars only (trigger + filter text) — flushed on cancel
   private filterBuffer: string = ''; // just the filter text (after trigger)
   private consumedWin32Keys = new Set<number>();
+  /**
+   * The last character typed on this line: '' at its start, null when only the screen can tell, as after an arrow or Tab,
+   * or in a terminal that is drawn again with text already on its line.
+   */
+  private typedBefore: string | null = null;
 
   private readonly _onStateChange: (state: InterceptorState) => void;
   private readonly _onFlush: (data: string) => void;
+  private readonly characterBeforeCursor: () => string;
 
   constructor(options: TerminalInterceptorOptions) {
     this._onStateChange = options.onStateChange;
     this._onFlush = options.onFlush;
+    this.characterBeforeCursor = options.characterBeforeCursor;
   }
 
   registerHandler(trigger: string, handler: InterceptHandler): void {
@@ -72,11 +96,21 @@ export class TerminalInterceptor {
     }
     if (data === null) return { consumed: false };
     const result = this.handleTextInput(data);
+    if (!result.consumed) this.typedBefore = lastTypedCharacter(data);
     if (key !== undefined) {
       if (result.consumed) this.consumedWin32Keys.add(key);
       else this.consumedWin32Keys.delete(key);
     }
     return result;
+  }
+
+  /**
+   * Pane is about to send this to the terminal itself: Shift+Enter, a controller's Send or key pad. An @ the
+   * open list holds was typed before it, so it goes first.
+   */
+  noteSentByPane(data: string): void {
+    this.forceCancel();
+    this.typedBefore = lastTypedCharacter(data);
   }
 
   private handleTextInput(data: string): InterceptResult {
@@ -85,6 +119,9 @@ export class TerminalInterceptor {
       if (handler === undefined) {
         return { consumed: false };
       }
+
+      // Inside a word it is that word's own character: foo@2, git@github.com, HEAD@{1}.
+      if (this.isInsideWord()) return { consumed: false };
 
       const activated = handler.onActivate();
       if (!activated) {
@@ -123,7 +160,7 @@ export class TerminalInterceptor {
         // key, let the caller forward the original paste, IME or control input.
         const toFlush = this.buffer;
         this.deactivate();
-        this._onFlush(toFlush);
+        this.flush(toFlush);
         return { consumed: action.consumeInput ?? false };
       }
 
@@ -133,17 +170,24 @@ export class TerminalInterceptor {
         return { consumed: true };
 
       case 'execute':
+        // The paste lands in the terminal later.
+        this.typedBefore = null;
         this.deactivate();
         return { consumed: true };
 
       case 'update':
-        if (isPrintable(data)) {
-          this.buffer += data;
-        }
+        // What a cancel sends: an erased letter must not come back.
+        this.buffer = `${this.activeTrigger ?? ''}${action.buffer}`;
         this.filterBuffer = action.buffer;
         this.notifyStateChange();
         return { consumed: true };
     }
+  }
+
+  private isInsideWord(): boolean {
+    const before = this.typedBefore ?? this.characterBeforeCursor();
+    if (before.trim() === '' || UNSPACED_TEXT.test(before)) return false;
+    return this.typedBefore !== null || !PROMPT_ENDS.includes(before);
   }
 
   notifyStateChange(): void {
@@ -160,7 +204,12 @@ export class TerminalInterceptor {
     if (!this.active) return;
     const toFlush = this.buffer;
     this.deactivate();
-    this._onFlush(toFlush);
+    this.flush(toFlush);
+  }
+
+  private flush(text: string): void {
+    this.typedBefore = lastTypedCharacter(text);
+    this._onFlush(text);
   }
 
   deactivate(): void {

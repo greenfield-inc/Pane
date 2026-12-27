@@ -1102,9 +1102,20 @@ test('an unknown toolset stops the server with the valid names', () => {
 });
 
 test('a saved toolset Pane retired still starts and serves the rest', async () => {
-  const tools = await withMcpClient(async (client) => (await client.listTools()).tools, { args: ['--toolsets', 'git,profiles,autopilot'] });
+  const tools = await withMcpClient(async (client) => (await client.listTools()).tools, { args: ['--toolsets', 'git,loops,profiles,autopilot'] });
   assert.ok(tools.some((tool) => tool.name === 'panes_commit'));
-  assert.ok(!tools.some((tool) => tool.name.startsWith('profiles_') || tool.name.startsWith('autopilot_')));
+  assert.ok(!tools.some((tool) => /^(?:loops|profiles|autopilot)_/.test(tool.name)));
+});
+
+test('a retired toolset is named in a note, and a current one is not', () => {
+  const start = (toolsets) => require('node:child_process').spawnSync(process.execPath, [dist('cli.js'), 'mcp', '--toolsets', toolsets], {
+    encoding: 'utf8', input: '', env: { ...process.env, RUNPANE_TELEMETRY_DISABLED: '1' },
+  });
+  const old = start('core,loops');
+  assert.equal(old.status, 0);
+  assert.equal(old.stdout, '');
+  assert.match(old.stderr, /no longer has these toolsets: loops\. The others still load/);
+  assert.equal(start('core,git').stderr, '');
 });
 
 test('a tool outside the served toolsets says which toolset has it', async () => {
