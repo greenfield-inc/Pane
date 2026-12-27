@@ -10148,6 +10148,47 @@ describe('runpane IPC handlers', () => {
       });
     });
 
+    it('lists a process running from the worktree in a dry run, but not one in a sibling folder', async () => {
+      const repoPath = createTempGitRepo('stray-dry-run-repo');
+      execFileSync('git', ['commit', '--allow-empty', '-m', 'init'], { cwd: repoPath, stdio: 'ignore' });
+      const sibling = `${repoPath}-2`;
+      fs.mkdirSync(sibling);
+      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60000)'], { cwd: repoPath, stdio: 'ignore', windowsHide: true });
+      const siblingChild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60000)'], { cwd: sibling, stdio: 'ignore', windowsHide: true });
+      await Promise.all([once(child, 'spawn'), once(siblingChild, 'spawn')]);
+      const stop = async (running: typeof child) => {
+        if (running.exitCode !== null || running.signalCode !== null) return;
+        const exited = once(running, 'exit');
+        running.kill('SIGKILL');
+        await exited;
+      };
+      try {
+        const cleanSession: Session = { ...session, worktreePath: repoPath };
+        // SAFETY: The archive path reads only these session-manager methods from the test double.
+        const services = createServices({
+          sessionManager: {
+            ...createServices().sessionManager,
+            getSession: vi.fn(() => cleanSession),
+            getProjectContext: vi.fn(() => ({ commandRunner: new CommandRunner({ path: repoPath }) })),
+          } as never,
+          archiveProgressManager: new ArchiveProgressManager(),
+        } as never);
+        const registry = createRegistry(services);
+        registerSessionsDeleteStub(registry, services);
+
+        const result = await registry.invoke('runpane:panes:archive', [{ paneId: session.id, dryRun: true }]);
+        // SAFETY: The dry-run archive result is the object this test inspects.
+        const listed = (result as { strayProcesses?: Array<{ pid: number }> }).strayProcesses ?? [];
+
+        expect(listed.map(process => process.pid)).toContain(child.pid);
+        expect(listed.map(process => process.pid)).not.toContain(siblingChild.pid);
+        expect(listed.map(process => process.pid)).not.toContain(process.pid);
+      } finally {
+        await Promise.all([stop(child), stop(siblingChild)]);
+        fs.rmSync(sibling, { recursive: true, force: true });
+      }
+    }, 60000);
+
     it('archives a clean pane and waits for worktree cleanup to complete', async () => {
       const repoPath = createTempGitRepo('clean-repo');
       execFileSync('git', ['commit', '--allow-empty', '-m', 'init'], { cwd: repoPath, stdio: 'ignore' });

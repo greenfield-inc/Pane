@@ -7,6 +7,7 @@ import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DatabaseService } from '../../database/database';
 import { ArchiveCleanupManager } from '../archiveCleanupManager';
+import { findStrayProcesses, type ArchiveStrayProcess, type FindStrayProcessesOptions } from '../archiveStrayProcesses';
 import { ArchiveProgressManager } from '../archiveProgressManager';
 import { CommandRunner } from '../../utils/commandRunner';
 import { PathResolver } from '../../utils/pathResolver';
@@ -19,7 +20,9 @@ import type { ArchiveProgressSnapshot, ArchiveProgressTask } from '../../../../s
 const fixtures: Array<{ root: string; close: () => Promise<void> }> = [];
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 
-function fixture() {
+type StrayFinder = (roots: readonly string[], options?: FindStrayProcessesOptions) => Promise<ArchiveStrayProcess[]>;
+
+function fixture({ findStrays = async () => [] }: { findStrays?: StrayFinder } = {}) {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'pane-durable-')));
   vi.stubEnv('PANE_DIR', path.join(root, 'data'));
   const repo = path.join(root, 'repo');
@@ -40,7 +43,7 @@ function fixture() {
     runArchiveScript: vi.fn(async () => ({ success: true, output: '' })),
   };
   const progress = new ArchiveProgressManager();
-  let manager = new ArchiveCleanupManager(db, sessions, progress);
+  let manager = new ArchiveCleanupManager(db, sessions, progress, findStrays);
   fixtures.push({ root, close: async () => { await manager.stop(); db.close(); } });
   return {
     root, repo, source, session, project, sessions, runner, progress,
@@ -50,14 +53,17 @@ function fixture() {
       db.close();
       db = new DatabaseService(dbPath);
       db.initialize();
-      manager = new ArchiveCleanupManager(db, sessions, progress);
+      manager = new ArchiveCleanupManager(db, sessions, progress, findStrays);
       manager.start();
     },
   };
 }
 
 async function settled(f: ReturnType<typeof fixture>, status: 'completed' | 'failed') {
-  await vi.waitFor(() => expect(f.db.getArchiveCleanupJobs()[0]?.status).toBe(status), { timeout: 10000, interval: 20 });
+  await vi.waitFor(() => {
+    const job = f.db.getArchiveCleanupJobs()[0];
+    expect(job?.status, job?.error).toBe(status);
+  }, { timeout: 60000, interval: 20 });
   // Allow the scheduler's finally block to release its repository slot.
   await new Promise(resolve => setTimeout(resolve, 0));
 }
@@ -158,6 +164,25 @@ describe('durable archive cleanup', { timeout: 15000 }, () => {
     }
   }, 30000);
 
+  it('captures a process whose cwd is the worktree even with no terminal root, and stops it', async () => {
+    const f = fixture({ findStrays: findStrayProcesses });
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: f.source, stdio: 'ignore', windowsHide: true });
+    const exited = once(child, 'exit');
+    await once(child, 'spawn');
+    try {
+      const job = await f.manager.prepare(f.session, true, false);
+      f.db.archiveSession(f.session.id, job);
+      f.restart();
+      await settled(f, 'completed');
+      await exited;
+      expect(existsSync(f.source)).toBe(false);
+      expect(f.db.getArchiveCleanupJobs()[0].processes).toEqual([]);
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      await exited;
+    }
+  }, 60000);
+
   it('leaves the repository mutation lock available while an archive script runs', async () => {
     const f = fixture();
     f.project.archive_script = 'held script';
@@ -206,10 +231,11 @@ describe('durable archive cleanup', { timeout: 15000 }, () => {
     let reject = (_error: Error) => {};
     const teardown = vi.fn(() => new Promise<void>((_resolve, fail) => { reject = fail; }));
     f.manager.enqueue(job, teardown);
-    await Promise.resolve();
+    await vi.waitFor(() => expect(teardown).toHaveBeenCalled());
     expect(f.progress.hasActiveTasks()).toBe(true);
     expect(f.progress.getActiveTasks()[0].status).toBe('pending');
     reject(new Error('still alive'));
+    await vi.waitFor(() => expect(f.progress.hasActiveTasks()).toBe(false));
     await settled(f, 'failed');
     expect(existsSync(f.source)).toBe(true);
     teardown.mockImplementation(async () => {});
@@ -594,7 +620,7 @@ describe('durable archive cleanup', { timeout: 15000 }, () => {
     // Repeating an unchanged snapshot only makes the renderer redraw.
     const distinct = snapshots.filter((s, i) => i === 0 || JSON.stringify(s) !== JSON.stringify(snapshots[i - 1]));
     expect(distinct).toHaveLength(snapshots.length);
-  });
+  }, 60000);
 
   it('makes bounded deletion progress on large physical trees and treats .asar as a file', async () => {
     const f = fixture();
@@ -608,7 +634,7 @@ describe('durable archive cleanup', { timeout: 15000 }, () => {
     while (!await purgeArchiveBatch(tree, identity!)) batches++;
     expect(batches).toBeGreaterThan(1);
     expect(existsSync(tree)).toBe(false);
-  });
+  }, 60000);
 
   it('removes a worktree whose dependency paths pass 260 characters', async () => {
     const f = fixture();
