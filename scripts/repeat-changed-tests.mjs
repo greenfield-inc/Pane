@@ -48,10 +48,9 @@ export function plan(changedFiles) {
   return suites;
 }
 
-/** How often `seconds` of tests fit the budget: PASSES, or fewer for slow specs, and never under 2. */
+/** How often `seconds` of tests fit the budget, up to PASSES. */
 export function passesFor(seconds, budgetMinutes = BUDGET_MINUTES) {
-  const fit = Math.floor((budgetMinutes * 60 * WORKERS) / Math.max(seconds, 1));
-  return Math.min(PASSES, Math.max(2, fit));
+  return Math.min(PASSES, Math.floor((budgetMinutes * 60 * WORKERS) / Math.max(seconds, 1)));
 }
 
 function changedTests() {
@@ -105,6 +104,10 @@ function runBrowser() {
     const seconds = tests.reduce((sum, test) => sum + (durations.tests?.[`${test.file} › ${test.title}`] ?? durations.files?.[test.file] ?? durations.default), 0);
     const passes = passesFor(seconds);
     for (const file of files) left.delete(file);
+    if (passes < 2) {
+      say(`Not repeated (about ${Math.round(seconds)} s of tests a pass, so two would not fit ${BUDGET_MINUTES} minutes): ${files.join(', ')}. Changing fewer specs in one pull request repeats them.`);
+      continue;
+    }
     if (!run(['playwright', 'test', `--config=${config}`, `--repeat-each=${passes}`, ...files])) fail(`${files.join(', ')} failed at least once in ${passes} passes (${config}).`);
     else say(`Passed ${passes} times${passes < PASSES ? ` (about ${Math.round(seconds)} s of tests a pass, so ${PASSES} would not fit ${BUDGET_MINUTES} minutes)` : ''}: ${files.join(', ')} (${config}).`);
   }

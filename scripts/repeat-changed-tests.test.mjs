@@ -23,11 +23,11 @@ test("sends the phone app's Kotlin tests to no Vitest run", () => {
   assert.deepEqual(plan(['native/modules/pane-content/android/src/test/java/PaneTest.kt']).vitest, {});
 });
 
-test('repeats 10 times, fewer for specs too slow for the time budget, and always more than once', () => {
+test('repeats 10 times, or as often as slower specs fit the time budget', () => {
   assert.equal(passesFor(30, 12), 10);
   // 12 minutes on 3 workers is 2,160 s of tests: four passes of 500 s.
   assert.equal(passesFor(500, 12), 4);
-  assert.equal(passesFor(5_000, 12), 2);
+  assert.equal(passesFor(1_500, 12), 1);
 });
 
 test('plan prints what the job reads from $GITHUB_OUTPUT', () => {

@@ -994,7 +994,7 @@ jobs:
     - name: Find changed tests
       id: plan
       if: github.event_name == 'pull_request'
-      run: node scripts/repeat-changed-tests.mjs plan | tee -a "$GITHUB_OUTPUT"
+      run: node scripts/repeat-changed-tests.mjs plan >> "$GITHUB_OUTPUT"
 
     - name: Setup Node.js and pnpm
       if: steps.plan.outputs[matrix.suite] == 'true'
