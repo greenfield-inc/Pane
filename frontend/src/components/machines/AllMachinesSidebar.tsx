@@ -43,6 +43,7 @@ import { ProfilesNavRow } from '../profiles/ProfilesNavRow';
 import { paneIconColor } from '../../utils/paneIconColor';
 import { offlineStart, useAllMachinesStore } from '../../stores/allMachinesStore';
 import { useAllMachinesTree } from '../../hooks/useAllMachinesTree';
+import { useLeaveMainAreaPage } from '../../hooks/useMainAreaPage';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
@@ -875,14 +876,8 @@ export function MachineOfflineView({ onMachineDetails }: { onMachineDetails: () 
   const notice = useAllMachinesStore((state) => state.offlineNotice);
   const { views } = useAllMachinesTree();
   const machines = useAllMachinesStore((state) => state.machines);
-  // Opening anything else leaves this notice.
-  useEffect(() => {
-    if (!notice) return undefined;
-    const leave = () => useAllMachinesStore.setState({ offlineNotice: null });
-    const stopNavigation = useNavigationStore.subscribe(leave);
-    const stopSessions = useSessionStore.subscribe((state, before) => { if (state.activeSessionId !== before.activeSessionId) leave(); });
-    return () => { stopNavigation(); stopSessions(); };
-  }, [notice]);
+  const leave = () => useAllMachinesStore.setState({ offlineNotice: null });
+  useLeaveMainAreaPage({ onClose: leave, connectionNotice: 'failed' });
   if (!notice) return null;
   const view = views.find((item) => item.machine.id === notice.machineId);
   const machine = view?.machine ?? { id: notice.machineId, name: notice.machineId, os: null, slot: 0, letters: machineLetter(notice.machineId) };
@@ -901,6 +896,7 @@ export function MachineOfflineView({ onMachineDetails }: { onMachineDetails: () 
           <RefreshCw className="mr-1.5 h-4 w-4" />Retry now
         </Button>
         <Button variant="ghost" onClick={onMachineDetails}>Machine details</Button>
+        <Button variant="secondary" onClick={leave}>Close</Button>
       </div>
     </div>
   );

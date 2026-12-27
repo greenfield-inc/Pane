@@ -298,6 +298,7 @@ export class API {
       'setGlassesOrigin',
       'saveTailnetMachine',
       'runCheckFix',
+      'dismissCheck',
       'cancelSwitch',
     ),
 
