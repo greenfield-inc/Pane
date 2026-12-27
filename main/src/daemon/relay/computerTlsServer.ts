@@ -90,7 +90,8 @@ export function createComputerTlsServer(options: ComputerTlsServerOptions): Comp
     socket.on('close', () => upstream.destroy());
     upstream.on('close', () => {
       if (localPort !== undefined && clients.get(localPort) === client) clients.delete(localPort);
-      socket.destroy();
+      // Pane closes its side as soon as it has answered; the client may still be receiving the end of the reply.
+      socket.destroySoon();
     });
   };
 
