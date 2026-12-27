@@ -53,6 +53,7 @@
         "chokidar",
         "croner",
         "electron-updater",
+        "koffi",
         "smol-toml",
         "tldts",
         "ws",

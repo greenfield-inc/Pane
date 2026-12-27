@@ -4,6 +4,7 @@ import { shellPathWhenReady } from './shellPath';
 import { WSLContext, buildWSLENV, escapeForBash, getWSLExecArgs } from './wslUtils';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { windowsProgramToStart, windowsShellCommand, windowsSystemProgram } from './windowsProgram';
+import { createWindowsJob } from './windowsJobObject';
 
 const nodeExecAsync = promisify(exec);
 /**
@@ -22,21 +23,43 @@ type FileExecutor = (file: string, args: readonly string[], options: ExecFileOpt
  * running in its folder, which Windows then could not delete (EBUSY).
  */
 const execFileStoppingTree: FileExecutor = (file, args, options) => {
-  if (process.platform !== 'win32' || !options.timeout) return nodeExecFileAsync(file, args, options);
+  if (process.platform !== 'win32') return nodeExecFileAsync(file, args, options);
   const { timeout, ...rest } = options;
   return new Promise((resolve, reject) => {
     let timedOut = false;
-    const child = execFile(file, args, rest, (error, stdout, stderr) => {
+    let timer: NodeJS.Timeout | undefined;
+    const job = createWindowsJob();
+    const complete = (error: Error | null, stdout: string | Buffer, stderr: string | Buffer) => {
       clearTimeout(timer);
+      job?.close();
       if (!error) {
         resolve({ stdout, stderr });
         return;
       }
       // Match Node's timeout failure, which callers read as `killed`.
       reject(Object.assign(error, { stdout, stderr }, timedOut ? { killed: true, signal: 'SIGTERM' } : {}));
-    });
-    const timer = setTimeout(() => {
+    };
+    let child;
+    try {
+      child = execFile(file, args, rest, complete);
+    } catch (error) {
+      job?.close();
+      throw error;
+    }
+    const assigned = job?.assign(child.pid);
+    if (!assigned) job?.close();
+    // The callback waits for inherited pipes to close. Reap their owners
+    // as soon as the command exits, even if its descendants are still writing.
+    child.once('exit', () => job?.close());
+    if (!timeout) return;
+    timer = setTimeout(() => {
       timedOut = true;
+      if (assigned) {
+        // A last-handle close alone can give the command exit code zero.
+        child.kill();
+        job?.close();
+        return;
+      }
       if (child.pid === undefined) {
         child.kill();
         return;
@@ -148,7 +171,7 @@ export class CommandExecutor {
       };
 
       try {
-        const result = await nodeExecFileAsync(wslProgram(file), args, wslOptions);
+        const result = await execFileStoppingTree(wslProgram(file), args, wslOptions);
 
         if (result.stdout && !silentMode) {
           const stdout = String(result.stdout);
@@ -200,7 +223,9 @@ export class CommandExecutor {
     }
 
     try {
-      const result = await nodeExecAsync(commandLine, enhancedOptions);
+      const result = startsWindowsPrograms()
+        ? await execFileStoppingTree(commandLine, [], enhancedOptions)
+        : await nodeExecAsync(commandLine, enhancedOptions);
 
       if (result.stdout && !silentMode) {
         const stdout = String(result.stdout);
