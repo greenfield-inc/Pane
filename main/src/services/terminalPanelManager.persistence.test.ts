@@ -1361,6 +1361,25 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
     }
   });
 
+  it('warns on the first launch of a Session tab whose custom Codex wrapper will cut the instructions', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      fs.writeFileSync(path.join(tempDir, 'AGENTS.md'), 'x'.repeat(40_000));
+      const panel = makePanel('session-codex-wrapper');
+      panel.state.customState = { agentType: 'codex', initialCommand: './my-codex-wrapper' };
+      databaseService.createPanel({ id: panel.id, sessionId: panel.sessionId, type: 'terminal', title: panel.title, state: panel.state });
+      panel.sessionId = '__orchestration_session_1___terminal__';
+      const { handle } = await startTerminal(panel);
+      handle.emit('$ ');
+      await vi.advanceTimersByTimeAsync(500);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/AGENTS\.md is 40000 bytes.*only the first 32768/));
+    } finally {
+      warn.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     { agentType: 'claude', initialCommand: 'claude --dangerously-skip-permissions', agentSessionId: '22222222-2222-4222-8222-222222222222', expected: 'claude --dangerously-skip-permissions --resume "22222222-2222-4222-8222-222222222222"' },
     { agentType: 'codex', initialCommand: 'codex --yolo', agentSessionId: 'thread-1', expected: 'codex --yolo resume "thread-1"' },
