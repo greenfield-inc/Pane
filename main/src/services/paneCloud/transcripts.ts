@@ -52,10 +52,13 @@ export class Transcripts {
   }
 }
 
-/** The copy written last: a conversation brought to a profile's own store goes on there, and the other copy stays as it was. */
+/**
+ * The copy that changed last: a conversation brought to a profile's own store goes on there, and the other copy stays as it was.
+ * By `ctime`, since on Windows a copied file keeps the modified time of the original.
+ */
 async function newest(files: readonly string[]): Promise<string | undefined> {
   if (files.length < 2) return files[0];
-  const written = await Promise.all(files.map(async file => ({ file, at: await fs.stat(file).then(stat => stat.mtimeMs, () => 0) })));
+  const written = await Promise.all(files.map(async file => ({ file, at: await fs.stat(file).then(stat => stat.ctimeMs, () => 0) })));
   return written.reduce((last, next) => next.at > last.at ? next : last).file;
 }
 

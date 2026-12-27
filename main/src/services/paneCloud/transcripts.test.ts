@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -34,6 +34,8 @@ it('follows a conversation to the profile’s store it was brought to, whichever
   copyFileSync(own, older);
   await later();
   copyFileSync(own, brought);
+  // As a copy on Windows keeps the original's modified time.
+  utimesSync(brought, 60, 60);
   transcripts.lookAgain(ID);
   // Until it was looked for, the one known stays, so a saved Session never reads as missing it.
   expect(transcripts.find(ID)).toBe(own);
