@@ -517,6 +517,20 @@ async function run(app, index, fixture) {
       return 4;
     });
 
+    await scenario('chat-stream', async () => {
+      await click(sessionRow(sessions[0]));
+      const composer = page.locator(`textarea[data-chat-composer="${sessions[0].panelId}"]`);
+      await composer.fill('bench-stream');
+      await sleep(300);
+      await page.evaluate(() => window.__bench.frames());
+      await composer.press('Enter');
+      await page.locator('[aria-label="Conversation messages"]').filter({ hasText: 'Stream complete.' }).first().waitFor({ timeout: 30_000 });
+      const { gaps, long } = await page.evaluate(() => window.__bench.stop());
+      for (const ms of gaps) record('chat-stream-frame', { ms });
+      record('chat-stream-long', { ms: long.reduce((total, ms) => total + ms, 0) });
+      return 1;
+    });
+
     await scenario('create', async () => {
       for (let made = 0; made < 2; made++) {
         const text = `Bench Session ${index}-${made}`;

@@ -106,6 +106,7 @@ export interface ChatTabManagerOptions {
 }
 
 interface Tab {
+  handoff?: boolean;
   /** The public generation: viewers drop any state older than the newest they saw, so it only grows. */
   generation: number;
   /** The text the last turn that ended ended with, if any; goes with the next idle status, then forgotten. */
@@ -542,6 +543,22 @@ export class ChatTabManager {
     return !!this.options.store.state(panelId)?.relaunch || this.tabs.get(panelId)?.relaunching === true;
   }
 
+  /** A profile switch holds delivery from transcript export through the Session save. */
+  holdForHandoff(panelId: string): () => void {
+    const tab = this.tab(panelId);
+    tab.handoff = true;
+    return () => {
+      tab.handoff = false;
+      if (this.options.store.state(panelId)?.queue?.length) this.drain(panelId);
+    };
+  }
+
+  private refuseHandoff(panelId: string): void {
+    if (this.tabs.get(panelId)?.handoff) {
+      throw new PaneError('CHAT_SWITCHING_PROFILE', 'Pane is switching profiles. Your message was not sent.', 'Send it again when the switch finishes.');
+    }
+  }
+
   /**
    * Saves the whole conversation as Markdown in its Session folder (`transcripts/<conversation>.md`)
    * for a new conversation to read. `transcript` is absent when nothing was said yet. Throws when only
@@ -681,6 +698,7 @@ export class ChatTabManager {
       if (previous.fingerprint !== fingerprint) throw new PaneError('CHAT_OPERATION_CONFLICT', 'This send was already used for a different message. Nothing new was sent.', 'Send the new message again; Pane gives it its own ID.');
       return structuredClone(previous);
     }
+    this.refuseHandoff(panelId);
     if (!request.operationId || request.operationId.length > 128) throw new PaneError('CHAT_PROMPT_INVALID', 'The message has no valid send ID. Nothing was sent.', 'Send it again.');
     if (!request.text.trim() && !request.images?.length) throw new PaneError('CHAT_PROMPT_EMPTY', 'The message is empty. Nothing was sent.', 'Type a message or attach an image.');
     if (promptSize(request) > PROMPT_BYTES_LIMIT) {
@@ -712,6 +730,7 @@ export class ChatTabManager {
 
   /** Moves a queued message to the front and sends it now (see sendFirstNow). */
   sendNow(panelId: string, operationId: string): void {
+    this.refuseHandoff(panelId);
     const item = this.queued(panelId, operationId);
     this.update(panelId, current => ({ ...current, queue: [item, ...(current.queue ?? []).filter(entry => entry.operationId !== operationId)] }));
     this.publish(panelId);
@@ -1392,6 +1411,7 @@ export class ChatTabManager {
     const tab = this.tab(panelId);
     const runtime = tab.runtime;
     const state = this.required(panelId);
+    if (tab.handoff) return;
     // A Reload or Switch goes before the next queued message, which then reaches the new profile.
     if (state.relaunch) { this.relaunchWhenFree(panelId); return; }
     if (!runtime?.isAlive() || runtime.isRunning() || runtime.isWorkingAlone() || tab.delivering || tab.steering || tab.loading || state.status === 'starting' || state.status === 'stopped') return;
