@@ -73,9 +73,9 @@ export function createTriggerHost(
           : { state: 'sent' };
       }
       // `wanted` also keeps it out of a Claude or Codex composer that holds the person's own unsent text.
-      let typed: TabTypeOutcome | 'unconfirmed' = await typeIntoLocalTab(commandRegistry, panel.id, text, { wanted });
+      let typed: TabTypeOutcome | 'unconfirmed' = await typeIntoLocalTab(commandRegistry, panel.id, text, { wanted, foregroundUnread: 'defer' });
       if (typed === 'unsupported') {
-        if (await readyInTab(panel.id)) typed = await typeIntoLocalTab(commandRegistry, panel.id, text, { wanted, foregroundUnread: true });
+        if (await readyInTab(panel.id)) typed = await typeIntoLocalTab(commandRegistry, panel.id, text, { wanted, foregroundUnread: 'verify' });
         // The agent began a turn or asked something while Pane waited for its prompt.
         else if (terminalPanelManager.getAgentStatus(panel.id) !== 'idle') return { state: 'busy' };
       }

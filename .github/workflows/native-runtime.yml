@@ -2,12 +2,13 @@ name: Native Runtime
 
 # Over-the-air updates reach only phones whose build has the same
 # runtimeVersion. A PR that changes the phone app's native code must bump it,
-# or an update would run on a binary it doesn't fit. Compares the Expo
-# fingerprint (native/fingerprint.config.js) at the base and the head, and
-# labels native-change PRs.
+# or an update would run on a binary it doesn't fit, and two open PRs must not
+# bump to the same one. Compares the Expo fingerprint
+# (native/fingerprint.config.js) at the base and the head, and labels the PR
+# `ota` or `native-change`.
 on:
   pull_request:
-    paths: [ 'native/**', 'pnpm-lock.yaml', '.github/workflows/native-runtime.yml', 'scripts/ci-native-fingerprint.sh' ]
+    paths: [ 'native/**', 'pnpm-lock.yaml', '.github/workflows/native-runtime.yml', 'scripts/ci-native-fingerprint.sh', 'scripts/ci-native-runtime.mjs' ]
 
 concurrency:
   group: native-runtime-${{ github.event.pull_request.number }}
@@ -39,29 +40,11 @@ jobs:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
       run: scripts/ci-native-fingerprint.sh "$BASE_SHA" ios android
 
-    - name: Compare
+    # Labels the PR `ota` or `native-change`, says which in the job summary, and
+    # fails a native change that has no bump or whose version another open PR claims.
+    - name: Say how this reaches phones
       env:
         GH_TOKEN: ${{ github.token }}
         PR: ${{ github.event.pull_request.number }}
         IS_FORK: ${{ github.event.pull_request.head.repo.fork }}
-      run: |
-        set -euo pipefail
-        cd "$RUNNER_TEMP"
-        changed=""
-        for platform in ios android; do
-          cmp -s "base-$platform" "head-$platform" || changed="$changed $platform"
-        done
-        if [ -z "$changed" ]; then
-          echo "No native change. This PR can ship over the air."
-          exit 0
-        fi
-        if cmp -s base-runtime head-runtime; then
-          echo "::error::Native code changed ($changed) without a runtimeVersion bump. Bump runtimeVersion in native/app.json; this PR needs a store build."
-          exit 1
-        fi
-        echo "Native code changed ($changed); runtimeVersion $(cat base-runtime) -> $(cat head-runtime)."
-        if [ "$IS_FORK" = true ]; then
-          echo "::notice::This fork PR changes native code. A maintainer adds the native-change label."
-          exit 0
-        fi
-        gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" -f 'labels[]=native-change' > /dev/null
+      run: node scripts/ci-native-runtime.mjs

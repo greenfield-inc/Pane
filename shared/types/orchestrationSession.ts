@@ -79,6 +79,8 @@ export interface OrchestrationAssociation {
 export interface OrchestrationMemberMachine {
   id: string;
   label: string;
+  /** Added to summaries so another computer can match this host's saved profile to its own. */
+  installId?: string;
 }
 
 export type OrchestrationActivityKind =
@@ -189,6 +191,7 @@ export interface OrchestrationSessionRecord {
    * to another conversation or agent since, and on older records.
    */
   latestMessage?: { text: string; at: string };
+  usageLimits?: SessionUsageLimit[];
   /**
    * The host's order of the Session's last reply and last view, so no clock decides unread
    * (sessionIsUnread). `clock` counts every finished turn of the Session's agent and every view
@@ -261,6 +264,8 @@ export interface OrchestrationSessionRecord {
    * Sessions created with Profiles off or before T-110 have none.
    */
   agentFarmSnapshot?: string;
+  /** Tabs opened during background capture keep its path across Reload, even if they start later. Null until saved. */
+  firstAgentFarmSnapshot?: string | null;
   /** Hidden detached Pane session that owns the durable terminal conversation. */
   internalSessionId: string;
   /** Deterministic terminal panel for each supported agent. */
@@ -591,6 +596,20 @@ export interface OrchestrationSessionArchivedPanes {
 
 export interface OrchestrationSessionArchiveResult extends OrchestrationSessionArchivedPanes {
   session: OrchestrationSessionRecord;
+}
+
+export interface SessionUsageLimit {
+  agent: PaneChatAgent;
+  panelId: string;
+  detectedAt: number;
+  resetAt?: number;
+  /** Only an interrupted lead can request a handoff. */
+  pending?: boolean;
+  /** Text alone needs confirmation even in automatic mode. */
+  advisory?: boolean;
+  /** The profile to restore, and the one that took over. */
+  previous?: string;
+  fallback?: string;
 }
 
 export interface OrchestrationSessionSelector {

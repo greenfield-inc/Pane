@@ -40,6 +40,7 @@ const schema: BoundarySchema<ChatPanelState> = boundary.object({
   orchestrationSessionId: boundary.optional(boundary.string),
   sessionFolder: boundary.optional(boundary.string),
   agentFarmSnapshot: boundary.optional(boundary.nonEmptyString),
+  pendingSnapshotSessionId: boundary.optional(boundary.nonEmptyString),
   autopilotRunId: boundary.optional(boundary.string),
   agentReport: boundary.optional(report),
   clearedAt: boundary.optional(boundary.string),

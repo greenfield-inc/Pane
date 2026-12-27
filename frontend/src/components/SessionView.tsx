@@ -33,7 +33,8 @@ import { OUTER_PANEL_CONFIGS } from '../utils/outerPanelSizing';
 import { OuterResizeSeparator } from './ui/OuterResizeSeparator';
 import { usePanelStore } from '../stores/panelStore';
 import { useProjectViewActionsStore } from '../stores/projectViewActionsStore';
-import { panelApi } from '../services/panelApi';
+import { panelApi, toolPanelRequest } from '../services/panelApi';
+import { confirmTerminalClose } from './terminalClose';
 import { requestBrowserNavigation } from './panels/browser/browserNavigation';
 import { setPendingViewCommit, type ViewCommitEventDetail, type ViewCommitRequest } from './panels/diff/pendingViewCommit';
 import { PanelTabBar } from './panels/PanelTabBar';
@@ -43,7 +44,7 @@ import { PanelContainer } from './panels/PanelContainer';
 import { getDockTerminalPanel } from '../../../shared/utils/terminalDock';
 import { SplitLayout } from './panels/SplitLayout';
 import { SessionProvider } from '../contexts/SessionContext';
-import { ToolPanel, ToolPanelType, PANEL_CAPABILITIES, SessionPanelLayout, PanelGroupNode, type PanelActivationRequest, type TerminalPanelState } from '../../../shared/types/panels';
+import { ToolPanel, ToolPanelType, PANEL_CAPABILITIES, SessionPanelLayout, PanelGroupNode, type PanelActivationRequest } from '../../../shared/types/panels';
 import { PanelCreateOptions, type PanelTabPresentationResolver } from '../types/panelComponents';
 import {
   createSingleGroupLayout,
@@ -1020,7 +1021,9 @@ export const SessionView = memo(() => {
   const handlePanelClose = useCallback(
     async (panel: ToolPanel) => {
       if (!activeSession || isReadOnlyHost()) return;
+      if (panel.type === 'terminal' && !await confirmTerminalClose(panel)) return;
       const sid = activeSession.id;
+      const { activePanels, panels } = usePanelStore.getState();
 
       // Remove from store first for immediate UI update
       removePanel(sid, panel.id);
@@ -1060,8 +1063,10 @@ export const SessionView = memo(() => {
         }
       } else {
         // Fallback: no layout, use old logic
-        const activeId = currentActivePanel?.id;
-        const nextId = panelCloseSuccessor(tabBarPanels.map(p => p.id), activeId, panel.id);
+        const activeId = activePanels[sid];
+        const dock = getDockTerminalPanel(panels[sid]);
+        const tabs = panels[sid].filter(p => !isInspectorPanel(p) && p.id !== dock?.id);
+        const nextId = panelCloseSuccessor(tabs.map(p => p.id), activeId, panel.id);
         if (nextId && nextId !== activeId) {
           setActivePanelInStore(sid, nextId);
           await panelApi.setActivePanel(sid, nextId);
@@ -1071,30 +1076,19 @@ export const SessionView = memo(() => {
       // Delete on backend
       await panelApi.deletePanel(panel.id);
     },
-    [activeSession, currentActivePanel, tabBarPanels, removePanel, setActivePanelInStore, applyLayout]
+    [activeSession, isInspectorPanel, removePanel, setActivePanelInStore, applyLayout]
   );
 
   const handlePanelCreate = useCallback(
     async (type: ToolPanelType, options?: PanelCreateOptions) => {
       if (!activeSession || isReadOnlyHost()) return;
+      if (activeSession.archived) {
+        showActionError('No tab was opened', 'This Pane is archived. Restore it from the archive icon at the bottom of the sidebar first.');
+        return;
+      }
       const sid = activeSession.id;
 
-      // For terminal panels with initialCommand (e.g., Terminal (Claude))
-      let initialState = options?.initialState;
-      if (type === 'terminal' && options?.initialCommand) {
-        const customState: Pick<TerminalPanelState, 'initialCommand' | 'customResume'> = {
-          initialCommand: options.initialCommand,
-        };
-        if (options.customResume !== undefined) customState.customResume = options.customResume;
-        initialState = { customState };
-      }
-
-      const newPanel = await panelApi.createPanel({
-        sessionId: sid,
-        type,
-        title: options?.title,
-        initialState
-      });
+      const newPanel = await panelApi.createPanel(toolPanelRequest(sid, type, options));
 
       // Immediately add the panel and set it as active
       addPanel(newPanel);
@@ -1300,6 +1294,8 @@ export const SessionView = memo(() => {
   // shortcut beside it) from a running tool, instead of a placeholder.
   const emptyStage = useMemo(() => readOnly ? (
     <div className="flex h-full flex-1 items-center justify-center text-sm text-text-tertiary">This Pane has no terminal or chat tab to watch.</div>
+  ) : activeSession?.archived ? (
+    <div className="flex h-full flex-1 items-center justify-center p-6 text-center text-sm text-text-tertiary">This Pane is archived. To work in it again, restore it from the archive icon at the bottom of the sidebar.</div>
   ) : (
     <div className="flex h-full flex-1 items-center justify-center">
       <div className="w-64">
@@ -1330,13 +1326,14 @@ export const SessionView = memo(() => {
             label: cmd.name,
             icon: getCliBrandIcon(cmd.command, 'h-3.5 w-3.5') || <TerminalSquare className="h-3.5 w-3.5" />,
             hotkeyId: `add-tool-custom-${index}`,
-            onClick: () => handlePanelCreate('terminal', { initialCommand: cmd.command, title: cmd.name, customResume: cmd.resume }),
+            onClick: () => handlePanelCreate('terminal', { savedCommand: cmd }),
           })),
         ].map(item => (
           <button
             key={item.key}
             type="button"
-            onClick={item.onClick}
+            // A double click opens one tab: these buttons stay until the first click's tab is made.
+            onClick={event => { if (event.detail < 2) void item.onClick(); }}
             className="flex h-7 w-full items-center gap-2 rounded px-2 text-left text-[13px] text-text-secondary hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle"
           >
             <span className="flex-shrink-0 text-text-tertiary">{item.icon}</span>
@@ -1428,11 +1425,7 @@ export const SessionView = memo(() => {
         label: `Add ${cmd.name}`,
         category: 'tools',
         enabled: () => isInSessionViewRef.current,
-        action: () => handlePanelCreateRef.current('terminal', {
-          initialCommand: cmd.command,
-          title: cmd.name,
-          customResume: cmd.resume,
-        }),
+        action: () => handlePanelCreateRef.current('terminal', { savedCommand: cmd }),
       });
     }
 
@@ -1647,7 +1640,7 @@ export const SessionView = memo(() => {
   const hasTriedCreatingTerminal = useRef(false);
   useEffect(() => {
     // Any terminal or chat tab counts, so an agent-only pane gains no shell.
-    if (!ownsPanelLoad || panelLoad?.error || !activeSession?.id || sessionPanels.some(p => p.type === 'terminal' || p.type === 'chat') || hasTriedCreatingTerminal.current) return;
+    if (!ownsPanelLoad || panelLoad?.error || !activeSession?.id || activeSession.archived || sessionPanels.some(p => p.type === 'terminal' || p.type === 'chat') || hasTriedCreatingTerminal.current) return;
     // Only attempt once per session to avoid loops
     hasTriedCreatingTerminal.current = true;
 
@@ -1666,7 +1659,7 @@ export const SessionView = memo(() => {
         console.error('[SessionView] Failed to auto-create terminal panel:', err);
       });
     });
-  }, [activeSession?.id, ownsPanelLoad, panelLoad?.error, sessionPanels, addPanel]);
+  }, [activeSession?.id, activeSession?.archived, ownsPanelLoad, panelLoad?.error, sessionPanels, addPanel]);
 
   // Reset the flag when session changes
   useEffect(() => {

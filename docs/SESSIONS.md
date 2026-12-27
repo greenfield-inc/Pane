@@ -84,8 +84,12 @@ comes back when you leave. **Esc** (on the page or in the sidebar), **Close** or
 going anywhere from the sidebar, Home included, leaves it; opened from a
 maximized sidebar, it gives the main area back. While it is open, the covered
 view's tab, Pane and terminal shortcuts (such as **⌘W**) do nothing; the
-sidebar's and the app's keep working. A create keeps the page until it is done,
-and one you leave meanwhile finishes without moving you. Opened from Approvals,
+sidebar's and the app's keep working. A Session's create keeps the page until it
+is done, and a Pane is set up after the page closes. Either opens when it is
+ready if you are still where you left it; go anywhere else meanwhile, New
+included, and it waits in the sidebar without moving you. What Pane moves by
+itself (a Session or Pane archived elsewhere, a list still loading) leaves the
+page, its draft and its project as they are. Opened from Approvals,
 it leaves Approvals for the view and Session it was opened from, as going
 anywhere else does, and covers the whole main area.
 
@@ -315,12 +319,18 @@ device with full access can already run commands on the computer
   lead (`applied`: `snapshot-only`), so only tabs opened afterwards use it; that
   lead keeps the snapshot it started with, even across a Pane restart, and its tab
   can't be closed: to run it on the new snapshot, start a new Session. If a Reload or Switch can't save its snapshot, it changes nothing and
-  says so (`AGENT_FARM_SNAPSHOT_FAILED`, "Nothing was reloaded."). If the snapshot
-  can't be saved when the Session is created, the Session is still created
-  without one. Its activity then says "No Agent Farm snapshot", and its agents
-  read the installed plugins until Reload profile, or, for a Session whose lead
-  runs in a terminal and so has nothing to reload, until a new Session. Sessions from before snapshots
-  have none.
+  says so (`AGENT_FARM_SNAPSHOT_FAILED`, "Nothing was reloaded.").
+
+  When you create a Session in the app, it opens while Agent Farm saves the
+  snapshot. The agent waits for the copy. If saving fails, the Session shows
+  the error and keeps your first message. Choose **Restart** in chat or
+  **Retry** in a terminal to try again.
+
+  `runpane sessions create` waits for the snapshot attempt. If it fails,
+  Session activity says "No Agent Farm snapshot". Agents read the installed
+  plugins until you reload the profile. If the Session has no profile to
+  reload, start a new Session to get a snapshot. Sessions from before
+  snapshots have none.
 - When a profile's plugin changes after a Session took it, the row shows an amber
   dot and Reload profile is marked. For a Session with a snapshot, the dot means
   that some plugin in the snapshot differs from the installed copy (a worker may
@@ -2488,10 +2498,21 @@ Inside a Pane terminal `runpane report` finds its own panel through
 `--question` is required with `--state blocked`, `--pr` is a positive integer,
 and `--head` is 7 to 40 hex characters.
 
+A `--state done` report is refused (`ERR_REPORT_LEFTOVERS`) while the tab still
+runs what its agent started: a simulator or emulator it opened with Pane's
+device tools, or a dev server or other command still running in the background,
+in the tab or detached from it. The error names each one with its memory. The
+agent stops them and reports again, or passes `--keep "<reason>"`, which stays on
+the report as `keep`. The agent itself, its MCP and language servers, the command
+that reports and daemons the machine shares (adb, Gradle, gpg-agent) never count
+(`main/src/services/machineHealth/tabLeftovers.ts`). Pane
+can't see a simulator booted with `simctl` directly, a process inside WSL, or, on
+Windows, one detached from the tab.
+
 The daemon then:
 
 - keeps the latest report in the panel's custom state, so it survives a
-  restart: `{ state, pr, head, summary, summaryPath, question, reportedAt }`,
+  restart: `{ state, pr, head, summary, summaryPath, question, keep, reportedAt }`,
   with up to 16,000 characters of summary (a longer one ends with a truncation
   marker and sets `summaryTruncated`);
 - journals an `agent.report` entry with the same fields (summary cut to 2,000

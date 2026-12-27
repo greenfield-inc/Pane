@@ -70,6 +70,7 @@ export class TerminalStateEmulator {
   private win32InputMode = false;
   private mouseEncoding: 1006 | 1016 | undefined;
   private readonly programStatus = new ProgramStatusRecords();
+  private shellPrompt?: ReturnType<Terminal['registerMarker']>;
   // A program that reports over OSC 7501 has its OSC 9;4 progress ignored until a full reset, as the spec asks.
   private programStatusReported = false;
   /** Called when a program asks whether this terminal reads OSC 7501 (`OSC 7501 ; ? ST`). */
@@ -174,9 +175,20 @@ export class TerminalStateEmulator {
     });
     // OSC 133 A: a new shell prompt began, so running programs have ended.
     this.terminal.parser.registerOscHandler(133, (data) => {
-      if (data.startsWith('A')) this.programStatus.dropRunning();
+      if (data.startsWith('A')) {
+        this.programStatus.dropRunning();
+        this.shellPrompt?.dispose();
+        this.shellPrompt = this.terminal.registerMarker();
+      }
       return false;
     });
+  }
+
+  /** The latest OSC 133 A prompt moves with the normal buffer as the screen scrolls. */
+  get shellPromptRow(): number | undefined {
+    if (this.disposed || !this.shellPrompt || this.shellPrompt.isDisposed || this.isAlternateScreen) return undefined;
+    const row = this.shellPrompt.line - this.terminal.buffer.active.viewportY;
+    return row >= 0 ? row : undefined;
   }
 
   write(data: string): void {

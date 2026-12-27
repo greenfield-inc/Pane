@@ -831,6 +831,27 @@ describe('NotifyQueue with its store', () => {
     expect(item(queue, id)?.state).toBe('sent');
   });
 
+  it('keeps an updated stale approval in Waiting for three full days', async () => {
+    const queue = queueWith();
+    void queue.ask({ question: ask('Q-2: ship?'), source: orchestrator });
+    const [{ id }] = queue.snapshot().items;
+    await vi.advanceTimersByTimeAsync(4 * DAY);
+    queue.sweep();
+    expect(item(queue, id)?.staleSince).toBeDefined();
+
+    void queue.update({ panelId: 'orch' }, id, { asked: '', whatChanged: 'Checks passed' });
+    await vi.advanceTimersByTimeAsync(60_000);
+    queue.sweep();
+    expect(queue.snapshot().queue).toEqual([id]);
+    await vi.advanceTimersByTimeAsync(3 * DAY - 60_001);
+    queue.sweep();
+    expect(queue.snapshot().queue).toEqual([id]);
+    await vi.advanceTimersByTimeAsync(1);
+    queue.sweep();
+    expect(item(queue, id)?.staleSince).toBeDefined();
+    expect(queue.snapshot().hidden).toEqual([id]);
+  });
+
   it('J24: closing tells an open call, or a tab with no call', async () => {
     const queue = queueWith();
     const call = queue.ask({ question: ask('Q-2: x?'), source: orchestrator });

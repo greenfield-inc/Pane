@@ -825,6 +825,12 @@ describe('Approvals items, through the registered handlers', () => {
     void pane.registry.invoke('runpane:notify', [{ relays: 'in-1', ui: 'ask', title: 'Sign in to Stripe?', context: 'The worker needs the invoices.', links: [pr], caller: orchestrator }]);
     await flush();
     expect(pane.notify.snapshot().items[0].links).toEqual([signIn, { ...pr, ...relayed }]);
+
+    // A relay whose own links open no sign-in still has the worker's tab, so it isn't refused for missing one.
+    const again = await startWithSessions(inboxOf([{ ...item, report: { ...item.report, state: 'blocked', reportedAt: item.at, actIn: { panel: 'signin-tab', label: 'Stripe sign-in' } } }]));
+    await flush();
+    await expect(again.registry.invoke('runpane:notify:check', [{ relays: 'in-1', ui: 'ask', title: 'Sign in to Stripe?', context: 'The worker needs the invoices.', links: [{ label: 'Approval', approval: 'Q-1' }], caller: orchestrator }])).resolves.toMatchObject({ card: { title: 'Sign in to Stripe?' } });
+    again.notify.dispose();
     pane.notify.dispose();
   });
 
@@ -1410,6 +1416,25 @@ describe('tabTakesText', () => {
 
 describe('typeIntoLocalTab', () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it.each([
+    ['ready', 'delivered'],
+    ['waiting', 'busy'],
+    ['none', 'unsupported'],
+  ] as const)('checks the input box when the foreground is unknown: %s', async (box, outcome) => {
+    const registry = new PaneCommandRegistry();
+    const submit = vi.fn(() => ({ ok: true }));
+    registry.register('runpane:panels:submit', submit);
+    vi.spyOn(panelManager, 'getPanel').mockReturnValue({
+      id: 'tab', sessionId: 'pane', type: 'terminal', title: 'Pi',
+      state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 },
+    });
+    vi.spyOn(terminalPanelManager, 'getAgentStatus').mockReturnValue('idle');
+    vi.spyOn(terminalPanelManager, 'readForegroundAgent').mockResolvedValue(undefined);
+    vi.spyOn(terminalPanelManager, 'readAgentInputBox').mockReturnValue(box);
+    expect(await typeIntoLocalTab(registry, 'tab', 'reply')).toBe(outcome);
+    expect(submit).toHaveBeenCalledTimes(outcome === 'delivered' ? 1 : 0);
+  });
 
   it('delivers at a prompt with a background watch, but waits during a turn and checks the foreground agent', async () => {
     const registry = new PaneCommandRegistry();

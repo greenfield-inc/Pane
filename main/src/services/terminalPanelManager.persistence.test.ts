@@ -24,6 +24,7 @@ import { OrchestrationSessionStore } from './orchestrationSessionStore';
 import { getAppDirectory } from '../utils/appDirectory';
 import { sessionWorkspacePath } from './sessionWorkspace';
 import { windowsPathToWSLMount } from '../utils/wslUtils';
+import { commandExecutor } from '../utils/commandExecutor';
 import * as shellPathUtils from '../utils/shellPath';
 import { ShellDetector } from '../utils/shellDetector';
 import * as openCodeLaunch from './agents/opencodeLaunch';
@@ -1248,18 +1249,100 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
     }
   });
 
-  it('launches and respawns a saved WSL Session inside its distro with Linux cwd and role environment', async () => {
+  function saveWslSession(panel: ToolPanel, agent: 'codex' | 'claude') {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
-    const spawn = vi.spyOn(ptyHost, 'spawn');
-    const panel = makePanel('wsl-session-panel');
-    panel.state.customState = { orchestrationSessionId: 'wsl-session' };
     const store = new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json'));
     store.write({ version: 1, sessions: [{
-      id: 'wsl-session', name: 'WSL Session', runtime: 'wsl', wslDistribution: 'Ubuntu', agent: 'codex',
-      internalSessionId: panel.sessionId, panelIds: { codex: panel.id, claude: 'claude', cursor: 'cursor', opencode: 'opencode' },
+      id: agent === 'claude' ? reportedClaude.orchestrationSessionId : 'wsl-session', name: 'WSL Session', runtime: 'wsl', wslDistribution: 'Ubuntu', agent,
+      internalSessionId: panel.sessionId, panelIds: { codex: 'codex', claude: 'claude', cursor: 'cursor', opencode: 'opencode', [agent]: panel.id },
       goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
       associations: [], activity: [], revision: 1, createdAt: '2026-10-01', updatedAt: '2026-10-01',
     }] });
+    return store;
+  }
+
+  const reportedClaude = {
+    orchestrationSessionId: '__orchestration_session_745030ac-4d77-41b4-b454-cdc2a9bf9597__', agentType: 'claude',
+    customResume: { mode: 'reported', initialTemplate: '{command}', resumeTemplate: '{command} --resume {sessionId}' },
+  } as const;
+
+  it.each([
+    { initialCommand: 'claude', transcript: 'found' },
+    { initialCommand: 'claude --permission-mode auto', transcript: 'unknown' },
+    { initialCommand: 'claude', transcript: 'missing' },
+  ])('restarts a WSL Session on its saved ID with transcript $transcript', async ({ initialCommand, transcript }) => {
+    vi.useFakeTimers();
+    const panel = makePanel('wsl-session-claude');
+    panel.state.customState = { ...reportedClaude, initialCommand };
+    const store = saveWslSession(panel, 'claude');
+    const lookup = vi.spyOn(commandExecutor, 'execFileAsync').mockRejectedValue(new Error('WSL unavailable'));
+    try {
+      const { manager, handle } = await startTerminal(panel);
+      handle.emit('$ ');
+      await vi.advanceTimersByTimeAsync(500);
+      const saved = databaseService.getPanel(panel.id)!;
+      const id = saved.state.customState?.agentSessionId;
+      expect(id).toBe('745030ac-4d77-41b4-b454-cdc2a9bf9597');
+      expect(handle.written.join('')).toContain(`${initialCommand} --session-id ${id} --settings `);
+      expect(handle.written.join('')).toContain('panels conversation --hook');
+      expect(lookup).not.toHaveBeenCalled();
+      await manager.destroyTerminal(panel.id);
+      if (transcript !== 'unknown') {
+        const rows = transcript === 'found' ? `2.0 ${id}.jsonl\0` : '';
+        lookup.mockResolvedValue({ stdout: `Welcome\n\0pane\0${rows}`, stderr: '', exitCode: 0 });
+      }
+      const restarted = await startTerminal(saved);
+      restarted.handle.emit('$ ');
+      await vi.advanceTimersByTimeAsync(500);
+      const selector = transcript === 'missing' ? `--session-id ${id}` : `--resume "${id}"`;
+      expect(restarted.handle.written.join('')).toContain(`${initialCommand} ${selector} --settings `);
+    } finally {
+      store.write({ version: 1, sessions: [] });
+    }
+  });
+
+  it('recovers the newest available conversation for an older WSL Session and explains how to change it', async () => {
+    vi.useFakeTimers();
+    const panel = makePanel('legacy-wsl-claude');
+    panel.state.customState = { ...reportedClaude, initialCommand: 'claude', customResumeStarted: true };
+    const store = saveWslSession(panel, 'claude');
+    const busy = '11111111-1111-4111-8111-111111111111';
+    const free = '22222222-2222-4222-8222-222222222222';
+    databaseService.createPanel({
+      id: 'other-claude', sessionId: panel.sessionId, type: 'terminal', title: 'Claude',
+      state: { isActive: false, customState: { agentType: 'claude', agentSessionId: busy } },
+    });
+    const lookup = vi.spyOn(commandExecutor, 'execFileAsync').mockResolvedValue({
+      stdout: ['Welcome\n', 'pane', '4.0 invalid.jsonl', `3.0 ${busy}.jsonl`, `2.0 ${free}.jsonl`, '1.0 33333333-3333-4333-8333-333333333333.jsonl'].join('\0'),
+      stderr: '', exitCode: 0,
+    });
+    try {
+      const { manager, handle } = await startTerminal(panel);
+      handle.emit('$ ');
+      await vi.advanceTimersByTimeAsync(500);
+      expect(handle.written.join('')).toContain(`claude --resume "${free}" --settings `);
+      expect(databaseService.getPanel(panel.id)?.state.customState?.agentSessionId).toBe(free);
+      expect(events).toContainEqual(expect.objectContaining({
+        channel: 'terminal:output', args: [expect.objectContaining({ output: expect.stringContaining('Opened the most recent conversation here · Pick another with /resume') })],
+      }));
+      const picked = '33333333-3333-4333-8333-333333333333';
+      await manager.recordConversationReport(panel.id, picked, 'resume');
+      await manager.destroyTerminal(panel.id);
+      lookup.mockResolvedValue({ stdout: ['', 'pane', `1.0 ${picked}.jsonl`].join('\0'), stderr: '', exitCode: 0 });
+      const restarted = await startTerminal(databaseService.getPanel(panel.id)!);
+      restarted.handle.emit('$ ');
+      await vi.advanceTimersByTimeAsync(500);
+      expect(restarted.handle.written.join('')).toContain(`claude --resume "${picked}"`);
+    } finally {
+      store.write({ version: 1, sessions: [] });
+    }
+  });
+
+  it('launches and respawns a saved WSL Session inside its distro with Linux cwd and role environment', async () => {
+    const spawn = vi.spyOn(ptyHost, 'spawn');
+    const panel = makePanel('wsl-session-panel');
+    panel.state.customState = { orchestrationSessionId: 'wsl-session' };
+    const store = saveWslSession(panel, 'codex');
     try {
       const { manager } = await startTerminal(panel);
       const first = spawn.mock.calls[0][0];

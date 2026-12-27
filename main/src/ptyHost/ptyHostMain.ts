@@ -37,6 +37,7 @@ import { boundary, decodeBoundary, type JsonValue } from '../../../shared/valida
 import { spawnOnBundledConpty } from './bundledConpty';
 import { shareConoutWorker } from './sharedConout';
 import { waitForSpawnedPid } from './spawnedPid';
+import { installWindowsPtyJobs } from './windowsPtyJobs';
 
 const loadHostModule = createRequire(__filename);
 
@@ -46,6 +47,7 @@ const loadHostModule = createRequire(__filename);
 // `import * as pty` would couple to main's module graph.
 // SAFETY: This package's CommonJS entry exports the same typed node-pty API.
 const pty = loadHostModule('@lydell/node-pty') as typeof import('@lydell/node-pty');
+installWindowsPtyJobs();
 // Without the thread every open terminal is silent. The supervisor starts this process and its terminals again after an exit.
 shareConoutWorker({ onLost: () => process.exit(1) });
 

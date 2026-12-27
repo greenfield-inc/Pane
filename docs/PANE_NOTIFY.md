@@ -130,11 +130,13 @@ cards still arrive.
 
 Every way of asking goes through one check
 (`main/src/services/notify/cardCheck.ts`): Pane refuses a title over 160
-characters or with a line break, and two recommended options in one question,
-and returns a warning for each softer miss (among them no Explainer page and no
-linked `.html` page, and links that are mostly `.md`, `.json`, `.log` or
-`.txt` files), which `runpane
-notify` and `runpane report` print. A file the title, context, a question or an option
+characters or with a line break, two recommended options in one question, and a
+title or question asking the person to sign in when the card has no web page,
+tab link or `--act-in` tab to do it in (`ERR_NOTIFY_SIGNIN_LINK`). It returns a
+warning for each softer miss (among them a subtitle asking for a sign-in with
+no such link, no Explainer page and no linked `.html` page, and links that are
+mostly `.md`, `.json`, `.log` or `.txt` files), which `runpane notify` and
+`runpane report` print. A file the title, context, a question or an option
 names by absolute, `~/` or drive path (whole when it is in backticks or
 quotes, so spaces are fine) but no link opens is attached as a link, with a
 warning; when the card's 6 links are full it is refused instead
@@ -585,12 +587,15 @@ waiting for its tab, for up to 7 days. Reopening a card takes back a `closed:`
 line its tab hasn't got yet. An answer reaches its asker whether or not its
 call is still open: an open call returns it, and otherwise Pane types `answer:
 Q-n → <answer> (by you)` into the asking tab once, when its agent is idle at
-its prompt and in the terminal's foreground process group. A wrapper and the
-agent it started share that group, so an agent-farm worker (`node
-telemetry.mjs` running `claude`) qualifies. A shell, a nested shell, `ssh` or a
-REPL there keeps the answer owed, and the card reads "not delivered to <tab>
-yet" until it goes. Where Pane can't see what runs in the tab (Windows, WSL and
-the PTY host), or the tab closed, the answer is never typed: the card reads
+its prompt. Pane checks that the agent belongs to the terminal's foreground
+process group. A wrapper and the agent it started share that group, so an
+agent-farm worker qualifies. A shell, `ssh` or a REPL in the foreground keeps
+the answer owed. Where the foreground is unavailable (Windows, WSL and the
+PTY host), Pane looks for the identified agent's input box and checks again
+before writing. For Codex, Pane also needs a recognizable model or context
+footer. While the agent is busy or starting, the card reads
+"not delivered to <tab> yet". If the tab closed or shows a shell prompt
+instead of an agent, the card reads
 "not delivered to <tab>: <why>" with Copy answer, and `runpane inbox` lists it
 as `undelivered`. A `closed:` or `correction:` line for such a tab is dropped,
 and nothing says so: tell the agent yourself. The orchestrator passes on an

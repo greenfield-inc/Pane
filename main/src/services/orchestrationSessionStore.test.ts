@@ -71,6 +71,46 @@ function createData(record = createRecord()): OrchestrationSessionStoreData {
 }
 
 describe('OrchestrationSessionStore', () => {
+  it('keeps the reset and original profile with a Session after a handoff', async () => {
+    const file = createStorePath();
+    const store = new OrchestrationSessionStore(file);
+    await store.save(createData(createRecord({ agent: 'codex', usageLimits: [{
+      agent: 'claude', panelId: 'c', detectedAt: 100, resetAt: 500, previous: 'team/lead', fallback: 'pane/codex',
+    }] })));
+    expect(new OrchestrationSessionStore(file).read().sessions[0].usageLimits).toMatchObject([
+      { agent: 'claude', resetAt: 500, previous: 'team/lead', fallback: 'pane/codex' },
+    ]);
+  });
+
+  it('flushes the latest queued snapshot and preserves a remote cursor saved during the write', async () => {
+    const filePath = createStorePath();
+    const store = new OrchestrationSessionStore(filePath);
+    store.write(createData());
+    const first = store.save(createData(createRecord({ name: 'First' })));
+    const last = store.save(createData(createRecord({ name: 'Last', context: 'Ångström 🌈' })));
+    store.saveRemoteCursor('devbox', { epoch: 'e1', gen: 3 });
+    expect(store.look().sessions[0].name).toBe('Release review');
+    await store.flush();
+    const reopened = new OrchestrationSessionStore(filePath);
+    expect(reopened.look().sessions[0]).toMatchObject({ name: 'Last', context: 'Ångström 🌈' });
+    expect(reopened.remoteCursor('devbox')).toEqual({ epoch: 'e1', gen: 3 });
+    await Promise.all([first, last]);
+  });
+
+  it('keeps the last committed data when an async publish fails and allows a retry', async () => {
+    const filePath = createStorePath();
+    const store = new OrchestrationSessionStore(filePath);
+    store.write(createData());
+    const rename = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(new Error('disk full'));
+    try {
+      await expect(store.save(createData(createRecord({ name: 'Rejected' })))).rejects.toThrow('disk full');
+    } finally { rename.mockRestore(); }
+    expect(store.look().sessions[0].name).toBe('Release review');
+    expect(new OrchestrationSessionStore(filePath).read().sessions[0].name).toBe('Release review');
+    await store.save(createData(createRecord({ name: 'Retry' })));
+    expect(new OrchestrationSessionStore(filePath).read().sessions[0].name).toBe('Retry');
+  });
+
   it('keeps a Session whose waiting message is only a full stop, its trigger named Message', () => {
     const filePath = createStorePath();
     const data = createData();

@@ -11,13 +11,14 @@ import { TerminalSkeleton } from './panels/TerminalSkeleton';
 import { useSkeletonHold } from './ui/Skeleton';
 import { PanelContainer } from './panels/PanelContainer';
 import { usePanelStore } from '../stores/panelStore';
-import { panelApi } from '../services/panelApi';
+import { panelApi, toolPanelRequest } from '../services/panelApi';
+import { confirmTerminalClose } from './terminalClose';
 import { requestBrowserNavigation } from './panels/browser/browserNavigation';
 import { useConfigStore } from '../stores/configStore';
 import { readPaneLayout, rememberPaneLayout } from '../utils/paneLayoutMemory';
 import { createSingleGroupLayout } from '../utils/panelLayout';
 import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
-import type { PanelActivationRequest, ToolPanel, ToolPanelType, TerminalPanelState } from '../../../shared/types/panels';
+import type { PanelActivationRequest, ToolPanel, ToolPanelType } from '../../../shared/types/panels';
 import type { PanelCreateOptions } from '../types/panelComponents';
 import { SessionProvider } from '../contexts/SessionContext';
 import { DetailPanel } from './DetailPanel';
@@ -270,9 +271,12 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const handlePanelClose = useCallback(
     async (panel: ToolPanel) => {
       if (!mainRepoSessionId) return;
+      if (panel.type === 'terminal' && !await confirmTerminalClose(panel)) return;
 
-      const activeId = currentActivePanel?.id;
-      const nextId = panelCloseSuccessor(workingPanels.map(p => p.id), activeId, panel.id);
+      const { activePanels, panels } = usePanelStore.getState();
+      const activeId = activePanels[mainRepoSessionId];
+      const tabs = panels[mainRepoSessionId].filter(p => p.type !== 'explorer' && p.type !== 'diff');
+      const nextId = panelCloseSuccessor(tabs.map(p => p.id), activeId, panel.id);
 
       // Remove from store first for immediate UI update
       removePanel(mainRepoSessionId, panel.id);
@@ -286,29 +290,14 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       // Delete on backend
       await panelApi.deletePanel(panel.id);
     },
-    [mainRepoSessionId, workingPanels, currentActivePanel, removePanel, setActivePanelInStore]
+    [mainRepoSessionId, removePanel, setActivePanelInStore]
   );
 
   const handlePanelCreate = useCallback(
     async (type: ToolPanelType, options?: PanelCreateOptions) => {
       if (!mainRepoSessionId) return;
 
-      // For terminal panels with initialCommand (e.g., Terminal (Claude))
-      let initialState = options?.initialState;
-      if (type === 'terminal' && options?.initialCommand) {
-        const customState: Pick<TerminalPanelState, 'initialCommand' | 'customResume'> = {
-          initialCommand: options.initialCommand,
-        };
-        if (options.customResume !== undefined) customState.customResume = options.customResume;
-        initialState = { customState };
-      }
-
-      const newPanel = await panelApi.createPanel({
-        sessionId: mainRepoSessionId,
-        type,
-        title: options?.title,
-        initialState
-      });
+      const newPanel = await panelApi.createPanel(toolPanelRequest(mainRepoSessionId, type, options));
 
       // Immediately add the panel and set it as active
       // The panel:created event will also fire, but addPanel checks for duplicates

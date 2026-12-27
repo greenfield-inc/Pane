@@ -1,3 +1,4 @@
+import { PERMISSION_MODES, type PermissionMode } from '../../../../shared/types/config';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
 import { SESSION_MOVE_MANIFEST_VERSION } from '../../../../shared/types/sessionMove';
 import { FILE_STORE_AGENTS, type FileStoreAgent } from '../../../../packages/runpane/src/nativeSession';
@@ -83,7 +84,7 @@ export interface MovePane {
   /** The saved split layout (JSON text), or null. */
   layout: string | null;
   /** The Pane's own record fields that carry over. */
-  record: { prompt: string; permissionMode: 'approve' | 'ignore'; noTool: boolean };
+  record: { prompt: string; permissionMode: PermissionMode | null; noTool: boolean };
   tabs: MoveTab[];
   /** Ignored entries that stay behind (rebuilt by setup on the target). */
   ignored: string[];
@@ -124,7 +125,7 @@ export interface MoveManifest {
 /** A Pane's own record fields that travel. */
 const paneRecordSchema = boundary.object({
   prompt: boundary.string,
-  permissionMode: boundary.enumeration('approve', 'ignore'),
+  permissionMode: boundary.nullable(boundary.enumeration(...PERMISSION_MODES)),
   /** True when the Pane runs no tool of its own (a plain worktree). */
   noTool: boundary.boolean,
 });

@@ -410,7 +410,61 @@ describe('OrchestrationSessionManager', () => {
       // T-110: no snapshot, and no --snapshot for the lead.
       expect(port.snapshot).not.toHaveBeenCalled();
       expect(claude.session.agentFarmSnapshot).toBeUndefined();
-      expect(JSON.stringify(fromDialog.panel.state.customState)).not.toContain('snapshot');
+      expect(fromDialog.panel.state.customState).not.toHaveProperty('launch.snapshot');
+      expect(fromDialog.panel.state.customState).not.toHaveProperty('agentFarmSnapshot');
+    }));
+
+    it('keeps the unsent first message with one agent while the Session opens', async () => withChatTabs(async fixture => {
+      const first = 'Pane sent this once, to start. Run my task.';
+      const { session, panel } = await fixture.manager.create({ name: 'One lead', agent: 'claude', openingPrompt: first }, undefined, { backgroundSnapshot: true });
+      const selector = { sessionId: session.id };
+      await expect(fixture.manager.setAgent(selector, 'codex')).rejects.toMatchObject({ code: 'ERR_SESSION_OPENING' });
+      expect(panel.state.customState?.initialInput).toBe(first);
+      expect(panelManager.getPanel(session.panelIds.codex)).toBeFalsy();
+      await fixture.manager.initialSnapshot(session.id);
+      await expect(fixture.manager.setAgent(selector, 'codex')).rejects.toMatchObject({ code: 'ERR_SESSION_OPENING' });
+    }));
+
+    it.each(['rename', 'archive', 'undo'])('respects %s while saving the first snapshot', async action => withChatTabs(async (fixture, farm) => {
+      let finish!: () => void;
+      const hold = new Promise<void>(resolve => { finish = resolve; });
+      farm.snapshot.mockImplementationOnce(async () => {
+        await hold;
+        return { path: '.agent-farm/snapshots/frozen', digest: 'frozen', plugins: {} };
+      });
+      const { session, panel } = await fixture.manager.create({ name: 'First', resume: '5d0c7a1e-2b9f-4e3a-8c61-0f7d2e4b9a35' }, undefined, { backgroundSnapshot: true });
+      expect(panel.type).toBe('terminal');
+      expect(farm.snapshot).toHaveBeenCalledOnce();
+      const launch = fixture.manager.initialSnapshot(session.id);
+      const selector = { sessionId: session.id };
+      await expect(fixture.manager.reloadProfile(selector)).rejects.toMatchObject({ code: 'ERR_SESSION_SNAPSHOT_PENDING' });
+      await fixture.manager.update(selector, { name: 'Renamed', archived: action !== 'rename' });
+      if (action === 'undo') {
+        await fixture.manager.update(selector, { archived: false });
+        farm.snapshot.mockResolvedValueOnce({ path: '.agent-farm/snapshots/restored', digest: 'restored', plugins: {} });
+      }
+      finish();
+      if (action === 'undo') {
+        expect(await launch).toBe(path.join(sessionWorkspacePath(session.id), '.agent-farm', 'snapshots', 'restored'));
+        return;
+      }
+      if (action === 'archive') await expect(launch).rejects.toMatchObject({ code: 'ERR_SESSION_UNAVAILABLE' });
+      else expect(await launch).toBe(path.join(sessionWorkspacePath(session.id), '.agent-farm', 'snapshots', 'frozen'));
+      const saved = await fixture.manager.get(selector);
+      expect(saved.name).toBe('Renamed');
+      expect(saved.agentFarmSnapshot).toBe(action === 'archive' ? undefined : '.agent-farm/snapshots/frozen');
+      expect(farm.snapshot).toHaveBeenCalledOnce();
+    }));
+
+    it('keeps the original files for a terminal that first starts after Reload', async () => withChatTabs(async (fixture, farm) => {
+      farm.snapshot.mockResolvedValueOnce({ path: '.agent-farm/snapshots/original', digest: 'original', plugins: {} });
+      const { session, panel } = await fixture.manager.create({ name: 'Late terminal', resume: '5d0c7a1e-2b9f-4e3a-8c61-0f7d2e4b9a35' }, undefined, { backgroundSnapshot: true });
+      expect(panel.state.customState?.pendingSnapshotSessionId).toBe(session.id);
+      await fixture.manager.initialSnapshot(session.id);
+      const reloaded = await fixture.manager.reloadProfileByCommand({ sessionId: session.id }, 'user');
+      expect(reloaded.applied).toBe('snapshot-only');
+      expect(reloaded.session.agentFarmSnapshot).not.toBe('.agent-farm/snapshots/original');
+      expect(await fixture.manager.initialSnapshot(session.id)).toBe(path.join(sessionWorkspacePath(session.id), '.agent-farm', 'snapshots', 'original'));
     }));
 
     // T-110 (D-4): every Profiles-on Session gets one snapshot, and its lead starts from it.
@@ -434,7 +488,8 @@ describe('OrchestrationSessionManager', () => {
       try {
         const created = await fixture.manager.create({ name: 'No snapshot', agentProfile: 'greenfield/orchestrator' });
         expect(created.session.agentFarmSnapshot).toBeUndefined();
-        expect(JSON.stringify(created.panel.state.customState)).not.toContain('snapshot');
+        expect(created.panel.state.customState).not.toHaveProperty('launch.snapshot');
+        expect(created.panel.state.customState).not.toHaveProperty('agentFarmSnapshot');
         expect(warn).toHaveBeenCalledWith(expect.stringContaining('disk full'));
         // Review F-2: the Session's own activity says it isn't pinned.
         expect(created.session.activity.at(-1)?.message).toContain('No Agent Farm snapshot');
@@ -604,7 +659,7 @@ describe('OrchestrationSessionManager', () => {
       const chatTabs = () => {
         const port = {
           ensure: vi.fn(async () => undefined), isRunning: () => false, agentState: () => 'unknown' as const,
-          setSessionFolder: vi.fn(), relaunch: vi.fn(), exportConversation: vi.fn((): ChatConversationExport => ({ transcript: '/sessions/s/transcripts/old.md' })), stop: vi.fn(async () => undefined), replying: vi.fn(() => false),
+          setSessionFolder: vi.fn(), holdForHandoff: () => () => undefined, relaunch: vi.fn(), exportConversation: vi.fn((): ChatConversationExport => ({ transcript: '/sessions/s/transcripts/old.md' })), stop: vi.fn(async () => undefined), replying: vi.fn(() => false),
         };
         return port;
       };
@@ -1626,7 +1681,7 @@ describe('OrchestrationSessionManager', () => {
 
     it('keeps the chat protected when the record cannot be saved and the chat cannot be released', async () => {
       const { fixture, created, chat, owner } = await prepare();
-      vi.spyOn(fixture.store, 'write').mockImplementationOnce(() => { throw new Error('store is read-only'); });
+      vi.spyOn(fixture.store, 'save').mockImplementationOnce(() => { throw new Error('store is read-only'); });
       const real = panelManager.updatePanel.bind(panelManager);
       let writes = 0;
       vi.spyOn(panelManager, 'updatePanel').mockImplementation(async (id, updates) => {
@@ -1641,7 +1696,7 @@ describe('OrchestrationSessionManager', () => {
 
     it('releases the chat when only the record could not be saved', async () => {
       const { fixture, created, chat, owner } = await prepare();
-      vi.spyOn(fixture.store, 'write').mockImplementationOnce(() => { throw new Error('store is read-only'); });
+      vi.spyOn(fixture.store, 'save').mockImplementationOnce(() => { throw new Error('store is read-only'); });
       await expect(fixture.manager.adoptAgentPanel(created.panel.id, chat.id)).resolves.toMatchObject({ owner: 'terminal', chatReleased: true });
       expect(await owner()).toBe(created.panel.id);
       expect(panelManager.getPanel(chat.id)?.metadata.permanent).toBeFalsy();
@@ -3831,6 +3886,21 @@ describe('OrchestrationSessionManager', () => {
         expect((await listed(fixture.manager, id)).latestMessage).toEqual(expected);
       });
 
+      it('flushes the last reply even when shutdown starts during the transcript check', async () => {
+        const { fixture, created } = await fixtureWithSession('Terminal lead');
+        let answer: ((value: TurnReply) => void) | undefined;
+        fixture.manager.setReplyProbe({ turnEnded: () => new Promise<TurnReply>(resolve => { answer = resolve; }) });
+        const ended = turn(fixture, created.panel.id);
+        await vi.waitFor(() => expect(answer).toBeDefined());
+        const flushed = fixture.manager.flush();
+        answer?.({ replied: true, text: 'Build complete.' });
+        await flushed;
+        const saved = fixture.store.read().sessions.find(session => session.id === created.session.id)!;
+        expect(saved.latestMessage?.text).toBe('Build complete.');
+        expect(sessionIsUnread(saved)).toBe(true);
+        await ended;
+      });
+
       it('keeps a terminal turn\'s reply, also one the person saw arrive, which stays read', async () => {
         const { fixture, created, record } = await fixtureWithSession('Terminal lead');
         let answer: ((value: TurnReply) => void) | undefined;
@@ -4079,6 +4149,19 @@ describe('OrchestrationSessionManager', () => {
 
     const preserved = await fixture.manager.get({ sessionId: first.session.id });
     expect(preserved).toMatchObject({ name: 'Alpha', context: 'Keep this context', revision: first.session.revision });
+  });
+
+  it('gives two default-named Sessions created together the next free name, and still refuses a typed one', async () => {
+    const fixture = createFixture();
+    // Both clients read the list before either Session existed, so both ask for the first default name.
+    const made = await Promise.all([1, 2, 3].map(() => fixture.manager.create({ name: 'New chat', nameFromFirstMessage: true })));
+    expect(made.map(view => view.session.name)).toEqual(['New chat', 'New chat 2', 'New chat 3']);
+    expect(made.every(view => view.session.nameIsDefault)).toBe(true);
+    await expect(fixture.manager.create({ name: 'New chat' })).rejects.toThrow('already exists');
+
+    // An archived holder still gives its name up (D-764).
+    await fixture.manager.update({ sessionId: made[0].session.id }, { archived: true });
+    expect((await fixture.manager.create({ name: 'New chat', nameFromFirstMessage: true })).session.name).toBe('New chat');
   });
 
   it('gives an archived Session\'s name to a new or renamed Session, renaming the archived one, and still refuses an active one\'s (D-764)', async () => {
@@ -4356,7 +4439,7 @@ describe('OrchestrationSessionManager overview concurrency and fast HEAD branch 
       pathResolver: {},
       commandRunner: {
         wslContext: null,
-        execAsync: vi.fn(async () => {
+        execFile: vi.fn(async () => {
           enteredBranchRead();
           await branchReadGate;
           return { stdout: 'feat/unblocked\n', stderr: '' };
@@ -4416,7 +4499,7 @@ describe('OrchestrationSessionManager overview concurrency and fast HEAD branch 
       await fixture.manager.associate({ sessionId: created.session.id }, { paneId: pane.id });
     }
 
-    const execAsync = vi.fn(async (_cmd: string, cwd: string) => {
+    const execFile = vi.fn(async (_file: string, _args: readonly string[], cwd: string) => {
       if (cwd === reftableRepo) return { stdout: 'feat/from-reftable\n', stderr: '' };
       return { stdout: '\n', stderr: '' };
     });
@@ -4424,7 +4507,7 @@ describe('OrchestrationSessionManager overview concurrency and fast HEAD branch 
     vi.mocked(fixture.sessionManager.getProjectContext).mockReturnValue({
       project: { id: 1, name: 'p', path: root },
       pathResolver: {},
-      commandRunner: { wslContext: null, execAsync },
+      commandRunner: { wslContext: null, execFile },
     } as never);
 
     const overview = await fixture.manager.overview({ sessionId: created.session.id });
@@ -4435,7 +4518,7 @@ describe('OrchestrationSessionManager overview concurrency and fast HEAD branch 
       ['pane-reftable', 'feat/from-reftable'],
     ]);
     // Regular and linked worktrees must NOT spawn git; only detached and reftable fall back.
-    expect(execAsync).toHaveBeenCalledTimes(2);
-    expect(execAsync.mock.calls.map(([, cwd]) => cwd).sort()).toEqual([detachedRepo, reftableRepo].sort());
+    expect(execFile).toHaveBeenCalledTimes(2);
+    expect(execFile.mock.calls.map(([, , cwd]) => cwd).sort()).toEqual([detachedRepo, reftableRepo].sort());
   });
 });

@@ -816,6 +816,8 @@ export interface AgentReport {
   choices?: NotifyChoice[];
   /** A blocked report's several questions (`--questions`). */
   questions?: NotifySubQuestion[];
+  /** Why a done report's tab left something running (`--keep`). */
+  keep?: string;
   /** To-dos: the `--todo` reference ("T-28"). The Session's machine reads it as its own to-do. */
   todo?: string;
   /** The install id of the machine the report was made on, sent with `todo`. */
@@ -1465,6 +1467,7 @@ const agentReportFields = {
     choices: boundary.array(reportChoiceSchema),
     why: boundary.optional(boundary.string),
   }))),
+  keep: boundary.optional(boundary.string),
   todo: boundary.optional(boundary.string),
   installId: boundary.optional(boundary.string),
   reportedAt: boundary.string,
@@ -3941,6 +3944,9 @@ export async function runReport(parsed: ParsedArgs, env: NodeJS.ProcessEnv = pro
     summaryPath,
     question: parsed.question,
     ...options,
+    keep: parsed.reportKeep,
+    // A done report is checked for what its tab still runs: the pid tells Pane which processes are this command's.
+    callerPid: parsed.reportState === 'done' ? process.pid : undefined,
     todo: parsed.todo,
   }], reportResultSchema, {
     paneDir: parsed.paneDir,

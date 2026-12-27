@@ -21,6 +21,7 @@ import { profilesOn } from './agentFarm/profilesFeature';
 import { PaneError, reasonOf } from '../../../shared/paneError';
 import type { ChatPanelState } from '../../../shared/types/chatTab';
 import { teammatePaneCaller } from '../daemon/commandRegistry';
+import { followsClaudeTitle } from './claudeTabTitle';
 
 function logsPanelState(panel: ToolPanel): LogsPanelState {
   // SAFETY: Callers first discriminate `panel.type === 'logs'`; this state is
@@ -29,6 +30,10 @@ function logsPanelState(panel: ToolPanel): LogsPanelState {
 }
 
 class PanelManager {
+  initialSnapshot: (sessionId: string) => Promise<string> = async () => {
+    throw new PaneError('ERR_SESSION_UNAVAILABLE', 'Pane is still starting.', 'Try again in a moment.');
+  };
+
   private readonly deletedListeners = new Set<(panelId: string, panel?: ToolPanel) => void>();
 
   /** Hears a tab closing for good (not a move to another Pane), with the tab as it was when its Pane is still there. */
@@ -174,12 +179,11 @@ class PanelManager {
       }
       // T-110 (D-2, D-4): a tab in a Session's Panes takes the Session's Agent Farm snapshot as it opens, and keeps it.
       // SAFETY: terminal and chat custom state both carry these optional fields (TerminalPanelState, ChatPanelState).
-      const tabState = customState as Pick<TerminalPanelState, 'orchestrationSessionId' | 'agentFarmSnapshot'>;
+      const tabState = customState as Pick<TerminalPanelState, 'orchestrationSessionId' | 'agentFarmSnapshot' | 'pendingSnapshotSessionId'>;
       if ((request.type === 'terminal' || request.type === 'chat') && profilesOn() && tabState.agentFarmSnapshot === undefined) {
         try {
           const sessions = savedSessions();
-          const snapshot = sessionSnapshotForTab(sessions, { paneId: request.sessionId, orchestrationSessionId: tabState.orchestrationSessionId }, sessionWorkspacePath);
-          if (snapshot) tabState.agentFarmSnapshot = snapshot;
+          Object.assign(tabState, sessionSnapshotForTab(sessions, { paneId: request.sessionId, orchestrationSessionId: tabState.orchestrationSessionId }, sessionWorkspacePath));
         } catch (error) {
           console.warn(`[PanelManager] Tab ${panelId} opens without its Session's Agent Farm snapshot, so agent-farm in it reads the installed plugins: ${reasonOf(error)}`);
         }
@@ -360,12 +364,21 @@ class PanelManager {
     });
   }
 
-  async updatePanel(panelId: string, updates: Partial<ToolPanel>): Promise<void> {
+  async updatePanel(panelId: string, updates: Partial<ToolPanel>, titleSource: 'manual' | 'automatic' = 'manual'): Promise<void> {
     return await withLock(`panel-update-${panelId}`, async () => {
       const panel = this.getPanel(panelId);
       if (!panel) {
         console.warn(`[PanelManager] Panel ${panelId} not found for update`);
         return;
+      }
+      // Check ownership under the same lock as a rename, including a rename to the default title.
+      const automatic = titleSource === 'automatic';
+      if (automatic && (!followsClaudeTitle(panel) || panel.title === updates.title)) return;
+      let metadata: ToolPanelMetadata | undefined = updates.metadata && {
+        ...updates.metadata, teammate: panel.metadata.teammate, autoTitle: panel.metadata.autoTitle,
+      };
+      if (panel.type === 'terminal' && updates.title !== undefined) {
+        metadata = { ...(metadata ?? panel.metadata), autoTitle: automatic };
       }
       if (panel.type === 'terminal' && updates.state?.customState) {
         // Only Pause and Resume write the pause mark, only commitProgramResume writes the resume
@@ -399,8 +412,7 @@ class PanelManager {
       const written = databaseService.updatePanel(panelId, {
         title: updates.title,
         state: updates.state,
-        // Who created the panel stays as recorded.
-        metadata: updates.metadata && { ...updates.metadata, teammate: panel.metadata.teammate }
+        metadata
       });
       if (!written) return;
       
@@ -408,7 +420,7 @@ class PanelManager {
       // cached state (and the panel:updated payload) never carries them.
       if (updates.title !== undefined) panel.title = updates.title;
       if (updates.state !== undefined) panel.state = splitPanelBufferState(updates.state).state;
-      if (updates.metadata !== undefined) panel.metadata = { ...updates.metadata, teammate: panel.metadata.teammate };
+      if (metadata) panel.metadata = metadata;
       
       // Emit IPC event to notify frontend
       this.sendRendererEvent('panel:updated', panel);

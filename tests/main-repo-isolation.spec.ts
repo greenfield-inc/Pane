@@ -38,12 +38,15 @@ async function openRepositoryView(page: Page): Promise<void> {
   await expect(page.getByRole('tab', { name: 'Scratch', exact: true })).toBeVisible();
 }
 
-test('the open repository view adds no "(Main)" Pane to the sidebar, Search or Home', async ({ page }) => {
+test('the sidebar links to main while Search and Home only list worktree Panes', async ({ page }) => {
   await openRepositoryView(page);
 
-  // Sidebar: the project lists its one Pane.
+  // The repository link returns to its tabs after visiting a worktree.
   await expect(page.getByRole('button', { name: featurePane.name, exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: repositoryPane.name, exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: featurePane.name, exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Scratch', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: repositoryPane.name, exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Scratch', exact: true })).toBeVisible();
 
   // Search: the project is found, counting one Pane, and the repository Pane is not a result.
   await page.getByRole('button', { name: 'Search', exact: true }).click();
@@ -55,8 +58,9 @@ test('the open repository view adds no "(Main)" Pane to the sidebar, Search or H
 
   // Home: Recent Panes offers the Pane and not the repository.
   await page.getByRole('button', { name: 'Home', exact: true }).click();
-  await expect(page.getByText(featurePane.name, { exact: true }).first()).toBeVisible();
-  await expect(page.getByText(repositoryPane.name, { exact: true })).toHaveCount(0);
+  const recent = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Recent Panes' }) });
+  await expect(recent.getByText(featurePane.name, { exact: true })).toBeVisible();
+  await expect(recent.getByText(repositoryPane.name, { exact: true })).toHaveCount(0);
 });
 
 test('a tab closed from elsewhere leaves the repository view', async ({ page }) => {

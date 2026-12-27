@@ -1,10 +1,11 @@
 import { useEffect, useRef } from 'react';
 import { leaveApprovalsFor } from '../components/approvals/approvalsNavigation';
 import { useMainAreaHost } from '../components/createNew/mainAreaHostStore';
-import { coverWorkspace } from '../stores/hotkeyStore';
+import { coverWorkspace, workspaceCovered } from '../stores/hotkeyStore';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { useSessionStore } from '../stores/sessionStore';
+import { notePageOpened, personPlace } from '../utils/personPlace';
 
 /** Sidebar rows (by `data-sidebar-key`) that open something in the main area, so leave the page. */
 const SIDEBAR_DESTINATION = /^(session-|pane-|machine-session-|machine-pane-|profile:|(profiles|todos|approvals|mission-control)$)/;
@@ -50,14 +51,17 @@ export function useCoveredMainArea(): HTMLElement | null {
 
 interface LeaveMainAreaPage {
   onClose: () => void;
+  /** A connection notice replaces the view in place and keeps the current destination. */
+  connectionNotice?: 'running' | 'failed';
   /** A menu or a field on the page takes Esc for now. */
   escapeBlocked?: boolean;
-  /** Keeps the page while its own work moves the view underneath. */
-  staysOpen?: () => boolean;
   onApprovalsLeft?: () => void;
 }
 
-/** Closes a page over the main area when you go anywhere else, or on Esc from the sidebar. */
+/**
+ * Closes a page over the main area when you go anywhere else, or on Esc from the sidebar. What the
+ * app moves underneath by itself (see `personPlace`) leaves it, and its draft, as they are.
+ */
 export function useLeaveMainAreaPage(options: LeaveMainAreaPage): void {
   // Callers hand new functions each render; the listeners below keep the latest.
   const latest = useRef(options);
@@ -65,33 +69,35 @@ export function useLeaveMainAreaPage(options: LeaveMainAreaPage): void {
 
   // The page covers whatever the main area showed; going anywhere else from the sidebar leaves it.
   useEffect(() => {
-    const where = () => {
-      const navigation = useNavigationStore.getState();
-      return [navigation.activeView, navigation.activeProjectId, useSessionStore.getState().activeSessionId, useOrchestrationSessionStore.getState().selectedSessionId].join('|');
-    };
-    let opened = where();
+    // A switch restores its own selection as it lands. Only explicit clicks and Esc cancel it.
+    if (options.connectionNotice === 'running') return;
+    if (!options.connectionNotice) notePageOpened();
+    let opened = personPlace();
     // A page leaves Approvals, as going anywhere else does, rather than opening beside its queue (T-63
     // build 17, item 1). The page stays while the view and Pane Approvals was opened from come back.
-    let leavingApprovals = useNavigationStore.getState().activeView === 'notify';
+    let leavingApprovals = !options.connectionNotice && useNavigationStore.getState().activeView === 'notify';
     let live = true;
     if (leavingApprovals) {
       void leaveApprovalsFor({ restorePlace: false }).catch(() => undefined).finally(() => {
         leavingApprovals = false;
         if (!live) return;
-        opened = where();
+        opened = personPlace();
         latest.current.onApprovalsLeft?.();
       });
     }
     const leaveOnMove = () => {
-      if (latest.current.staysOpen?.() || leavingApprovals) { opened = where(); return; }
-      if (where() !== opened) latest.current.onClose();
+      if (leavingApprovals) { opened = personPlace(); return; }
+      const next = personPlace();
+      if (next === opened) return;
+      opened = next;
+      latest.current.onClose();
     };
     const unsubscribe = [useNavigationStore.subscribe(leaveOnMove), useSessionStore.subscribe(leaveOnMove), useOrchestrationSessionStore.subscribe(leaveOnMove)];
     return () => {
       live = false;
       unsubscribe.forEach(stop => stop());
     };
-  }, []);
+  }, [options.connectionNotice]);
   // A sidebar row for what's already shown changes nothing above, so its click leaves the page too
   // (QA #1809: the selected Session's own row). Rows that only expand, and New and Search, don't.
   // Home and the compact rail's destinations carry data-sidebar-destination (#1809 F-4).
@@ -100,9 +106,11 @@ export function useLeaveMainAreaPage(options: LeaveMainAreaPage): void {
       const row = event.target instanceof Element ? event.target.closest('[data-focus-region="sidebar"] :is([data-sidebar-key], [data-sidebar-destination])') : null;
       if (row && (row.hasAttribute('data-sidebar-destination') || SIDEBAR_DESTINATION.test(row.getAttribute('data-sidebar-key') ?? ''))) latest.current.onClose();
     };
-    document.addEventListener('click', leaveOnRow);
-    return () => document.removeEventListener('click', leaveOnRow);
-  }, []);
+    // Close the previous notice before the clicked row can replace it with its own.
+    const capture = Boolean(options.connectionNotice);
+    document.addEventListener('click', leaveOnRow, capture);
+    return () => document.removeEventListener('click', leaveOnRow, capture);
+  }, [options.connectionNotice]);
   // Esc with focus in the sidebar (or nowhere) leaves the page too, unless a field, menu or dialog
   // takes it. It's read before the sidebar's own Esc, which would move focus into the covered main
   // area; the page's own Esc is handled on the page (#1809 F-5).
@@ -110,7 +118,9 @@ export function useLeaveMainAreaPage(options: LeaveMainAreaPage): void {
     const leaveOnEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || latest.current.escapeBlocked) return;
       const target = event.target instanceof Element ? event.target : null;
-      if (target && target !== document.body && !target.closest('[data-focus-region="sidebar"]')) return;
+      if (latest.current.connectionNotice && workspaceCovered()) return;
+      const inNotice = latest.current.connectionNotice && target?.closest('[data-focus-region="main"]');
+      if (target && target !== document.body && !inNotice && !target.closest('[data-focus-region="sidebar"]')) return;
       if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
       if (document.querySelector('[aria-modal="true"], [role="menu"]')) return;
       event.preventDefault();

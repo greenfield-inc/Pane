@@ -41,6 +41,13 @@ export interface ChatTabRuntimeOptions {
   onApprovedOnce?: (request: RequestPermissionRequest) => void;
 }
 
+/** ACP quota errors may carry a reset even when the adapter supplies no human-readable notice. */
+export class ChatQuotaError extends PaneError {
+  constructor(message: string, readonly resetsAt?: string) {
+    super('CHAT_QUOTA_EXCEEDED', message, 'Wait for the limit to reset or switch agents.');
+  }
+}
+
 /** ACP's JSON-RPC code for "authentication required". */
 const AUTH_REQUIRED = RequestError.authRequired().code;
 /** ACP's JSON-RPC code for "resource not found": a load of a conversation the agent doesn't have. */
@@ -49,6 +56,8 @@ const RESOURCE_NOT_FOUND = RequestError.resourceNotFound().code;
 const INVALID_PARAMS = RequestError.invalidParams().code;
 const terminalSignIn = boundary.object({ args: boundary.optional(boundary.array(boundary.string)), env: boundary.optional(boundary.record(boundary.string)) });
 const rpcError = boundary.object({ code: boundary.number, message: boundary.optional(boundary.string), data: boundary.optional(boundary.json) });
+const missingResource = boundary.object({ sessionId: boundary.string, uri: boundary.optional(boundary.string) });
+const endedSession = RequestError.internalError(undefined, 'The Claude Agent session has ended. Please start a new session.');
 
 /**
  * Every failure that leaves the runtime is a PaneError. An ACP authRequired
@@ -57,6 +66,10 @@ const rpcError = boundary.object({ code: boundary.number, message: boundary.opti
 export function chatFailure(cause: unknown, fallback: { code: string; next: string } = { code: 'CHAT_AGENT_FAILED', next: 'Press Restart.' }): PaneError {
   if (cause instanceof PaneError) return cause;
   const rpc = decodeOptionalBoundary(cause, rpcError);
+  if (rpc?.code === -32003) {
+    const resetsAt = decodeOptionalBoundary(rpc.data, boundary.object({ resetsAt: boundary.string }))?.resetsAt;
+    return new ChatQuotaError(rpc.message ?? 'Quota exceeded', resetsAt);
+  }
   if (rpc?.code === AUTH_REQUIRED) return new PaneError('CHAT_NOT_SIGNED_IN', 'The agent is not signed in on this machine.', 'Sign in with the agent\'s own login in a terminal tab, then press Retry.');
   // An agent's JSON-RPC `data` often says what is wrong (a missing provider, a bad setting).
   const detail = decodeOptionalBoundary(rpc?.data, boundary.string) ?? decodeOptionalBoundary(rpc?.data, boundary.object({ message: boundary.string }))?.message;
@@ -162,7 +175,18 @@ export class ChatTabRuntime {
   private sequence = 0;
 
   constructor(private readonly options: ChatTabRuntimeOptions) {
-    this.process = new AgentProcess(options.command);
+    this.process = new AgentProcess(options.command, output => this.checkWorkerExit(output));
+  }
+
+  /** claude-agent-acp reports a worker exit even when idle and keeps serving ACP. */
+  private checkWorkerExit(output: string): void {
+    if (!this.sessionId || this.stopping || this.initialization?.agentInfo?.name !== '@agentclientprotocol/claude-agent-acp') return;
+    if (('\n' + output).includes(`\nSession ${this.sessionId}: Claude Agent process died:`)) this.sessionExited();
+  }
+
+  private sessionExited(): void {
+    if (!this.isAlive()) return;
+    this.options.onExit({ expected: false, message: 'The agent process exited.', stderr: '' });
   }
 
   get generation(): number { return this.options.generation; }
@@ -303,6 +327,8 @@ export class ChatTabRuntime {
       response = await this.bounded(this.agent().request(methods.agent.session.new, request)).catch(error => { throw chatFailure(error); });
     } finally { this.opening = false; }
     this.sessionId = response.sessionId;
+    // The exit on stderr can arrive before session/new names the session on stdout.
+    this.checkWorkerExit(this.process.stderrTail());
     this.configOptions = response.configOptions ?? [];
     for (const params of this.early.splice(0)) this.receive(params);
     this.options.onState();
@@ -334,7 +360,15 @@ export class ChatTabRuntime {
     this.options.onState();
     let succeeded = false;
     try {
-      const response = await this.agent().request(methods.agent.session.prompt, { sessionId: this.sessionId, prompt: content }).catch(error => { throw chatFailure(error, { code: 'CHAT_TURN_FAILED', next: 'Send the message again, or press Restart if the agent stopped.' }); });
+      const response = await this.agent().request(methods.agent.session.prompt, { sessionId: this.sessionId, prompt: content }).catch(error => {
+        // An adapter can also close the query without logging a crash. Only a missing
+        // session ends the chat. A missing file or other resource fails just this turn.
+        const rpc = decodeOptionalBoundary(error, rpcError);
+        const missing = rpc?.code === RESOURCE_NOT_FOUND && decodeOptionalBoundary(rpc.data, missingResource);
+        if ((missing && missing.uri === undefined && missing.sessionId === this.sessionId)
+          || (rpc?.code === endedSession.code && rpc.message === endedSession.message)) this.sessionExited();
+        throw chatFailure(error, { code: 'CHAT_TURN_FAILED', next: 'Send the message again, or press Restart if the agent stopped.' });
+      });
       succeeded = response.stopReason !== 'cancelled';
       return response;
     } finally {

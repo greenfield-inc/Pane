@@ -743,7 +743,7 @@ export class GitDiffManager {
    */
   async hasChanges(worktreePath: string, commandRunner: CommandRunner): Promise<boolean> {
     try {
-      const output = (await commandRunner.execAsync('git status --porcelain', worktreePath)).stdout;
+      const output = (await commandRunner.execFile('git', ['status', '--porcelain'], worktreePath)).stdout;
       return output.trim().length > 0;
     } catch {
       this.logger?.warn(`Could not check git status in ${worktreePath}`);

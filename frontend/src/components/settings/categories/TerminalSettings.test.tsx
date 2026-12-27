@@ -38,6 +38,12 @@ function toggle(markup: string, label: string): string {
 const copyOnSelectSwitch = (markup: string) => toggle(markup, 'Copy on select');
 const referencesSwitch = (markup: string) => toggle(markup, 'Reference terminals with @');
 
+it('asks before closing a busy terminal by default and honors the saved opt-out', () => {
+  const label = 'Confirm before closing a busy terminal';
+  expect(toggle(render(), label)).toContain('aria-checked="true"');
+  expect(toggle(render({ terminalConfirmClose: false }), label)).toContain('aria-checked="false"');
+});
+
 describe('TerminalSettings Copy on select', () => {
   it('registers terminal-copy-on-select under Terminal', () => {
     const terminal = SETTINGS_CATEGORIES.find((category) => category.id === 'terminal');

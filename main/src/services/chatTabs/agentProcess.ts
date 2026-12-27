@@ -17,8 +17,8 @@ const STDERR_TAIL_BYTES = 8 * 1024;
 
 /**
  * One chat tab's adapter process. It is the leader of its own process group
- * (POSIX), so stopping it also ends the agent process it started
- * started. Pane learns about exits from the child's own events: there is no
+ * (POSIX), so stopping it also ends the agent process it started.
+ * Pane learns about exits from the child's own events: there is no
  * polling of the process table (a 200 ms `ps` poll cost ~11% of a core per tab).
  */
 export class AgentProcess {
@@ -28,7 +28,7 @@ export class AgentProcess {
   private stderr = '';
   private exit?: AgentExit;
 
-  constructor(command: AgentCommand) {
+  constructor(command: AgentCommand, onStderr?: (output: string) => void) {
     this.child = spawn(command.executable, command.args, {
       cwd: command.cwd, env: command.env, stdio: 'pipe', windowsHide: true,
       detached: process.platform !== 'win32', windowsVerbatimArguments: command.windowsVerbatimArguments,
@@ -39,7 +39,12 @@ export class AgentProcess {
     });
     // Always drain stderr so a verbose adapter cannot block; keep a tail for error messages.
     this.child.stderr.setEncoding('utf8');
-    this.child.stderr.on('data', (chunk: string) => { this.stderr = (this.stderr + chunk).slice(-STDERR_TAIL_BYTES); });
+    this.child.stderr.on('data', (chunk: string) => {
+      // Include the previous tail so a diagnostic split across writes is still recognizable.
+      const output = this.stderr + chunk;
+      this.stderr = output.slice(-STDERR_TAIL_BYTES);
+      onStderr?.(output);
+    });
     // A write after the adapter exits must not crash the host.
     this.child.stdin.on('error', () => undefined);
     // SAFETY: Node and DOM declare the same web stream contract with different

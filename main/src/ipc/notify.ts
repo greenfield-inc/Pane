@@ -39,7 +39,7 @@ import { approvalScopes, type ScopeLookup } from '../services/pageAssets/scopes'
 import { cardPageWarnings } from '../services/pageAssets/warnings';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 import type { MachineHealthCard } from '../../../shared/types/machineHealth';
-import { isTabLink, NOTIFY_LINK_LABEL_MAX, NOTIFY_LINKS_MAX, NOTIFY_QUESTIONS_MAX, type NotifyCheckResult, type NotifyCommand, type NotifyItem, type NotifyLink, type NotifyRemoteCommand, type NotifyRequest, type NotifyResult, type NotifySession, type NotifySharedState, type NotifySummaryPage, type NotifyTodoLink } from '../../../shared/types/notify';
+import { isTabLink, mainTabLink, NOTIFY_LINK_LABEL_MAX, NOTIFY_LINKS_MAX, NOTIFY_QUESTIONS_MAX, type NotifyCheckResult, type NotifyCommand, type NotifyItem, type NotifyLink, type NotifyRemoteCommand, type NotifyRequest, type NotifyResult, type NotifySession, type NotifySharedState, type NotifySummaryPage, type NotifyTodoLink } from '../../../shared/types/notify';
 import { checkedFileTabLinks, checkedTabLink, TAB_LINK_FORM } from '../services/notify/tabLinks';
 import type { RunpaneInboxItem } from '../../../shared/types/runpaneOrchestration';
 import type { SessionInboxEnded } from '../services/sessionInbox';
@@ -385,11 +385,7 @@ function idleSeconds(): number {
   }
 }
 
-/**
- * Whether Pane may type an owed answer into a terminal tab: only at a live agent's prompt, with an
- * agent in the terminal's foreground process group (D-5). Typed at a shell, a nested shell, `ssh`
- * or a REPL, `$(…)` in an answer would run (QA N1).
- */
+/** Where the foreground is readable, only an idle agent in that process group takes an answer. */
 export function tabTakesText(status: AgentState | undefined, agentInForeground: boolean): boolean {
   return status === 'idle' && agentInForeground;
 }
@@ -421,17 +417,17 @@ const TURN_START_MS = 10_000;
  * and before each Enter (submitOnlyToAgent). With it, a chat send the agent
  * refuses at once is `busy` too.
  *
- * `foregroundUnread` also types where Pane can't see what runs in the tab; only a caller that checked the tab
- * some other way passes it. There, text the agent wasn't seen to take is `unconfirmed`, and must not be typed
- * again: it may be in a shell, or already taken.
+ * Replies and triggers defer to their own readiness checks when the foreground is unreadable.
+ * On their second pass they verify acceptance so they never retry an unconfirmed write.
  */
-export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, options?: { wanted?: () => boolean }): Promise<TabTypeOutcome>;
-export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, options: { wanted: () => boolean; foregroundUnread: true }): Promise<TabTypeOutcome | 'unconfirmed'>;
-export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { wanted, foregroundUnread = false }: { wanted?: () => boolean; foregroundUnread?: boolean } = {}): Promise<TabTypeOutcome | 'unconfirmed'> {
+export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, options?: { wanted?: () => boolean; foregroundUnread?: 'defer' }): Promise<TabTypeOutcome>;
+export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, options: { wanted: () => boolean; foregroundUnread: 'verify' }): Promise<TabTypeOutcome | 'unconfirmed'>;
+export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { wanted, foregroundUnread }: { wanted?: () => boolean; foregroundUnread?: 'defer' | 'verify' } = {}): Promise<TabTypeOutcome | 'unconfirmed'> {
   const panel = panelManager.getPanel(panelId);
   // An archived Pane keeps its tabs' records for Restore, but their agents ended or are ending: no tab there takes an answer.
   if (!panel || databaseService.getSession(panel.sessionId)?.archived) return 'gone';
   let alreadyWorking = false;
+  let checkInputBox = false;
   if (panel.type === 'chat') {
     if (getChatTabManager().isRemovedAutopilotTab(panelId)) return 'gone';
     if (getChatTabManager().agentState(panelId) !== 'idle') return 'busy';
@@ -442,25 +438,31 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
     const status = alreadyWorking && terminalPanelManager.restsWithBackgroundWork(panelId) ? 'idle' : reported;
     if (status !== 'idle') return 'busy';
     const agentInForeground = await terminalPanelManager.readForegroundAgent(panelId);
-    // Where Pane can't see what runs in the tab (Windows, WSL, the PTY host), it types no answer or reply (F-7).
-    if (agentInForeground === undefined && !foregroundUnread) return 'unsupported';
-    if (!tabTakesText(status, agentInForeground ?? true)) return 'busy';
+    if (agentInForeground === undefined) {
+      if (foregroundUnread === 'defer') return 'unsupported';
+      const box = terminalPanelManager.readAgentInputBox(panelId);
+      if (box === 'none') return 'unsupported';
+      if (box === 'waiting') return 'busy';
+      checkInputBox = true;
+    } else if (!tabTakesText(status, agentInForeground)) return 'busy';
     // The Session waker checks its own staged text. Other messages need an empty prompt.
     if (alreadyWorking && !wanted && composerFor(panelId, undefined) !== 'empty') return 'busy';
   }
   try {
-    const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false, fromPane: true }]);
+    const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false, fromPane: true, agentOnly: checkInputBox }]);
     if (wanted?.() === false) return 'busy';
     // Text an earlier try left in the input box, as when a question opened, is sent from there and never typed twice.
     const left = !wanted && panel.type !== 'chat' && composerFor(panelId, text) === 'holds';
     // A long text shows there only as the agent's paste marker, which can be an earlier try or the person's own paste: it is theirs to send.
     if (!wanted && !left && panel.type !== 'chat' && composerFor(panelId, text, true) === 'holds') return 'busy';
-    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, left ? () => true : wanted)),
+    // Without a foreground reading, require the composer to echo this message before Enter.
+    const stillWanted = wanted ?? (left || checkInputBox ? () => true : undefined);
+    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, stillWanted)),
       boundary.object({
         ok: boundary.optional(boundary.boolean), operationId: boundary.optional(boundary.string),
         inputBytes: boundary.optional(boundary.number), verifiedSubmitted: boundary.optional(boundary.boolean),
       }));
-    if (foregroundUnread && result?.inputBytes) {
+    if (foregroundUnread === 'verify' && result?.inputBytes) {
       // Without Enter, or with background work already showing, an agent seen working says nothing about this text.
       const took = result.verifiedSubmitted || (result.ok !== false && !alreadyWorking && await startsTurn(panelId));
       return took ? 'delivered' : 'unconfirmed';
@@ -470,7 +472,7 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
   } catch (error) {
     // Not started yet, say: the next time it's at its prompt, or the next sweep, tries again.
     console.warn(`[Notify] Couldn't type into tab ${panelId} yet:`, error);
-    return foregroundUnread ? 'unconfirmed' : 'busy';
+    return foregroundUnread === 'verify' ? 'unconfirmed' : 'busy';
   }
 }
 
@@ -879,12 +881,17 @@ const tabTypeOutcomeSchema = boundary.enumeration('delivered', 'busy', 'gone', '
  * Types an answer into a Session member's tab on another saved machine. That machine's Pane runs
  * the same checks as for its own tabs (`notify:type-into-tab`), so an answer is never typed blind.
  */
-async function typeIntoMemberTab(machines: NotifyMachines, machineId: string, panelId: string, text: string): Promise<TabTypeOutcome> {
+async function typeIntoMemberTab(machines: NotifyMachines, machineId: string, panelId: string, text: string): Promise<TabTypeOutcome | 'offline' | 'readonly' | 'unconfirmed'> {
+  const machine = machines.list().find(candidate => candidate.id === machineId);
+  if (!machine || machine.status === 'offline') return 'offline';
+  if (machine.access === 'read') return 'readonly';
   try {
     const outcome = decodeOptionalBoundary(await machines.invokeOn?.(machineId, NOTIFY_TYPE_INTO_TAB, [{ panelId, text }]), tabTypeOutcomeSchema);
     return outcome ?? 'busy';
   } catch (error) {
-    // Its Pane predates remote members, so it never will; otherwise its machine is away and the next sweep tries again.
+    // The connection already retried an unconfirmed write. Another send could type it twice.
+    if (error instanceof PaneError && (error.code === 'ERR_REMOTE_DELIVERY_UNKNOWN' || error.code === 'ERR_REMOTE_STALE_RESPONSE')) return 'unconfirmed';
+    if (error instanceof PaneError && (error.code === 'ERR_MACHINE_OFFLINE' || error.code === 'ERR_REMOTE_OFFLINE')) return 'offline';
     if (error instanceof PaneError && error.code === 'ERR_UNKNOWN_CHANNEL') return 'outdated';
     console.warn(`[Notify] Couldn't type into ${machineId}'s tab ${panelId} yet:`, error);
     return 'busy';
@@ -1010,7 +1017,7 @@ function linkSavedMachines(notify: NotifyService, machines: NotifyMachines): Sav
 
 /**
  * The card check every way of asking reaches (P3): a new card, a relayed one and an update are
- * tidied when they are old paragraph cards, refused for the two clear mistakes and warned on the
+ * tidied when they are old paragraph cards, refused for the clear mistakes and warned on the
  * rest. Leaves the request as Pane posts it and returns the warnings. Info, secret and lease cards
  * (Pane words a lease), and calls that ask nothing (resume, --took, --close), aren't cards to check. `stored` is the card an
  * --update or --relays call changes: the new version is checked as it will stand (its fields over
@@ -1025,7 +1032,8 @@ function admitNotifyCard(request: NotifyRequest, stored?: CardFields): string[] 
       if (request.title === undefined && !request.choices && !request.questions && !request.compact) return [];
       const own = { title: request.title ?? '', choices: request.choices, questions: request.questions, compact: request.compact };
       const { refusal } = checkCard(own);
-      if (refusal) throw new PaneError(refusal.code, refusal.message, refusal.next);
+      // The card's links are unknown here, so whether it opens a place to sign in can't be judged.
+      if (refusal && refusal.code !== 'ERR_NOTIFY_SIGNIN_LINK') throw new PaneError(refusal.code, refusal.message, refusal.next);
       assertCompact(own);
       return [];
     }
@@ -1041,6 +1049,8 @@ function admitNotifyCard(request: NotifyRequest, stored?: CardFields): string[] 
     return [...admitted.fileWarnings, ...(given ? compactWarnings(revised, { asks: false }) : []), ...staleHeadlineWarning(stored, revised, request.compact?.headline !== undefined)];
   }
   if (!request.ui || request.ui === 'info' || request.ui === 'secret' || request.lease || request.title === undefined) return [];
+  // The question is no longer waiting: nothing will be posted, and the queue says where its answer is.
+  if (request.relays && !stored) return [];
   // Only a card asked in words (or with options it hasn't got) is tidied into buttons.
   const tidy = request.ui === 'ask' || request.ui === 'options';
   const fields: CardFields = stored ? revisionOf(stored, request) : { title: request.title, context: request.context, choices: request.choices, questions: request.questions, links: request.links, summaryPage: request.summaryPage };
@@ -1093,6 +1103,9 @@ function revisionOf(stored: CardFields, request: NotifyRequest): CardFields {
   }
   const links = request.links ?? stored.links;
   if (links) card.links = links;
+  // The queue keeps the tab a worker said to act in, also when the call passes its own links.
+  const actIn = mainTabLink(stored.links);
+  if (actIn) card.actIn = actIn;
   // Each part given replaces that part; the other is kept.
   const compact = request.compact || stored.compact ? { ...stored.compact, ...request.compact } : undefined;
   if (compact) card.compact = compact;

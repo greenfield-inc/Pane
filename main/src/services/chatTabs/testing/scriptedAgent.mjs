@@ -7,7 +7,11 @@
 //   permission          asks to run a command; replies with the chosen option
 //   question            asks a form question (elicitation); replies with the answer
 //   slow                streams until cancelled, then stops with stopReason "cancelled"
+//   bench-stream        streams one Markdown reply in 240 chunks
 //   crash               exits the process mid-turn
+//   lose-worker         the worker exits after the reply, leaving its adapter alive
+//   missing-session     rejects the prompt because the adapter lost its session
+//   missing-file        rejects the prompt for a missing resource in a healthy session
 //   signout             fails the turn with ACP authRequired (sign-in expired mid-conversation)
 //   plan                sends a todo list (plan update)
 //   edit                a completed edit step with a diff
@@ -103,13 +107,18 @@ const app = agent()
   .onRequest(methods.agent.initialize, ({ params }) => {
     clientCapabilities = params.clientCapabilities ?? {};
     const steering = process.env.SCRIPTED_AGENT_NO_STEERING === '1' ? {} : { _meta: { steering: { supported: true } } };
-    return { protocolVersion: 1, agentCapabilities: { loadSession: process.env.SCRIPTED_AGENT_NO_LOAD !== '1', promptCapabilities: { image: true }, sessionCapabilities: { close: {}, list: {} } }, ...steering };
+    const agentInfo = process.env.SCRIPTED_AGENT_WORKER ? { name: '@agentclientprotocol/claude-agent-acp', version: '0.119.2' } : undefined;
+    return { protocolVersion: 1, agentInfo, agentCapabilities: { loadSession: process.env.SCRIPTED_AGENT_NO_LOAD !== '1', promptCapabilities: { image: true }, sessionCapabilities: { close: {}, list: {} } }, ...steering };
   })
   .onRequest(methods.agent.session.new, async ({ params, client }) => {
     if (process.env.SCRIPTED_AGENT_SIGNED_OUT === '1') throw RequestError.authRequired();
     const id = `scripted-${randomUUID()}`;
     sessions.set(id, { cwd: params.cwd, updates: [], config: { model: 'default', mode: 'default' }, meta: params._meta ?? null });
     persist(id);
+    if (process.env.SCRIPTED_AGENT_WORKER === 'exit-on-create') {
+      process.stderr.write(`Session ${id}: Claude Agent process died: Claude Code process terminated by signal SIGTERM\n`);
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
     setTimeout(() => void commands(client, id), 0);
     return { sessionId: id, configOptions: configOptions(sessions.get(id)) };
   })
@@ -214,8 +223,33 @@ async function prompt({ params, client }) {
     }
     await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
     const [word, ...rest] = text.trim().split(/\s+/);
+    if (word === 'quota') throw new RequestError(-32003, 'Quota exceeded', { resetsAt: '2099-01-02T23:00:00Z' });
     if (word === 'signout') throw RequestError.authRequired();
+    if (word === 'bench-stream') {
+      const messageId = randomUUID();
+      for (let index = 0; index < 240 && !session.cancelled; index++) {
+        const text = index === 239 ? 'Stream complete.' : ['\n- Check ', '**module** ', 'and run ', '`tests`. '][index % 4];
+        await send({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } });
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      return { stopReason: session.cancelled ? 'cancelled' : 'end_turn' };
+    }
     if (word === 'crash') { await say('About to stop.'); process.exit(3); }
+    if (word === 'lose-worker') {
+      await say('Worker started.');
+      const worker = spawn(process.execPath, ['-e', 'process.exit(1)'], { windowsHide: true });
+      worker.once('exit', code => {
+        sessions.delete(id);
+        process.stderr.write(`Session ${id}: Claude Agent pro`);
+        setTimeout(() => process.stderr.write(`cess died: Claude Code process exited with code ${code}\n`), 20);
+      });
+      return { stopReason: 'end_turn' };
+    }
+    if (word === 'missing-session') throw RequestError.sessionNotFound(id);
+    if (word === 'missing-file') {
+      process.stderr.write('Session another-session: Claude Agent process died: Claude Code process exited with code 1\n');
+      throw new RequestError(-32002, 'Resource not found', { uri: 'file:///missing', sessionId: id });
+    }
     if (word === 'slow') {
       while (!session.cancelled) { await say('.'); await new Promise(resolve => setTimeout(resolve, 30)); }
       return { stopReason: 'cancelled' };

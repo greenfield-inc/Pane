@@ -10,9 +10,10 @@ import type { CommandRunner } from '../utils/commandRunner';
 import type { DatabaseService } from '../database/database';
 import { GitStatusLogger } from './gitStatusLogger';
 import { GitFileWatcher } from './gitFileWatcher';
-import { fastCheckWorkingDirectory, fastGetAheadBehind, fastGetDiffStats } from './gitPlumbingCommands';
+import { currentBranch, fastCheckWorkingDirectory, fastGetAheadBehind, fastGetDiffStats } from './gitPlumbingCommands';
 import { lastBaseFetchedAt, recordFetchHead } from './worktreeBaseRefresh';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { PaneError } from '../../../shared/paneError';
 import { BRANCH_PR_LIST_LIMIT, selectBranchPullRequest } from './branchPullRequest';
 
 const githubPrListSchema = boundary.array(boundary.object({
@@ -24,6 +25,12 @@ const githubPrListSchema = boundary.array(boundary.object({
   body: boundary.optional(boundary.string),
   headRefOid: boundary.optional(boundary.string),
 }));
+
+const githubBranchBatchSchema = boundary.object({
+  data: boundary.object({ repository: boundary.record(boundary.object({ nodes: githubPrListSchema })) }),
+});
+// Bound the command line and the response (up to ten PR bodies per branch).
+const BRANCH_BATCH_SIZE = 32;
 
 interface GitStatusCache {
   [sessionId: string]: {
@@ -88,7 +95,7 @@ export class GitStatusManager extends EventEmitter {
 
   // Initial load management
   private isInitialLoadInProgress = false;
-  private initialLoadQueue: string[] = [];
+  private initialLoadQueue: Array<{ sessionId: string; projectPath?: string }> = [];
   private readonly INITIAL_LOAD_DELAY_MS = 200; // Increased to 200ms for better staggering
   private readonly INITIAL_LOAD_JITTER_MS = 2500;
 
@@ -97,7 +104,7 @@ export class GitStatusManager extends EventEmitter {
   private isWindowVisible = true;
 
   // PR data cache
-  private prCache = new Map<string, { prNumber?: number; prUrl?: string; prTitle?: string; prState?: string; prIsDraft?: boolean; prBody?: string; fetchedAt: number }>();
+  private prCache = new Map<string, { pr?: PrData; fetchedAt: number }>();
   private readonly PR_HIT_CACHE_TTL = 2.5 * 60 * 1000;
   private readonly PR_MISS_CACHE_TTL = 20 * 1000;
   private readonly PR_ENRICHMENT_JITTER_MS = 10_000;
@@ -642,8 +649,8 @@ export class GitStatusManager extends EventEmitter {
     // Add to initial load queue if not already there. Return stale status
     // immediately so startup can render from the persisted cache while the
     // authoritative refresh happens in the background.
-    if (!this.initialLoadQueue.includes(sessionId)) {
-      this.initialLoadQueue.push(sessionId);
+    if (!this.initialLoadQueue.some(item => item.sessionId === sessionId)) {
+      this.initialLoadQueue.push({ sessionId, projectPath: this.sessionManager.getProjectForSession(sessionId)?.path });
       if (!cached) {
         this.emitThrottled(sessionId, 'loading');
       }
@@ -667,6 +674,7 @@ export class GitStatusManager extends EventEmitter {
     }
 
     this.isInitialLoadInProgress = true;
+    const background = new Map<string, string[]>();
     
     while (this.initialLoadQueue.length > 0) {
       // Take a batch of sessions to process
@@ -674,7 +682,7 @@ export class GitStatusManager extends EventEmitter {
       const batch = this.initialLoadQueue.splice(0, batchSize);
       
       // Process batch concurrently
-      const promises = batch.map(sessionId => 
+      const promises = batch.map(({ sessionId, projectPath }) =>
         this.executeWithLimit(async () => {
           try {
             if (sessionId !== this.activeSessionId) {
@@ -687,8 +695,10 @@ export class GitStatusManager extends EventEmitter {
             if (status) {
               const cachedStatus = this.updateCache(sessionId, status);
               this.emitThrottled(sessionId, 'updated', cachedStatus);
-              if (this.shouldSchedulePrEnrichment(cachedStatus)) {
-                this.schedulePrEnrichment(sessionId, sessionId === this.activeSessionId);
+              if (projectPath && this.shouldSchedulePrEnrichment(cachedStatus)) {
+                const ids = background.get(projectPath) ?? [];
+                ids.push(sessionId);
+                background.set(projectPath, ids);
               }
             }
           } catch (error) {
@@ -698,7 +708,17 @@ export class GitStatusManager extends EventEmitter {
       );
       
       await Promise.allSettled(promises);
-      
+
+      // Start each repository as soon as its last status lands. A busy launch can
+      // spend over a minute draining the remaining repositories.
+      for (const [path, ids] of background) {
+        if (this.initialLoadQueue.some(item => item.projectPath === path)) continue;
+        background.delete(path);
+        void this.lookupPrsForPanes(ids).catch(error => {
+          this.logger?.warn(`[GitStatus] Initial PR discovery failed: ${String(error)}`);
+        });
+      }
+
       // Small delay between batches to keep UI responsive
       if (this.initialLoadQueue.length > 0) {
         await new Promise(resolve => setTimeout(resolve, this.INITIAL_LOAD_DELAY_MS));
@@ -708,60 +728,42 @@ export class GitStatusManager extends EventEmitter {
     this.isInitialLoadInProgress = false;
   }
 
-  async fetchPrForSession(
-    branchName: string,
-    projectPath: string,
-    commandRunner: CommandRunner
-  ): Promise<{ prNumber?: number; prUrl?: string; prTitle?: string; prState?: string; prIsDraft?: boolean; prBody?: string }> {
-    const result = await this.fetchPrForSessionResult(branchName, projectPath, commandRunner);
-    return result.ok && result.pr ? result.pr : {};
+  async fetchPrForSession(branchName: string, projectPath: string, commandRunner: CommandRunner): Promise<PrData> {
+    const result = (await this.fetchBranchPrs([branchName], projectPath, commandRunner)).get(branchName);
+    return result?.ok && result.pr ? result.pr : {};
   }
 
-  private async fetchPrForSessionResult(
-    branchName: string,
-    projectPath: string,
-    commandRunner: CommandRunner
-  ): Promise<PrLookupResult> {
-    const cacheKey = `${projectPath}:${branchName}`;
-    const cached = this.prCache.get(cacheKey);
-    const cacheTtl = cached?.prNumber !== undefined ? this.PR_HIT_CACHE_TTL : this.PR_MISS_CACHE_TTL;
-    if (cached && Date.now() - cached.fetchedAt < cacheTtl) {
-      return {
-        ok: true,
-        pr: cached.prNumber !== undefined
-          ? { prNumber: cached.prNumber, prUrl: cached.prUrl, prTitle: cached.prTitle, prState: cached.prState, prIsDraft: cached.prIsDraft, prBody: cached.prBody }
-          : undefined,
-      };
-    }
+  /** One connection per distinct uncached head. A repo-wide "latest N" would miss older open PRs. */
+  private async fetchBranchPrs(branches: string[], projectPath: string, runner: CommandRunner): Promise<Map<string, PrLookupResult>> {
+    const results = new Map<string, PrLookupResult>();
+    const missing = [...new Set(branches)].filter(branch => {
+      const cached = this.prCache.get(`${projectPath}:${branch}`);
+      if (!cached || Date.now() - cached.fetchedAt >= (cached.pr ? this.PR_HIT_CACHE_TTL : this.PR_MISS_CACHE_TTL)) return true;
+      results.set(branch, { ok: true, pr: cached.pr });
+      return false;
+    });
+    if (!missing.length) return results;
 
     try {
-      const result = await commandRunner.execFile(
-        'gh',
-        ['pr', 'list', '--head', branchName, '--state', 'all', '--json', 'number,url,title,state,isDraft,body,headRefOid', '--limit', String(BRANCH_PR_LIST_LIMIT)],
-        projectPath,
-        { timeout: 5000 }
-      );
-      const prs = decodeBoundary(JSON.parse(result.stdout.trim() || '[]'), githubPrListSchema);
-      const pr = await selectBranchPullRequest(prs, branchName, projectPath, commandRunner);
-      const entry = {
-        prNumber: pr?.number,
-        prUrl: pr?.url,
-        prTitle: pr?.title,
-        prState: pr?.state,
-        prIsDraft: pr?.isDraft,
-        prBody: pr?.body,
-        fetchedAt: Date.now()
-      };
-      this.prCache.set(cacheKey, entry);
-      return {
-        ok: true,
-        pr: entry.prNumber !== undefined
-          ? { prNumber: entry.prNumber, prUrl: entry.prUrl, prTitle: entry.prTitle, prState: entry.prState, prIsDraft: entry.prIsDraft, prBody: entry.prBody }
-          : undefined,
-      };
+      const lists = await listBranchPrs(missing, projectPath, runner);
+      for (const [index, branch] of missing.entries()) {
+        const candidates = lists[index];
+        if (!candidates) {
+          results.set(branch, { ok: false, error: new PaneError('GITHUB_PR_INCOMPLETE', 'GitHub omitted a branch from the PR response.', 'Refresh the PR status to try again.') });
+          continue;
+        }
+        const match = await selectBranchPullRequest(candidates, branch, projectPath, runner);
+        const pr = match?.number === undefined ? undefined : {
+          prNumber: match.number, prUrl: match.url, prTitle: match.title, prState: match.state,
+          prIsDraft: match.isDraft, prBody: match.body,
+        };
+        this.prCache.set(`${projectPath}:${branch}`, { pr, fetchedAt: Date.now() });
+        results.set(branch, { ok: true, pr });
+      }
     } catch (error) {
-      return { ok: false, error };
+      for (const branch of missing) results.set(branch, { ok: false, error });
     }
+    return results;
   }
 
   invalidatePrCache(projectPath?: string): void {
@@ -791,14 +793,14 @@ export class GitStatusManager extends EventEmitter {
 
     const cacheKey = `${project.path}:${branchName}`;
     const cached = this.prCache.get(cacheKey);
-    if (cached && cached.prNumber === undefined) {
+    if (cached && !cached.pr) {
       this.prCache.delete(cacheKey);
     }
   }
 
   private async getCurrentBranchName(worktreePath: string, commandRunner: CommandRunner): Promise<string | null> {
     try {
-      const branchName = (await commandRunner.execFile('git', ['branch', '--show-current'], worktreePath, { silent: true })).stdout.trim();
+      const branchName = await currentBranch(worktreePath, commandRunner);
       if (branchName) return branchName;
     } catch {
       // Fall back to the worktree folder name below.
@@ -816,7 +818,7 @@ export class GitStatusManager extends EventEmitter {
 
     const timer = setTimeout(() => {
       this.prEnrichmentTimers.delete(sessionId);
-      this.executePrEnrichmentWithLimit(() => this.enrichWithPrData(sessionId)).catch(() => {
+      this.lookupPrForPane(sessionId).catch(() => {
         // PR enrichment is best-effort; fetchPrForSession records misses in cache.
       });
     }, jitter);
@@ -824,44 +826,61 @@ export class GitStatusManager extends EventEmitter {
     this.prEnrichmentTimers.set(sessionId, timer);
   }
 
-  /**
-   * Looks up a Pane's PR by its current branch now (`gh pr list --head`), through the shared PR
-   * cache and one-at-a-time `gh` slot, and records it in the Pane's cached status. The Session PR
-   * monitor uses it for Panes nobody is looking at, whose status may never refresh on its own.
-   * Undefined when the Pane has no worktree, project, or branch.
-   */
   async lookupPrForPane(sessionId: string): Promise<PrLookupResult | undefined> {
-    return this.executePrEnrichmentWithLimit(() => this.enrichWithPrData(sessionId));
+    return (await this.lookupPrsForPanes([sessionId])).get(sessionId);
   }
 
-  private async enrichWithPrData(sessionId: string): Promise<PrLookupResult | undefined> {
-    const session = await this.sessionManager.getSession(sessionId);
-    if (!session?.worktreePath) return undefined;
+  /** Startup and the Session monitor share the same cache and serialized GitHub slot. */
+  async lookupPrsForPanes(ids: string[]): Promise<Map<string, PrLookupResult>> {
+    const results = new Map<string, PrLookupResult>();
+    const projects = new Map<string, string[]>();
+    for (const id of ids) {
+      const path = this.sessionManager.getProjectForSession(id)?.path;
+      if (!path) continue;
+      const group = projects.get(path) ?? [];
+      group.push(id);
+      projects.set(path, group);
+    }
+    for (const [path, panes] of projects) {
+      for (let start = 0; start < panes.length; start += BRANCH_BATCH_SIZE) {
+        await this.withGithubSlot(async () => {
+          const branches = new Map<string, string>();
+          let runner: CommandRunner | undefined;
+          for (const id of panes.slice(start, start + BRANCH_BATCH_SIZE)) {
+            const pane = await this.sessionManager.getSession(id);
+            const ctx = this.sessionManager.getProjectContext(id);
+            if (!pane?.worktreePath || !ctx || ctx.project.path !== path) continue;
+            runner = ctx.commandRunner;
+            const branch = await this.getCurrentBranchName(pane.worktreePath, runner);
+            if (branch) branches.set(id, branch);
+          }
+          if (!runner) return;
+          const found = await this.fetchBranchPrs([...branches.values()], path, runner);
+          for (const [id, branch] of branches) {
+            const result = found.get(branch);
+            if (!result) continue;
+            results.set(id, result);
+            if (result.ok) this.applyPrResult(id, result.pr);
+          }
+        });
+      }
+    }
+    return results;
+  }
 
-    const project = this.sessionManager.getProjectForSession(sessionId);
-    if (!project?.path) return undefined;
-
-    const ctx = this.sessionManager.getProjectContext(sessionId);
-    if (!ctx) return undefined;
-
-    const branchName = await this.getCurrentBranchName(session.worktreePath, ctx.commandRunner);
-    if (!branchName) return undefined;
-
-    const prResult = await this.fetchPrForSessionResult(branchName, project.path, ctx.commandRunner);
-    if (!prResult.ok) return prResult;
-
+  private applyPrResult(sessionId: string, prData: PrData | undefined): void {
     const currentStatus = this.cache[sessionId]?.status;
-    if (!currentStatus) return prResult;
+    if (!currentStatus) return;
 
-    const prData = prResult.pr;
     if (prData?.prNumber !== undefined) {
-      if (currentStatus && (
+      if (
         currentStatus.prNumber !== prData.prNumber ||
+        currentStatus.prUrl !== prData.prUrl ||
         currentStatus.prState !== prData.prState ||
         currentStatus.prIsDraft !== prData.prIsDraft ||
         currentStatus.prTitle !== prData.prTitle ||
         currentStatus.prBody !== prData.prBody
-      )) {
+      ) {
         const enrichedStatus = {
           ...currentStatus,
           prNumber: prData.prNumber,
@@ -879,7 +898,7 @@ export class GitStatusManager extends EventEmitter {
         this.persistCachedStatus(sessionId, enrichedStatus, lastChecked);
         this.emit('git-status-updated', sessionId, enrichedStatus);
       }
-      return prResult;
+      return;
     }
 
     if (currentStatus.prNumber !== undefined) {
@@ -892,7 +911,6 @@ export class GitStatusManager extends EventEmitter {
       this.persistCachedStatus(sessionId, clearedStatus, lastChecked);
       this.emit('git-status-updated', sessionId, clearedStatus);
     }
-    return prResult;
   }
 
   /**
@@ -1381,4 +1399,24 @@ export class GitStatusManager extends EventEmitter {
       }
     }
   }
+}
+
+async function listBranchPrs(branches: string[], path: string, runner: CommandRunner) {
+  if (branches.length === 1) {
+    const { stdout } = await runner.execFile('gh',
+      ['pr', 'list', '--head', branches[0], '--state', 'all', '--json', 'number,url,title,state,isDraft,body,headRefOid', '--limit', String(BRANCH_PR_LIST_LIMIT)],
+      path, { timeout: 5000 });
+    return [decodeBoundary(JSON.parse(stdout.trim() || '[]'), githubPrListSchema)];
+  }
+  // Pass branch names as raw variables, including names containing quotes or GraphQL syntax.
+  const variables = branches.map((_, i) => `$b${i}:String!`);
+  const fields = branches.map((_, i) =>
+    `b${i}:pullRequests(headRefName:$b${i},first:${BRANCH_PR_LIST_LIMIT},orderBy:{field:CREATED_AT,direction:DESC}){nodes{number url title state isDraft body headRefOid}}`);
+  const query = `query($owner:String!,$name:String!,${variables.join(',')}){repository(owner:$owner,name:$name){${fields.join(' ')}}}`;
+  const { stdout } = await runner.execFile('gh', [
+    'api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `query=${query}`,
+    ...branches.flatMap((branch, i) => ['-f', `b${i}=${branch}`]),
+  ], path, { timeout: 5000 });
+  const { data } = decodeBoundary(JSON.parse(stdout), githubBranchBatchSchema);
+  return branches.map((_, i) => data.repository[`b${i}`]?.nodes);
 }

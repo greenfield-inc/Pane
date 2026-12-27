@@ -291,6 +291,7 @@ export async function createChatTab(services: AppServices, request: ChatTabCreat
   if (!chatTabsEnabled()) throw new PaneError('CHAT_TABS_DISABLED', 'Chat tabs are turned off on this machine. No tab was created.', 'Turn on Chat tabs in Settings > AI & Agents, or open a terminal agent tab.');
   const session = services.sessionManager.getSession(request.sessionId);
   if (!session?.worktreePath) throw new PaneError('CHAT_PANE_MISSING', 'That Pane was not found, so no chat tab was created.', 'Open the Pane first, then add the tab.');
+  if (session.archived) throw new PaneError('CHAT_PANE_ARCHIVED', `"${session.name}" is archived, so no chat tab was created.`, 'Restore it from the archive icon at the bottom of the sidebar, then add the tab.');
   const launch = request.launch ?? { kind: 'agent' as const };
   // A launch link's parent token is an Agent Farm 0.3 rule, run only by Pane's bundled copy (T-83 P3, D-474).
   if (launch.kind === 'profile' && launch.parent && !profilesOn()) {
@@ -370,7 +371,7 @@ const transcriptLookup: TranscriptLookup = id => {
 };
 
 /** Switch to chat over the real terminal, chat tab and Session owners. */
-function switchPorts(services: AppServices, registry: PaneCommandRegistry): SwitchToChatPorts {
+export function switchPorts(services: AppServices, registry: PaneCommandRegistry): SwitchToChatPorts {
   const manager = getChatTabManager();
   const releasePermanent = async (id: string) => {
     const panel = panelManager.getPanel(id);

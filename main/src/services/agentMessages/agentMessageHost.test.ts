@@ -99,6 +99,7 @@ it.each([
 ])("types a reply at most once where it can't see what runs in the tab: $delivery when $when", async ({ atPrompt, took, delivery, times, why }) => {
   vi.mocked(terminalPanelManager.readForegroundAgent).mockResolvedValue(undefined);
   vi.spyOn(terminalPanelManager, 'seemsAtAgentPrompt').mockResolvedValue(atPrompt);
+  vi.spyOn(terminalPanelManager, 'readAgentInputBox').mockReturnValue(atPrompt ? 'ready' : 'none');
   submitted = took;
   expect(await reply()).toMatchObject({ delivery, reply: { undeliveredReason: why } });
   await service.flush();

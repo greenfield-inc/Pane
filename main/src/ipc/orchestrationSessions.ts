@@ -191,7 +191,7 @@ export function registerOrchestrationSessionHandlers(
     return invokeSafely(() => requireManager().create(
       decodeOrchestrationSessionPayload(value, createSchema, 'create'),
       undefined,
-      { terminal: agent => !clientShowsChatTab(options, agent) },
+      { terminal: agent => !clientShowsChatTab(options, agent), backgroundSnapshot: true },
     ));
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:create');
@@ -242,8 +242,7 @@ export function registerOrchestrationSessionHandlers(
     return invokeSafely(async () => {
       const selector = decodeSelector(value);
       const { select, resume } = decodeBoundary(openOptions ?? {}, openOptionsSchema);
-      if (select === true) await requireManager().select(selector);
-      const view = await requireManager().getView(selector);
+      const view = await requireManager().getView(selector, select);
       const start = openStartsAgent(resume, view.panel.type, () => getChatTabManager().isPaused(view.panel.id));
       const result = openResult(view, options, start);
       // What main decided, for a client that settled by itself and keeps the chat quiet until it knows (#1777 review F-5).

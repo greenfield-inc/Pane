@@ -166,8 +166,12 @@ export class ClaudePromptBridge {
       response.end(JSON.stringify(body));
     };
     if (request.method !== 'POST' || (path !== PROMPT_PATH && path !== RELEASE_PATH)) return reply(404, {});
-    const panelId = this.listener.owner(String(request.headers[TOKEN_HEADER.toLowerCase()] ?? ''), 'claude-hook');
-    if (!panelId) return reply(403, {});
+    const token = request.headers[TOKEN_HEADER.toLowerCase()];
+    const panelId = this.listener.owner(String(token ?? ''), 'claude-hook');
+    if (!panelId) {
+      console.warn(`[ClaudePrompts] Refused POST ${path} (403): ${token === undefined ? 'missing' : 'invalid or expired'} ${TOKEN_HEADER}.`);
+      return reply(403, {});
+    }
     // Release events fire on every tool call; with nothing waiting in this tab, their bodies go unread.
     if (path === RELEASE_PATH && ![...this.waiting.values()].some(prompt => prompt.panelId === panelId)) {
       request.resume();

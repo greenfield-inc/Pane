@@ -85,6 +85,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { SessionArchiveConfirmDialog } from './components/SessionArchiveConfirmDialog';
 import { ArchiveConfirmDialog } from './components/ArchiveConfirmDialog';
 import { PauseConfirmDialog } from './components/PauseConfirmDialog';
+import { TerminalCloseDialog } from './components/TerminalCloseDialog';
 import { Settings } from './components/Settings';
 import { CreateSessionDialog } from './components/CreateSessionDialog';
 import { AddProjectDialog } from './components/AddProjectDialog';
@@ -180,7 +181,7 @@ function App() {
     }
   }, [sidebarCollapsed, setSidebarCollapsed]);
   const { currentError, clearError } = useErrorStore();
-  const sessions = useSessionStore(state => state.sessions);
+  const permissionSession = useSessionStore(state => currentPermissionRequest ? state.sessions.find(session => session.id === currentPermissionRequest.sessionId) : undefined);
   const isLoaded = useSessionStore(state => state.isLoaded);
   const activeSessionId = useSessionStore(state => state.activeSessionId);
   const fetchConfig = useConfigStore((state) => state.fetchConfig);
@@ -1114,7 +1115,7 @@ function App() {
           data-sidebar-dock=""
           className={sidebarMaximized
             ? 'pane-sidebar-slot absolute inset-y-0 left-0 right-0 z-30 overflow-hidden'
-            : 'pane-sidebar-slot flex-shrink-0 overflow-hidden'}
+            : 'pane-sidebar-slot max-w-full flex-shrink-0 overflow-hidden'}
           style={sidebarMaximized ? undefined : { width: sidebarDock.shownCollapsed ? `${SIDEBAR_RAIL_WIDTH}px` : `${sidebarWidth}px` }}
         >
           <Sidebar
@@ -1139,10 +1140,10 @@ function App() {
           />
         </div>
         {!sidebarDock.shownCollapsed && !sidebarMaximized && <SidebarResizeHandle onResize={startResize} />}
-        {/* The checklist carries its own fix buttons, so it never dims. */}
-        <RemoteWorkspace dimmed={connectionPresence !== 'connected' && !shownConnectionCheck && !engaging} covered={sidebarMaximized} dockOverhang={sidebarDock.contentOverhang}>
+        {/* Connection notices have their own controls even when the current host is offline. */}
+        <RemoteWorkspace dimmed={connectionPresence !== 'connected' && !shownConnectionCheck && !offlineMachineShown && !engaging} covered={sidebarMaximized} dockOverhang={sidebarDock.contentOverhang}>
           {shownConnectionCheck
-            ? <ConnectionChecklist check={shownConnectionCheck} onOpenSettings={openSettings} />
+            ? <ConnectionChecklist key={shownConnectionCheck.id} check={shownConnectionCheck} onOpenSettings={openSettings} />
             : offlineMachineShown
               ? <MachineOfflineView onMachineDetails={() => openSettings({ category: 'remote-access', setting: 'remote-machines' })} />
               : <SessionView />}
@@ -1203,7 +1204,7 @@ function App() {
         <PermissionDialog
           request={currentPermissionRequest}
           onRespond={handlePermissionResponse}
-          session={currentPermissionRequest ? sessions.find(s => s.id === currentPermissionRequest.sessionId) : undefined}
+          session={permissionSession}
         />
         {isResumeDialogOpen && (
           <ResumeSessionsDialog
@@ -1225,6 +1226,7 @@ function App() {
         <ControllerLayer />
         <ArchiveConfirmDialog />
         <PauseConfirmDialog />
+        <TerminalCloseDialog />
         {showCreateSessionDialog && activeProject && (
           <CreateSessionDialog
             isOpen={showCreateSessionDialog}

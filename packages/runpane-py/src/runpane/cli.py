@@ -159,6 +159,7 @@ NOTIFY_VALUE_FLAGS = {
     "--headline": "notify_headline",
     "--subhead": "notify_subhead",
     "--act-in": "report_act_in",
+    "--keep": "report_keep",
     "--choices": "notify_choices",
     "--detail": "notify_detail",
     "--detail-label": "notify_detail_label",
@@ -219,6 +220,7 @@ FLAG_OWNERS = {
     "--instructions": ("groups show",),
     "--remind-me": ("todos snooze",),
     "--todo": ("notify", "report", "agents start"),
+    "--keep": ("report",),
     "--conversation": ("panels conversation",),
     "--hook": ("panels conversation",),
     "--web": ("links create",),
@@ -411,6 +413,8 @@ class ParsedArgs:
     notify_subhead: Optional[str] = None
     # `report --state blocked --act-in <panel-id>`: the tab the person must act in.
     report_act_in: Optional[str] = None
+    # `report --state done --keep <reason>`: why what the tab still runs stays up.
+    report_keep: Optional[str] = None
     notify_choices: Optional[str] = None
     notify_detail: Optional[str] = None
     notify_detail_label: Optional[str] = None
@@ -972,6 +976,8 @@ def validate_report_args(parsed: ParsedArgs) -> None:
         raise ValueError("runpane report takes --headline and --subhead only with --state blocked: they are the small text of its question card.")
     if parsed.report_state != "blocked" and parsed.report_act_in is not None:
         raise ValueError("runpane report takes --act-in only with --state blocked: it is the tab the person must act in to answer its question.")
+    if parsed.report_state != "done" and parsed.report_keep is not None:
+        raise ValueError("runpane report takes --keep only with --state done: it is why what this tab still runs stays up after its work.")
 
 
 def autopilot_removed_error() -> RunpaneError:
@@ -1998,6 +2004,12 @@ def help_text(topic: Optional[str], todos: bool = True) -> str:
         raise todos_disabled_error()
     help_topics = RUNPANE_CONTRACT["help"]["pip"]
     lines = [*help_topics.get(topic or "default", help_topics["default"]), *help_notes(topic)]
+    if topic in ("report", "reply"):
+        lines.extend([
+            "",
+            "If your runpane report answers a pending message from your orchestrator, reply with one line.",
+            'Use its message id, for example `runpane reply M-12 "Done; see my report."`',
+        ])
     return "\n".join(lines if todos else without_todo_lines(lines))
 
 
@@ -2119,6 +2131,7 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "devices usage": lambda parsed, context: run_unsupported_contract(parsed, context),
     "devices free": lambda parsed, context: run_unsupported_contract(parsed, context),
     "browser open": lambda parsed, context: run_unsupported_contract(parsed, context),
+    "browser signed-in": lambda parsed, context: run_unsupported_contract(parsed, context),
     "browser tabs": lambda parsed, context: run_unsupported_contract(parsed, context),
     "browser close": lambda parsed, context: run_unsupported_contract(parsed, context),
     "browser snapshot": lambda parsed, context: run_unsupported_contract(parsed, context),

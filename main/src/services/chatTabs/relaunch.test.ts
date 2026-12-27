@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from 'fs';
+import { rm } from 'fs/promises';
 import { tmpdir } from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -35,8 +36,9 @@ interface HarnessOptions {
  */
 function harness(options: HarnessOptions = {}) {
   const directory = mkdtempSync(path.join(tmpdir(), 'pane-chat-relaunch-'));
-  cleanup.push(() => {
-    try { rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); }
+  cleanup.push(async () => {
+    // Let the adapter finish session/close while Windows retries removing its working directory.
+    try { await rm(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); }
     catch (error) {
       // Windows can keep the folder locked after a stop that timed out on a slow-stopping agent
       // (SCRIPTED_AGENT_SLOW_CLOSE_MS); the temporary folder is left for the OS to clean.
@@ -198,6 +200,18 @@ describe('chat tab relaunch (T-63 Reload and Switch profile)', () => {
     expect(store.state('p1')?.receipts?.some(receipt => receipt.operationId.startsWith('transcript:'))).toBe(false);
     expect(existsSync(path.join(folder, 'transcripts'))).toBe(false);
     expect(rows(manager.view('p1'))).toEqual(['--- Switched to Claude · new Claude conversation ---']);
+  });
+
+  it('accepts a send again after a profile handoff releases the conversation', async () => {
+    const { manager } = harness();
+    await manager.ensure('p1');
+    const request = { operationId: 'a', text: 'continue' };
+    const release = manager.holdForHandoff('p1');
+    expect(() => manager.send('p1', request)).toThrow(expect.objectContaining({ code: 'CHAT_SWITCHING_PROFILE' }));
+    expect(manager.exportConversation('p1')).toEqual({});
+    release();
+    manager.send('p1', request);
+    await expect.poll(() => manager.receipt('p1', 'a')?.state).toBe('completed');
   });
 
   it('refuses to export a conversation that hasn\'t been loaded since Pane started, and exports nothing for an empty one', { timeout: 20_000 }, async () => {

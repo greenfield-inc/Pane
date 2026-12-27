@@ -67,7 +67,7 @@ interface FinderSetup {
 
 type OnboardingTestWindow = Window & {
   __onboardingTest: { created: unknown[] };
-  __paneTestElectronMock: { getPreferences(): Record<string, string> };
+  __paneTestElectronMock: { getPreferences(): Record<string, string>; getOpenedExternalUrls(): string[] };
 };
 
 async function createdProjects(page: Page): Promise<unknown[]> {
@@ -236,15 +236,36 @@ test('arrow keys move between rows and Space checks one', async ({ page }) => {
 test('step 1 lists the agents this computer supports and links a missing one to its install page', async ({ page }) => {
   const dialog = await openFirstRun(page, {
     atFirstStep: true,
-    agents: [{ id: 'claude', found: true }, { id: 'codex', found: false }, { id: 'cursor', found: true }],
+    agents: [
+      { id: 'claude', found: true }, { id: 'codex', found: true }, { id: 'cursor', found: true },
+      { id: 'opencode', found: true }, { id: 'pi', found: true }, { id: 'agy', found: false },
+    ],
   });
 
-  await expect(dialog.getByRole('button', { name: 'Claude Code' })).toBeEnabled();
-  await expect(dialog.getByRole('button', { name: 'Cursor' })).toBeEnabled();
-  await expect(dialog.getByRole('button', { name: 'Codex' })).toHaveCount(0);
+  for (const name of ['Claude Code', 'Codex', 'Cursor', 'OpenCode', 'Pi']) {
+    await expect(dialog.getByRole('button', { name, exact: true })).toBeEnabled();
+  }
+  await expect(dialog.getByRole('button', { name: 'Antigravity', exact: true })).toHaveCount(0);
   await expect(dialog.getByText('Not found on this computer')).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Install' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Install Antigravity' }).click();
+  // SAFETY: installElectronApiMock records links opened by the renderer.
+  expect(await page.evaluate(() => (window as OnboardingTestWindow).__paneTestElectronMock.getOpenedExternalUrls()))
+    .toContain('https://antigravity.google/docs/getting-started');
   await expect(dialog.getByText(/permission prompts off/)).toHaveCount(0);
+
+  const saved = await page.evaluateHandle(() => {
+    const agents: Record<string, string> = {};
+    window.electronAPI.paneChat.setAgent = async agent => { agents.default = agent; return { success: true }; };
+    Object.assign(window.electronAPI, {
+      orchestrationSessions: {
+        setAgent: async (_selector: OrchestrationSessionSelector, agent: string) => { agents.session = agent; return { success: true }; },
+      },
+    });
+    return agents;
+  });
+  await dialog.getByRole('button', { name: 'Pi', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Open your project' })).toBeVisible();
+  expect(await saved.jsonValue()).toEqual({ default: 'pi', session: 'pi' });
 });
 
 test('step 2 counts the sessions from the last 7 days, and Yes opens the Onboarding Session (J1)', async ({ page }) => {

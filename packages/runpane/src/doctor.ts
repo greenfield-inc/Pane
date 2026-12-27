@@ -9,6 +9,7 @@ import { boundary } from './boundaryDecoder';
 import {
   getPaneDaemonEndpoint,
   invokeDaemon,
+  PaneDaemonClientError,
   resolvePaneDirectory,
   type PaneDaemonEndpoint
 } from './daemonClient';
@@ -990,7 +991,9 @@ async function collectDaemonHealth(paneDir: string | undefined, endpoint: PaneDa
       reachable: false,
       endpoint,
       error: message,
-      nextCommand: resolveDaemonRecoveryCommand(endpoint, message),
+      nextCommand: error instanceof PaneDaemonClientError && error.accessBlocked
+        ? error.next
+        : resolveDaemonRecoveryCommand(endpoint, message),
     };
   }
 }
@@ -1059,6 +1062,7 @@ function renderDoctorText(report: DoctorReport): void {
     }
   } else {
     console.log(`Pane daemon: unreachable - ${report.daemon.error ?? 'unknown error'}`);
+    if (report.daemon.nextCommand) console.log(`  Next: ${report.daemon.nextCommand}`);
   }
 
   console.log(`Remote setup preflight: ${report.remoteSetup.ready ? 'ready' : 'action required'}`);

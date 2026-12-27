@@ -1,5 +1,10 @@
 import { prepareNotifyForQuit } from '../ipc/notify';
-import { getChatTabManager } from '../services/chatTabs';
+import { installWindowsPtyJobs } from '../ptyHost/windowsPtyJobs';
+import { getChatAgentCatalog, getChatTabManager } from '../services/chatTabs';
+import { prepareSwitch, switchPrepared } from '../services/chatTabs/switchToChat';
+import { switchPorts } from '../ipc/chatTabs';
+import { readUsageAccounts } from '../services/usage/usageAccounts';
+import { startUsageHandoffs } from '../services/usage/usageHandoffs';
 import { getRunpaneShimState, installRunpaneShimBestEffort, syncAgentFarmShim, writeBrowserShim } from '../services/runpaneShim';
 import { DEFAULT_BROWSER_SETTINGS } from '../../../shared/types/browser';
 import { BUNDLED_MCP_HTTP_MODULE, PaneMcpEndpoint, setPaneMcpEndpoint, type PaneMcpHttpModule } from '../services/paneMcpEndpoint';
@@ -197,6 +202,7 @@ function megabytes(bytes: number | null): string {
 const KEPT_PROCESSES_PREFERENCE = 'machine_health_kept_processes';
 
 export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Promise<PaneDaemonHost> {
+  installWindowsPtyJobs();
   const mode = options.mode ?? 'desktop';
   // First, before anything reads panels: the retention sweep must trim them before they are cached.
   const duties = decideInstanceDuties({
@@ -429,6 +435,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     paneChatManager,
     gitStatusManager,
   );
+  panelManager.initialSnapshot = id => orchestrationSessionManager.initialSnapshot(id);
   orchestrationSessionManager.liveActivity.start();
   // A terminal lead's restart on a new profile that fails puts its Session back, including one applied after a quit (T-171 PR B).
   orchestrationSessionManager.attachTerminals(hostSessionTerminals());
@@ -943,6 +950,30 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     (message, error) => logger.warn(message, error),
   )));
   sessionTimers.start();
+  const stopHandoffs = services.notifyService && startUsageHandoffs({
+    sessions: orchestrationSessionManager,
+    queue: services.notifyService.queue,
+    settings: () => configManager.getConfig(),
+    alwaysSwitch: async () => { await configManager.updateConfig({ usageLimitMode: 'auto' }); },
+    available: async () => {
+      const installed = await getChatAgentCatalog().entries();
+      return readUsageAccounts().map(account => account.provider).filter(id => installed.some(entry => entry.id === id && entry.installed));
+    },
+    blocked: panelId => terminalPanelManager.getAgentStatus(panelId) === 'blocked',
+    replying: panelId => getChatTabManager().replying(panelId),
+    toChat: async (panelId, conversationId) => {
+      const ports = switchPorts(services, commandRegistry);
+      const prepared = await prepareSwitch(panelId, ports);
+      if (!prepared.conversation.sure || !prepared.conversation.messages || (conversationId && prepared.conversation.id !== conversationId)) {
+        throw new PaneError('SESSION_LIMIT_TRANSCRIPT', 'Pane could not identify the conversation to hand over.', 'Open the terminal and switch to chat manually.');
+      }
+      const chat = await switchPrepared(prepared, ports);
+      if (chat.outcome !== 'known' || chat.terminalKept) {
+        throw new PaneError('SESSION_LIMIT_CHAT', chat.reason ?? 'Check which conversation opened in chat.', 'Open the Session and check its history before switching profiles.');
+      }
+      return chat.panelId;
+    },
+  });
   // Claude check-backs: a clock on the Session row until its agent wakes by itself.
   claudeCheckBacks.on('changed', (panelId: string) => orchestrationSessionManager.notifyCheckBack(panelId));
   void claudeCheckBacks.start().catch(error => logger.warn('[Check-backs] Pane could not listen for Claude check-backs:', error instanceof Error ? error : undefined));
@@ -1194,6 +1225,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     duties,
     async shutdown(): Promise<void> {
       prepareNotifyForQuit();
+      stopHandoffs?.();
       sessionTimers.stop();
       claudeCheckBacks.stop();
       clearInterval(agentMessageTimer);
@@ -1232,6 +1264,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       if (paneDaemonServer) {
         await paneDaemonServer.stop();
       }
+      await orchestrationSessionManager.flush();
       versionChecker.stopPeriodicCheck();
       logger.close();
     },

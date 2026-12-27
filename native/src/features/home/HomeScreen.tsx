@@ -41,6 +41,7 @@ import { SearchField } from './SearchField';
 import { Empty, OfflineNote, useClock } from './HomeNotes';
 import { filterSessions, homeSessions, noSessions, offlineWords, railCounts, sessionsMissed, workingSessions, type SessionRow } from './homeSessions';
 import { useHomeView } from './homeView';
+import { offlineShown, useOfflineDismissed } from './offlineDismissed';
 import { usePublishWaiting } from './seenStore';
 import { waitingThings } from './seenWaiting';
 import { SessionRowsSkeleton, SessionRowView } from './SessionRows';
@@ -86,6 +87,8 @@ export function HomeScreen() {
   const setFilter = useHomeView(state => state.setFilter);
   const [refreshing, setRefreshing] = useState(false);
   const now = useClock();
+  const dismissed = useOfflineDismissed(state => state.ids);
+  const dismiss = useOfflineDismissed(state => state.dismiss);
 
   const { archiving, board, held, fresh } = useBoard(feeds);
   const { rows: sessions, waiting } = homeSessions(feeds, archiving.hidden, { machineKey: here.profile.id, read: useTodosRead() });
@@ -202,7 +205,7 @@ export function HomeScreen() {
   }
 
   const groupTiles = <GroupTiles groups={groups} counts={groupCounts(sessions)} />;
-  const offline = feeds.filter(feed => feed.offlineSince !== undefined);
+  const offline = offlineShown(feeds, dismissed);
   const problems = feeds.filter(feed => feed.error || sessionsMissed(feed));
   // The bar speaks for a connection that is coming back or needs pairing again; the note for one that is gone.
   const bar = notice && (notice.pairAgain || presence !== 'unreachable') ? notice : null;
@@ -238,7 +241,7 @@ export function HomeScreen() {
       </>}
       <ConnectionBar notice={bar} onRetry={retry} />
       {offline.length > 0 && !bar && none !== 'unreachable' ? (
-        <OfflineNote testID="home-offline" {...offlineWords(offline, now)} detail={offline.some(feed => feed.key === currentKey) ? notice?.message : undefined} retry={{ label: `Retry ${offline.map(feed => feed.name).join(' and ')}`, onPress: () => offline.forEach(feed => feed.retry()) }} />
+        <OfflineNote testID="home-offline" {...offlineWords(offline, now)} detail={offline.some(feed => feed.key === currentKey) ? notice?.message : undefined} retry={{ label: `Retry ${offline.map(feed => feed.name).join(' and ')}`, onPress: () => offline.forEach(feed => feed.retry()) }} onDismiss={() => dismiss(offline.map(feed => feed.key))} />
       ) : null}
       {problems.map(feed => (
         <View key={feed.key} style={styles.note}>

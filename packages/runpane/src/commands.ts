@@ -9,6 +9,7 @@ import {
 import { boundary, decodeBoundary } from './boundaryDecoder';
 import { RunpaneError } from './errors';
 import { isTodoCommand, todosDisabledError, todosOn, withoutTodoLines } from './todosFeature';
+import { browserWorkspaceNext, SIGN_IN_CHECK } from './workspace';
 import { BROWSER_BOOLEAN_FLAGS, BROWSER_VALUE_FLAGS, setBrowserFlag, type BrowserRequest } from './browser';
 
 export type { ArtifactFormat, InstallTarget, RunpaneAgent, RunpaneCommand };
@@ -215,6 +216,8 @@ export interface ParsedArgs {
   notifySubhead?: string;
   /** `report --state blocked --act-in <panel-id>`: the tab the person must act in. */
   reportActIn?: string;
+  /** `report --state done --keep <reason>`: why what the tab still runs stays up. */
+  reportKeep?: string;
   notifyChoices?: string;
   notifyDetail?: string;
   notifyDetailLabel?: string;
@@ -369,7 +372,7 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--decision', ['inbox ack']],
   ['--reason', ['secrets request', 'secrets lease', 'todos drop']],
   ['--id', ['secrets lease end']],
-  ['--site', ['secrets set']],
+  ['--site', ['secrets set', 'browser signed-in']],
   ['--platform', ['devices open', 'devices screenshot', 'devices act', 'devices run', 'devices close']],
   ['--device', ['devices open']],
   ['--wait-ms', ['devices run']],
@@ -405,6 +408,7 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--instructions', ['groups show']],
   ['--remind-me', ['todos snooze']],
   ['--todo', ['notify', 'report', 'agents start']],
+  ['--keep', ['report']],
   ['--conversation', ['panels conversation']],
   ['--hook', ['panels conversation']],
   ['--web', ['links create']],
@@ -798,6 +802,9 @@ function validateReportArgs(parsed: ParsedArgs): void {
   if (parsed.reportState !== 'blocked' && parsed.reportActIn !== undefined) {
     throw new Error('runpane report takes --act-in only with --state blocked: it is the tab the person must act in to answer its question.');
   }
+  if (parsed.reportState !== 'done' && parsed.reportKeep !== undefined) {
+    throw new Error('runpane report takes --keep only with --state done: it is why what this tab still runs stays up after its work.');
+  }
 }
 
 function validateConversationArgs(parsed: ParsedArgs): void {
@@ -890,6 +897,8 @@ function parseFlags(rawArgs: string[], parsed: ParsedArgs): void {
       throw new RunpaneError(
         'ERR_RUNPANE_INVALID_ARGUMENT',
         `runpane ${parsed.command} does not take --machine. Nothing was changed.`,
+        parsed.command === 'browser signed-in' ? SIGN_IN_CHECK
+          : parsed.command.startsWith('browser ') ? browserWorkspaceNext('<machine>') :
         `To use another computer, name it after workspace: runpane workspace <machine> ${ownForm ? parsed.command.slice('workspace '.length) : parsed.command}.`
           + (ownForm ? '' : ` A command that runs only on its own computer goes through exec: runpane workspace <machine> exec -- runpane ${parsed.command}.`),
       );
@@ -1773,6 +1782,10 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
     parsed.reportActIn = value;
     return;
   }
+  if (flag === '--keep') {
+    parsed.reportKeep = value;
+    return;
+  }
   if (flag === '--detail') {
     parsed.notifyDetail = value;
     return;
@@ -1972,6 +1985,10 @@ export function helpText(topic?: string, todos = true): string {
     ? Object.entries(helpTopics).find(([key]) => key === topic)?.[1]
     : undefined;
   const lines = [...(topicLines ?? helpTopics.default), ...helpNotes(topic)];
+  if (topic === 'report' || topic === 'reply') {
+    lines.push('', 'If your runpane report answers a pending message from your orchestrator, reply with one line.',
+      'Use its message id, for example `runpane reply M-12 "Done; see my report."`');
+  }
   return (todos ? lines : withoutTodoLines(lines)).join('\n');
 }
 
