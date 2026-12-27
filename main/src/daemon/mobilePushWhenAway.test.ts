@@ -3,7 +3,10 @@ import { EventEmitter } from 'events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultRemoteDaemonConfig, normalizeRemoteDaemonConfig, type RemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
 import type { NotifyItem } from '../../../shared/types/notify';
+import type { IpcMain } from 'electron';
 import type { AppConfig } from '../types/config';
+import { registerPanelHandlers } from '../ipc/panels';
+import type { AppServices } from '../ipc/types';
 import type { ConfigManager } from '../services/configManager';
 import { MachineConnections } from '../services/machineConnections';
 import { NotifyService } from '../services/notify/notifyService';
@@ -13,7 +16,7 @@ import { hashDeviceToken } from './auth';
 import { RemotePaneClient } from './client/remotePaneClient';
 import { PaneCommandRegistry } from './commandRegistry';
 import { PaneRemoteHttpApiServer } from './httpApiServer';
-import { MobilePushSender, SEEN_ON_SCREEN_MS, HELD_RETRY_MS, STABLE_IDLE_MS, type MobilePushRegistrationRequest, type MobilePushSenderOptions } from './mobilePushSender';
+import { MobilePushSender, HELD_RETRY_MS, STABLE_IDLE_MS, type MobilePushRegistrationRequest, type MobilePushSenderOptions } from './mobilePushSender';
 import { connectedComputers, PersonPresence, personPresence } from './personPresence';
 
 const privateKey = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
@@ -134,13 +137,20 @@ describe('phone alerts while the person is active', () => {
     expect(silent).toEqual([]);
   });
 
-  it('takes a tab still on screen a while after it finished as seen, but not one the person may have just left', async () => {
-    const { bodies, finish } = await host(person, { tabOnScreen: () => true });
-    await finish('watched');
-    await vi.advanceTimersByTimeAsync(SEEN_ON_SCREEN_MS);
-    await finish('just-left');
+  it('alerts for a finish in a tab hidden behind another, whose mounted terminal reports itself on screen', async () => {
+    const { store, bodies, finish } = await host(person);
+    const registry = new PaneCommandRegistry();
+    // SAFETY: registering the panel commands reads only `handle`, and terminal:setVisibility only the ConfigManager.
+    const partial = <Contract>(value: Partial<Contract>) => value as Contract;
+    registerPanelHandlers(partial<IpcMain>({ handle: () => {} }), partial<AppServices>({ configManager: partial<ConfigManager>({ getConfig: () => store.getConfig() }) }), registry);
+    await finish('web');
+    const seen = vi.spyOn(MobilePushSender.prototype, 'seen');
+    await registry.invoke('terminal:setVisibility', ['web-tab', true]);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(seen).not.toHaveBeenCalled();
     await leave();
-    expect(bodies()).toEqual(['just-left needs your attention']);
+    expect(bodies()).toEqual(['web needs your attention']);
+    await registry.invoke('terminal:setVisibility', ['web-tab', false]);
   });
 
   it('sends one alert for a tab\'s prompt that is also a question', async () => {

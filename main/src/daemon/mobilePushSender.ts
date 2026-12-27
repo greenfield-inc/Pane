@@ -89,11 +89,6 @@ export const PROGRAM_ALERT_COOLDOWN_MS = 60_000;
  * background pushes an hour and drops the excess. An alert wakes the app too and counts as one.
  */
 export const WIDGET_NUDGE_MS = 20 * 60_000;
-/**
- * A finished tab still on a screen this long after its finish was seen: being active then means a key
- * or the mouse was used since (30 seconds, plus how long another computer's report lasts).
- */
-export const SEEN_ON_SCREEN_MS = 55_000;
 /** When held alerts that could not be sent are tried again, while the person is still away. */
 export const HELD_RETRY_MS = [30_000, 60_000, 120_000];
 /** How many of the held alerts the one alert for them names. */
@@ -137,8 +132,6 @@ export interface MobilePushSenderOptions {
   presence?: Pick<PersonPresence, 'isActive' | 'onAway'>;
   /** Whether a tab still exists in a Pane that isn't archived. */
   tabAlive?: (paneId: string, panelId: string) => boolean;
-  /** Whether a tab is open on someone's screen now. */
-  tabOnScreen?: (panelId: string) => boolean;
 }
 
 /** A Notify question that started or stopped waiting. */
@@ -154,7 +147,7 @@ export interface QuestionEvent {
 /** An alert waiting for the person to go away, and the phones that already have it (their switch is off). */
 type HeldAlert = { done: Set<string> } & (
   | { kind: 'question'; question: QuestionEvent }
-  | { kind: AttentionKind; event: PanelAgentStatusEvent; since: number }
+  | { kind: AttentionKind; event: PanelAgentStatusEvent }
 );
 
 /** An alert's words and where a tap on it goes. */
@@ -202,7 +195,7 @@ export class MobilePushSender {
     if (!options.presence) return;
     // Approvals and blocked tabs come back by themselves after a restart; a finished turn is only known from here.
     for (const [panelId, sessionId] of Object.entries(this.config().host.mobilePush.heldFinished ?? {})) {
-      this.held.set(tabKey(panelId), { kind: 'completed', event: { sessionId, panelId, state: 'idle', reason: null }, since: Date.now(), done: new Set() });
+      this.held.set(tabKey(panelId), { kind: 'completed', event: { sessionId, panelId, state: 'idle', reason: null }, done: new Set() });
     }
     options.presence.onAway(() => this.startSendingHeld(0));
   }
@@ -502,8 +495,7 @@ export class MobilePushSender {
     if (alert.kind === 'question') return !alert.question.current || alert.question.current() !== undefined;
     const { sessionId, panelId } = alert.event;
     if (this.options.tabAlive?.(sessionId, panelId) === false) return false;
-    if (alert.kind === 'needs-input') return !this.asksAsQuestion(panelId);
-    return !(Date.now() - alert.since >= SEEN_ON_SCREEN_MS && this.options.tabOnScreen?.(panelId));
+    return alert.kind === 'completed' || !this.asksAsQuestion(panelId);
   }
 
   private async deliverHeld(registration: RemoteMobilePushRegistration, alerts: HeldAlert[]): Promise<void> {
@@ -731,7 +723,7 @@ export class MobilePushSender {
     const holds = !covered && config.host.mobilePush.registrations.some(item => isLive(config, item) && isEnabled(item, kind) && this.holdsFor(item));
     const done = new Set<string>();
     if (holds) {
-      this.held.set(tabKey(event.panelId), { kind, event, since: Date.now(), done });
+      this.held.set(tabKey(event.panelId), { kind, event, done });
       await this.saveHeldFinished();
     }
     // A held "blocked" isn't recorded yet, so a tab found blocked after a restart alerts again.

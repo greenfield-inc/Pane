@@ -465,7 +465,6 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     resolveSubject: paneId => orchestrationSessionManager.alertSubject(paneId),
     presence: personPresence,
     tabAlive: (paneId, panelId) => Boolean(databaseService.getPanel(panelId)) && !databaseService.getSession(paneId)?.archived,
-    tabOnScreen: panelId => terminalPanelManager.isOnScreen(panelId),
   });
   // Watches the events below (it is one of their sinks) and answers `orchestration-sessions:snapshots`.
   const sessionSnapshots = new SessionSnapshotService(hostSnapshotSources({
