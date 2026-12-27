@@ -1987,11 +1987,10 @@ export function registerSessionHandlers(
   // Resume session handlers
   commandRegistry.register('sessions:get-resumable', async () => {
     try {
-      const activeProject = sessionManager.getActiveProject();
-      if (!activeProject) {
-        return { success: true, data: [] };
-      }
-      const resumable = sessionManager.getResumableSessions(activeProject.id);
+      const resumable = sessionManager.getResumableSessions(
+        sessionManager.getActiveProject()?.id,
+        services.orchestrationSessionManager?.ownerPaneIds(),
+      );
       return { success: true, data: resumable };
     } catch (error) {
       console.error('Failed to get resumable sessions:', error);

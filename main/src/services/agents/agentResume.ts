@@ -11,21 +11,22 @@ import { isAgentSessionId } from '../../../../shared/agents';
  * id falls back to each CLI's own recovery entry point ('interactive' picker /
  * 'latest' chat). OpenCode resumes only a captured, validated session id, and
  * another agent with a session flag only an id of the form its config gives.
- * Custom resumes, including recognized Agent Farm commands, need a recorded id.
+ * Session orchestrators use composite panel ids and skip the CLI recovery
+ * pickers. They and custom commands need a recorded conversation.
  */
 export function resolveResumeId(
   agentType: CliAgentType | undefined,
   panelId: string,
-  state: Pick<TerminalPanelState, 'agentSessionId' | 'customResume' | 'initialCommand' | 'launchMode' | 'preserveLaunchCommand' | 'sshHost'>,
+  state: Pick<TerminalPanelState, 'agentSessionId' | 'orchestrationSessionId' | 'customResume' | 'initialCommand' | 'launchMode' | 'preserveLaunchCommand' | 'sshHost'>,
 ): string | undefined {
   if (effectiveCustomResume(state)) return state.agentSessionId;
   switch (agentType) {
     case 'claude':
-      return state.agentSessionId ?? panelId;
+      return state.agentSessionId ?? (state.orchestrationSessionId ? undefined : panelId);
     case 'codex':
-      return state.agentSessionId ?? 'interactive';
+      return state.agentSessionId ?? (state.orchestrationSessionId ? undefined : 'interactive');
     case 'cursor':
-      return state.agentSessionId ?? 'latest';
+      return state.agentSessionId ?? (state.orchestrationSessionId ? undefined : 'latest');
     case 'opencode':
       return state.agentSessionId && isValidOpenCodeSessionId(state.agentSessionId)
         ? state.agentSessionId
