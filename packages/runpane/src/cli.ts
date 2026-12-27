@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { runGroups, runSessionTimer } from './sessionGroups';
 import { runUpdate, runUpdateHelper } from './update';
+import { assertLinuxUpdateTarget } from './updatePreflight';
 import { RUNPANE_CONTRACT } from './generated/contract';
 import * as os from 'node:os';
 import { stdin as input, stdout as output } from 'node:process';
@@ -722,6 +723,7 @@ async function updateOrReinstall(parsed: ParsedArgs, telemetryContext: WrapperTe
   } catch (error) {
     // Only the Pane host lookup connects to the daemon; --cli-only and --status never reach it.
     if (!(error instanceof PaneDaemonClientError && error.connectionFailure)) throw error;
+    assertLinuxUpdateTarget(resolvePaneDirectory(parsed.paneDir));
     console.log('runpane: Pane is not running on this machine, so runpane installs the release instead of updating it in place.');
     return installOrUpdate(parsed, telemetryContext);
   }

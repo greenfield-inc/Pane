@@ -1,4 +1,5 @@
-import { getAppExecutablePath } from '../utils/env';
+import { getAppExecutablePath, isAppImage } from '../utils/env';
+import { hasHeadlessDaemonLaunchArg } from '../utils/runtimeMode';
 import { UpdatePanelRestorer } from '../services/updateRestoration';
 import { getPaneEventSink } from '../core/runtime';
 import { beginUpdateShutdown } from '../services/updateShutdown';
@@ -20,7 +21,7 @@ import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDec
 import { PaneError } from '../../../shared/paneError';
 import { createDefaultRemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
 import { checkpointUpdatePanel, checkpointSchema } from '../services/updateContinuation';
-import { readUpdateJournal, updateStopsAgents, writeUpdateJson } from '../../../packages/runpane/src/updateOperation';
+import { LINUX_MANUAL_UPDATE, readUpdateJournal, updateStopsAgents, writeUpdateJson } from '../../../packages/runpane/src/updateOperation';
 import { getAutoUpdater } from '../autoUpdater';
 import { getUpdateCapabilities } from '../utils/updateCapabilities';
 import { MAC_UPDATE_COMMAND } from './updater';
@@ -28,6 +29,11 @@ import { MAC_UPDATE_COMMAND } from './updater';
 const bootId = randomUUID();
 const requestSchema = boundary.object({ id: boundary.nonEmptyString, bootId: boundary.nonEmptyString });
 
+function linuxUpdateMode() {
+  if (process.platform !== 'linux') return undefined;
+  if (hasHeadlessDaemonLaunchArg()) return 'headless';
+  return isAppImage() ? 'appimage' : 'system';
+}
 
 export function registerUpdateOperationHandlers(
   services: AppServices,
@@ -74,7 +80,7 @@ export function registerUpdateOperationHandlers(
     }
     return { protocol: 1, machine: os.hostname(), bootId, pid: process.pid, executable: getAppExecutablePath(), version: services.app.getVersion(), paneDir: getAppDirectory(), userData: services.app.getPath('userData'), packaged: services.app.isPackaged,
       remoteEnabled: remote.config.enabled, remoteHealthy, endpointFingerprint: createHash('sha256').update(JSON.stringify({ config: remote.config, baseUrl: remote.access?.baseUrl, clients: remote.clients.map(client => ({ id: client.id, tokenHash: client.tokenHash })) })).digest('hex'),
-      ...countAgents(), asksToStopAgents: true };
+      ...countAgents(), asksToStopAgents: true, linuxUpdateMode: linuxUpdateMode() };
   });
   registry.register('runpane:update:progress', (value: PaneCommandValue) => {
     const { id } = decodeBoundary(value, boundary.object({ id: boundary.nonEmptyString }));
@@ -139,6 +145,9 @@ export function registerUpdateOperationHandlers(
     if (isRemotePaneCommand()) throw new PaneError('ERR_UPDATE_LOCAL_ONLY', 'In-app update requires a local command on this host. Nothing was changed.', 'Run runpane update through the owning workspace shell.');
     const current = services.app.getVersion();
     if (!services.app.isPackaged) throw new PaneError('ERR_UPDATE_IN_APP_UNAVAILABLE', `In-app update is unsupported in a development build (Pane ${current}). Nothing was changed.`, 'Use a packaged Pane installation.');
+    if (process.platform === 'linux' && linuxUpdateMode() !== 'appimage') {
+      throw new PaneError('ERR_UPDATE_IN_APP_UNAVAILABLE', 'The built-in Linux updater requires a desktop AppImage. Nothing was changed.', LINUX_MANUAL_UPDATE);
+    }
     const capabilities = await getUpdateCapabilities({ platform: process.platform, isPackaged: true, executablePath: process.execPath });
     if (capabilities.mode === 'manual') throw new PaneError('ERR_UPDATE_IN_APP_UNAVAILABLE', `In-app update is unsupported for this copy of Pane ${current} (${capabilities.reason}). Nothing was changed.`, `Run \`${MAC_UPDATE_COMMAND}\` in a terminal.`);
     const updater = builtInUpdater();

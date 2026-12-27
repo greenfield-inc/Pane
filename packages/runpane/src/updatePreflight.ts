@@ -5,8 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { boundary, decodeBoundary } from './boundaryDecoder';
-import { invokeDaemon, PaneDaemonClientError, resolvePaneDirectory } from './daemonClient';
+import { getPaneDaemonEndpoint, invokeDaemon, PaneDaemonClientError, resolvePaneDirectory } from './daemonClient';
 import { RunpaneError } from './errors';
+import { hasManagedRemoteLauncher, linuxSystemPanePaths, REMOTE_DAEMON_UNIT } from './installers';
+import { LINUX_MANUAL_UPDATE } from './updateOperation';
 import { getWrapperVersion } from './version';
 import { identifyPythonCli } from './updatePython';
 import { findNpm, runNpm } from './updatePackage';
@@ -32,6 +34,7 @@ export const updateHostSchema = boundary.object({
   blocked: boundary.number,
   // Pane's built-in updater asks before it stops agents. An older Pane doesn't, so runpane asks for it.
   asksToStopAgents: boundary.optional(boundary.boolean),
+  linuxUpdateMode: boundary.optional(boundary.enumeration('appimage', 'system', 'headless')),
 });
 export type UpdateHost = ReturnType<typeof updateHostSchema.decode>;
 
@@ -75,10 +78,33 @@ function updateHostUnsupported(): RunpaneError {
   );
 }
 
+// Older hosts do not report their launch mode. A missing desktop socket also
+// leaves open the possibility of a daemon in another data directory.
+function linuxUpdateMode(paneDir: string, host?: UpdateHost) {
+  if (host?.linuxUpdateMode) return host.linuxUpdateMode;
+  const remoteDir = path.join(os.homedir(), '.pane_remote');
+  if (path.resolve(paneDir) === remoteDir || hasManagedRemoteLauncher(paneDir)) return 'headless';
+  if (host) return linuxSystemPanePaths.includes(host.executable) ? 'system' : undefined;
+  if (hasManagedRemoteLauncher(remoteDir) || fs.existsSync(getPaneDaemonEndpoint(remoteDir).path) ||
+      fs.existsSync(path.join(os.homedir(), '.config', 'systemd', 'user', REMOTE_DAEMON_UNIT))) return 'headless';
+  return linuxSystemPanePaths.some(file => fs.existsSync(file)) ? 'system' : undefined;
+}
+
+export function assertLinuxUpdateTarget(paneDir: string, host?: UpdateHost): void {
+  if (process.platform !== 'linux') return;
+  const mode = linuxUpdateMode(paneDir, host);
+  if (mode === 'headless' || mode === 'system') {
+    const target = mode === 'headless' ? 'a remote daemon' : 'a system installation';
+    throw new RunpaneError(UPDATE_HOST_UNSUPPORTED, `Pane found ${target} on Linux. A desktop AppImage update could start a second Pane. Nothing was changed.`, LINUX_MANUAL_UPDATE);
+  }
+}
+
 /** The running Pane's identity for an update; a Pane too old to report it gets updateHostUnsupported. */
 export async function readUpdateHost(paneDir: string, timeoutMs: number): Promise<UpdateHost> {
   try {
-    return await invokeDaemon('runpane:update:host', [], updateHostSchema, { paneDir, timeoutMs });
+    const host = await invokeDaemon('runpane:update:host', [], updateHostSchema, { paneDir, timeoutMs });
+    assertLinuxUpdateTarget(paneDir, host);
+    return host;
   } catch (error) {
     if (error instanceof PaneDaemonClientError && error.code === 'ERR_UNKNOWN_CHANNEL') throw updateHostUnsupported();
     throw error;
