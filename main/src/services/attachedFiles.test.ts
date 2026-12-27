@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { splitAttached, withoutPaths } from '../../../shared/attachedFiles';
+import type { NotifyItem } from '../../../shared/types/notify';
+import { personSent, splitAttached, withoutPaths } from '../../../shared/attachedFiles';
 
 const kept = (name: string) => `/home/mara/.pane/files/pane-1_1766850000000_ab12cd/${name}`;
 
@@ -37,5 +38,35 @@ describe('splitAttached', () => {
 
   it.each([`Look at ${kept('a.png')} again`, '/home/mara/projects/files/header.png', 'files/pane-1_1766850000000_ab12cd/a.png', 'No files here.\n'])('leaves what the person typed as text: %s', text => {
     expect(splitAttached(text)).toEqual({ words: text, files: [] });
+  });
+});
+
+describe('personSent', () => {
+  const file = kept('a.png');
+  const card = (next: Partial<NotifyItem>): NotifyItem => ({ id: 'n1', ui: 'options', title: 'Which one?', source: { name: 'api', agent: 'Claude' }, state: 'waiting', createdAt: 1, ...next });
+  const talk = (text: string) => [{ id: 't1', at: 2, text }];
+  const before = { version: 1, title: 'Which one?', at: 1 };
+  const revised = (replied: string) => ({ asked: '', whatChanged: [], by: 'api', at: 3, replied });
+
+  it.each<[string, Partial<NotifyItem>]>([
+    ['a comment', { talk: talk(`Like this\n${file}`) }],
+    ['a comment on an earlier version', { versions: [{ ...before, choices: [{ label: 'Red' }] }], revision: revised(file) }],
+    ['an answer with a pick', { state: 'answered', choices: [{ label: 'Red' }], answerSummary: `Red — "${file}"`, answeredBy: { by: 'you' } }],
+    ['a card whose context names it', { context: `See\n${file}`, talk: talk(file) }],
+  ])('takes a file the person attached: %s', (_, next) => {
+    expect(personSent(card(next), file)).toBe(true);
+  });
+
+  it.each<[string, Partial<NotifyItem>]>([
+    ['a suggestion', { suggestions: [file], talk: talk(file) }],
+    ['a suggestion with more words', { suggestions: [file], talk: talk(`${file}\nyes`) }],
+    ['a suggestion joined with another comment', { suggestions: [file], revision: revised(`${file}\nand this`) }],
+    ['the card’s title', { title: `Which?\n${file}`, talk: talk(`Which?\n${file}\nRed`) }],
+    ['a question’s title', { questions: [{ title: `Color?\n${file}\nWhich`, choices: [{ label: 'Red' }] }], reply: { id: 'r1', at: 2, state: 'answer', text: `Color?\n${file}\nWhich → Red: darker` } }],
+    ['a question’s option', { questions: [{ title: 'Color?', choices: [{ label: file }] }], answerSummary: file, answeredBy: { by: 'you' } }],
+    ['an earlier version’s option', { versions: [{ ...before, choices: [{ label: file }] }], corrections: [{ summary: file, by: 'you', at: 3 }] }],
+    ['an earlier version’s question', { versions: [{ ...before, questions: [{ title: file, choices: [{ label: 'Red' }] }] }], revision: revised(file) }],
+  ])('never takes text the agent wrote: %s', (_, next) => {
+    expect(personSent(card(next), file)).toBe(false);
   });
 });

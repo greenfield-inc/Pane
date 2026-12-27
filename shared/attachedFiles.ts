@@ -62,17 +62,16 @@ export function withoutPaths(text: string): string {
 
 /** Whether the person's own words on this approval, in a comment or an answer, carry the file at `path`. */
 export function personSent(item: NotifyItem, path: string): boolean {
-  // The agent wrote these, so picking one doesn't make a path in it the person's.
-  const offered = [...item.suggestions ?? [], ...[item, ...item.questions ?? []].flatMap(asked => asked.choices ?? []).map(choice => choice.label)];
+  // The agent wrote these, and a pick or a reply can repeat them: a path in one is never the person's.
+  const asked = [item, ...item.versions ?? []].flatMap(card => [card, ...card.questions ?? []]);
+  const agents = [...item.suggestions ?? [], ...asked.flatMap(({ title, choices }) => [title, ...(choices ?? []).map(choice => choice.label)])];
+  if (agents.some(text => text.includes(path))) return false;
   const said = [
     ...(item.talk ?? []).filter(entry => entry.by === undefined).map(entry => entry.text),
     item.reply?.text,
     ...[...item.versions ?? [], item].map(version => version.revision?.replied),
-  ].filter(text => text !== undefined && !offered.includes(text));
-  // These hold the pick too.
-  const answers = offered.some(text => text.includes(path)) ? [] : [
     item.answeredBy?.by === 'you' ? item.answerSummary : undefined,
     ...(item.corrections ?? []).filter(({ by }) => by === 'you').map(({ summary }) => summary),
   ];
-  return [...said, ...answers].some(text => text !== undefined && splitAttached(text).files.some(file => file.path === path));
+  return said.some(text => text !== undefined && splitAttached(text).files.some(file => file.path === path));
 }
