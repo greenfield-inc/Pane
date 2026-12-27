@@ -54,6 +54,7 @@
         "croner",
         "electron-updater",
         "smol-toml",
+        "tldts",
         "ws",
         "electron-builder-squirrel-windows"
       ]

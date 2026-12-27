@@ -100,6 +100,9 @@ importers:
       smol-toml:
         specifier: 1.7.1
         version: 1.7.1
+      tldts:
+        specifier: 7.6.10
+        version: 7.6.10
       ws:
         specifier: ^8.22.0
         version: 8.23.1
