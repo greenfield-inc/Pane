@@ -20,13 +20,9 @@ async function windowsProcesses(pid: number, id: string): Promise<TerminalCloseC
     const programs = programsUnderShell(table, pid, gitBash);
     if (programs.length) return running(table.filter(row => programs.includes(row.pid)).map(row => row.executable));
     // Git Bash scripts can launch an agent outside the Windows process tree.
-    // A live read fails closed if the emulator is unavailable. Refresh the
-    // screen mode too: an alternate-screen footer can wrap onto a lone '#'
-    // before the emulator pushes its next update.
-    const [line] = gitBash ? await Promise.all([
-      terminalPanelManager.getCleanTerminalScrollback(id, 1),
-      terminalPanelManager.waitForTerminalState(id),
-    ]) : [];
+    // The scrollback reply refreshes the screen mode too. An alternate-screen
+    // footer can wrap onto a lone '#' that looks like a shell prompt.
+    const line = gitBash ? await terminalPanelManager.getCleanTerminalScrollback(id, 1) : null;
     const snapshot = terminalPanelManager.getTerminalSnapshot(id);
     if (gitBash) {
       const prompt = snapshot?.screenText?.trimEnd().split('\n').at(-1)?.trim();

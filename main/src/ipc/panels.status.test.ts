@@ -145,12 +145,6 @@ describe('interactive terminal close check', () => {
     await expect(check()).resolves.toEqual({ state: 'unknown' });
     line.mockResolvedValue('$ ');
     await expect(check()).resolves.toEqual({ state: 'idle' });
-    line.mockResolvedValue('#');
-    vi.spyOn(terminalPanelManager, 'waitForTerminalState').mockImplementationOnce(async () => {
-      snapshot.mockReturnValue(partial({ isAlternateScreen: true, screenText: '  gpt-5.1-codex · ~/src/C\n#' }));
-    });
-    await expect(check()).resolves.toEqual({ state: 'unknown' });
-    line.mockResolvedValue('$ ');
     snapshot.mockReturnValue(partial({ isAlternateScreen: true, screenText: 'Waiting for input\n$ ' }));
     await expect(check()).resolves.toEqual({ state: 'unknown' });
     read.mockResolvedValue([...bash, { pid: 44, parentPid: 43, uid: null, executable: 'C:\\Windows\\ssh.exe' }]);

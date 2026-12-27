@@ -49,7 +49,7 @@ export type EmulatorRequest =
 
 export type EmulatorReply =
   | { op: 'reply'; req: number; state: ScreenState | RestoreSnapshot | null }
-  | { op: 'scrollbackReply'; req: number; text: string | null }
+  | { op: 'scrollbackReply'; req: number; id: number; text: string; state: ScreenState }
   /** Unsolicited: the screen changed. Throttled to STATE_PUSH_MS per terminal. */
   | { op: 'screen'; id: number; state: ScreenState }
   /** Unsolicited: a program asked whether the terminal reads OSC 7501. */
@@ -158,12 +158,10 @@ export function serveTerminalEmulators(port: HostPort): void {
         return;
       case 'scrollback': {
         const { req, maxLines, joinWrapped } = message;
-        if (!emulator) {
-          port.postMessage({ op: 'scrollbackReply', req, text: null });
-          return;
-        }
+        if (!emulator) return reply(req, null);
         void emulator.waitForIdle().then(() => {
-          port.postMessage({ op: 'scrollbackReply', req, text: emulator.getScrollbackText(maxLines, joinWrapped) });
+          // A caller interpreting the last row needs the screen mode from the same frame.
+          port.postMessage({ op: 'scrollbackReply', req, id: message.id, text: emulator.getScrollbackText(maxLines, joinWrapped), state: readState(emulator) });
         });
         return;
       }
