@@ -134,6 +134,7 @@ export const AGENTS_CONFIG = {
           "--yolo"
         ],
         "hotkey": "mod+alt+4",
+        "editableDirectoryFlag": "--add-dir",
         "promptArgument": true,
         "configDir": ".codex"
       },

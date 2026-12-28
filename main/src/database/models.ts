@@ -1,3 +1,4 @@
+import type { ProjectDirectory } from '../../../shared/types/projectDirectory';
 import type { PermissionMode } from '../../../shared/types/config';
 export interface Project {
   id: number;
@@ -28,6 +29,7 @@ export interface Project {
   open_ide_command?: string | null;
   display_order?: number;
   worktree_folder?: string | null;
+  extra_directories?: ProjectDirectory[];
   lastUsedModel?: string;
   wsl_enabled?: boolean;
   wsl_distribution?: string | null;

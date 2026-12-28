@@ -108,12 +108,12 @@ const app = agent()
     clientCapabilities = params.clientCapabilities ?? {};
     const steering = process.env.SCRIPTED_AGENT_NO_STEERING === '1' ? {} : { _meta: { steering: { supported: true } } };
     const agentInfo = process.env.SCRIPTED_AGENT_WORKER ? { name: '@agentclientprotocol/claude-agent-acp', version: '0.119.2' } : undefined;
-    return { protocolVersion: 1, agentInfo, agentCapabilities: { loadSession: process.env.SCRIPTED_AGENT_NO_LOAD !== '1', promptCapabilities: { image: true }, sessionCapabilities: { close: {}, list: {} } }, ...steering };
+    return { protocolVersion: 1, agentInfo, agentCapabilities: { loadSession: process.env.SCRIPTED_AGENT_NO_LOAD !== '1', promptCapabilities: { image: true }, sessionCapabilities: { close: {}, list: {}, additionalDirectories: {} } }, ...steering };
   })
   .onRequest(methods.agent.session.new, async ({ params, client }) => {
     if (process.env.SCRIPTED_AGENT_SIGNED_OUT === '1') throw RequestError.authRequired();
     const id = `scripted-${randomUUID()}`;
-    sessions.set(id, { cwd: params.cwd, updates: [], config: { model: 'default', mode: 'default' }, meta: params._meta ?? null });
+    sessions.set(id, { cwd: params.cwd, updates: [], config: { model: 'default', mode: 'default' }, meta: params._meta ?? null, directories: params.additionalDirectories });
     persist(id);
     if (process.env.SCRIPTED_AGENT_WORKER === 'exit-on-create') {
       process.stderr.write(`Session ${id}: Claude Agent process died: Claude Code process terminated by signal SIGTERM\n`);
@@ -481,7 +481,7 @@ async function prompt({ params, client }) {
       return { stopReason: 'end_turn' };
     }
     if (word === 'env') { await say(JSON.stringify(Object.fromEntries(rest.map(name => [name, process.env[name] ?? null])))); return { stopReason: 'end_turn' }; }
-    if (word === 'caps') { await say(JSON.stringify({ clientCapabilities, meta: session.meta, mode: session.config.mode })); return { stopReason: 'end_turn' }; }
+    if (word === 'caps') { await say(JSON.stringify({ clientCapabilities, meta: session.meta, mode: session.config.mode, directories: session.directories })); return { stopReason: 'end_turn' }; }
     if (word === 'steps') {
       const kinds = ['read', 'search', 'execute', 'edit'];
       for (let index = 0; index < Number(rest[0] ?? 3); index++) {

@@ -23,6 +23,7 @@ import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDec
 import { createRequire } from 'node:module';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
 import type { ProjectEnvVarInput } from '../../../shared/types/projectEnvVars';
+import { projectDirectories } from '../services/projectDirectories';
 import { ProjectEnvService } from '../services/projectEnvVars';
 import { markScratchArchived } from '../services/archiveRetention';
 
@@ -421,11 +422,14 @@ export function registerProjectHandlers(
 
   commandRegistry.register('projects:update', async (projectId: string, updates: UpdateProjectRequest) => {
     try {
+      if (updates.extra_directories !== undefined) {
+        updates.extra_directories = await projectDirectories(updates.extra_directories, { ...databaseService.getProject(parseInt(projectId)), ...updates }, databaseService);
+      }
       const project = saveProjectSettings(services, parseInt(projectId), updates);
       return { success: true, data: project };
     } catch (error) {
       console.error('Failed to update project:', error);
-      return { success: false, error: 'Failed to update project' };
+      return { success: false, error: error instanceof PaneError ? paneErrorText(error) : 'Failed to update project' };
     }
   });
 
