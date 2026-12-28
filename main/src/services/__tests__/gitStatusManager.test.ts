@@ -152,6 +152,75 @@ describe('GitStatusManager', () => {
   });
 
   describe('fetchGitStatus via getGitStatus (cache miss scenarios)', () => {
+    it('shares a cold status scan across simultaneous callers', async () => {
+      const statuses = await Promise.all(Array.from({ length: 12 }, () => gitStatusManager.getGitStatus(mockSession.id)));
+      expect(fastCheckWorkingDirectory).toHaveBeenCalledTimes(1);
+      expect(statuses.every(status => status?.state === 'clean')).toBe(true);
+    });
+
+    it('bounds simultaneous comparisons after main changes', async () => {
+      const sessions = Array.from({ length: 8 }, (_, i) => ({ ...mockSession, id: String(i) }));
+      vi.mocked(mockSessionManager.getAllSessions).mockReturnValue(sessions.map(session => partialMock<Session>(session)));
+      for (const session of sessions) await gitStatusManager.getGitStatus(session.id);
+      let peak = 0;
+      let active = 0;
+      fastGetAheadBehind.mockImplementation(async () => {
+        peak = Math.max(peak, ++active);
+        await new Promise(resolve => setImmediate(resolve));
+        active--;
+        return { ahead: 0, behind: 1 };
+      });
+      await gitStatusManager.updateProjectGitStatusAfterMainUpdate(1);
+      expect(peak).toBeLessThanOrEqual(3);
+      for (const session of sessions) expect(gitStatusManager.getCachedStatus(session.id)?.status.behind).toBe(1);
+    });
+
+    it('reuses both clean-tree probes when the branch moves', async () => {
+      await gitStatusManager.getGitStatus(mockSession.id);
+      vi.clearAllMocks();
+      fastGetAheadBehind.mockResolvedValue({ ahead: 1, behind: 0 });
+      const status = await gitStatusManager.refreshSessionGitStatus(mockSession.id);
+      gitStatusManager.stopPolling();
+      expect(status?.state).toBe('ahead');
+      expect.soft(fastCheckWorkingDirectory).toHaveBeenCalledTimes(1);
+      expect.soft(fastGetAheadBehind).toHaveBeenCalledTimes(1);
+      expect(mockProjectContext.commandRunner.execFile).toHaveBeenCalledWith(
+        'git', expect.arrayContaining(['diff', '--shortstat']), mockSession.worktreePath,
+        expect.objectContaining({ env: expect.objectContaining({ GIT_OPTIONAL_LOCKS: '0' }) }),
+      );
+    });
+
+    it.each([
+      ['getGitStatus', 'cancelSessionGitStatus'],
+      ['refreshSessionGitStatus', 'clearSessionCache'],
+    ] as const)('lets a retry replace a cancelled %s scan after %s', async (start, cancel) => {
+      vi.useFakeTimers();
+      try {
+        const id = mockSession.id;
+        let finishOld = () => {};
+        let finishRetry = () => {};
+        fastCheckWorkingDirectory
+          .mockReturnValueOnce(new Promise(resolve => { finishOld = () => resolve(cleanIndexStatus); }))
+          .mockReturnValueOnce(new Promise(resolve => { finishRetry = () => resolve(cleanIndexStatus); }));
+        const old = gitStatusManager[start](id);
+        await vi.advanceTimersByTimeAsync(2_000);
+        gitStatusManager[cancel](id);
+        const retry = gitStatusManager.getGitStatus(id);
+        await vi.advanceTimersByTimeAsync(0);
+        finishOld();
+        expect(await old).toBeNull();
+        const joined = gitStatusManager.getGitStatus(id);
+        finishRetry();
+        const result = await retry;
+        expect(result?.state).toBe('clean');
+        expect(await joined).toBe(result);
+        expect(fastCheckWorkingDirectory).toHaveBeenCalledTimes(2);
+      } finally {
+        gitStatusManager.stopPolling();
+        vi.useRealTimers();
+      }
+    });
+
     it('discards a status read cancelled while Git is running', async () => {
       let finish = (_status: GitIndexStatus): void => { throw new Error('Git not started'); };
       fastCheckWorkingDirectory.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));

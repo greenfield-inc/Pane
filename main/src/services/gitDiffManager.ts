@@ -66,6 +66,7 @@ export interface GitDiffDependencies {
   comparisonBase(): Promise<string>;
 }
 
+const diffEnv = { LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' };
 const DEFAULT_DIFF_MAX_BUFFER = 50 * 1024 * 1024;
 
 export class GitDiffManager {
@@ -80,7 +81,7 @@ export class GitDiffManager {
     runner: CommandRunner,
     deps: GitDiffDependencies,
   ): ScopeResolutionDependencies {
-    const env = { LC_ALL: 'C' };
+    const env = diffEnv;
     return {
       comparisonBase: deps.comparisonBase,
       revParse: async ref => {
@@ -118,7 +119,7 @@ export class GitDiffManager {
     const range = resolved.target.kind === 'working-tree'
       ? [baseHash]
       : [baseHash, resolved.target.hash ?? ''];
-    const env = { LC_ALL: 'C' };
+    const env = diffEnv;
     const [names, stats, untracked, unmerged] = await Promise.all([
       runner.execFile('git', ['diff', '-z', '-M', '--name-status', ...range, '--'], worktreePath, { env, silent: true }),
       runner.execFile('git', ['diff', '-z', '-M', '--numstat', ...range, '--'], worktreePath, { env, silent: true }),
@@ -172,7 +173,7 @@ export class GitDiffManager {
     const range = resolved.target.kind === 'working-tree'
       ? [baseHash]
       : [baseHash, resolved.target.hash ?? ''];
-    const options = { env: { LC_ALL: 'C', GIT_LITERAL_PATHSPECS: '1' }, silent: true, maxBuffer: this.maxDiffBuffer };
+    const options = { env: { ...diffEnv, GIT_LITERAL_PATHSPECS: '1' }, silent: true, maxBuffer: this.maxDiffBuffer };
     let validatedPreviousPath: string | undefined;
     let validatedNamesOutput: string | undefined;
     if (request.previousPath) {
