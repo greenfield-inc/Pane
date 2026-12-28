@@ -285,11 +285,11 @@ if (params.has('links')) {
     openExternal: async (url: string) => { window.qaOpened.push(`external ${url}`); return { success: true }; },
   } });
 }
-// ?approval=ready|reading|asking|taken: a Session chat's dock with an approval and the status line
-// above it: "Updated · ready again" (info), your reply being read (muted), the asker getting more
-// context (warning), or taken as your answer (success; the card itself is gone).
+// ?approval=ready|reading|late|taken: a Session chat's dock with an approval and the status line
+// above it: "Updated · ready again" (info), your reply with the agent (muted), for 20 minutes
+// (warning), or taken as your answer (success; the card itself is gone).
 const approvalKind = params.get('approval');
-const REPLY_STATES = { reading: 'reading', asking: 'question', taken: 'answer' } as const;
+const REPLY_STATES = { reading: 'reading', late: 'reading', taken: 'answer' } as const;
 const replyState = Object.entries(REPLY_STATES).find(([kind]) => kind === approvalKind)?.[1];
 let approval: NotifyItem | undefined;
 if (approvalKind) {
@@ -302,7 +302,7 @@ if (approvalKind) {
     links: [{ label: 'Tracker', url: 'https://example.com/tracker' }, { label: 'Plan', url: 'https://example.com/plan' }],
   };
   if (approvalKind === 'ready') approval.readyAgain = Date.now() - 60_000;
-  if (replyState) approval.reply = { id: 'r1', text: 'Yes, move them', at: Date.now() - 60_000, state: replyState, reader: { kind: 'orchestrator', name: 'the Sprint Planner orchestrator' } };
+  if (replyState) approval.reply = { id: 'r1', text: 'Yes, move them', at: Date.now() - (approvalKind === 'late' ? 20 : 1) * 60_000, state: replyState, reader: { kind: 'orchestrator', name: 'the Sprint Planner orchestrator' } };
 }
 if (approval) {
   useNotifyStore.setState({ snapshot: {
@@ -330,7 +330,24 @@ if (params.has('commented')) {
     return { machineId, data: { kind: 'image', dataUrl: canvas.toDataURL('image/png') } };
   } } } });
 }
-const dock = approval ? <SessionApprovalCards sessionId="s1" chatPanelId="composer" /> : undefined;
+// ?approvals=3: that many approvals, which the test then changes as the host would.
+const askedCount = Number(params.get('approvals') ?? 0);
+if (askedCount > 0) {
+  const items = ['Q-20: Which gift card page do we build first?', 'Q-21: Merge #824, the one-page checkout?', 'Q-19: Ask for a phone number at checkout?'].slice(0, askedCount).map((title, at): NotifyItem => ({
+    id: title.slice(0, 4), ui: 'options', title, context: 'Both are drawn and priced.', choices: [{ label: 'Grid, two across', recommended: true }, { label: 'One big card' }], takesComments: true,
+    source: { name: 'orchestrator', agent: 'Claude', paneId: 'sp', panelId: 'o1', session: { id: 's1', name: 'Checkout redesign', paneId: 'sp', orchestrator: true } },
+    state: 'waiting', createdAt: Date.now() - (at + 1) * 600_000, originKind: 'orchestrator',
+  }));
+  useNotifyStore.setState({ snapshot: {
+    settings: DEFAULT_NOTIFY_SETTINGS, items, queue: items.map(item => item.id), hidden: [], strip: null, stripSurface: null, pausedUntil: null,
+    shortcutRegistered: true, showOutsideSupported: true, firstRun: false, instructionFiles: [], cardsOn: { kind: 'any' }, thisMachine: null,
+  } });
+  Object.assign(window, { qaApproval: (id: string, next: Partial<NotifyItem>) => {
+    const now = useNotifyStore.getState().snapshot!;
+    useNotifyStore.setState({ snapshot: { ...now, items: now.items.map(item => (item.id === id ? { ...item, ...next } : item)) } });
+  } });
+}
+const dock = approval || askedCount > 0 ? <SessionApprovalCards sessionId="s1" chatPanelId="composer" /> : undefined;
 // ?dictation=<state>: the composer's mic as the desktop draws it, in one state of a recording; window.qaDictation(state)
 // moves it to another. A press on the mic, or Esc while listening, is kept in qaCalls as "dictate:<panel>".
 type DictationState = Partial<ReturnType<typeof useDictationStore.getState>>;

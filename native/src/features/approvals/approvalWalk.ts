@@ -1,3 +1,5 @@
+import { waitingSince } from '@shared/approvalStatus';
+
 import type { AllMachinesList, WaitingRow } from '@/features/allMachines/allMachinesList';
 
 import { groupApprovals, type ApprovalList, type ApprovalSort } from './approvals';
@@ -15,11 +17,13 @@ export interface ApprovalStop {
 
 const sameStop = (a: ApprovalStop, b: ApprovalStop) => a.id === b.id && a.machineKey === b.machineKey;
 
-/** The three parts of the Approvals list. An answer still held for Undo is already with Done today; one in `held` keeps its place in Waiting too. */
+const heldSince = (row: WaitingRow) => (row.type === 'question' ? waitingSince(row.item) : row.at);
+
+/** The three parts of the Approvals list, With agents by when the person wrote, the latest first. An answer still held for Undo is already with Done today; one in `held` keeps its place in Waiting too. */
 export function approvalTabs(board: Pick<AllMachinesList, 'waiting' | 'answered'>): { waiting: WaitingRow[]; agents: WaitingRow[]; done: WaitingRow[] } {
   return {
     waiting: board.waiting.filter(row => row.waiting),
-    agents: board.waiting.filter(row => row.withAgent).sort((a, b) => b.at - a.at),
+    agents: board.waiting.filter(row => row.withAgent).sort((a, b) => heldSince(b) - heldSince(a)),
     done: [...board.waiting.filter(row => row.type === 'question' && row.item.state === 'sent'), ...board.answered].sort((a, b) => b.at - a.at),
   };
 }

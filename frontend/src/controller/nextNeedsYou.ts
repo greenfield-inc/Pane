@@ -5,11 +5,10 @@
  * inbox's derivation, which runs whether or not its sidebar list is shown.
  */
 import { nextNeedsYou, type NeedsYouItem } from '../../../shared/controller/needsYou';
-import { countsAsWaiting } from '../../../shared/types/notify';
 import { openApprovals } from '../components/approvals/approvalsNavigation';
 import { focusActiveTabSoon } from '../services/regionFocus';
 import { useAttentionInboxStore } from '../stores/attentionInboxStore';
-import { selectNotifyItems, useNotifyStore } from '../stores/notifyStore';
+import { selectNotifyItems, useNotifyStore, waitsOnYou } from '../stores/notifyStore';
 import { useSessionStore } from '../stores/sessionStore';
 
 interface WaitingEntry extends NeedsYouItem {
@@ -19,7 +18,7 @@ interface WaitingEntry extends NeedsYouItem {
 let lastOpened: string | null = null;
 
 function waitingEntries(): WaitingEntry[] {
-  const items = selectNotifyItems(useNotifyStore.getState()).filter(countsAsWaiting);
+  const items = selectNotifyItems(useNotifyStore.getState()).filter(waitsOnYou);
   const asked = new Set(items.map(item => item.source.paneId).filter(Boolean));
   const entries: WaitingEntry[] = items.map(item => ({
     id: `item:${item.id}`,

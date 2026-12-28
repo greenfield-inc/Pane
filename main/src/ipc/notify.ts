@@ -727,7 +727,8 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     },
     typeIntoTab: async (panelId, text, paneId, staged, cardKey, remoteMember) => {
       // A staged line is already in the tab's input box: recording it as an event too would say it twice.
-      if (!staged && cardKey && services.sessionEvents?.recordCardLine(panelId, cardKey, text)) return 'delivered';
+      // A tab here can have the same id as a worker's on another computer.
+      if (!staged && cardKey && !remoteMember && services.sessionEvents?.recordCardLine(panelId, cardKey, text)) return 'delivered';
       // Recheck each attempt, including an answer queued while the original worker was offline.
       const member = paneId ? services.orchestrationSessionManager?.remoteMember?.(paneId) : undefined;
       if (remoteMember) {
@@ -737,7 +738,7 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
       return memberMachines ? typeIntoMemberTab(memberMachines, member.machine.id, panelId, text, staged) : 'busy';
     },
     takesEvents: (panelId) => services.sessionEvents?.takesTab(panelId) === true,
-    answerCollected: (versionKey) => { services.sessionEvents?.dropAnswer(versionKey); },
+    answerCollected: (versionKey, keep) => { services.sessionEvents?.dropAnswer(versionKey, keep); },
     eventUnread: (cardKey) => services.sessionEvents?.isUnread(cardKey) === true,
     agentState: async (panelId) => AGENT_STATES[(await services.orchestrationSessionManager?.agentTabStatus?.(panelId))?.state ?? 'unknown'],
     idleSeconds: () => (hasHeadlessDaemonLaunchArg() ? Infinity : idleSeconds()),

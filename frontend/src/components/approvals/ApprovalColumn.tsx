@@ -51,7 +51,7 @@ import { ExpandableRegion } from '../expand/ExpandableRegion';
 import { ExpandButton } from '../expand/ExpandButton';
 import { approvalExpandId, useIsExpanded } from '../../stores/expandedTabStore';
 import {
-  askedBy, cardTabs, headerTabs, replyLine,
+  askedBy, backAt, cardTabs, headerTabs, isBeingRead, replyLine,
   type CardChip, type CardTab, type HeaderTab, type LinkCardTab, type ReplyLine,
 } from './approvalCard';
 import { carriedDraft, canSendReply, joined, pickedAnswer, questionsOf, sendingWords, standingPicks } from '../../../../shared/approvalReply';
@@ -59,12 +59,13 @@ import { approvalDraft, setBoxText } from '../../stores/approvalDrafts';
 import { APPROVAL_COLUMN_ID, APPROVAL_REPLY_BOX_ID, approvalStepProps } from './approvalDom';
 import { ApprovalCardMotion } from './ApprovalCardMotion';
 import { noteSwitchIntent, type ApprovalDone } from './approvalMotion';
-import { AddComment, ApprovalConversation, openCommentImages } from './ApprovalConversation';
+import { AddComment, ApprovalConversation, HeldIcon, openCommentImages } from './ApprovalConversation';
 import { CommentFiles } from './CommentFiles';
 import { QuestionBlock } from './ApprovalOptions';
 import { ReplyBox } from './ReplyBox';
 import { splitAttached, withoutPaths } from '../../../../shared/attachedFiles';
-import { answersFirst, askingAgent, isSubmission, openWords, submitCommand, submittedLine, wordsReader } from '../../../../shared/approvalTalk';
+import { noAnswerYet, waitingSince } from '../../../../shared/approvalStatus';
+import { agentTrouble, answersFirst, askingAgent, submitCommand, submittedLine, troubleHelp, troubleWords, wordsReader } from '../../../../shared/approvalTalk';
 import { noteSaid, useApprovalReply, wordsGoing } from './useApprovalReply';
 import { useReplyDrop } from './useReplyDrop';
 import { replyAttachTarget, replyWithAttachments, useReplyAttachments } from './replyAttachments';
@@ -221,12 +222,13 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, closeLabel, o
   // "3 left": what still waits on the person in this column, the card shown included (T-88).
   const left = pager.filter((id) => { const other = byId.get(id); return other !== undefined && canAdvanceTo(other); }).length;
   const seenReplies = useApprovalColumnStore((state) => state.seenReplies);
-  const replied = pager.flatMap((id) => byId.get(id) ?? [])
-    .filter((other) => other.id !== itemId && other.state === 'waiting' && other.talk?.length && other.readyAgain !== undefined && seenReplies[other.id] !== other.readyAgain)
-    .sort((a, b) => (b.readyAgain ?? 0) - (a.readyAgain ?? 0))[0];
+  const back = pager.flatMap((id) => byId.get(id) ?? [])
+    .filter((other) => other.id !== itemId && backAt(other) !== undefined && seenReplies[other.id] !== backAt(other))
+    .sort((a, b) => (backAt(b) ?? 0) - (backAt(a) ?? 0))[0];
+  const seenAt = item && (backAt(item) ?? item.readyAgain);
   useEffect(() => {
-    if (item?.readyAgain !== undefined) useApprovalColumnStore.getState().noteReplySeen(item.id, item.readyAgain);
-  }, [item?.id, item?.readyAgain]);
+    if (item && seenAt !== undefined) useApprovalColumnStore.getState().noteReplySeen(item.id, seenAt);
+  }, [item?.id, seenAt]);
   const [rootRef, narrow] = useNarrow();
   const cardKey = (event: React.KeyboardEvent<HTMLDivElement>) => pagerKey(event, step);
   // A page, file or the Explainer can expand to fill the main content (T-161); the Decide tab and a link to another approval can't.
@@ -269,10 +271,10 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, closeLabel, o
             ? <NestedApproval item={nested} onBack={() => openNested(surface, itemId, undefined)} />
             // A new version starts afresh: its options may have changed under the picks. Where the person
             // comments, one is the reply they are watching for: the card stays put, and picks carry over.
-            : <QuestionsTab key={item.takesComments ? item.id : `${item.id}:${item.version ?? 1}`} item={item} onDone={onDone} tabs={allTabs} onOpenTab={pickTab}
+            : <QuestionsTab key={item.takesComments ? item.id : `${item.id}:${item.version ?? 1}`} item={item} onDone={onDone} left={left} tabs={allTabs} onOpenTab={pickTab}
                 sent={<>
-                  {replied && <RepliedElsewhere item={replied} onOpen={() => select(replied.id)} />}
-                  {sentBefore && sentBefore.id !== replied?.id && <SentBefore item={sentBefore} left={left} onUndo={() => { runNotify({ type: 'undo', id: sentBefore.id }); select(sentBefore.id); }} />}
+                  {back && <BackElsewhere item={back} onOpen={() => select(back.id)} />}
+                  {sentBefore && (sentBefore.state !== 'waiting' || isBeingRead(sentBefore)) && <SentBefore item={sentBefore} left={left} onUndo={() => { runNotify({ type: 'undo', id: sentBefore.id }); select(sentBefore.id); }} />}
                 </>} />
         )}
         {tab?.kind === 'summary' && expandId && <ExpandableRegion id={expandId} label={`Explainer: ${item.title}`}><SummaryTab key={item.id} item={item} />{expandedBar}{expanded && <ApprovalImageViewer item={item} />}</ExpandableRegion>}
@@ -307,27 +309,28 @@ function SentBefore({ item, left, onUndo }: { item: NotifyItem; left: number; on
   return (
     <div className="relative z-[4] flex shrink-0 items-center gap-2 border-t border-border-primary bg-surface-tertiary px-5 py-1.5 text-[12.5px] text-text-secondary" role="status" data-testid="approval-sent-before">
       <Check className="h-3.5 w-3.5 shrink-0 text-status-success" aria-hidden="true" />
-      <span className="min-w-0 flex-1 truncate">{isSubmission(item) && item.state === 'waiting' ? submittedLine(item) : <>Sent{item.answerSummary ? ` “${withoutPaths(item.answerSummary)}”` : ''} to {item.source.name}</>}</span>
+      <span className="min-w-0 flex-1 truncate">{item.state === 'waiting' ? submittedLine(item) : <>Sent{item.answerSummary ? ` “${withoutPaths(item.answerSummary)}”` : ''} to {item.source.name}</>}</span>
       {item.state === 'sent' && <button type="button" className="shrink-0 font-medium text-interactive hover:underline" onClick={onUndo} data-testid="approval-sent-undo">Undo</button>}
       <span className="shrink-0 tabular-nums text-text-tertiary" data-testid="approval-left">{left} left</span>
     </div>
   );
 }
 
-/** The one line that offers to take the person back to a card whose agent replied while they were on this one. It never moves them. */
-function RepliedElsewhere({ item, onOpen }: { item: NotifyItem; onOpen: () => void }) {
+/** The one line that offers to take the person back to a card whose agent replied, or can't, while they were on this one. It never moves them. */
+function BackElsewhere({ item, onOpen }: { item: NotifyItem; onOpen: () => void }) {
+  const trouble = agentTrouble(item) !== undefined;
   return (
-    <div className="relative z-[4] flex shrink-0 items-center gap-2 border-t border-border-primary bg-surface-tertiary px-5 py-1.5 text-[12.5px] text-text-secondary" role="status" data-testid="approval-replied-elsewhere">
-      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-status-info" aria-hidden="true" />
-      <span className="min-w-0 flex-1 truncate">{wordsReader(item)} replied on “{item.title}”</span>
+    <div className={cn('relative z-[4] flex shrink-0 items-center gap-2 border-t border-border-primary px-5 py-1.5 text-[12.5px]', trouble ? 'bg-status-warning/10 text-status-warning-on-tint' : 'bg-surface-tertiary text-text-secondary')} role="status" data-testid="approval-replied-elsewhere">
+      {trouble ? <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-status-info" aria-hidden="true" />}
+      <span className="min-w-0 flex-1 truncate">{trouble ? troubleWords(item) : `${wordsReader(item)} replied`} on “{item.title}”</span>
       <button type="button" className="shrink-0 font-medium text-interactive hover:underline" onClick={onOpen} data-testid="approval-replied-open">Open</button>
     </div>
   );
 }
 
 function Chip({ chip, testId }: { chip: NonNullable<CardChip>; testId?: string }) {
-  const tone = chip.tone === 'info' ? 'bg-status-info/10 text-status-info-on-tint' : chip.tone === 'warning' ? 'bg-status-warning/10 text-status-warning-on-tint' : chip.tone === 'success' ? 'bg-status-success/10 text-status-success-on-tint' : 'bg-surface-tertiary text-text-secondary';
-  const Icon = chip.ended ? CircleAlert : chip.tone === 'info' ? Sparkles : chip.tone === 'success' ? Check : Loader2;
+  const tone = chip.tone === 'info' ? 'bg-status-info/10 text-status-info-on-tint' : 'bg-status-success/10 text-status-success-on-tint';
+  const Icon = chip.tone === 'info' ? Sparkles : Check;
   return (
     <span className={cn('inline-flex h-[22px] min-w-0 max-w-full shrink-0 items-center gap-1 rounded-full px-2 text-[12px] font-medium', tone)} data-testid={testId ?? 'approval-chip'} data-tone={chip.tone} title={chip.text}>
       <span className="flex h-3 w-3 shrink-0 items-center justify-center" aria-hidden="true"><Icon className="h-3 w-3" /></span>
@@ -460,8 +463,8 @@ function finishes(command: NotifyCommand): Exclude<ApprovalDone, 'dismissed'> | 
   return null;
 }
 
-function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
-  item: NotifyItem; onDone?: ApprovalColumnProps['onDone']; tabs: CardTab[]; onOpenTab: (key: string) => void;
+function QuestionsTab({ item, onDone, left = 0, tabs, onOpenTab, sent }: {
+  item: NotifyItem; onDone?: ApprovalColumnProps['onDone']; /** The others that wait on the person here. */ left?: number; tabs: CardTab[]; onOpenTab: (key: string) => void;
   /** What the column just sent, when it moved on to this card by itself. */
   sent?: ReactNode;
 }) {
@@ -606,10 +609,16 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
   const actIn = mainTabLink(item.links);
   const actInTab = actIn && tabs.find((candidate) => candidate.kind === 'link' && candidate.link === actIn);
   const tidied = item.asSent;
+  // The reply box: a question an agent asks in its own words takes a reply, a permission prompt or options-only one doesn't.
+  const composing = !plain && !ended && waiting && !item.agentPrompt && !item.optionsOnly;
+  const going = replyWithAttachments(text, attach.attachments);
+  const hasAnswer = reply.canSend || (attach.attachments.length > 0 && canSendReply(item, picks, going));
+  const held = isBeingRead(item);
+  const nextInstead = held && !hasAnswer && left > 0 && onDone !== undefined;
   // ⌘↩ (the send-approval command) sends from anywhere in the approval: an option, the reply box.
   const rootRef = useRef<HTMLDivElement>(null);
   // In the reply box's closing state (composing && closing), sending closes the card.
-  const latestSend = useCommittedRef(closing && !item.agentPrompt && !item.optionsOnly ? closeWithNote : talks ? () => say(true) : send);
+  const latestSend = useCommittedRef(closing && !item.agentPrompt && !item.optionsOnly ? closeWithNote : nextInstead ? async () => onDone?.('next') : talks ? () => say(true) : send);
   const sendable = !plain && !ended && waiting;
   useEffect(() => {
     const root = rootRef.current;
@@ -644,14 +653,10 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
     option?.focus();
   };
 
-  // The reply box: a question an agent asks in its own words takes a reply, a permission prompt or options-only one doesn't.
-  const composing = !plain && !ended && waiting && !item.agentPrompt && !item.optionsOnly;
-  const going = replyWithAttachments(text, attach.attachments);
-  const hasAnswer = reply.canSend || (attach.attachments.length > 0 && canSendReply(item, picks, going));
+  const trouble = agentTrouble(item) !== undefined;
   const sendDisabled = sending || attach.copying || !hasAnswer || !!item.unreachable;
   const sendTip = <KeyTip label={attach.copying ? 'Send, once the files are copied' : 'Send'} keys={sendKeys ? formatKeyDisplay(sendKeys) : ''} />;
-  const open = openWords(item).length > 0;
-  const submitDisabled = sending || wordsGoing(item) || attach.copying || !!item.unreachable || !(hasAnswer || open);
+  const submitDisabled = sending || wordsGoing(item) || attach.copying || !!item.unreachable || !hasAnswer;
   const first = answersFirst(item, picks, going);
   // Without a reply box, the row below has a Send button of its own.
   const sendButton = (
@@ -659,6 +664,15 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
       <button type="button" disabled={sendDisabled} onClick={() => void send()}
         className="inline-flex h-8 shrink-0 items-center rounded-lg bg-interactive px-4 text-[13.5px] font-medium text-text-on-interactive hover:bg-interactive-hover disabled:opacity-50" data-testid="approval-send">
         Send
+      </button>
+    </Tooltip>
+  );
+  // With its agent, and nothing picked or typed: there is nothing to submit, so the button goes on to the next one.
+  const nextButton = (
+    <Tooltip content={<KeyTip label="Next approval" keys={sendKeys ? formatKeyDisplay(sendKeys) : ''} />} side="top">
+      <button type="button" onClick={() => onDone?.('next')}
+        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-interactive px-4 text-[13.5px] font-medium text-text-on-interactive hover:bg-interactive-hover" data-testid="approval-next">
+        Next approval <span className="font-normal tabular-nums">· {left} left</span>
       </button>
     </Tooltip>
   );
@@ -788,19 +802,32 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
               <p className="min-w-0 flex-1 basis-[160px] text-[12.5px] text-text-tertiary" role="status" data-testid="approval-reply-hint">
                 {!hasAnswer && item.agentPrompt ? 'A permission prompt takes one of its options.' : !hasAnswer && item.optionsOnly ? 'This question takes one of its options.'
                   : first ? first
-                  : hasAnswer || (talks && open) ? <>{sendKeys ? <><Kbd size="xs">{formatKeyDisplay(sendKeys)}</Kbd> {talks ? 'submits' : 'sends'}</> : talks ? 'Submits' : 'Sends'} {sendingWords(item, picks, talks && open ? 'open' : going) ?? 'your comment'}</>
+                  : !hasAnswer && held ? <HeldBy item={item} now={now} />
+                  : !hasAnswer && trouble ? <span className="flex items-start gap-1.5 text-status-warning-on-tint"><CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span className="min-w-0">{troubleHelp(item)}</span></span>
+                  : hasAnswer ? <>{sendKeys ? <><Kbd size="xs">{formatKeyDisplay(sendKeys)}</Kbd> {talks ? 'submits' : 'sends'}</> : talks ? 'Submits' : 'Sends'} {sendingWords(item, picks, going) ?? 'your comment'}</>
                     : questions.length > 0 ? <><Kbd size="xs">1</Kbd>–<Kbd size="xs">9</Kbd> picks</>
                       : 'Reply in your own words: an answer, or a question about it.'}
               </p>
               {!item.agentPrompt && (
                 <button type="button" onClick={() => setClosing(true)} className="shrink-0 text-[12.5px] text-text-tertiary hover:text-text-primary" data-testid="approval-close-item">Close…</button>
               )}
-              {composing ? talks && submitButton : sendButton}
+              {composing ? talks && (nextInstead ? nextButton : submitButton) : sendButton}
             </div>
           )}
         </div>
       )}
     </div>
+  );
+}
+
+/** Beside the buttons of a card that waits on its agent: who has it, for how long, and that it can still be answered. */
+function HeldBy({ item, now }: { item: NotifyItem; now: number }) {
+  const late = noAnswerYet(item, now);
+  return (
+    <span className={cn('flex items-start gap-1.5', late && 'text-status-warning-on-tint')} data-testid="approval-held-by">
+      <span className="mt-0.5 shrink-0"><HeldIcon late={late} /></span>
+      <span className="min-w-0">{late ? 'No answer yet from' : 'Waiting on'} {wordsReader(item)} · {relativeAge(waitingSince(item), now)}. You can still {item.ui === 'ask' ? 'answer' : 'pick'}.</span>
+    </span>
   );
 }
 

@@ -1,5 +1,5 @@
 import { boxText, joined, withBoxText, pickedAnswer, questionsOf, sendingWords, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
-import { answersFirst, openWords } from '@shared/approvalTalk';
+import { answersFirst } from '@shared/approvalTalk';
 import type { NotifyAnswer, NotifyChoice, NotifyItem } from '@shared/types/notify';
 
 /**
@@ -100,9 +100,9 @@ export function answersInPlace(item: NotifyItem): boolean {
   return item.ui === 'options' || item.ui === 'ask' || (item.ui === 'approve' && !item.lease);
 }
 
-/** Whether a card that takes comments has some to submit: typed, or sent and still open. */
+/** Whether a card that takes comments has one typed to submit. One already sent is with the agent. */
 export function hasWords(item: NotifyItem, text: string): boolean {
-  return item.takesComments === true && (Boolean(text.trim()) || openWords(item).length > 0);
+  return item.takesComments === true && Boolean(text.trim());
 }
 
 /** What Send would send, for the line under it, or what it waits for: `copying`, the files still on their way, or a first answer. */

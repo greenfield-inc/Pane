@@ -87,11 +87,11 @@ test('J6, P5: the chat shows one compact card with a pager and no options, leavi
   await expect(page.getByTestId('session-approval-card-subtitle')).toHaveText(q45.context ?? '');
 });
 
-test('J8: after a send, a status line names the agent reading the reply, and the next approval takes the card', async ({ page }, testInfo) => {
+test('J8: after a send, a line says the approval waits on its agent, and the next approval takes the card', async ({ page }, testInfo) => {
   const sent = { ...q42, title: `Q-42: ${q42.title}`, reply: { id: 'r1', text: 'Keep it, but say so in the docs', picks: ['Keep it', 'Everyone on the domain'], at: Date.now(), state: 'reading' as const, reader: { kind: 'asker' as const, name: 'okta-sso-account' }, deliveredAt: Date.now() } };
   await openChat(page, [sent, q44]);
   const line = page.getByTestId('session-approval-status');
-  await expect(line).toHaveText(/okta-sso-account is reading your reply to Q-42…\s*Reopen/u);
+  await expect(line).toHaveText(/Waiting on Claude · Q-42 · now\s*Open/u);
   await expect(page.getByTestId('session-approval-card-pager')).toHaveText('1 of 1');
   await expect(page.getByTestId('session-approval-card-title')).toHaveText(q44.title);
   await page.screenshot({ path: testInfo.outputPath('10-reading.png') });

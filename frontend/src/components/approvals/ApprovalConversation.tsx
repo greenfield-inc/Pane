@@ -40,7 +40,7 @@ export function ApprovalConversation({ item, now, saying, add }: { item: NotifyI
   });
   // What an older screen sent as a reply, until the version that answers it.
   const pending = item.state === 'waiting' && !isSubmission(item) ? item.reply : undefined;
-  const status = saying ? { text: `Sending to ${askingAgent(item)}`, moving: true, tone: 'muted' as const } : talkLine(item);
+  const status = saying ? { text: `Sending to ${askingAgent(item)}`, moving: true, tone: 'muted' as const } : talkLine(item, now);
   if (timeline.length === 0 && !pending?.text && !saying && !add) return null;
   const fold = foldedTalk(timeline);
   const hidden = showAll ? 0 : fold.from;
@@ -81,10 +81,11 @@ function PersonBadge() {
   return <span className="talk-mark rounded-full bg-interactive/[0.16] text-[11px] font-semibold text-interactive-on-tint" data-testid="approval-person">{initials || <User className="h-3.5 w-3.5" />}</span>;
 }
 
-/** `by` said the words beside it; without it, whoever has the person's. */
-function AgentMark({ item, by }: { item: NotifyItem; by?: string }) {
+/** `by` said the words beside it; without it, whoever has the person's. `small` leads a line of a row. */
+export function AgentMark({ item, by, small }: { item: NotifyItem; by?: string; small?: boolean }) {
   const profile = speakerProfile(item, by);
-  if (profile) return <ProfileAvatar profileRef={profile} size={26} />;
+  if (profile) return <ProfileAvatar profileRef={profile} size={small ? 14 : 26} className="shrink-0" />;
+  if (small) return <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center text-text-tertiary" aria-hidden="true">{getCliBrandIcon(item.source.agent, 'h-3.5 w-3.5') ?? <MessageSquare className="h-3 w-3" />}</span>;
   return <span className="talk-mark rounded-[7px] bg-surface-tertiary text-text-primary">{getCliBrandIcon(item.source.agent, 'h-4 w-4') ?? <MessageSquare className="h-3.5 w-3.5" />}</span>;
 }
 
@@ -122,6 +123,11 @@ function Said({ said, item, now }: { said: NotifyTalkEntry; item: NotifyItem; no
   const at = relativeAge(said.at, now);
   if (said.by) return <Answer item={item} by={said.by} at={at}><AgentWords item={item} text={said.text} /></Answer>;
   return <You item={item} at={at} note={submittedNote(said)} text={said.text} />;
+}
+
+/** Beside a card that waits on its agent: a ring while it may still answer soon, an amber clock once that took 15 minutes. */
+export function HeldIcon({ late, className = 'h-3.5 w-3.5' }: { late: boolean; className?: string }) {
+  return late ? <Clock className={cn(className, 'text-status-warning')} aria-hidden="true" /> : <LoaderCircle className={cn(className, 'chat-spin text-text-tertiary')} aria-hidden="true" />;
 }
 
 /** The agent's place in the talk while the person's words wait on it. */

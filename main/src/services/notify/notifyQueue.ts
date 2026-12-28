@@ -39,7 +39,8 @@ import { boundary, decodeBoundary } from '../../../../shared/validation/boundary
 import { teammateSecretRefusal } from '../../../../shared/types/paneSecrets';
 import { leadingQn } from '../../../../shared/leadingQn';
 import { answerLine, askerRef, closedLine, closedTail, correctedAnswerLine, correctionLine, idTag, NOT_ANSWERED, oneLine, picksText, replyLine, wordsLine } from '../../../../shared/notifyTabLines';
-import { askingAgent, canTakeComments, isHardToUndo, isSubmission, joinedWords, keptUnread, openWords, submissionReply, submitsAnswer, unansweredWords, wordsNext } from '../../../../shared/approvalTalk';
+import { NO_ANSWER_MS, agentTrouble, askingAgent, canTakeComments, isHardToUndo, isSubmission, joinedWords, keptUnread, openWords, submissionReply, submitsAnswer, unansweredWords, wordsNext } from '../../../../shared/approvalTalk';
+import { approvalHolder } from '../../../../shared/approvalStatus';
 import { newestFirst } from '../../../../shared/approvalOrder';
 import { choiceForButton, compactText } from '../../../../shared/approvalCompact';
 import { updatedCompact } from './compactCheck';
@@ -297,8 +298,8 @@ export interface NotifyQueueEnvironment {
   typeIntoTab?: (panelId: string, text: string, paneId: string | undefined, staged: boolean, cardKey?: string, remoteMember?: NotifySource['remoteMember']) => Promise<'delivered' | 'busy' | 'offline' | 'staged' | keyof typeof UNDELIVERED_REASONS>;
   /** Whether this is the tab of an orchestrator that gets events: typeIntoTab puts the line in its Session's events. */
   takesEvents?: (panelId: string) => boolean;
-  /** A call took the card's answer, so an event with it is no longer needed. */
-  answerCollected?: (versionKey: string) => void;
+  /** A call took the card's answer, so an event with it is no longer needed. `keep`: the lines whose words weren't in it. */
+  answerCollected?: (versionKey: string, keep: readonly string[]) => void;
   /** Whether a card line recorded as an event (`typeIntoTab`'s cardKey) still waits for its orchestrator to read it. */
   eventUnread?: (cardKey: string) => boolean;
   /** Whether the asking tab is being closed, or its Pane is archived: its agent is ending, so an open call's answer would be lost. */
@@ -407,6 +408,8 @@ export class NotifyQueue extends EventEmitter {
   private activeMachineId = LOCAL_MACHINE;
   /** Questions that rang and were neither seen nor announced yet (takeUnannounced). */
   private unannounced = new Set<string>();
+  /** When the person last spoke on each card that came back because its agent can't answer (cameBackInTrouble). */
+  private readonly troubleTold = new Map<string, number>();
   /** Orders this machine's shared states for other screens (see NotifySharedState). */
   private readonly epoch = randomUUID();
   private revision = 0;
@@ -446,7 +449,7 @@ export class NotifyQueue extends EventEmitter {
     for (const item of store.openItems()) {
       // To-dos is removed: its own cards stay in the table as they were, so nothing here ends or prunes them.
       if (this.env.todosOff?.() && isTodosOwnCard(item)) continue;
-      const entry: Entry = { item, resumeLoop: false, restored: true };
+      const entry: Entry = { item, resumeLoop: false, restored: true, talkStatus: talkBeforeRead(item) };
       this.entries.set(item.id, entry);
       // A prompt's hook and a call from outside Pane can't come back, and nothing could tell them the answer.
       if (item.agentPrompt || (!item.source.panelId && !item.summaryOf)) {
@@ -461,6 +464,7 @@ export class NotifyQueue extends EventEmitter {
         // Pane quit during its Undo hold: the answer stands, and goes to the tab.
         item.state = 'answered';
         item.resolvedAt = now;
+        this.noteUnreadWords(entry);
         this.save(entry);
         continue;
       }
@@ -472,8 +476,10 @@ export class NotifyQueue extends EventEmitter {
     this.queue = this.byNewest(this.queue);
     // In the order they were said: a correction read before its answer would leave the asker with the wrong one.
     const owed: TabMessage[] = [];
-    for (const { item } of this.entries.values()) {
+    for (const entry of this.entries.values()) {
+      const { item } = entry;
       if (item.state === 'answered' && !item.delivered && !item.undelivered && item.source.panelId && !item.agentPrompt) {
+        if (this.noteUnreadWords(entry)) this.save(entry);
         owed.push({ itemId: item.id, panelId: item.source.panelId, paneId: item.source.paneId, remoteMember: item.source.remoteMember, text: oneLine(answerLine(item)), answer: true, at: item.resolvedAt ?? now });
       }
     }
@@ -937,7 +943,7 @@ export class NotifyQueue extends EventEmitter {
         this.routeReply(entry);
         if (entry.item.reply?.state !== reply.state) dirty = true;
       }
-      const waitingSince = Math.max(item.createdAt, item.reopened?.at ?? 0, item.revision?.at ?? 0, item.readyAgain ?? 0);
+      const waitingSince = Math.max(item.createdAt, item.reopened?.at ?? 0, item.revision?.at ?? 0, item.readyAgain ?? 0, item.talk?.at(-1)?.at ?? 0);
       if (item.staleSince === undefined && now - waitingSince >= staleAfter && !item.summaryOf) {
         item.staleSince = now;
         clearTimeout(entry.ringTimer);
@@ -1300,10 +1306,7 @@ export class NotifyQueue extends EventEmitter {
     this.takeAsAnswer(entry);
   }
 
-  /**
-   * The person's words on a card that stays open. A comment leaves it with them; a submission leaves
-   * it with the agent.
-   */
+  /** The person's words on a card that stays open, with the agent until it answers (`approvalHolder`). */
   private comment(command: NotifyCommentCommand): void {
     const entry = this.entries.get(command.id);
     if (!entry || entry.item.state !== 'waiting') return;
@@ -1316,8 +1319,10 @@ export class NotifyQueue extends EventEmitter {
     if (command.submit) {
       this.refuseEarlierVersion(command);
       // Picks alone come this way only from a screen that saw a comment open: its answer may change the pick.
-      if (submitsAnswer(item, text)) throw new PaneError(NOTIFY_CHANGED_CODE, 'This question changed: your comment is no longer waiting for an answer. Nothing was sent.', 'Read the latest reply, then submit again.');
+      if (!text && openWords(item).length === 0) throw new PaneError(NOTIFY_CHANGED_CODE, 'This question changed: your comment is no longer waiting for an answer. Nothing was sent.', 'Read the latest reply, then submit again.');
       this.checkPicks(item, picks, true);
+      // An older screen sends them so even when the agent can't answer: they are the answer, as from a newer one.
+      if (picks.some(Boolean) && submitsAnswer(this.shownEntry(entry), text)) return void this.answer(command.id, { picks: [...picks] });
     } else if (!text) return;
     const said: NotifyTalkEntry = { id: randomUUID(), text, at: Date.now(), state: 'sending' };
     if (command.submit) said.submitted = true;
@@ -1326,6 +1331,9 @@ export class NotifyQueue extends EventEmitter {
     if (command.submit) item.reply = submissionReply(item, said);
     item.readyAgain = undefined;
     item.quiet = undefined;
+    item.staleSince = undefined;
+    item.dismissedAt = undefined;
+    this.hidden.delete(item.id);
     entry.talkStatus = undefined;
     endReminder(entry);
     this.sendWords(entry, said);
@@ -1385,7 +1393,7 @@ export class NotifyQueue extends EventEmitter {
     if (!said) return;
     if (outcome === 'delivered') {
       this.setWords(entry, [said.id], { state: 'delivered', deliveredAt: Date.now() });
-      if (!this.wordsUnread(entry, said)) entry.talkStatus = undefined;
+      if (!this.wordsUnread(entry, said)) entry.talkStatus = { ...entry.talkStatus, kind: 'received' };
       if (entry.questionEnded) {
         entry.questionEnded = undefined;
         // The line went out as a submission's, which names the reader that has it now.
@@ -1410,7 +1418,8 @@ export class NotifyQueue extends EventEmitter {
   private wordsUnconfirmed(entry: Entry, said: NotifyTalkEntry): void {
     const { item } = entry;
     const answer = entry.questionEnded && item.state === 'waiting' ? this.unreadAnswer(entry) : undefined;
-    this.setWords(entry, [said.id], { ended: 'silent' });
+    // On an answered card, `withStuckLine` reads this pair: the answer itself still goes.
+    this.setWords(entry, [said.id], { ended: 'silent', ...(item.state === 'answered' && { state: 'unread' }) });
     if (answer) {
       entry.questionEnded = undefined;
       item.undelivered = { reason: UNDELIVERED_REASONS.unconfirmed, at: Date.now() };
@@ -1434,10 +1443,7 @@ export class NotifyQueue extends EventEmitter {
     if (left.length === 0) return;
     this.setWords(entry, left.map(said => said.id), { ended });
     entry.talkStatus = undefined;
-    if (item.reply && left.some(said => said.id === item.reply?.id)) {
-      item.reply = undefined;
-      this.unannounced.add(item.id);
-    }
+    if (item.reply && left.some(said => said.id === item.reply?.id)) item.reply = undefined;
     this.save(entry);
     this.changed();
   }
@@ -1453,7 +1459,8 @@ export class NotifyQueue extends EventEmitter {
       this.setWords(entry, [said.id], { id, deliveredAt: undefined });
       this.sendWords(entry, { ...said, id });
     }
-    entry.talkStatus = undefined;
+    const panelId = wordsPanel(entry.item);
+    entry.talkStatus = panelId ? { kind: 'stopped', panelId } : { kind: 'stopped' };
     this.save(entry);
     this.changed();
   }
@@ -1485,11 +1492,18 @@ export class NotifyQueue extends EventEmitter {
     if (!read || !atRest) entry.resting = undefined;
     else if (entry.resting?.id !== said.id) entry.resting = { id: said.id, since: now };
     const over = read && (state === undefined ? now - (said.deliveredAt ?? now) >= NOTIFY_RESUME_CAP_MS : entry.resting !== undefined && now - entry.resting.since >= TURN_ENDED_MS);
-    if (over) {
-      // At its usage limit it most likely never acted.
-      if (!said.submitted || !said.picks || isHardToUndo(item) || state === 'limit') return this.leftUnanswered(entry, state === 'limit' ? 'limit' : 'silent');
+    // At its usage limit it most likely never acted.
+    const acted = said.submitted && said.picks && !isHardToUndo(item) && state !== 'limit';
+    if (over && acted) {
       item.unconfirmed = true;
       return this.takeSubmission(entry, said);
+    }
+    // One that stopped didn't end its turn by itself: the card says it stopped until it is back.
+    if (over && state !== 'stopped') return this.leftUnanswered(entry, state === 'limit' ? 'limit' : 'silent');
+    if (state === undefined && !read && now - said.at >= NO_ANSWER_MS) {
+      // Nothing is known about it for 15 minutes: the card is the person's again (`approvalHolder`).
+      if (entry.talkStatus) { entry.talkStatus = undefined; this.changed(); }
+      return;
     }
     const kind = state === undefined || state === 'idle' ? (read ? 'received' : 'sending') : state === 'working' ? (read ? 'working' : 'busy') : state;
     const panelId = wordsPanel(item);
@@ -1915,7 +1929,7 @@ export class NotifyQueue extends EventEmitter {
    */
   private collectedByCall(entry: Entry): void {
     const { item } = entry;
-    this.env.answerCollected?.(versionKey(item));
+    this.env.answerCollected?.(versionKey(item), openWords(item).map(said => `${versionKey(item)}${said.id}`));
     if (item.state !== 'answered' || item.delivered || item.originKind === 'worker') return;
     this.tabMessages = this.tabMessages.filter(message => message.itemId !== item.id || !message.answer || this.messagesTyping.has(message));
     if ([...this.messagesTyping].some(message => message.itemId === item.id && message.answer)) return;
@@ -1924,10 +1938,15 @@ export class NotifyQueue extends EventEmitter {
     this.changed();
   }
 
-  /** A reply's line goes only while it is still the card's current reply and the card still waits. */
+  /**
+   * A reply's line goes only while it is still the card's current reply and the card still waits. Words
+   * still open on an answered card were on their way when it was answered, and go too (`noteUnreadWords`).
+   */
   private replyStillOwed(message: TabMessage): boolean {
     const item = this.entries.get(message.itemId)?.item;
-    if (item === undefined || item.state !== 'waiting') return false;
+    if (item === undefined) return false;
+    const wordsGo = message.words !== undefined && (item.state === 'answered' || (item.state === 'sent' && message.pending === 'staged'));
+    if (item.state !== 'waiting' && !wordsGo) return false;
     return message.words ? openWords(item).some(said => said.id === message.words) : item.reply?.id === message.reply;
   }
 
@@ -2085,8 +2104,12 @@ export class NotifyQueue extends EventEmitter {
    */
   private withStuckLine(item: NotifyItem): NotifyItem {
     const line = this.tabMessages.find(message => message.stuck && message.itemId === item.id && (message.words ?? message.answer));
+    if (item.state === 'answered') {
+      // An answer waits behind words stuck in its tab's box, or went out after words that may be lost.
+      const at = line?.at ?? item.talk?.find(said => said.state === 'unread' && said.ended === 'silent')?.at;
+      return at === undefined ? item : { ...item, undelivered: { reason: UNDELIVERED_REASONS.unconfirmed, at } };
+    }
     if (!line) return item;
-    if (line.answer) return { ...item, undelivered: { reason: UNDELIVERED_REASONS.unconfirmed, at: line.at } };
     // Words said since wait behind the stuck line.
     const unsent = openWords(item).filter(said => said.state === 'sending');
     const shown: NotifyItem = { ...item, talk: item.talk?.map(said => (unsent.includes(said) ? { ...said, ended: 'silent' } : said)) };
@@ -2153,13 +2176,27 @@ export class NotifyQueue extends EventEmitter {
       && (!item.machineHealth || (item.machineId !== undefined && item.machineId !== LOCAL_MACHINE && item.machineHealth.kind === 'disk' && item.machineHealth.level === 'critical')));
   }
 
+  /**
+   * Whether the card just came back to the person because its agent can't answer: once for each time
+   * they spoke, and not for an agent that couldn't when they did, or that Pane reads for the first
+   * time since it started. The caller alerts for it.
+   */
+  cameBackInTrouble(before: NotifyItem | undefined, item: NotifyItem): boolean {
+    if (!before?.talkStatus || approvalHolder(before) !== 'agent' || approvalHolder(item) !== 'you' || !agentTrouble(item)) return false;
+    const said = unansweredWords(item).at(-1)?.at;
+    if (said === undefined || this.troubleTold.get(item.id) === said) return false;
+    this.troubleTold.set(item.id, said);
+    this.unannounced.add(item.id);
+    return true;
+  }
+
   /** What no surface should raise, whatever it's asked: quiet and stale items, and what's hidden. */
   private localHidden(): Set<string> {
     const hidden = new Set(this.hidden);
     for (const id of this.queue) {
-      const item = this.entries.get(id)?.item;
-      // Being read or asked about: the strip and the pager move past it until it's ready again (J14).
-      if (item?.quiet || item?.staleSince !== undefined || isBeingRead(item)) hidden.add(id);
+      const item = this.shown(id);
+      // With its agent: the strip and the pager move past it until it's back (J14).
+      if (item?.quiet || item?.staleSince !== undefined || (item && approvalHolder(item) === 'agent')) hidden.add(id);
     }
     return hidden;
   }
@@ -2171,7 +2208,7 @@ export class NotifyQueue extends EventEmitter {
 
   private localItems(): NotifyItem[] {
     const enabled = this.env.settings().enabled;
-    const items = [...this.entries.values()].map(entry => this.withStuckLine(withTalkState(entry))).filter(item => enabled || !isOpen(item));
+    const items = [...this.entries.values()].map(entry => this.shownEntry(entry)).filter(item => enabled || !isOpen(item));
     if (!this.env.todosOff?.()) return items;
     return items.filter(item => !isTodosOwnCard(item)).map(item => item.todo ? { ...item, todo: undefined } : item);
   }
@@ -2335,6 +2372,7 @@ export class NotifyQueue extends EventEmitter {
       }
       // A snooze that ended there, or a new version: announced here as on its own machine.
       if (item.state === 'waiting' && ((before.snoozedUntil && !item.snoozedUntil) || (item.readyAgain && item.readyAgain !== before.readyAgain))) this.unannounced.add(item.id);
+      this.cameBackInTrouble(before, item);
       if (before.quiet && !item.quiet && item.state === 'waiting' && item.staleSince === undefined) this.chime(item.id);
       if (before.state === 'waiting' && item.state === 'sent' && (this.answeredHere.has(item.id) || stripId === item.id)) {
         if (this.transient?.view.kind === 'sent' && this.transient.view.itemId === item.id) continue;
@@ -2513,7 +2551,7 @@ export class NotifyQueue extends EventEmitter {
       const item: NotifyItem = { ...JSON.parse(JSON.stringify(moved)), state: 'waiting', machine: this.env.machine };
       delete item.resolvedAt;
       delete item.closed;
-      const entry: Entry = { item, resumeLoop: false, restored: true };
+      const entry: Entry = { item, resumeLoop: false, restored: true, talkStatus: talkBeforeRead(item) };
       this.entries.set(item.id, entry);
       this.save(entry);
       this.queue.push(item.id);
@@ -2598,7 +2636,7 @@ export class NotifyQueue extends EventEmitter {
   }
 
   waitingItems(): NotifyItem[] {
-    return this.allQueued().flatMap(id => this.find(id) ?? []);
+    return this.allQueued().flatMap(id => this.shown(id) ?? []);
   }
 
   snapshot(): NotifySnapshot {
@@ -2928,9 +2966,25 @@ export class NotifyQueue extends EventEmitter {
     clearTimeout(entry.idleTimer);
     clearTimeout(entry.graceTimer);
     entry.graceTimer = undefined;
+    const words = this.noteUnreadWords(entry);
+    if (words && ('answer' in result || 'approved' in result)) result = { ...result, note: result.note ? `${result.note}\n${words}` : words };
     this.handOverAnswer(entry, result);
     this.trimHistory();
     this.changed();
+  }
+
+  /**
+   * What the person said that no agent has read goes with their answer, as its note. A line already in
+   * a tab's box, or being typed, still arrives by itself (`replyStillOwed`), so nothing is said twice.
+   */
+  private noteUnreadWords(entry: Entry): string {
+    const { item } = entry;
+    const unread = openWords(item).filter(said => said.state !== 'delivered'
+      && !this.tabMessages.some(message => message.words === said.id && (message.pending === 'staged' || this.messagesTyping.has(message))));
+    const words = joinedWords(unread);
+    if (words) item.answerSummary = `${item.answerSummary ?? ''} — "${words}"`;
+    this.setWords(entry, unread.map(said => said.id), { ended: 'answered' });
+    return words;
   }
 
   private undo(id: string): void {
@@ -3134,6 +3188,16 @@ export class NotifyQueue extends EventEmitter {
     return { ...source, ...(session && { session }), ...(project && { project }), ...(profile && { profile }) };
   }
 
+  /** The item as every screen gets it, with what its agent is doing. */
+  private shown(id: string): NotifyItem | undefined {
+    const entry = this.entries.get(id);
+    return entry ? this.shownEntry(entry) : this.find(id);
+  }
+
+  private shownEntry(entry: Entry): NotifyItem {
+    return this.withStuckLine(withTalkState(entry));
+  }
+
   /** This machine's item, or another machine's this screen follows (keyed `<machineId>:<id>`). */
   find(id: string): NotifyItem | undefined {
     const local = this.entries.get(id)?.item;
@@ -3189,8 +3253,8 @@ export class NotifyQueue extends EventEmitter {
   /** What the round and the strip's "1 of N" walk: every machine's waiting items, less stale and quiet ones, as the counts are. */
   private roundQueue(): string[] {
     return this.allQueued().filter((id) => {
-      const item = this.find(id);
-      return item !== undefined && item.staleSince === undefined && !item.quiet && !isBeingRead(item);
+      const item = this.shown(id);
+      return item !== undefined && item.staleSince === undefined && !item.quiet && approvalHolder(item) !== 'agent';
     });
   }
 
@@ -3407,15 +3471,16 @@ function readerOf(item: NotifyItem): NotifyReplyReader | undefined {
   return item.reply?.reader ?? unansweredWords(item).filter(said => said.reader).at(-1)?.reader;
 }
 
+/** After a restart, until its agent is read again: a card with words it hasn't answered stays with it. */
+function talkBeforeRead(item: NotifyItem): NotifyItem['talkStatus'] {
+  const said = openWords(item).at(-1);
+  return said && { kind: said.state === 'delivered' ? 'received' : 'sending' };
+}
+
 /** The tab whose agent holds the card's words, also when they went back to its open call. */
 function wordsPanel(item: NotifyItem): string | undefined {
   const reader = openWords(item).at(-1)?.reader;
   return reader?.panelId ?? (reader?.kind === 'orchestrator' ? item.relayedBy?.panelId : item.source.panelId);
-}
-
-/** A reply is with its reader, or its reader took it as a question: the pager and strip move past it. */
-function isBeingRead(item: NotifyItem | undefined): boolean {
-  return item?.state === 'waiting' && (item.reply?.state === 'reading' || item.reply?.state === 'question');
 }
 
 /**

@@ -50,6 +50,16 @@ describe('a chat that grows', () => {
     expect(below()).toBe(0);
   });
 
+  it('stays at its end when a line over the message box makes it shorter, unless the person scrolled up', () => {
+    chat.height -= 48;
+    follow.landed();
+    expect(below()).toBe(0);
+    scrollsTo(300);
+    chat.height -= 48;
+    follow.landed();
+    expect(below()).toBe(348);
+  });
+
   it('stays where the person scrolled it up to', () => {
     scrollsTo(300);
     grows(48);

@@ -154,7 +154,7 @@ export function answeredItems(state: NotifySharedState | undefined, now: number)
   return (state?.items ?? []).filter(item => isResolved(item) && resolvedAt(item) >= since).sort((a, b) => resolvedAt(b) - resolvedAt(a));
 }
 
-/** The agent holds it: it is reading the person's reply, or getting more context (With the agent). */
+/** The agent holds it: it has the person's comment or reply and hasn't answered (With the agent). It counts nowhere. */
 export function isWithAgent(item: NotifyItem): boolean {
   return approvalHolder(item) === 'agent';
 }

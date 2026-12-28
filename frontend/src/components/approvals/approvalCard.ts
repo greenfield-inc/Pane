@@ -4,8 +4,8 @@ import { EMPTY_TODO_SCOPE, inTodoScope, type TodoApprovalScope } from '../../../
 import { machineOfItem } from '../../../../shared/todoKey';
 import { todoRefOfItem } from '../../stores/todosStore';
 import { isOpenForSession } from '../../../../shared/approvalOpen';
-import { askingAgent, isSubmission, talkLine, unansweredWords, wordsReader } from '../../../../shared/approvalTalk';
-import { approvalStatus, replyReader, sentenceStart } from '../../../../shared/approvalStatus';
+import { agentTrouble, askingAgent, isSubmission, sentenceStart, timesSaid, unansweredWords, wordsReader } from '../../../../shared/approvalTalk';
+import { approvalHolder, approvalStatus, replyReader } from '../../../../shared/approvalStatus';
 import { withoutPaths } from '../../../../shared/attachedFiles';
 
 /**
@@ -40,25 +40,25 @@ export function replyLine(item: NotifyItem): ReplyLine | null {
   }
 }
 
-/** The approval's chip: where it stands at a glance (list rows, the pager, inline cards). */
-export type CardChip = { tone: 'info' | 'warning' | 'muted' | 'success'; text: string; /** No one is working on it: no ring. */ ended?: true } | null;
+/** The chip on an approval's row, at a glance. */
+export type CardChip = { tone: 'info' | 'success'; text: string } | null;
 
 export function cardChip(item: NotifyItem): CardChip {
   if (item.state === 'answered') return { tone: 'success', text: 'Answered' };
   if (item.state !== 'waiting') return null;
   if (item.readyAgain !== undefined) return { tone: 'info', text: item.talk?.length ? `${wordsReader(item)} replied` : 'Updated · ready again' };
-  if (isSubmission(item)) return { tone: 'muted', text: `Waiting on ${wordsReader(item)}` };
-  // Read and left: the card came back without a reply.
-  if (unansweredWords(item).at(-1)?.ended) return { tone: 'warning', ended: true, text: talkLine(item)?.text.replace(/\.$/u, '') ?? '' };
-  // The reader by name, for every kind of reader (P7).
-  if (item.reply?.state === 'question') return { tone: 'warning', text: `${sentenceStart(replyReader(item))} is getting more context` };
-  if (item.reply?.state === 'reading') return { tone: 'muted', text: `${sentenceStart(replyReader(item))} is reading your reply` };
   return null;
 }
 
-/** Being read or asked about: Send moves past it (J14). */
+/** With its agent: Send moves past it (J14), and it counts nowhere until it is back. */
 export function isBeingRead(item: NotifyItem): boolean {
-  return item.state === 'waiting' && (item.reply?.state === 'reading' || item.reply?.state === 'question');
+  return approvalHolder(item) === 'agent';
+}
+
+/** What brought a card back while the person was elsewhere, as the time they last saw it at: a reply, or its agent's trouble. */
+export function backAt(item: NotifyItem): number | undefined {
+  if (item.state !== 'waiting' || !item.talk?.length) return undefined;
+  return item.readyAgain ?? (agentTrouble(item) ? unansweredWords(item).at(-1)?.at : undefined);
 }
 
 /** The column's tabs, in order (D-224): Decide, Explainer, each reference. */
@@ -156,13 +156,13 @@ export function firstToOpen(items: readonly NotifyItem[]): NotifyItem | undefine
  * comes back ready again.
  */
 export function dockApprovals(items: readonly NotifyItem[], chatPanelId?: string, dismissed: Readonly<Record<string, string>> = {}): NotifyItem[] {
-  return items.filter(item => !bridgedFrom(item, chatPanelId) && (!isBeingRead(item) || item.readyAgain !== undefined)
+  return items.filter(item => !bridgedFrom(item, chatPanelId) && !isBeingRead(item)
     && dismissed[item.id] !== dockKey(item));
 }
 
-/** What a Dismiss in a chat's dock holds onto (Q-389): a new version, reply or ready-again brings the card back. */
-export function dockKey(item: Pick<NotifyItem, 'version' | 'reply' | 'readyAgain'>): string {
-  return `${item.version ?? 0}:${item.reply?.id ?? ''}:${item.readyAgain ?? ''}`;
+/** What a Dismiss in a chat's dock holds onto (Q-389): a new version, reply, ready-again or comment brings the card back. */
+export function dockKey(item: NotifyItem): string {
+  return `${item.version ?? 0}:${item.reply?.id ?? ''}:${item.readyAgain ?? ''}:${timesSaid(item)}`;
 }
 
 /** A question the chat tab itself asked (its AskUserQuestion or permission prompt), copied to Approvals. */

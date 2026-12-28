@@ -3,7 +3,7 @@ import type { OrchestrationSessionRecord } from '../../../../shared/types/orches
 import { decisionLine, originLine, receiptLine } from '../../../../shared/approvalReceipts';
 import { waitsOnYou } from '../../stores/notifyStore';
 import { wordsReader } from '../../../../shared/approvalTalk';
-import { approvalHolder, type ApprovalHolder } from '../../../../shared/approvalStatus';
+import { approvalHolder, waitingSince } from '../../../../shared/approvalStatus';
 import { todoPlace } from './approvalCard';
 import { approvalListedAt, newestFirst } from '../../../../shared/approvalOrder';
 import { withoutPaths } from '../../../../shared/attachedFiles';
@@ -62,8 +62,6 @@ export interface ApprovalGroup {
   autopilot?: boolean;
   /** A group of the By project sort. */
   project?: boolean;
-  /** Most recent's groups (P7): waiting on you, or with the agent reading your reply. */
-  holder?: ApprovalHolder;
   items: NotifyItem[];
 }
 
@@ -80,6 +78,10 @@ export interface ApprovalQueue {
   list: NotifyItem[];
   /** The list's groups; none under Most recent, which has no headers. */
   groups: ApprovalGroup[];
+  /** Waiting only: items an agent has the person's words on, the latest first, for the shelf under the list. */
+  withAgent: NotifyItem[];
+  /** The shelf's name: "Waiting on Greenfield". */
+  shelfLabel: string;
   /** Waiting only: items 3 days unanswered, newest first, for the collapsed Stale group at the bottom. */
   stale: NotifyItem[];
   /** Waiting only: one row per machine that can't be reached, in place of its items. */
@@ -121,13 +123,16 @@ export function offlineRowText({ machine, count }: OfflineRow): string {
 /** Waiting's items the person works through, then the two kinds set apart from them. */
 interface WaitingSplit {
   live: NotifyItem[];
+  withAgent: NotifyItem[];
   stale: NotifyItem[];
   offline: OfflineRow[];
 }
 
 function splitWaiting(items: readonly NotifyItem[]): WaitingSplit {
+  const reachable = items.filter((item) => isWaiting(item) && !isOffline(item) && !isStale(item));
   return {
-    live: items.filter((item) => isWaiting(item) && !isOffline(item) && !isStale(item)).sort(newestFirst),
+    live: reachable.filter((item) => approvalHolder(item) !== 'agent').sort(newestFirst),
+    withAgent: reachable.filter((item) => approvalHolder(item) === 'agent').sort((a, b) => waitingSince(b) - waitingSince(a)),
     stale: items.filter(isStale).sort(newestFirst),
     offline: offlineRows(items),
   };
@@ -190,16 +195,17 @@ function inSidebarOrder(groups: ApprovalGroup[], sidebarOrder: readonly string[]
  * The Approvals queue for one tab: newest first, by when it was asked (or last updated or reopened,
  * `approvalListedAt`) on Waiting and when it was answered on Answered. Most recent lists them flat; By Session and By project group them, with each
  * group placed by its newest item; Sidebar order groups by Session in `sidebarOrder` (the keys of
- * the Sessions the sidebar shows, top first; see `inSidebarOrder`). Stale and offline machines stay
- * apart from the sort.
+ * the Sessions the sidebar shows, top first; see `inSidebarOrder`). Items with an agent, stale ones and
+ * offline machines stay apart from the sort.
  */
 export function groupApprovals(items: NotifyItem[], tab: ApprovalsTab, sort: ApprovalsSort, sidebarOrder: readonly string[] = []): ApprovalQueue {
   const answeredItems = items.filter(isAnswered);
-  const { live, stale, offline } = splitWaiting(items);
+  const { live, withAgent, stale, offline } = splitWaiting(items);
+  const agents = new Set(withAgent.map(wordsReader));
   const listedAt = tab === 'waiting' ? approvalListedAt : resolved;
   // By id on a tie, so items of the same millisecond don't swap as snapshots arrive.
   const newestFirst = [...(tab === 'waiting' ? live : answeredItems)].sort((a, b) => listedAt(b) - listedAt(a) || a.id.localeCompare(b.id));
-  const groups = sort === 'recent' ? (tab === 'waiting' ? byHolder(newestFirst) : [])
+  const groups = sort === 'recent' ? []
     : sort === 'project' ? intoGroups(newestFirst, projectGroup)
       : sort === 'sidebar' ? inSidebarOrder(intoGroups(newestFirst, sessionGroup), sidebarOrder)
         : intoGroups(newestFirst, sessionGroup);
@@ -209,25 +215,11 @@ export function groupApprovals(items: NotifyItem[], tab: ApprovalsTab, sort: App
     answered: answeredItems.length,
     list: sort === 'recent' ? newestFirst : groups.flatMap((group) => group.items),
     groups,
+    withAgent: tab === 'waiting' ? withAgent : [],
+    shelfLabel: `Waiting on ${agents.size === 1 ? [...agents][0] : 'agents'}`,
     stale: tab === 'waiting' ? stale : [],
     offline: tab === 'waiting' ? offline : [],
   };
-}
-
-/**
- * Most recent's Waiting tab, once something is with an agent (P7, D-344): "Waiting on you" first,
- * then "Waiting on Claude" for approvals an agent has the person's words on. Flat (no
- * groups) while everything waits on you.
- */
-function byHolder(items: NotifyItem[]): ApprovalGroup[] {
-  const withAgent = items.filter(item => approvalHolder(item) === 'agent');
-  if (withAgent.length === 0) return [];
-  const onYou = items.filter(item => approvalHolder(item) !== 'agent');
-  const groups: ApprovalGroup[] = [];
-  if (onYou.length) groups.push({ key: 'holder:you', label: 'Waiting on you', holder: 'you', items: onYou });
-  const agents = new Set(withAgent.map(wordsReader));
-  groups.push({ key: 'holder:agent', label: `Waiting on ${agents.size === 1 ? [...agents][0] : 'agents'}`, holder: 'agent', items: withAgent });
-  return groups;
 }
 
 /**
@@ -242,7 +234,6 @@ export function approvalIdsInListOrder(queue: Pick<ApprovalQueue, 'list' | 'stal
 
 /** A group header's count: how many of its items still wait on you, or on Answered how many it lists. */
 export function groupCountText(group: ApprovalGroup, tab: ApprovalsTab): string {
-  if (group.holder === 'agent') return `${group.items.length} sent`;
   return tab === 'waiting' ? `${group.items.filter(waitsOnYou).length} waiting` : `${group.items.length} answered`;
 }
 

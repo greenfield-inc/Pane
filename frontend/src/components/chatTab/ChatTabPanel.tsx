@@ -116,9 +116,10 @@ function ScrollToLatest({ viewer, hasNewer, follow }: { viewer: ChatTabViewer; h
 /**
  * The dock (cards, input, status row) floats over the conversation, which shows through the
  * gaps around it (T-137). The conversation pads its end by the dock's height so its last line
- * scrolls fully above it, and the input may grow to 40% of the chat's height.
+ * scrolls fully above it, and the input may grow to 40% of the chat's height. A chat at its end
+ * stays there when the dock grows.
  */
-function useDockSize(rootRef: RefObject<HTMLElement | null>, footerRef: RefObject<HTMLElement | null>) {
+function useDockSize(rootRef: RefObject<HTMLElement | null>, footerRef: RefObject<HTMLElement | null>, viewportRef: RefObject<HTMLElement | null>) {
   const [phone, setPhone] = useState(false);
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -130,7 +131,10 @@ function useDockSize(rootRef: RefObject<HTMLElement | null>, footerRef: RefObjec
     const observer = new ResizeObserver(entries => {
       for (const entry of entries) {
         const dock = entry.target === footer;
+        const viewport = viewportRef.current;
+        const atEnd = dock && viewport !== null && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 4;
         root.style.setProperty(dock ? '--chat-dock-height' : '--chat-height', `${entry.borderBoxSize[0].blockSize}px`);
+        if (atEnd) viewport.scrollTop = viewport.scrollHeight;
         // Measure the footer because switching layouts changes the row's own width (D-118).
         if (dock) setPhone(entry.contentRect.width < 480);
       }
@@ -138,7 +142,7 @@ function useDockSize(rootRef: RefObject<HTMLElement | null>, footerRef: RefObjec
     observer.observe(root);
     observer.observe(footer, { box: 'border-box' });
     return () => observer.disconnect();
-  }, [rootRef, footerRef]);
+  }, [rootRef, footerRef, viewportRef]);
   return phone;
 }
 
@@ -402,7 +406,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   // ⌘F searches the whole loaded conversation and the cards docked under it (approvals, questions).
   const findRootRef = useRef<HTMLDivElement>(null);
   const footerRef = useRef<HTMLDivElement>(null);
-  const phone = useDockSize(findRootRef, footerRef);
+  const phone = useDockSize(findRootRef, footerRef, viewportRef);
   useSurfaceFind(panelId, findRootRef);
   const { record: recordAnchor, recordImmediate } = useWindowAnchor(viewportRef, snapshot.transcript?.start, messages.length, !!snapshot.hasNewer);
   const onViewportScroll = () => {

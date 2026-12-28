@@ -80,6 +80,8 @@ export function keyboardFollow(list: () => FollowedList | null) {
       dragging = false;
       scrolledUp = !standsAt(at).atEnd;
     },
+    /** What is under the chat changed height, and the chat with it. */
+    landed,
     /** With the keyboard up or gone, the chat has its new height. */
     listen: () => {
       const heard = [Keyboard.addListener('keyboardDidShow', landed), Keyboard.addListener('keyboardDidHide', landed)];

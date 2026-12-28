@@ -626,13 +626,14 @@ describe('Approvals items, through the registered handlers', () => {
   afterEach(() => { openSessions = [launch, later]; sessionTriggers = []; });
 
   /** A Pane with Sessions and, optionally, a Session inbox. */
-  async function startWithSessions(inbox?: ReturnType<typeof inboxOf>) {
+  async function startWithSessions(inbox?: ReturnType<typeof inboxOf>, sessionEvents?: { recordCardLine: () => boolean }) {
     const registry = new PaneCommandRegistry();
     const configManager = new ConfigManager();
     await configManager.initialize();
     await configManager.updateConfig({ notify: { enabled: true } });
     const services = {
       configManager,
+      ...(sessionEvents && { sessionEvents: { takesTab: () => false, isUnread: () => false, dropAnswer: () => {}, ...sessionEvents } }),
       sessionManager: { getSession: (id: string) => panes.get(id) },
       getMainWindow: () => null,
       orchestrationSessionManager: sessions,
@@ -701,6 +702,25 @@ describe('Approvals items, through the registered handlers', () => {
       await vi.advanceTimersByTimeAsync(3_000);
       expect(pane.notify.snapshot().items[0].undelivered).toBeDefined();
       expect(invokeOn).not.toHaveBeenCalled();
+    } finally {
+      setMemberMachines(null);
+      pane.notify.dispose();
+    }
+  });
+
+  it("sends a remote worker's answer to its computer, not to an orchestrator here whose tab has the same id", async () => {
+    vi.spyOn(sessions, 'remoteMember').mockReturnValue({ sessionId: 'session-1', machine: { id: 'vm', label: 'Build VM' } });
+    const recordCardLine = vi.fn(() => true);
+    const pane = await startWithSessions(inboxOf([blocked(Date.now())]), { recordCardLine });
+    const invokeOn = vi.fn(async () => 'delivered');
+    setMemberMachines({ ...savedMachines({ vm: stateOf('Build VM') }).machines, invokeOn });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      pane.notify.queue.run({ type: 'answer', id: 'in-1', answer: { text: 'Use the invoice id' } });
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(recordCardLine).not.toHaveBeenCalled();
+      expect(invokeOn).toHaveBeenCalledTimes(1);
+      expect(pane.notify.snapshot().items[0].delivered).toMatchObject({ via: 'tab' });
     } finally {
       setMemberMachines(null);
       pane.notify.dispose();

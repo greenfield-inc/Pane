@@ -1,5 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { ApprovalTalkTest } from '../../frontend/renderer-tests/approval-comments';
+import type { NotifyTalkEntry, NotifyTalkStatus } from '../../shared/types/notify';
+
+type TalkKind = NotifyTalkStatus['kind'];
 
 declare global {
   interface Window { approvalTalkTest: ApprovalTalkTest }
@@ -257,4 +260,125 @@ test('an agent with no profile keeps its own name and mark', async ({ page }) =>
   await expect(page.getByTestId('approval-answered')).toContainText('Claude');
   await expect(status(page)).toContainText('Claude is working on it');
   await expect(page.getByTestId('approval-conversation').getByTestId('profile-avatar')).toHaveCount(0);
+});
+
+// An approval that waits on its agent: under the list, out of the counts, until it is the person's again.
+const shelf = (page: Page) => page.getByTestId('approvals-shelf');
+const waitingTab = (page: Page) => page.getByRole('tab', { name: /^Waiting/ });
+/** The host's card with the person's words on it, said this long ago, and what its agent does. */
+const holds = (page: Page, id: string, kind: TalkKind | undefined, minutes = 0, said: Partial<NotifyTalkEntry> = {}) => page.evaluate(([card, status, age, words]) => {
+  window.approvalTalkTest.change(card, { talk: [{ id: 't0', text: 'Why not the grid?', at: Date.now() - age * 60_000 - (age && 40_000), state: 'delivered', ...words }], talkStatus: status ? { kind: status, panelId: 'orch' } : undefined, readyAgain: undefined });
+}, [id, kind, minutes, said] as const);
+
+test('a comment puts the approval on the shelf and out of the count; it stays open, and the button goes on to the next', async ({ page }) => {
+  await open(page, /Q-22/);
+  await expect(waitingTab(page)).toContainText('3');
+  await box(page).fill('Why not both?');
+  await box(page).press('Enter');
+  await holds(page, 'zoom', 'received');
+  await expect(title(page)).toHaveText(/Q-22/);
+  await expect(waitingTab(page)).toContainText('2');
+  await expect(shelf(page)).toContainText('Waiting on Claude');
+  await expect(shelf(page).getByTestId('approvals-row')).toContainText(/Q-22.*Claude has your comment · Checkout redesign/);
+  await expect(page.getByTestId('approval-held-by')).toContainText('Waiting on Claude · now. You can still pick.');
+  await expect(page.getByTestId('approval-next')).toHaveText('Next approval · 2 left');
+  // A pick turns it back into Submit, and taking the pick back, into Next approval.
+  await page.getByRole('radio', { name: /On click/ }).click();
+  await expect(page.getByTestId('approval-submit')).toBeEnabled();
+  await expect(page.getByTestId('approval-next')).toHaveCount(0);
+  await page.getByRole('radio', { name: /On click/ }).click();
+  await page.getByTestId('approval-next').click();
+  await expect(title(page)).toHaveText(/Q-20/);
+  await expect(page.getByTestId('approval-sent-before')).toContainText('Q-22 is with Claude. It comes back when it replies.');
+  expect((await commands(page)).map(({ type }) => type)).toEqual(['comment']);
+});
+
+test('an approval can be answered while its agent has it', async ({ page }) => {
+  await open(page, /Q-22/);
+  await holds(page, 'zoom', 'working', 4);
+  await page.getByRole('radio', { name: /On click/ }).click();
+  await page.getByTestId('approval-submit').click();
+  // The pick goes with the words the agent still has.
+  await expect.poll(async () => (await commands(page))[0]).toMatchObject({ id: 'zoom' });
+  await expect(title(page)).not.toHaveText(/Q-22/);
+});
+
+test('the shelf stays under the list in every sort, two rows high, and scrolls', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 560 });
+  await page.goto('/renderer-tests/approval-comments.html');
+  for (const id of ['looks', 'merge', 'zoom']) await holds(page, id, 'working', 3);
+  await expect(page.getByTestId('approvals-shelf-count')).toHaveText('3');
+  const rows = shelf(page).getByTestId('approvals-row');
+  await expect(rows).toHaveCount(3);
+  const list = rows.first().locator('..');
+  expect(await list.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
+  const seen = await list.boundingBox();
+  const row = await rows.first().boundingBox();
+  expect(seen!.height).toBeGreaterThan(row!.height * 2);
+  expect(seen!.height).toBeLessThan(row!.height * 2.5);
+  await holds(page, 'merge', undefined, 0, { ended: 'silent' });
+  for (const sort of ['Most recent', 'By Session', 'By project', 'Sidebar order']) {
+    await page.getByTestId('approvals-sort').click();
+    await page.getByRole('menuitemradio', { name: sort }).or(page.getByRole('menuitem', { name: sort })).or(page.getByRole('option', { name: sort })).first().click();
+    await expect(shelf(page).getByTestId('approvals-row')).toHaveCount(2);
+    await expect(waitingTab(page)).toContainText('1');
+  }
+});
+
+for (const [kind, words] of [['stopped', 'Claude stopped'], ['limit', 'Claude is at its usage limit'], ['prompt', 'Claude is asking you something in its tab']] as const) {
+  test(`${kind}: the approval is back and counted, in amber, and leaves the one being read alone`, async ({ page }) => {
+    await open(page, /Q-21/);
+    await holds(page, 'looks', 'working', 4);
+    await expect(waitingTab(page)).toContainText('2');
+    await box(page).fill('Half a thought');
+    await box(page).press('ArrowLeft');
+    await holds(page, 'looks', kind, 4);
+    await expect(waitingTab(page)).toContainText('3');
+    await expect(shelf(page)).toHaveCount(0);
+    await expect(page.getByTestId('approvals-row').filter({ hasText: /Q-20/ }).getByTestId('approvals-row-back')).toHaveText(words);
+    await expect(page.getByTestId('approval-replied-elsewhere')).toContainText(words);
+    await expect(title(page)).toHaveText(/Q-21/);
+    await expect(box(page)).toBeFocused();
+    await expect(box(page)).toHaveValue('Half a thought');
+    expect(await box(page).evaluate((element: HTMLTextAreaElement) => element.selectionStart)).toBe('Half a thought'.length - 1);
+    await page.getByTestId('approval-replied-open').click();
+    await expect(title(page)).toHaveText(/Q-20/);
+    await expect(page.getByTestId('approval-submit')).toBeDisabled();
+    // What was typed on the other card is still there.
+    await page.getByTestId('approvals-row').filter({ hasText: /Q-21/ }).click();
+    await expect(box(page)).toHaveValue('Half a thought');
+  });
+}
+
+test('after 15 minutes the wait is amber and still not counted', async ({ page }) => {
+  await open(page, /Q-20/);
+  await holds(page, 'looks', 'working', 26);
+  await expect(waitingTab(page)).toContainText('2');
+  await expect(shelf(page).getByTestId('approvals-row-held')).toContainText('No answer yet from Claude');
+  await expect(page.getByTestId('approval-held-by')).toContainText('No answer yet from Claude · 26m. You can still pick.');
+});
+
+test('"thanks", read and left: back in its place in grey, with nothing said elsewhere', async ({ page }) => {
+  await open(page, /Q-21/);
+  await holds(page, 'looks', 'working');
+  await expect(shelf(page)).toBeVisible();
+  await holds(page, 'looks', undefined, 0, { ended: 'silent' });
+  await expect(shelf(page)).toHaveCount(0);
+  await expect(waitingTab(page)).toContainText('3');
+  const back = page.getByTestId('approvals-row').filter({ hasText: /Q-20/ }).getByTestId('approvals-row-back');
+  await expect(back).toHaveText('Claude read this. No reply');
+  await expect(back).toHaveAttribute('data-tone', 'muted');
+  await expect(page.getByTestId('approval-replied-elsewhere')).toHaveCount(0);
+});
+
+test('after a restart the wait goes on; an agent nobody can see gives the approval back', async ({ page }) => {
+  await page.goto('/renderer-tests/approval-comments.html');
+  // What the host sends before it has read any agent again.
+  await holds(page, 'looks', undefined, 4);
+  await expect(shelf(page)).toContainText('Q-20');
+  await holds(page, 'looks', undefined, 16);
+  await expect(shelf(page)).toHaveCount(0);
+  await expect(waitingTab(page)).toContainText('3');
+  await page.evaluate(() => window.approvalTalkTest.change('looks', { talk: [{ id: 't0', text: 'Why?', at: Date.now(), state: 'delivered' }], unreachable: true }));
+  await expect(shelf(page)).toHaveCount(0);
 });

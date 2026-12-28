@@ -9,6 +9,20 @@ function item(id: string, createdAt: number, extra: Partial<NotifyItem> = {}): N
   return { id, ui: 'approve', title: id, source: { name: 'pane', agent: 'Claude' }, state: 'waiting', createdAt, ...extra };
 }
 
+it('sets what an agent has apart from every sort, the latest comment first, and counts only the rest', () => {
+  const held = (id: string, minutes: number, agent = 'Claude') => item(id, 1, { source: { name: 'pane', agent, session: launch }, talk: [{ id: 't', text: 'Why?', at: Date.now() - minutes * 60_000, state: 'delivered' }], talkStatus: { kind: 'working' } });
+  const items = [held('long', 9), item('yours', 2, { source: { name: 'pane', agent: 'Claude', session: launch } }), held('short', 4)];
+  for (const sort of ['recent', 'session', 'project', 'sidebar'] as const) {
+    const queue = groupApprovals(items, 'waiting', sort);
+    expect(queue.withAgent.map(entry => entry.id)).toEqual(['short', 'long']);
+    expect(queue.shelfLabel).toBe('Waiting on Claude');
+    expect(queue.list.map(entry => entry.id)).toEqual(['yours']);
+    expect(queue.waiting).toBe(1);
+  }
+  expect(groupApprovals([...items, held('other', 1, 'Codex')], 'waiting', 'recent').shelfLabel).toBe('Waiting on agents');
+  expect(groupApprovals(items, 'answered', 'recent').withAgent).toEqual([]);
+});
+
 describe('Most recent', () => {
   const ids = (list: NotifyItem[]) => list.map(entry => entry.id);
 

@@ -4,7 +4,7 @@ import type { NotifyAnswer, NotifyItem, NotifySharedState, NotifySource, NotifyU
 
 /** The part of a computer's Notify state (`notify:remote-snapshot`, `notify:shared-changed`) the glasses read. */
 export interface NotifyCardState extends Pick<NotifySharedState, 'machine' | 'epoch' | 'revision'> {
-  items: Array<Pick<NotifyItem, 'id' | 'ui' | 'title' | 'context' | 'suggestions' | 'state' | 'createdAt' | 'version' | 'questions' | 'agentPrompt' | 'optionsOnly' | 'lease' | 'reply' | 'readyAgain'> & {
+  items: Array<Pick<NotifyItem, 'id' | 'ui' | 'title' | 'context' | 'suggestions' | 'state' | 'createdAt' | 'version' | 'questions' | 'agentPrompt' | 'optionsOnly' | 'lease' | 'reply' | 'readyAgain' | 'talk' | 'talkStatus'> & {
     choices?: Array<{ label: string }>;
     source: Pick<NotifySource, 'name' | 'paneId' | 'panelId'>;
   }>;
@@ -187,7 +187,7 @@ export function cardsFromNotify(computerId: string, state: NotifyCardState): Car
   const cards: Card[] = [];
   for (const item of state.items) {
     if (item.state !== 'waiting' && item.state !== 'info') continue;
-    // An agent is reading the reply to it: nothing waits on you.
+    // Its agent has the person's words: nothing waits on you.
     if (approvalHolder(item) === 'agent') continue;
     const card: Card = {
       key: `${computerId}:${item.id}`,

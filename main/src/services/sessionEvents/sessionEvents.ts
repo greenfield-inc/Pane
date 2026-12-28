@@ -119,9 +119,10 @@ export class SessionEvents {
     return this.host.sessionOf(panelId) !== undefined;
   }
 
-  /** A `notify --resume` call took the answer, picked or typed, to this version of a card. */
-  dropAnswer(versionKey: string): void {
-    const queued = this.store.queued().filter(message => message.operationId?.startsWith(`${PREFIX}answer:${versionKey}`) && /^(answer|reply):/u.test(message.body));
+  /** A `notify --resume` call took the answer, picked or typed, to this version of a card. `keep`: the cardKeys of lines it didn't have. */
+  dropAnswer(versionKey: string, keep: readonly string[] = []): void {
+    const kept = keep.map(key => `${PREFIX}answer:${key}`);
+    const queued = this.store.queued().filter(message => message.operationId?.startsWith(`${PREFIX}answer:${versionKey}`) && !kept.includes(message.operationId) && /^(answer|reply):/u.test(message.body));
     this.settle(queued);
   }
 

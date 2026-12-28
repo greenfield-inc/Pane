@@ -30,7 +30,7 @@ vi.mock('./OptionPicture', () => ({ OptionPicture: 'OptionPicture' }));
 vi.mock('react-native-marked', () => ({ useMarkdown: (text: string) => [createElement('Markdown', { key: 'words' }, text)] }));
 vi.mock('@/features/links/LinkMenu', () => ({ useLinkRenderer: (_code: unknown, options: unknown) => { phone.links = options; } }));
 vi.mock('react-native-svg', () => ({ default: 'Svg', Path: 'Path' }));
-vi.mock('@/features/home/HomeNotes', () => ({ useClock: () => 1 }));
+vi.mock('@/features/home/HomeNotes', () => ({ useClock: () => Date.now() }));
 vi.mock('@/features/home/SessionRows', () => ({ WorkingRing: 'WorkingRing' }));
 vi.mock('@/features/newSession/ProfileAvatar', () => ({ LOGO_PATHS: {}, ProfileAvatar: 'ProfileAvatar' }));
 vi.mock('@/features/home/homeSessions', () => ({ rowTime: () => 'now' }));
@@ -42,6 +42,7 @@ vi.mock('./SessionApprovalsPill', () => ({ openSessionApproval: (...opened: unkn
 vi.mock('./useSendAnswer', () => ({ useSendAnswer: (_item: NotifyItem, reply: { read: () => { answer: unknown } }) => ({ sending: phone.undoing, busy: phone.undoing, undoing: phone.undoing, send: () => void phone.sent.push(reply.read().answer), sendPicks: (picks: string[]) => void phone.sent.push({ picks }), undo: () => undefined }) }));
 
 const { AnswerCard } = await import('./AnswerCard');
+const { SessionWaitingLine } = await import('./SessionWaitingLine');
 const { TapGuard } = await import('./tapGuard');
 const { setBoxText } = await import('@/features/notify/replyDrafts');
 
@@ -228,4 +229,36 @@ it('shows the talk on one line, with older comments folded and where the last on
   expect(card().some(element => element.type === 'ProfileAvatar')).toBe(false);
   expect(card().some(element => element.type === 'WorkingRing')).toBe(true);
   expect(find(`answer-send-${item.id}`)?.props.accessibilityLabel).toMatch(/^Submit/);
+});
+
+const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000;
+const commented = (id: string, title: string, minutes: number, kind: 'working' | 'stopped' = 'working'): NotifyItem =>
+  ({ ...item, id, title, takesComments: true, talk: [{ id: `${id}-t`, text: 'Why?', at: minutesAgo(minutes), state: 'delivered' }], talkStatus: { kind } });
+
+it('shrinks to one row in the chat while its agent has a comment, and gets its buttons back when the agent stops', () => {
+  item = commented('held', 'Ship it?', 1);
+  expect(words(`answer-open-${item.id}`)).toBeUndefined();
+  const heldRow = () => textOf(find('answer-held-held', true));
+  expect(heldRow()).toBe('Ship it?Waiting on Claude · now');
+  item = commented('held', 'Ship it?', 26);
+  expect(heldRow()).toBe('Ship it?No answer yet, now');
+  item = commented('held', 'Ship it?', 26, 'stopped');
+  expect(find('answer-held-held', true)).toBeUndefined();
+  expect(find('answer-open-held', true)).toBeDefined();
+  expect(textOf(find('answer-back-held', true))).toBe('Claude stopped');
+});
+
+it('folds the approvals an agent has into one line over the message box, which opens the longest wait', () => {
+  const opened: string[] = [];
+  const line = (...approvals: NotifyItem[]) => draw(createElement(SessionWaitingLine, { approvals, onOpen: id => void opened.push(id) })).find(element => element.props.testID === 'session-waiting-line');
+  expect(line(item)).toBeUndefined();
+  const [four, nine] = [commented('b', 'Q-20: Which page?', 4), commented('a', 'Q-19: Ask for a phone number?', 9)];
+  expect(textOf(line(item, four))).toBe('Waiting on Claude · Q-20 · nowOpen');
+  const both = line(four, nine);
+  expect(textOf(both)).toBe('Waiting on Claude · Q-19, Q-20 · nowOpen');
+  // SAFETY: the line's onPress takes nothing here.
+  (both?.props.onPress as () => void)();
+  expect(opened).toEqual(['a']);
+  expect(textOf(line(four, commented('c', 'Q-9: Zoom?', 26)))).toBe('No answer yet · Q-9 · now · 1 moreOpen');
+  expect(textOf(line(commented('b', 'Q-20: Which page?', 4, 'stopped'), nine))).toBe('Claude stopped · Q-20Open');
 });

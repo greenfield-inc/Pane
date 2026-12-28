@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Focusable } from '@/features/controller/Focusable';
 import { useTheme, withAlpha } from '@/theme';
 
+import { Icon } from './Icon';
 import { Text } from './Text';
 
 /** The control is one height: its text stops growing here. */
@@ -18,6 +19,8 @@ export interface SegmentItem<T extends string> {
   count?: number;
   /** The count is what waits on the person: an amber badge. */
   alert?: boolean;
+  /** An amber clock beside the count: something there has waited too long. */
+  late?: boolean;
   /** What the count counts, for a screen reader: "Waiting, 3 approvals". */
   counts?: string;
 }
@@ -39,7 +42,7 @@ export function Segments<T extends string>({ items, selected, onSelect, testIDPr
   const showsCounts = !four || fontScale <= 1.1;
   return (
     <View accessibilityRole="tablist" style={[styles.track, { backgroundColor: colors.skeleton }]}>
-      {items.map(({ id, title, count = 0, alert = false, counts = 'waiting' }) => {
+      {items.map(({ id, title, count = 0, alert = false, late = false, counts = 'waiting' }) => {
         const on = id === selected;
         const press = () => {
           if (on) return;
@@ -51,7 +54,7 @@ export function Segments<T extends string>({ items, selected, onSelect, testIDPr
             <Pressable
               testID={`${testIDPrefix}-${id}`}
               accessibilityRole="tab"
-              accessibilityLabel={count > 0 ? `${title}, ${count} ${counts}` : title}
+              accessibilityLabel={count > 0 ? `${title}, ${count} ${counts}${late ? ', no answer yet' : ''}` : title}
               accessibilityState={{ selected: on }}
               // 34 drawn, 44 to touch.
               hitSlop={{ top: 5, bottom: 5 }}
@@ -59,6 +62,7 @@ export function Segments<T extends string>({ items, selected, onSelect, testIDPr
               style={({ pressed }) => [styles.segment, on && { backgroundColor: theme.scheme === 'dark' ? withAlpha(colors.text, 0.16) : colors.card, shadowColor: colors.shadow, ...styles.raised }, { opacity: pressed && !on ? 0.6 : 1 }]}
             >
               <Text variant="callout" maxScale={maxScale} numberOfLines={1} tone={on ? 'primary' : 'secondary'} style={[styles.title, on && styles.bold]}>{title}</Text>
+              {late ? <Icon ios="clock" android="schedule" size={14} color={colors.warning} /> : null}
               {count > 0 ? alert ? (
                 <View style={[styles.badge, { backgroundColor: colors.warning }]}>
                   <Text testID={`${testIDPrefix}-${id}-count`} variant="caption" maxScale={maxScale} style={[styles.badgeText, { color: colors.onWarning }]}>{count > 99 ? '99+' : String(count)}</Text>
