@@ -899,7 +899,11 @@ export class NotifyService {
   }
 
   private broadcast(): void {
-    this.publishShared();
+    try {
+      this.publishShared();
+    } catch (error) {
+      console.warn('[Notify] Could not publish shared state:', error);
+    }
     const unannounced = this.queue.takeUnannounced();
     if (this.deps.headless) return;
     const snapshot = this.queue.snapshot();
@@ -956,9 +960,9 @@ export class NotifyService {
     const key = JSON.stringify({ ...state, revision: undefined });
     if (key === this.lastShared) return;
     const previous = this.lastStates;
+    this.deps.publish(state);
     this.lastShared = key;
     this.lastStates = new Map(state.items.map(item => [item.id, ringing(item)]));
-    this.deps.publish(state);
     this.followPush(state, previous);
   }
 

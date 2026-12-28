@@ -1,0 +1,160 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { SessionPanelLayout, ToolPanel } from '../../../shared/types/panels';
+import { ThemeProvider } from '../contexts/ThemeContext';
+import { useConfigStore } from '../stores/configStore';
+import { useSessionStore } from '../stores/sessionStore';
+import { usePanelStore } from '../stores/panelStore';
+import { allGroups } from '../utils/panelLayout';
+import { API } from '../utils/api';
+import { SessionView } from './SessionView';
+import BrowserPanel from './panels/browser/BrowserPanel';
+import { requestBrowserNavigation } from './panels/browser/browserNavigation';
+
+afterAll(() => { Reflect.deleteProperty(globalThis, 'fastdom'); });
+
+function tab(id: string): ToolPanel {
+  return { id, title: id, sessionId: 's', type: 'browser', state: { isActive: false },
+    metadata: { createdAt: '', lastActiveAt: '', position: 0 } };
+}
+const layout: SessionPanelLayout = {
+  version: 1, focusedGroupId: 'left',
+  root: { type: 'split', id: 'split', direction: 'row', sizes: [50, 50], children: [
+    { type: 'group', id: 'left', panelIds: ['first', 'chosen'], activePanelId: 'first' },
+    { type: 'group', id: 'right', panelIds: ['source'], activePanelId: 'source' },
+  ] },
+};
+const groups = () => allGroups(usePanelStore.getState().layouts.s.root);
+const initial = ['first', 'chosen', 'source'].map(tab);
+let created: (panel: ToolPanel) => void;
+let updated: (panel: ToolPanel) => void;
+let deleted: (event: { sessionId: string; panelId: string }) => void;
+const getSessionPanels = vi.fn();
+const createPanel = vi.fn();
+const deletePanel = vi.fn(async () => ({ success: true }));
+let root: Root;
+let container: HTMLDivElement;
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('electronAPI', {
+    remoteDaemon: {
+      getConnectionState: async () => ({ success: true, data: { mode: 'local' } }),
+      getHostState: async () => ({ success: false }),
+      onConnectionStateChanged: () => () => {},
+      onHostStateChanged: () => () => {},
+    },
+    setBackgroundColor: async () => {},
+    setTitleBarOverlay: async () => {},
+    projects: { resolveRunScript: async () => ({ success: true, data: null }) },
+    sessions: {
+      getConversationMessageCount: async () => ({ success: true, data: 0 }),
+      getGitCommands: async () => ({ success: false }),
+      hasChangesToRebase: async () => ({ success: false }),
+      hasStash: async () => ({ success: false }),
+    },
+    events: {
+      onNativeAppearanceUpdated: () => () => {},
+      onListeningPortsChanged: () => () => {},
+      onPanelCreated: (callback: typeof created) => { created = callback; },
+      onPanelUpdated: (callback: typeof updated) => { updated = callback; },
+      onPanelDeleted: (callback: typeof deleted) => { deleted = callback; },
+    },
+    panels: { getSessionPanels, createPanel, deletePanel, setActivePanel: async () => ({ success: true }) },
+    uiState: { getPaneLayout: async () => ({ success: true, data: layout }), savePaneLayout: vi.fn() },
+    invoke: async (channel: string) => channel === 'ports:list' ? { ports: [] } : false,
+  });
+  vi.spyOn(API.sessions, 'getUpstream').mockResolvedValue({ success: true, data: null });
+  vi.spyOn(API.sessions, 'getRemoteBranches').mockResolvedValue({ success: true, data: ['origin/main'] });
+  getSessionPanels.mockResolvedValue({ success: true, data: initial });
+  useConfigStore.setState({ config: {} });
+  useSessionStore.setState({ activeSessionId: 's', sessions: [{
+    id: 's', name: 'Test', status: 'stopped', worktreePath: '/repo', prompt: '', createdAt: '', output: [], jsonMessages: [],
+  }] });
+  usePanelStore.setState({ panels: {}, activePanels: {}, layouts: {}, focusedGroupIds: {}, activationRequests: {} });
+  container = document.body.appendChild(document.createElement('div'));
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const render = () => act(async () => root.render(<ThemeProvider><SessionView /></ThemeProvider>));
+const click = (label: string) => act(async () => {
+  const button = Array.from(document.querySelectorAll<HTMLElement>('button, [role="tab"], [role="menuitem"]'))
+    .find(item => item.getAttribute('aria-label') === label || item.textContent?.trim() === label);
+  if (!button) throw new Error(`Missing ${label}: ${document.body.textContent?.slice(0, 650)}`);
+  button.click();
+});
+
+it('reconciles the split with live changes that arrived before the first panel list', async () => {
+  const load = Promise.withResolvers<{ success: boolean; data: ToolPanel[] }>();
+  getSessionPanels.mockReturnValueOnce(load.promise);
+  await render();
+  await act(async () => {
+    deleted({ sessionId: 's', panelId: 'first' });
+    updated(tab('first'));
+    updated({ ...tab('chosen'), title: 'New title' });
+    created(tab('extra'));
+    load.resolve({ success: true, data: initial });
+  });
+  expect(usePanelStore.getState().panels.s.map(panel => panel.title)).toEqual(['New title', 'source', 'extra']);
+  expect(groups()[0].panelIds).toEqual(['chosen', 'extra']);
+});
+
+it('places a delayed create in the background after a newer tab selection', async () => {
+  const reply = Promise.withResolvers<{ success: boolean; data: ToolPanel }>();
+  createPanel.mockReturnValueOnce(reply.promise);
+  await render();
+  await click('Add tool');
+  await click('Browser');
+  await click('chosen');
+  await act(async () => reply.resolve({ success: true, data: tab('late') }));
+  expect(groups()[0]).toMatchObject({ activePanelId: 'chosen', panelIds: ['first', 'chosen', 'late'] });
+  expect(usePanelStore.getState().activePanels.s).toBe('chosen');
+});
+
+it.each(['event', 'response'])('opens a popup beside its source with the %s first and navigates back', async first => {
+  const popup = tab('popup');
+  createPanel.mockImplementationOnce(async () => {
+    if (first === 'event') created(popup);
+    return { success: true, data: popup };
+  });
+  await act(async () => root.render(<ThemeProvider><SessionView /><BrowserPanel panel={tab('source')} isActive={false} /></ThemeProvider>));
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent('browser-panel:popup-requested', {
+      detail: { sourceSessionId: 's', sourcePanelId: 'source', url: 'https://example.com' },
+    }));
+  });
+  if (first === 'response') act(() => created(popup));
+  expect(groups().map(group => group.panelIds)).toEqual([['first', 'chosen'], ['source', 'popup']]);
+  expect(groups()[1].activePanelId).toBe('popup');
+  expect(usePanelStore.getState().activePanels.s).toBe('popup');
+  await act(async () => requestBrowserNavigation({ sessionId: 's', panelId: 'source', url: 'https://example.org' }));
+  expect(groups()[1].activePanelId).toBe('source');
+  expect(usePanelStore.getState().activePanels.s).toBe('source');
+});
+
+it('keeps keyboard focus inside Set Tracking until Escape closes it', async () => {
+  await render();
+  await click('Set Tracking');
+  const dialog = document.querySelector('[role="dialog"][aria-modal="true"]');
+  expect(dialog?.contains(document.activeElement)).toBe(true);
+  const closeTab = () => act(() => {
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', code: 'KeyW', ctrlKey: true, bubbles: true }));
+  });
+  closeTab();
+  expect(deletePanel).not.toHaveBeenCalled();
+  await act(async () => {
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  closeTab();
+  expect(deletePanel).toHaveBeenCalledWith('first');
+});

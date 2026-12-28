@@ -8,6 +8,7 @@
  * (`pasteFromApp`), which raises a browser paste event; every paste event is
  * read by `clipboardContentFromEvent` and ends in `pasteIntoTerminal`.
  */
+import { attachTerminalPaste } from '../hooks/useHostUploads';
 import { toAgentPasteInput } from '../components/terminal/agentPasteInput';
 
 export interface ClipboardContent {
@@ -40,6 +41,30 @@ export interface TerminalPasteTarget {
   /** False once the terminal is gone; checked after each wait. */
   isLive(): boolean;
   notify(message: string): void;
+}
+
+/** The mounted terminal owns all paste routes, including while its first paint is pending. */
+export function bindTerminalPaste(element: HTMLElement, panelId: string, target: TerminalPasteTarget, signal: AbortSignal) {
+  // Capture before xterm pastes the "[Image]" placeholder beside a copied bitmap.
+  element.addEventListener('paste', event => {
+    const content = clipboardContentFromEvent(event);
+    event.stopPropagation();
+    event.preventDefault();
+    void pasteIntoTerminal(content, target);
+  }, { capture: true, signal });
+  // Chromium can hide the files until drop. Allow the drop even during those drags.
+  element.addEventListener('dragover', event => {
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = target.isReadOnly() ? 'none' : 'copy';
+  }, { signal });
+  element.addEventListener('drop', event => {
+    event.preventDefault();
+    target.pasteFiles(Array.from(event.dataTransfer?.files ?? []));
+  }, { signal });
+  const detach = attachTerminalPaste(panelId, text => {
+    if (target.isLive()) pasteTextIntoTerminal(text, target);
+  });
+  signal.addEventListener('abort', detach, { once: true });
 }
 
 /** Windows puts this in text/plain beside a copied bitmap. */
