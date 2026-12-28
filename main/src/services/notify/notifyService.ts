@@ -28,7 +28,7 @@ import {
   type NotifyWindowSize,
   type NotifyTodoLink,
 } from '../../../../shared/types/notify';
-import type { CardFields } from './cardCheck';
+import { htmlPagePath, type CardFields } from './cardCheck';
 import { type NotifyQueueEnvironment, NotifyQueue, type MoveStayed } from './notifyQueue';
 import { PaneError, paneErrorText, reasonOf } from '../../../../shared/paneError';
 import { teammateSecretRefusal } from '../../../../shared/types/paneSecrets';
@@ -1061,10 +1061,12 @@ export interface WorkerSummaryFiles {
 }
 
 export function summaryFiles(summaryPath: string | undefined, needsYouPage: string | undefined): WorkerSummaryFiles {
-  if (summaryPath && /\.html?$/iu.test(summaryPath)) return { summaryPage: summaryPath };
+  const summaryPage = htmlPagePath(summaryPath);
+  if (summaryPage) return { summaryPage };
   const files: WorkerSummaryFiles = {};
   if (summaryPath) files.statusFile = summaryPath;
-  if (needsYouPage) files.summaryPage = path.isAbsolute(needsYouPage) || !summaryPath ? needsYouPage : besideStatusFile(summaryPath, needsYouPage);
+  const page = htmlPagePath(needsYouPage);
+  if (page) files.summaryPage = path.isAbsolute(page) || !summaryPath ? page : besideStatusFile(summaryPath, page);
   return files;
 }
 

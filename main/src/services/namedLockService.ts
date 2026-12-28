@@ -153,18 +153,22 @@ export class NamedLockService implements PaneEventSink {
 
   release(input: NamedLockReleaseInput): RunpaneLockReleaseResult {
     this.ensureLoaded();
+    // Expiry can hand a lock to a waiter. Only release locks held when this call began.
+    const before = this.locks;
+    this.pruneExpired(this.now());
     const scopedKey = namedLockKey(input.name, input.sessionId);
-    const scoped = this.locks.get(scopedKey);
+    let scoped = this.locks.get(scopedKey);
+    if (scoped !== before.get(scopedKey)) scoped = undefined;
     // A lock taken before its Pane joined a Session keeps its original scope;
     // let the owner release it without naming that scope, also when someone
     // else has since taken the name in the scope the owner moved to.
     const scopedIsTheirs = scoped !== undefined && sameOwner(scoped.owner, input.owner);
     const ownedElsewhere = scopedIsTheirs || input.force
       ? undefined
-      : [...this.locks.entries()].find(([, lock]) => lock.name === input.name && sameOwner(lock.owner, input.owner));
+      : [...this.locks.entries()].find(([key, lock]) =>
+        lock.name === input.name && before.get(key) === lock && sameOwner(lock.owner, input.owner));
     const [key, lock] = ownedElsewhere ?? [scopedKey, scoped];
-    this.pruneExpired(this.now());
-    if (!lock || this.locks.get(key) !== lock) return { ok: true, released: false, forced: false };
+    if (!lock) return { ok: true, released: false, forced: false };
     const owned = sameOwner(lock.owner, input.owner);
     if (!owned && !input.force) {
       return { ok: false, released: false, reason: 'not-owner', heldBy: cloneOwner(lock.owner), expiresAt: lock.expiresAt, lock: cloneLock(lock) };

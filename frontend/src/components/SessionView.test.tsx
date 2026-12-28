@@ -9,6 +9,8 @@ import { useSessionStore } from '../stores/sessionStore';
 import { usePanelStore } from '../stores/panelStore';
 import { allGroups } from '../utils/panelLayout';
 import { API } from '../utils/api';
+import { panelApi } from '../services/panelApi';
+import { ProjectView } from './ProjectView';
 import { SessionWorkspacePanels } from './SessionWorkspacePanels';
 import { SessionView } from './SessionView';
 import BrowserPanel from './panels/browser/BrowserPanel';
@@ -49,7 +51,10 @@ beforeEach(() => {
     },
     setBackgroundColor: async () => {},
     setTitleBarOverlay: async () => {},
-    projects: { resolveRunScript: async () => ({ success: true, data: null }) },
+    projects: {
+      resolveRunScript: async () => ({ success: true, data: null }),
+      detectBranch: async () => ({ success: true, data: 'main' }),
+    },
     sessions: {
       getConversationMessageCount: async () => ({ success: true, data: 0 }),
       getGitCommands: async () => ({ success: false }),
@@ -179,6 +184,28 @@ it.each([
   await act(async () => requestBrowserNavigation({ sessionId: 's', panelId: 'source', url: 'https://example.org' }));
   expect(groups()[1].activePanelId).toBe('source');
   expect(usePanelStore.getState().activePanels.s).toBe('source');
+});
+
+it('persists the repository browser tab selected by a popup and then by navigation', async () => {
+  const session = { ...useSessionStore.getState().sessions[0], projectId: 1, isMainRepo: true };
+  useSessionStore.setState({ sessions: [session] });
+  vi.spyOn(API.sessions, 'getOrCreateMainRepoSession').mockResolvedValue({ success: true, data: session });
+  const persist = vi.spyOn(panelApi, 'setActivePanel');
+  createPanel.mockResolvedValueOnce({ success: true, data: tab('popup') });
+  await act(async () => root.render(
+    <ThemeProvider>
+      <ProjectView projectId={1} projectName="Test" projectEnvironment={undefined} onConfigureIDE={() => {}} />
+      <BrowserPanel panel={tab('source')} isActive={false} />
+    </ThemeProvider>
+  ));
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent('browser-panel:popup-requested', {
+      detail: { sourceSessionId: 's', sourcePanelId: 'source', url: 'https://example.com' },
+    }));
+  });
+  expect(persist).toHaveBeenLastCalledWith('s', 'popup');
+  await act(async () => requestBrowserNavigation({ sessionId: 's', panelId: 'source', url: 'https://example.org' }));
+  expect(persist).toHaveBeenLastCalledWith('s', 'source');
 });
 
 it('keeps keyboard focus inside Set Tracking until Escape closes it', async () => {

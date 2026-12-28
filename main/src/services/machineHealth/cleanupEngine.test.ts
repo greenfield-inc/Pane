@@ -79,7 +79,7 @@ describe('CleanupEngine', () => {
     });
     const run = await cleanup.run({ source: 'ui', tiers: [2], kinds: ['archived-pane-folder'] });
     expect(run.skipped.map(entry => entry.reason)).toEqual([change === 'pin' ? 'Pinned' : 'A running process is working in this folder.']);
-    expect(existsSync(leftover)).toBe(true);
+    expect(readdirSync(path.dirname(leftover))).toEqual(['old']);
   });
 
   it('leaves tier 2 alone on a schedule until its automatic switch is on', async () => {
@@ -217,7 +217,7 @@ describe('CleanupEngine', () => {
     try {
       const run = await cleanup.run({ source: 'schedule', tiers: [2] });
       expect(run.skipped).toMatchObject([{ reason: 'Pinned' }]);
-      expect(existsSync(scratch)).toBe(true);
+      expect(readdirSync(path.dirname(scratch))).toEqual(['scratch']);
     } finally {
       rename.mockRestore();
     }
