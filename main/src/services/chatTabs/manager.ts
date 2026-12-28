@@ -1314,10 +1314,13 @@ export class ChatTabManager {
         } else {
           // ACP additionalDirectories may grant writes. Read-only paths stay available by @ and environment.
           const editable = directories.folders.filter(folder => folder.editable).map(folder => folder.path);
-          if (editable.length && initialized.agentCapabilities?.sessionCapabilities?.additionalDirectories) {
-            request.additionalDirectories = editable;
-          } else if (!initialized.agentCapabilities?.sessionCapabilities?.additionalDirectories) {
-            directories.warnings.push(this.name(state.agent) + ' cannot add folders in chat. Use @ to reference files.');
+          if (!initialized.agentCapabilities?.sessionCapabilities?.additionalDirectories) {
+            directories.warnings.push(this.name(state.agent) + ' receives only folder paths in this chat and controls access. Use @ to reference files.');
+          } else {
+            if (editable.length) request.additionalDirectories = editable;
+            if (editable.length < directories.folders.length) {
+              directories.warnings.push('Pane can only share paths for read-only folders in this chat. The agent controls access.');
+            }
           }
         }
       }
