@@ -6,7 +6,6 @@ import { Bone, LoadingStatus, Skeleton, SkeletonSwap } from '../ui/Skeleton';
 import { RemoteFileCard } from './FileCard';
 import { usePdfFind, type PageMatches } from './pdfFind';
 import { showHighlights, scrollRangeIntoView } from '../find/pageTextFinder';
-import './pdfHighlights.css';
 import { useFileSave } from './useFileSave';
 import { PDF_ZOOM_STEPS, base64ToBytes, nextPdfZoom, pdfPageAt, pdfPageSize, savedFileName } from './documentFiles';
 
