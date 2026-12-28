@@ -132,6 +132,8 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
   const reopenedAt = (panel.state.customState as BrowserPanelState | undefined)?.reopenedAt;
   // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
+  const openedFrom = (panel.state.customState as BrowserPanelState | undefined)?.openedFrom;
+  // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
   const driver = (panel.state.customState as BrowserPanelState | undefined)?.driver;
   // Only the computer that runs the page gives its view a screen's size; another desktop's copy fills its tab.
   // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
@@ -650,7 +652,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   useEffect(() => {
     const handler = (e: Event) => {
       // SAFETY: The registered DOM/custom-event source establishes this target and detail shape.
-      const { url: guestPopupUrl, sourceSessionId, sourcePanelId } = (e as CustomEvent<{ url: string; sourceSessionId: string; sourcePanelId: string }>).detail;
+      const { url: guestPopupUrl, referrer, sourceSessionId, sourcePanelId } = (e as CustomEvent<{ url: string; referrer: Electron.Referrer; sourceSessionId: string; sourcePanelId: string }>).detail;
       if (sourceSessionId !== panel.sessionId || sourcePanelId !== panel.id) return;
       const popupUrl = toHostUrlRef.current(guestPopupUrl);
       e.stopImmediatePropagation();
@@ -660,7 +662,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
         sessionId: panel.sessionId,
         type: 'browser',
         title,
-        initialState: { customState: { currentUrl: popupUrl, isPopup: true } }
+        initialState: { customState: { currentUrl: popupUrl, isPopup: true, openedFrom: { ...referrer, to: popupUrl } } }
       }).then(async (newPanel) => {
         addPanel(newPanel);
         setActivePanelInStore(panel.sessionId, newPanel.id);
@@ -899,6 +901,8 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
           {phase === 'ready' && <webview
             key={fileSession?.partition ?? 'local'}
             ref={attachWebview}
+            // Electron reads it as it loads src, so it comes first and goes once the tab is elsewhere.
+            httpreferrer={openedFrom?.to === url ? JSON.stringify(openedFrom) : undefined}
             src={page.webviewSrc?.src}
             partition={webviewPartition(fileSession)}
             {...WEBVIEW_ALLOW_POPUPS}

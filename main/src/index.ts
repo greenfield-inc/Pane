@@ -204,7 +204,7 @@ import { PaneError, paneErrorText } from '../../shared/paneError';
 import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
 import type { PaneWebviewContext } from './core/runtime';
 import { DOCS_BROWSER_PARTITION } from '../../shared/constants/browserPartitions';
-import { hardenWebviewPreferences } from './services/webviewPreferences';
+import { hardenWebviewPreferences, readWebviewReferrer } from './services/webviewPreferences';
 import { approvalPagePreferences, confineApprovalPage, isApprovalPageWebview } from './services/approvalPageRules';
 import { approvalPageSession, registerApprovalPageIpc } from './services/approvalPageSession';
 import { closeInlineDevTools, openInlineDevTools, resizeInlineDevTools } from './services/browser/browserPanelHost';
@@ -906,6 +906,7 @@ async function createWindow() {
   // Security and opacity hook for every webview tag, including the docs dialog
   mainWindow.webContents.on('will-attach-webview', (_event, webPreferences, params) => {
     hardenWebviewPreferences(webPreferences);
+    readWebviewReferrer(params);
     // An approval page (D-680): scripts on, walled off, with Pane's own preload in an isolated world.
     if (isApprovalPageWebview(params)) approvalPagePreferences(webPreferences, __dirname);
   });

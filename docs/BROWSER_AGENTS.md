@@ -459,6 +459,12 @@ These apply to every browser tab, whoever drives it.
   would see that window (another screen watches the tab, or the host has no window), it opens
   as a tab beside its opener instead, still linked to it, so the sign-in reports back. Every
   screen streams that tab, the host's own window included, and it closes when the popup does.
+- **New tabs.** A link that opens a new tab opens a Pane tab beside it, with the referrer Chrome
+  would send. A form sent to a new tab arrives with its data, and a tab a page opens blank
+  (`window.open('', 'name')`) stays linked to that page, which can fill it in. Every screen streams
+  these tabs too, and they stay when the page that opened them closes. Only the address is saved:
+  after a restart the tab loads it without the form, so the site may ask you to start again from its
+  own page. On a desktop showing another computer's tab, they open as a window on that desktop.
 - **Downloads.** A file you download in a tab saves to your Downloads folder with no save
   dialog, and the tab shows "Downloaded report.pdf · Show in folder". A download an agent's call
   caused goes to the Pane's scratch folder instead (see above), and the notice names the agent.
