@@ -15,6 +15,8 @@ function partial<Contract>(fake: Partial<Contract>): Contract {
 class FakePage extends EventEmitter {
   private gone = false;
   devToolsOpen = false;
+  /** The address its frame has loaded, if any. */
+  readonly mainFrame = { url: '' };
   constructor(readonly id: number) { super(); }
   isDestroyed(): boolean { return this.gone; }
   setDevToolsWebContents(): void {}
@@ -131,6 +133,11 @@ describe('what main keeps for a browser tab\'s page', () => {
     registerWebview(7, 'tab', 'pane');
     expect(update).not.toHaveBeenCalled();
     loading.emit('did-navigate');
+    expect(update).toHaveBeenCalledTimes(1);
+    // A page that loaded before its tab named it.
+    page(8).mainFrame.url = 'https://pay.example/';
+    registerWebview(8, 'tab', 'pane');
+    expect(update).toHaveBeenCalledTimes(2);
     expect(update).toHaveBeenCalledWith('tab', { state: { isActive: true, customState: { currentUrl: 'https://pay.example/', openedFrom: undefined } } });
   });
 });

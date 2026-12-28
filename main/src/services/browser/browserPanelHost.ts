@@ -50,7 +50,9 @@ export function registerWebview(pageId: number, panelId: string, sessionId: stri
   const page = webContents.fromId(pageId);
   if (!page) return;
   // The page that opened the tab is only for its first load, which a tab may be put to sleep right after.
-  if (!getPaneWebviewContextMap().has(pageId)) page.once('did-navigate', () => forgetOpener(panelId));
+  // A quick page has loaded before its tab names it here.
+  if (/^https?:/i.test(page.mainFrame.url)) forgetOpener(panelId);
+  else page.once('did-navigate', () => forgetOpener(panelId));
   registerPage(page, { panelId, sessionId, viewLive: getPaneWebviewContextMap().get(pageId)?.viewLive });
 }
 
