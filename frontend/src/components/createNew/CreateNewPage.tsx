@@ -19,17 +19,15 @@ import { chosenGroupIdNow } from '../../stores/sessionGroupsStore';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useErrorStore } from '../../stores/errorStore';
 import type { AppConfig } from '../../../../shared/types/config';
-import type { CreateSessionRequest } from '../../../../shared/types/session';
+import { useRemotePaneCreation } from '../../hooks/useRemotePaneCreation';
 import { visibleAgentPresets } from '../../utils/agentPresets';
 import { cn } from '../../utils/cn';
 import type { MachineOs } from '../../utils/machineList';
 import { openHere, rememberOnMachine } from '../../utils/machineRowActions';
 import {
-  createPaneOn,
   createSessionOn,
   lastNewMachineId,
   newMachines,
-  readBranches,
   readProfiles,
   readRepositories,
   readRuntimes,
@@ -39,7 +37,7 @@ import {
   type NewMachine,
   type RepositoryOption,
 } from '../../utils/newOnMachine';
-import { openAfterSwitch, openCreatedPane, openCreatedSession, watchCreateDestination } from '../../utils/openAfterSwitch';
+import { openAfterSwitch, openCreatedSession, watchCreateDestination } from '../../utils/openAfterSwitch';
 import { modelDisplayName, sessionChoices, type SessionChoice } from '../../../../shared/newSession/sessionChoices';
 import { formatTimeAgo } from '../../../../shared/utils/timestampUtils';
 import { PortalContainerProvider } from '../../contexts/PortalContainerContext';
@@ -344,20 +342,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     );
     return () => { live = false; };
   }, [mode, onOtherMachine, machineId, machineName]);
-  const otherMachine = useMemo(() => onOtherMachine && machineId && machineName ? {
-    listBranches: (projectId: number) => readBranches({ id: machineId, name: machineName }, projectId),
-    create: async (request: CreateSessionRequest) => {
-      const stayed = watchCreateDestination();
-      const { reply, createdIds, stop } = await createPaneOn({ id: machineId }, request);
-      if (reply.success) {
-        rememberNewMachine(machineId);
-        // Left meanwhile: you went elsewhere, and the window stays on this machine.
-        if (!mounted.current || !stayed()) { stop(); return reply; }
-        void openAfterSwitch({ id: machineId, name: machineName }, entries, onSwitchMachine, () => openCreatedPane(createdIds)).finally(stop);
-      }
-      return reply;
-    },
-  } : undefined, [onOtherMachine, machineId, machineName, entries, onSwitchMachine]);
+  const otherMachine = useRemotePaneCreation(machine, entries, onSwitchMachine);
   const repositories: RepositoryOption[] | undefined = !onOtherMachine ? projects
     : otherRepositories?.machineId === machineId ? otherRepositories?.list : undefined;
   const repository = repositories && (
@@ -422,10 +407,9 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
         rememberNewMachine(machine.id);
         rememberTo(to.key);
         await rememberOnMachine(machine.id, { kind: 'session', id: sessionId, name: sessionName }).catch(() => undefined);
-        // Left meanwhile: you went elsewhere, and New may be open again with another draft.
-        if (!opens()) return;
+        if (!mounted.current) return;
         onClose();
-        void openAfterSwitch(machine, entries, onSwitchMachine, () => openCreatedSession(sessionId));
+        if (stayed()) void openAfterSwitch(machine, entries, onSwitchMachine, () => openCreatedSession(sessionId));
         return;
       }
       if (!window.electronAPI?.orchestrationSessions) throw new Error('This host does not support Sessions.');
@@ -462,10 +446,12 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
           });
         }
       }
-      // Left meanwhile: you went elsewhere, and New may be open again with another draft.
-      if (!opens()) return;
-      void useSessionStore.getState().setActiveSession(null);
-      useNavigationStore.getState().navigateToPaneChat();
+      // The submitted page is finished even if a newer machine press took over navigation.
+      if (!mounted.current) return;
+      if (stayed()) {
+        void useSessionStore.getState().setActiveSession(null);
+        useNavigationStore.getState().navigateToPaneChat();
+      }
       onClose();
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : 'Pane could not create the Session and gave no reason. Try again.';

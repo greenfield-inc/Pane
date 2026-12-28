@@ -8,7 +8,7 @@ import { useSessionStore } from '../stores/sessionStore';
 import { notePageOpened, personPlace } from '../utils/personPlace';
 
 /** Sidebar rows (by `data-sidebar-key`) that open something in the main area, so leave the page. */
-const SIDEBAR_DESTINATION = /^(session-|pane-|machine-session-|machine-pane-|profile:|(profiles|todos|approvals|mission-control)$)/;
+const SIDEBAR_DESTINATION = /^(session-|pane-|main-|machine-session-|machine-pane-|profile:|(profiles|todos|approvals|mission-control)$)/;
 
 export function isSidebarDestination(event: MouseEvent): boolean {
   const row = event.target instanceof Element ? event.target.closest('[data-focus-region="sidebar"] :is([data-sidebar-key], [data-sidebar-destination])') : null;

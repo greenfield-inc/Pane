@@ -6,6 +6,7 @@ import { notifyFixture } from './fixtures/notifySnapshot';
 import {
   dismissStartupDialogs, installSessionsFixture, paneFixture, sessionFixture, type SessionFixtureOptions, type UiSessionFixture,
 } from './orchestrationSessionsFixture';
+import type { MachineCommand } from '../shared/types/machineConnections';
 import type { CreateSessionRequest } from '../shared/types/session';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 
@@ -38,7 +39,7 @@ interface TestControls {
   hold: (call: HeldCall) => void;
   release: (call: HeldCall) => void;
 }
-type HeldCall = 'layout' | 'create-session' | 'create-pane' | 'create-folder' | 'repository-pane' | 'machine-run' | 'launch-chat';
+type HeldCall = 'layout' | 'create-session' | 'create-pane' | 'create-folder' | 'repository-pane' | 'machine-run' | 'switch' | 'launch-chat';
 interface MockControls {
   emitRemoteDaemonResyncRequested: (event: { hostChanged: boolean }) => void;
   addSession: (session: JsonObject) => void;
@@ -47,6 +48,8 @@ interface MockControls {
   emitPaneOpenLink: (target: JsonObject) => void;
   holdOrchestrationLists: () => void;
   releaseOrchestrationLists: () => void;
+  emitMachineEvent: (event: JsonObject) => void;
+  getMachineRuns: () => Array<{ command: MachineCommand }>;
   getOrchestrationCreateInputs: () => JsonObject[];
 }
 
@@ -97,7 +100,12 @@ async function openApp(page: Page, options: SessionFixtureOptions & { sessions?:
     const createFolder = folders.create;
     folders.create = async (...args) => { await held('create-folder'); return createFolder(...args); };
     const updateClient = remoteDaemon.updateClientState;
-    remoteDaemon.updateClientState = async updates => { controls.switches.push(updates.activeProfileId ?? 'local'); return updateClient(updates); };
+    remoteDaemon.updateClientState = async updates => {
+      const result = await updateClient(updates);
+      controls.switches.push(updates.activeProfileId ?? 'local');
+      await held('switch');
+      return result;
+    };
     if (machines) {
       const run = machines.run;
       machines.run = async (...args) => { await held('machine-run'); return run(...args); };
@@ -228,33 +236,122 @@ for (const { place, go, empty } of PLACES) {
   });
 }
 
-test('a Pane clicked while the destination restores stays open after remote Send', async ({ page }) => {
-  await openApp(page, {
-    computers: [{ id: 'build', label: 'build-box', routes: [{ id: 'public:https://build.example', kind: 'public', source: 'link', baseUrl: 'https://build.example', token: 'synthetic' }] }],
-    machineConnections: {
-      machines: [
-        { id: 'local', label: 'This computer', kind: 'local', status: 'online', offlineSince: null },
-        { id: 'build', label: 'build-box', kind: 'remote', status: 'online', offlineSince: null },
-      ],
-      reads: { build: { 'orchestration-sessions:list': { success: true, data: { sessions: [] } } } },
-    },
-    machines: { machineRunAnswers: { build: { 'create-session': { success: true, data: { session: { id: 'busy' } } } } } },
-  });
-  await writeSession(page);
+const REMOTE: SessionFixtureOptions = {
+  computers: [{ id: 'build', label: 'build-box', routes: [{ id: 'public:https://build.example', kind: 'public', source: 'link', baseUrl: 'https://build.example', token: 'synthetic' }] }],
+  machineConnections: {
+    machines: [
+      { id: 'local', label: 'This computer', kind: 'local', status: 'online', offlineSince: null },
+      { id: 'build', label: 'build-box', kind: 'remote', status: 'online', offlineSince: null },
+    ],
+    reads: { build: {
+      'orchestration-sessions:list': { success: true, data: { sessions: [] } },
+      'projects:get-all': { success: true, data: [{ id: 7, name: 'Warehouse', path: '/srv/warehouse' }] },
+      'projects:list-branches': { success: true, data: [
+        { name: 'origin/main', isCurrent: true, hasWorktree: false, isRemote: true },
+        { name: 'origin/next', isCurrent: false, hasWorktree: false, isRemote: true },
+      ] },
+    } },
+  },
+  machines: { machineRunAnswers: { build: {
+    'create-session': { success: true, data: { session: { id: 'busy' } } },
+    'create-pane': { success: true, data: { jobId: 'job-1' } },
+  } } },
+};
+
+async function runOnBuild(page: Page) {
   await newPage(page).getByRole('button', { name: 'Run on', exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'build-box', exact: true }).click();
-  await send(page).click();
+}
+
+for (const target of ['local', 'remote']) {
+  test(`reselecting this computer while sending a ${target} Session finishes New without navigating`, async ({ page }) => {
+    const held = target === 'local' ? 'create-session' : 'machine-run';
+    await openApp(page, { ...REMOTE, held });
+    await paneRow(page, 'refund-emails').click();
+    await writeSession(page);
+    if (target === 'remote') await runOnBuild(page);
+    await send(page).click();
+    await expect(send(page)).toBeDisabled();
+    await page.getByRole('button', { name: /Switch machine$/ }).click();
+    await page.getByRole('menuitemradio', { name: /devbox/ }).click();
+    await expect(newPage(page)).toBeVisible();
+    if (target === 'local') await own(page, controls => controls.release('create-session'));
+    else await own(page, controls => controls.release('machine-run'));
+    await expectOnPane(page, 'refund-emails');
+    if (target === 'local') await expect(sessionRow(page, 'created-session-1')).toBeVisible();
+    expect(await own(page, controls => controls.switches)).toEqual([]);
+  });
+}
+
+test('classic New keeps the selected remote branch when another machine connects', async ({ page }) => {
+  await openApp(page, { ...REMOTE, initialConfig: { sessionProfilesEnabled: false } });
+  await newButton(page).click();
+  await page.getByRole('radio', { name: 'Pane', exact: true }).click();
+  await page.getByRole('radio', { name: /build-box/ }).click();
+  const branch = page.getByRole('combobox', { name: 'Base Branch' });
+  await expect(branch).toHaveValue('origin/main');
+  await branch.click();
+  await page.getByRole('option', { name: 'origin/next' }).click();
+  await host(page, controls => controls.emitMachineEvent({ type: 'machines', machines: [
+    { id: 'local', label: 'This computer', kind: 'local', status: 'online', offlineSince: null },
+    { id: 'build', label: 'build-box', kind: 'remote', status: 'online', offlineSince: null },
+    { id: 'travel', label: 'travel-box', kind: 'remote', status: 'online', offlineSince: null },
+  ] }));
+  await expect(page.getByRole('radio', { name: /travel-box/ })).toBeEnabled();
+  await expect(branch).toHaveValue('origin/next');
+});
+
+async function startRestore(page: Page) {
   await expect.poll(() => own(page, controls => controls.switches)).toEqual(['build']);
   await host(page, controls => {
     controls.holdOrchestrationLists();
     controls.emitRemoteDaemonResyncRequested({ hostChanged: true });
   });
   await expect(paneRow(page, 'refund-emails')).toBeVisible();
-  await paneRow(page, 'refund-emails').click();
+}
+
+async function finishRestore(page: Page) {
   await host(page, controls => new Promise<void>(resolve => {
     window.addEventListener('pane:host-restored', () => resolve(), { once: true });
     controls.releaseOrchestrationLists();
   }));
+}
+
+for (const destination of ['Pane', 'Main']) {
+  test(`a ${destination} row clicked while the destination restores stays open after remote Send`, async ({ page }) => {
+    await openApp(page, REMOTE);
+    await writeSession(page);
+    await runOnBuild(page);
+    await send(page).click();
+    await startRestore(page);
+    const row = destination === 'Pane' ? paneRow(page, 'refund-emails') : sidebar(page).getByRole('button', { name: 'Refunds (Main)' });
+    await row.click();
+    await finishRestore(page);
+    await expect(row).toHaveAttribute('aria-current', 'page');
+  });
+}
+
+test('a remote Pane arriving after a cancelled open is listed without replacing the clicked Pane', async ({ page }) => {
+  await openApp(page, { ...REMOTE, held: 'switch' });
+  await sidebar(page).getByRole('button', { name: 'New pane in Refunds', exact: true }).click();
+  await runOnBuild(page);
+  await expect(project(page)).toHaveValue('7');
+  await newPage(page).locator('#worktreeTemplate').fill('price-import');
+  await send(page).click();
+  await startRestore(page);
+  await paneRow(page, 'refund-emails').click();
+  await finishRestore(page);
+  await expectOnPane(page, 'refund-emails');
+  await own(page, controls => controls.release('switch'));
+  await page.evaluate(base => {
+    // SAFETY: installSessionsFixture adds the mock host.
+    const app = window as typeof window & { __paneTestElectronMock: MockControls };
+    const mock = app.__paneTestElectronMock;
+    const { command } = mock.getMachineRuns()[0];
+    if (command.type !== 'create-pane' || !command.request.clientRequestId) throw new Error('Missing Pane request');
+    mock.addSession({ ...base, clientRequestId: command.request.clientRequestId });
+  }, pane('late', 'price-import', 2));
+  await expect(paneRow(page, 'price-import')).toBeVisible();
   await expectOnPane(page, 'refund-emails');
 });
 
@@ -416,23 +513,9 @@ test.describe('while the Pane is being set up', () => {
   });
 
   test('leaving New before another machine answered keeps this window on this computer', async ({ page }) => {
-    await openApp(page, {
-      computers: [{ id: 'build', label: 'build-box', routes: [{ id: 'relay:https://bb.runpane.net', kind: 'relay', source: 'link', baseUrl: 'https://bb.runpane.net', token: 'synthetic', relay: { computerId: 'bb', fingerprint: 'f' } }] }],
-      machineConnections: {
-        machines: [
-          { id: 'local', label: 'This computer', kind: 'local', status: 'online', offlineSince: null },
-          { id: 'build', label: 'build-box', kind: 'remote', status: 'online', offlineSince: null },
-        ],
-        reads: { build: {
-          'projects:get-all': { success: true, data: [{ id: 7, name: 'Warehouse', path: '/srv/warehouse' }] },
-          'projects:list-branches': { success: true, data: [{ name: 'origin/main', isCurrent: true, hasWorktree: false, isRemote: true }] },
-        } },
-      },
-      machines: { machineRunAnswers: { build: { 'create-pane': { success: true, data: { jobId: 'job-1' } } } } },
-    });
+    await openApp(page, REMOTE);
     await sidebar(page).getByRole('button', { name: 'New pane in Refunds', exact: true }).click();
-    await newPage(page).getByRole('button', { name: 'Run on', exact: true }).click();
-    await page.getByRole('menuitemradio', { name: 'build-box', exact: true }).click();
+    await runOnBuild(page);
     await expect(project(page)).toHaveValue('7');
     await newPage(page).locator('#worktreeTemplate').fill('price-import');
     await own(page, controls => controls.hold('machine-run'));

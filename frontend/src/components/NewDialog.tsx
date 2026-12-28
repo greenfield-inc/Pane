@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { GitBranch, MessageSquare } from 'lucide-react';
 import type { Project } from '../types/project';
-import type { CreateSessionRequest } from '../../../shared/types/session';
+import { useRemotePaneCreation } from '../hooks/useRemotePaneCreation';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
@@ -13,11 +13,9 @@ import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 import type { ProjectEnvironment } from '../../../shared/types/panels';
 import type { MachineEntry, MachineOs } from '../utils/machineList';
 import {
-  createPaneOn,
   createSessionOn,
   lastNewMachineId,
   newMachines,
-  readBranches,
   readRepositories,
   readRuntimes,
   readSessionNames,
@@ -27,7 +25,7 @@ import {
   type RepositoryOption,
 } from '../utils/newOnMachine';
 import { cn } from '../utils/cn';
-import { openAfterSwitch, openCreatedPane, openCreatedSession, watchCreateDestination } from '../utils/openAfterSwitch';
+import { openAfterSwitch, openCreatedSession, watchCreateDestination } from '../utils/openAfterSwitch';
 import { rememberOnMachine } from '../utils/machineRowActions';
 import { preventComposerMenuEscape } from './chatTab/useComposerMenu';
 import { OrchestrationSessionForm } from './CreateOrchestrationSessionDialog';
@@ -142,16 +140,7 @@ function ClassicNewDialog({ projects, defaultProjectId, machines: entries, onSwi
     return () => { live = false; };
   }, [kind, onOtherMachine, machineId, machineName, readAttempt]);
 
-  const otherMachine = useMemo(() => onOtherMachine && machineId && machineName ? {
-    listBranches: (projectId: number) => readBranches({ id: machineId, name: machineName }, projectId),
-    create: async (request: CreateSessionRequest) => {
-      const stayed = watchCreateDestination();
-      const { reply, createdIds, stop } = await createPaneOn({ id: machineId }, request);
-      if (reply.success && !stayed()) stop();
-      else if (reply.success) void openAfterSwitch({ id: machineId, name: machineName }, entries, onSwitchMachine, () => openCreatedPane(createdIds)).finally(stop);
-      return reply;
-    },
-  } : undefined, [onOtherMachine, machineId, machineName, entries, onSwitchMachine]);
+  const otherMachine = useRemotePaneCreation(machine, entries, onSwitchMachine);
   const otherRuntimes = useMemo(() => onOtherMachine && machineId && machineName
     ? () => readRuntimes({ id: machineId, name: machineName })
     : undefined, [onOtherMachine, machineId, machineName]);
