@@ -776,7 +776,9 @@ sessions resume`, `runpane panes resume`) starts the chat again.
 ## runpane on chat tabs
 
 `panels submit` sends an ACP prompt and returns an `acp-receipt` (queued while
-the agent works). `panels wait` is ready when a turn ended and nothing is queued,
+the agent works). If a permission prompt is open, Pane refuses the submission,
+including `--interrupt`. Answer in Approvals or the chat tab and submit again.
+`panels wait` is ready when a turn ended and nothing is queued,
 and returns at once as blocked while an approval or question waits. A text
 wait (`--for text`) searches only what the agent writes after the wait starts,
 plus a reply still streaming then, never the person's prompts. `screen`
