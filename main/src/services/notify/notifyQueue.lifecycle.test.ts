@@ -452,6 +452,86 @@ describe('NotifyQueue with its store', () => {
     expect(typed).toHaveLength(1);
   });
 
+  it('hands a busy worker answer to the relay on ack and leaves it out of the queue after restart', async () => {
+    const queue = queueWith();
+    tabState = 'busy';
+    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-1: which region?', source: worker, at: Date.now() });
+    const relay = queue.ask({ relays: 'in-1', source: orchestrator, question: ask('Q-1: which region?') });
+    queue.run({ type: 'answer', id: 'in-1', answer: { text: 'us-east' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    await expect(relay).resolves.toMatchObject({ answer: 'us-east' });
+    queue.recordDecision('in-1', 'D-1');
+    queue.endWorkerQuestion('in-1', 'its orchestrator dealt with it', true);
+    expect(store.readItem('in-1')).toMatchObject({ decision: 'D-1', undelivered: { reason: 'the worker tab did not become ready' } });
+    tabState = 'delivered';
+    queue.sweep();
+    queue.dispose();
+    queueWith();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toEqual([]);
+  });
+
+  it('keeps trying a busy worker when its orchestrator gets events, since that one never reads the inbox', async () => {
+    const queue = queueWith({ takesEvents: panelId => panelId === 'orch' });
+    tabState = 'busy';
+    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-1: which region?', source: worker, at: Date.now() });
+    const relay = queue.ask({ relays: 'in-1', source: orchestrator, question: ask('Q-1: which region?') });
+    queue.run({ type: 'answer', id: 'in-1', answer: { text: 'us-east' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    await expect(relay).resolves.toMatchObject({ answer: 'us-east' });
+    await vi.advanceTimersByTimeAsync(60_000);
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.readItem('in-1')?.undelivered).toBeUndefined();
+    tabState = 'delivered';
+    queue.sweep();
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toEqual([['w1', 'answer: Q-1 → us-east (by you)']]);
+  });
+
+  it.each([false, true])('reports an answer behind a busy close for a relay without a tab (restart %s)', async restart => {
+    let queue = queueWith();
+    tabState = 'busy';
+    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-1: ship?', source: worker, at: Date.now() });
+    queue.run({ type: 'close', id: 'in-1' });
+    queue.addWorkerQuestion({ id: 'in-2', question: 'Q-2: region?', source: worker, at: Date.now() });
+    const relay = queue.ask({ relays: 'in-2', source: outside, question: ask('Q-2: region?') });
+    queue.run({ type: 'answer', id: 'in-2', answer: { text: 'us-east' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    await expect(relay).resolves.toMatchObject({ answer: 'us-east' });
+    if (restart) {
+      queue.dispose();
+      queue = queueWith();
+    }
+    await vi.advanceTimersByTimeAsync(30_000);
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.readItem('in-2')?.undelivered?.reason).toBe('the worker tab did not become ready');
+    tabState = 'delivered';
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toEqual([['w1', 'closed: Q-1 (by you)']]);
+  });
+
+  it('keeps watching the staged answer through ack and records the late take once', async () => {
+    const writes: string[] = [];
+    const queue = queueWith({ typeIntoTab: async (_panel, text, _pane, staged) => {
+      if (staged) return 'delivered';
+      writes.push(text);
+      return 'staged';
+    } });
+    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-1: which region?', source: worker, at: Date.now() });
+    void queue.ask({ relays: 'in-1', source: orchestrator, question: ask('Q-1: which region?') });
+    queue.run({ type: 'answer', id: 'in-1', answer: { text: 'us-east' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    queue.endWorkerQuestion('in-1', 'its orchestrator dealt with it', true);
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.readItem('in-1')?.delivered?.via).toBe('tab');
+    expect(writes).toEqual(['answer: Q-1 → us-east (by you)']);
+  });
+
   it('holds an answer for a busy tab, then types it when the tab is at its prompt', async () => {
     const queue = queueWith();
     queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run the script?', source: worker, at: Date.now() });
@@ -611,7 +691,7 @@ describe('NotifyQueue with its store', () => {
   it('names the version and the reply with each line, so the same words on a new version are not a repeat', async () => {
     const lines: Array<[string | undefined, string]> = [];
     const collected: string[] = [];
-    const queue = queueWith({ takesEvents: () => true, answerCollected: key => collected.push(key), typeIntoTab: async (_panelId, text, _paneId, key) => { lines.push([key, text]); return 'delivered'; } });
+    const queue = queueWith({ takesEvents: () => true, answerCollected: key => collected.push(key), typeIntoTab: async (_panelId, text, _paneId, _staged, key) => { lines.push([key, text]); return 'delivered'; } });
     const posted = await queue.ask({ question: ask('Q-41: merge?'), source: orchestrator, returnAfterMs: 0 });
     const id = 'id' in posted ? posted.id : '';
     const say = async (version: number) => {

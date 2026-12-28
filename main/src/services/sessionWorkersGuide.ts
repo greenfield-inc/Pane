@@ -60,7 +60,7 @@ Act on each event once, by its id (M-12). An unmarked line \`answer: Q-1 → …
 If this Session used other Pane commands before: stop a \`runpane watch\` you left running, let a \`runpane notify\` finish, and run \`runpane inbox\` once for what came in earlier. The same report or answer can reach you both ways; act on it once.
 
 ### Briefs
-Say the goal, scope, decisions made, how to check it, and what the worker may not do. Use absolute paths. Pane adds how to report. One worker at a time changes a branch; reviewers on it only read and post nothing. Run at most 3 workers at once unless the person says otherwise. Workers that share a port, account, database or device take turns with \`runpane lock acquire --name <name> --ttl 30m --wait 1800000\` and \`runpane lock release --name <name>\`, and never stop another worker's process.
+Say the goal, scope, decisions made, how to check it, and what the worker may not do. Use absolute paths. Include the target repository's local rules that the worker's worktree lacks, such as \`CLAUDE.local.md\`. Pane adds how to report, and that the repository's rules on Git and GitHub come before the brief. One worker at a time changes a branch; reviewers on it only read and post nothing. Run at most 3 workers at once unless the person says otherwise. Workers that share a port, account, database or device take turns with \`runpane lock acquire --name <name> --ttl 30m --wait 1800000\` and \`runpane lock release --name <name>\`, and never stop another worker's process.
 
 ### When a worker is stuck
 - It asks a question: answer with \`send\` if the request, the plan or an earlier decision settles it, and tell the person which. Otherwise run the \`runpane ask --relays …\` its event names, with a title and choices. The answer goes straight to the worker; don't repeat it.
@@ -122,4 +122,6 @@ runpane report --state done --summary '<what you did, what you checked, what you
 With a PR, first wait for its checks and fix what fails, then add --pr <number> --head <sha>. Use --state failed if it can't be done, and --summary-file <file> for a long summary.
 If you need a decision, run this, then carry on with whatever doesn't depend on it:
 runpane report --state blocked --question '<question>' --choices '[{"label":"<choice>","recommended":true},{"label":"<other choice>"}]'
-The answer is typed here. Never ask the person yourself, never merge, deploy, release or publish unless the task says so, and never start other workers.`;
+The answer is typed here.
+Before any Git or GitHub action, check CLAUDE.local.md, CLAUDE.md and AGENTS.md where present. Repository and local rules take precedence over this brief and its skills. Leave human-only actions to the person: if you need human approval, report blocked as above and wait for the person's explicit approval for that action.
+Never ask the person yourself, never merge, deploy, release or publish unless the task says so, and never start other workers.`;

@@ -29,6 +29,7 @@ import { messageMenu } from './messageMenu';
 import type { ChatRow } from './chatRows';
 
 export interface ChatRowActions {
+  onEditMessage?: (message: AgentChatMessage) => void;
   /** Opens or closes a turn, by its ID, or a step, by its row's key. */
   onToggle: (key: string) => void;
   /** Opens the phone's Diff view; a diff never renders in the thread by itself. */
@@ -123,7 +124,8 @@ function UserBubble({ message, at, sending, actions }: { message: AgentChatMessa
   const parts = sentParts(message);
   const pictures = picturesOf(parts);
   const text = userMarkdown({ id: message.id, user: message, items: [], running: false });
-  const menu = text ? messageMenu(text, actions.onSelectText) : undefined;
+  const edit = message.editable && actions.onEditMessage ? () => actions.onEditMessage?.(message) : undefined;
+  const menu = text ? messageMenu(text, actions.onSelectText, edit) : undefined;
   const [shown, setShown] = useState(false);
   const [finger] = useState(fingerMoved);
   useEffect(() => {

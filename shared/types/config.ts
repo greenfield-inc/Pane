@@ -252,6 +252,8 @@ export interface AppConfig {
   htmlFileOpenMode?: HtmlFileOpenMode;
   // Set only on config sent to the renderer: config.json can't be read. Never saved.
   settingsFileProblem?: SettingsFileProblem;
+  /** Renderer only. The connected computer could not provide its settings. */
+  hostSettingsError?: string;
   // PostHog analytics settings
   analytics?: {
     enabled: boolean;

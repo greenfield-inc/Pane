@@ -285,8 +285,8 @@ streams again. Anything on the page that its URL doesn't hold (a half-filled for
 position) stays on the host, so a page the agent typed into (`browser_type`, `browser_fill`, `browser_select`,
 `browser_upload` or `browser_press`) keeps streaming until you press **Back to my copy**, the page
 loads a new document or the tab goes to sleep; a screen that opens the tab later streams it too. **View live** shows the
-host's page on any tab an agent has used, until **Back to my copy**: it sits in the **…** menu
-of the own copy, in the tab's right-click menu and the page's right-click menu on a desktop. In the Pane phone app it is
+host's page on any tab an agent has used, until **Back to my copy**: it sits in the line under
+the own copy's bar, in the tab's right-click menu and the page's right-click menu on a desktop. In the Pane phone app it is
 **Watch live**, behind the agent's icon in the page's bar, and **View live** in the tab's long-press menu. While you are the driver, the copy shows "You're driving" with **Hand
 to** the agent. Links and redirects you follow in your own copy stay in it: only an address you
 enter moves the host's page. Host files and dev servers stream only

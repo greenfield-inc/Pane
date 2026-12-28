@@ -59,6 +59,7 @@ REPO_SETTINGS = [
     ("archiveScript", "--archive-script", "archive_script"),
     ("worktreeFolder", "--worktree-folder", "worktree_folder"),
     ("openIdeCommand", "--open-ide-command", "open_ide_command"),
+    ("extraDirectories", "--extra-directories", "extra_directories"),
     ("systemPrompt", "--system-prompt", "system_prompt"),
 ]
 CLEARABLE_REPO_SETTINGS = [flag[2:] for key, flag, _ in REPO_SETTINGS if key != "name"]
@@ -123,6 +124,13 @@ def build_repo_settings_update(parsed: Any) -> Dict[str, Any]:
         clear = flag[2:] in cleared
         if value is not None and clear:
             raise invalid_repo_settings(f"runpane repos update both sets and clears {flag[2:]}; pass one.")
+        if key == "extraDirectories" and value is not None:
+            try:
+                value = json.loads(value)
+            except ValueError:
+                value = None
+            if not isinstance(value, list):
+                raise invalid_repo_settings("--extra-directories must be a JSON array of folders.")
         if value is not None:
             settings[key] = value
         if clear:
@@ -178,6 +186,9 @@ def print_repo_settings(repo: Dict[str, Any], settings: Dict[str, Any]) -> None:
         command = effective["command"]
         shown = "\n    " + "\n    ".join(command.split("\n")) if "\n" in command else f" {command}"
         print(f"{label} ({origin}):{shown}")
+    for folder in settings.get("extraDirectories", []):
+        access = "editable" if folder["editable"] else "read-only"
+        print(f"Extra folder ({access}): {folder['path']}")
     env_vars = settings.get("envVars")
     if env_vars is None:
         return

@@ -539,6 +539,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     answer: (panelId: string, questionId: string, response: ChatTabAnswer) => invokeIpc('chat-tab:answer', panelId, questionId, response),
     restart: (panelId: string) => invokeIpc('chat-tab:restart', panelId),
     conversations: (panelId: string) => invokeIpc('chat-tab:conversations', panelId),
+    editMessage: (panelId: string, generation: number, messageId: string, text: string) => invokeIpc('chat-tab:edit-message', panelId, generation, messageId, text),
     resume: (panelId: string, sessionId: string) => invokeIpc('chat-tab:resume', panelId, sessionId),
     dismissBanner: (panelId: string) => invokeIpc('chat-tab:dismiss-banner', panelId),
     files: (panelId: string, query: string) => invokeIpc('chat-tab:files', panelId, query),
@@ -853,9 +854,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Configuration
   config: {
     get: (): Promise<IPCResponse<AppConfig>> => invokeIpc('config:get'),
-    update: (updates: UpdateConfigRequest): Promise<IPCResponse> => invokeIpc('config:update', updates),
+    update: (updates: UpdateConfigRequest, hostId?: string | null): Promise<IPCResponse> => invokeIpc('config:update', updates, hostId),
     getSessionPreferences: (): Promise<IPCResponse> => invokeIpc('config:get-session-preferences'),
-    updateSessionPreferences: (preferences: AppConfig['sessionCreationPreferences']): Promise<IPCResponse> => invokeIpc('config:update-session-preferences', preferences),
+    updateSessionPreferences: (preferences: AppConfig['sessionCreationPreferences'], hostId?: string | null): Promise<IPCResponse> => invokeIpc('config:update-session-preferences', preferences, hostId),
     getMonospaceFonts: (): Promise<IPCResponse> => invokeIpc('config:get-monospace-fonts'),
     chooseApnsKey: (): Promise<IPCResponse<{ privateKey: string; keyId: string | null } | null>> => invokeIpc('dialog:open-apns-key'),
     checkDeepgramKey: (key: string): Promise<VoiceKeyCheck> => invokeIpc('config:check-deepgram-key', key),

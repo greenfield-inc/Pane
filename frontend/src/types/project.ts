@@ -1,3 +1,4 @@
+import type { ProjectDirectory } from '../../../shared/types/projectDirectory';
 import type { PermissionMode } from '../../../shared/types/config';
 import type { ProjectEnvironment } from '../../../shared/types/panels';
 
@@ -23,6 +24,7 @@ export interface Project {
   open_ide_command?: string | null;
   displayOrder?: number;
   worktree_folder?: string | null;
+  extra_directories?: ProjectDirectory[];
   lastUsedModel?: string;
   wsl_enabled?: boolean;
   wsl_distribution?: string | null;
@@ -61,6 +63,7 @@ export interface UpdateProjectRequest {
   active?: boolean;
   open_ide_command?: string | null;
   worktree_folder?: string | null;
+  extra_directories?: ProjectDirectory[];
   lastUsedModel?: string;
   wsl_enabled?: boolean;
   wsl_distribution?: string | null;

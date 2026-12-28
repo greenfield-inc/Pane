@@ -270,6 +270,7 @@ const CONTRACT_SECTION_9 = {
           "--yolo"
         ],
         "hotkey": "mod+alt+4",
+        "editableDirectoryFlag": "--add-dir",
         "promptArgument": true,
         "configDir": ".codex"
       },
@@ -877,9 +878,9 @@ const CONTRACT_SECTION_11 = [
   },
   {
     "name": "repos update",
-    "summary": "Change a saved repository's Project Settings: scripts, worktree folder, name, IDE command, system prompt, and environment variables.",
+    "summary": "Change a saved repository's Project Settings: scripts, worktree folder, name, IDE command, system prompt, extra folders, and environment variables.",
     "usage": [
-      "runpane repos update --repo <selector> [--name <name>] [--build-script <script>] [--run-script <script>] [--archive-script <script>] [--worktree-folder <path>] [--open-ide-command <command>] [--system-prompt <text>] [--env <json>] [--env-remove <name,...>] [--clear <setting,...>] [--from-json <path|->] --yes [--dry-run] [--json] [--pane-dir <path>]"
+      "runpane repos update --repo <selector> [--name <name>] [--build-script <script>] [--run-script <script>] [--archive-script <script>] [--worktree-folder <path>] [--open-ide-command <command>] [--system-prompt <text>] [--extra-directories <json>] [--env <json>] [--env-remove <name,...>] [--clear <setting,...>] [--from-json <path|->] --yes [--dry-run] [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "idempotent": true,
@@ -4200,9 +4201,14 @@ const CONTRACT_SECTION_12 = {
       "description": "Project system prompt."
     },
     {
+      "name": "--extra-directories",
+      "value": "<json>",
+      "description": "Replace extra folders with a JSON array of {path, editable?}. Use absolute paths. Default access is read-only."
+    },
+    {
       "name": "--clear",
       "value": "<setting,...>",
-      "description": "Settings to clear, comma-separated: build-script, run-script, archive-script, worktree-folder, open-ide-command, system-prompt."
+      "description": "Settings to clear, comma-separated: build-script, run-script, archive-script, worktree-folder, open-ide-command, system-prompt, extra-directories."
     },
     {
       "name": "--env",
@@ -5052,6 +5058,7 @@ const CONTRACT_SECTION_13 = {
       "  --worktree-folder <path>       Folder for new worktrees, absolute or relative to the repository",
       "  --open-ide-command <command>   Command the Open in IDE button runs",
       "  --system-prompt <text>         Project system prompt",
+      "  --extra-directories <json>     Replace extra folders with [{path, editable?}]. Defaults to read-only.",
       "  --env <json>                   Project variables to add or replace, a JSON array: [{\"key\":\"API_URL\",\"source\":\"plain\",\"value\":\"https://...\"}, {\"key\":\"STRIPE_KEY\",\"source\":\"secret\",\"project\":\"stripe\",\"name\":\"STRIPE_SECRET_KEY\"}]",
       "  --env-remove <name,...>        Project variables to remove",
       "  --clear <setting,...>          Clear settings, e.g. run-script,archive-script; cleared scripts fall back to the repo's config file",
@@ -8187,6 +8194,7 @@ const CONTRACT_SECTION_13 = {
       "  --worktree-folder <path>",
       "  --open-ide-command <command>",
       "  --system-prompt <text>",
+      "  --extra-directories <json>",
       "  --env <json>",
       "  --env-remove <name,...>",
       "  --clear <setting,...>",
@@ -13686,6 +13694,12 @@ const CONTRACT_SECTION_16 = {
             "items": {
               "$ref": "#/jsonSchemas/projectEnvVar"
             }
+          },
+          "extraDirectories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/jsonSchemas/projectDirectory"
+            }
           }
         },
         "additionalProperties": false
@@ -13773,6 +13787,15 @@ const CONTRACT_SECTION_16 = {
               }
             },
             "additionalProperties": false
+          },
+          "extraDirectories": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/jsonSchemas/projectDirectory"
+            }
           }
         },
         "additionalProperties": false
@@ -13809,7 +13832,8 @@ const CONTRACT_SECTION_16 = {
             "worktreeFolder",
             "openIdeCommand",
             "systemPrompt",
-            "envVars"
+            "envVars",
+            "extraDirectories"
           ]
         }
       },
@@ -24350,6 +24374,23 @@ const CONTRACT_SECTION_16 = {
         }
       }
     }
+  },
+  "projectDirectory": {
+    "type": "object",
+    "required": [
+      "path"
+    ],
+    "properties": {
+      "path": {
+        "type": "string",
+        "minLength": 1
+      },
+      "editable": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "additionalProperties": false
   }
 } as const;
 
@@ -24480,7 +24521,7 @@ const CONTRACT_SECTION_17 = {
       },
       {
         "name": "repos update",
-        "summary": "Change a saved repository's Project Settings: scripts, worktree folder, name, IDE command, system prompt, and environment variables.",
+        "summary": "Change a saved repository's Project Settings: scripts, worktree folder, name, IDE command, system prompt, extra folders, and environment variables.",
         "arguments": [
           "--repo <selector>",
           "--build-script <script>",
@@ -24488,6 +24529,7 @@ const CONTRACT_SECTION_17 = {
           "--archive-script <script>",
           "--worktree-folder <path>",
           "--env <json>",
+          "--extra-directories <json>",
           "--env-remove <name,...>",
           "--name <name>",
           "--clear <setting,...>",
@@ -25351,7 +25393,7 @@ const CONTRACT_SECTION_17 = {
     },
     "repos update": {
       "name": "repos update",
-      "summary": "Change a saved repository's Project Settings: scripts, worktree folder, name, IDE command, system prompt, and environment variables.",
+      "summary": "Change a saved repository's Project Settings: scripts, worktree folder, name, IDE command, system prompt, extra folders, and environment variables.",
       "details": "Saves through the same path as the Project Settings dialog: Pane drops its cached project context, rebuilds the run commands, and open windows reload the repo. Settings you do not pass keep their value. Clear a setting with `--clear` or an empty value; a cleared script falls back to the repo's config file. --env adds or replaces project environment variables by key, and --env-remove removes them. A variable is plain text, an existing macOS keychain item, or a Pane secret reference; to store a new secret value, use `runpane secrets request` first.",
       "requiresPaneDaemon": true,
       "mutates": true,
@@ -25405,6 +25447,18 @@ const CONTRACT_SECTION_17 = {
           "description": "Project system prompt."
         },
         {
+          "name": "--extra-directories",
+          "value": "<json>",
+          "required": false,
+          "description": "Replace extra folders with a JSON array of {path, editable?}. Use absolute paths. Default access is read-only.",
+          "schema": {
+            "type": "array",
+            "items": {
+              "$ref": "#/jsonSchemas/projectDirectory"
+            }
+          }
+        },
+        {
           "name": "--env",
           "value": "<json>",
           "required": false,
@@ -25427,13 +25481,13 @@ const CONTRACT_SECTION_17 = {
           "name": "--clear",
           "value": "<setting,...>",
           "required": false,
-          "description": "Settings to clear, comma-separated: build-script, run-script, archive-script, worktree-folder, open-ide-command, system-prompt."
+          "description": "Settings to clear, comma-separated: build-script, run-script, archive-script, worktree-folder, open-ide-command, system-prompt, extra-directories."
         },
         {
           "name": "--from-json",
           "value": "<path|->",
           "required": false,
-          "description": "JSON settings object with keys name, buildScript, runScript, archiveScript, worktreeFolder, openIdeCommand, systemPrompt, and envVars ({set: [...], remove: [...]}); null clears. Flags override it."
+          "description": "JSON settings object with keys name, buildScript, runScript, archiveScript, worktreeFolder, openIdeCommand, systemPrompt, extraDirectories, and envVars ({set: [...], remove: [...]}); null clears. Flags override it."
         },
         {
           "name": "--yes",

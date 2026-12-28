@@ -13,7 +13,7 @@ import {
   resolvePaneDirectory,
   type PaneDaemonEndpoint
 } from './daemonClient';
-import { resolveExistingPanePath } from './installers';
+import { hasManagedRemoteLauncher, linuxSystemPanePaths, REMOTE_DAEMON_UNIT, resolveExistingPanePath } from './installers';
 import { detectPlatform, type PanePlatform } from './platform';
 import { RUNPANE_CONTRACT } from './generated/contract';
 import { githubToken, resolveRelease } from './releases';
@@ -25,7 +25,6 @@ import { paneIntro, renderPaneIntro, type PaneIntro } from './paneIntro';
 const DOCTOR_DAEMON_TIMEOUT_MS = 5_000;
 const DOCTOR_RELEASE_TIMEOUT_MS = 5_000;
 const REMOTE_LAUNCHER_MARKER = 'pane-remote-daemon-launcher-v2';
-const REMOTE_DAEMON_UNIT = 'pane-remote-daemon.service';
 const PANE_REPO = 'greenfield-inc/Pane';
 const LEGACY_PANE_REPOS = ['dcouple/Pane', 'Dcouple-Inc/Pane'] as const;
 const ISSUE_URL_PATTERN = new RegExp(
@@ -555,10 +554,6 @@ async function collectRemoteDaemonServiceCheck(
   };
 }
 
-function hasManagedRemoteLauncher(paneDir: string): boolean {
-  return fs.existsSync(path.join(paneDir, 'remote-daemon', process.platform === 'win32' ? 'start.cmd' : 'start.sh'));
-}
-
 interface LegacyHealthOverrides {
   platform?: NodeJS.Platform;
   launcherPath?: string;
@@ -756,7 +751,7 @@ function getRemoteExecutableCandidates(platform: NodeJS.Platform): string[] {
       process.env.ProgramFiles ? path.join(process.env.ProgramFiles, 'Pane', 'Pane.exe') : '',
     ].filter(Boolean);
   }
-  return [path.join(os.homedir(), '.local', 'bin', 'pane'), '/usr/bin/pane', '/opt/Pane/pane', '/opt/Pane/Pane'];
+  return [path.join(os.homedir(), '.local', 'bin', 'pane'), ...linuxSystemPanePaths];
 }
 
 function resolveRemoteExecutableFromPath(platform: NodeJS.Platform): string | null {

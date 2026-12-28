@@ -5,8 +5,8 @@ import type { PermissionMode } from '../../../shared/types/config';
  * "sessions" in code, database, and IPC to avoid a massive refactor.
  */
 
-import { customCommandResumeSchema, effectiveCustomResume, type CustomCommandResume } from '../../../shared/types/customCommandResume';
-import { configuredAgentSchema, type ConfiguredAgentId } from '../../../shared/agents';
+import { customCommandResumeSchema } from '../../../shared/types/customCommandResume';
+import { configuredAgentSchema } from '../../../shared/agents';
 import { randomUUID } from 'crypto';
 import { EventEmitter } from 'events';
 import { existsSync } from 'fs';
@@ -16,9 +16,9 @@ import type { Session as DbSession, CreateSessionData, UpdateSessionData, Conver
 import { TerminalSessionManager } from './terminalSessionManager';
 import { parseSessionTimestampMs } from './paneInactivity';
 import { pausedMarkSchema } from '../../../shared/types/autoPause';
-import { pausedMarkOf, type TerminalPausedMark, type TerminalPanelState, type ToolPanelState, type ResumableSession } from '../../../shared/types/panels';
+import { pausedMarkOf, type TerminalPausedMark, type TerminalPanelState, type ToolPanel, type ToolPanelState, type ResumableSession } from '../../../shared/types/panels';
 import { formatForDisplay } from '../../../shared/utils/timestampUtils';
-import { isCliAgentType, resolveAgentTypeFromCommand } from './agents/agentIdentity';
+import { resolveAgentTypeFromCommand } from './agents/agentIdentity';
 import { resolveResumeId } from './agents/agentResume';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 
@@ -110,6 +110,7 @@ function getMessageContent(message: GenericMessageData['message']): string | Mes
 }
 
 const terminalResumeStateSchema = boundary.object({
+  orchestrationSessionId: boundary.optional(boundary.string),
   customResume: boundary.optional(boundary.nullable(customCommandResumeSchema)),
   wasInterrupted: boundary.optional(boundary.boolean),
   initialCommand: boundary.optional(boundary.string),
@@ -121,24 +122,29 @@ const terminalResumeStateSchema = boundary.object({
   hasClaudeSessionId: boundary.optional(boundary.boolean),
 });
 
-function parseTerminalResumeState(value: ToolPanelState['customState']): {
-  customResume?: CustomCommandResume | null;
-  wasInterrupted?: boolean;
-  initialCommand?: string;
-  launchMode?: 'wrapped';
-  preserveLaunchCommand?: boolean;
-  sshHost?: string;
-  agentType?: ConfiguredAgentId;
-  agentSessionId?: string;
-  hasClaudeSessionId?: boolean;
-} | undefined {
-  try {
-    return decodeBoundary(value, terminalResumeStateSchema);
-  } catch {
-    return undefined;
-  }
+function parseTerminalResumeState(value: ToolPanelState['customState']) {
+  return decodeOptionalBoundary(value, terminalResumeStateSchema);
 }
 
+type SessionOwners = ReadonlyMap<string, { name: string; panelId: string }>;
+
+// The dialog selects whole Panes. Check each tab again at launch.
+function resumableTerminal(panel: ToolPanel, leadPanelId?: string) {
+  if (panel.type !== 'terminal' || (leadPanelId && panel.id !== leadPanelId)) return;
+  const state = parseTerminalResumeState(panel.state.customState);
+  if (!state?.wasInterrupted || !state.initialCommand) return;
+  if (pausedMarkOf(panel)) {
+    console.log(`[SessionManager] Skipped interrupted panel ${panel.id}: paused`);
+    return;
+  }
+  const agentType = state.agentType ?? resolveAgentTypeFromCommand(state.initialCommand);
+  const resumeId = resolveResumeId(agentType, panel.id, state);
+  if (!resumeId) {
+    console.log(`[SessionManager] Skipped interrupted panel ${panel.id}: no resumable conversation`);
+    return;
+  }
+  return { state, agentType, resumeId };
+}
 
 function terminalCustomState(value: ToolPanelState['customState']): TerminalPanelState {
   // SAFETY: This helper is called only for panels whose type is terminal; their
@@ -1593,39 +1599,34 @@ export class SessionManager extends EventEmitter {
     }
   }
 
-  getResumableSessions(projectId: number): ResumableSession[] {
-    const dbSessions = this.db.getAllSessions(projectId);
-    const interruptedSessions = dbSessions.filter(s => s.status === 'interrupted');
-
+  /** Startup uses the active project, if any. An update covers all projects. Both include Session owners. */
+  getResumableSessions(projectId: number | 'all' | undefined, owners?: SessionOwners): ResumableSession[] {
     const result: ResumableSession[] = [];
 
-    for (const session of interruptedSessions) {
-      const panels = this.db.getPanelsForSession(session.id);
-      const resumablePanels: ResumableSession['panels'] = [];
+    // Scan each open Pane once, even if a Session owner also belongs to a project.
+    for (const session of this.db.getAllSessions(undefined, { includeHidden: true })) {
+      if (session.status !== 'interrupted') continue;
+      const inProject = !session.is_hidden && session.project_id != null
+        && (projectId === 'all' || session.project_id === projectId);
+      const owner = owners?.get(session.id);
+      if (!inProject && !owner) continue;
 
-      for (const panel of panels) {
-        if (panel.type === 'terminal') {
-          const termState = parseTerminalResumeState(panel.state?.customState);
-          if (termState?.wasInterrupted && termState?.initialCommand && !pausedMarkOf(panel)) {
-            const agentType = termState.agentType ?? resolveAgentTypeFromCommand(termState.initialCommand);
-            const resumeId = resolveResumeId(agentType, panel.id, termState);
-            if (resumeId) {
-              resumablePanels.push({ panelId: panel.id, panelType: 'terminal', resumeId });
-            }
-          }
-        }
+      const resumablePanels: ResumableSession['panels'] = [];
+      for (const panel of this.db.getPanelsForSession(session.id)) {
+        const resume = resumableTerminal(panel, owner?.panelId);
+        if (resume) resumablePanels.push({ panelId: panel.id, panelType: 'terminal', resumeId: resume.resumeId });
       }
 
       if (resumablePanels.length > 0) {
         result.push({
           sessionId: session.id,
-          sessionName: session.name,
+          sessionName: owner?.name ?? session.name,
           panels: resumablePanels
         });
       }
     }
 
-    console.log(`[SessionManager] Resumable sessions for project ${projectId}: ${result.length} sessions with ${result.reduce((sum, s) => sum + s.panels.length, 0)} total panels`);
+    console.log(`[SessionManager] Resumable sessions (project ${projectId ?? 'none'} and Session owners): ${result.length} sessions with ${result.reduce((sum, s) => sum + s.panels.length, 0)} total panels`);
     return result;
   }
 
@@ -1634,59 +1635,61 @@ export class SessionManager extends EventEmitter {
    * that fails does not stop the others; its Pane stays interrupted and is
    * returned in `failedSessionIds`.
    */
-  async resumeInterruptedSessions(sessionIds: string[]): Promise<{ failedSessionIds: string[] }> {
+  async resumeInterruptedSessions(sessionIds: string[], owners?: SessionOwners): Promise<{ failedSessionIds: string[] }> {
     console.log(`[SessionManager] resumeInterruptedSessions called with ${sessionIds.length} session(s): ${sessionIds.join(', ')}`);
     const { terminalPanelManager } = await import('./terminalPanelManager');
     const failedSessionIds: string[] = [];
 
-    for (const sessionId of sessionIds) {
+    for (const sessionId of new Set(sessionIds)) {
       const dbSession = this.db.getSession(sessionId);
-      if (!dbSession) {
-        console.warn(`[SessionManager] Session ${sessionId} not found for resume`);
-        continue;
-      }
+      if (!dbSession || dbSession.archived || dbSession.status !== 'interrupted') continue;
+      // A Session can be archived while the dialog is open without archiving its hidden Pane.
+      const owner = owners?.get(sessionId);
+      if (dbSession.is_hidden && !owner) continue;
 
       const worktreePath = dbSession.worktree_path;
+      const wslContext = this.getProjectContext(sessionId)?.commandRunner.wslContext;
       const panels = this.db.getPanelsForSession(sessionId);
       console.log(`[SessionManager] Session ${sessionId} has ${panels.length} panel(s): ${panels.map(p => `${p.id} (${p.type})`).join(', ')}`);
       let resumedPanelCount = 0;
       let failedPanelCount = 0;
 
       for (const panel of panels) {
-        if (panel.type === 'terminal') {
-          const termState = parseTerminalResumeState(panel.state?.customState);
+        const resume = resumableTerminal(panel, owner?.panelId);
+        if (!resume || terminalPanelManager.isTerminalInitialized(panel.id)) continue;
+        const { agentType } = resume;
+        const state = panel.state;
+        const customState: TerminalPanelState = { ...terminalCustomState(state.customState), ...resume.state, agentType };
+        if (agentType === 'claude') {
+          customState.hasClaudeSessionId = true;
+        } else if (customState.agentSessionId) {
+          console.log(`[SessionManager] Preparing ${agentType} panel ${panel.id} for captured-session resume`);
+        } else {
+          console.warn(`[SessionManager] ${agentType} panel ${panel.id} has no captured session id; terminal launch will use the CLI's own recovery path`);
+        }
 
-          if (termState?.wasInterrupted && termState?.initialCommand && !pausedMarkOf(panel)) {
-            const state = panel.state;
-            const customState: TerminalPanelState = { ...terminalCustomState(state.customState), ...termState };
-            const agentType = customState.agentType ?? resolveAgentTypeFromCommand(customState.initialCommand);
+        state.customState = customState;
 
-            if (!isCliAgentType(agentType) && !effectiveCustomResume(customState)) {
-              continue;
-            }
-            customState.agentType = agentType;
-            if (agentType === 'claude') {
-              customState.hasClaudeSessionId = true;
-            } else if (customState.agentSessionId) {
-              console.log(`[SessionManager] Preparing ${agentType} panel ${panel.id} for captured-session resume`);
-            } else {
-              console.warn(`[SessionManager] ${agentType} panel ${panel.id} has no captured session id; terminal launch will use the CLI's own recovery path`);
-            }
+        // Keep DB, PanelManager cache, and renderer state aligned before terminal launch.
+        await panelManager.updatePanel(panel.id, { state });
 
-            state.customState = customState;
-
-            // Keep DB, PanelManager cache, and renderer state aligned before terminal launch.
-            await panelManager.updatePanel(panel.id, { state });
-
-            const reloadedPanel = panelManager.getPanel(panel.id) ?? this.db.getPanel(panel.id);
-            if (reloadedPanel) {
-              try {
-                await terminalPanelManager.initializeTerminal(reloadedPanel, worktreePath);
-                console.log(`[SessionManager] Resumed terminal panel ${panel.id} via launch-time ${agentType} resolver`);
-                resumedPanelCount++;
-              } catch (error) {
-                failedPanelCount++;
-                console.error(`[SessionManager] Failed to resume panel ${panel.id}:`, error);
+        const reloadedPanel = panelManager.getPanel(panel.id) ?? this.db.getPanel(panel.id);
+        if (reloadedPanel && !pausedMarkOf(reloadedPanel)) {
+          try {
+            await terminalPanelManager.initializeTerminal(reloadedPanel, worktreePath, wslContext);
+            console.log(`[SessionManager] Resumed terminal panel ${panel.id} via launch-time ${agentType} resolver`);
+            resumedPanelCount++;
+          } catch (error) {
+            failedPanelCount++;
+            console.error(`[SessionManager] Failed to resume panel ${panel.id}:`, error);
+            // A launcher can persist the conversation and clear the interruption before the PTY starts.
+            const saved = this.db.getPanel(panel.id);
+            if (saved && !pausedMarkOf(saved) && !terminalPanelManager.isTerminalInitialized(panel.id)) {
+              const latest = terminalCustomState(saved.state.customState);
+              if (!latest.wasInterrupted && latest.agentSessionId === resume.resumeId) {
+                await panelManager.updatePanel(panel.id, {
+                  state: { ...saved.state, customState: { ...latest, wasInterrupted: true } },
+                });
               }
             }
           }

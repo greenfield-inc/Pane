@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { SettingsHost } from '../settingsHost';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import { Plus, Power, PowerOff, Trash2 } from 'lucide-react';
 import { Button, IconButton } from '../../ui/Button';
 import { Input, Textarea } from '../../ui/Input';
@@ -25,19 +26,20 @@ interface ShortcutsSettingsProps {
 
 export function ShortcutsSettings({ persistence, platform, onDirtyChange, onShowKeyboardShortcuts }: ShortcutsSettingsProps) {
   const config = persistence.config!;
+  const unavailable = useContext(SettingsHost)?.unavailable;
   const persistedShortcuts = config.terminalShortcuts ?? [];
-  const persistedKey = JSON.stringify(persistedShortcuts);
-  const [shortcuts, setShortcuts] = useState<TerminalShortcut[]>(persistedShortcuts);
-  const snippetsDirty = JSON.stringify(shortcuts) !== persistedKey;
+  const [draft, setDraft] = useState<TerminalShortcut[]>();
+  const shortcuts = draft ?? persistedShortcuts;
+  // An offline read has no snippets. Even an empty draft can be an unsaved deletion.
+  const snippetsDirty = draft !== undefined && (unavailable || JSON.stringify(draft) !== JSON.stringify(persistedShortcuts));
+  const saveSnippets = snippetsDirty && !unavailable;
   const persistedOverrides = config.keyboardShortcutOverrides ?? {};
   const persistedOverridesKey = JSON.stringify(persistedOverrides);
   const [overridesDraft, setOverridesDraft] = useState<KeyboardShortcutOverrides>(persistedOverrides);
   const overridesDirty = JSON.stringify(overridesDraft) !== persistedOverridesKey;
   const dirty = snippetsDirty || overridesDirty;
 
-  // SAFETY: App-owned storage writes this value through the matching typed serializer.
-  useEffect(() => setShortcuts(JSON.parse(persistedKey) as TerminalShortcut[]), [persistedKey]);
-  // SAFETY: Same app-owned storage; the main process normalizes the override map before saving.
+  // SAFETY: The main process normalizes the override map before saving.
   useEffect(() => setOverridesDraft(JSON.parse(persistedOverridesKey) as KeyboardShortcutOverrides), [persistedOverridesKey]);
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
@@ -53,12 +55,12 @@ export function ShortcutsSettings({ persistence, platform, onDirtyChange, onShow
   const customCommands = useMemo(() => config.customCommands ?? [], [config.customCommands]);
   const shortcutMap = useMemo(() => buildShortcutMap({
     overridesRaw: overridesDraft,
-    terminalShortcuts: shortcuts,
+    terminalShortcuts: unavailable ? [] : shortcuts,
     customCommands,
     sessionGroupsEnabled: config.sessionGroupsEnabled,
     environment: resolveShortcutEnvironment(projectEnvironment, platform),
     keyPlatform: rendererKeyPlatform(),
-  }), [overridesDraft, shortcuts, customCommands, config.sessionGroupsEnabled, projectEnvironment, platform]);
+  }), [overridesDraft, shortcuts, unavailable, customCommands, config.sessionGroupsEnabled, projectEnvironment, platform]);
   const conflicted = shortcutMap.conflicts.length > 0;
   const snippetConflicts = new Set(
     shortcutMap.rows.flatMap((row) => row.origin === 'snippet' && row.conflicts.length > 0 ? [row.id] : []),
@@ -68,14 +70,14 @@ export function ShortcutsSettings({ persistence, platform, onDirtyChange, onShow
     || snippetConflicts.size > 0;
   // Conflicts are validated across both drafts, so with both sections edited either
   // Apply saves both in one config update, once both are valid.
-  const bothDirty = snippetsDirty && overridesDirty;
-  const canApply = dirty && !conflicted && !(snippetsDirty && invalid);
+  const bothDirty = saveSnippets && overridesDirty;
+  const canApply = (saveSnippets || overridesDirty) && !conflicted && !(saveSnippets && invalid);
   const applyLabel = bothDirty ? 'Apply both' : 'Apply';
   const overridesBlockedReason = bothDirty && invalid && !conflicted ? 'Fix the Terminal snippets below to apply both.' : null;
   const snippetsBlockedReason = bothDirty && conflicted && snippetConflicts.size === 0 ? 'Resolve the Key bindings conflicts above to apply both.' : null;
 
   const update = (index: number, patch: Partial<TerminalShortcut>) => {
-    setShortcuts((current) => current.map((shortcut, shortcutIndex) => (
+    setDraft(shortcuts.map((shortcut, shortcutIndex) => (
       shortcutIndex === index ? { ...shortcut, ...patch } : shortcut
     )));
   };
@@ -85,8 +87,10 @@ export function ShortcutsSettings({ persistence, platform, onDirtyChange, onShow
     if (!canApply) return;
     const patch: UpdateConfigRequest = {};
     if (overridesDirty) patch.keyboardShortcutOverrides = overridesDraft;
-    if (snippetsDirty) patch.terminalShortcuts = shortcuts;
-    await persistence.saveConfig(settingId, patch);
+    if (saveSnippets) patch.terminalShortcuts = shortcuts;
+    if (await persistence.saveConfig(settingId, patch) && saveSnippets) {
+      setDraft(current => current === draft ? undefined : current);
+    }
   };
 
   return (
@@ -139,7 +143,7 @@ export function ShortcutsSettings({ persistence, platform, onDirtyChange, onShow
             map={shortcutMap}
             draft={overridesDraft}
             dirty={overridesDirty}
-            terminalShortcuts={shortcuts}
+            terminalShortcuts={unavailable ? [] : shortcuts}
             customCommands={customCommands}
             onDraftChange={setOverridesDraft}
             onApply={() => void apply('keyboard-shortcut-map')}
@@ -212,7 +216,7 @@ export function ShortcutsSettings({ persistence, platform, onDirtyChange, onShow
                       aria-label="Delete shortcut"
                       title="Delete"
                       icon={<Trash2 className="h-4 w-4" />}
-                      onClick={() => setShortcuts((current) => current.filter((_, shortcutIndex) => shortcutIndex !== index))}
+                      onClick={() => setDraft(shortcuts.filter((_, shortcutIndex) => shortcutIndex !== index))}
                     />
                   </div>
                 </div>
@@ -235,7 +239,7 @@ export function ShortcutsSettings({ persistence, platform, onDirtyChange, onShow
                 variant="secondary"
                 size="sm"
                 icon={<Plus className="h-4 w-4" />}
-                onClick={() => setShortcuts((current) => [...current, {
+                onClick={() => setDraft([...shortcuts, {
                   id: crypto.randomUUID(), label: '', key: '', text: '', enabled: true,
                 }])}
               >

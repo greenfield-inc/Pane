@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { ConfirmDialog } from '../../ConfirmDialog';
 import { Button } from '../../ui/Button';
 import { Textarea } from '../../ui/Input';
 import { Skeleton, SkeletonSwap, TextBone, LoadingStatus } from '../../ui/Skeleton';
 import { SettingsSection } from '../../ui/SettingsSection';
+import { SettingsHost } from '../settingsHost';
 import { SettingRow, SettingsPage } from '../SettingRow';
 import { ImmediateToggle } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
@@ -30,6 +31,8 @@ interface AdvancedSettingsProps {
 
 export function AdvancedSettings({ persistence, platform, onDirtyChange }: AdvancedSettingsProps) {
   const config = persistence.config!;
+  const host = useContext(SettingsHost);
+  const windows = host ? host.os === 'Windows' : platform === 'win32';
   const persistedPaths = config.additionalPaths ?? [];
   const persistedPathsKey = JSON.stringify(persistedPaths);
   const [pathsText, setPathsText] = useState(persistedPaths.join('\n'));
@@ -169,7 +172,7 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
               value={pathsText}
               onChange={(event) => setPathsText(event.target.value)}
               rows={5}
-              placeholder={platform === 'win32' ? 'C:\\tools\\bin\n%USERPROFILE%\\bin' : '/opt/homebrew/bin\n~/.local/bin'}
+              placeholder={host && !host.os ? 'One directory per line' : windows ? 'C:\\tools\\bin\n%USERPROFILE%\\bin' : '/opt/homebrew/bin\n~/.local/bin'}
               fullWidth
             />
             <div className="flex justify-end">
@@ -284,7 +287,7 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
         <SettingRow
           settingId="auto-continue"
           label="Auto-continue Sessions"
-          description={`Pane continues a Session's orchestrator when a worker finishes, asks or stops, or when a pull request needs a look. Each update starts a turn on your agent's plan. It applies to the Sessions on this computer whose orchestrator is in a chat tab, or is Claude Code or Codex in a terminal, and stays as set on this computer, never on your other computers, since it starts turns here.${platform === 'win32' ? ' Orchestrators in Windows and WSL terminals keep their own watch for now; chat tabs continue.' : config.usePtyHost ? ' While the isolated PTY host is on, orchestrators in terminals keep their own watch; chat tabs continue.' : ''}`}
+          description={`Pane continues a Session's orchestrator when a worker finishes, asks or stops, or when a pull request needs a look. Each update starts a turn on your agent's plan. Each computer keeps its own setting. It applies to orchestrators in chat tabs and to Claude Code or Codex in terminals.${windows ? ' Orchestrators in Windows and WSL terminals keep their own watch for now; chat tabs continue.' : config.usePtyHost ? ' While the isolated PTY host is on, orchestrators in terminals keep their own watch; chat tabs continue.' : ''}`}
           saveState={persistence.saveStates['auto-continue']}
         >
           <ImmediateToggle

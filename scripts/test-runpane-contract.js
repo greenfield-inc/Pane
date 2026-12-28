@@ -5172,6 +5172,7 @@ async function checkRepoSettingsParity() {
     worktreeFolder: null,
     openIdeCommand: 'cursor .',
     systemPrompt: null,
+    extraDirectories: [{ path: '/shared lib', editable: false }],
     configFile: 'conductor.json',
     buildScript: { value: 'pnpm install', fallback: script('conductor setup', 'conductor.json'), effective: script('pnpm install', 'Project Settings') },
     runScript: { value: null, fallback: script('pnpm dev\npnpm worker', 'conductor.json'), effective: script('pnpm dev\npnpm worker', 'conductor.json') },
@@ -5200,6 +5201,8 @@ async function checkRepoSettingsParity() {
     // --env replaces --from-json's set and keeps its remove; repeated --env arrays join.
     ['repos', 'update', '--repo', 'Cura', '--from-json', settingsFile, '--env', JSON.stringify([stripeVar]), '--env', '[]', '--dry-run', '--json'],
     ['repos', 'update', '--repo', 'Cura', '--env-remove', 'OLD,STALE', '--yes', '--json'],
+    ['repos', 'update', '--repo', 'Cura', '--extra-directories', '[{"path":"/shared lib"}]', '--yes', '--json'],
+    ['repos', 'update', '--repo', 'Cura', '--clear', 'extra-directories', '--yes', '--json'],
   ];
   const failures = [
     [['repos', 'update', '--repo', 'Cura', '--run-script', 'pnpm dev'], /needs confirmation/],
@@ -5266,12 +5269,15 @@ async function checkRepoSettingsParity() {
       channel: 'runpane:repos:update',
       request: { repo: 'Cura', settings: { envVars: { remove: ['OLD', 'STALE'] } } },
     },
+    { channel: 'runpane:repos:update', request: { repo: 'Cura', settings: { extraDirectories: [{ path: '/shared lib' }] } } },
+    { channel: 'runpane:repos:update', request: { repo: 'Cura', settings: { extraDirectories: null } } },
   ]);
   failures.forEach(([argv, pattern], index) => assert.match(errors[index], pattern, argv.join(' ')));
   const human = stdout.slice(stdout.findIndex((line) => line.startsWith('7\tCura')));
   assertIncludes(human.join('\n'), 'Build script (Project Settings, overrides conductor.json): pnpm install');
   assertIncludes(human.join('\n'), 'Run script (from conductor.json):\n    pnpm dev\n    pnpm worker');
   assertIncludes(human.join('\n'), 'Archive script: not set');
+  assertIncludes(human.join('\n'), 'Extra folder (read-only): /shared lib');
   assertIncludes(human.join('\n'), 'Environment variables:\n  API_URL=https://api.test\n  GH_TOKEN from keychain item gh / me\n  STRIPE_KEY from Pane secret stripe/STRIPE_SECRET_KEY');
   assertIncludes(stdout.join('\n'), 'Would update Cura: runScript, worktreeFolder, systemPrompt, envVars, name');
 

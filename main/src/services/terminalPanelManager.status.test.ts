@@ -7,6 +7,7 @@ import { terminalWorkerStatus } from './sessionWorkers';
 import { WorkspaceJournal } from './workspaceJournal';
 import { resetPaneRuntimeForTests, setPaneRuntime } from '../core/runtime';
 import type { PaneEventArgument } from '../core/eventSink';
+import type { ConfigManager } from './configManager';
 import type { TerminalPanelState, ToolPanel } from '../../../shared/types/panels';
 import { createFlowControlRecord, disposeFlowControlRecord } from '../ptyHost/flowControl';
 import { panelManager } from '../test/setup';
@@ -109,10 +110,15 @@ beforeEach(() => {
     resolvePane: paneId => ({ paneId, paneName: 'Pane' }),
     resolvePanel: panelId => ({ panelId, paneId: 's', isCliPanel: true }),
   });
-  setPaneRuntime({ eventSink: { send(channel, payload) {
-    events.push({ channel, payload });
-    journal.send(channel, payload);
-  } } });
+  setPaneRuntime({
+    eventSink: { send(channel, payload) {
+      events.push({ channel, payload });
+      journal.send(channel, payload);
+    } },
+    // A relaunch reads the accounts its agent runs under.
+    // SAFETY: No account is added here, and nothing else in these tests reads the config.
+    getConfigManager: () => ({ getConfig: () => ({}) }) as ConfigManager,
+  });
   panelManager.emitPanelEvent.mockImplementation((panelId, type, data) => {
     journal.send('panel:event', { type, source: { panelId, sessionId: 's' }, data });
   });
@@ -620,12 +626,45 @@ describe('terminal status events', () => {
       await pollAgentStatus();
       await pollAgentStatus();
       expect(fixture.terminal.agentType).toBe('codex');
-      fixture.terminal.pty.write.mockImplementation((data: string) => { if (data === 'say hi') fixture.data('x'); });
+      fixture.terminal.pty.write.mockImplementation((data: string) => {
+        if (data === 'say hi') fixture.data('\x1b[2J\x1b[H› say hi\r\n\r\n  gpt-5.6 high\r\n  ? for shortcuts');
+      });
       vi.setSystemTime(Date.now() + 11_000);
       await pollAgentStatus();
       expect(manager.getAgentStatus('p')).toBe('idle');
       await settle(1_500);
       expect(fixture.terminal.pty.write.mock.calls.map(call => call[0])).toEqual(['say hi', '\x1b[13;5u\r']);
+    });
+
+    it.each([false, true])('checks the live Claude box before submitting a Codex wrapper message (exited: %s)', async exited => {
+      const fixture = attachWrapper('say hi');
+      Object.assign(customState, {
+        agentType: 'codex', agentDetection: 'declared', launchMode: 'wrapped', initialInputSubmitStrategy: 'codex-ctrl-enter',
+      });
+      Object.assign(fixture.terminal, { agentType: 'codex', accounts: { ids: {}, env: {} } });
+      // Keep the emulator's existing data listener when the launch adds its CLI-ready listener.
+      fixture.terminal.pty.onData = () => ({ dispose() {} });
+      await manager.relaunchInShell('p');
+      fixture.terminal.pty.write.mockClear();
+      fixture.data('› ');
+      await pollAgentStatus();
+      vi.setSystemTime(Date.now() + 11_000);
+      await pollAgentStatus();
+      await settle(100);
+      expect(fixture.terminal.pty.write).not.toHaveBeenCalled();
+
+      fixture.data(`\x1b[2J\x1b[H${rule}\r\n❯ \r\n${rule}\r\n`);
+      await pollAgentStatus();
+      await pollAgentStatus();
+      expect(manager.getTerminalSnapshot('p')).toMatchObject({ agentType: 'claude' });
+      expect(customState).toMatchObject({ agentDetection: 'screen', launchCommand: 'agent-farm run greenfield/planner:opus' });
+      fixture.terminal.pty.write.mockImplementation((data: string) => {
+        if (data === 'say hi') fixture.data(exited ? '\r\nPS C:\\repo> ' : `\x1b[2J\x1b[H${rule}\r\n❯ say hi\r\n${rule}`);
+      });
+      vi.setSystemTime(Date.now() + 11_000);
+      await pollAgentStatus();
+      await settle();
+      expect(fixture.terminal.pty.write.mock.calls.map(call => call[0])).toEqual(exited ? ['say hi'] : ['say hi', '\r']);
     });
 
     it('never types the message when no supported agent appears, and records why', async () => {

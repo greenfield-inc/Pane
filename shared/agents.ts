@@ -73,6 +73,7 @@ interface AgentConfigBase {
     /** Set to one launch's config whose `pane` MCP server reads the tab's Pane endpoint from its environment (OpenCode). */
     paneMcpConfigEnv?: string;
     paneMcpConfigFlag?: string;
+    editableDirectoryFlag?: string;
     platforms?: readonly string[];
     /** Takes the starting message as an argument; otherwise Pane types it once the agent's input box is idle. */
     promptArgument?: boolean;

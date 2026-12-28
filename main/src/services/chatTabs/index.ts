@@ -10,6 +10,7 @@ import { ChatTabManager, type ChatTabLauncher, type ChatTabStore } from './manag
 import { AgentChatLauncher, chatTabEnv, fullAccessLaunch, type ChatLaunchContext, type ChatProfileResolver } from './launch';
 import { chatTabSecrets } from './secrets';
 import { decodeChatPanelState } from './state';
+import { availableDirectories, paneProject } from '../projectDirectories';
 import { databaseService } from '../database';
 import { openConversations } from './openConversations';
 import type { ChatTabNotifyBridge } from './notifyBridge';
@@ -88,6 +89,7 @@ export function getChatTabManager(): ChatTabManager {
     // The same agent-status stream terminal agent tabs feed: Session live activity,
     // update holds and keep-awake follow chat tabs too.
     onStatus: event => terminalPanelManager.emit('agent-status', event),
+    projectFolders: (paneId, state) => availableDirectories(databaseService, paneProject(databaseService, paneId), state.cwd, state.sessionFolder),
     paneArchived: paneId => !!databaseService.getSession(paneId)?.archived,
     onConversationChanged: panelId => {
       // The profile switch already cleared the preview and owns the new conversation.

@@ -23,7 +23,7 @@ import { MAX_RESTORE_PAYLOAD_SIZE, TerminalPanelManager, terminalPanelManager } 
 import { OrchestrationSessionStore } from './orchestrationSessionStore';
 import { getAppDirectory } from '../utils/appDirectory';
 import { sessionWorkspacePath } from './sessionWorkspace';
-import { windowsPathToWSLMount } from '../utils/wslUtils';
+import * as wslUtils from '../utils/wslUtils';
 import { commandExecutor } from '../utils/commandExecutor';
 import * as shellPathUtils from '../utils/shellPath';
 import { ShellDetector } from '../utils/shellDetector';
@@ -243,6 +243,27 @@ describe('terminal panel persistence', () => {
     if (visible) manager.setVisibility(panel.id, true);
     return { manager, handle: ptyHost.latest() };
   }
+
+  it('launches with project folders while leaving a duplicate Session folder under Session access', async () => {
+    const sessionFolder = path.join(tempDir, 'Session');
+    const library = path.join(tempDir, 'library');
+    fs.mkdirSync(sessionFolder);
+    fs.mkdirSync(library);
+    const project = databaseService.createProject('context', tempDir);
+    databaseService.updateProject(project.id, { extra_directories: [
+      { path: sessionFolder, editable: true }, { path: library, editable: false },
+      { path: path.join(tempDir, 'missing'), editable: false },
+    ] });
+    const panel = makePanel('project-folders');
+    panel.sessionId = 'project-folders-session';
+    databaseService.createSession({ id: panel.sessionId, name: 'context', initial_prompt: '', worktree_name: 'context',
+      worktree_path: path.join(tempDir, 'feature'), project_id: project.id, tool_type: 'none' });
+    panel.state.customState = { launchCommand: 'claude', agentType: 'claude', sessionFolder };
+    const { manager } = await startTerminal(panel);
+    await manager.stageInitialCommand(panel.id, 'claude');
+    expect(claudePrompts.withClaudePromptHooks).toHaveBeenCalledWith(panel.id, expect.stringContaining('--session-id'), expect.anything(), expect.anything(),
+      expect.objectContaining({ permissions: expect.objectContaining({ additionalDirectories: [library] }) }));
+  });
 
   it('starts a plain shell where the person had typed an agent before Pane restarted', async () => {
     const panel = makePanel('typed-agent');
@@ -1251,6 +1272,7 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
 
   function saveWslSession(panel: ToolPanel, agent: 'codex' | 'claude') {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    vi.spyOn(wslUtils, 'validateWSLAvailable').mockResolvedValue(null);
     const store = new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json'));
     store.write({ version: 1, sessions: [{
       id: agent === 'claude' ? reportedClaude.orchestrationSessionId : 'wsl-session', name: 'WSL Session', runtime: 'wsl', wslDistribution: 'Ubuntu', agent,
@@ -1346,9 +1368,9 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
     try {
       const { manager } = await startTerminal(panel);
       const first = spawn.mock.calls[0][0];
-      expect(first.shell).toMatch(/^[A-Z]:\\.*\\System32\\wsl\.exe$/i);
+      expect(first.shell).toMatch(/^[a-z]:\\.*\\System32\\wsl\.exe$/i);
       expect(first.args.slice(0, 3)).toEqual(['-d', 'Ubuntu', '--exec']);
-      expect(first.args.at(-1)).toContain(windowsPathToWSLMount(sessionWorkspacePath('wsl-session')));
+      expect(first.args.at(-1)).toContain(wslUtils.windowsPathToWSLMount(sessionWorkspacePath('wsl-session')));
       expect(first.env.PANE_ORCHESTRATION_SESSION_ID).toBe('wsl-session');
       expect(first.env.WSLENV).toContain('GIT_CEILING_DIRECTORIES');
       expect(first.env.GIT_CEILING_DIRECTORIES).not.toMatch(/^[A-Z]:/i);

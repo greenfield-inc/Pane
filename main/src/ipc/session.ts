@@ -1989,11 +1989,10 @@ export function registerSessionHandlers(
   // Resume session handlers
   commandRegistry.register('sessions:get-resumable', async () => {
     try {
-      const activeProject = sessionManager.getActiveProject();
-      if (!activeProject) {
-        return { success: true, data: [] };
-      }
-      const resumable = sessionManager.getResumableSessions(activeProject.id);
+      const resumable = sessionManager.getResumableSessions(
+        sessionManager.getActiveProject()?.id,
+        services.orchestrationSessionManager?.resumableSessionOwners(),
+      );
       return { success: true, data: resumable };
     } catch (error) {
       console.error('Failed to get resumable sessions:', error);
@@ -2003,7 +2002,10 @@ export function registerSessionHandlers(
 
   commandRegistry.register('sessions:resume-interrupted', async (sessionIds: string[]) => {
     try {
-      const { failedSessionIds } = await sessionManager.resumeInterruptedSessions(sessionIds);
+      const { failedSessionIds } = await sessionManager.resumeInterruptedSessions(
+        sessionIds,
+        services.orchestrationSessionManager?.resumableSessionOwners(),
+      );
       if (failedSessionIds.length > 0) {
         return { success: false, error: `${failedSessionIds.length} Pane${failedSessionIds.length === 1 ? '' : 's'} could not resume an agent and stay interrupted. Open the Pane to start its agent.` };
       }

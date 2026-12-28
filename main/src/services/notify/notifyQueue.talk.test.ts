@@ -644,6 +644,64 @@ describe('NotifyQueue: comment, or submit and move on', () => {
       expect(card(queue)).toMatchObject({ state: 'answered', reply: { picks: ['Grid'] } });
     });
 
+    describe.each([['a comment', undefined], ['a submission', ['Grid']]])("%s for a relayed question's busy worker", (_what, picks) => {
+      const relayed = (extra: Partial<NotifyQueueEnvironment> = {}) => {
+        const queue = queueWith(extra);
+        queue.addWorkerQuestion({ id: 'c1', question: layout.title, source: worker, at: Date.now() });
+        const call = queue.ask({ question: layout, source: orchestrator, relays: 'c1' });
+        if (picks) submit(queue, words, picks);
+        else comment(queue, words);
+        return { queue, call };
+      };
+      const later = async (queue: NotifyQueue) => {
+        await vi.advanceTimersByTimeAsync(31_000);
+        queue.sweep();
+        await vi.advanceTimersByTimeAsync(1);
+      };
+
+      it('goes to the open relay call after 30 seconds, and not to the worker as well', async () => {
+        tabs.set('w1', 'busy');
+        const { queue, call } = relayed();
+        await later(queue);
+        await expect(call).resolves.toMatchObject({ reply: words, ...(!picks && { comment: true }) });
+        expect(card(queue)).toMatchObject({ state: 'waiting', talk: [{ state: 'delivered', reader: { kind: 'orchestrator' } }] });
+        tabs.clear();
+        await later(queue);
+        expect(typed).toEqual([]);
+      });
+
+      it('waits for the worker when its orchestrator gets events', async () => {
+        tabs.set('w1', 'busy');
+        const { queue } = relayed({ takesEvents: () => true });
+        await later(queue);
+        expect(card(queue).talk).toMatchObject([{ state: 'sending', reader: { kind: 'asker' } }]);
+        tabs.clear();
+        await later(queue);
+        expect(typed).toEqual([['w1', expect.stringContaining(words)]]);
+      });
+    });
+
+    it.each([['a comment', undefined], ['a submission', ['Grid']]])('%s left in the input box is typed once and counts as read when the agent takes it', async (_what, picks) => {
+      const writes: string[] = [];
+      let taken = false;
+      const queue = posted(layout, orchestrator, { typeIntoTab: async (_panel, text, _pane, staged) => {
+        if (staged) return taken ? 'delivered' : 'busy';
+        writes.push(text);
+        return 'staged';
+      } });
+      if (picks) submit(queue, words, picks);
+      else comment(queue, words);
+      await vi.advanceTimersByTimeAsync(40_000);
+      queue.sweep();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(card(queue).talk).toMatchObject([{ state: 'sending' }]);
+      taken = true;
+      queue.sweep();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(card(queue)).toMatchObject({ state: 'waiting', talk: [{ state: 'delivered' }] });
+      expect(writes).toHaveLength(1);
+    });
+
     it.each([['a comment', undefined], ['a submission', ['Grid']]])("%s its worker can't read goes to the relay's next call, or shows as unread", async (_what, picks) => {
       tabs.set('w1', 'gone');
       tabs.set('orch', 'gone');

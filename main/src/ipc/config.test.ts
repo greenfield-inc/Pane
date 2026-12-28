@@ -14,7 +14,10 @@ import {
 import { registerConfigHandlers } from './config';
 import { resetPaneRuntimeForTests, setPaneRuntime } from '../core/runtime';
 import { PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
-import type { RemotePwaAffordances } from '../../../shared/types/remoteDaemon';
+import { hashDeviceToken } from '../daemon/auth';
+import { PaneRemoteHttpApiServer } from '../daemon/httpApiServer';
+import { RemotePaneClient, remotePaneClientController as remote } from '../daemon/client/remotePaneClient';
+import { createDefaultRemoteDaemonConfig, createDefaultRemotePaneConnectionState, type RemotePwaAffordances } from '../../../shared/types/remoteDaemon';
 import { AppearanceValidationError, normalizeAppearance } from '../../../shared/types/appearance';
 import { applyNativeThemeSource } from '../services/appearanceService';
 import { ConfigManager } from '../services/configManager';
@@ -318,6 +321,124 @@ describe('config IPC handlers', () => {
 
     await expect(ipcMain.handlers.get('config:get')?.({})).resolves.toMatchObject({
       success: true, data: { analytics: { enabled: false } },
+    });
+  });
+
+  describe('desktop Settings on another computer', () => {
+    const snippet = { id: 'review', key: 'r', label: 'Review', text: 'Review this', enabled: false };
+    let server: PaneRemoteHttpApiServer;
+    let registry: PaneCommandRegistry;
+    let daemon: ReturnType<typeof createDefaultRemoteDaemonConfig>;
+    let host: ConfigManager;
+    let desktop: ConfigManager;
+    let ipc: IpcMainStub;
+    let connection: RemotePaneClient;
+    const sent = vi.fn();
+
+    beforeEach(async () => {
+      host = await createTempConfigManager();
+      desktop = await createTempConfigManager();
+      await host.initialize();
+      await desktop.initialize();
+      daemon = createDefaultRemoteDaemonConfig();
+      daemon.host.config = { ...daemon.host.config, enabled: true, listenHost: '127.0.0.1', listenPort: 0 };
+      daemon.host.clients = [{ id: 'desktop', label: 'Desktop', tokenHash: hashDeviceToken('paired'), createdAt: '2026-01-01T00:00:00Z' }];
+      await host.updateConfig({ remoteDaemon: daemon, terminalShortcuts: [snippet], defaultModel: 'host-model', openaiApiKey: 'private-host-value' });
+      registry = new PaneCommandRegistry();
+      // SAFETY: the stub implements the handle method used for IPC registration.
+      registerConfigHandlers(createIpcMainStub() as IpcMain, { ...createServicesStub([]), configManager: host }, registry);
+      server = new PaneRemoteHttpApiServer(registry, { getConfig: () => ({ ...host.getConfig(), remoteDaemon: daemon }) });
+      await server.start();
+      const baseUrl = `http://127.0.0.1:${server.getAddress()?.port}`;
+      connection = new RemotePaneClient({ id: 'wsl', label: 'Ubuntu', baseUrl, token: 'paired', transport: 'http+sse' });
+      const local = createDefaultRemoteDaemonConfig();
+      local.client.mode = 'remote';
+      local.client.activeProfileId = 'wsl';
+      local.client.computers = [{ id: 'wsl', label: 'Ubuntu', routes: [{ id: 'public:' + baseUrl, kind: 'public', source: 'link', baseUrl, token: 'paired' }] }];
+      await desktop.updateConfig({ remoteDaemon: local, defaultModel: 'desktop-model', terminalShortcuts: [], enableCommitFooter: false, uiScale: 1.1 });
+      vi.spyOn(remote, 'getActiveRemoteClient').mockReturnValue(connection);
+      vi.spyOn(remote, 'getConnectionState').mockReturnValue({ ...createDefaultRemotePaneConnectionState(), mode: 'remote', status: 'connected', activeProfileId: 'wsl' });
+      vi.spyOn(remote, 'invoke').mockImplementation((channel, args) => connection.invoke(channel, args));
+      ipc = createIpcMainStub();
+      const services = createServicesStub([]);
+      services.configManager = desktop;
+      // SAFETY: the test window receives config events only.
+      services.getMainWindow = () => ({ webContents: { send: sent } }) as ReturnType<AppServices['getMainWindow']>;
+      // SAFETY: the stub implements the handle method used for IPC registration.
+      registerConfigHandlers(ipc as IpcMain, services);
+    });
+
+    afterEach(async () => {
+      vi.restoreAllMocks();
+      sent.mockClear();
+      await server.stop();
+    });
+
+    it('reads host values and defaults, and keeps them across desktop edits and config events', async () => {
+      const result = await ipc.handlers.get('config:get')?.({});
+      expect(result).toMatchObject({ success: true, data: { defaultModel: 'host-model', terminalShortcuts: [snippet], uiScale: 1.1 } });
+      expect(result).not.toHaveProperty('data.enableCommitFooter');
+      expect(JSON.stringify(result)).not.toContain('private-host-value');
+      const before = host.getConfig();
+      await expect(ipc.handlers.get('config:update')?.({}, { highContrast: true })).resolves.toMatchObject({
+        success: true, data: { highContrast: true, defaultModel: 'host-model' },
+      });
+      expect(sent).toHaveBeenCalledWith('config:updated', expect.objectContaining({ highContrast: true, terminalShortcuts: [snippet] }));
+      expect(host.getConfig()).toEqual(before);
+      expect(remote.invoke).toHaveBeenCalledTimes(1);
+    });
+
+    it('saves a mixed edit to the two files, and routes the separate Session preference calls', async () => {
+      const patch = { terminalShortcuts: [], gitAttributionEnabled: false, enableCommitFooter: true, keepAwakeOnBattery: true,
+        defaultPermissionMode: 'approve', worktreeFileSync: [{ id: 'env', enabled: true, path: '.env', recursive: false }] };
+      await expect(ipc.handlers.get('config:update')?.({}, { ...patch, keyboardShortcutsEnabled: false }, 'wsl')).resolves.toMatchObject({ success: true, data: { ...patch, keyboardShortcutsEnabled: false } });
+      await expect(ipc.handlers.get('config:update-session-preferences')?.({}, { baseBranch: 'release' }, 'wsl')).resolves.toMatchObject({ success: true });
+      await expect(ipc.handlers.get('config:get-session-preferences')?.({})).resolves.toMatchObject({ success: true, data: { baseBranch: 'release' } });
+      expect(await host.reloadFromDisk()).toMatchObject({ ...patch, keyboardShortcutsEnabled: true, sessionCreationPreferences: { baseBranch: 'release' } });
+      expect(await desktop.reloadFromDisk()).toMatchObject({ keyboardShortcutsEnabled: false, enableCommitFooter: false, keepAwakeOnBattery: false, defaultModel: 'desktop-model', remoteDaemon: { client: { activeProfileId: 'wsl' } } });
+      expect(desktop.getSessionCreationPreferences().baseBranch).toBeUndefined();
+    });
+
+    it('leaves host controls unavailable on disconnect and refuses stale and failed mixed writes', async () => {
+      await expect(ipc.handlers.get('config:get')?.({})).resolves.toMatchObject({ data: { terminalShortcuts: [snippet] } });
+      const connected = remote.getConnectionState();
+      vi.mocked(remote.getConnectionState).mockReturnValue({ ...connected, status: 'reconnecting' });
+      const result = await ipc.handlers.get('config:get')?.({});
+      expect(result).toMatchObject({ success: true, data: { uiScale: 1.1, hostSettingsError: expect.stringContaining('unavailable') } });
+      expect(result).not.toHaveProperty('data.defaultModel');
+      await expect(ipc.handlers.get('config:update')?.({}, { keepAwakeOnBattery: true, keyboardShortcutsEnabled: false })).resolves.toMatchObject({ success: false });
+      await expect(ipc.handlers.get('config:update')?.({}, { highContrast: true })).resolves.toMatchObject({ success: true });
+      vi.mocked(remote.getConnectionState).mockReturnValue(connected);
+      await expect(ipc.handlers.get('config:update')?.({}, { defaultModel: 'wrong' }, 'another')).resolves.toMatchObject({ success: false });
+      expect(remote.invoke).toHaveBeenCalledTimes(1);
+      await expect(ipc.handlers.get('config:get')?.({})).resolves.toMatchObject({ data: { terminalShortcuts: [snippet] } });
+      expect(desktop.getConfig()).toMatchObject({ keepAwakeOnBattery: false, keyboardShortcutsEnabled: true, highContrast: true });
+    });
+
+    it('keeps host settings private on open loopback and accepts a paired device when relay requires authentication', async () => {
+      daemon.host.config.pairingRequired = false;
+      await host.updateConfig({ remoteDaemon: daemon });
+      const anonymous = new RemotePaneClient({ ...connection.profile, token: '' });
+      await expect(anonymous.invoke('remote:host-settings:get', [])).rejects.toThrow('cannot manage host settings');
+      await expect(anonymous.invoke('remote:host-settings:update', [{ defaultModel: 'wrong' }])).rejects.toThrow('cannot manage host settings');
+      daemon.relay = { enabled: true };
+      await host.updateConfig({ remoteDaemon: daemon });
+      await expect(connection.invoke('remote:host-settings:get', [])).resolves.toMatchObject({ defaultModel: 'host-model' });
+    });
+
+    it('refuses guests, protected fields and malformed patches before applying any changes', async () => {
+      for (const caller of [{ readOnly: true }, { glasses: true }, { teammate: 'guest@example.com' }]) {
+        await expect(registry.invokeRemote('remote:host-settings:get', [], caller)).rejects.toMatchObject({ code: 'ERR_HOST_SETTINGS_ACCESS' });
+        await expect(registry.invokeRemote('remote:host-settings:update', [{ defaultModel: 'wrong' }], caller)).rejects.toMatchObject({ code: 'ERR_HOST_SETTINGS_ACCESS' });
+      }
+      for (const extra of [{ remoteDaemon: {} }, { uiScale: 1.5 }, { falApiKey: 'key' }, { keepAwakeOnBattery: 'yes' }]) {
+        await expect(connection.invoke('remote:host-settings:update', [{ defaultModel: 'wrong', ...extra }])).rejects.toThrow();
+      }
+      expect(host.getConfig().defaultModel).toBe('host-model');
+      const data = await connection.invoke('remote:host-settings:get', []);
+      expect(data).not.toHaveProperty('remoteDaemon');
+      expect(data).not.toHaveProperty('openaiApiKey');
+      expect(data).not.toHaveProperty('agentContext.cleanupPending');
     });
   });
 

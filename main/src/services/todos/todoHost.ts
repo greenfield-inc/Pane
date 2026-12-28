@@ -124,7 +124,7 @@ export function createTodoHost(services: AppServices, commandRegistry: PaneComma
       return terminalPanelManager.hasLaunchCommandExited(panelId);
     },
 
-    typeIntoTab: (panelId, text) => typeIntoLocalTab(commandRegistry, panelId, text),
+    typeIntoTab: (panelId, text, staged) => typeIntoLocalTab(commandRegistry, panelId, text, { staged }),
 
     async resumePanel(panelId: string): Promise<boolean> {
       const result = decodeOptionalBoundary(await commandRegistry.invoke('runpane:panels:resume', [{ panelId }]), resumeResultSchema);

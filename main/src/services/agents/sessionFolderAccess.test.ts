@@ -1,10 +1,37 @@
 import { execFileSync } from 'child_process';
 import { describe, expect, it } from 'vitest';
 import { claudeResumeBase } from './agentIdentity';
-import { withSessionFolderAccess } from './sessionFolderAccess';
+import { projectDirectories } from '../projectDirectories';
+import { terminalFolderAccess, withSessionFolderAccess } from './sessionFolderAccess';
 
 const claude = { title: 'Claude Code', command: 'claude --dangerously-skip-permissions', agent: 'claude' as const };
 const folder = "/Users/me/.pane/sessions/it's-1";
+
+describe('project folder access', async () => {
+  const folders = await projectDirectories([
+    { path: 'C:\\My Files\\reference' },
+    { path: "/home/me/it's shared", editable: true },
+    { path: "\\\\wsl.localhost\\Ubuntu\\home\\me\\it's shared", editable: true },
+  ], { wsl_enabled: true, wsl_distribution: 'Ubuntu' });
+
+  it('passes only writable roots to a WSL terminal and leaves the launch prompt last', () => {
+    const command = terminalFolderAccess('codex', 'codex --yolo', "codex --yolo 'go'", folders, 'powershell', true).command;
+    expect(command).toBe("codex --add-dir '/home/me/it'\\''s shared' --yolo 'go'");
+  });
+
+  it('uses WSL paths and one settings argument including a deny rule only for read-only roots', () => {
+    const { command } = terminalFolderAccess('claude', 'claude', "claude --session-id id 'go'", folders, 'powershell', true);
+    expect(command).toBe("claude --settings '{\"permissions\":{\"additionalDirectories\":[\"/mnt/c/My Files/reference\",\"/home/me/it'\\''s shared\"],\"deny\":[\"Edit(//mnt/c/My Files/reference/**)\"]}}' --session-id id 'go'");
+  });
+
+  it('quotes a Windows working directory for PowerShell and uses drive paths in edit rules', () => {
+    const paths = [{ path: "C:\\team's lib", editable: true }, { path: 'D:\\Source Files', editable: false }];
+    expect(terminalFolderAccess('codex', 'codex', 'codex resume', paths, 'pwsh', false).command)
+      .toBe("codex --add-dir 'C:\\team''s lib' resume");
+    expect(terminalFolderAccess('claude', 'claude', 'claude', paths, 'pwsh', false).settings?.permissions.deny)
+      .toEqual(['Edit(//d/Source Files/**)']);
+  });
+});
 
 describe('Session folder access', () => {
   it.skipIf(process.platform === 'win32')('gives the built-in Claude template one --settings value that reads but does not edit the folder', () => {
