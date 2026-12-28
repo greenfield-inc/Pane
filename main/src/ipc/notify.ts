@@ -849,7 +849,14 @@ function startChatTabPrompts(notify: NotifyService, services: NotifyServices): v
     sendMessage: (panelId, text) => { getChatTabManager().send(panelId, { operationId: randomUUID(), text }); },
   });
   setChatTabNotify(bridge);
-  app.on('will-quit', () => setChatTabNotify(undefined));
+  const onConfig = (config: { answerPromptsFromPane?: boolean }) => {
+    if (config.answerPromptsFromPane === false) bridge.releaseAll();
+  };
+  configManager.on('config-updated', onConfig);
+  app.on('will-quit', () => {
+    configManager.off('config-updated', onConfig);
+    setChatTabNotify(undefined);
+  });
 }
 
 function startCodexPrompts(notify: NotifyService, services: NotifyServices): void {

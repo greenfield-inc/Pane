@@ -688,7 +688,10 @@ export class GitFileWatcher extends EventEmitter {
     // refresh so consumers reconcile with the state the baseline captured.
     const polling = this.watchedSessions.get(sessionId);
     await this.pollStatusSnapshot(sessionId);
-    if (this.watchedSessions.get(sessionId) === polling) this.emit('needs-refresh', sessionId);
+    if (this.watchedSessions.get(sessionId) !== polling) return;
+    // A pending edit can already be in the baseline, or leave porcelain unchanged.
+    this.noteChangedFile(sessionId, null);
+    this.emit('needs-refresh', sessionId);
   }
 
   /**

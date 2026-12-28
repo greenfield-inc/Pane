@@ -58,6 +58,18 @@ describe('MachineHealthService', () => {
     ]);
   });
 
+  it('reports unavailable until the first disk reading and still warns on low space', async () => {
+    let available = false;
+    const { service, changes } = harness({
+      readDisk: async () => available ? [{ path: '/data', roles: ['pane-data'], totalBytes: 500 * GB, freeBytes: 2 * GB }] : [],
+    });
+    expect((await service.sample()).disk).toEqual({ level: 'unavailable', volumes: [] });
+    expect(changes).toEqual([]);
+    available = true;
+    expect((await service.sample()).disk.level).toBe('critical');
+    expect(changes).toMatchObject([{ kind: 'disk', level: 'critical' }]);
+  });
+
   it('keeps the last critical disk reading until a successful sample shows recovery', async () => {
     let free = 2;
     const { service, changes } = harness({

@@ -346,17 +346,19 @@ export class NamedLockService implements PaneEventSink {
     this.scheduleExpiry();
   }
 
-  private scheduleExpiry(): void {
+  private scheduleExpiry(minDelayMs = 0): void {
     if (this.expiryTimer) clearTimeout(this.expiryTimer);
     this.expiryTimer = undefined;
     if (this.locks.size === 0) return;
     const nextExpiry = Math.min(...[...this.locks.values()].map(lock => Date.parse(lock.expiresAt)));
-    const delay = Math.min(Math.max(0, nextExpiry - this.now()), MAX_TIMER_DELAY_MS);
+    const delay = Math.min(Math.max(minDelayMs, nextExpiry - this.now()), MAX_TIMER_DELAY_MS);
     this.expiryTimer = setTimeout(() => {
       this.expiryTimer = undefined;
       try {
         this.pruneExpired(this.now());
       } catch (error) {
+        // The expired owner is still on disk. Give the store time to recover.
+        this.scheduleExpiry(1000);
         this.options.log?.('[NamedLocks] Failed to expire locks', error instanceof Error ? error : new Error(String(error)));
       }
       if (!this.expiryTimer) this.scheduleExpiry();

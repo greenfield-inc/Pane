@@ -134,13 +134,19 @@ export async function waitForPendingWorktreeTrash(): Promise<void> {
  * POSIX never reports a directory busy for being someone's cwd, so the first
  * attempt succeeds and the loop ends.
  */
-export async function renameWhileBusy(from: string, to: string, budgetMs: number): Promise<void> {
+export async function renameWhileBusy(
+  from: string, to: string, budgetMs: number, skipReason?: () => Promise<string | null>,
+): Promise<string | null> {
   const deadline = Date.now() + budgetMs;
   for (let attempt = 1; ; attempt++) {
+    if (skipReason) {
+      const reason = await skipReason();
+      if (reason) return reason;
+    }
     const failure = await fs.rename(from, to).then(() => undefined, (error: NodeJS.ErrnoException) => error);
     if (!failure) {
       if (attempt > 1) console.log(`[WorktreeTrash] rename_retry_succeeded from=${JSON.stringify(from)} attempts=${attempt}`);
-      return;
+      return null;
     }
     if (!isBusyError(failure) || Date.now() >= deadline) throw failure;
     await delay(BUSY_RETRY_DELAY_MS);

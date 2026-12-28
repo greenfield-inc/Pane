@@ -361,6 +361,18 @@ describe('GitFileWatcher pure logic', () => {
       expect(refresh).not.toHaveBeenCalled();
     });
 
+    it('invalidates files on fallback even when the status stays unchanged', async () => {
+      buildWsl(() => ' M draft.txt\n');
+      const files = vi.fn();
+      watcher.on('files-changed', files);
+      await watcher.startWatching('s1', '/home/me/repo');
+      child.stdout.emit('data', 'draft.txt\n');
+      await vi.advanceTimersByTimeAsync(50);
+      child.emit('exit', 1, null);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(files).toHaveBeenCalledWith('s1', null);
+    });
+
     it('refreshes during sustained WSL writes', async () => {
       buildWsl();
       const refresh = vi.fn();

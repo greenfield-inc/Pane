@@ -164,6 +164,10 @@ export class FinishedPaneMonitor extends EventEmitter {
         run.skipped.push({ ...entry, reason: pane.protection });
         continue;
       }
+      if (source === 'schedule' && !this.deps.automatic()) {
+        run.skipped.push({ ...entry, reason: 'Automatic archiving is off.' });
+        continue;
+      }
       try {
         await this.deps.archive(id);
         run.removed.push(entry);

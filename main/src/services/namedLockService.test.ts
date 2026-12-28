@@ -171,6 +171,20 @@ describe('NamedLockService', () => {
     expect(store.read()).toMatchObject([{ owner: workerB }]);
   });
 
+  it('backs off after a failed expiry write and retries the queued grant', async () => {
+    const store = new NamedLockStore(createStorePath());
+    const locks = new NamedLockService(store);
+    services.push(locks);
+    await locks.acquire({ name: 'build', ttlMs: 10, owner: workerA });
+    const waiting = locks.acquire({ name: 'build', ttlMs: MINUTE, waitMs: MINUTE, owner: workerB });
+    const failure = vi.spyOn(store, 'write').mockImplementation(() => { throw new Error('disk full'); });
+    vi.advanceTimersByTime(300);
+    expect(failure).toHaveBeenCalledTimes(1);
+    failure.mockRestore();
+    vi.advanceTimersByTime(1000);
+    expect(await waiting).toMatchObject({ acquired: true, lock: { owner: workerB } });
+  });
+
   it('wakes a waiting acquire when the holder expires, oldest waiter first', async () => {
     const locks = createService();
     await locks.acquire({ name: 'testing-account', ttlMs: MINUTE, owner: workerA });

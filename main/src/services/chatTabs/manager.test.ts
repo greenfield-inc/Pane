@@ -1077,8 +1077,8 @@ describe('chat tab manager', () => {
   it('closes the tab\'s approval in Notify when the tab is closed (review F-29)', async () => {
     const settled: Array<[string, string]> = [];
     const bridge = new ChatTabNotifyBridge({
-      queue: { ask: () => new Promise(() => undefined), settle: (id, summary) => settled.push([id, summary]) },
-      enabled: () => true, source: () => ({ name: 'pane', agent: 'Claude' }), answerPermission: () => undefined, answerQuestion: () => undefined,
+      queue: { ask: () => new Promise(() => undefined), withdraw: () => undefined, settle: (id, summary) => settled.push([id, summary]) },
+      enabled: () => true, source: () => ({ name: 'pane', agent: 'Claude' }), sendMessage: () => undefined, answerPermission: () => undefined, answerQuestion: () => undefined,
     });
     const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, { onView: view => bridge.observe(view), onClosed: panelId => bridge.forget(panelId) });
     store.add('p1', newTab(directory));

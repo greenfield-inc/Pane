@@ -79,6 +79,18 @@ describe('FinishedPaneMonitor', () => {
     expect(archived).toEqual(['a', 'b']);
   });
 
+  it('honors the switch when a scheduled archive reaches the front of the queue', async () => {
+    let automatic = true;
+    const archived: string[] = [];
+    const m = new FinishedPaneMonitor({
+      now: () => NOW, find: async () => [finished('a'), finished('b')],
+      archive: async id => { archived.push(id); automatic = false; },
+      automatic: () => automatic, record: () => undefined,
+    });
+    await Promise.all([m.archive(['a'], 'ui'), m.archive(['b'], 'schedule')]);
+    expect(archived).toEqual(['a']);
+  });
+
   it('with the switch on, archives finished Panes that are not protected, in one pass', async () => {
     const { m, archived, runs } = monitor([finished('a'), finished('b', 'It is pinned.')], true);
     await m.check();

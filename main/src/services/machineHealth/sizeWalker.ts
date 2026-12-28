@@ -21,7 +21,8 @@ export interface SizeResult {
   dependencyBytes: number;
   buildOutputBytes: number;
   scratchBytes: number;
-  /** Newest modification time of anything under the path. */
+  /** Only a complete walk can establish how long the folder has been idle. */
+  complete: boolean;
   newestMs: number;
   exists: boolean;
 }
@@ -29,12 +30,12 @@ export interface SizeResult {
 const DEPENDENCY_DIRS = new Set(['node_modules', '.pnpm-store', '.venv', 'venv', 'Pods', 'vendor']);
 
 function walk(root: string, request: SizeRequest): SizeResult {
-  const result: SizeResult = { path: root, totalBytes: 0, dependencyBytes: 0, buildOutputBytes: 0, scratchBytes: 0, newestMs: 0, exists: true };
+  const result: SizeResult = { path: root, totalBytes: 0, dependencyBytes: 0, buildOutputBytes: 0, scratchBytes: 0, newestMs: 0, exists: true, complete: true };
   let rootStat;
   try {
     rootStat = lstatSync(root);
   } catch {
-    return { ...result, exists: false };
+    return { ...result, exists: false, complete: false };
   }
   result.newestMs = rootStat.mtimeMs;
   if (!rootStat.isDirectory()) {
@@ -50,6 +51,7 @@ function walk(root: string, request: SizeRequest): SizeResult {
     try {
       handle = opendirSync(dir);
     } catch {
+      result.complete = false;
       continue;
     }
     try {
@@ -69,6 +71,7 @@ function walk(root: string, request: SizeRequest): SizeResult {
             const stat = lstatSync(full);
             if (stat.mtimeMs > result.newestMs) result.newestMs = stat.mtimeMs;
           } catch {
+            result.complete = false;
             continue;
           }
           stack.push({ dir: full, rel: childRel, bucket: next });
@@ -80,6 +83,7 @@ function walk(root: string, request: SizeRequest): SizeResult {
           size = stat.size;
           if (stat.mtimeMs > result.newestMs) result.newestMs = stat.mtimeMs;
         } catch {
+          result.complete = false;
           continue;
         }
         result.totalBytes += size;
@@ -88,9 +92,9 @@ function walk(root: string, request: SizeRequest): SizeResult {
         else if (bucket === 'scratch') result.scratchBytes += size;
       }
     } catch {
-      // The directory became unreadable. Keep what we counted and visit its siblings.
+      result.complete = false;
     } finally {
-      try { handle.closeSync(); } catch { /* Continue with the next directory. */ }
+      try { handle.closeSync(); } catch { result.complete = false; }
     }
   }
   return result;

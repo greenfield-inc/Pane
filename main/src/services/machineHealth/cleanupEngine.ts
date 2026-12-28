@@ -164,7 +164,7 @@ export class CleanupEngine {
       const entry: CleanupEntry = { id: item.id, kind: item.kind, path: item.path, sizeBytes: item.sizeBytes };
       const keepLogs = item.sessionId && (item.kind === 'paused-scratch' || item.kind === 'archived-pane-folder' || item.kind === 'orphaned-worktree-folder');
       let reason = keepLogs ? await this.inUse(item) : null;
-      if (!reason) reason = await this.deps.recheck(item);
+      if (!reason && keepLogs) reason = await this.deps.recheck(item);
       if (!reason && item.sessionId && keepLogs) {
         // Keep agent transcripts (an isolated QA home, for example) as archive does.
         reason = await preserveAgentLogs(path.dirname(item.path), item.path, item.sessionId)
@@ -180,14 +180,10 @@ export class CleanupEngine {
       const trashPath = path.join(parent, TRASH_DIR, `${path.basename(item.path)}-${randomBytes(4).toString('hex')}`);
       let late: string | null = null;
       const move = async () => {
-        // Checked again right before the move (inside the repository lock for a worktree): a Pane restored
-        // during the log copy or the lock wait now owns this folder.
-        late = item.kind === 'archived-pane-folder' || item.kind === 'orphaned-worktree-folder' ? await this.deps.recheck(item) : null;
-        if (late) return;
         await archiveFs.mkdir(path.dirname(trashPath), { recursive: true });
-        late = await this.inUse(item);
-        if (late) return;
-        await renameWhileBusy(item.path, trashPath, BUSY_RETRY_MS);
+        // Recheck inside the repository lock and after every wait for a busy folder.
+        late = await renameWhileBusy(item.path, trashPath, BUSY_RETRY_MS, async () =>
+          (await this.inUse(item)) ?? this.deps.recheck(item));
       };
       try {
         await (item.kind === 'archived-pane-folder' ? this.deps.moveWorktree(item, move) : move());

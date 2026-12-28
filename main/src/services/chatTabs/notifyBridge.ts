@@ -14,7 +14,7 @@ export interface ChatPromptQueue {
 }
 
 export interface ChatTabNotifyOptions {
-  queue: ChatPromptQueue;
+  queue: ChatPromptQueue & { withdraw(id: string, reason: string): void };
   /** Who asked, as Notify names it; undefined when the tab or its Pane is gone. */
   source(panelId: string): NotifySource | undefined;
   /** Settings → AI agents → Answer prompts from Pane. */
@@ -87,6 +87,14 @@ export class ChatTabNotifyBridge {
     }
   }
 
+  releaseAll(): void {
+    for (const [id, entry] of this.asked) {
+      this.asked.delete(id);
+      this.options.queue.withdraw(entry.queueId, 'Chat prompts are off');
+      entry.abort.abort();
+    }
+  }
+
   private askPermission(id: string, view: ChatTabView, permission: AgentChatPermission): void {
     const source = this.options.source(view.panelId);
     if (!source) return;
@@ -154,7 +162,7 @@ export class ChatTabNotifyBridge {
     void this.options.queue.ask({ id: queueId, question, source }, entry.abort.signal).then(result => {
       if (entry.abort.signal.aborted || this.asked.get(id) !== entry) return;
       this.asked.delete(id);
-      if ('answer' in result) {
+      if ('answer' in result && this.options.enabled()) {
         try { apply(result.answer, result.note); }
         // Answered in the chat a moment earlier: the chat's answer stands.
         catch (error) { console.warn(`[ChatTabs] A Notify answer for ${id} was not applied: ${reasonOf(error)}`); }

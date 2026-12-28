@@ -227,7 +227,8 @@ export class MachineHealthService extends EventEmitter {
       sampledAt: now,
       platform: process.platform,
       hostname: os.hostname(),
-      disk: !volumes.length && this.latest ? this.latest.disk : { level: worstLevel(volumes.map(volume => volume.level)), volumes },
+      disk: volumes.length ? { level: worstLevel(volumes.map(volume => volume.level)), volumes }
+        : this.latest?.disk ?? { level: 'unavailable', volumes },
       memory: { level: settleLevel(this.memoryHistory), source: memoryReading.source, detail: memoryReading.detail, ...memory, swapUsedBytes },
       cpuPercent,
       // A failed process read is not an empty table: keep the last figures, leak history and ignores.
@@ -240,16 +241,12 @@ export class MachineHealthService extends EventEmitter {
 
     const previous = this.latest;
     this.latest = snapshot;
-    if (previous) {
-      for (const kind of ['disk', 'memory'] as const) {
-        if (previous[kind].level !== snapshot[kind].level) {
-          this.emit('level-changed', { kind, level: snapshot[kind].level, previous: previous[kind].level } satisfies LevelChange);
-        }
-      }
-    } else {
-      for (const kind of ['disk', 'memory'] as const) {
-        if (snapshot[kind].level !== 'ok') this.emit('level-changed', { kind, level: snapshot[kind].level, previous: 'ok' } satisfies LevelChange);
-      }
+    for (const kind of ['disk', 'memory'] as const) {
+      const level = snapshot[kind].level;
+      if (level === 'unavailable') continue;
+      const last = previous?.[kind].level;
+      const baseline = !last || last === 'unavailable' ? 'ok' : last;
+      if (level !== baseline) this.emit('level-changed', { kind, level, previous: baseline } satisfies LevelChange);
     }
     this.emit('snapshot', snapshot);
     return snapshot;

@@ -10,6 +10,8 @@ import { remotePaneClientController } from '../daemon/client/remotePaneClient';
 import { followSavedMachines, registerNotifyHandlers, setMemberMachines, type NotifyMachines, tabTakesText, typeIntoLocalTab } from './notify';
 import { PaneError } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import type { ChatTabView } from '../../../shared/types/chatTab';
+import * as chatTabs from '../services/chatTabs';
 import { ConfigManager } from '../services/configManager';
 import { MachineConnections } from '../services/machineConnections';
 import { panelManager } from '../services/panelManager';
@@ -565,6 +567,29 @@ describe('Approvals items, through the registered handlers', () => {
     };
     return { configManager, registry, notify: registerNotifyHandlers(ipcMain, services, registry) };
   }
+
+  it('withdraws a waiting chat form as soon as prompts are disabled', async () => {
+    const registration = vi.spyOn(chatTabs, 'setChatTabNotify');
+    const pane = await startWithSessions();
+    try {
+      const view = {
+        panelId: 'tab', agent: 'claude', generation: 1, status: 'blocked', canAttachImages: false,
+        controls: [], commands: [], permissions: [], queue: [], messageCount: 0,
+        questions: [{ id: 'q', generation: 1, message: 'Colour?', schema: { properties: { colour: { type: 'string' } } } }],
+      } satisfies ChatTabView;
+      vi.spyOn(chatTabs.getChatTabManager(), 'view').mockReturnValue(view);
+      vi.spyOn(panelManager, 'getPanel').mockReturnValue({
+        id: 'tab', sessionId: 'worker', type: 'chat', title: 'Chat',
+        state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 },
+      });
+      registration.mock.calls.at(-1)?.[0]?.observe(view);
+      expect(pane.notify.snapshot().items).toMatchObject([{ state: 'waiting' }]);
+      await pane.configManager.updateConfig({ answerPromptsFromPane: false });
+      expect(pane.notify.snapshot().items).toMatchObject([{ state: 'expired', closed: { by: 'pane' } }]);
+    } finally {
+      pane.notify.dispose();
+    }
+  });
 
   it('keeps the cards of a tab paused while its Session has a repeating trigger on, and withdraws the cards of any other paused tab', async () => {
     sessionTriggers = [{ id: 'session-1', triggers: [{ enabled: true, cron: '30 7 * * *' }] }, { id: 'session-2', triggers: [{ enabled: false, cron: '0 9 * * *' }] }];

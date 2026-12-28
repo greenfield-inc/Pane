@@ -34,6 +34,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
   private struct Tap {
     let question: String
     let value: String
+    let revision: String?
     let reply: ([String: Any]) -> Void
     /// The JavaScript side has it: from here on it may reach the computer.
     var taken = false
@@ -140,7 +141,11 @@ final class WatchLink: NSObject, WCSessionDelegate {
     lock.lock()
     defer { lock.unlock() }
     for token in taps.keys { taps[token]?.taken = true }
-    return taps.map { ["token": $0.key, "question": $0.value.question, "value": $0.value.value] }
+    return taps.map { token, tap in
+      var answer = ["token": token, "question": tap.question, "value": tap.value]
+      answer["revision"] = tap.revision
+      return answer
+    }
   }
 
   /// Tells the watch what became of a tap. Does nothing for one already told.
@@ -197,7 +202,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
     }
     lock.lock()
     let known = taps[token] != nil
-    if !known { taps[token] = Tap(question: question, value: value, reply: replyHandler) }
+    if !known { taps[token] = Tap(question: question, value: value, revision: answer["revision"] as? String, reply: replyHandler) }
     lock.unlock()
     // The same tap delivered twice is one tap: the first delivery's reply answers it.
     if known { return }

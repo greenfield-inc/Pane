@@ -171,6 +171,24 @@ describe('GitStatusManager', () => {
       expect(gitStatusManager.getCachedStatus(mockSession.id)).toBeNull();
     });
 
+    it('updates merge readiness when PR details arrive during the fetch comparison', async () => {
+      vi.mocked(mockSessionManager.getAllSessions).mockReturnValue([partialMock<Session>(mockSession)]);
+      fastGetAheadBehind.mockResolvedValueOnce({ ahead: 2, behind: 0 });
+      expect((await gitStatusManager.getGitStatus(mockSession.id))?.isReadyToMerge).toBe(true);
+      vi.mocked(projectGitOutput).mockReturnValue('feature-branch\n');
+      projectGithubCommand.mockResolvedValue({
+        stdout: JSON.stringify([{ number: 31, url: 'https://github.com/example/repo/pull/31', state: 'OPEN' }]), stderr: '', exitCode: 0,
+      });
+      fastGetAheadBehind.mockImplementationOnce(async () => {
+        await gitStatusManager.lookupPrForPane(mockSession.id);
+        return { ahead: 2, behind: 1 };
+      }).mockResolvedValue({ ahead: 2, behind: 1 });
+      await gitStatusManager.refreshProjectAfterFetch(mockProject.path);
+      expect(gitStatusManager.getCachedStatus(mockSession.id)?.status).toMatchObject({
+        ahead: 2, behind: 1, state: 'diverged', isReadyToMerge: false, prNumber: 31,
+      });
+    });
+
     it('keeps a newer working tree status when the fetch time arrives late', async () => {
       vi.mocked(mockSessionManager.getAllSessions).mockReturnValue([partialMock<Session>(mockSession)]);
       await gitStatusManager.getGitStatus(mockSession.id);
