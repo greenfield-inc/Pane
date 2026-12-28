@@ -282,15 +282,16 @@ export class GitDiffManager {
       // Get current commit hash
       const beforeHash = await this.getCurrentCommitHash(worktreePath, commandRunner);
 
+      const untrackedFiles = await this.getUntrackedFiles(worktreePath, commandRunner);
       // Get diff of working directory vs HEAD
-      const diff = await this.getGitDiffString(worktreePath, commandRunner);
+      const diff = await this.getGitDiffString(worktreePath, commandRunner, untrackedFiles);
       console.log(`Captured diff length: ${diff.length}`);
 
       // Get changed files
-      const changedFiles = await this.getChangedFiles(worktreePath, commandRunner);
+      const changedFiles = await this.getChangedFiles(worktreePath, commandRunner, untrackedFiles);
 
       // Get diff stats
-      const stats = await this.getDiffStats(worktreePath, commandRunner);
+      const stats = await this.getDiffStats(worktreePath, commandRunner, untrackedFiles);
 
       this.logger?.verbose(`Captured diff: ${stats.filesChanged} files, +${stats.additions} -${stats.deletions}`);
       console.log(`Diff stats:`, stats);
@@ -600,7 +601,7 @@ export class GitDiffManager {
     return result;
   }
 
-  private async getGitDiffString(worktreePath: string, commandRunner: CommandRunner): Promise<string> {
+  private async getGitDiffString(worktreePath: string, commandRunner: CommandRunner, untrackedFiles: string[]): Promise<string> {
     try {
       // First check if we're in a valid git repository
       try {
@@ -620,7 +621,6 @@ export class GitDiffManager {
       console.log(`Git diff in ${worktreePath}: ${diff.length} characters`);
 
       // Get untracked files and create diff-like output for them
-      const untrackedFiles = await this.getUntrackedFiles(worktreePath, commandRunner);
       if (untrackedFiles.length > 0) {
         console.log(`Found ${untrackedFiles.length} untracked files`);
         const untrackedDiff = await this.createDiffForUntrackedFiles(worktreePath, untrackedFiles, commandRunner);
@@ -646,15 +646,12 @@ export class GitDiffManager {
     }
   }
 
-  private async getChangedFiles(worktreePath: string, commandRunner: CommandRunner): Promise<string[]> {
+  private async getChangedFiles(worktreePath: string, commandRunner: CommandRunner, untrackedFiles: string[]): Promise<string[]> {
     try {
       // Get tracked changed files
       const trackedOutput = (await commandRunner.execAsync('git diff --name-only HEAD', worktreePath)).stdout;
       const trackedFiles = trackedOutput.trim().split('\n').filter((f: string) => f.length > 0);
 
-      // Get untracked files
-      const untrackedFiles = await this.getUntrackedFiles(worktreePath, commandRunner);
-      
       // Combine both lists
       return [...trackedFiles, ...untrackedFiles];
     } catch {
@@ -673,14 +670,13 @@ export class GitDiffManager {
     }
   }
 
-  private async getDiffStats(worktreePath: string, commandRunner: CommandRunner): Promise<GitDiffStats> {
+  private async getDiffStats(worktreePath: string, commandRunner: CommandRunner, untrackedFiles: string[]): Promise<GitDiffStats> {
     try {
       const output = (await commandRunner.execAsync('git diff --stat HEAD', worktreePath)).stdout;
 
       const trackedStats = this.parseDiffStats(output);
 
       // Add stats for untracked files
-      const untrackedFiles = await this.getUntrackedFiles(worktreePath, commandRunner);
       if (untrackedFiles.length > 0) {
         let untrackedAdditions = 0;
         for (const file of untrackedFiles) {

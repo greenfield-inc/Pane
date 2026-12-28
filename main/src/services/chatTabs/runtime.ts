@@ -23,7 +23,7 @@ export interface ChatTabRuntimeOptions {
   generation: number;
   requestTimeoutMs?: number;
   onUpdate: (update: SessionUpdate) => void;
-  onState: (answeredPermission?: string) => void;
+  onState: (answeredPrompt?: string) => void;
   /** The agent started or ended a turn of its own; ending says how. */
   onOwnTurn?: (outcome: 'started' | 'end_turn' | 'cancelled' | 'error') => void;
   onExit: (exit: RuntimeExit) => void;
@@ -442,7 +442,7 @@ export class ChatTabRuntime {
     if (!pending) throw new PaneError('CHAT_QUESTION_ALREADY_ANSWERED', 'This question was already answered or withdrawn. Nothing was sent.', 'Look at the conversation for the agent\'s current question.');
     this.questionRequests.delete(id);
     pending.resolve(response);
-    this.options.onState();
+    this.options.onState(response.action === 'cancel' ? undefined : id);
   }
 
   async configure(configId: string, value: string): Promise<void> {

@@ -58,6 +58,35 @@ describe('NotifyService in-use poll', () => {
     vi.useRealTimers();
   });
 
+  it('stops listening to config changes when disposed', () => {
+    expect(configManager.listenerCount('config-updated')).toBe(1);
+    service.dispose();
+    expect(configManager.listenerCount('config-updated')).toBe(0);
+  });
+
+  it('starts fresh phone alerts for a card that left this machine and came back', async () => {
+    vi.stubEnv('PANE_APPROVALS_PUSH_AFTER_MS', '1000');
+    const queue = service.queue;
+    void queue.ask({ question: { ui: 'approve', title: 'Ready?' }, source: { name: 'feature', agent: 'Claude', paneId: 'p1', panelId: 'one' } });
+    await vi.advanceTimersByTimeAsync(1100);
+    const [id] = queue.snapshot().queue;
+    const revision = { asked: 'When?', whatChanged: 'Added timing', context: 'Tomorrow' };
+    const now = Date.now();
+    void queue.update({ panelId: 'one' }, id, revision);
+    await vi.advanceTimersByTimeAsync(10);
+    const { carried } = queue.takeForMove('move', [id], 'studio');
+    await vi.advanceTimersByTimeAsync(10);
+    onQuestion.mockClear();
+    queue.takeIn([{ ...carried[0], pushed: false, readyAgain: undefined, createdAt: now }]);
+    await vi.advanceTimersByTimeAsync(10);
+    vi.setSystemTime(now);
+    void queue.update({ panelId: 'one' }, id, revision);
+    await vi.advanceTimersByTimeAsync(10);
+    queue.run({ type: 'answer', id, answer: { approved: true }, version: 3 });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(onQuestion.mock.calls.map(([event]) => event.open)).toEqual([true]);
+  });
+
   it('cancels only the answered phone alert even if sharing the answer fails', async () => {
     vi.stubEnv('PANE_APPROVALS_PUSH_AFTER_MS', '1000');
     for (const panelId of ['one', 'two']) {

@@ -827,8 +827,8 @@ export interface NotifyQuestionAnswer {
 /**
  * The person's answer to a waiting item. `version` is the item's version on the screen that sent
  * it: the machine holding the item refuses the answer when the asker has updated the item since
- * (`NOTIFY_CHANGED_CODE`). A sender from before versions were sent leaves it out, and is not
- * checked; `{ answers }` is refused without it.
+ * (`NOTIFY_CHANGED_CODE`). Older senders may omit the version on the original card.
+ * Per-question `{ answers }` always require it.
  */
 export interface NotifyAnswerCommand {
   type: 'answer';

@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatTabView } from '../../../../shared/types/chatTab';
 import type { NotifyQuestion, NotifyResult } from '../../../../shared/types/notify';
-import { ChatTabNotifyBridge, type ChatPromptQueue } from './notifyBridge';
+import { ChatTabNotifyBridge, type ChatTabNotifyOptions } from './notifyBridge';
 
 function fakeQueue() {
   const asked: Array<{ id: string; question: NotifyQuestion; answer: (result: NotifyResult) => void }> = [];
   const settled: Array<[string, string]> = [];
   const actors: string[] = [];
-  const queue: ChatPromptQueue = {
+  const queue: ChatTabNotifyOptions['queue'] = {
+    withdraw: (id, reason) => settled.push([id, reason]),
     ask: request => new Promise(resolve => asked.push({ ...request, answer: resolve })),
     settle: (id, summary, by) => { if (by) actors.push(by); settled.push([id, summary]); const entry = asked.find(item => item.id === id); entry?.answer({ unavailable: summary, next: '' }); },
   };
@@ -37,6 +38,21 @@ describe('chat tab prompts in Notify', () => {
     expect(answers).toEqual(['always']);
   });
 
+  it('drops an answer when prompts turn off before the queue delivers it', async () => {
+    const { queue, asked } = fakeQueue();
+    let enabled = true;
+    const answers: unknown[] = [];
+    const bridge = new ChatTabNotifyBridge({
+      queue, enabled: () => enabled, source: () => ({ name: 'pane', agent: 'Claude' }),
+      sendMessage: () => undefined, answerPermission: () => undefined, answerQuestion: (_panel, _id, answer) => answers.push(answer),
+    });
+    bridge.observe({ ...base, questions: [colour] });
+    asked[0].answer({ answer: 'Blue' });
+    enabled = false;
+    await settle();
+    expect(answers).toEqual([]);
+  });
+
   it('closes the card when the chat answered first', () => {
     const { queue, settled, actors } = fakeQueue();
     const bridge = new ChatTabNotifyBridge({ sendMessage: () => undefined, queue, enabled: () => true, source: () => ({ name: 'pane', agent: 'Claude' }), answerPermission: () => { throw new Error('should not answer'); }, answerQuestion: () => undefined });
@@ -44,6 +60,26 @@ describe('chat tab prompts in Notify', () => {
     bridge.observe({ ...base, status: 'working', permissions: [] }, permission.id);
     expect(settled).toEqual([['chat:p1:1:p1', 'Answered in the chat']]);
     expect(actors).toEqual(['you']);
+  });
+
+  it('ends unanswered questions only for the affected tab, including when prompts are disabled', () => {
+    const { queue, settled, actors } = fakeQueue();
+    let enabled = true;
+    const bridge = new ChatTabNotifyBridge({
+      queue, enabled: () => enabled, source: () => ({ name: 'pane', agent: 'Claude' }),
+      sendMessage: () => undefined, answerPermission: () => undefined, answerQuestion: () => undefined,
+    });
+    for (const panelId of ['p1', 'p1:other', 'p10']) bridge.observe({ ...base, panelId, questions: [colour] });
+    bridge.forget('p1');
+    bridge.observe({ ...base, panelId: 'p1:other', status: 'stopped' });
+    enabled = false;
+    bridge.observe({ ...base, panelId: 'p10', questions: [colour] });
+    expect(settled).toEqual([
+      ['chat:p1:1:q1', 'The chat tab closed'],
+      ['chat:p1:other:1:q1', 'The question ended'],
+      ['chat:p10:1:q1', 'The question ended'],
+    ]);
+    expect(actors).toEqual(['pane', 'pane', 'pane']);
   });
 
   it('asks a single-choice question and answers with the chosen value, or a typed answer in its own words', async () => {
@@ -151,7 +187,7 @@ describe('chat tab prompts in Notify', () => {
     asked[0].answer({ answer: 'one' });
     await settle();
     expect(asked).toHaveLength(2);
-    bridge.observe({ ...base, status: 'working', questions: [] });
+    bridge.observe({ ...base, status: 'working', questions: [] }, form.id);
     expect(settled).toEqual([[asked[1].id, 'Answered in the chat']]);
     await settle();
     expect(asked).toHaveLength(2);

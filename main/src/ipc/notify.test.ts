@@ -10,6 +10,8 @@ import { remotePaneClientController } from '../daemon/client/remotePaneClient';
 import { followSavedMachines, registerNotifyHandlers, setMemberMachines, type NotifyMachines, tabTakesText, typeIntoLocalTab } from './notify';
 import { PaneError } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import type { ChatTabView } from '../../../shared/types/chatTab';
+import * as chatTabs from '../services/chatTabs';
 import { ConfigManager } from '../services/configManager';
 import { MachineConnections } from '../services/machineConnections';
 import { panelManager } from '../services/panelManager';
@@ -104,7 +106,7 @@ describe('Notify across machines, through the registered handlers', () => {
     host.notify.dispose();
   });
 
-  it('refuses an answer another device gives to a version its asker has since updated, and takes one that names no version', async () => {
+  it('accepts only the current version from another device after an update', async () => {
     const host = await startPane();
     const caller = { cwd: '/repo/api' };
     const asked = host.registry.invoke<NotifyResult>('runpane:notify', [{ ui: 'approve', title: 'Approve plan v1?', context: 'Retry queue with backoff.', compact: { headline: 'Approve plan v1?' }, caller }]);
@@ -124,9 +126,10 @@ describe('Notify across machines, through the registered handlers', () => {
       .rejects.toMatchObject({ code: 'ERR_NOTIFY_CHANGED', next: 'Review the new version, then answer again.' });
     expect((await host.registry.invoke<NotifySharedState>('notify:remote-snapshot', [])).items[0].state).toBe('waiting');
 
-    // A phone from before answers named a version is taken as before.
+    await expect(host.registry.invoke('notify:remote-command', [{ type: 'answer', id, answer: { approved: true } }, { device: 'parsa-air' }]))
+      .rejects.toMatchObject({ code: 'ERR_NOTIFY_CHANGED' });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    await host.registry.invoke('notify:remote-command', [{ type: 'answer', id, answer: { approved: true } }, { device: 'parsa-air' }]);
+    await host.registry.invoke('notify:remote-command', [{ type: 'answer', id, answer: { approved: true }, version: 2 }, { device: 'parsa-air' }]);
     await vi.advanceTimersByTimeAsync(3_000);
     vi.useRealTimers();
     expect(await updated).toEqual({ approved: true });
@@ -564,6 +567,29 @@ describe('Approvals items, through the registered handlers', () => {
     };
     return { configManager, registry, notify: registerNotifyHandlers(ipcMain, services, registry) };
   }
+
+  it('withdraws a waiting chat form as soon as prompts are disabled', async () => {
+    const registration = vi.spyOn(chatTabs, 'setChatTabNotify');
+    const pane = await startWithSessions();
+    try {
+      const view = {
+        panelId: 'tab', agent: 'claude', generation: 1, status: 'blocked', canAttachImages: false,
+        controls: [], commands: [], permissions: [], queue: [], messageCount: 0,
+        questions: [{ id: 'q', generation: 1, message: 'Colour?', schema: { properties: { colour: { type: 'string' } } } }],
+      } satisfies ChatTabView;
+      vi.spyOn(chatTabs.getChatTabManager(), 'view').mockReturnValue(view);
+      vi.spyOn(panelManager, 'getPanel').mockReturnValue({
+        id: 'tab', sessionId: 'worker', type: 'chat', title: 'Chat',
+        state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 },
+      });
+      registration.mock.calls.at(-1)?.[0]?.observe(view);
+      expect(pane.notify.snapshot().items).toMatchObject([{ state: 'waiting' }]);
+      await pane.configManager.updateConfig({ answerPromptsFromPane: false });
+      expect(pane.notify.snapshot().items).toMatchObject([{ state: 'expired', closed: { by: 'pane' } }]);
+    } finally {
+      pane.notify.dispose();
+    }
+  });
 
   it('keeps the cards of a tab paused while its Session has a repeating trigger on, and withdraws the cards of any other paused tab', async () => {
     sessionTriggers = [{ id: 'session-1', triggers: [{ enabled: true, cron: '30 7 * * *' }] }, { id: 'session-2', triggers: [{ enabled: false, cron: '0 9 * * *' }] }];

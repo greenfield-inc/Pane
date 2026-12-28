@@ -277,7 +277,7 @@ describe('NotifyQueue replies (the reply contract)', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(typed).toEqual([['orch', 'reply: Q-20 → "Why now?" (by you)']]);
     expect(item(queue, 'q20')).toMatchObject({ state: 'waiting', version: 2 });
-    queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'Tomorrow' } });
+    queue.run({ type: 'answer', id: 'q20', version: 2, answer: { picks: [], text: 'Tomorrow' } });
     await expect(revised).resolves.toMatchObject({ reply: 'Tomorrow' });
   });
 
@@ -311,7 +311,7 @@ describe('NotifyQueue replies (the reply contract)', () => {
       expect(item(queue, 'q20')?.readyAgain).toBeDefined();
       expect(item(queue, 'q20')?.answerSummary).toBeUndefined();
       expect(queue.snapshot().queue).toContain('q20');
-      queue.run({ type: 'answer', id: 'q20', answer: { picks: ['Yes, turn it on', 'One train'] } });
+      queue.run({ type: 'answer', id: 'q20', version: 2, answer: { picks: ['Yes, turn it on', 'One train'] } });
       await vi.advanceTimersByTimeAsync(3_000);
       await expect(updated).resolves.toEqual({ answer: 'Yes, turn it on · One train', answers: ['Yes, turn it on', 'One train'] });
       queue.dispose();
@@ -333,7 +333,7 @@ describe('NotifyQueue replies (the reply contract)', () => {
     expect(queue.took({}, result.replyId, 'question')).toMatchObject({ took: 'question', id: 'q50' });
     const updated = queue.update({}, result.replyId, { asked: 'What goes in it?', whatChanged: 'Listed the commits', context: 'Eight commits since 2.4.215.' });
     expect(item(queue, 'q50')).toMatchObject({ version: 2, context: 'Eight commits since 2.4.215.' });
-    queue.run({ type: 'answer', id: 'q50', answer: { picks: ['Tag it'] } });
+    queue.run({ type: 'answer', id: 'q50', version: 2, answer: { picks: ['Tag it'] } });
     await vi.advanceTimersByTimeAsync(3_000);
     await expect(updated).resolves.toEqual({ answer: 'Tag it' });
   });
@@ -393,7 +393,7 @@ describe('NotifyQueue replies (the reply contract)', () => {
     queue.update({ panelId: 'orch' }, 'Q-20', { asked: '', whatChanged: 'Two more items' });
     expect(item(queue, 'q20')).toMatchObject({ version: 2, revision: { asked: '', whatChanged: ['Two more items'] } });
 
-    queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'Which two?' } });
+    queue.run({ type: 'answer', id: 'q20', version: 2, answer: { picks: [], text: 'Which two?' } });
     await vi.advanceTimersByTimeAsync(1);
     // The reader got the words, so it must say what it answers; the refusal still shows them (#1464).
     expect(() => queue.update({ panelId: 'orch' }, 'Q-20', { asked: ' ', whatChanged: 'Named them' })).toThrow(/has a question the person typed: "Which two\?", and this update didn't say what it was/);
@@ -465,7 +465,7 @@ describe('NotifyQueue replies (the reply contract)', () => {
     expect(queue.snapshot().queue).toContain('q20');
     expect(queue.snapshot().strip).toMatchObject({ kind: 'updated', itemId: 'q20' });
 
-    queue.run({ type: 'answer', id: 'q20', answer: { picks: ['Yes, and turn it off after my test', 'One train'] } });
+    queue.run({ type: 'answer', id: 'q20', version: 2, answer: { picks: ['Yes, and turn it off after my test', 'One train'] } });
     await vi.advanceTimersByTimeAsync(3_000);
     await expect(updated).resolves.toEqual({ answer: 'Yes, and turn it off after my test · One train', answers: ['Yes, and turn it off after my test', 'One train'] });
     expect(item(queue, 'q20')?.readyAgain).toBeUndefined();
@@ -533,6 +533,14 @@ describe('NotifyQueue replies (the reply contract)', () => {
     expect(item(queue, 'q20')).toMatchObject({ state: 'answered', answerSummary: 'Green', reply: { state: 'answer' } });
   });
 
+  it('ends an already cancelled relay while the worker keeps waiting', async () => {
+    const queue = queueWith();
+    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-21: which region?', source: worker, at: Date.now() });
+    const result = await queue.ask({ relays: 'in-1', question: { ui: 'ask', title: 'Q-21: which region?' }, source: orchestrator }, AbortSignal.abort());
+    expect(result).toMatchObject({ waiting: true, id: 'in-1' });
+    expect(item(queue, 'in-1')?.state).toBe('waiting');
+  });
+
   it('J10: a reply on a relayed worker question reaches the worker\'s tab and answers the relay call, like a pick', async () => {
     const queue = queueWith();
     queue.addWorkerQuestion({ id: 'in-1', question: 'Q-21: which region?', source: worker, at: Date.now() });
@@ -569,7 +577,7 @@ describe('NotifyQueue replies (the reply contract)', () => {
     // The orchestrator acks the answer its relay returned: the reopened card stays.
     queue.endWorkerQuestion('in-1', 'its orchestrator dealt with it', true);
     expect(item(queue, 'in-1')?.state).toBe('waiting');
-    queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'eu-west' } });
+    queue.run({ type: 'answer', id: 'in-1', version: 2, answer: { picks: [], text: 'eu-west' } });
     await vi.advanceTimersByTimeAsync(1);
     expect(item(queue, 'in-1')).toMatchObject({ state: 'answered', answerSummary: 'eu-west' });
     expect(typed).toContainEqual(['orch', 'correction: Q-21 → eu-west (by you)']);
@@ -583,7 +591,7 @@ describe('NotifyQueue replies (the reply contract)', () => {
     await vi.advanceTimersByTimeAsync(1);
     void queue.update({ panelId: 'w1' }, 'Q-21', { asked: 'what is latency like in eu-west?', whatChanged: 'Added latency per region' });
     tabs.set('w1', 'busy');
-    queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'eu-west then' } });
+    queue.run({ type: 'answer', id: 'in-1', version: 2, answer: { picks: [], text: 'eu-west then' } });
     await vi.advanceTimersByTimeAsync(1);
     expect(item(queue, 'in-1')?.reply?.state).toBe('reading');
     queue.endWorkerQuestion('in-1', 'its orchestrator dealt with it', true);
@@ -600,7 +608,7 @@ describe('NotifyQueue replies (the reply contract)', () => {
     await vi.advanceTimersByTimeAsync(1);
     await expect(relay).resolves.toMatchObject({ reply: 'what is latency like?' });
     const updated = queue.update({ panelId: 'orch' }, 'Q-21', { asked: 'what is latency like?', whatChanged: 'Added latency per region' });
-    queue.run({ type: 'answer', id: 'in-1', answer: { picks: ['eu'] } });
+    queue.run({ type: 'answer', id: 'in-1', version: 2, answer: { picks: ['eu'] } });
     await vi.advanceTimersByTimeAsync(3_000);
     await expect(updated).resolves.toEqual({ answer: 'eu' });
     expect(typed.filter(([panel]) => panel === 'orch')).toEqual([]);
@@ -623,7 +631,7 @@ describe('NotifyQueue replies (the reply contract)', () => {
     void next.then((value) => { settled = value; });
     await vi.advanceTimersByTimeAsync(1);
     expect(settled).toBeUndefined();
-    queue.run({ type: 'answer', id: 'q20', answer: { picks: ['Yes, turn it on', 'One train'] } });
+    queue.run({ type: 'answer', id: 'q20', version: 2, answer: { picks: ['Yes, turn it on', 'One train'] } });
     await vi.advanceTimersByTimeAsync(3_000);
     await expect(next).resolves.toEqual({ answer: 'Yes, turn it on · One train', answers: ['Yes, turn it on', 'One train'] });
   });

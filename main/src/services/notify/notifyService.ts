@@ -235,7 +235,7 @@ export class NotifyService {
       this.syncInUsePoll();
     });
     this.queue.on('chime', () => this.sendToMainWindow('notify:chime'));
-    deps.configManager.on('config-updated', (config: AppConfig) => {
+    const onConfigUpdated = (config: AppConfig) => {
       const homeSkill = isPaneHomeSkillEnabled(config);
       const homeSkillChanged = homeSkill !== this.homeSkill;
       this.homeSkill = homeSkill;
@@ -252,7 +252,9 @@ export class NotifyService {
       this.lastAppearance = appearance;
       this.windows.destroy();
       this.scheduleBroadcast();
-    });
+    };
+    deps.configManager.on('config-updated', onConfigUpdated);
+    this.stoppers.push(() => deps.configManager.off('config-updated', onConfigUpdated));
     this.applyShortcut(this.lastSettings);
     this.syncInstructions(this.lastSettings.enabled);
     if (deps.inbox) {
@@ -1010,9 +1012,11 @@ export class NotifyService {
       // Only an alert that went out needs taking back.
       if (this.pushed.delete(item.id) || item.pushed) onQuestion({ item, open: false });
     }
-    for (const [id, timer] of this.pushTimers) {
-      if (state.items.some(item => item.id === id)) continue;
-      clearTimeout(timer);
+    for (const id of previous.keys()) {
+      if (this.lastStates.has(id)) continue;
+      this.readyAgainSeen.delete(id);
+      this.pushed.delete(id);
+      clearTimeout(this.pushTimers.get(id));
       this.pushTimers.delete(id);
     }
   }

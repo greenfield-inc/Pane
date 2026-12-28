@@ -1,3 +1,4 @@
+import * as baseRefresh from '../worktreeBaseRefresh';
 import os from 'os';
 import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest';
 import { GitStatusManager } from '../gitStatusManager';
@@ -156,6 +157,53 @@ describe('GitStatusManager', () => {
       const statuses = await Promise.all(Array.from({ length: 12 }, () => gitStatusManager.getGitStatus(mockSession.id)));
       expect(fastCheckWorkingDirectory).toHaveBeenCalledTimes(1);
       expect(statuses.every(status => status?.state === 'clean')).toBe(true);
+    });
+
+    it.each(['fetch', 'main'])('discards a %s comparison when the Pane leaves the cache', async source => {
+      vi.mocked(mockSessionManager.getAllSessions).mockReturnValue([partialMock<Session>(mockSession)]);
+      await gitStatusManager.getGitStatus(mockSession.id);
+      fastGetAheadBehind.mockImplementationOnce(async () => {
+        gitStatusManager.clearSessionCache(mockSession.id);
+        return { ahead: 0, behind: 1 };
+      });
+      if (source === 'fetch') await gitStatusManager.refreshProjectAfterFetch(mockProject.path);
+      else await gitStatusManager.updateProjectGitStatusAfterMainUpdate(mockProject.id);
+      expect(gitStatusManager.getCachedStatus(mockSession.id)).toBeNull();
+    });
+
+    it('updates merge readiness when PR details arrive during the fetch comparison', async () => {
+      vi.mocked(mockSessionManager.getAllSessions).mockReturnValue([partialMock<Session>(mockSession)]);
+      fastGetAheadBehind.mockResolvedValueOnce({ ahead: 2, behind: 0 });
+      expect((await gitStatusManager.getGitStatus(mockSession.id))?.isReadyToMerge).toBe(true);
+      vi.mocked(projectGitOutput).mockReturnValue('feature-branch\n');
+      projectGithubCommand.mockResolvedValue({
+        stdout: JSON.stringify([{ number: 31, url: 'https://github.com/example/repo/pull/31', state: 'OPEN' }]), stderr: '', exitCode: 0,
+      });
+      fastGetAheadBehind.mockImplementationOnce(async () => {
+        await gitStatusManager.lookupPrForPane(mockSession.id);
+        return { ahead: 2, behind: 1 };
+      }).mockResolvedValue({ ahead: 2, behind: 1 });
+      await gitStatusManager.refreshProjectAfterFetch(mockProject.path);
+      expect(gitStatusManager.getCachedStatus(mockSession.id)?.status).toMatchObject({
+        ahead: 2, behind: 1, state: 'diverged', isReadyToMerge: false, prNumber: 31,
+      });
+    });
+
+    it('keeps a newer working tree status when the fetch time arrives late', async () => {
+      vi.mocked(mockSessionManager.getAllSessions).mockReturnValue([partialMock<Session>(mockSession)]);
+      await gitStatusManager.getGitStatus(mockSession.id);
+      const fetched = vi.spyOn(baseRefresh, 'lastBaseFetchedAt').mockImplementationOnce(async () => {
+        gitStatusManager.clearSessionCache(mockSession.id);
+        fastCheckWorkingDirectory.mockResolvedValueOnce({ ...cleanIndexStatus, hasModified: true });
+        await gitStatusManager.getGitStatus(mockSession.id);
+        return 1000;
+      });
+      try {
+        await gitStatusManager.refreshProjectAfterFetch(mockProject.path);
+        expect(gitStatusManager.getCachedStatus(mockSession.id)?.status.state).toBe('modified');
+      } finally {
+        fetched.mockRestore();
+      }
     });
 
     it('bounds simultaneous comparisons after main changes', async () => {

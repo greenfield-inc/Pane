@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +14,19 @@ function spool(): string {
 }
 
 describe('chat tab transcript', () => {
+  it('keeps intact records and recent messages readable after spool damage', () => {
+    const file = spool();
+    const transcript = new ChatTranscript('panel', 1, { spoolFile: file, windowMessages: 1 });
+    for (const id of ['first', 'second', 'third', 'recent']) transcript.userMessage(id, [{ type: 'text', text: id }]);
+    const data = readFileSync(file);
+    data[0] = 0;
+    writeFileSync(file, data.subarray(0, -5));
+    expect(transcript.history(4, 4).map(message => message.id)).toEqual(['user:second', 'user:recent']);
+    expect([...transcript.all()].map(message => message.id)).toEqual(['user:second', 'user:recent']);
+    rmSync(file);
+    expect(transcript.history(4, 4).map(message => message.id)).toEqual(['user:recent']);
+  });
+
   it('keeps end cursors off the prompt and respects revoked forks in older history', () => {
     const transcript = new ChatTranscript('panel', 1, { spoolFile: spool(), windowMessages: 1 });
     transcript.userMessage('ask', [{ type: 'text', text: 'First' }]);

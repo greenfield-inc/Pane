@@ -345,15 +345,16 @@ export class GitStatusManager extends EventEmitter {
     try {
       const comparisonBranch = await this.worktreeManager.getSessionComparisonBranch(session, ctx);
       const { ahead, behind } = await this.dependencies.fastGetAheadBehind(session.worktreePath, comparisonBranch, ctx.commandRunner.wslContext);
+      if (this.cache[session.id] !== cached) return;
       if (ahead !== cached.status.ahead || behind !== cached.status.behind) {
         // Not refreshSessionGitStatus: the change is already known, so nothing is left to debounce.
         const status = await this.fetchGitStatus(session.id);
-        if (status) this.emitThrottled(session.id, 'updated', this.updateCache(session.id, status));
+        if (status && this.cache[session.id] === cached) this.emitThrottled(session.id, 'updated', this.updateCache(session.id, status));
         return;
       }
       const fetchedAt = await lastBaseFetchedAt(ctx.project.path, comparisonBranch, ctx.commandRunner);
       const lastFetchedAt = fetchedAt === undefined ? undefined : new Date(fetchedAt).toISOString();
-      if (lastFetchedAt === cached.status.lastFetchedAt) return;
+      if (this.cache[session.id] !== cached || lastFetchedAt === cached.status.lastFetchedAt) return;
       const updatedStatus = { ...cached.status, lastFetchedAt };
       this.updateCache(session.id, updatedStatus);
       this.emitThrottled(session.id, 'updated', updatedStatus);
@@ -439,10 +440,9 @@ export class GitStatusManager extends EventEmitter {
                 const comparisonBranch = await this.worktreeManager.getSessionComparisonBranch(session, ctx);
                 const { ahead, behind } = await this.dependencies.fastGetAheadBehind(session.worktreePath, comparisonBranch, ctx.commandRunner.wslContext);
                 
-                const updatedStatus = { ...cached.status };
-                updatedStatus.ahead = ahead;
-                updatedStatus.behind = behind;
-                
+                if (this.cache[session.id] !== cached) return;
+                const updatedStatus = { ...cached.status, ahead, behind };
+
                 // Update cache and emit
                 this.updateCache(session.id, updatedStatus);
                 this.emitThrottled(session.id, 'updated', updatedStatus);
@@ -858,8 +858,10 @@ export class GitStatusManager extends EventEmitter {
   }
 
   private applyPrResult(sessionId: string, prData: PrData | undefined): void {
-    const currentStatus = this.cache[sessionId]?.status;
-    if (!currentStatus) return;
+    // In-flight Git comparisons use the entry's identity to detect a newer scan.
+    const entry = this.cache[sessionId];
+    if (!entry) return;
+    const currentStatus = entry.status;
 
     if (prData?.prNumber !== undefined) {
       if (
@@ -879,12 +881,8 @@ export class GitStatusManager extends EventEmitter {
           prIsDraft: prData.prIsDraft,
           prBody: prData.prBody
         };
-        const lastChecked = this.cache[sessionId].lastChecked;
-        this.cache[sessionId] = {
-          status: enrichedStatus,
-          lastChecked
-        };
-        this.persistCachedStatus(sessionId, enrichedStatus, lastChecked);
+        entry.status = enrichedStatus;
+        this.persistCachedStatus(sessionId, enrichedStatus, entry.lastChecked);
         this.emit('git-status-updated', sessionId, enrichedStatus);
       }
       return;
@@ -892,12 +890,8 @@ export class GitStatusManager extends EventEmitter {
 
     if (currentStatus.prNumber !== undefined) {
       const clearedStatus = this.clearPrFields(currentStatus);
-      const lastChecked = this.cache[sessionId].lastChecked;
-      this.cache[sessionId] = {
-        status: clearedStatus,
-        lastChecked
-      };
-      this.persistCachedStatus(sessionId, clearedStatus, lastChecked);
+      entry.status = clearedStatus;
+      this.persistCachedStatus(sessionId, clearedStatus, entry.lastChecked);
       this.emit('git-status-updated', sessionId, clearedStatus);
     }
   }
