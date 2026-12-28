@@ -212,6 +212,8 @@ test('a new tab a page opens arrives as it would in Chrome', async ({ baseURL })
       await page.keyboard.type('4242 a5');
       await page.keyboard.press('Backspace');
       await page.keyboard.press('Backspace');
+      // Keys and pasted text reach the page by separate routes, so a paste within milliseconds of a key can overtake it.
+      await value('card').toBe('4242 ');
       await page.keyboard.insertText('4242');
       await value('card').toBe('4242 4242');
     }
