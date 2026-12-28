@@ -193,10 +193,10 @@ async function runOnMachine(machineQuery: string, command: string[]): Promise<nu
   const parsed = parseRunpaneArgs(command);
   if (parsed.command === 'help' && parsed.helpTopic?.startsWith('browser')) return main(command);
   if (parsed.command === 'browser signed-in') {
-    throw new RunpaneError('ERR_BROWSER_LOCAL_ONLY', 'Run the sign-in check here to include your other computers. Nothing ran.', SIGN_IN_CHECK);
+    throw new RunpaneError('ERR_BROWSER_LOCAL_ONLY', `Run the sign-in check on ${os.hostname()} to include ${machineQuery}. Nothing ran.`, SIGN_IN_CHECK);
   }
   if (parsed.command.startsWith('browser ')) {
-    throw new RunpaneError('ERR_BROWSER_LOCAL_ONLY', 'Browser actions need a tab in a Pane on the computer running the command. Nothing ran.', browserWorkspaceNext(machineQuery));
+    throw new RunpaneError('ERR_BROWSER_LOCAL_ONLY', `This agent runs on ${os.hostname()}. To drive a page hosted on ${machineQuery}, run an agent in a Pane there. Nothing ran.`, browserWorkspaceNext(machineQuery));
   }
   if (THIS_MACHINE_ONLY.has(parsed.command)) {
     throw new Error(`runpane ${parsed.command} runs on this machine only. On ${machineQuery}, use: runpane workspace ${machineQuery} exec -- runpane ${command.join(' ')}`);

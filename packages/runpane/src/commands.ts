@@ -79,6 +79,7 @@ export interface ParsedArgs {
   worktreeFolder?: string;
   openIdeCommand?: string;
   systemPrompt?: string;
+  extraDirectories?: string;
   clear?: string[];
   /** `--env`, repeatable: `VAR=NAME` for secrets exec, a JSON array of variables for repos update. */
   envArgs?: string[];
@@ -1483,6 +1484,10 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
     parsed.openIdeCommand = value;
     return;
   }
+  if (flag === '--extra-directories') {
+    parsed.extraDirectories = value;
+    return;
+  }
   if (flag === '--system-prompt') {
     parsed.systemPrompt = value;
     return;
@@ -1974,7 +1979,7 @@ function splitInlineValues(rawArgs: string[]): SplitArgs {
   return { args, literalValues };
 }
 
-const REPO_SETTING_FLAGS = ['--build-script', '--run-script', '--archive-script', '--worktree-folder', '--open-ide-command', '--system-prompt'];
+const REPO_SETTING_FLAGS = ['--build-script', '--run-script', '--archive-script', '--worktree-folder', '--open-ide-command', '--system-prompt', '--extra-directories'];
 
 function readValue(args: string[], index: number, flag: string, literalValues: Set<number>): string {
   const value = args[index];

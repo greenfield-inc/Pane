@@ -16,6 +16,7 @@ let container: HTMLDivElement;
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('electronAPI', {
+    dialog: { openDirectory: async () => ({ success: true, data: '/shared library' }) },
     sessions: { create },
     config: { getSessionPreferences: async () => ({ success: true, data: { showAdvanced: true } }) },
     projects: {
@@ -60,6 +61,22 @@ it('saves Auto for just this repository', async () => {
   await chooseAuto();
   await act(async () => Array.from(document.querySelectorAll('button')).find(button => button.textContent.includes('Save Changes'))!.click());
   expect(update).toHaveBeenCalledWith('7', { default_permission_mode: 'auto' });
+});
+
+it('adds a read-only folder, changes its access and removes an existing folder in Project Settings', async () => {
+  const saved = { ...project, extra_directories: [{ path: '/old', editable: true }] };
+  await act(async () => root.render(<ProjectSettings project={saved} isOpen onClose={() => {}} onUpdate={() => {}} onDelete={() => {}} />));
+  const click = (label: string) => act(async () => Array.from(document.querySelectorAll('button')).find(button => button.textContent.includes(label))!.click());
+  await click('Add folder');
+  const access = document.querySelector<HTMLSelectElement>('select[aria-label="Access to /shared library"]')!;
+  expect(access.value).toBe('read');
+  await act(async () => {
+    access.value = 'edit';
+    access.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Remove /old"]')!.click());
+  await click('Save Changes');
+  expect(update).toHaveBeenCalledWith('7', { extra_directories: [{ path: '/shared library', editable: true }] });
 });
 
 it('submits Auto with the new Pane', async () => {

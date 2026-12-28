@@ -68,6 +68,28 @@ const turnEnds = (view: ChatTabView) => view.transcript?.messages.flatMap(messag
 const newTab = (cwd: string): ChatPanelState => ({ agent: 'claude', launch: { kind: 'agent' }, cwd, status: 'starting' });
 
 describe('chat tab manager', () => {
+  it.each(['claude', 'codex'] as const)('sends project access to the %s adapter and names skipped folders', async agent => {
+    const { manager, store, directory } = harness(undefined, {}, undefined, {
+      projectFolders: async () => ({
+        folders: [{ path: '/reference', editable: false }, { path: '/shared lib', editable: true }],
+        warnings: ['Skipped /gone'],
+      }),
+    });
+    store.add('p1', { ...newTab(directory), agent });
+    await manager.ensure('p1');
+    expect(manager.view('p1').notice).toContain('/gone');
+    manager.send('p1', { operationId: 'a', text: 'caps' });
+    await expect.poll(() => manager.receipt('p1', 'a')?.state).toBe('completed');
+    const caps = JSON.parse(replyText(manager.view('p1')));
+    if (agent === 'claude') {
+      expect(caps.meta.claudeCode.options.settings.permissions).toEqual({
+        additionalDirectories: ['/reference', '/shared lib'], deny: ['Edit(//reference/**)'],
+      });
+    } else {
+      expect(caps.directories).toEqual(['/shared lib']);
+    }
+  });
+
   it('offers a prediction only on idle views, never in the transcript or across /clear', async () => {
     const { manager, store, directory, states } = harness();
     store.add('p1', newTab(directory));

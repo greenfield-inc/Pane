@@ -805,7 +805,6 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
             disabled: !externalUrl,
             onClick: handleOpenExternal,
           },
-          ...(onViewLive ? [{ label: "View live from the agent's computer", icon: Radio, title: 'Show the page live from the computer the agent works on', onClick: onViewLive }] : []),
           ...(sourceFile ? [{ label: 'Open file in the editor', icon: FileCode, title: `Open ${sourceFile} in the editor`, onClick: handleViewSource }] : []),
           ...(download.name && !readOnlyHost ? [{ label: 'Download', icon: Download, title: `Download ${download.name}`, busy: download.busy, disabled: download.busy, onClick: () => void download.save() }] : []),
         ]}
@@ -826,6 +825,14 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
       />
       {download.error}
 
+      {onViewLive && (
+        <div className="flex flex-shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border-primary bg-bg-chrome px-3 py-1 text-xs text-text-secondary">
+          <span className="min-w-0 basis-56 grow break-words">Sign-ins here stay on this computer. To sign in on {remoteRuntime.connectionState.activeProfileLabel ?? 'the host'}, choose View live, then Take over.</span>
+          <button type="button" onClick={onViewLive} className="flex flex-shrink-0 items-center gap-1 text-interactive hover:text-interactive-hover" data-testid="browser-view-live">
+            <Radio className="h-3 w-3" />View live
+          </button>
+        </div>
+      )}
       {/* Error feedback */}
       {urlError && (
         <div className="text-xs text-red-500 px-2 py-1 bg-bg-primary border-b border-border-primary">
@@ -900,7 +907,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
           />}
           </SkeletonSwap>
 
-          <AgentOverlay panelId={panel.id} driver={driver} />
+          {(onHost || driver?.by === 'person') && <AgentOverlay panelId={panel.id} driver={driver} />}
 
           {/* DevTools resize handle + placeholder div (overlaid by WebContentsView from main process) */}
           {devToolsOpen && (

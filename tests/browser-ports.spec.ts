@@ -150,7 +150,7 @@ for (const [list, url] of [['the list of a new tab', ''], ['the open Ports menu'
     await expect(page.getByTitle('Open localhost:5173')).toBeVisible();
     const asks = () => page.evaluate(() => window.portsTest.portsAsks);
     const before = url ? ['read', 'all'] : ['all'];
-    expect(await asks()).toEqual(before);
+    await expect.poll(asks).toEqual(before);
 
     const started: ListeningPortsSnapshot = { host: 'devbox', ports: [...snapshot(5173).ports, { port: 5175, pid: 5175, process: 'node', group: 'other', kind: 'tcp', unasked: true }] };
     await emitPorts(page, started);
@@ -750,7 +750,7 @@ test.describe('the bar', () => {
     await openBrowserPanel(page, 'file:///repo/docs/plan.html', 'offersLive');
     await loadConfig(page, 'local');
     await expect(shortAddress(page)).toHaveText('plan.html in repo/docs');
-    await (await openMore(page)).getByRole('menuitem', { name: "View live from the agent's computer" }).click();
+    await page.getByRole('button', { name: 'View live' }).click();
     expect(await page.evaluate(() => window.portsTest.viewedLive)).toBe(1);
     await (await openMore(page)).getByRole('menuitem', { name: 'Open file in the editor' }).click();
     await expect.poll(() => page.evaluate(() => window.portsTest.openedInEditor)).toEqual(['docs/plan.html']);

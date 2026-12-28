@@ -59,6 +59,7 @@ import { readTabLeftovers } from '../services/machineHealth/tabLeftovers';
 import { devicesOpenedBy } from './devices';
 import { isWrappedLaunch, terminalPanelManager, wrappedComposerAgent, type PauseOutcome, type TerminalPanelSnapshot } from '../services/terminalPanelManager';
 import { databaseService as panelDatabase } from '../services/database';
+import { projectDirectories } from '../services/projectDirectories';
 import { ProjectEnvService } from '../services/projectEnvVars';
 import type { ProjectEnvVar } from '../../../shared/types/projectEnvVars';
 import { ensureProjectAgentContext } from '../services/agentContextManager';
@@ -846,10 +847,14 @@ export function registerRunpaneHandlers(
 
   commandRegistry.register('runpane:repos:update', async (request: PaneCommandValue): Promise<RunpaneRepoUpdateResult> => {
     return withRunpaneAction(services, 'repos:update', {}, async () => {
-      const normalized = parseRepoUpdateRequest(request);
-      const project = resolveRepoSelector(databaseService.getAllProjects(), normalized.repo);
+      const normalized = await parseRepoUpdateRequest(request, databaseService);
+      const { project } = normalized;
       const updates = toProjectSettingsUpdate(normalized.settings);
       const changed: RunpaneRepoSettingField[] = changedRepoSettings(project, updates);
+      if (normalized.settings.extraDirectories !== undefined) {
+        updates.extra_directories = normalized.settings.extraDirectories;
+        if (JSON.stringify(updates.extra_directories) !== JSON.stringify(project.extra_directories ?? [])) changed.push('extraDirectories');
+      }
       const projectEnv = repoProjectEnv(services);
       const currentEnv = projectEnv.list(project.id);
       const nextEnv = normalized.settings.envVars ? applyRepoEnvVarsUpdate(currentEnv, normalized.settings.envVars) : currentEnv;
@@ -6986,7 +6991,7 @@ const REPO_SETTING_FIELDS: readonly RunpaneRepoTextSettingField[] = [
 const repoSettingValueSchema = boundary.nullable(boundary.string);
 
 function isRepoSettingField(key: string): key is RunpaneRepoSettingField {
-  return key === 'envVars' || REPO_SETTING_FIELDS.some(field => field === key);
+  return key === 'envVars' || key === 'extraDirectories' || REPO_SETTING_FIELDS.some(field => field === key);
 }
 
 const repoEnvVarSchema = boundary.union(
@@ -7042,11 +7047,11 @@ function invalidRepoSettings(message: string): PaneError {
   return new PaneError(
     'ERR_RUNPANE_REPO_SETTINGS_INVALID',
     `${message} Nothing was changed.`,
-    `Settings are ${REPO_SETTING_FIELDS.join(', ')}. See the current values with \`runpane repos get --repo <selector> --json\`.`,
+    `Settings are ${REPO_SETTING_FIELDS.join(', ')}, extraDirectories, envVars. See the current values with \`runpane repos get --repo <selector> --json\`.`,
   );
 }
 
-function parseRepoUpdateRequest(value: PaneCommandValue): RunpaneRepoUpdateRequest {
+async function parseRepoUpdateRequest(value: PaneCommandValue, database: AppServices['databaseService']): Promise<RunpaneRepoUpdateRequest & { project: Project }> {
   if (!isRecord(value)) throw invalidRepoSettings('The repo update request must be an object.');
   if (value.repo === undefined) throw invalidRepoSettings('The repo update request must name a repo.');
   const raw = value.settings;
@@ -7054,6 +7059,9 @@ function parseRepoUpdateRequest(value: PaneCommandValue): RunpaneRepoUpdateReque
   const unknown = Object.keys(raw).filter(key => !isRepoSettingField(key));
   if (unknown.length > 0) throw invalidRepoSettings(`Unknown repo setting(s): ${unknown.join(', ')}.`);
   const settings: RunpaneRepoSettingsUpdate = {};
+  const repo = parseRepoSelector(value.repo);
+  const project = resolveRepoSelector(database.getAllProjects(), repo);
+  if (raw.extraDirectories !== undefined) settings.extraDirectories = await projectDirectories(raw.extraDirectories, project, database);
   if (raw.envVars !== undefined) settings.envVars = parseRepoEnvVarsUpdate(raw.envVars);
   for (const field of REPO_SETTING_FIELDS) {
     if (raw[field] === undefined) continue;
@@ -7069,7 +7077,7 @@ function parseRepoUpdateRequest(value: PaneCommandValue): RunpaneRepoUpdateReque
     settings[field] = trimmed && trimmed.trim() ? trimmed : null;
   }
   if (Object.keys(settings).length === 0) throw invalidRepoSettings('The repo update request changes no settings.');
-  return { repo: parseRepoSelector(value.repo), settings, dryRun: optionalBoolean(value.dryRun) === true };
+  return { project, repo, settings, dryRun: optionalBoolean(value.dryRun) === true };
 }
 
 function toProjectSettingsUpdate(settings: RunpaneRepoSettingsUpdate): UpdateProjectRequest {
@@ -7112,6 +7120,7 @@ async function readRepoSettings(services: AppServices, project: Project): Promis
     buildScript: repoScriptSetting(project.build_script, detected?.setup, detected),
     runScript: repoScriptSetting(project.run_script, detected?.run, detected),
     archiveScript: repoScriptSetting(project.archive_script, detected?.archive, detected),
+    extraDirectories: project.extra_directories ?? [],
     envVars: repoProjectEnv(services).list(project.id),
   };
 }
