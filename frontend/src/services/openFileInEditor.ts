@@ -11,6 +11,7 @@ import type { EditorDiffRef, EditorPanelState, SessionPanelLayout, ToolPanel } f
 import { diffRefLabel, sameDiffRef } from '../components/panels/diff/diffScope';
 import { panelApi } from './panelApi';
 import { usePanelStore } from '../stores/panelStore';
+import { isOrchestrationInternalSessionId } from '../../../shared/types/orchestrationSession';
 import { useConfigStore } from '../stores/configStore';
 import { rememberPaneLayout } from '../utils/paneLayoutMemory';
 import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
@@ -87,7 +88,9 @@ function revealInLayout(sessionId: string, panelId: string): void {
 /** Bring a tab to the front: the store, the layout group the tab strip shows, and the host. */
 export async function activatePanel(sessionId: string, panelId: string): Promise<void> {
   usePanelStore.getState().setActivePanel(sessionId, panelId);
-  revealInLayout(sessionId, panelId);
+  // A Session's workspace places its own tabs: on the right, opening that side when it is closed.
+  if (isOrchestrationInternalSessionId(sessionId)) usePanelStore.getState().requestActivation({ sessionId, panelId });
+  else revealInLayout(sessionId, panelId);
   await panelApi.setActivePanel(sessionId, panelId);
 }
 

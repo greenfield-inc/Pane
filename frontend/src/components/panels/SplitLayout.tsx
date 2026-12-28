@@ -99,6 +99,8 @@ export interface SplitLayoutProps {
   hidden?: boolean;
   /** Content for a tab that has no panel component of its own (a Session's Overview); undefined renders the panel. */
   renderPanelContent?: (panel: ToolPanel) => React.ReactNode | undefined;
+  /** A Session's conversation: its group has no tab row and takes no tab drops (see PanelGroupView). */
+  chat?: Pick<ToolPanel, 'id' | 'title'>;
 }
 
 // ---------------------------------------------------------------------------
@@ -134,6 +136,7 @@ export const SplitLayout: React.FC<SplitLayoutProps> = React.memo(({
   onToggleMaximize,
   hidden = false,
   renderPanelContent,
+  chat,
 }) => {
   // Inject allotment theme CSS on first render
   React.useEffect(() => { injectTheme(); }, []);
@@ -254,6 +257,7 @@ export const SplitLayout: React.FC<SplitLayoutProps> = React.memo(({
           isHidden={hidden || (zoomedGroupId !== null && zoomedGroupId !== node.id)}
           onToggleMaximize={multiGroup ? onToggleMaximize : undefined}
           renderPanelContent={renderPanelContent}
+          chatLabel={chat && node.panelIds.includes(chat.id) ? chat.title : undefined}
         />
       );
     }
@@ -308,7 +312,7 @@ export const SplitLayout: React.FC<SplitLayoutProps> = React.memo(({
     isTabDragging, draggedPanelId, dropZones, onDropZoneChange,
     onDropTab, onDragStart, onDragEnd, onStripDrop, getPanelTabPresentation, zoomedGroupId, emptyState,
     showAddTool, alwaysShowClose, keepPermanentTabsInGroups, renderAddTool,
-    onToggleMaximize, hidden, renderPanelContent, mounted, sized, paneContent,
+    onToggleMaximize, hidden, renderPanelContent, chat, mounted, sized, paneContent,
   ]);
 
   // Measured first: the empty stage takes the place Allotment's root then fills (both fill their parent).

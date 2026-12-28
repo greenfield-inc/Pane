@@ -5,6 +5,7 @@ import type { PanelCreateOptions } from '../types/panelComponents';
 import { isNotesEnabled, useConfigStore } from '../stores/configStore';
 import { visibleAgentPresets } from '../utils/agentPresets';
 import { useComputerItems } from './ComputerMenu';
+import { cn } from '../utils/cn';
 import { Dropdown, type DropdownItem } from './ui/Dropdown';
 import { getCliBrandIcon } from './ui/brandIconRegistry';
 
@@ -61,9 +62,11 @@ export const toolLabel = ({ icon, name }: SessionTool) => (
  * a terminal, a browser, the built-in agents, and saved custom commands — opened
  * as tabs in the Session's workspace, then the person's other computers, whose screens open as tabs.
  */
-export function SessionAddToolMenu({ onAdd, disabled = false }: {
+export function SessionAddToolMenu({ onAdd, disabled = false, inHeader = false }: {
   onAdd: (tool: SessionToolSpec) => void;
   disabled?: boolean;
+  /** Beside a header's controls (the title bar, a tile's header), sized like them. */
+  inHeader?: boolean;
 }) {
   const tools = useSessionTools();
   const [open, setOpen] = useState(false);
@@ -81,7 +84,8 @@ export function SessionAddToolMenu({ onAdd, disabled = false }: {
           type="button"
           aria-label="Add tool"
           disabled={disabled}
-          className="needs-full-access inline-flex h-7 w-7 flex-shrink-0 items-center justify-center rounded text-text-tertiary hover:bg-surface-hover hover:text-text-primary disabled:opacity-50"
+          className={cn('needs-full-access inline-flex flex-shrink-0 items-center justify-center rounded hover:bg-surface-hover hover:text-text-primary disabled:opacity-50',
+            inHeader ? 'h-8 w-8 text-text-secondary' : 'h-7 w-7 text-text-tertiary')}
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
         </button>

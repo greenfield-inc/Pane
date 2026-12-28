@@ -94,22 +94,33 @@ test('a computer that isn’t set up says what is missing, and opens by itself a
   await expect(live(page)).toBeVisible({ timeout: 8_000 });
 });
 
-test('it drags to the other side, and expands and collapses', async ({ page }) => {
+test('it drags below another tab on its side, never onto the chat, and expands and collapses', async ({ page }) => {
   await start(page);
   await openStudio(page);
+  await page.getByRole('button', { name: 'Add tool' }).click();
+  await page.getByRole('menuitem', { name: 'Browser' }).click();
+  await tab(page).click();
   const groups = page.locator('[data-panel-group-id]');
+  await expect(groups).toHaveCount(2);
+  const [chat, side] = [await layoutBox(groups.first()), await layoutBox(groups.last())];
+  const dragTo = async (x: number, y: number) => {
+    await tab(page).hover();
+    await page.mouse.down();
+    await page.mouse.move(x, y - 40, { steps: 8 });
+    await page.mouse.move(x, y, { steps: 4 });
+    await page.mouse.up();
+  };
+  await dragTo(chat.x + chat.width / 2, chat.y + chat.height / 2);
+  await expect(groups).toHaveCount(2);
   await expect(groups.last().getByRole('tab', { name: 'studio-mac' })).toBeVisible();
-  const chat = await layoutBox(groups.first());
-  await tab(page).hover();
-  await page.mouse.down();
-  await page.mouse.move(chat.x + 60, chat.y + chat.height / 2, { steps: 8 });
-  await page.mouse.move(chat.x + 20, chat.y + chat.height / 2, { steps: 4 });
-  await page.mouse.up();
-  await expect(groups.first().getByRole('tab', { name: 'studio-mac' })).toBeVisible();
+  await dragTo(side.x + side.width / 2, side.y + side.height - 12);
+  await expect(groups).toHaveCount(3);
+  await expect(groups.last().getByRole('tab')).toHaveCount(1);
+  await expect(groups.last().getByRole('tab', { name: 'studio-mac' })).toBeVisible();
   await expect(live(page)).toBeVisible();
 
   const before = await layoutBox(picture(page));
-  await page.getByTestId('expand-tab').click();
+  await groups.last().getByTestId('expand-tab').click();
   await expect.poll(async () => (await layoutBox(picture(page))).width).toBeGreaterThan(before.width * 1.3);
   // It stays: a tab's page that isn't drawn collapses after a second (BrowserLayer).
   await page.waitForTimeout(1_300);

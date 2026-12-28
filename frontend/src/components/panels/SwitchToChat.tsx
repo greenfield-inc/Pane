@@ -5,6 +5,8 @@ import { useChatAgents } from '../../stores/chatAgentsStore';
 import { isChatTabsEnabled, useConfigStore } from '../../stores/configStore';
 import { useHotkey } from '../../hooks/useHotkey';
 import { useNavigationStore } from '../../stores/navigationStore';
+import { sessionConversationId } from '../../stores/orchestrationSessionStore';
+import { usePanelStore } from '../../stores/panelStore';
 import { useErrorStore } from '../../stores/errorStore';
 import { Button } from '../ui/Button';
 import { Modal, ModalBody, ModalFooter, ModalHeader } from '../ui/Modal';
@@ -33,6 +35,11 @@ export function SwitchToChatDialog({ panel, isOpen, onClose }: { panel: ToolPane
       const result = await window.electronAPI.chatTab.switch(panel.id);
       close();
       // The chat tab may already be in front, and this dialog goes with the terminal's tab: say why both stay app-wide.
+      if (result.terminalKept) {
+        // In a Session the conversation has no tab row: the tab that isn't it shows on the right.
+        const conversation = sessionConversationId(panel.sessionId);
+        if (conversation) usePanelStore.getState().requestActivation({ sessionId: panel.sessionId, panelId: conversation === panel.id ? result.panelId : panel.id });
+      }
       if (result.terminalKept && result.reason) useErrorStore.getState().showError({ title: 'Both tabs stayed open', error: result.reason });
     } catch (failure) {
       // After the stop, the code says whether the terminal is back on its conversation or stopped; Try again runs the switch again.
