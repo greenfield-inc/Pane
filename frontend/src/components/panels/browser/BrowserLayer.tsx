@@ -197,7 +197,7 @@ export const BrowserLayer = memo(function BrowserLayer() {
       {/* A fixed order: React never moves a page's element, which would reload its webview. */}
       {[...ids].sort().map(id => {
         const slot = slots.get(id);
-        const panel = slot?.panel ?? byId.get(id) ?? lastPanels.get(id);
+        const panel = byId.get(id) ?? slot?.panel ?? lastPanels.get(id);
         if (!panel) return null;
         lastPanels.set(id, panel);
         // A slot inside something hidden (Settings over the Pane) is not on screen, whatever its tab says.
@@ -214,7 +214,18 @@ export const BrowserLayer = memo(function BrowserLayer() {
         const signInPopup = (panel.state.customState as BrowserPanelState | undefined)?.signInPopup === true;
         // A sign-in popup's page lives only in a hidden window on its host, this computer included: every screen streams it.
         const hostedHere = hosted.has(id);
-        const fromHost = drawnFromHost({ signInPopup, hosted: hostedHere, remote, held: held.some(tab => tab.panelId === id) });
+        const heldHere = held.some(tab => tab.panelId === id);
+        // The initial connection mode is a placeholder. Mounting a copy now can load a
+        // sign-in link in this computer's browser before we learn which host owns it.
+        if (!runtime.connectionKnown && !heldHere) {
+          if (!visible || !runtime.connectionReadFailed) return null;
+          return (
+            <div key={id} role="status" style={rect} className="fixed z-[1] bg-bg-primary p-3 text-sm text-text-secondary">
+              Pane couldn't tell which computer owns this tab. Reconnect to open it.
+            </div>
+          );
+        }
+        const fromHost = drawnFromHost({ signInPopup, hosted: hostedHere, remote, held: heldHere });
         if (visible && !fromHost) shown.set(id, { width: rect.width, height: rect.height });
         // A hidden page is not drawn, and Chromium throttles it. While a call runs on it, or another
         // device streams it, it is drawn fully transparent under the tab in view, so its frames are current.
@@ -234,7 +245,13 @@ export const BrowserLayer = memo(function BrowserLayer() {
             <PanelErrorBoundary panelId={panel.id}>
               <Suspense fallback={null}>
                 {fromHost
-                  ? <StreamedBrowserPanel panel={panel} isActive={visible} hostOnly={hostedHere} ownCopy={onViewLive => <BrowserPanel panel={panel} isActive={visible} onViewLive={onViewLive} />} />
+                  ? <StreamedBrowserPanel
+                      panel={panel}
+                      isActive={visible}
+                      hostOnly={hostedHere}
+                      hostName={runtime.connectionState.activeProfileLabel ?? 'the host'}
+                      ownCopy={onViewLive => <BrowserPanel panel={panel} isActive={visible} onViewLive={onViewLive} />}
+                    />
                   : <BrowserPanel panel={panel} isActive={visible} />}
               </Suspense>
             </PanelErrorBoundary>

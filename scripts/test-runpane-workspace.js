@@ -189,6 +189,9 @@ test('a missing file shaped like another machine\'s path names that machine and 
 test('a remote browser action leads to a Pane on that computer', () => {
   const { error } = JSON.parse(runpane('workspace', 'parsa-devbox', 'browser', 'tabs', '--json').stdout);
   assert.equal(error.code, 'ERR_BROWSER_LOCAL_ONLY');
+  assert.ok(error.message.includes(os.hostname()));
+  assert.match(error.message, /parsa-devbox/);
+  assert.match(error.next, /View live.*Take over/);
   assert.match(error.next, /runpane workspace parsa-devbox panes list --json/);
   assert.match(error.next, /runpane workspace parsa-devbox panels create --pane/);
   assert.match(error.next, /agents start --pane/);
@@ -393,6 +396,8 @@ https.request = (url, options, callback) => {
       cwd: home,
       env: {
         ...process.env, PATH: `${home}${path.delimiter}/usr/bin${path.delimiter}/bin`, PANE_DIR: home, RUNPANE_TELEMETRY_DISABLED: '1',
+        // Windows skips the shell stub and can find a real tailscale.exe in Program Files.
+        PANE_DISABLE_TAILSCALE: process.platform === 'win32' ? '1' : process.env.PANE_DISABLE_TAILSCALE,
         NODE_EXTRA_CA_CERTS: laptop.cert, WSL_DISTRO_NAME: '',
       },
     });

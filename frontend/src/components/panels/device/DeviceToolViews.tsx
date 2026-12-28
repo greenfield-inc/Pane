@@ -40,12 +40,12 @@ export function DriverChip({ driver, agentName, onTakeOver, onHandBack }: { driv
   const label = person ? (driver.agentWaiting ? `You're driving · ${driver.agentWaiting} is waiting` : "You're driving") : `${driver.agent} is driving`;
   return (
     <span
-      className={cn('inline-flex min-w-0 items-center gap-2 rounded-full border px-2.5 py-0.5', person ? 'border-border-primary text-text-primary' : 'border-interactive text-text-primary')}
+      className={cn('inline-flex min-w-0 max-w-full items-center gap-2 rounded-full border px-2.5 py-0.5', person ? 'border-border-primary text-text-primary' : 'border-interactive text-text-primary')}
       data-testid="device-driver"
     >
       <ShipWheel className="h-3.5 w-3.5" />
       <span className="truncate">{label}</span>
-      <button type="button" className="text-interactive hover:text-interactive-hover" onClick={person ? onHandBack : onTakeOver}>
+      <button type="button" className="max-w-full shrink-0 truncate text-interactive hover:text-interactive-hover" onClick={person ? onHandBack : onTakeOver}>
         {person ? `Hand to ${driver.agentWaiting ?? agentName ?? 'agent'}` : 'Take over'}
       </button>
     </span>

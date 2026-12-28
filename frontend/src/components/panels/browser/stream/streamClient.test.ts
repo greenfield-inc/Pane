@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { isOlderHost } from './streamClient';
+import { isOlderHost, streamClient } from './streamClient';
+
+it('reports a refused takeover or input without exposing the request', async () => {
+  const client = streamClient(async () => ({ success: false, error: 'private details' }));
+  await expect(client.driver('tab', 'person')).rejects.toThrow(/^The host refused the request\.$/);
+  await expect(client.input('tab', [{ kind: 'text', text: 'private details' }])).rejects.toThrow(/^The host refused the request\.$/);
+});
 
 describe('isOlderHost', () => {
   it('reads an older host from what each connection says about a command it lacks', () => {
