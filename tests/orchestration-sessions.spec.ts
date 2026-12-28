@@ -5056,6 +5056,24 @@ test('in a Session, ⌘⌥+arrows move between splits, the tab keys work, and �
   await expect(page.locator(`[data-panel-group-id="${rightId}"]`)).toBeVisible();
 });
 
+for (const [name, key, side] of [['right', 'Backslash', 'x'], ['down', 'Shift+Backslash', 'y']] as const) {
+  test(`the split-${name} key pressed in the chat splits the right side and leaves the conversation alone`, async ({ page }) => {
+    await installSessionsFixture(page, [sessionFixture('keys', 'Keys demo', '', '', '2026-09-16T12:00:00.000Z')]);
+    await gotoApp(page);
+    const { groupStrips, stages } = await openSplitSession(page, 'keys', ['plan.html']);
+    await page.keyboard.press('ControlOrMeta+0');
+    await page.keyboard.press('ControlOrMeta+Alt+ArrowRight');
+    await expect(stages.first().locator(':focus')).toHaveCount(1);
+    await page.keyboard.press(`ControlOrMeta+${key}`);
+    await expect(groupStrips).toHaveCount(2);
+    expect(await tabNames(groupStrips.nth(0))).toEqual(['Browser']);
+    expect(await tabNames(groupStrips.nth(1))).toEqual(['plan.html']);
+    const [chat, first, second] = [await layoutBox(stages.nth(0)), await layoutBox(stages.nth(1)), await layoutBox(stages.nth(2))];
+    expect(first.x).toBeGreaterThan(chat.x);
+    expect(second[side]).toBeGreaterThan(first[side]);
+  });
+}
+
 test('a Session inspector opened later still minimizes and maximizes by key (F-3)', async ({ page }) => {
   await installSessionsFixture(page, [sessionFixture('aside', 'Aside demo', '', '', '2026-09-16T12:00:00.000Z')]);
   await gotoApp(page);
