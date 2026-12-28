@@ -234,6 +234,7 @@ print(json.dumps([effective_watch_heartbeat_ms(180), effective_watch_heartbeat_m
       { source: 'agent', report: { state: 'blocked', question: `Which API\nversion? ${'x'.repeat(400)}`, reportedAt: 'T' } },
     ],
     ['agent.report', 'REPORT Issue 538 pane pane-1 panel panel-1 done', { source: 'agent', report: { state: 'done', reportedAt: 'T' } }],
+    ['agent.progress', 'PROGRESS Issue 538 pane pane-1 panel panel-1 Testing 9 of 21', { source: 'agent', progress: 'Testing 9 of 21' }],
     ['agent.report.missing', 'MISSING REPORT Issue 538 pane pane-1 panel panel-1 ready', { source: 'agent', reason: 'ready', lastOutput: 'Done.' }],
     ['agent.report.missing', 'MISSING REPORT Issue 538 pane pane-1 panel panel-1 exited', { source: 'agent', reason: 'exited' }],
   ];
@@ -1332,6 +1333,11 @@ async function checkReportDeliveryLine() {
         assert.strictEqual(run.code, 0, `${runtime} report exits 0. stderr=${run.stderr}`);
         assert.strictEqual(lf(run.stdout), expected, `${runtime} report line for ${JSON.stringify(result)}`);
       }
+      const working = await withFakeDaemon(paneDir, frame => {
+        assert.deepStrictEqual(frame.args[0], { panelId: 'panel-1', state: 'working', summary: 'Testing 9 of 21' });
+        return { result: { ...base, report: { state: 'working', summary: 'Testing 9 of 21', reportedAt: 'T' } } };
+      }, () => runCliOnce(runtime, ['report', '--state', 'working', '--summary', 'Testing 9 of 21', '--panel', 'panel-1'], paneDir));
+      assert.strictEqual(lf(working.stdout), 'Progress for panel panel-1: Testing 9 of 21\n', working.stderr);
       const json = await withFakeDaemon(paneDir, () => ({ result: { ...base, liveWatchers: 3 } }),
         () => runCliOnce(runtime, ['report', '--state', 'blocked', '--question', 'q', '--panel', 'panel-1', '--json'], paneDir));
       assert.strictEqual(JSON.parse(json.stdout).liveWatchers, 3, `${runtime} --json passes liveWatchers through`);
@@ -3968,7 +3974,8 @@ print(json.dumps([
   // Argument errors match across wrappers.
   const parseErrors = [
     [['report'], /requires --state/],
-    [['report', '--state', 'waiting'], /--state must be one of: ready, blocked, failed, done/],
+    [['report', '--state', 'waiting'], /--state must be one of: working, ready, blocked, failed, done/],
+    [['report', '--state', 'working'], /--state working requires --summary/],
     [['report', '--state', 'blocked'], /--state blocked requires --question/],
     [['report', '--state', 'ready', '--pr', '0'], /--pr must be a positive integer/],
     [['report', '--state', 'ready', '--pr', '12a'], /--pr must be a positive integer/],
@@ -4042,7 +4049,9 @@ print(json.dumps(errors))
     exitCodes.push(await localControl.runPanelsLastMessage(parseRunpaneArgs(['panels', 'last-message', '--panel', 'panel-1', '--json'])));
     exitCodes.push(await localControl.runPanelsLastMessage(parseRunpaneArgs(['panels', 'last-message', '--panel', 'panel-1'])));
     exitCodes.push(await localControl.runPanelsLastMessage(parseRunpaneArgs(['panels', 'last-message', '--panel', 'panel-2', '--limit', '500'])));
+    panelList.panels[0].progress = 'Testing 9 of 21';
     exitCodes.push(await runAgentsStatus(parseRunpaneArgs(['agents', 'status', '--panel', 'panel-1', '--json'])));
+    delete panelList.panels[0].progress;
     exitCodes.push(await runAgentsStatus(parseRunpaneArgs(['agents', 'status', '--panel', 'panel-1'])));
     // A Pane whose agent has no tab: only its dock is there, which is never taken for the agent.
     const dock = { id: 'panel-3', panelId: 'panel-3', paneId: 'session-3', type: 'terminal', title: 'Terminal', active: true, dock: true };
@@ -4095,6 +4104,19 @@ print(json.dumps(errors))
   assert.deepStrictEqual(printed[0].sessionIds, ['session-a']);
   assert.strictEqual(printed[0].extra, undefined);
   assert.deepStrictEqual(printed[1], lastMessage);
+  assert.strictEqual(printed[2].progress, 'Testing 9 of 21');
+  const pythonStatus = runPythonSnippet(`
+import json, sys
+from runpane import local_control
+from runpane.cli import parse_args
+replies = json.load(sys.stdin)
+local_control.invoke_daemon = lambda channel, args, **kwargs: replies[channel]
+local_control.run_agents_status(parse_args(["agents", "status", "--panel", "panel-1", "--json"]))
+`, JSON.stringify({
+    'runpane:panels:list': { ...panelList, panels: [{ ...panelList.panels[0], progress: 'Testing 9 of 21' }] },
+    'runpane:panels:screen': screenResult, 'runpane:workspace:state': stateResult,
+  }));
+  assert.deepStrictEqual(JSON.parse(pythonStatus), printed[2]);
   assert.deepStrictEqual(printed[2].report, report, 'agents status includes the panel report');
   assert.ok(stdout.includes('Reported ready pr#747 fc5dce9 for panel panel-1. Recorded on Session session-a.'), stdout.join('\n'));
   assert.ok(stdout.some((line) => line.includes('Report: ready pr#747 fc5dce9 (2026-09-27T18:00:00.000Z)')), stdout.join('\n'));
@@ -6403,7 +6425,7 @@ local_control.run_sessions_overview(parse_args(["sessions", "overview", "--sessi
   const withPanelReports = structuredClone(overview);
   withPanelReports.panes[0].panels = [
     { ...overview.panes[0].panels[0], report: panelReport },
-    { panelId: 'panel-b', title: 'Reviewer', agentType: 'codex', state: 'working', initialized: true, lastActivityAt: at },
+    { panelId: 'panel-b', title: 'Reviewer', agentType: 'codex', state: 'working', progress: 'Reading the diff', initialized: true, lastActivityAt: at },
   ];
   assert.ok(matchesJsonSchema(panelReport, contract.jsonSchemas.panelReport), 'panel report fixture matches the contract schema');
   daemonClient.invokeDaemon = async () => withPanelReports;
@@ -6442,7 +6464,7 @@ local_control.run_sessions_overview(parse_args(["sessions", "overview", "--sessi
 `, JSON.stringify(withPanelReports));
   for (const output of [panelText, pythonPanelText]) {
     assertIncludes(output, `Claude Code (panel panel-a): idle, report ready pr#747 fc5dce9 at ${at}`);
-    assertIncludes(output, 'Reviewer (panel panel-b): working');
+    assertIncludes(output, 'Reviewer (panel panel-b): working, progress: Reading the diff');
     assert.ok(!output.includes('Reviewer (panel panel-b): working, report'), 'a panel without a report shows only its state');
   }
   assert.strictEqual(pythonPanelText.replace(/\r\n/g, '\n').trim(), panelText.trim());

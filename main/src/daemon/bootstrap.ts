@@ -516,7 +516,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     panes: sessionManager,
     gitStatus: gitStatusManager,
     journal: workspaceJournal,
-    onPullRequest: paneId => orchestrationSessionManager.notifyPullRequest(paneId),
+    onPullRequest: paneId => orchestrationSessionManager.notifyPaneOverview(paneId),
     logger,
   });
   orchestrationSessionManager.setPullRequests(paneId => sessionPrMonitor.pullRequestOf(paneId));

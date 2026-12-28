@@ -395,6 +395,7 @@ export interface OrchestrationPanelOverview {
   missing?: boolean;
   /** This panel's latest `runpane report`. */
   report?: OrchestrationPanelReport;
+  progress?: string;
 }
 
 /**
