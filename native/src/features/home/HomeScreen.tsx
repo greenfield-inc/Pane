@@ -1,4 +1,4 @@
-import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
+import type { LegendListRef } from '@legendapp/list/react-native';
 import { router } from 'expo-router';
 import { use, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -20,6 +20,7 @@ import { ControlStrip, StripButton, useControlStrip } from '@/features/layout/Co
 import { HomeRail } from '@/features/layout/HomeRail';
 import { OpenMark } from '@/features/layout/OpenMark';
 import { railRecents } from '@/features/layout/railRecent';
+import { LegendList } from '@/features/layout/scrollBar';
 import { useSteadyRows } from '@/features/layout/steadyRows';
 import { InColumn, screenId, useOpenFromHome, useRail, useWideLayout } from '@/features/layout/wideLayout';
 import { Notice } from '@/features/panes/PaneKit';

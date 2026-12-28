@@ -159,7 +159,6 @@ function Capsule({ thumbs, pinned = [], style, maxHeight = Infinity }: { thumbs:
   );
   return (
     <View testID="duo-thumbs" style={[styles.capsule, { gap }, style, scrolls ? { height: maxHeight } : null, { shadowColor: colors.shadow }]}>
-      {/* The glass clips what it holds, so it sits behind the buttons: a badge on the top one shows whole. */}
       <Glass pointerEvents="none" style={styles.glass} />
       {scrolls ? <ScrollView style={styles.scroll} contentContainerStyle={styles.scrolled} showsVerticalScrollIndicator={false}>{buttons(thumbs)}</ScrollView> : buttons(thumbs)}
       {buttons(pinned)}
@@ -176,10 +175,10 @@ const styles = StyleSheet.create({
   capsule: { position: 'absolute', width: THUMB_CAPSULE, borderRadius: THUMB_CAPSULE / 2, paddingVertical: CAPSULE_PADDING, alignItems: 'center', shadowOpacity: 0.16, shadowRadius: 14, shadowOffset: { width: 0, height: 6 } },
   glass: { ...StyleSheet.absoluteFill, borderRadius: THUMB_CAPSULE / 2 },
   scroll: { alignSelf: 'stretch', flex: 1 },
-  // Room for a badge, which sits 3 pt past its button.
-  scrolled: { gap: THUMB_SPACING, alignItems: 'center', paddingVertical: 3 },
+  scrolled: { gap: THUMB_SPACING, alignItems: 'center' },
   thumb: { width: THUMB, height: THUMB, borderRadius: THUMB / 2, alignItems: 'center', justifyContent: 'center' },
-  badge: { position: 'absolute', top: -3, right: -3, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
+  // Clear of the capsule's edge, on the first button's round end too.
+  badge: { position: 'absolute', top: 2, right: 2, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
   dot: { position: 'absolute', top: 8, right: 8, width: 8, height: 8, borderRadius: 4 },
   badgeText: { fontSize: 11, lineHeight: 13, fontWeight: '700' },
 });
