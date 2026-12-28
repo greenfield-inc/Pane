@@ -187,7 +187,7 @@ interface OrchestrationPaneOverview {
   paneId: string;
   name: string;
   /** A Pane on another saved machine: `unreachable` when it didn't answer, `older-pane` when its Pane can't send reports here. */
-  machine?: { id: string; label: string; state: 'online' | 'unreachable' | 'older-pane' };
+  machine?: { id: string; label: string; state: 'online' | 'unreachable' | 'older-pane'; reason?: string };
   worktreePath?: string;
   branch?: string;
   archived: boolean;
@@ -1781,6 +1781,7 @@ const orchestrationPaneOverviewSchema: BoundarySchema<OrchestrationPaneOverview>
     id: boundary.nonEmptyString,
     label: boundary.nonEmptyString,
     state: boundary.enumeration('online', 'unreachable', 'older-pane'),
+    reason: boundary.optional(boundary.string),
   })),
 });
 const lockOwnerSchema: BoundarySchema<LockOwner> = boundary.object({
@@ -2850,7 +2851,7 @@ export async function runSessionsOverview(parsed: ParsedArgs): Promise<number> {
   }
   console.log(`${result.session.name}: ${result.status}`);
   for (const pane of result.panes) {
-    const details = pane.machine?.state === 'unreachable' ? 'unreachable'
+    const details = pane.machine?.state === 'unreachable' ? (pane.machine.reason ? `unreachable: ${pane.machine.reason}` : 'unreachable')
       : pane.machine?.state === 'older-pane' ? `older Pane on ${pane.machine.label}: update it there for its reports to reach this Session`
         : pane.missing ? 'missing' : pane.archived ? 'archived' : pane.panels.map(panel => `${panel.title}=${panel.type === undefined || panel.type === 'terminal' ? panel.state : panel.type}`).join(', ') || 'no panels';
     console.log(`  ${pane.name}${pane.machine ? ` (${pane.machine.label})` : ''}: ${details}`);

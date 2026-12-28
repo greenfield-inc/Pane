@@ -165,11 +165,11 @@ import { messagePreview } from './messagePreview';
 import { createReplyProbe, hostReplyProbeSources, type ReplyProbe, type TurnReply } from './sessionReply';
 import type { TranscriptCursor } from './agentTranscript';
 
-/** The desktop's saved machines, as the Session manager reads remote members through them. */
+/** The Session host's connections to saved machines. */
 export interface RemoteMachineAccess {
   installId?(machineId: string): string | undefined;
   /** A remote member's row from its machine, or why it could not be read. */
-  readPane(machineId: string, paneId: string): Promise<OrchestrationPaneOverview | 'unreachable' | 'older-pane'>;
+  readPane(machineId: string, paneId: string): Promise<OrchestrationPaneOverview | 'no-route' | 'offline' | 'older-pane'>;
   /** Whether the machine's Pane sends its reports here; undefined until it has connected once. */
   forwardsReports(machineId: string): boolean | undefined;
 }
@@ -1832,7 +1832,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     this.store.saveRemoteCursor(machineId, cursor);
   }
 
-  /** Reads remote members from their machines; set by the desktop, which holds the machine connections. */
+  /** Reads remote members through the host's machine connections. */
   setRemoteMachines(access: RemoteMachineAccess | undefined): void {
     this.remoteMachines = access;
   }
@@ -3147,19 +3147,29 @@ export class OrchestrationSessionManager extends EventEmitter {
   }
 
   private async readRemotePaneOverview(association: OrchestrationAssociation, machine: OrchestrationMemberMachine): Promise<OrchestrationPaneOverview> {
-    const known: OrchestrationPaneOverview = {
+    const unavailable = (reason: string, state: 'unreachable' | 'older-pane' = 'unreachable'): OrchestrationPaneOverview => ({
       paneId: association.paneId,
       name: association.name ?? association.paneId,
       archived: false,
       missing: false,
       panels: [],
-      machine: { ...machine, state: 'unreachable' },
-    };
+      machine: { ...machine, state, reason },
+    });
     // A read-only device reaches this computer, not the owner's other ones through it.
-    if (readOnlyPaneCaller()) return known;
-    const read = await this.remoteMachines?.readPane(machine.id, association.paneId).catch(() => undefined);
-    if (!read || read === 'unreachable') return known;
-    if (read === 'older-pane') return { ...known, machine: { ...machine, state: 'older-pane' } };
+    if (readOnlyPaneCaller()) return unavailable('Reading another machine requires full access.');
+    if (!this.remoteMachines) return unavailable('Remote connections are unavailable on this Session host.');
+    let read;
+    try {
+      read = await this.remoteMachines.readPane(machine.id, association.paneId);
+    } catch (error) {
+      // Transport and decoding errors can contain credentials or remote data.
+      return unavailable(error instanceof PaneError && error.code === 'ERR_MACHINE_TIMEOUT'
+        ? 'The overview request timed out. Check the connection and retry.'
+        : 'Could not read the remote Pane. Check the saved connection and its credentials.');
+    }
+    if (read === 'no-route') return unavailable('No usable route to this machine. Check the saved machine on the Session host.');
+    if (read === 'offline') return unavailable('The connection is offline. Check the remote host and saved credentials.');
+    if (read === 'older-pane') return unavailable('Update Pane on the remote machine to receive reports.', 'older-pane');
     const panels = association.panelIds.length === 0 ? read.panels : read.panels.filter(panel => association.panelIds.includes(panel.panelId));
     return { ...read, panels, machine: { ...machine, state: 'online' } };
   }

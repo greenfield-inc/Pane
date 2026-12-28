@@ -3192,16 +3192,37 @@ describe('OrchestrationSessionManager', () => {
       forwardsReports: () => true,
       readPane: async (_machineId, paneId) => (paneId === 'win-pane'
         ? { paneId, name: 'Windows build', archived: false, missing: false, panels: [{ panelId: 'tab', title: 'Codex', type: 'terminal', state: 'blocked', initialized: true }] }
-        : 'unreachable'),
+        : 'offline'),
     });
 
     const overview = await fixture.manager.overview({ sessionId: named.session.id });
 
     expect(overview.panes).toMatchObject([
       { paneId: 'win-pane', machine: { label: 'parsa-devbox', state: 'online' }, panels: [{ state: 'blocked' }] },
-      { paneId: 'wsl-pane', name: 'WSL build', machine: { label: 'parsa-devbox', state: 'unreachable' }, panels: [] },
+      { paneId: 'wsl-pane', name: 'WSL build', machine: { label: 'parsa-devbox', state: 'unreachable', reason: expect.stringContaining('offline') }, panels: [] },
     ]);
     expect(overview.status).toBe('blocked');
+  });
+
+  it('explains remote overview failures without exposing transport errors', async () => {
+    const { manager } = createFixture();
+    const { session } = await manager.create({ name: 'Remote', agent: 'claude' });
+    const selector = { sessionId: session.id };
+    await manager.associateRemote(selector, { paneId: 'build', name: 'Build', machine: { id: 'vm', label: 'VM' } });
+    const machine = async () => (await manager.overview(selector)).panes[0].machine;
+    expect(await machine()).toMatchObject({ state: 'unreachable', reason: expect.stringContaining('Session host') });
+
+    const readPane = vi.fn()
+      .mockRejectedValueOnce(new PaneError('ERR_MACHINE_TIMEOUT', 'https://private.example/?token=secret'))
+      .mockRejectedValueOnce(new Error('Authorization: Bearer secret'))
+      .mockResolvedValueOnce('older-pane');
+    manager.setRemoteMachines({ forwardsReports: () => true, readPane });
+    const timeout = await machine();
+    const failure = await machine();
+    expect(timeout?.reason).toContain('timed out');
+    expect(failure?.reason).toContain('saved connection');
+    expect(JSON.stringify([timeout, failure])).not.toContain('secret');
+    expect(await machine()).toMatchObject({ state: 'older-pane', reason: expect.stringContaining('Update Pane') });
   });
 
   it('reports an archived member Pane as archived when the database stores the flag as 1', async () => {

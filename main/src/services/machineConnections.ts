@@ -1,8 +1,8 @@
 import type { WebSocket } from 'ws';
 import { MACHINE_HEALTH_ARCHIVE_FINISHED_CHANNEL, MACHINE_HEALTH_CLEANUP_CHANNEL, MACHINE_HEALTH_IGNORE_LEAK_CHANNEL, MACHINE_HEALTH_PAUSE_IDLE_CHANNEL, MACHINE_HEALTH_RESTART_PROCESS_CHANNEL, MACHINE_HEALTH_STOP_APP_CHANNEL, MACHINE_HEALTH_STOP_PROCESSES_CHANNEL } from '../../../shared/types/machineHealth';
 import os from 'os';
-import { RemotePaneClient, type RemoteRouteCandidate } from '../daemon/client/remotePaneClient';
-import { decodeComputerRoutesReport, isOwnComputer, isWatchedComputer, primaryProfile, routeProfile, routesReachableHere, usableRoutes, type ComputerRoutesReport, type RemoteComputer } from '../../../shared/types/remoteComputers';
+import { RemotePaneClient, type RemotePaneClientController } from '../daemon/client/remotePaneClient';
+import { decodeComputerRoutesReport, isOwnComputer, isWatchedComputer, routeProfile, routesReachableHere, usableRoutes, type RemoteComputer } from '../../../shared/types/remoteComputers';
 import type { ConfigManager } from './configManager';
 import type { PaneCommandValue } from '../daemon/commandRegistry';
 import { READ_ONLY_ACCESS_CODE } from '../../../shared/types/accessLevel';
@@ -17,6 +17,8 @@ import { SESSION_GROUP_CHANNELS } from '../../../shared/types/sessionGroups';
 import { SESSION_MOVE_CHANNELS } from '../../../shared/types/sessionMove';
 import { agentReportFields } from './workspaceJournalSchema';
 import type { RemoteMachineAccess } from './orchestrationSessionManager';
+import type { DaemonHostServices } from '../ipc/types';
+import { RemoteMemberEvents } from './remoteMemberEvents';
 import { readingMachines } from '../daemon/readingMachines';
 import { withTimeoutFallback } from '../utils/withTimeout';
 import { STALE_STREAM_TIMEOUT_MS } from '../../../shared/remoteClient/recoveryCycle';
@@ -69,10 +71,7 @@ export interface MachineConnectionsDeps {
   invokeLocal: (channel: string, args: PaneCommandValue[]) => Promise<PaneCommandValue>;
   createClient?: CreateMachineClient;
   /** Readies a route before it is dialed, and saves what a computer reports about itself; the remote client controller's. */
-  routes?: {
-    prepare(route: RemoteRouteCandidate): Promise<RemotePaneConnectionProfile>;
-    saveReport(computerId: string, routeId: string | undefined, report: ComputerRoutesReport): Promise<void>;
-  };
+  routes?: Pick<RemotePaneClientController, 'prepareRoute' | 'saveRoutesReport'>;
   /**
    * Marks a saved computer as the person's own when its Tailscale owner is this computer's login (D-500).
    * Checked on each connect over a Tailscale route, where Tailscale itself names the peer.
@@ -181,9 +180,26 @@ export class MachineConnections {
   private readonly createClient: CreateMachineClient;
   private readonly onConfigUpdated = () => this.refresh();
   private stopRetryOnArrival: (() => void) | null = null;
+  private stopMembers?: () => void;
 
   constructor(private readonly deps: MachineConnectionsDeps) {
     this.createClient = deps.createClient ?? ((profile, options) => new RemotePaneClient(profile, options));
+  }
+
+  /** Subscribe before opening streams so the first connection catches up on missed reports. */
+  followSessionMembers({ orchestrationSessionManager: sessions, workspaceJournal: journal }: DaemonHostServices): void {
+    if (!sessions || !journal) return;
+    const events = new RemoteMemberEvents({
+      machines: { subscribe: listener => this.subscribe(listener), invoke: (id, channel, args) => this.invokeOn(id, channel, args) },
+      journal,
+      members: sessions,
+    });
+    const unsubscribe = events.start();
+    sessions.setRemoteMachines(remoteMachineAccess(this));
+    this.stopMembers = () => {
+      unsubscribe();
+      sessions.setRemoteMachines(undefined);
+    };
   }
 
   start(): void {
@@ -195,6 +211,8 @@ export class MachineConnections {
   }
 
   async stop(): Promise<void> {
+    this.stopMembers?.();
+    this.stopMembers = undefined;
     this.deps.configManager.off('config-updated', this.onConfigUpdated);
     this.stopRetryOnArrival?.();
     this.stopRetryOnArrival = null;
@@ -443,19 +461,21 @@ export class MachineConnections {
       changed = true;
     }
     for (const [id, computer] of wanted) {
-      // One that stays listed only because it is turned off has no route to connect on.
-      if (this.machines.has(id) || !usableRoutes(computer).length) continue;
-      this.open(computer);
+      if (this.machines.has(id)) continue;
+      // One malformed saved address must not prevent the host or its other routes from starting.
+      const routes = usableRoutes(computer).filter(route => URL.canParse(route.baseUrl));
+      if (!routes.length) continue;
+      this.open(computer, routes);
       changed = true;
     }
     if (changed) this.emitMachines();
   }
 
-  private open(computer: RemoteComputer): void {
-    const profile = primaryProfile(computer);
+  private open(computer: RemoteComputer, usable: RemoteComputer['routes']): void {
+    const profile = routeProfile(computer, usable[0]);
     const id = profile.id;
     const isCurrent = (): boolean => this.machines.get(id) === machine;
-    const routes = routesReachableHere(usableRoutes(computer), Object.values(os.networkInterfaces()).flatMap((entries) => entries ?? []))
+    const routes = routesReachableHere(usable, Object.values(os.networkInterfaces()).flatMap((entries) => entries ?? []))
       .map((route) => ({ routeId: route.id, kind: route.kind, profile: routeProfile(computer, route) }));
     const machine: RemoteMachine = {
       key: connectionKey(computer),
@@ -466,7 +486,7 @@ export class MachineConnections {
         machineId: this.deps.configManager.getConfig().machineId,
         routes,
         unansweredSlowAfterMs: UNANSWERED_SLOW_AFTER_MS,
-        prepareRoute: (route) => this.deps.routes?.prepare(route) ?? Promise.resolve(route.profile),
+        prepareRoute: (route) => this.deps.routes?.prepareRoute(route) ?? Promise.resolve(route.profile),
         eventSink: {
           send: (channel, ...args) => {
             if (!isCurrent()) return;
@@ -476,7 +496,7 @@ export class MachineConnections {
         },
         onConnectionStateChange: (status, _error, metadata) => {
           if (!isCurrent()) return;
-          if (metadata?.hostRoutes) void this.deps.routes?.saveReport(id, metadata.routeId, metadata.hostRoutes);
+          if (metadata?.hostRoutes) void this.deps.routes?.saveRoutesReport(id, metadata.routeId, metadata.hostRoutes);
           const moved = metadata?.routeId !== undefined && machine.state.routeId !== metadata.routeId;
           if (metadata?.routeId && moved) { machine.state.routeId = metadata.routeId; this.emitMachines(); }
           const arrived = status === 'connected' && (machine.state.status !== 'online' || moved);
@@ -831,20 +851,17 @@ const paneOverviewResultSchema = boundary.object({
 });
 
 /** The Session manager's view of the saved machines: remote members' rows and whether each machine sends their reports. */
-export function remoteMachineAccess(machines: MachineConnections): RemoteMachineAccess {
+function remoteMachineAccess(machines: MachineConnections): RemoteMachineAccess {
   return {
     installId: machineId => machines.machineState(machineId)?.installId,
     forwardsReports: machineId => machines.machineState(machineId)?.workspaceEntries,
     readPane: async (machineId, paneId) => {
       const state = machines.machineState(machineId);
-      if (!state || state.status === 'offline') return 'unreachable';
+      if (!state) return 'no-route';
+      if (state.status === 'offline') return 'offline';
       if (state.workspaceEntries === false) return 'older-pane';
-      try {
-        const result = decodeBoundary(await machines.invokeOn(machineId, 'runpane:panes:overview', [{ paneId }], MEMBER_READ_TIMEOUT_MS), paneOverviewResultSchema);
-        return result.pane;
-      } catch {
-        return 'unreachable';
-      }
+      const result = decodeBoundary(await machines.invokeOn(machineId, 'runpane:panes:overview', [{ paneId }], MEMBER_READ_TIMEOUT_MS), paneOverviewResultSchema);
+      return result.pane;
     },
   };
 }
