@@ -199,7 +199,7 @@ describe('routeWebviewPopups', () => {
     const createPopup = vi.fn();
     const { open, routing } = setup(true, 'https://example.com/', { popupTab });
     const answer = open({ ...details, disposition: 'foreground-tab' });
-    expect(answer).toMatchObject({ action: 'allow', outlivesOpener: true });
+    expect(answer).toMatchObject({ action: 'allow', outlivesOpener: true, overrideBrowserWindowOptions: { webPreferences: { nodeIntegrationInSubFrames: true } } });
     expect(popupTab).toHaveBeenCalledWith({ panelId: 'panel-1', sessionId: 'session-1' }, true);
     if (answer.action === 'allow') answer.createWindow?.({});
     // The form's data stays in Chromium's page: Pane is handed only the address.

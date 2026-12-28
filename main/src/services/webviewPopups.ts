@@ -149,24 +149,26 @@ export function routeWebviewPopups(
     // Chromium makes: a tab loading the address again would lose both.
     const asTab = disposition !== 'new-window';
     if (!asTab || postBody || url === 'about:blank') {
+      // Chromium makes the page with these before anyone here gets it.
+      const overrideBrowserWindowOptions = {
+        autoHideMenuBar: true,
+        webPreferences: {
+          contextIsolation: true,
+          sandbox: true,
+          // The session's preload runs in the popup's frames too (hardenWebviewPreferences).
+          nodeIntegrationInSubFrames: true,
+        },
+      };
       const opener = routing.contextOf(wvContents.id);
       const createPopup = opener ? routing.popupTab?.(opener, asTab) : undefined;
       // As in Chrome, such a tab stays when its opener closes; a sign-in popup goes with it.
-      if (opener && createPopup) return { action: 'allow', outlivesOpener: asTab, createWindow: options => createPopup({ url, options, opener, openerUrl: pageUrl(url), asTab }) };
+      if (opener && createPopup) return { action: 'allow', outlivesOpener: asTab, overrideBrowserWindowOptions, createWindow: options => createPopup({ url, options, opener, openerUrl: pageUrl(url), asTab }) };
       if (!opener) {
         console.warn('[BrowserPanel] Auth popup allowed for unregistered webview (pre-dom-ready), wcId:', wvContents.id);
       }
       return {
         action: 'allow',
-        overrideBrowserWindowOptions: {
-          autoHideMenuBar: true,
-          webPreferences: {
-            contextIsolation: true,
-            sandbox: true,
-            // The session's preload runs in the popup's frames too (hardenWebviewPreferences).
-            nodeIntegrationInSubFrames: true,
-          },
-        },
+        overrideBrowserWindowOptions,
       };
     }
 
