@@ -36,8 +36,8 @@ test('OpenCode creation sends the API payload and keeps the named Session agent 
   await expect(page.locator('[data-session-content-id="created"]')).toBeVisible();
   await resolve(page, 'panels', 'internal-created');
   await resolve(page, 'layout', 'internal-created');
-  await expect(page.getByRole('tab', { name: 'Agent created', exact: true })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('tab', { name: 'Agent created', exact: true })).toHaveAttribute('id', /opencode-created/);
+  await expect(page.getByRole('tabpanel', { name: 'Agent created', exact: true })).toBeVisible();
+  await expect(page.getByRole('tabpanel', { name: 'Agent created', exact: true })).toHaveAttribute('id', /opencode-created/);
   await expect(page).toHaveTitle(/OpenCode review/);
   expect(await state(page)).toMatchObject({ route: 'pane-chat', session: 'created', pane: null });
 
@@ -46,15 +46,15 @@ test('OpenCode creation sends the API payload and keeps the named Session agent 
   await resolve(page, 'get', 'b');
   await resolve(page, 'panels', 'internal-b');
   await resolve(page, 'layout', 'internal-b');
-  await expect(page.getByRole('tab', { name: 'Agent b', exact: true })).toHaveAttribute('id', /codex-b/);
+  await expect(page.getByRole('tabpanel', { name: 'Agent b', exact: true })).toHaveAttribute('id', /codex-b/);
   await page.getByRole('button', { name: 'Open Session OpenCode review', exact: true }).click();
   await expect(page.locator('[data-session-content-id="b"]')).toHaveCount(0);
   await resolve(page, 'select', 'created');
   await resolve(page, 'get', 'created');
   await resolve(page, 'panels', 'internal-created');
   await resolve(page, 'layout', 'internal-created');
-  await expect(page.getByRole('tab', { name: 'Agent created', exact: true })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('tab', { name: 'Agent created', exact: true })).toHaveAttribute('id', /opencode-created/);
+  await expect(page.getByRole('tabpanel', { name: 'Agent created', exact: true })).toBeVisible();
+  await expect(page.getByRole('tabpanel', { name: 'Agent created', exact: true })).toHaveAttribute('id', /opencode-created/);
   await expect(page.locator('[data-session-content-id="created"]')).toBeVisible();
   await expect(page).toHaveTitle(/OpenCode review/);
   expect(await page.evaluate(() => window.selectionTest.transportCalls().filter(call => call.method === 'orchestrationSessions.select').map(call => call.payload))).toEqual([{ sessionId: 'b' }, { sessionId: 'created' }]);
@@ -272,7 +272,7 @@ test('Session tool layout transport failure stays in the Session with Retry', as
   await resolve(page, 'panels', 'internal-b');
   await expect.poll(() => page.evaluate(() => window.selectionTest.pending().some(request => request.kind === 'layout' && request.id === 'internal-b'))).toBe(true);
   await resolve(page, 'layout', 'internal-b');
-  await expect(page.getByTestId('session-workspace-tabs').getByRole('tab')).toBeVisible();
+  await expect(page.locator('[data-focus-region="main"] [data-panel-group-id]').getByRole('tabpanel')).toBeVisible();
 });
 
 for (const oldError of [undefined, 'Outgoing host failed']) {

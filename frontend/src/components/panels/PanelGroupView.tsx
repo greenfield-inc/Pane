@@ -78,6 +78,8 @@ export interface PanelGroupViewProps {
   onToggleMaximize?: (groupId: string) => void;
   /** Content for a tab with no panel component of its own (a Session's Overview); undefined renders the panel. */
   renderPanelContent?: (panel: ToolPanel) => React.ReactNode | undefined;
+  /** This group is a Session's conversation, by this name: no tab row, and no tab drops on it. */
+  chatLabel?: string;
 }
 
 export const PanelGroupView: React.FC<PanelGroupViewProps> = React.memo(({
@@ -108,6 +110,7 @@ export const PanelGroupView: React.FC<PanelGroupViewProps> = React.memo(({
   isHidden = false,
   onToggleMaximize,
   renderPanelContent,
+  chatLabel,
 }) => {
   const rootRef = useRef<HTMLDivElement>(null);
   // A click inside a browser page reaches main, not this DOM: main says which
@@ -190,7 +193,7 @@ export const PanelGroupView: React.FC<PanelGroupViewProps> = React.memo(({
           tabs plus a "+" that opens the add-tool menu for this group. The row
           pushes content down so it never covers it. Single-group panes
           render no strip here (the top bar is the strip then). */}
-      {multiGroup && (
+      {multiGroup && !chatLabel && (
         <div className="panel-group-tab-bar flex min-h-[38px] flex-shrink-0 items-center bg-column pr-2">
           <PanelTabStrip
             idNamespace={group.id}
@@ -241,7 +244,8 @@ export const PanelGroupView: React.FC<PanelGroupViewProps> = React.memo(({
               id={getPanelTabPanelId(panelTabNamespace, panel.id)}
               role="tabpanel"
               data-pane-part="panel"
-              aria-labelledby={getPanelTabId(panelTabNamespace, panel.id)}
+              aria-label={chatLabel}
+              aria-labelledby={chatLabel ? undefined : getPanelTabId(panelTabNamespace, panel.id)}
               aria-hidden={!isActiveTab}
               inert={!isActiveTab ? true : undefined}
               className="absolute inset-0"
@@ -268,7 +272,7 @@ export const PanelGroupView: React.FC<PanelGroupViewProps> = React.memo(({
         )}
 
         {/* Drop overlay: 5-zone targeting */}
-        {isTabDragging && (
+        {isTabDragging && !chatLabel && (
           <DropOverlay
             onZoneChange={handleZoneChange}
             onDrop={handleDrop}

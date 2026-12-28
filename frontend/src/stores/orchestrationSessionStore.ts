@@ -557,3 +557,9 @@ keepSessionListsFrom(() => {
 useOrchestrationSessionStore.subscribe((state, previous) => {
   if (state.availability === 'ready' && (state.sessions !== previous.sessions || previous.availability !== 'ready')) noteSessionListShown();
 });
+
+/** The tab holding a Session's conversation, by the internal session its tabs belong to; undefined for a Pane. */
+export function sessionConversationId(internalSessionId: string): string | undefined {
+  const record = useOrchestrationSessionStore.getState().sessions.find(session => session.internalSessionId === internalSessionId);
+  return record?.panelIds[record.agent];
+}

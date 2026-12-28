@@ -284,6 +284,40 @@ export function showPanelInSplit(root: PanelLayoutNode, panelId: string, chatId?
 }
 
 /**
+ * A Session's layout with its conversation alone on the left and every other tab on the right (the later
+ * columns), as the row split older desktops and phones read. The same layout when it already is. Tabs that
+ * shared the left side join the right side's last group, and the tab that was in front there stays in front.
+ */
+export function keepChatAlone(layout: SessionPanelLayout, chatId: string): SessionPanelLayout {
+  const { root } = layout;
+  const row = root.type === 'split' && root.direction === 'row' ? root : null;
+  const columns = row ? row.children.map((node, index) => ({ node, size: row.sizes[index] ?? 1 })) : [{ node: root, size: 1 }];
+  const first = columns[0].node;
+  if (first.type === 'group' && first.panelIds.length === 1 && first.panelIds[0] === chatId) return layout;
+
+  // Without the conversation (its agent changed), no column is its side: all of them stay on the right.
+  const left = allPanelIds(root).includes(chatId) ? columns.shift() : undefined;
+  const others = columns.flatMap(({ node, size }) => {
+    const rest = removePanelFromLayout(node, chatId);
+    return rest ? [{ node: rest, size }] : [];
+  });
+  const chat: PanelGroupNode = { type: 'group', id: (left && findGroupContainingPanel(left.node, chatId)?.id) ?? newId(), panelIds: [chatId], activePanelId: chatId };
+  const strays = left ? allPanelIds(left.node).filter(id => id !== chatId) : [];
+  const alone = normalize({
+    type: 'split', id: row?.id ?? newId(), direction: 'row',
+    children: [chat, ...others.map(column => column.node)],
+    sizes: [left?.size ?? others.reduce((sum, column) => sum + column.size, 0), ...others.map(column => column.size)],
+  });
+  const placed = strays.reduce((node, id) => placePanelInSplit(node, id, false, chatId), alone);
+
+  const shown = findGroup(root, layout.focusedGroupId ?? '')?.activePanelId ?? chatId;
+  const front = strays.includes(shown) ? shown
+    : left && others.length === 0 ? allGroups(left.node).map(group => group.activePanelId).find(id => id !== null && strays.includes(id)) : undefined;
+  const next = front ? activatePanelInLayout({ ...layout, root: placed }, front) : { ...layout, root: placed };
+  return { ...next, focusedGroupId: (findGroupContainingPanel(placed, shown) ?? chat).id };
+}
+
+/**
  * Bring a page an agent opened forward on the right side. Focus stays in the group that has it, so the
  * keys keep going where the person types.
  */

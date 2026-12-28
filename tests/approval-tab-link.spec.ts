@@ -84,14 +84,15 @@ test("in the Session's own column the tab is drawn once: beside the card, then b
   await page.getByTestId('session-approvals-button').click();
   await page.getByTestId('approval-tab').filter({ hasText: 'Logs' }).click();
   await expect(linkedTab(page).locator('.xterm')).toBeVisible();
-  await expect(page.locator('.xterm:visible')).toHaveCount(1);
+  // The Session's own conversation, always on screen, and the tab, once.
+  await expect(page.locator('.xterm:visible')).toHaveCount(2);
   await expect(page.getByTestId('panel-in-card')).toBeVisible();
 
   // Open in Pane closes the column it was pressed in, so the tab is in front, live again.
   await page.getByTestId('approval-tab-link-open-pane').click();
   await expect(page.getByTestId('approval-column')).toHaveCount(0);
   await expect(page.getByTestId('panel-in-card')).toHaveCount(0);
-  await expect(page.locator('.xterm:visible')).toHaveCount(1);
+  await expect(page.locator('.xterm:visible')).toHaveCount(2);
 });
 
 test("a Session's own page the card lays over still takes clicks in the card", async ({ page }, testInfo) => {
