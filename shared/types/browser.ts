@@ -45,6 +45,8 @@ export type BrowserTabNotice =
 export const BROWSER_TAB_NOTICE_CHANNEL = 'browser-panel:notice';
 /** A page's preload tells main a passkey prompt failed (browserPagePreload.ts). */
 export const BROWSER_PASSKEY_FAILED_CHANNEL = 'browser-page:passkey-failed';
+/** A page's preload asks main whether the page is a new tab drawn as a picture (browserPagePreload.ts). */
+export const BROWSER_PAGE_DRAWN_CHANNEL = 'browser-page:drawn';
 /** The person chose View live in a browser tab's page menu (`{ panelId }`). */
 export const BROWSER_VIEW_LIVE_CHANNEL = 'browser-panel:view-live';
 /** Main tells the window a tab's page changed its zoom: `{ panelId, zoom }`, 1 being 100%. */

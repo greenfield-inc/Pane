@@ -16,6 +16,7 @@ import { loginUseLog, type FillSites } from '../services/paneSecrets';
 import { secretsFor, type SecretTab } from '../services/secretUse';
 import { PageDriver, WAIT_DEFAULT_MS, WAIT_MAX_MS, type BrowserPageContents, type FileChooser, type LoginToFill, type PendingDialog, type ScreencastSettings } from '../services/browser/pageDriver';
 import type { BrowserFrame, BrowserFrameAnswer, BrowserInput, BrowserTabView } from '../../../shared/types/browserStream';
+import { openedFromSchema } from '../services/webviewPreferences';
 import { showsBlockPage } from '../services/browser/blockPage';
 import { READ_VERBS, runVerb, type VerbOutcome, type VerbRequest } from '../services/browser/pageVerbs';
 import { browserSignIn, type BrowserCookies } from '../services/browser/browserSignIn';
@@ -193,7 +194,7 @@ const driverSchema = boundary.optional(boundary.union(
   boundary.object({ by: boundary.literal('person'), agentWaiting: boundary.optional(boundary.string) }),
 ));
 const pageSizeSchema = boundary.object({ width: boundary.number, height: boundary.number, mobile: boundary.boolean, scale: boundary.optional(boundary.number) });
-const tabStateSchema = boundary.object({ currentUrl: boundary.optional(boundary.string), isPopup: boundary.optional(boundary.boolean), signInPopup: boundary.optional(boundary.literal(true)), driver: driverSchema, pageSize: boundary.optional(pageSizeSchema), agentUse: boundary.optional(boundary.enumeration('used', 'typed')) });
+const tabStateSchema = boundary.object({ currentUrl: boundary.optional(boundary.string), isPopup: boundary.optional(boundary.boolean), signInPopup: boundary.optional(boundary.literal(true)), openedFrom: boundary.optional(openedFromSchema), driver: driverSchema, pageSize: boundary.optional(pageSizeSchema), agentUse: boundary.optional(boundary.enumeration('used', 'typed')) });
 /** What a screen showing a tab reports (`browser:watch`); null when it stops showing it. */
 const watchReportSchema = boundary.optional(boundary.object({
   kind: boundary.enumeration('desktop', 'phone', 'web'),
@@ -1113,9 +1114,9 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
       // The page follows the size of the screen in control as it changes (a window resized, a
       // sidebar closed), once the size holds still, so a drag doesn't reflow it at frame rate.
       if (controllers.get(id) === viewerId && tabOf(id)?.pageSize) followSize(id, viewerId);
-      // A page main hosts fills its tab in this computer's window, as the tab's own view would,
-      // unless a screen on another device gave it its size.
-      if (kind === 'host' && decoded.onScreen && host.hosts(id) && !tabOf(id)?.pageSize) {
+      // A page in a hidden window fills its tab in this computer's window, as the tab's own view
+      // would, unless a screen on another device gave it its size.
+      if (kind === 'host' && decoded.onScreen && (host.hosts(id) || tabOf(id)?.signInPopup) && !tabOf(id)?.pageSize) {
         const size = { width: Math.min(PAGE_MAX.width, Math.max(PAGE_MIN, Math.round(decoded.width))), height: Math.min(PAGE_MAX.height, Math.max(PAGE_MIN, Math.round(decoded.height))), mobile: false };
         // A page that woke from sleep is a new page, at its default size again.
         const page = host.page(id);

@@ -23,12 +23,18 @@ const opener = (to: string) => `<!doctype html><title>Opener</title>
 <form id="post" method="post" action="${to}/post" target="_blank"><input name="answer" value="${SECRET}"><input name="state" value="a b&c"></form>
 <form id="multipart" method="post" action="${to}/multipart" target="_blank" enctype="multipart/form-data"><input name="answer" value="${SECRET}"><input name="file" type="file"></form>
 <form id="named" method="post" action="${to}/named" target="handover"><input name="answer" value="${SECRET}"></form>
+<form id="pay" method="post" action="${to}/pay" target="_blank"><input name="answer" value="${SECRET}"></form>
 <form id="redirected" method="post" action="${to}/redirected" target="_blank"><input name="answer" value="${SECRET}"></form>
 <script>
   const files = new DataTransfer();
   files.items.add(new File(['file contents'], 'note.txt', { type: 'text/plain' }));
   document.querySelector('[type=file]').files = files.files;
 </script>`;
+
+/** Fields a person fills in on the page the form leads to, there and in another site's frame, as card forms have. */
+const FIELDS = `<style>body { margin: 20px } select, input { display: block; margin-bottom: 12px }</style>
+<select id="mouse"><option>01<option>02<option>03</select><select id="arrows"><option>01<option>02<option>03</select>
+<select id="letter"><option>January<option>February<option>March</select><input id="picked" type="date" value="2027-03-10"><input id="typed" type="date">`;
 
 test('a new tab a page opens arrives as it would in Chrome', async ({ baseURL }) => {
   test.setTimeout(300_000);
@@ -47,7 +53,7 @@ test('a new tab a page opens arrives as it would in Chrome', async ({ baseURL })
       seen.set(at, { method: request.method ?? '', headers: request.headers, body: Buffer.concat(chunks).toString() });
       response.setHeader('content-type', 'text/html');
       if (at === '/redirected') { response.writeHead(303, { location: '/landed', 'set-cookie': 'handed=over; Path=/' }).end(); return; }
-      response.end(at === '/opener' ? `${opener(other)}<iframe src="${other}/frame"></iframe>` : at === '/frame' ? opener(site) : `<!doctype html><title>${at}</title><p>${at}`);
+      response.end(at === '/opener' ? `${opener(other)}<iframe src="${other}/frame"></iframe>` : at === '/frame' ? opener(site) : at === '/fields' ? FIELDS : at === '/pay' ? `${FIELDS}<iframe src="${site}/fields" style="position:absolute;left:220px;top:0;width:300px;height:500px;border:0"></iframe>` : `<!doctype html><title>${at}</title><p>${at}`);
     });
   });
   await new Promise<void>(resolve => server.listen(0, '0.0.0.0', resolve));
@@ -146,6 +152,55 @@ test('a new tab a page opens arrives as it would in Chrome', async ({ baseURL })
     expect.soft(landed?.method).toBe('GET');
     expect.soft(landed?.headers.cookie).toContain('handed=over');
 
+    // The person fills in the page in its tab, by mouse and by keyboard, in the page and in a frame.
+    await inOpener(`document.getElementById('pay').submit()`);
+    posted(await arrival('/pay'), '/pay', site);
+    await expect.poll(() => savedAt(`${other}/pay`)).toBe(1);
+    const payTab = (await saved()).find(panel => panel.state.customState?.currentUrl === `${other}/pay`)?.id ?? '';
+    const canvas = page.locator(`[data-browser-streamed="${payTab}"] canvas`);
+    await expect(canvas).toBeVisible({ timeout: 30_000 });
+    const inPay = <T>(code: string, frame: boolean): Promise<T> => evaluateInMain(app, ({ webContents }, [at, code, frame]) => {
+      const main = webContents.getAllWebContents().find(contents => contents.getURL() === at)?.mainFrame;
+      return (frame ? main?.frames[0] : main)?.executeJavaScript(code);
+    }, [`${other}/pay`, code, frame] as const);
+    // The page is as wide as its tab, not a hidden window's default.
+    const tabWidth = (await page.locator(`[data-browser-streamed="${payTab}"]`).boundingBox())?.width ?? 0;
+    await expect.poll(async () => Math.abs(await inPay<number>('innerWidth', false) - tabWidth), { message: 'the page fills its tab' }).toBeLessThanOrEqual(1);
+    for (const frame of [false, true]) {
+      const where = frame ? 'in the frame' : 'in the page';
+      const click = async (target: string) => {
+        const at = await inPay<{ x: number; y: number }>(`(() => { const box = ${target}.getBoundingClientRect(); return { x: box.x + Math.min(box.width / 2, 12), y: box.y + box.height / 2 }; })()`, frame);
+        const drawn = await canvas.boundingBox();
+        const scale = (drawn?.width ?? 0) / await inPay<number>('innerWidth', false);
+        await page.mouse.click((drawn?.x ?? 0) + (at.x + (frame ? 220 : 0)) * scale, (drawn?.y ?? 0) + at.y * scale);
+      };
+      const value = (id: string) => expect.soft.poll(() => inPay(`document.getElementById('${id}').value`, frame), { message: `${id} ${where}` });
+      const opened = (id: string) => expect.poll(() => inPay(`document.getElementById('${id}').matches(':open') && document.getElementById('${id}').options[1].getBoundingClientRect().height > 0`, frame), { message: `${id} opens ${where}` }).toBe(true);
+      await click(`document.getElementById('mouse')`);
+      await opened('mouse');
+      await click(`document.getElementById('mouse').options[2]`);
+      await value('mouse').toBe('03');
+      await click(`document.getElementById('arrows')`);
+      await opened('arrows');
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Enter');
+      await value('arrows').toBe('02');
+      await click(`document.getElementById('letter')`);
+      await opened('letter');
+      await page.keyboard.press('m');
+      await page.keyboard.press('Enter');
+      await value('letter').toBe('March');
+      // The calendar opens under the field: its fourth row holds the days from the 21st.
+      await click(`document.getElementById('picked')`);
+      await expect.poll(() => inPay(`document.querySelectorAll('[popover]').length`, frame), { message: `the calendar opens ${where}` }).toBe(1);
+      await click(`({ getBoundingClientRect: () => { const box = document.querySelector('[popover]').getBoundingClientRect(); return new DOMRect(box.x + 7, box.y + 7 + 28 * 4, 28, 28); } })`);
+      await value('picked').toBe('2027-03-21');
+      await click(`document.getElementById('typed')`);
+      await page.keyboard.type('12252027');
+      await page.keyboard.press('Escape');
+      await value('typed').toBe('2027-12-25');
+    }
+
     // noopener: the tab opens and the page gets no window back.
     expect.soft(await inOpener(`open('${other}/noopener', '_blank', 'noopener') === null`)).toBe(true);
     expect.soft((await arrival('/noopener'))?.method).toBe('GET');
@@ -168,6 +223,8 @@ test('a new tab a page opens arrives as it would in Chrome', async ({ baseURL })
     await expect.soft.poll(() => savedAt(`${other}/post`)).toBe(1);
     const tabs = await saved();
     expect(JSON.stringify(tabs)).not.toContain(SECRET);
+    // A tab that loaded no longer names the page that opened it.
+    await expect.soft.poll(async () => JSON.stringify(await saved())).not.toContain('openedFrom');
 
     // After a restart such a tab loads its address, without the form.
     const post = tabs.find(panel => panel.state.customState?.currentUrl === `${other}/post`);
@@ -176,10 +233,13 @@ test('a new tab a page opens arrives as it would in Chrome', async ({ baseURL })
     ({ app, page } = await launchIsolated(pane, baseURL));
     await dismissDialogs(page);
     await expect.poll(() => runpane(pane, ['sessions', 'list', '--json']).then(() => true, () => false), { timeout: 30_000 }).toBe(true);
-    await runpane(pane, ['browser', 'snapshot', '--tab', post?.id ?? '', '--json'], from);
-    const restored = await arrival('/post');
-    expect.soft(restored?.method).toBe('GET');
-    expect.soft(restored?.body).toBe('');
+    // The person shows it, and no agent calls: it is an ordinary tab, with a page of its own.
+    await page.getByRole('button', { name: 'new-tabs', exact: true }).first().click();
+    await page.locator(`[data-panel-id="${post?.id}"]`).first().click();
+    await expect(page.locator(`[data-browser-page="${post?.id}"] webview`)).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => seen.has('/post'), { timeout: 15_000 }).toBe(true);
+    expect.soft(seen.get('/post')?.method).toBe('GET');
+    expect.soft(seen.get('/post')?.body).toBe('');
   } finally {
     await app.close().catch(() => undefined);
     server.close();

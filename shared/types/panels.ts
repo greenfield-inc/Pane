@@ -477,7 +477,7 @@ export interface SetupTasksPanelState {
 export interface BrowserPanelState {
   currentUrl?: string;
   isPopup?: boolean;
-  /** The page whose link opened this tab (Electron's Referrer), sent as the referrer when the tab loads `to`. */
+  /** The page whose link opened this tab (Electron's Referrer), sent as the referrer when the tab loads `to`; gone once it has. */
   openedFrom?: { url: string; policy: 'default' | 'unsafe-url' | 'no-referrer-when-downgrade' | 'no-referrer' | 'origin' | 'strict-origin-when-cross-origin' | 'same-origin' | 'strict-origin'; to: string };
   /** Set when an agent reopens this page (runpane panels open); the tab reloads to show the latest file. */
   reopenedAt?: string;
@@ -502,7 +502,8 @@ export interface BrowserPanelState {
    * The tab holds a page another tab opened and stays linked to: a sign-in popup nobody would see as
    * a window on this computer (another screen streamed the opener, or the host has no window), a new
    * tab a form was sent to, or one opened blank. Its page lives only on the host, so every screen
-   * streams it, the host's own window included, and the tab closes when the page does. Only main writes it.
+   * streams it, the host's own window included, and the tab closes when the page does. Only main writes it,
+   * and it lasts only as long as that page: a restart or a move makes it an ordinary tab.
    */
   signInPopup?: true;
 }

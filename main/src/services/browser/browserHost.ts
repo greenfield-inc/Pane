@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, session, webContents, type WebContents } from 'electron';
 import { hasHeadlessDaemonLaunchArg } from '../../utils/runtimeMode';
 import { SHARED_BROWSER_PARTITION } from '../../../../shared/constants/browserPartitions';
-import { BROWSER_PASSKEY_FAILED_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, type BrowserTabNotice, type StoppedSignIn } from '../../../../shared/types/browser';
+import { BROWSER_PAGE_DRAWN_CHANNEL, BROWSER_PASSKEY_FAILED_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, type BrowserTabNotice, type StoppedSignIn } from '../../../../shared/types/browser';
 import path from 'path';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { hardenWebviewPreferences, openedFromSchema } from '../webviewPreferences';
@@ -264,6 +264,8 @@ const hostedPages = new Map<string, BrowserWindow>();
 
 /** Sign-in popups that became tabs, by tab: each one's hidden window, still linked to its opener. */
 const popupPages = new Map<string, BrowserWindow>();
+/** The pages of new tabs, which every screen draws as a picture, so their menus open inside them (drawnPickers.ts). */
+const newTabPages = new WeakSet<WebContents>();
 
 /** The tab each sign-in popup's tab came from, for as long as both are linked. */
 const popupOpeners = new Map<string, string>();
@@ -305,6 +307,7 @@ function failPasskeyPrompts(): void {
     const url = (opener ?? sender).getURL();
     if (tab) refuseSignIn(tab.panelId, hostOf(url), url, 'passkey');
   });
+  ipcMain.handle(BROWSER_PAGE_DRAWN_CHANNEL, ({ sender }) => newTabPages.has(sender));
 }
 
 /**
@@ -338,6 +341,7 @@ function openPopupTab({ url, options, opener, openerUrl, asTab }: PopupTabReques
     webPreferences,
   });
   const page = window.webContents;
+  if (asTab) newTabPages.add(page);
   let tabId: string | undefined;
   const closeTab = () => {
     if (!tabId || (asTab && quitting)) return;
@@ -395,7 +399,7 @@ function rememberUrl(page: WebContents, panelId: string): void {
 function saveUrl(panelId: string, pageUrl: string): void {
   const current = panelManager.getPanel(panelId);
   if (!current) return;
-  void panelManager.updatePanel(panelId, { state: { ...current.state, customState: { ...decodeOptionalBoundary(current.state.customState, boundary.jsonObject), currentUrl: pageUrl } } }).catch(() => undefined);
+  void panelManager.updatePanel(panelId, { state: { ...current.state, customState: { ...decodeOptionalBoundary(current.state.customState, boundary.jsonObject), currentUrl: pageUrl, openedFrom: undefined } } }).catch(() => undefined);
 }
 
 /**

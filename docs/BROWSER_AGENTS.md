@@ -462,9 +462,10 @@ These apply to every browser tab, whoever drives it.
 - **New tabs.** A link that opens a new tab opens a Pane tab beside it, with the referrer Chrome
   would send. A form sent to a new tab arrives with its data, and a tab a page opens blank
   (`window.open('', 'name')`) stays linked to that page, which can fill it in. Every screen streams
-  these tabs too, and they stay when the page that opened them closes. Only the address is saved:
-  after a restart the tab loads it without the form, so the site may ask you to start again from its
-  own page. On a desktop showing another computer's tab, they open as a window on that desktop.
+  these tabs too, and they stay when the page that opened them closes. Their dropdowns and date
+  fields open inside the page, in Pane's plain style. Only the address is saved: after a restart, or
+  a move to another computer, it is an ordinary tab that loads its address without the form, so the
+  site may ask you to start again from its own page. On a desktop showing another computer's tab, they open as a window on that desktop.
 - **Downloads.** A file you download in a tab saves to your Downloads folder with no save
   dialog, and the tab shows "Downloaded report.pdf · Show in folder". A download an agent's call
   caused goes to the Pane's scratch folder instead (see above), and the notice names the agent.
