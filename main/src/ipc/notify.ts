@@ -10,7 +10,7 @@ import path from 'path';
 import { isDesktopAlertHandedOff, showDesktopAlert } from './desktopAlerts';
 import type { AppServices } from './types';
 import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
-import { paneCommandSignal, teammatePaneCaller } from '../daemon/commandRegistry';
+import { isProgrammaticPaneCommand, paneCommandSignal, teammatePaneCaller } from '../daemon/commandRegistry';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
 import { getPaneEventSink } from '../core/runtime';
 import { hasHeadlessDaemonLaunchArg } from '../utils/runtimeMode';
@@ -45,7 +45,10 @@ import type { RunpaneInboxItem } from '../../../shared/types/runpaneOrchestratio
 import type { SessionInboxEnded } from '../services/sessionInbox';
 import { thisMachineName, type ApprovalStore } from '../services/approvals/approvalStore';
 import type { JsonStoreImportOutcome } from '../database/jsonStoreImport';
-import type { AgentState } from '../../../shared/types/agentStatus';
+import { CODEX_MANIFEST } from '../services/agentStatus/manifests';
+import { CodexPromptBridge } from '../services/codexPrompts';
+import { panelTranscriptLocator } from '../services/agentTranscript/panelLocator';
+import type { AgentState, PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
 import { leaseReferenceText, paneSecretNameProblem, paneSecretProjectProblem, teammateSecretRefusal } from '../../../shared/types/paneSecrets';
 import { paneSecretStore, secretLeaseStore } from '../services/paneSecrets';
 import { secretLeaseService } from '../services/secretLeaseRuntime';
@@ -770,6 +773,9 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     // A Mac names itself "studio.local" on its event stream; cards call it "studio".
     const device = decodeBoundary(sender, remoteSenderSchema).device.replace(/\.(local|lan|home|internal)$/i, '');
     const decoded: NotifyRemoteCommand = decodeBoundary(command, notifyRemoteCommandSchema);
+    if (isProgrammaticPaneCommand() && decoded.type === 'answer' && notify.snapshot().items.some(item => item.id === decoded.id && item.agentPrompt)) {
+      throw new PaneError('ERR_PANEL_PERMISSION_REQUIRED', 'An agent cannot answer an approval on behalf of a person.', 'Ask the person to answer in Approvals.');
+    }
     await notify.runRemote(decoded, device, teammatePaneCaller());
     return null;
   });
@@ -819,6 +825,7 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
   });
   for (const window of BrowserWindow.getAllWindows()) window.on('closed', () => notify.closeFloatingWindowsIfAlone());
   app.on('will-quit', () => notify.dispose());
+  startCodexPrompts(notify, services);
   startClaudePrompts(notify, services);
   startChatTabPrompts(notify, services);
   return notify;
@@ -845,6 +852,26 @@ function startChatTabPrompts(notify: NotifyService, services: NotifyServices): v
   app.on('will-quit', () => setChatTabNotify(undefined));
 }
 
+function startCodexPrompts(notify: NotifyService, services: NotifyServices): void {
+  const { configManager } = services;
+  const bridge = new CodexPromptBridge(notify.queue, panelId => {
+    if (configManager.getConfig().answerPromptsFromPane === false) return;
+    const panel = panelManager.getPanel(panelId);
+    const pane = panel && services.sessionManager.getSession(panel.sessionId);
+    const live = terminalPanelManager.getTerminalSnapshot(panelId);
+    if (!panel || !pane || pane.archived || !live?.screenText || terminalPanelManager.getForegroundProcess(panelId)?.isShell) return;
+    const locator = panelTranscriptLocator(panel, pane.worktreePath, CODEX_MANIFEST.id);
+    if (locator && live.agentSessionId) locator.sessionId = live.agentSessionId;
+    return { source: { paneId: pane.id, panelId, name: pane.name, agent: 'Codex' }, locator, screen: live.screenText };
+  }, (panelId, key) => terminalPanelManager.writeToTerminal(panelId, key));
+  terminalPanelManager.on('agent-status', (change: PanelAgentStatusEvent) => {
+    void bridge.observe(change.panelId, change.agentType === CODEX_MANIFEST.id && change.state === 'blocked', terminalPanelManager.lastViewerDecision(change.panelId));
+  });
+  configManager.on('config-updated', (config: { answerPromptsFromPane?: boolean }) => {
+    if (config.answerPromptsFromPane === false) bridge.releaseAll();
+  });
+}
+
 /** Seconds Claude holds a prompt's hook before it stops waiting on Pane; tests shorten it. */
 const CLAUDE_PROMPT_TIMEOUT_SECONDS = Number(process.env.PANE_CLAUDE_PROMPT_TIMEOUT_SECONDS) || 600;
 
@@ -863,6 +890,7 @@ function startClaudePrompts(notify: NotifyService, services: NotifyServices): vo
     },
     enabled: () => configManager.getConfig().answerPromptsFromPane !== false,
     hookTimeoutSeconds: CLAUDE_PROMPT_TIMEOUT_SECONDS,
+    lastDecision: panelId => terminalPanelManager.lastViewerDecision(panelId),
     onPrompt: () => {
       // The switch starts on for everyone (D-120), so the first prompt says where it came from once.
       if (configManager.getConfig().claudePromptsNoteShown) return;

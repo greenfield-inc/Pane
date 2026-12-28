@@ -1348,7 +1348,8 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
     parsed.handoffMachine = value;
     return;
   }
-  if (flag === '--mode') {
+  if (flag === '--mode' || flag === '--permission-mode') {
+    if (parsed.chatMode !== undefined) throw new Error('Choose one permission mode with --mode or --permission-mode.');
     parsed.chatMode = value;
     return;
   }

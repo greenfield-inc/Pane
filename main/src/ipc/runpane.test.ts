@@ -3364,6 +3364,14 @@ describe('runpane IPC handlers', () => {
       expect(plain).not.toHaveProperty('fullAccess');
       expect(plain).not.toHaveProperty('chat');
       expect(vi.mocked(panelManager.createPanel).mock.calls[1][0].initialState?.customState).toEqual({ agent: 'opencode', launch: { kind: 'agent' }, cwd: expect.any(String), status: 'starting' });
+      for (const mode of ['ask', 'default']) {
+        await created({ agent: 'codex', mode, initialInput: 'Fix it' });
+        expect(vi.mocked(panelManager.createPanel).mock.calls.at(-1)?.[0].initialState?.customState).toEqual({
+          agent: 'codex', launch: { kind: 'agent' }, initialChoices: { mode: 'workspace-write' },
+          initialInput: 'Fix it', cwd: expect.any(String), status: 'starting',
+        });
+      }
+      await expect(created({ agent: 'codex', mode: 'ask', fullAccess: true })).rejects.toMatchObject({ code: 'CHAT_FULL_ACCESS_MODE_CONFLICT' });
       // A start that failed left the prompt unsent: not ok, not applied, and why.
       view.mockReturnValue({ ...shown, status: 'stopped', problem: { code: 'failed', message: 'OpenCode offers no model "opus-9", so the tab stopped before its first message was sent.', next: 'Close the tab.' } });
       await expect(created({ agent: 'opencode', fullAccess: true, model: 'opus-9', initialInput: 'Fix it' })).resolves.toMatchObject({
@@ -4427,9 +4435,9 @@ describe('runpane IPC handlers', () => {
 
   it('presses the key alone when a quiet Claude screen shows a question and no composer', async () => {
     vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue({
-      ...terminalSnapshot('Do you want to proceed?\n ❯ 1. Yes\n   2. No\n', 'idle', 'claude'),
+      ...terminalSnapshot('Which suite?\n ❯ 1. Unit\n   2. All\n', 'idle', 'claude'),
       isAlternateScreen: true,
-      alternateScreenBuffer: 'Do you want to proceed?\n ❯ 1. Yes\n   2. No\n',
+      alternateScreenBuffer: 'Which suite?\n ❯ 1. Unit\n   2. All\n',
     });
     vi.mocked(terminalPanelManager.getLastOutputAt).mockReturnValue(new Date(Date.now() - 60_000).toISOString());
     const registry = createRegistry();
@@ -4660,7 +4668,8 @@ describe('runpane IPC handlers', () => {
 
   describe('words sent while an agent asks a question', () => {
     const rule = '─'.repeat(40);
-    const codexApproval = [
+    const codexApproval = ['• Running tests', 'Approve the test plan?', '› 1. Unit', '  2. All', '  3. Other', '  Press enter to confirm or esc to cancel'].join('\n');
+    const codexPermission = [
       '• Running rm -rf build', '',
       '  Would you like to run the following command?', '', '  $ rm -rf build', '',
       '› 1. Yes, proceed (y)', "  2. Yes, and don't ask again for commands that start with `rm -rf` (p)", '  3. No, and tell Codex what to do differently (esc)', '',
@@ -4735,7 +4744,7 @@ describe('runpane IPC handlers', () => {
           sessionManager: { ...base.sessionManager, getSession: vi.fn(() => ({ ...session, worktreePath: worktree })) } as never,
         }));
         vi.mocked(terminalPanelManager.getTerminalSnapshot).mockImplementation(() =>
-          terminalSnapshot(fs.existsSync(path.join(worktree, '.pane', 'prompts')) ? codexApproval : '› Ask Codex to do anything\n', 'idle', 'codex'));
+          terminalSnapshot(fs.existsSync(path.join(worktree, '.pane', 'prompts')) ? codexPermission : '› Ask Codex to do anything\n', 'idle', 'codex'));
         const result = await registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'Long brief\nwith lines', asFilePointer: true }]);
 
         expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
@@ -4776,6 +4785,25 @@ describe('runpane IPC handlers', () => {
       return { result, typed: written };
     }
 
+    it.each([
+      ['codex', codexPermission], ['codex', codexPermission.replace('\u203a', '\u00bb')], ['claude', claudeApproval],
+      ['codex', 'Allow the files MCP server to run tool "save"?\n› 1. Allow   Run the tool and continue\n  2. Cancel  Cancel this tool call\nenter to submit | esc to cancel'],
+    ] as const)('reserves a %s permission decision for the person even with user source or interrupt', async (agent, text) => {
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(terminalSnapshot(text, 'active', agent));
+      const registry = createRegistry();
+      const request = { panelId: terminalPanel.id, input: 'y', source: 'user' };
+      await expect(registry.invoke('runpane:panels:input', [request])).rejects.toMatchObject({ code: 'ERR_PANEL_PERMISSION_REQUIRED', next: expect.stringContaining('Approvals') });
+      for (const interrupt of [true, false]) {
+        await expect(registry.invoke('runpane:panels:submit', [{ ...request, interrupt }])).resolves.toMatchObject({
+          ok: false, inputBytes: 0, blocked: { message: expect.stringContaining('human approval') },
+        });
+      }
+      await expect(registry.invoke('runpane:panels:submit-composer', [{ panelId: terminalPanel.id }])).resolves.toMatchObject({
+        ok: false, blocked: { message: expect.stringContaining('human approval') },
+      });
+      expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
+    });
+
     /** Sends one key to Codex's question, which then shows `after`, from the tab of another agent. */
     const pressKey = (after: string, request: { fromPane?: boolean } = {}) =>
       sendFromAgent(written => (written.length > 0 ? after : codexApproval), { input: '3', ...request });
@@ -4800,7 +4828,7 @@ describe('runpane IPC handlers', () => {
     });
 
     it('presses one key as the answer, also from another agent\'s tab, and no Enter that the next question could take', async () => {
-      const { result, typed } = await pressKey(codexApproval.replaceAll('rm -rf build', 'git push'));
+      const { result, typed } = await pressKey(codexApproval.replaceAll('tests', 'git push'));
 
       expect(typed).toEqual(['3']);
       expect(result).toMatchObject({ ok: true, inputBytes: 1 });
@@ -4808,7 +4836,7 @@ describe('runpane IPC handlers', () => {
 
     it.each([
       ['the menu redraws a description and waits for Enter', codexApproval.replace('› 1.', '  1.').replace('  3.', '› 3.').replace('  Press enter', '  Codex stops here\n\n  Press enter'), true],
-      ['the menu ignores the key while a timer ticks', codexApproval.replace('• Running rm', '• Working (12s) rm'), true],
+      ['the menu ignores the key while a timer ticks', codexApproval.replace('• Running tests', '• Working (12s) rm'), true],
       ['the question closes', '• Working (1s)\n\n› Ask Codex to do anything\n\n  gpt-5.6 high', false],
     ])('says after a key whether a question is still open: %s', async (_name, after, open) => {
       const { result, typed } = await pressKey(after);
@@ -4831,7 +4859,7 @@ describe('runpane IPC handlers', () => {
     });
 
     it('never answers the agent\'s question with a one-letter answer to an approval card', async () => {
-      const { result, typed } = await pressKey(codexApproval, { fromPane: true });
+      const { result, typed } = await pressKey(codexPermission, { fromPane: true });
 
       expect(typed).toEqual([]);
       expect(result).toMatchObject({ ok: false, blocked: { kind: 'agent-prompt' } });
@@ -4850,7 +4878,7 @@ describe('runpane IPC handlers', () => {
       let typed = false;
       vi.mocked(terminalPanelManager.writeToTerminal).mockImplementation(() => { typed = true; });
       vi.mocked(terminalPanelManager.getOutputGeneration).mockImplementation(() => (typed ? 1 : 0));
-      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockImplementation(() => terminalSnapshot(typed ? codexApproval : '› Ask Codex to do anything\n', 'idle', 'codex'));
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockImplementation(() => terminalSnapshot(typed ? codexPermission : '› Ask Codex to do anything\n', 'idle', 'codex'));
       const pending = createRegistry().invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'also run the tests' }]);
       await vi.runAllTimersAsync();
 
@@ -4865,7 +4893,7 @@ describe('runpane IPC handlers', () => {
       vi.mocked(terminalPanelManager.writeToTerminal).mockImplementation((_panelId, data) => { written.push(data); });
       vi.mocked(terminalPanelManager.getOutputGeneration).mockImplementation(() => written.length);
       vi.mocked(terminalPanelManager.getTerminalSnapshot).mockImplementation(() => terminalSnapshot(
-        written.includes('\r') ? codexApproval : command === 'submit' && written.length === 0 ? '› Ask Codex to do anything\n\n  gpt-5.6 high' : draft, 'idle', 'codex'));
+        written.includes('\r') ? codexPermission : command === 'submit' && written.length === 0 ? '› Ask Codex to do anything\n\n  gpt-5.6 high' : draft, 'idle', 'codex'));
       const request = command === 'submit' ? { panelId: terminalPanel.id, input: 'also run the tests' } : { panelId: terminalPanel.id };
       const pending = createRegistry().invoke(`runpane:panels:${command}`, [request]);
       await vi.runAllTimersAsync();

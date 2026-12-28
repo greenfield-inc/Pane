@@ -1,7 +1,7 @@
 import type { IpcMain } from 'electron';
 import fs from 'fs/promises';
 import path from 'path';
-import { teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
+import { isProgrammaticPaneCommand, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import { teammateSecretRefusal } from '../../../shared/types/paneSecrets';
 import type { AppServices } from './types';
 import type { ChatAgent, ChatPanelState, ChatTabAnswer, ChatTabCreate, ChatTabFile, ChatTabHistoryRead } from '../../../shared/types/chatTab';
@@ -146,16 +146,28 @@ export function registerChatTabHandlers(ipcMain: IpcMain, services: AppServices,
   // `{ withStatus: true }` (T-116 D-19): `{ messages, unavailable }`, saying when earlier messages exist but
   // can't be read until the chat runs. Without it, the bare list, as older desktops expect.
   registry.register('chat-tab:history', (id: string, before: number, limit: number, options?: PaneCommandValue) => historyAnswer(manager, panelId(id), before, limit, options));
-  registry.register('chat-tab:send', (id: string, request: PaneCommandValue) => manager.send(panelId(id), decodeBoundary(request, sendSchema)));
+  function inputPanel(id: string): string {
+    const panel = panelId(id);
+    if (isProgrammaticPaneCommand() && manager.isRunning(panel) && manager.view(panel, 0, false).permissions.length) {
+      throw new PaneError('ERR_PANEL_PERMISSION_REQUIRED', 'This prompt requires human approval.', 'Ask the person to answer in Approvals or the chat tab.');
+    }
+    return panel;
+  }
+
+  registry.register('chat-tab:send', (id: string, request: PaneCommandValue) => manager.send(inputPanel(id), decodeBoundary(request, sendSchema)));
   registry.register('chat-tab:receipt', (id: string, operationId: string) => manager.receipt(panelId(id), decodeBoundary(operationId, boundary.nonEmptyString)) ?? null);
   registry.register('chat-tab:unqueue', (id: string, operationId: string) => { manager.unqueue(panelId(id), decodeBoundary(operationId, boundary.nonEmptyString)); return undefined; });
-  registry.register('chat-tab:send-now', (id: string, operationId: string) => { manager.sendNow(panelId(id), decodeBoundary(operationId, boundary.nonEmptyString)); return undefined; });
+  registry.register('chat-tab:send-now', (id: string, operationId: string) => { manager.sendNow(inputPanel(id), decodeBoundary(operationId, boundary.nonEmptyString)); return undefined; });
   registry.register('chat-tab:edit-queued', (id: string, operationId: string, text: string) => { manager.editQueued(panelId(id), decodeBoundary(operationId, boundary.nonEmptyString), decodeBoundary(text, boundary.string)); return undefined; });
   registry.register('chat-tab:clear', async (id: string) => { await manager.clear(panelId(id)); });
   registry.register('chat-tab:stop-task', async (id: string, taskId: string) => { await manager.stopTask(panelId(id), decodeBoundary(taskId, boundary.nonEmptyString)); });
-  registry.register('chat-tab:configure', async (id: string, configId: string, chosen: string) => { await manager.configure(panelId(id), decodeBoundary(configId, boundary.nonEmptyString), decodeBoundary(chosen, boundary.string)); });
-  registry.register('chat-tab:cancel', async (id: string) => { await manager.cancel(panelId(id)); });
-  registry.register('chat-tab:permission', (id: string, requestId: string, optionId: string) => { manager.answerPermission(panelId(id), decodeBoundary(requestId, boundary.nonEmptyString), decodeBoundary(optionId, boundary.string)); return undefined; });
+  registry.register('chat-tab:configure', async (id: string, configId: string, chosen: string) => { await manager.configure(inputPanel(id), decodeBoundary(configId, boundary.nonEmptyString), decodeBoundary(chosen, boundary.string)); });
+  registry.register('chat-tab:cancel', async (id: string) => { await manager.cancel(inputPanel(id)); });
+  registry.register('chat-tab:permission', (id: string, requestId: string, optionId: string) => {
+    if (isProgrammaticPaneCommand()) throw new PaneError('ERR_PANEL_PERMISSION_REQUIRED', 'This prompt requires human approval.', 'Ask the person to answer in Approvals or the chat tab.');
+    manager.answerPermission(panelId(id), decodeBoundary(requestId, boundary.nonEmptyString), decodeBoundary(optionId, boundary.string));
+    return undefined;
+  });
   registry.register('chat-tab:answer', (id: string, questionId: string, answer: PaneCommandValue) => {
     const decoded: ChatTabAnswer = decodeBoundary(answer, answerSchema);
     manager.answerQuestion(panelId(id), decodeBoundary(questionId, boundary.nonEmptyString), decoded);

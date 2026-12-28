@@ -923,7 +923,7 @@ These flags are consumed by local daemon-control commands:
 --links <json>
 --content <text>
 --agent-farm <profile>
---mode <mode>
+--mode <mode> (aliases: --permission-mode)
 --arg <key=value>
 --relays <item>
 --questions <json>

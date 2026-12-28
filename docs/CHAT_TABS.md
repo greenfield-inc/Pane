@@ -36,7 +36,11 @@ entries and new Sessions open their orchestrator in a terminal. Open chat tabs k
   `--full-access` turns on the composer's Full access for the new tab, and
   `--mode`, `--model` and `--effort` pick the composer's permission mode, model
   and effort (a choice's value or its shown name), all before the first prompt is
-  sent. The JSON says what happened: `fullAccess: {requested, applied}` and
+  sent. `--permission-mode` is an alias for `--mode`. Use
+  `--chat --agent codex --permission-mode ask` to let Codex edit the workspace
+  and send approval requests, including MCP tools configured to prompt, to you.
+  Both `ask` and `default` select `workspace-write`. Pane checks the mode
+  before sending the first prompt. The JSON says what happened: `fullAccess: {requested, applied}` and
   `chat` with the settings the composer now shows. A setting the agent can't
   take stops the tab with the prompt unsent (`ok: false`, `chat.reason`). Full
   access that the agent doesn't allow on this computer doesn't stop it: the chat
@@ -772,7 +776,9 @@ sessions resume`, `runpane panes resume`) starts the chat again.
 ## runpane on chat tabs
 
 `panels submit` sends an ACP prompt and returns an `acp-receipt` (queued while
-the agent works). `panels wait` is ready when a turn ended and nothing is queued,
+the agent works). If a permission prompt is open, Pane refuses the submission,
+including `--interrupt`. Answer in Approvals or the chat tab and submit again.
+`panels wait` is ready when a turn ended and nothing is queued,
 and returns at once as blocked while an approval or question waits. A text
 wait (`--for text`) searches only what the agent writes after the wait starts,
 plus a reply still streaming then, never the person's prompts. `screen`
