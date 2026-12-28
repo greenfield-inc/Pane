@@ -3392,10 +3392,19 @@ describe('TerminalPanelManager wrapper agent detection', () => {
       const end = () => {
         // destroyTerminal ends the shell's process, which here is this test.
         terminal.pty.pid = 4242;
-        manager.destroyTerminal(terminal.panelId);
+        return manager.destroyTerminal(terminal.panelId);
       };
       return { panel, manager, terminal, screenEmulator, end };
     }
+
+    it('clears progress when a wrapper exits to the shell before its agent is identified', async () => {
+      const { panel, manager, terminal, end } = attachTyped({ initialCommand: 'run-checks' }, []);
+      Object.assign(panel, { progress: 'Testing' });
+      terminal.agentType = undefined;
+      manager.pollAgentStatus();
+      await vi.waitFor(() => expect(panelManager.setProgress).toHaveBeenCalledWith(panel.id));
+      await end();
+    });
 
     it('is forgotten once it exits, so the tab is a plain shell again', async () => {
       const { panel, manager, terminal, end } = attachTyped(typed, []);

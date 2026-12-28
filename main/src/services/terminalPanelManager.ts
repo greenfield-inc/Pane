@@ -4094,7 +4094,10 @@ export class TerminalPanelManager extends EventEmitter {
         // idle panel reuses its last detection instead of rescanning.
         const screen = emulator.state;
         if (!terminal.agentType || terminal.agentProbe) this.detectForegroundAgent(terminal, screen);
-        else this.forgetExitedAgent(terminal);
+        // A wrapper can send progress before Pane recognizes the agent it runs.
+        if ((terminal.agentType && !terminal.agentProbe) || panelManager.getPanel(terminal.panelId)?.progress) {
+          this.forgetExitedAgent(terminal);
+        }
         const manifest = getManifestForAgent(terminal.agentType);
         let detection = terminal.lastStatusScan?.screen === screen ? terminal.lastStatusScan.detection : null;
         if (!detection) {
@@ -4744,11 +4747,13 @@ export class TerminalPanelManager extends EventEmitter {
       if (!name || !this.isInteractiveShellProcess(terminal, name)) return;
     }
     const panel = panelManager.getPanel(terminal.panelId);
-    if (!panel || !isAgentTypedIntoShell(terminalCustomState(panel.state))) {
+    // A launched worker can exit back to its shell without a panel exit.
+    if (!panel || (!panel.progress && !isAgentTypedIntoShell(terminalCustomState(panel.state)))) {
       terminal.agentExitCheckAfter = now + PROGRAM_EXIT_RECHECK_MAX_MS;
       return;
     }
     const agentType = terminal.agentType;
+    const progress = panel.progress;
     terminal.agentExitCheckAfter = Number.POSITIVE_INFINITY;
     const exited = onWindows
       ? this.shellRunsNothing(terminal).then(nothing => nothing && isProcessAlive(terminal.pty.pid))
@@ -4761,6 +4766,7 @@ export class TerminalPanelManager extends EventEmitter {
       const current = panelManager.getPanel(terminal.panelId);
       if (!gone || !current || this.terminals.get(terminal.panelId) !== terminal || terminal.destroying || terminal.agentType !== agentType) return;
       const customState = terminalCustomState(current.state);
+      if (progress && current.progress === progress) panelManager.setProgress(terminal.panelId);
       if (!isAgentTypedIntoShell(customState)) return;
       terminal.agentType = undefined;
       terminal.capturedAgentSessionId = undefined;

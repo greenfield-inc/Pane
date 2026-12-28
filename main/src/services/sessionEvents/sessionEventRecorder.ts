@@ -56,7 +56,8 @@ export class SessionEventRecorder {
       return;
     }
     if (!panelId || !(entry.kind.startsWith('agent.') || entry.kind.startsWith('panel.'))) return;
-    if (entry.kind === 'agent.idle') return;
+    // A progress line can come from a command the worker left running, so it settles nothing.
+    if (entry.kind === 'agent.idle' || entry.kind === 'agent.progress') return;
     // Whatever the tab does next settles what it was doing before.
     clearTimeout(this.settling.get(panelId));
     this.settling.delete(panelId);

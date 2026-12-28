@@ -16,6 +16,8 @@ import type { DeviceDriver } from './devices';
 export type ProjectEnvironment = 'wsl' | 'windows' | 'linux' | 'macos';
 
 export interface ToolPanel {
+  /** Current progress from the running worker. Never saved with the tab. */
+  progress?: string;
   id: string;                    // Unique panel instance ID (uuid)
   sessionId: string;             // Associated session/worktree
   type: ToolPanelType;          // 'terminal' for now

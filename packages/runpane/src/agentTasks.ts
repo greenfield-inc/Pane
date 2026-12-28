@@ -35,6 +35,7 @@ interface AgentStatusResult {
   screen: string;
   hasUndeliveredText: boolean;
   link?: string;
+  progress?: string;
   report?: AgentReport;
 }
 
@@ -160,10 +161,10 @@ async function startAgentInPane(parsed: ParsedArgs, paneId: string): Promise<num
 /** `agents status`: the agent's current state from the workspace journal plus its screen. */
 export async function runAgentsStatus(parsed: ParsedArgs): Promise<number> {
   const { paneId, panelId } = await resolveAgentPanel(parsed);
-  const [state, screen, report] = await Promise.all([
+  const [state, screen, panel] = await Promise.all([
     invokeDaemon('runpane:workspace:state', [{}], workspaceStateResultSchema, { paneDir: parsed.paneDir }),
     invokeDaemon('runpane:panels:screen', [{ panelId, limit: parsed.limit ?? 40 }], panelScreenResultSchema, { paneDir: parsed.paneDir }),
-    readPanelReport(parsed, paneId, panelId),
+    readPanelStatus(parsed, paneId, panelId),
   ]);
   const entry = state.entries.find((candidate) => candidate.panelId === panelId);
   const result: AgentStatusResult = {
@@ -177,17 +178,19 @@ export async function runAgentsStatus(parsed: ParsedArgs): Promise<number> {
   };
   // A pane:// link opens on this machine.
   if (!routedOtherMachine()) result.link = buildPaneLink({ kind: 'pane', id: paneId, panelId });
+  const { report, progress } = panel ?? {};
+  if (progress) result.progress = progress;
   if (report) result.report = report;
-  const reportLine = report ? `\nReport: ${describeReport(report)} (${report.reportedAt})` : '';
+  const reportLine = progress ? `\nProgress: ${progress}` : report ? `\nReport: ${describeReport(report)} (${report.reportedAt})` : '';
   print(parsed, result, `${result.status}${reportLine}\n${markSuggestionLine(result.screen, screen.composer.ghostText)}`);
   return 0;
 }
 
-/** The panel's latest `runpane report`, from its Pane's panel list. */
-async function readPanelReport(parsed: ParsedArgs, paneId: string, panelId: string): Promise<AgentReport | undefined> {
+/** Current progress and the last terminal report share a panel list read. */
+async function readPanelStatus(parsed: ParsedArgs, paneId: string, panelId: string) {
   if (!paneId) return undefined;
   const { panels } = await invokeDaemon('runpane:panels:list', [{ paneId }], panelListResultSchema, { paneDir: parsed.paneDir });
-  return panels.find((candidate) => candidate.panelId === panelId)?.report;
+  return panels.find((candidate) => candidate.panelId === panelId);
 }
 
 /** `agents send`: submit a follow-up and report whether the agent took or queued it. */
