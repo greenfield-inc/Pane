@@ -12,8 +12,9 @@ export const DRAWN_SELECT_CSS = 'select::picker(select) { appearance: base-selec
  * dropdown looks as its site made it until the person uses it, and again once they leave it.
  */
 export function drawDropdowns(): void {
-  const use = ({ target: select, isTrusted }: Event) => {
-    if (!isTrusted || !(select instanceof HTMLSelectElement) || select.multiple || select.size > 1) return;
+  const use = (event: Event) => {
+    const select = event.composedPath()[0];
+    if (!event.isTrusted || !(select instanceof HTMLSelectElement) || select.multiple || select.size > 1) return;
     const { style } = select;
     if (style.getPropertyValue('appearance') === 'base-select') return;
     // It keeps its place and size, which the drawn kind would change.

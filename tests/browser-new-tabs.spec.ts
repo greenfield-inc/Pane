@@ -34,7 +34,8 @@ const opener = (to: string) => `<!doctype html><title>Opener</title>
 /** Fields a person fills in on the page the form leads to, there and in another site's frame, as card forms have. */
 const FIELDS = `<style>body { margin: 20px } select, input { display: block; margin-bottom: 12px }</style>
 <select id="mouse"><option>01<option>02<option>03</select><select id="arrows"><option>01<option>02<option>03</select>
-<select id="letter"><option>January<option>February<option>March</select><input id="picked" type="date" value="2027-03-10"><input id="typed" type="date"><input id="card">`;
+<select id="letter"><option>January<option>February<option>March</select><input id="picked" type="date" value="2027-03-10"><input id="typed" type="date"><input id="card">
+<div id="component"><template shadowrootmode="open"><select><option>01<option>02<option>03</select></template></div>`;
 
 test('a new tab a page opens arrives as it would in Chrome', async ({ baseURL }) => {
   test.setTimeout(300_000);
@@ -190,6 +191,12 @@ test('a new tab a page opens arrives as it would in Chrome', async ({ baseURL })
       await page.keyboard.press('m');
       await page.keyboard.press('Enter');
       await value('letter').toBe('March');
+      // In a web component.
+      const inComponent = `document.getElementById('component').shadowRoot.querySelector('select')`;
+      await click(inComponent);
+      await expect.poll(() => inPay(`${inComponent}.matches(':open') && ${inComponent}.options[2].getBoundingClientRect().height > 0`, frame), { message: `a web component's dropdown opens ${where}` }).toBe(true);
+      await click(`${inComponent}.options[2]`);
+      await expect.soft.poll(() => inPay(`${inComponent}.value`, frame), { message: `a web component's dropdown ${where}` }).toBe('03');
       // The one the person left looks as its site made it.
       expect.soft(await inPay(`document.getElementById('arrows').style.length`, frame), `style left behind ${where}`).toBe(0);
       // The calendar opens under the field: its fourth row holds the days from the 21st.
