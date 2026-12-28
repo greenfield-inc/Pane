@@ -124,13 +124,13 @@ describe('terminal panels and project environment variables', () => {
     };
   }
 
-  async function start(panel: ToolPanel, wslContext?: { enabled: boolean; distribution: string; linuxPath: string }): Promise<PtyHostSpawnOpts> {
+  async function start(panel: ToolPanel, wslContext?: wslUtils.WSLContext | null, cwd = wslContext?.linuxPath ?? tempDir): Promise<PtyHostSpawnOpts> {
     const manager = new TerminalPanelManager(inProcessEmulatorHost, undefined, undefined, projectEnv);
     managers.push(manager);
     lastManager = manager;
     panelManagerMock.getPanel.mockReturnValue(panel);
     databaseService.createPanel({ id: panel.id, sessionId: panel.sessionId, type: 'terminal', title: panel.title, state: panel.state });
-    await manager.initializeTerminal(panel, wslContext?.linuxPath ?? tempDir, wslContext);
+    await manager.initializeTerminal(panel, cwd, wslContext);
     const spawned = ptyHost.spawnOptions.at(-1);
     if (!spawned) throw new Error('no PTY was spawned');
     return spawned;
@@ -212,6 +212,17 @@ describe('terminal panels and project environment variables', () => {
       shell: 'D:\\Windows\\System32\\wsl.exe', cwd: undefined,
       args: ['-d', 'Ubuntu', '--exec', 'bash', '-c', expect.stringContaining("cd '/repos/cura/worktrees/fix one' &&")],
     });
+  });
+
+  it('keeps a WSL repo with no saved distribution out of the Windows shell', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    databaseService.updateProject(curaId, { path: '/repos/unconfigured', wsl_enabled: true, wsl_distribution: null });
+    const panel = panelIn('cura', 'agent', { initialCommand: 'claude' });
+    const context = new SessionManager(databaseService).getProjectContext(panel.sessionId);
+    await expect(start(panel, context?.commandRunner.wslContext, '/repos/unconfigured/worktrees/fix')).rejects.toMatchObject({
+      code: 'ERR_WSL_UNAVAILABLE', message: expect.stringContaining('no WSL distribution configured'),
+    });
+    expect(ptyHost.spawnOptions).toHaveLength(0);
   });
 
   it.each(['ETIMEDOUT', 'EIO'])('still starts the WSL agent when listing distributions fails with %s', async code => {

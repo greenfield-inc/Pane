@@ -2629,6 +2629,14 @@ export class TerminalPanelManager extends EventEmitter {
     let shellType: string;
     let spawnCwd: string | undefined = cwd;
 
+    // A WSL repo with a missing saved distribution has a Linux cwd but no CommandRunner context.
+    if (process.platform === 'win32' && !wslContext && cwd.startsWith('/')) {
+      const projectId = databaseService.getSession(panel.sessionId)?.project_id;
+      const project = projectId ? databaseService.getProject(projectId) : undefined;
+      if (project?.wsl_enabled) {
+        wslContext = { enabled: true, distribution: project.wsl_distribution ?? '', linuxPath: project.path };
+      }
+    }
     if (wslContext && process.platform === 'win32') {
       await checkWSLTerminal(wslContext.distribution);
       if (!cwd) {
