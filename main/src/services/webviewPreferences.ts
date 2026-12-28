@@ -15,16 +15,17 @@ export function hardenWebviewPreferences(webPreferences: WebPreferences): void {
   webPreferences.transparent = false;
 }
 
-/**
- * What no page in a browser tab gets: the person's camera, microphone, screen, place, clipboard and
- * devices, and alerts in Pane's name. A page isn't asked about, so Electron's default would grant
- * them unseen. Everything else (full screen, copying on a click, a sign-in's storage) keeps working.
- */
+/** Electron grants these without asking unless the session refuses them. */
 const REFUSED_PAGE_PERMISSIONS: ReadonlySet<string> = new Set([
-  'media', 'display-capture', 'geolocation', 'notifications',
-  'clipboard-read', 'deprecated-sync-clipboard-read',
+  'media', 'display-capture', 'geolocation', 'deprecated-sync-clipboard-read',
   'midi', 'midiSysex', 'hid', 'serial', 'usb', 'idle-detection',
 ]);
+
+function allowsPagePermission(contents: WebContents | null, permission: string): boolean {
+  // Tabs are webviews. Hidden agent windows share their session.
+  if (permission === 'notifications' || permission === 'clipboard-read') return contents?.getType() === 'webview';
+  return !REFUSED_PAGE_PERMISSIONS.has(permission);
+}
 
 type PageSession = Pick<Session, 'setPermissionRequestHandler' | 'setPermissionCheckHandler'>;
 
@@ -39,9 +40,9 @@ export function limitPagePermissions(pages: PageSession, offerApp?: (url: string
   if (!offerApp && limitedSessions.has(pages)) return;
   limitedSessions.add(pages);
   pages.setPermissionRequestHandler((contents, permission, callback, details) => {
-    callback(permission !== 'openExternal' && !REFUSED_PAGE_PERMISSIONS.has(permission));
+    callback(permission !== 'openExternal' && allowsPagePermission(contents, permission));
     if (permission === 'openExternal' && 'externalURL' in details && details.externalURL) offerApp?.(details.externalURL, contents);
   });
   // Pages read some permissions without asking (Notification.permission): the same answer there.
-  pages.setPermissionCheckHandler((_contents, permission) => !REFUSED_PAGE_PERMISSIONS.has(permission));
+  pages.setPermissionCheckHandler(allowsPagePermission);
 }

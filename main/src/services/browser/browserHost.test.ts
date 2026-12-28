@@ -29,6 +29,7 @@ class FakeWindow extends EventEmitter {
     isDestroyed: () => this.gone,
     isCrashed: () => false,
     getURL: () => 'about:blank',
+    getType: () => 'window',
     setWindowOpenHandler: () => undefined,
     setBackgroundThrottling: () => undefined,
     send: (channel: string, payload: { tabs: HeldTab[] }) => { if (channel === 'browser-panel:held') this.held.push(payload.tabs.map(({ panelId, hosted }) => ({ panelId, hosted }))); },
@@ -106,7 +107,7 @@ describe('the pages main hosts for browser tabs (#1961)', () => {
       if (page) rule?.(page, permission, answer, { isMainFrame: true, requestingUrl: 'http://localhost:4173/' });
       return answer.mock.calls;
     };
-    for (const permission of ['media', 'geolocation', 'clipboard-read', 'openExternal'] as const) expect(granted(permission)).toEqual([[false]]);
+    for (const permission of ['media', 'geolocation', 'clipboard-read', 'notifications', 'openExternal'] as const) expect(granted(permission)).toEqual([[false]]);
     expect(granted('fullscreen')).toEqual([[true]]);
   });
 

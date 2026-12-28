@@ -18,8 +18,8 @@ describe('limitPagePermissions', () => {
       setPermissionRequestHandler: (handler) => { onRequest = handler; },
       setPermissionCheckHandler: (handler) => { onCheck = handler; },
     };
-    // SAFETY: the rules read a page's contents only to hand it on, and only the app link of a request's details.
-    const page = { id: 7 } as WebContents;
+    // SAFETY: the rules only read the page type and the app link in a request's details.
+    const page = { id: 7, getType: () => 'webview' } as WebContents;
     return {
       session,
       page,
@@ -34,7 +34,7 @@ describe('limitPagePermissions', () => {
     };
   }
 
-  it.each(['media', 'display-capture', 'geolocation', 'notifications', 'clipboard-read', 'midiSysex', 'idle-detection'])('refuses a page %s', (permission) => {
+  it.each(['media', 'display-capture', 'geolocation', 'midi', 'midiSysex', 'idle-detection'])('refuses a page %s', (permission) => {
     const { session, ask, check } = pageSession();
     limitPagePermissions(session, vi.fn());
     expect(ask(permission)).toEqual([false]);
@@ -47,7 +47,7 @@ describe('limitPagePermissions', () => {
     expect(check(permission)).toBe(false);
   });
 
-  it.each(['fullscreen', 'pointerLock', 'clipboard-sanitized-write', 'storage-access', 'mediaKeySystem'])('lets a page have %s', (permission) => {
+  it.each(['fullscreen', 'pointerLock', 'clipboard-read', 'clipboard-sanitized-write', 'notifications', 'storage-access', 'mediaKeySystem'])('lets a page have %s', (permission) => {
     const { session, ask, check } = pageSession();
     limitPagePermissions(session, vi.fn());
     expect(ask(permission)).toEqual([true]);
