@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useState, type CSSProperties }
 import { isArchivedOrchestrationSession, useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { useAccountsRefresh } from '../stores/accountsStore';
 import { SessionAccountChips, useSessionAccountChips } from './SessionAccountMenu';
+import { openMenuOnRightClick, SessionNameMenu } from './SessionNameMenu';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useTitleBarSlotStore } from '../stores/titleBarSlotStore';
@@ -206,6 +207,25 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
     selectOrchestrationSession({ sessionId: parentSession.id }).catch(() => undefined);
   };
 
+  /** The Pane's or Session's name; a Session's opens its conversation's menu (`opensMenu`). */
+  const name = (opensMenu: boolean) => {
+    const Name = opensMenu ? 'button' : 'span';
+    return (
+      <Name
+        className={`min-w-0 shrink-[9999] truncate font-medium text-text-secondary${opensMenu ? ' rounded-sm hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle' : ''}`}
+        style={renamableSessionId || opensMenu ? { ...HEAD_ELLIPSIS_STYLE, ...NO_DRAG } : HEAD_ELLIPSIS_STYLE}
+        data-testid="window-title-bar-name"
+        {...(opensMenu ? { type: 'button' as const, onContextMenu: openMenuOnRightClick } : {})}
+        {...(renamableSessionId && orchestrationName ? {
+          title: `${orchestrationName}: double-click to rename`,
+          onDoubleClick: () => setRenaming({ sessionId: renamableSessionId, name: orchestrationName }),
+        } : {})}
+      >
+        <span style={LTR_RUN_STYLE}>{title?.pane}</span>
+      </Name>
+    );
+  };
+
   const insetStyle = isMac() ? MAC_INSET_STYLE : OVERLAY_INSET_STYLE;
   // On macOS the name stays centered on the window, so both sides clear the wider of the two.
   const macInset = clearance ? Math.max(MAC_INSET, clearance.left, clearance.right) : MAC_INSET;
@@ -274,17 +294,9 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
             {title.pane && (
               <>
                 <span className="flex-shrink-0 text-text-tertiary" aria-hidden="true">{parentSessionName ? '›' : '·'}</span>
-                <span
-                  className="min-w-0 shrink-[9999] truncate font-medium text-text-secondary"
-                  style={renamableSessionId ? { ...HEAD_ELLIPSIS_STYLE, ...NO_DRAG } : HEAD_ELLIPSIS_STYLE}
-                  data-testid="window-title-bar-name"
-                  {...(renamableSessionId && orchestrationName ? {
-                    title: `${orchestrationName}: double-click to rename`,
-                    onDoubleClick: () => setRenaming({ sessionId: renamableSessionId, name: orchestrationName }),
-                  } : {})}
-                >
-                  <span style={LTR_RUN_STYLE}>{title.pane}</span>
-                </span>
+                {activeView === 'pane-chat' && selectedSessionId
+                  ? <SessionNameMenu sessionId={selectedSessionId} className="flex min-w-0 shrink-[9999]">{name}</SessionNameMenu>
+                  : name(false)}
               </>
             )}
             {parentSessionProject && (

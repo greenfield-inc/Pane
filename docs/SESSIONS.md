@@ -859,19 +859,30 @@ until its agent works again. The row under the Inbox counts the hidden Panes
 ("3 running · 1 idle") and **Show all** lists every Pane. Pinned rows are
 unchanged, and ⌘1–9 number the Inbox rows while it is shown.
 
-A Session opens on its conversation. A page, file or browser tab opened beside
-the chat makes a split to its right. Whether the split is open is one choice for
+A Session opens on its one conversation, with no tab row over it: it can't be
+closed, moved or covered by another tab. Its name in the title bar (or in a
+tile's header) opens the conversation's menu, with **Copy conversation** for a
+chat, and **Pause agent** and **Switch to chat…** for an agent in a terminal.
+Everything else (pages, files, terminals, browsers, more agents) opens in tabs
+in a split to its right. Tabs an older Pane left beside the conversation move
+there by themselves, opening the split once. The tab keys, pressed in the chat,
+act on that split. Whether the split is open is one choice for
 every Session, kept across restarts: open, another Session draws its own split at
 the same width, or an empty one, so the chat never moves on a switch. The button
-at the right end of the chat's tabs (or **Open or Close Split** in Search) opens
+in the title bar, before Session settings (or **Open or Close Split** in Search) opens
 and closes it. Closing it keeps its tabs for when it opens again, and closing its
-last tab leaves it open and empty. The empty one has **+**, a quote that changes
+last tab leaves it open and empty. **+** is beside that button while the split is
+closed, and in its tab row while it is open. The empty one has **+**, a quote that changes
 each day (arrows go through the others; the name opens the person's X page), and
 buttons that open a browser, a terminal or an agent there, from the same list as
 **+**. While the Session has approvals waiting, an amber button with their count
 takes the quote's place and opens the first. A page an agent opens there opens a
-closed split; an approval opens it until the approval closes. Tiled Sessions
-each keep their own split.
+closed split; a tab it makes in the background (`runpane panels run` or `create`)
+doesn't. An approval opens it until the approval closes, and **+** is with the split
+button meanwhile. Tiled Sessions
+each keep their own split, with **+** in the tile's header while it has none. A
+window without Pane's title bar (Linux with its own frame) has the name, **+**
+and the split button in one row over the chat.
 The panel button at the top right (or **Toggle Right Panel**) opens the right
 sidebar. Its tabs are **Overview**, which it first opens on, **Files** and
 **Changes**; drag its edge to resize it. The sidebar, its tab and the terminal

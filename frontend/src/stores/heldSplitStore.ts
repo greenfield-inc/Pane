@@ -40,32 +40,32 @@ export function heldPlaceholderId(sessionId: string): string {
   return `held-split:${sessionId}`;
 }
 
-/** The right split's share of a side-by-side layout, or null when it has none. */
-export function rightSplitShare(layout: SessionPanelLayout | null | undefined): number | null {
+/** A Session's right side: every column after its conversation's (`keepChatAlone`). */
+export function rightSide(layout: SessionPanelLayout | null | undefined): PanelLayoutNode[] {
+  return layout?.root.type === 'split' && layout.root.direction === 'row' ? layout.root.children.slice(1) : [];
+}
+
+/** The right side's share of a side-by-side layout, or null when it has none. */
+export function rightSideShare(layout: SessionPanelLayout | null | undefined): number | null {
   const root = layout?.root;
   if (root?.type !== 'split' || root.direction !== 'row') return null;
   const total = root.sizes.reduce((sum, size) => sum + size, 0);
-  return total > 0 ? (root.sizes.at(-1) ?? 0) / total : null;
-}
-
-/** The Session's right split view: the last child of a side-by-side root, if there is one (D-261). */
-export function rightSplit(layout: SessionPanelLayout | null | undefined): PanelLayoutNode | undefined {
-  return layout?.root.type === 'split' && layout.root.direction === 'row' ? layout.root.children.at(-1) : undefined;
+  return total > 0 ? 1 - root.sizes[0] / total : null;
 }
 
 /**
- * The layout drawn for the shared choice. Open: the Session's own split at the held width, or the
- * Session beside an empty placeholder group of that width. Closed: the Session without its right
- * split. Null (undecided, or a tile, which keeps its own): as it is. Never stored.
+ * The layout drawn for the shared choice. Open: the Session's own right side at the held width, or the
+ * conversation beside an empty placeholder group of that width. Closed: the conversation alone.
+ * Null (undecided, or a tile, which keeps its own): as it is. Never stored.
  */
 export function showHeldSplit(layout: SessionPanelLayout, open: boolean | null, share: number, placeholderId: string): SessionPanelLayout {
   if (open === null) return layout;
   const root = layout.root;
   if (root.type === 'split' && root.direction === 'row') {
-    const left = root.sizes.slice(0, -1);
-    if (!open) return { ...layout, root: root.children.length > 2 ? { ...root, children: root.children.slice(0, -1), sizes: left } : root.children[0] };
-    const leftTotal = left.reduce((sum, size) => sum + size, 0) || 1;
-    return { ...layout, root: { ...root, sizes: [...left.map(size => (size / leftTotal) * (1 - share)), share] } };
+    if (!open) return { ...layout, root: root.children[0] };
+    const right = root.sizes.slice(1);
+    const rightTotal = right.reduce((sum, size) => sum + size, 0) || 1;
+    return { ...layout, root: { ...root, sizes: [1 - share, ...right.map(size => (size / rightTotal) * share)] } };
   }
   if (!open) return layout;
   return {

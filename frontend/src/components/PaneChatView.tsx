@@ -23,6 +23,7 @@ import { SwitchToChatPaletteEntry } from './panels/SwitchToChat';
 import { PanelContainer } from './panels/PanelContainer';
 import { DropOverlay } from './panels/DropOverlay';
 import { SessionWorkspacePanels } from './SessionWorkspacePanels';
+import { SessionHeaderName } from './SessionNameMenu';
 import { SessionTodosTab } from './todos/SessionTodosTab';
 import { showSessionTodo } from './todos/sessionTodosTabMemory';
 import { SessionTodosSidebar } from './todos/SessionTodosSidebar';
@@ -49,7 +50,6 @@ import { shownSnapshot, useSessionTodosWaiting, useShownHostId, useTodosEnabled,
 import { TodoStatusIcon } from './todos/TodoStatusIcon';
 import { openTodo } from './todos/todosNavigation';
 import { todoForSession } from './todos/page/todoSessionLink';
-import { configuredAgent } from '../../../shared/agents';
 import { useHotkey } from '../hooks/useHotkey';
 import { readDraggedSessionId, startSessionDrag, useDraggedSessionId } from '../utils/sessionDrag';
 import type { DropZone, LayoutDirection } from '../utils/layoutTree';
@@ -830,18 +830,13 @@ function SessionTileFallback({ record, error, isLoading, chrome, onRetry }: {
   );
 }
 
-/** The agent tab's title, as the host names it, for a Session not open yet. */
-function agentTabTitle(record: OrchestrationSessionSummary | undefined): string {
-  return record ? `${record.name} · ${configuredAgent(record.agent).title}` : 'Session';
-}
-
 /** A Session's workspace skeleton, in the layout this window last showed it with. */
 function SavedSessionSkeleton({ record, name, chromeInline }: { record?: OrchestrationSessionSummary; name: string; chromeInline: boolean }) {
   const internalId = record?.internalSessionId;
   const layout = usePanelStore(state => (internalId ? state.layouts[internalId] : undefined));
   const panels = usePanelStore(state => (internalId ? state.panels[internalId] : undefined));
   const { open, share } = useHeldSplitStore();
-  return <SessionWorkspaceSkeleton name={name} tabTitle={agentTabTitle(record)} agentPanelId={record?.panelIds[record.agent]}
+  return <SessionWorkspaceSkeleton name={name} tabTitle={name} agentPanelId={record?.panelIds[record.agent]}
     chain={internalId} layout={layout && internalId && !chromeInline ? showHeldSplit(layout, open, share, heldPlaceholderId(internalId)) : layout} panels={panels} chromeInline={chromeInline} />;
 }
 
@@ -874,11 +869,14 @@ interface SessionTileChrome {
  * A tile's title row, and the handle it is dragged by: the same gesture as a
  * tab, one level up.
  */
-function SessionTileHeader({ name, chrome, error, actions }: {
+function SessionTileHeader({ name, chrome, error, sessionId, actionsRef }: {
   name: string;
   chrome: SessionTileChrome;
   error?: string | null;
-  actions?: React.ReactNode;
+  /** The Session shown, once it is open: its name opens its conversation's menu. */
+  sessionId?: string;
+  /** Where the open Session puts its controls. */
+  actionsRef?: (element: HTMLDivElement | null) => void;
 }) {
   // The window title already names a single Session, including native frames.
   if (!chrome.tiled) {
@@ -901,12 +899,12 @@ function SessionTileHeader({ name, chrome, error, actions }: {
       <div className="flex min-w-0 items-center gap-2">
         <Terminal className="h-4 w-4 flex-shrink-0 text-text-tertiary" />
         <div className="min-w-0">
-          <h1 className="truncate text-sm font-semibold text-text-primary">{name}</h1>
+          <h1 className="truncate text-sm font-semibold text-text-primary">{sessionId ? <SessionHeaderName sessionId={sessionId} name={name} /> : name}</h1>
         </div>
         {error && <span role="alert" className="truncate text-xs text-status-error">{error}</span>}
       </div>
       <div className="flex flex-shrink-0 items-center gap-1">
-        {actions}
+        <div ref={actionsRef} className="flex items-center gap-0.5" />
         {chrome.onClose && (
           <Tooltip content="Stop tiling this Session" side="bottom">
             <button
@@ -974,6 +972,7 @@ interface NamedSessionWorkspaceProps {
 
 function NamedSessionWorkspace({ view, error, chrome, onOverviewUpdate, onRetry }: NamedSessionWorkspaceProps) {
   const [showSettings, setShowSettings] = useState(false);
+  const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
   const [statusAnnouncement, setStatusAnnouncement] = useState('');
   const showsTrustPrompt = usePanelStore(state => state.agentStatus[view.panel.id] === 'blocked'
     && state.agentStatusReason[view.panel.id] === 'workspace_trust_prompt');
@@ -1004,7 +1003,7 @@ function NamedSessionWorkspace({ view, error, chrome, onOverviewUpdate, onRetry 
   return (
     <div data-session-content-id={view.session.id} className="pane-chat-shell flex-1 flex min-h-0 flex-col overflow-hidden bg-bg-primary">
       <LiveRegion>{statusAnnouncement}</LiveRegion>
-      <SessionTileHeader name={view.session.name} chrome={chrome} error={error} />
+      <SessionTileHeader name={view.session.name} chrome={chrome} error={error} sessionId={view.session.id} actionsRef={setHeaderSlot} />
       <TodoBreadcrumb session={view.session} />
       {showSettings && <SessionSettingsDialog record={newestFullRecord(view.session, overview?.session)} onClose={() => setShowSettings(false)} onSave={saveOverview} />}
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -1020,6 +1019,7 @@ function NamedSessionWorkspace({ view, error, chrome, onOverviewUpdate, onRetry 
               ),
             }}
             chromeInline={chrome.tiled}
+            headerSlot={headerSlot}
             focusWithin={chrome.isFocused}
             hidden={chrome.hidden}
             tileMaximized={chrome.maximized}

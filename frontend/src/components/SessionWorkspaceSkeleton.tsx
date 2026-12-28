@@ -2,13 +2,15 @@ import type { PanelLayoutNode, SessionPanelLayout, ToolPanel } from '../../../sh
 import { TerminalSkeleton } from './panels/TerminalSkeleton';
 import { TabStripSkeleton } from './panels/TabStripSkeleton';
 import { Bone, LoadingStatus, QuietSkeletons, Skeleton, TextBone } from './ui/Skeleton';
+import { useTitleBarSlotStore } from '../stores/titleBarSlotStore';
 import { wasTerminalRevealed } from '../utils/revealedTerminals';
 import { cn } from '../utils/cn';
 
 /**
  * A Session's workspace while it opens, laid out like SessionWorkspacePanels:
- * the tab row, the stage, and the collapsed Terminal bar. A Session shown
- * before in this window draws its saved split layout, one tab strip per group,
+ * the stage and the collapsed Terminal bar, with the controls' row above them only
+ * where the window has no Pane title bar. A Session shown
+ * before in this window draws its saved split layout, one tab strip per group on the right,
  * and the screen each terminal last showed. Every step of opening (the
  * Session's record, its layout, the terminal itself) draws this same shape, so
  * the screen only changes when the real content arrives.
@@ -16,7 +18,7 @@ import { cn } from '../utils/cn';
 export function SessionWorkspaceSkeleton({ name, tabTitle, agentPanelId, chain, layout, panels = [], chromeInline = false }: {
   /** For screen readers: what is opening. */
   name: string;
-  /** The agent tab's title, which sizes its bone. */
+  /** The Session's name, which sizes its bone in the controls' row. */
   tabTitle: string;
   /** The agent's terminal panel, whose last screen shapes the skeleton. */
   agentPanelId?: string;
@@ -26,18 +28,17 @@ export function SessionWorkspaceSkeleton({ name, tabTitle, agentPanelId, chain, 
   layout?: SessionPanelLayout;
   /** The Session's tabs from an earlier visit, for the layout's tab titles. */
   panels?: readonly ToolPanel[];
-  /** Tiled or inline: the tab row stays even when split (it holds the Session's controls). */
+  /** Tiled: the tile's header holds the Session's controls. */
   chromeInline?: boolean;
 }) {
-  const split = layout?.root.type === 'split';
+  const titleBar = useTitleBarSlotStore(state => state.trailingSlot !== null);
   // A Session whose terminal this window showed before is cached content: no bones.
   const quiet = Boolean(agentPanelId && wasTerminalRevealed(agentPanelId));
   return (
     <QuietSkeletons quiet={quiet}>
     <div data-testid="session-workspace-skeleton" className="flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden">
       <LoadingStatus label={`Opening ${name}`} />
-      {/* A split Session's tabs live in its groups' strips; the row stays only for tiled controls. */}
-      {(!split || chromeInline) && <TabStripSkeleton titles={split ? [] : [tabTitle]} addButton={!split} chain={chain} />}
+      {!titleBar && !chromeInline && <TabStripSkeleton titles={[tabTitle]} chain={chain} />}
       <div className="relative flex min-h-0 flex-1">
         <SessionStageSkeleton layout={layout} panels={panels} agentPanelId={agentPanelId} chain={chain} />
       </div>
@@ -54,7 +55,7 @@ export function SessionWorkspaceSkeleton({ name, tabTitle, agentPanelId, chain, 
 }
 
 /**
- * The stage under the tab row: the saved split layout when there is one, else
+ * The stage: the saved split layout when there is one, else
  * the agent's terminal. SessionWorkspacePanels also draws it while its split
  * layout measures itself.
  */
@@ -66,16 +67,17 @@ export function SessionStageSkeleton({ layout, panels = [], agentPanelId, chain 
 }) {
   if (layout?.root.type === 'split') {
     const titleOf = (id: string) => panels.find(panel => panel.id === id)?.title;
-    return <LayoutNodeSkeleton node={layout.root} titleOf={titleOf} panels={panels} chain={chain} />;
+    return <LayoutNodeSkeleton node={layout.root} titleOf={titleOf} panels={panels} agentPanelId={agentPanelId} chain={chain} />;
   }
   return <div className="relative min-h-0 flex-1 bg-[var(--color-terminal-bg)]"><TerminalSkeleton panelId={agentPanelId} chain={chain} /></div>;
 }
 
-/** SplitLayout's tree: rows or columns at their saved proportions, each group with its own tab strip. */
-function LayoutNodeSkeleton({ node, titleOf, panels, chain }: {
+/** SplitLayout's tree: rows or columns at their saved proportions, each group but the conversation's with its own tab strip. */
+function LayoutNodeSkeleton({ node, titleOf, panels, agentPanelId, chain }: {
   node: PanelLayoutNode;
   titleOf: (id: string) => string | undefined;
   panels: readonly ToolPanel[];
+  agentPanelId?: string;
   chain?: string;
 }) {
   if (node.type === 'group') {
@@ -83,7 +85,7 @@ function LayoutNodeSkeleton({ node, titleOf, panels, chain }: {
     const active = panels.find(panel => panel.id === node.activePanelId);
     return (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <TabStripSkeleton titles={titles} chain={chain} />
+        {!(agentPanelId && node.panelIds.includes(agentPanelId)) && <TabStripSkeleton titles={titles} chain={chain} />}
         {active?.type === 'terminal'
           ? <div className="relative min-h-0 flex-1 bg-[var(--color-terminal-bg)]"><TerminalSkeleton panelId={active.id} chain={chain} /></div>
           : <div className="min-h-0 flex-1 bg-bg-editor" />}
@@ -96,7 +98,7 @@ function LayoutNodeSkeleton({ node, titleOf, panels, chain }: {
       {node.children.map((child, index) => (
         <div key={child.id} className={cn('flex min-h-0 min-w-0', index > 0 && (node.direction === 'column' ? 'border-t border-border-primary' : 'border-l border-border-primary'))}
           style={{ flex: `${(node.sizes[index] ?? total / node.children.length) / total} 1 0` }}>
-          <LayoutNodeSkeleton node={child} titleOf={titleOf} panels={panels} chain={chain} />
+          <LayoutNodeSkeleton node={child} titleOf={titleOf} panels={panels} agentPanelId={agentPanelId} chain={chain} />
         </div>
       ))}
     </div>

@@ -7,15 +7,12 @@
 
 import { isReadOnlyHost, useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import React, { useCallback, useEffect, useState, useRef, useMemo, useSyncExternalStore } from 'react';
-import { Copy, Keyboard, Pause, Pencil, Play, Radio, Square, X } from 'lucide-react';
+import { Keyboard, Pencil, Radio, X } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { isImeComposing } from '../../utils/ime';
 import { ToolPanel, LogsPanelState, commandOf, pausedMarkOf, type BrowserPanelState } from '../../../../shared/types/panels';
-import type { ChatPanelState } from '../../../../shared/types/chatTab';
 import { offersViewLive, streamChoices, streamingKey, viewLive } from '../../../../shared/utils/streamChoice';
 import { Dropdown, type DropdownItem } from '../ui/Dropdown';
-import { runPauseAction } from '../../utils/pause';
-import { runCommandAgain } from '../../utils/runCommandAgain';
 import { useHotkeyStore } from '../../stores/hotkeyStore';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 import { Tooltip } from '../ui/Tooltip';
@@ -32,10 +29,9 @@ import { editorPanelState, pinEditorPanel } from '../../services/openFileInEdito
 import { isChatTabsEnabled, useConfigStore } from '../../stores/configStore';
 import { SwitchToChatDialog } from './SwitchToChat';
 import { switchToChatMenuItems } from './switchToChatMenu';
+import { copyConversationItems, pauseItems } from './tabMenuItems';
 import { useChatAgents } from '../../stores/chatAgentsStore';
 import { ChatTabIcon } from '../chatTab/chatPhoto';
-import { copyConversation } from '../chatTab/copyConversation';
-import { chatAgentLabel } from '../../../../shared/chatAgentMenu';
 import { expandMenuItem } from '../expand/expandMenu';
 import { browserExpandId, computerExpandId, useExpandedTabStore } from '../../stores/expandedTabStore';
 import { useComputerScreens } from '../../stores/computerScreens';
@@ -89,9 +85,6 @@ export interface PanelTabStripProps {
   /** Stable group/strip namespace used for tab and tabpanel relationships. */
   idNamespace: string;
 }
-
-/** Resume's play mark is filled, as in the Pane and Session menus. */
-const FilledPlay = ({ className }: { className?: string }) => <Play className={cn(className, 'fill-current')} />;
 
 // ---------------------------------------------------------------------------
 // Component
@@ -371,11 +364,7 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
         const isDragged = panel.id === draggedPanelId;
         const isCompactTab = panel.type === 'diff' || panel.type === 'explorer' || panel.type === 'browser';
         const isPreviewTab = editorPanelState(panel)?.isPreview === true;
-        const pausedMark = pausedMarkOf(panel);
-        const isPaused = pausedMark !== undefined;
-        const command = commandOf(panel);
-        // A tab its Session's move stopped starts again only through the move.
-        const movePaused = pausedMark?.by === 'move';
+        const isPaused = pausedMarkOf(panel) !== undefined;
         const shortcutHint = shortcutHints[index];
         const tabId = getPanelTabId(idNamespace, panel.id);
         const tabPanelId = getPanelTabPanelId(idNamespace, panel.id);
@@ -425,12 +414,7 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
         // Only a tab this desktop streams from another computer has a choice (StreamedBrowserPanel).
         const choice = streamChoices.all().get(panel.id);
         const live = choice !== undefined && offersViewLive(choice, page);
-        // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
-        const chat = panel.type === 'chat' ? panel.state.customState as ChatPanelState | undefined : undefined;
-        const copyItems: DropdownItem[] = chat ? [{
-          id: 'copy-conversation', label: 'Copy conversation', icon: Copy,
-          onClick: () => void copyConversation(window.electronAPI.chatTab, panel.id, chatAgentLabel(chatAgents, chat.agent)),
-        }] : [];
+        const copyItems = copyConversationItems(panel, chatAgents);
         const menuItems: DropdownItem[] = isDisabled ? [] : readOnly ? copyItems : [
           ...(live ? [{ id: 'view-live', label: 'View live', icon: Radio, onClick: () => { viewLive(panel.id, page); onPanelSelect(panel); } }] : []),
           // Fill the window with this tab, then back (T-161); it is shown first so it is the one that expands.
@@ -438,13 +422,7 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
           ...(!isPermanent && !isDiffPanel ? [{ id: 'rename', label: 'Rename tab…', icon: Pencil, onClick: () => startRename(panel) }] : []),
           ...copyItems,
           ...switchToChatMenuItems(panel, chatTabsEnabled, chatAgents, () => setSwitchingPanel(panel)),
-          ...(panel.type === 'terminal' && !movePaused ? [command?.finishedAt
-            ? { id: 'run-again', label: 'Run again', icon: FilledPlay, onClick: () => void runCommandAgain(panel) }
-            : command
-            ? { id: 'pause', label: 'Stop command', icon: Square, onClick: () => void runPauseAction({ kind: 'panel', id: panel.id, command: true }, true) }
-            : isPaused
-            ? { id: 'resume', label: 'Resume tab', icon: FilledPlay, onClick: () => void runPauseAction({ kind: 'panel', id: panel.id }, false) }
-            : { id: 'pause', label: 'Pause tab', icon: Pause, onClick: () => void runPauseAction({ kind: 'panel', id: panel.id }, true) }] : []),
+          ...pauseItems(panel, 'tab'),
           ...(!isPermanent ? [{ id: 'close', label: 'Close tab', icon: X, separatorBefore: true, onClick: () => closePanel(panel) }] : []),
         ];
         const contextualTab = tooltipTab && menuItems.length > 0

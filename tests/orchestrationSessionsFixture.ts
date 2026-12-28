@@ -101,6 +101,7 @@ export type SessionFixtureOptions = {
   tailnetMachines?: TailnetMachineList;
   notifySnapshot?: NotifySnapshot;
   initialPanels?: JsonObject[];
+  chatMessages?: ElectronApiMockOptions['chatMessages'];
   launchChat?: { paneId: string; panelId: string };
   initialLayout?: JsonObject;
   /** Machines for All machines (T-45): the other machines, their reads, and this computer's name. */
@@ -206,6 +207,7 @@ export async function installSessionsFixture(
     tailnetMachines: fixtureOptions.tailnetMachines,
     notifySnapshot: fixtureOptions.notifySnapshot,
     initialPanels: fixtureOptions.initialPanels,
+    chatMessages: fixtureOptions.chatMessages,
     launchChat: fixtureOptions.launchChat,
     initialLayout: fixtureOptions.initialLayout,
     machineConnections: fixtureOptions.machineConnections,
