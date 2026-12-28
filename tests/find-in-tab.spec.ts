@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { gotoApp, installElectronApiMock } from './electronApiMock';
+import { tinyPdf } from './fixtures/tinyPdf';
+import { gotoApp, installElectronApiMock, type TodosMockOptions } from './electronApiMock';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem, type NotifySnapshot } from '../shared/types/notify';
 
 // Cmd+F (Ctrl+F off macOS) opens Pane's find bar in the focused tab: J1
@@ -102,9 +103,9 @@ test('terminal: Cmd+F finds every match in scrollback and Esc gives the keys bac
   await expect(xterm).toBeFocused();
 });
 
-async function openMarkdownPreview(page: Page, content: string) {
-  const filePath = `${project.path}/README.md`;
-  const editor = panel('find-readme', 'editor', 'README.md', 0, true, { filePath });
+async function openPreview(page: Page, content: string | Buffer, name = 'README.md') {
+  const filePath = `${project.path}/${name}`;
+  const editor = panel('find-file', 'editor', name, 0, true, { filePath });
   await installElectronApiMock(page, {
     initialProjects: [project], initialSessions: [session], initialPanels: [editor],
     activeProjectId: project.id,
@@ -113,7 +114,7 @@ async function openMarkdownPreview(page: Page, content: string) {
   await page.route('**/__find-preview/**', route => route.fulfill({
     status: 206,
     body: content,
-    contentType: 'text/markdown',
+    contentType: name.endsWith('.pdf') ? 'application/pdf' : 'text/markdown',
     headers: { 'Content-Range': `bytes 0-${Buffer.byteLength(content) - 1}/${Buffer.byteLength(content)}` },
   }));
   await page.addInitScript(() => {
@@ -122,7 +123,7 @@ async function openMarkdownPreview(page: Page, content: string) {
       if (!api) return false;
       const invoke = api.invoke;
       api.invoke = (channel: string, ...args: unknown[]) => {
-        if (channel === 'file:preview-url') return Promise.resolve(`${location.origin}/__find-preview/README.md`);
+        if (channel === 'file:preview-url') return Promise.resolve(`${location.origin}/__find-preview/file`);
         if (channel === 'file:release-preview') return Promise.resolve();
         return invoke(channel, ...args);
       };
@@ -138,7 +139,7 @@ async function openMarkdownPreview(page: Page, content: string) {
 }
 
 test('markdown preview: Cmd+F highlights a heading, a paragraph and a code block', async ({ page }) => {
-  const tab = await openMarkdownPreview(page, markdown);
+  const tab = await openPreview(page, markdown);
   await expect(tab.getByRole('heading', { name: 'Install' })).toBeVisible();
   await tab.getByText('Run the install step first.').click();
 
@@ -181,7 +182,7 @@ test('markdown preview: Cmd+F highlights a heading, a paragraph and a code block
 test('markdown preview: matches scrolled into view by hand are highlighted', async ({ page }) => {
   // 1,100 matches: more than the 500 painted either side of the current one.
   const many = Array.from({ length: 1100 }, (_, index) => `Paragraph ${index} has a kiwi.`).join('\n\n');
-  const tab = await openMarkdownPreview(page, many);
+  const tab = await openPreview(page, many);
   const last = tab.getByText('Paragraph 1099 has a kiwi.');
   await expect(last).toBeAttached();
   // The preview draws a document once: the paragraphs on screen now are still the ones on screen
@@ -231,11 +232,12 @@ function notifySnapshot(items: NotifyItem[]): NotifySnapshot {
 
 const summaryHtml = '<!doctype html><html><head><title>Explainer</title></head><body><h1>What is decided</h1><p>The sheet opens with one key.</p><p>The key works while typing.</p></body></html>';
 
-async function openApprovals(page: Page) {
+async function openApprovals(page: Page, files?: TodosMockOptions['docs']) {
   const terminal = panel('find-terminal', 'terminal', 'Terminal', 0, true, { isInitialized: true }, true);
   await installElectronApiMock(page, {
     initialProjects: [project], initialSessions: [session], initialPanels: [terminal], activeProjectId: project.id,
-    notifySnapshot: notifySnapshot(approvals),
+    notifySnapshot: notifySnapshot(files ? [{ ...approvals[0], links: Object.keys(files).map(path => ({ label: path.split('/').pop()!, path })) }, approvals[1]] : approvals),
+    todos: files && { snapshot: { rows: [], gate: { state: 'normal', enabled: true, since: 0 }, machine: 'local', ownSessionIds: [] }, details: {}, docs: files },
     machineConnections: {
       machines: [{ id: 'local', label: 'This computer', kind: 'local', status: 'online', offlineSince: null }],
       reads: { local: { 'notify:summary-page': { kind: 'template', html: summaryHtml } } },
@@ -322,6 +324,8 @@ test('another computer\'s linked page: Cmd+F finds text inside it, also with foc
   await expect(findBar(page)).toContainText('1 of 2');
   await page.keyboard.press('ControlOrMeta+g');
   await expect(findBar(page)).toContainText('2 of 2');
+  await page.keyboard.press('Shift+Enter');
+  await expect(findBar(page)).toContainText('1 of 2');
   // Still no scripts in another computer's page.
   const sandbox = await page.getByTestId('approvals-machine-page').getAttribute('sandbox');
   expect(sandbox?.split(/\s+/)).not.toContain('allow-scripts');
@@ -483,4 +487,88 @@ test('chat: the count keeps up while the conversation streams, not only once it 
   expect(counts.length).toBeGreaterThan(1);
   // Once it stops, the count covers every chunk.
   await expect(findBar(page)).toContainText(`of ${chunks + 1}`);
+});
+
+for (const surface of ['file tab', 'approval link']) {
+  test(`PDF ${surface}: Find highlights text and follows matches across pages`, async ({ page, baseURL }) => {
+    test.slow();
+    const bytes = Buffer.from(tinyPdf(['Harbour plan', 'Site map', 'Costs', 'HARBOUR schedule', 'Harbour dates'], surface === 'file tab' ? 0 : 600_000));
+    if (surface === 'file tab') {
+      await openPreview(page, bytes, 'proposal.pdf');
+    } else {
+      const path = '/work/proposal.PDF';
+      const url = new URL('/proposal.pdf', baseURL).href;
+      await page.route(url, route => {
+        const request = /^bytes=(\d+)-(\d+)$/.exec(route.request().headers().range);
+        if (!request) return route.fulfill({ status: 416 });
+        const start = Number(request[1]);
+        const end = Math.min(bytes.length, Number(request[2]) + 1);
+        return route.fulfill({
+          status: 206, body: bytes.subarray(start, end), contentType: 'application/pdf',
+          headers: { 'Content-Range': `bytes ${start}-${end - 1}/${bytes.length}` },
+        });
+      });
+      await openApprovals(page, { [path]: { kind: 'pdf', path, url, size: bytes.length } });
+      await page.getByTestId('approval-tab').filter({ hasText: 'proposal.PDF' }).click();
+    }
+    const pages = page.getByTestId('pdf-doc-page');
+    await expect(pages.first()).toHaveAttribute('data-drawn', 'true', { timeout: 30_000 });
+    await expect(page.getByText('%PDF-')).toHaveCount(0);
+    const scroll = page.getByTestId('pdf-doc-pages-scroll');
+    await scroll.focus();
+    await page.keyboard.press('ControlOrMeta+f');
+    const input = findBar(page).getByRole('textbox', { name: 'Find' });
+    await expect(input).toBeFocused();
+    await input.fill('harbour');
+    await expect(findBar(page)).toContainText('1 of 3');
+    const highlighted = () => page.evaluate(() => CSS.highlights.get('pane-find-current')?.values().next().value?.toString());
+    await expect.poll(highlighted).toBe('Harbour');
+    if (process.env.PANE_QA_SHOTS) await page.screenshot({ path: `${process.env.PANE_QA_SHOTS}/pdf-${surface}.png` });
+    await page.keyboard.press('Enter');
+    await expect(findBar(page)).toContainText('2 of 3');
+    await expect.poll(highlighted).toBe('HARBOUR');
+    await expect(pages.nth(3)).toBeInViewport();
+    await page.keyboard.press('Shift+Enter');
+    await expect.poll(highlighted).toBe('Harbour');
+    await expect(pages.first()).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await expect(findBar(page)).toHaveCount(0);
+    await expect.poll(() => matchCount(page)).toBe(0);
+    await expect(scroll).toBeFocused();
+    await page.keyboard.press('ControlOrMeta+g');
+    await expect(findBar(page)).toContainText('2 of 3');
+    await expect.poll(highlighted).toBe('HARBOUR');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('ControlOrMeta+Shift+g');
+    await expect(findBar(page)).toContainText('3 of 3');
+    await expect(pages.last()).toBeInViewport();
+    await page.keyboard.press('Escape');
+    if (surface === 'approval link') {
+      await page.getByRole('button', { name: 'Zoom in', exact: true }).click();
+      await scroll.focus();
+      await page.keyboard.press('ArrowRight');
+      await expect.poll(() => scroll.evaluate(box => box.scrollLeft)).toBeGreaterThan(0);
+    }
+  });
+}
+
+test('a text link searches the approval and returns focus when dismissed', async ({ page }) => {
+  const path = '/work/notes.txt';
+  await openApprovals(page, { [path]: { kind: 'text', path, text: 'Harbour plan\nHARBOUR schedule' } });
+  const tab = page.getByTestId('approval-tab').filter({ hasText: 'notes.txt' });
+  await tab.click();
+  await expect(page.getByTestId('linked-text-doc')).toBeVisible();
+  await tab.focus();
+  await page.keyboard.press('ControlOrMeta+f');
+  const input = findBar(page).getByRole('textbox', { name: 'Find' });
+  await expect(input).toBeFocused();
+  await input.fill('harbour');
+  await expect.poll(() => matchCount(page)).toBe(2);
+  await page.keyboard.press('Enter');
+  await expect(findBar(page)).toContainText('2 of 2');
+  await page.keyboard.press('Shift+Enter');
+  await expect(findBar(page)).toContainText('1 of 2');
+  await page.keyboard.press('Escape');
+  await expect(tab).toBeFocused();
+  await expect.poll(() => matchCount(page)).toBe(0);
 });
