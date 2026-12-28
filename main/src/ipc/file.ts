@@ -895,10 +895,11 @@ export function registerFileHandlers(
       }
 
       const pattern = request.sidebar ? request.pattern : request.pattern.replace(/^@/, '');
+      const limit = request.limit && Number.isFinite(request.limit) ? Math.min(200, Math.max(1, Math.trunc(request.limit))) : 50;
       const files = leavesFolder(pattern) ? [] : await fileSearch.search(
         { storedPath: storedDir, pathResolver, commandRunner, walk: !!request.sessionId && isOrchestrationInternalSessionId(request.sessionId) },
-        pattern, request.sidebar ? 100 : request.limit || 50,
-        request.sidebar ? { mode: 'sidebar', fresh: request.fresh } : { mode: 'literal', fresh: true },
+        pattern, request.sidebar ? 100 : limit,
+        { mode: request.sidebar ? 'sidebar' : 'literal', fresh: request.fresh ?? false },
       );
       return { success: true, files: files.map(file => ({ ...file, name: path.posix.basename(file.path) })) };
     } catch (error) {

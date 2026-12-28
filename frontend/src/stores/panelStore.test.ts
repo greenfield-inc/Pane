@@ -20,6 +20,23 @@ const reset = () =>
 describe('panelStore agent status', () => {
   beforeEach(reset);
 
+  it('reuses session rollups across activity ticks and tracks reassignment', () => {
+    let reads = 0;
+    usePanelStore.setState({
+      agentStatus: { get a() { reads++; return 'blocked' as const; } },
+      agentStatusSession: { a: 'old' },
+    });
+    const store = usePanelStore.getState();
+    expect(store.getSessionAgentState('old')).toBe('blocked');
+    store.setActivityStatus('a', 'active');
+    reads = 0;
+    for (let i = 0; i < 100; i++) expect(store.getSessionAgentState('old')).toBe('blocked');
+    expect(reads).toBe(0);
+    usePanelStore.setState({ agentStatusSession: { a: 'new' } });
+    expect(store.getSessionAgentState('old')).toBe('unknown');
+    expect(store.getSessionAgentState('new')).toBe('blocked');
+  });
+
   it('stores and reads a panel agent state', () => {
     const store = usePanelStore.getState();
     store.setAgentStatus('p1', 's1', 'working');

@@ -379,12 +379,13 @@ export class GitStatusManager extends EventEmitter {
       return cached.status;
     }
 
-    // Fetch fresh status
-    const status = await this.fetchGitStatus(sessionId);
-    if (status) {
-      return this.updateCache(sessionId, status);
-    }
-    return status;
+    const running = this.runningRefreshes.get(sessionId);
+    if (running) return running;
+    const refresh = this.fetchGitStatus(sessionId)
+      .then(status => status && this.updateCache(sessionId, status))
+      .finally(() => this.runningRefreshes.delete(sessionId));
+    this.runningRefreshes.set(sessionId, refresh);
+    return refresh;
   }
 
   /**
@@ -417,8 +418,7 @@ export class GitStatusManager extends EventEmitter {
       const sessions = await this.sessionManager.getAllSessions();
       const projectSessions = sessions.filter(s => s.projectId === projectId && !s.archived && s.status !== 'error');
       
-      // Update all sessions in parallel
-      await Promise.all(projectSessions.map(async (session) => {
+      await Promise.all(projectSessions.map(session => this.executeWithLimit(async () => {
         if (session.id === updatedBySessionId) {
           // The session that rebased to main is now in sync with main
           await this.updateGitStatusAfterRebase(session.id, 'to_main');
@@ -450,8 +450,8 @@ export class GitStatusManager extends EventEmitter {
             await this.refreshSessionGitStatus(session.id, false);
           }
         }
-      }));
-      
+      })));
+
       this.logger?.info(`[GitStatus] Updated all sessions in project ${projectId} after main branch update`);
     } catch (error) {
       this.logger?.error(`[GitStatus] Error updating project statuses after main update:`, error instanceof Error ? error : new Error(String(error)));
@@ -571,7 +571,9 @@ export class GitStatusManager extends EventEmitter {
 
       const timer = setTimeout(async () => {
         // One scan per Pane at a time: a second would throw away the first one's result.
-        await this.runningRefreshes.get(sessionId);
+        while (this.runningRefreshes.has(sessionId)) {
+          await this.runningRefreshes.get(sessionId)?.catch(() => null);
+        }
         // While it waited, a later request took its callers over, or it was cancelled.
         if (this.refreshDebounceTimers.get(sessionId) !== timer) return;
         this.refreshDebounceTimers.delete(sessionId);
@@ -594,33 +596,16 @@ export class GitStatusManager extends EventEmitter {
   }
 
   private async runDebouncedRefresh(sessionId: string, isUserInitiated: boolean): Promise<GitStatus | null> {
-    // Fast path: check if git status actually changed before doing expensive operations
-    const session = await this.sessionManager.getSession(sessionId);
-    if (session?.worktreePath) {
-      const hasChanged = await this.hasGitStatusChanged(sessionId, session.worktreePath);
-      if (!hasChanged) {
-        this.logger?.info(`[GitStatus] Quick check: no changes for session ${sessionId}, skipping refresh`);
-        // Still emit updated to clear loading state even if no changes
-        const cached = this.cache[sessionId]?.status || null;
-        if (cached) {
-          this.emitThrottled(sessionId, 'updated', cached);
-          if (this.shouldSchedulePrEnrichment(cached)) {
-            this.schedulePrEnrichment(sessionId);
-          }
-        }
-        return cached;
-      }
+    const previous = this.cache[sessionId]?.status;
+    const status = await this.fetchGitStatus(sessionId, previous);
+    if (!status) return null;
+    const unchanged = status === previous;
+    const cached = unchanged ? this.cache[sessionId]?.status ?? status : this.updateCache(sessionId, status);
+    this.emitThrottled(sessionId, 'updated', cached);
+    if (this.shouldSchedulePrEnrichment(cached)) {
+      this.schedulePrEnrichment(sessionId, !unchanged && isUserInitiated);
     }
-
-    const status = await this.fetchGitStatus(sessionId);
-    if (status) {
-      const cachedStatus = this.updateCache(sessionId, status);
-      this.emitThrottled(sessionId, 'updated', cachedStatus);
-      if (this.shouldSchedulePrEnrichment(cachedStatus)) {
-        this.schedulePrEnrichment(sessionId, isUserInitiated);
-      }
-    }
-    return status ? this.cache[sessionId]?.status || status : status;
+    return cached;
   }
 
   /** Drop a pending debounced refresh, settling its callers with the cached status. */
@@ -989,49 +974,8 @@ export class GitStatusManager extends EventEmitter {
     sessionIds.forEach(id => this.cancelSessionGitStatus(id));
   }
 
-  /**
-   * Quick check if git status actually changed using fast plumbing commands
-   * Returns true if status is different from cached, false if unchanged
-   */
-  private async hasGitStatusChanged(sessionId: string, worktreePath: string): Promise<boolean> {
-    if (isHomeDirectory(worktreePath)) return true;
-    const cached = this.cache[sessionId];
-    if (!cached) return true;
-    // Two dirty trees can differ in files, line counts or conflicts, so only two clean ones can skip the refresh.
-    if (cached.status.hasUncommittedChanges || cached.status.hasUntrackedFiles) return true;
-    
-    try {
-      const ctx = this.sessionManager.getProjectContext(sessionId);
-
-      // Quick check using plumbing commands
-      const quickStatus = await this.dependencies.fastCheckWorkingDirectory(worktreePath, ctx?.commandRunner.wslContext);
-
-      if (quickStatus.hasModified || quickStatus.hasStaged || quickStatus.hasUntracked) return true;
-
-      // Both are clean: check if ahead/behind changed
-      if (ctx) {
-        const session = await this.sessionManager.getSession(sessionId);
-        const comparisonBranch = session
-          ? await this.worktreeManager.getSessionComparisonBranch(session, ctx)
-          : await this.worktreeManager.getProjectMainBranch(ctx.project.path, ctx.commandRunner);
-        const { ahead, behind } = await this.dependencies.fastGetAheadBehind(worktreePath, comparisonBranch, ctx.commandRunner.wslContext);
-
-        if ((cached.status.ahead || 0) !== ahead || (cached.status.behind || 0) !== behind) {
-          return true;
-        }
-      }
-      
-      return false;
-    } catch {
-      // On any error, assume we need to refresh
-      return true;
-    }
-  }
-
-  /**
-   * Fetch git status for a session
-   */
-  private async fetchGitStatus(sessionId: string): Promise<GitStatus | null> {
+  /** A debounced refresh can reuse the previous status when both trees are clean. */
+  private async fetchGitStatus(sessionId: string, previous?: GitStatus): Promise<GitStatus | null> {
     // Create abort controller for this operation
     const abortController = new AbortController();
     this.abortControllers.get(sessionId)?.abort();
@@ -1069,13 +1013,24 @@ export class GitStatusManager extends EventEmitter {
       const hasUntrackedFiles = quickStatus.hasUntracked;
       const hasMergeConflicts = quickStatus.hasConflicts;
 
+      const comparison = this.dependencies.fastGetAheadBehind(session.worktreePath, comparisonBranch, ctx.commandRunner.wslContext);
+      // Dirty trees can differ in counts or conflicts even when the flags match.
+      if (previous && previous.state !== 'unknown' && !previous.hasUncommittedChanges && !previous.hasUntrackedFiles
+        && !hasUncommittedChanges && !hasUntrackedFiles && !hasMergeConflicts) {
+        const { ahead, behind } = await comparison;
+        if (abortController.signal.aborted) return null;
+        if ((previous.ahead ?? 0) === ahead && (previous.behind ?? 0) === behind) {
+          return previous;
+        }
+      }
+
       // Stage 2: diff stats (only when dirty), last fetch time, and ahead/behind count are independent.
       const [quickStats, fetchedAt, { ahead, behind }] = await Promise.all([
         hasUncommittedChanges
           ? this.dependencies.fastGetDiffStats(session.worktreePath, ctx.commandRunner.wslContext)
           : Promise.resolve({ filesChanged: 0, additions: 0, deletions: 0 }),
         lastBaseFetchedAt(ctx.project.path, comparisonBranch, ctx.commandRunner),
-        this.dependencies.fastGetAheadBehind(session.worktreePath, comparisonBranch, ctx.commandRunner.wslContext),
+        comparison,
       ]);
       const uncommittedDiff = {
         stats: {
@@ -1092,7 +1047,7 @@ export class GitStatusManager extends EventEmitter {
       if (ahead > 0) {
         // Use git diff --shortstat for commit statistics
         try {
-          const statLine = (await ctx.commandRunner.execFile('git', ['diff', '--shortstat', '--end-of-options', `${comparisonBranch}...HEAD`, '--'], session.worktreePath, { silent: true })).stdout.trim();
+          const statLine = (await ctx.commandRunner.execFile('git', ['diff', '--shortstat', '--end-of-options', `${comparisonBranch}...HEAD`, '--'], session.worktreePath, { silent: true, env: { GIT_OPTIONAL_LOCKS: '0' } })).stdout.trim();
           if (statLine) {
             const filesMatch = statLine.match(/(\d+) files? changed/);
             const additionsMatch = statLine.match(/(\d+) insertions?\(\+\)/);

@@ -76,6 +76,28 @@ describe('PtyHostSupervisor', () => {
     vi.useRealTimers();
   });
 
+  it('accounts for renderer bytes locally without a host round trip', async () => {
+    const supervisor = new PtyHostSupervisor();
+    const ready = supervisor.start();
+    hostReady(0);
+    await ready;
+    const ack = vi.fn();
+    supervisor.on('renderer-ack', ack);
+    const postMessage = vi.fn<Electron.WebContents['postMessage']>();
+    // SAFETY: The supervisor only uses the window id, destroy listener and port transfer.
+    supervisor.attachWindow({ id: 1, once: vi.fn(), postMessage } as Electron.WebContents);
+    const port = postMessage.mock.calls[0][2]?.[0];
+    if (!port) throw new Error('Missing renderer port');
+    for (let i = 0; i < 12; i++) port.postMessage({ type: 'ack', ptyId: 'term', bytes: 512 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ack).toHaveBeenCalledTimes(12);
+    expect(ack).toHaveBeenCalledWith('term', 512);
+    const frames = requests(0);
+    hostAnswers(0);
+    supervisor.stop();
+    expect(frames).toHaveLength(0);
+  });
+
   it('joins the host already starting or running when start() is called again', async () => {
     const supervisor = new PtyHostSupervisor();
     const first = supervisor.start();

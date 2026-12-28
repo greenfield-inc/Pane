@@ -740,30 +740,14 @@ export class PtyHostSupervisor extends EventEmitter {
     console.log(`[ptyHost] attached window webContentsId=${webContents.id}`);
   }
 
-  /**
-   * Inbound message from a renderer over its data port. Chunk D: handles
-   * ack frames (`{type: 'ack', ptyId, bytes}`) so the renderer can ack
-   * bytes back over the MessagePort instead of round-tripping through
-   * `ipcRenderer.invoke('terminal:ack', ...)`. Ack is forwarded to the
-   * supervisor's `ack()` RPC which the host currently treats as a no-op;
-   * managers track flow-control state on the main side via
-   * `acknowledgeBytes()` elsewhere.
-   */
+  /** Renderer data port. Main owns byte accounting and sends pause/resume to the host. */
   private onRendererMessage(webContentsId: number, data: JsonValue): void {
     void webContentsId;
     const frame = decodeFrame(data, rendererFrameSchema);
     if (!frame) return;
 
     if (frame.type === 'ack') {
-      // Managers still track flow control on the main side. Emit first so
-      // TerminalPanelManager can decrement pending bytes and resume the PTY.
       this.emit('renderer-ack', frame.ptyId, frame.bytes);
-
-      // Forward as a no-op RPC for forward compat. Silently swallow errors
-      // because an ack failure after a supervisor restart is not actionable.
-      this.ack(frame.ptyId, frame.bytes).catch(() => {
-        /* ignore; stale ack after host restart */
-      });
       return;
     }
 

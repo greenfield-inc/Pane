@@ -5104,11 +5104,7 @@ export class DatabaseService {
 
     if (!row) return null;
 
-    // Check if this panel is the active one for its session
-    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    const activePanel = this.fixed("SELECT active_panel_id FROM sessions WHERE id = ?")
-      .get(row.session_id) as { active_panel_id: string | null } | undefined;
-    const isActive = activePanel?.active_panel_id === panelId;
+    const isActive = this.getActivePanelId(row.session_id) === panelId;
 
     // SAFETY: Panel state JSON is written from ToolPanelState by createPanel/updatePanel.
     const state = parsePanelJson<ToolPanelState>(row.state, { isActive: false, hasBeenViewed: false, customState: {} });
@@ -5166,12 +5162,7 @@ export class DatabaseService {
       .prepare("SELECT * FROM tool_panels WHERE session_id = ? ORDER BY created_at")
       .all(sessionId) as ToolPanelRow[];
 
-    // Get the active panel ID for this session
-    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    const activePanel = this.db
-      .prepare("SELECT active_panel_id FROM sessions WHERE id = ?")
-      .get(sessionId) as { active_panel_id: string | null } | undefined;
-    const activePanelId = activePanel?.active_panel_id;
+    const activePanelId = this.getActivePanelId(sessionId);
 
     return rows.map((row) => {
       // SAFETY: Panel state JSON is written from ToolPanelState by createPanel/updatePanel.
@@ -5247,6 +5238,13 @@ export class DatabaseService {
         position: 0,
       }),
     }));
+  }
+
+  getActivePanelId(sessionId: string): string | null {
+    // SAFETY: The query returns the nullable session pointer or no row.
+    const row = this.fixed("SELECT active_panel_id FROM sessions WHERE id = ?")
+      .get(sessionId) as { active_panel_id: string | null } | undefined;
+    return row?.active_panel_id ?? null;
   }
 
   setActivePanel(sessionId: string, panelId: string | null): void {

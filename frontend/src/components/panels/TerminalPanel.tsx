@@ -44,6 +44,7 @@ import { loadTerminalCapabilities, type LoadedTerminalCapabilities } from '../..
 import {
   createTerminalOutputAcknowledger, selectTerminalBracketedPasteMode, selectTerminalRestoreContent,
 } from '../../utils/terminalRestore';
+import { subscribeToTerminalOutput } from '../../services/terminalOutputBus';
 import { TerminalInterceptor } from '../../services/terminalInterceptor/TerminalInterceptor';
 import { createAtTerminalHandler } from '../../services/terminalInterceptor/handlers/atTerminalHandler';
 import { InterceptorDropdown } from '../terminal/InterceptorDropdown';
@@ -1762,16 +1763,10 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
             });
           };
 
-          // `terminal:output` is the single byte source for every panel,
-          // ptyHost or not.
-          const outputHandler = (data: import('../../../../shared/types/panels').TerminalOutputEvent) => {
-            if ('panelId' in data && data.panelId === panel.id) {
-              outputSeenRef.current += 1;
-              writeAndAck(data.output);
-            }
-            // Ignore session terminal output, which has no panelId.
-          };
-          const unsubscribeOutput = window.electronAPI.events.onTerminalOutput(outputHandler);
+          const unsubscribeOutput = subscribeToTerminalOutput(panel.id, output => {
+            outputSeenRef.current += 1;
+            writeAndAck(output);
+          });
           devLog.debug('[TerminalPanel] Subscribed to terminal output events for panel:', panel.id);
 
           // Detect full-screen TUI apps (vim, htop, etc.) via alternate screen buffer.

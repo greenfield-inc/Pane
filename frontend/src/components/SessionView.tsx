@@ -326,7 +326,10 @@ export const SessionView = memo(() => {
       );
 
       // Always reload panels from database when switching sessions
-      panelApi.loadPanelsForSession(sid).then(async loadedPanels => {
+      Promise.all([
+        panelApi.loadPanelsForSession(sid),
+        readPaneLayout(hostId, sid),
+      ]).then(async ([loadedPanels, remembered]) => {
         if (cancelled) return;
         devLog.debug('[SessionView] Loaded panels:', loadedPanels);
         const sessionState = useSessionStore.getState();
@@ -339,16 +342,12 @@ export const SessionView = memo(() => {
 
         // This desktop's own split and tabs win; the host's last-used layout
         // and tab are only the starting point for a Pane it has not shown.
-        const remembered = await readPaneLayout(hostId, sid);
-        if (cancelled) return;
-
         let fallbackActiveId: string | null = null;
         if (!remembered) {
           // Preserve the existing startup preference without blocking Review.
           const fallback = pickDefaultPanel(loadedPanels, hasReviewPr);
 
-          const activePanelResult = await panelApi.getActivePanel(sid);
-          if (cancelled) return;
+          const activePanelResult = loadedPanels.find(panel => panel.state.isActive);
           const effectiveActivePanel = activePanelResult ?? fallback;
           fallbackActiveId = effectiveActivePanel?.id ?? null;
 
@@ -437,7 +436,7 @@ export const SessionView = memo(() => {
     const handlePanelCreated = (panel: ToolPanel) => {
       // Only add if it's for the current session
       if (panel.sessionId === sid) {
-        const existingPanels = panels[sid] || [];
+        const existingPanels = usePanelStore.getState().panels[sid] || [];
         const panelExists = existingPanels.some(p => p.id === panel.id);
 
         if (!panelExists) {
@@ -513,7 +512,7 @@ export const SessionView = memo(() => {
       unsubscribeDeleted?.();
       unsubscribeActivation?.();
     };
-  }, [activeSession?.id, addPanel, updatePanelState, removePanel, panels, applyLayout]);
+  }, [activeSession?.id, addPanel, updatePanelState, removePanel, applyLayout]);
 
   // Terminal collapse state with localStorage persistence (collapsed by default)
   const [isTerminalCollapsed, setIsTerminalCollapsed] = useState(() => {
@@ -717,18 +716,14 @@ export const SessionView = memo(() => {
       const next = activatePanelInLayout(currentLayout, panel.id);
       applyLayout(sid, next);
       setFocusedGroupInStore(sid, next.focusedGroupId ?? groupId);
-      addToHistory(sid, panel.id);
     },
-    [activeSession, applyLayout, setFocusedGroupInStore, addToHistory]
+    [activeSession, applyLayout, setFocusedGroupInStore]
   );
 
   // FIX: Memoize all callbacks to prevent re-renders
   const handlePanelSelect = useCallback(
     async (panel: ToolPanel) => {
       if (!activeSession) return;
-
-      // Add to history when panel is selected
-      addToHistory(activeSession.id, panel.id);
 
       // If layout exists, find which group contains this panel and update it
       const currentLayout = usePanelStore.getState().layouts[activeSession.id];
@@ -743,7 +738,7 @@ export const SessionView = memo(() => {
       setActivePanelInStore(activeSession.id, panel.id);
       await panelApi.setActivePanel(activeSession.id, panel.id);
     },
-    [activeSession, setActivePanelInStore, addToHistory, handleGroupPanelSelect]
+    [activeSession, setActivePanelInStore, handleGroupPanelSelect]
   );
 
   // --- Inspector (right rail: Details / Files / Changes) ---

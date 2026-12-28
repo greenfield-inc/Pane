@@ -317,7 +317,7 @@ class PanelManager {
       panelEventBus.unsubscribePanel(panelId);
 
       // If this was the active panel, activate another one
-      const activePanelId = databaseService.getActivePanel(panel.sessionId)?.id;
+      const activePanelId = databaseService.getActivePanelId(panel.sessionId);
       if (activePanelId === panelId) {
         // Prefer a working tab: Explorer and Review live in the inspector rail,
         // so activating one of those would leave the stage empty.
@@ -523,47 +523,26 @@ class PanelManager {
   /** A client's own tab choice: updates the host's last-used tab and moves no client. */
   async rememberActivePanel(sessionId: string, panelId: string | null): Promise<void> {
     return await withLock(`panel-active-${sessionId}`, async () => {
-      // Get current active panel for analytics
-      const currentActivePanel = databaseService.getActivePanel(sessionId);
-      const fromPanelType = currentActivePanel?.type;
-
-      // Update database
+      // Both database read paths derive isActive from the session pointer.
+      const previousId = databaseService.getActivePanelId(sessionId);
+      if (previousId === panelId) return;
       databaseService.setActivePanel(sessionId, panelId);
 
-      // Get new active panel for analytics
-      const newActivePanel = panelId ? this.getPanel(panelId) : null;
-      const toPanelType = newActivePanel?.type;
+      const previous = previousId ? this.panels.get(previousId) : undefined;
+      const next = panelId ? this.panels.get(panelId) : undefined;
+      if (previous?.sessionId === sessionId) previous.state.isActive = false;
+      if (next?.sessionId === sessionId) next.state.isActive = true;
 
-      // Update panel states
-      const panels = this.getPanelsForSession(sessionId);
-      panels.forEach(panel => {
-        const isActive = panel.id === panelId;
-        if (panel.state.isActive !== isActive) {
-          panel.state.isActive = isActive;
-          if (isActive) {
-            panel.metadata.lastActiveAt = new Date().toISOString();
-          }
-          // Don't call updatePanel here to avoid nested locks
-          // Update in database directly
-          databaseService.updatePanel(panel.id, {
-            state: panel.state,
-            metadata: panel.metadata
-          });
-
-          // Update in cache
-          this.panels.set(panel.id, panel);
-        }
-      });
-
+      if (!this.analyticsManager || !previousId || !panelId) return;
+      const fromPanelType = this.getPanel(previousId)?.type;
+      const toPanelType = this.getPanel(panelId)?.type;
       // Track panel switching (only if both from and to panels exist)
-      if (this.analyticsManager && fromPanelType && toPanelType && fromPanelType !== toPanelType) {
+      if (fromPanelType && toPanelType && fromPanelType !== toPanelType) {
         this.analyticsManager.track('panel_switched', {
           from_panel_type: fromPanelType,
           to_panel_type: toPanelType
         });
       }
-
-      console.log(`[PanelManager] Set active panel for session ${sessionId} to ${panelId}`);
     });
   }
   

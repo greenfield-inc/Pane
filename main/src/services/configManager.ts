@@ -183,6 +183,7 @@ export class ConfigManager extends EventEmitter {
   private fileWatcher: FSWatcher | null = null;
   /** custom-theme.json, which lives beside config.json and rides the same folder watch. */
   readonly customTheme: CustomThemeManager;
+  private configStamp?: string;
   private lastConfigJson: string = '';
   private saveConfigQueue: Promise<void> = Promise.resolve();
   private hasReadConfigFile = false;
@@ -306,11 +307,16 @@ export class ConfigManager extends EventEmitter {
   }
 
   async initialize(): Promise<void> {
-    const { restamped } = await this.enqueueConfigWrite(() => this.initializeFromDisk(true));
+    const { restamped } = await this.enqueueConfigWrite(() => this.initializeFromDisk('startup'));
     // Lets key sharing pick up a key edited by hand.
     if (restamped) this.emit('config-updated', this.config);
     this.customTheme.loadSync();
     await this.customTheme.deselectIfSelected();
+  }
+
+  private async fileStamp(path: string): Promise<string | undefined> {
+    const stat = await fs.stat(path).catch(() => undefined);
+    return stat && `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
   }
 
   /**
@@ -318,10 +324,14 @@ export class ConfigManager extends EventEmitter {
    * startup persists a migration here: a reload writes nothing, so it can never
    * race an outside edit, and its migration is saved with the next update.
    */
-  private async initializeFromDisk(persistMigration: boolean): Promise<{ changed: boolean; restamped: boolean }> {
+  private async initializeFromDisk(reason: 'startup' | 'reload' | 'watch'): Promise<{ changed: boolean; restamped: boolean }> {
+    const persistMigration = reason === 'startup';
     const unchanged = { changed: false, restamped: false };
-    await fs.mkdir(this.configDir, { recursive: true });
     for (let attempt = 0; ; attempt++) {
+      // Stamp before the read so a concurrent edit forces another check. Watcher
+      // events always read the contents, even on filesystems with coarse timestamps.
+      const stamp = await this.fileStamp(this.configPath);
+      if (reason === 'reload' && stamp && stamp === this.configStamp && !this.fileProblem) return unchanged;
       const disk = await this.readConfigFile();
       const installId = persistMigration && disk.kind === 'ok' ? cliOnlyInstallId(disk.text) : undefined;
       if (disk.kind === 'missing' || installId) {
@@ -338,6 +348,7 @@ export class ConfigManager extends EventEmitter {
         return unchanged;
       }
       if (this.hasReadConfigFile && disk.text === this.lastConfigJson) {
+        this.configStamp = stamp;
         this.setFileProblem(undefined);
         return unchanged;
       }
@@ -346,6 +357,7 @@ export class ConfigManager extends EventEmitter {
         this.configUnreadSinceLaunch = true;
         return unchanged;
       }
+      this.configStamp = stamp;
       const { persist, emit } = loaded;
       if (persistMigration && persist && await this.commitConfig(this.config, disk) === 'conflict' && attempt < MAX_COMMIT_ATTEMPTS) continue;
       return { changed: true, restamped: emit };
@@ -494,6 +506,7 @@ export class ConfigManager extends EventEmitter {
       delete this.config.keyboardShortcutOverrides;
     }
     this.hasReadConfigFile = true;
+    this.configStamp = undefined;
     this.lastConfigJson = data;
     this.fileProblem = undefined;
     return { persist: shouldPersistMigration, emit: restamped !== null || switchRestamped !== null || cardsOnRestamped !== null };
@@ -554,6 +567,7 @@ export class ConfigManager extends EventEmitter {
     const tmpPath = `${this.configPath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
     try {
       await fs.writeFile(tmpPath, configJson);
+      const stamp = await this.fileStamp(tmpPath);
       const now = await this.readConfigFile();
       const unchanged = now.kind === basis.kind && (now.kind !== 'ok' || (basis.kind === 'ok' && now.text === basis.text));
       if (!unchanged) {
@@ -562,6 +576,7 @@ export class ConfigManager extends EventEmitter {
       }
       await fs.rename(tmpPath, this.configPath);
       // What Pane wrote is what it has read: the watcher and the next write skip reloading it.
+      this.configStamp = stamp;
       this.lastConfigJson = configJson;
       this.hasReadConfigFile = true;
       this.setFileProblem(undefined);
@@ -589,7 +604,7 @@ export class ConfigManager extends EventEmitter {
   async reloadFromDisk(): Promise<AppConfig> {
     // Changes held while the file did not parse go into it now, before it replaces Pane's copy.
     if (this.pendingKeys.size > 0) return this.updateConfigWith(() => ({}));
-    const { changed } = await this.enqueueConfigWrite(() => this.initializeFromDisk(false));
+    const { changed } = await this.enqueueConfigWrite(() => this.initializeFromDisk('reload'));
     if (changed) {
       console.log('[ConfigManager] Reloaded config from disk');
       this.emit('config-updated', this.config);
@@ -647,7 +662,7 @@ export class ConfigManager extends EventEmitter {
         await this.updateConfigWith(() => ({}));
         return;
       }
-      if ((await this.enqueueConfigWrite(() => this.initializeFromDisk(false))).changed) {
+      if ((await this.enqueueConfigWrite(() => this.initializeFromDisk('watch'))).changed) {
         console.log('[ConfigManager] Config file changed externally, reloaded');
         this.emit('config-updated', this.config);
       }

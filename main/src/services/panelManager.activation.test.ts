@@ -55,6 +55,25 @@ describe('panel activation', () => {
     expect(activationRequests()).toEqual([]);
   });
 
+  it('switches cached tabs without loading the whole session or rewriting tab state', async () => {
+    const u = await tab('U');
+    const v = await tab('V');
+    await panelManager.rememberActivePanel(sessionId, u);
+    const lists = vi.spyOn(databaseService, 'getPanelsForSession');
+    const updates = vi.spyOn(databaseService, 'updatePanel');
+    try {
+      await panelManager.rememberActivePanel(sessionId, v);
+      expect(panelManager.getPanel(u)?.state.isActive).toBe(false);
+      expect(panelManager.getPanel(v)?.state.isActive).toBe(true);
+      expect(databaseService.getPanel(v)?.state.isActive).toBe(true);
+      expect(updates).not.toHaveBeenCalled();
+      expect(lists).not.toHaveBeenCalled();
+    } finally {
+      lists.mockRestore();
+      updates.mockRestore();
+    }
+  });
+
   it('asks clients on the Pane to show a host-activated tab', async () => {
     const u = await tab('U');
     send.mockReset();
