@@ -1,4 +1,3 @@
-import { LegendList } from '@legendapp/list/react-native';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
@@ -16,6 +15,7 @@ import { filterSessions, homeSessions, type SessionRow } from '@/features/home/h
 import { WorkingRing } from '@/features/home/SessionRows';
 import { useReorderRows } from '@/features/home/useReorderRows';
 import { initials } from '@/features/layout/railRecent';
+import { LegendList } from '@/features/layout/scrollBar';
 import { screenId, useOpenFromHome, useWideLayout } from '@/features/layout/wideLayout';
 import { useSidebarSections, type StoredSection } from '@/features/panes/sidebarSections';
 import { usePaneActions } from '@/features/panes/usePaneActions';

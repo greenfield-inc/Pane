@@ -1,15 +1,18 @@
 import { use, useEffect, useRef, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { withoutPaths } from '@shared/attachedFiles';
 
 import { useReadOnlyHost, useDaemon } from '@/daemon';
+import { ScrollView } from '@/features/layout/scrollBar';
+import { hasStatusColumn } from '@/features/layout/statusColumn';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
 import { RowTouch } from '@/features/panes/RowTouch';
 import { FloatTop } from '@/features/layout/floating';
 import { useTheme } from '@/theme';
-import { EmptyState, ErrorState, Icon, pressedOpacity, SkeletonSwap, Text } from '@/ui';
+import { EmptyState, ErrorState, Icon, pressedOpacity, restingGap, SkeletonSwap, Text } from '@/ui';
 import { showToast } from '@/ui/toast';
 import { CardSkeleton } from '@/features/home/BoardRows';
 
@@ -83,6 +86,9 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
     }, 80);
     return () => clearTimeout(timer);
   }, [tap, wantedAt, wantedShare, keyboard, listHeight]);
+  // The Duo's list runs on to the window's edge, so no empty band cuts a card's Submit off above it. The composer takes that band's place.
+  const insets = useSafeAreaInsets();
+  const band = answering || !hasStatusColumn(insets) ? 0 : restingGap(insets, true, Platform.OS);
   const empty = rows.length === 0;
   const settled = useTapGuard(JSON.stringify(rows.map(row => (row.kind === 'label' ? row.key : approvalMark(row.item)))));
   return (
@@ -114,8 +120,8 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
             onLayout={event => setListHeight(event.nativeEvent.layout.height)}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
-            style={styles.fill}
-            contentContainerStyle={[styles.content, { paddingTop: floatTop }]}
+            style={[styles.fill, { marginBottom: -band }]}
+            contentContainerStyle={[styles.content, { paddingTop: floatTop, paddingBottom: styles.content.paddingBottom + band }]}
           >
             {rows.map(row => (
               <View key={row.key} onLayout={event => { places.current.set(row.key, event.nativeEvent.layout); }}>

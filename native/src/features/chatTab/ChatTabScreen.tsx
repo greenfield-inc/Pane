@@ -1,5 +1,5 @@
 import { AssistantRuntimeProvider, ThreadPrimitive, useExternalStoreRuntime, type AppendMessage, type ThreadMessage } from '@assistant-ui/react-native';
-import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
+import type { LegendListRef } from '@legendapp/list/react-native';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { use, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -21,6 +21,7 @@ import type { SessionFile } from '@shared/types/sessionFiles';
 import type { ReceivedContent } from '../../../modules/pane-content';
 
 import { useDaemon, useReadOnlyHost } from '@/daemon';
+import { LegendList } from '@/features/layout/scrollBar';
 import { useJourneyMark, useLiveMarks, useScreenJourney } from '@/features/perf/usePerfMarks';
 import { useTheme } from '@/theme';
 import { EmptyState, ErrorState, failureHaptic, Icon, KeyboardList, LatestButton, SkeletonSwap, Text } from '@/ui';
