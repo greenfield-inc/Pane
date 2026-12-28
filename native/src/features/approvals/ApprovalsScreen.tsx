@@ -1,4 +1,3 @@
-import { LegendList } from '@legendapp/list/react-native';
 import { router, useIsFocused } from 'expo-router';
 import { useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -18,6 +17,7 @@ import { terminalWaiting } from '@/features/home/statusBoard';
 import { useBoard } from '@/features/home/useBoard';
 import { useHomeFeeds } from '@/features/home/useHomeData';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
+import { LegendList } from '@/features/layout/scrollBar';
 import type { Machine } from '@/features/machines/machines';
 import { Notice } from '@/features/panes/PaneKit';
 import { usePaneActions } from '@/features/panes/usePaneActions';

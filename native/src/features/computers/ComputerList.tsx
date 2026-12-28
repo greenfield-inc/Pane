@@ -1,4 +1,3 @@
-import { LegendList } from '@legendapp/list/react-native';
 import { useState, type ReactElement } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
@@ -8,6 +7,7 @@ import type { TailnetMachine } from '@shared/types/workspaceAccess';
 import { passwordProblem } from '@/auth/computers';
 import { useActiveHost } from '@/auth/hostsStore';
 import { useSidebarInset } from '@/features/layout/BesideColumn';
+import { LegendList } from '@/features/layout/scrollBar';
 import { TAILNET_STATE_TEXT } from '@/features/machines/machines';
 import { useTheme } from '@/theme';
 import { Button, Skeleton, SkeletonSwap, Text, TextField } from '@/ui';

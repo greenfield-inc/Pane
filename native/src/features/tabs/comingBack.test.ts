@@ -43,6 +43,7 @@ const phone = vi.hoisted(() => ({
 const Children = vi.hoisted(() => ({ children }: { children?: ReactNode }) => children);
 const Nothing = vi.hoisted(() => () => null);
 
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 vi.mock('react-native', async () => ({
   Platform: { OS: 'ios' }, Pressable: (await import('@/testing/touch')).Pressable, View: 'RCTView', ScrollView: Children,
   TextInput: (props: NonNullable<typeof phone.search>) => { phone.search = props; return null; },
