@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { PaneError } from '../../../shared/paneError';
+import { getRuntimeConfigManager } from '../core/runtime';
 import {
   byPosition,
   findSessionGroup,
@@ -19,6 +20,12 @@ import {
   type SessionGroupInput,
 } from '../../../shared/types/sessionGroups';
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
+
+/** Where the person changes a group's permissions, for a refusal's next step. The page shows only while Session Groups is on. */
+export function groupPermissionsPage(name: string): string {
+  const shown = getRuntimeConfigManager().getConfig().sessionGroupsEnabled === true;
+  return `on the ${name} group's page > Permissions${shown ? '' : ' (first turn on Settings > Advanced > Experimental > Session Groups, which shows that page)'}`;
+}
 
 const fileSchema = boundary.object({ version: boundary.literal(1), groups: boundary.array(boundary.json) });
 
@@ -99,6 +106,13 @@ export class SessionGroupStore extends EventEmitter {
     const instructions = input.instructions === undefined ? current.instructions : input.instructions;
     if (description) next.description = description; else delete next.description;
     if (instructions?.trim()) next.instructions = instructions; else delete next.instructions;
+    if (input.accounts || input.projects !== undefined) {
+      next.permissions = {
+        ...current.permissions,
+        ...(input.accounts && { accounts: { chosen: input.accounts, at: updatedAt } }),
+        ...(input.projects !== undefined && { projects: { chosen: input.projects, at: updatedAt } }),
+      };
+    }
     this.save(this.all().map(group => (group.id === current.id ? next : group)));
     return next;
   }

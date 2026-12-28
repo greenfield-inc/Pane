@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronRight, KeyRound, MoreHorizontal, Pencil, Plus, SmilePlus, Trash2 } from 'lucide-react';
+import { ChevronRight, KeyRound, MoreHorizontal, Pencil, Plus, ShieldCheck, SmilePlus, Trash2 } from 'lucide-react';
 import type { SessionGroup } from '../../../../shared/types/sessionGroups';
 import { usePaneSecrets } from '../../hooks/usePaneSecrets';
 import { useCoveredMainArea, useLeaveMainAreaPage } from '../../hooks/useMainAreaPage';
+import { useAccountsStore } from '../../stores/accountsStore';
 import { groupNameTaken, useSessionGroupsStore } from '../../stores/sessionGroupsStore';
 import { isImeComposing } from '../../utils/ime';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
@@ -14,8 +15,10 @@ import { Dropdown } from '../ui/Dropdown';
 import { Modal } from '../ui/Modal';
 import { useAutosave } from './groupEdits';
 import { GroupIcon } from './GroupIcon';
+import { GroupPermissions } from './GroupPermissions';
 import { GroupSecrets } from './GroupSecrets';
 import { IconPicker } from './IconPicker';
+import { permissionsSummary, useGroupProjects } from './permissionsShown';
 import { useGroupCounts } from './useGroupCounts';
 
 // The editor is loaded only when a group's page opens.
@@ -65,7 +68,13 @@ function GroupPage({ group }: { group: SessionGroup }) {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [iconButton, setIconButton] = useState<HTMLButtonElement | null>(null);
   const secrets = usePaneSecrets();
-  const [beside, setBeside] = useState<'secrets' | null>(null);
+  const [beside, setBeside] = useState<'secrets' | 'permissions' | null>(null);
+  const projects = useGroupProjects();
+  const accounts = useAccountsStore(state => state.accounts);
+  const permissions = {
+    accounts: draft.accounts ?? group.permissions?.accounts?.chosen ?? {},
+    projects: draft.projects === undefined ? group.permissions?.projects?.chosen ?? null : draft.projects,
+  };
   const pageRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const nameBefore = useRef(group.name);
@@ -147,9 +156,10 @@ function GroupPage({ group }: { group: SessionGroup }) {
           {counts.waiting > 0 && <span className="flex items-center gap-2"><span aria-hidden="true" className="h-[7px] w-[7px] rounded-full bg-status-warning" />{counts.waiting} waiting on you</span>}
         </p>
         {error && <p role="alert" className="mt-3 text-[14px] text-status-error">{error}</p>}
-        {ofGroup && (
+        {(ofGroup || projects) && (
           <div className="mt-6">
-            <SummaryRow icon={KeyRound} label="Secrets" summary={secretsSummary(ofGroup.own.length, ofGroup.shared.length)} open={beside === 'secrets'} onToggle={() => setBeside(beside === 'secrets' ? null : 'secrets')} />
+            {ofGroup && <SummaryRow icon={KeyRound} label="Secrets" summary={secretsSummary(ofGroup.own.length, ofGroup.shared.length)} open={beside === 'secrets'} onToggle={() => setBeside(beside === 'secrets' ? null : 'secrets')} />}
+            {projects && <SummaryRow icon={ShieldCheck} label="Permissions" summary={permissionsSummary(permissions, accounts)} open={beside === 'permissions'} onToggle={() => setBeside(beside === 'permissions' ? null : 'permissions')} />}
           </div>
         )}
         <div className="mb-4 mt-9 flex items-baseline gap-2.5">
@@ -163,6 +173,7 @@ function GroupPage({ group }: { group: SessionGroup }) {
       </div>
       </div>
       {beside === 'secrets' && <GroupSecrets group={group} overview={secrets.overview} error={secrets.error} run={secrets.run} onClose={closeBeside} />}
+      {beside === 'permissions' && projects && <GroupPermissions shown={permissions} projects={projects} save={save} onClose={closeBeside} />}
       {picking && iconButton && <IconPicker group={group} anchor={iconButton} side="right" onChange={save} onClose={() => setPicking(false)} />}
       <Modal isOpen={deleting} onClose={() => setDeleting(false)} className="max-w-[420px] p-6" showCloseButton={false} ariaLabel={`Delete ${group.name}?`}>
         <h2 aria-hidden="true" className="text-[16px] font-semibold text-text-primary">Delete {group.name}?</h2>

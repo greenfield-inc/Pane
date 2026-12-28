@@ -58,8 +58,13 @@ export interface AccountNames {
   [id: string]: AccountName;
 }
 
-/** Which account a vendor's agents use: a Session's choices, or a computer's defaults. */
+/** Which account a vendor's agents use: a Session's or a group's choices, or a computer's defaults. */
 export type AccountChoices = Partial<Record<AccountVendor, AccountId>>;
+
+/** The account that comes before the computer's default: what the Session picked itself, else its group's. */
+export function chosenAccount(vendor: AccountVendor, session: AccountChoices | undefined, group: AccountChoices | undefined): AccountId | undefined {
+  return session?.[vendor] ?? group?.[vendor];
+}
 
 /** The later change wins; equal times settle the same way whatever order hosts are read in. */
 function isNewer(candidate: AccountName, current: AccountName | undefined): boolean {

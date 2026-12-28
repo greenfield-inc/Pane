@@ -78,7 +78,7 @@ import type { UsageIndexStatus, UsageReport, UsageReportRequest } from '../../..
 import type { LeaderboardResponse, LeaderboardStatus, LeaderboardSubmitResult, LeaderboardWindow } from '../../../shared/types/leaderboard';
 import type { LoopSchedulePreview, MovedLoopsNotice } from '../../../shared/types/loop';
 import type { SessionTriggerInput } from '../../../shared/types/sessionTrigger';
-import type { SessionGroup, SessionGroupInput } from '../../../shared/types/sessionGroups';
+import type { GroupProject, SessionGroup, SessionGroupInput } from '../../../shared/types/sessionGroups';
 import type { AccountId, AccountSignIn, AccountVendor, AgentAccount, AgentAccountStatus } from '../../../shared/types/agentAccounts';
 import type { SetupExportResult, SetupExportSummary, SetupFile, SetupImportPreview, SetupSectionId } from '../../../shared/types/setupTransfer';
 import type { MissionControlAgentPanel, MissionControlSnapshotRequest, MissionControlSnapshotResult } from '../../../shared/types/missionControl';
@@ -379,6 +379,8 @@ interface ElectronAPI {
   /** Session Groups; absent on an older host. */
   sessionGroups?: {
     list: () => Promise<IPCResponse<SessionGroup[]>>;
+    /** Absent on a Pane from before group permissions, which answers with an error. */
+    projects: () => Promise<IPCResponse<GroupProject[]>>;
     create: (input: SessionGroupInput) => Promise<IPCResponse<SessionGroup>>;
     update: (group: string, input: SessionGroupInput) => Promise<IPCResponse<SessionGroup>>;
     delete: (group: string) => Promise<IPCResponse<{ group: SessionGroup; sessionIds: string[] }>>;

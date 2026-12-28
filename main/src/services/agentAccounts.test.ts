@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AccountId } from '../../../shared/types/agentAccounts';
+import type { AccountChoices, AccountId } from '../../../shared/types/agentAccounts';
 import type { ToolPanel } from '../../../shared/types/panels';
 import type { PtyHostSpawnOpts } from '../ptyHost/types';
 import { resetPaneRuntimeForTests, setPaneRuntime, type PtyHandleLike, type PtyHostRuntime } from '../core/runtime';
@@ -14,6 +14,7 @@ import { accountEnv, addedAccountReady, accountFolder, accountShellPrefix, accou
 import { ArchiveProcessTracker } from './archiveProcessTracker';
 import { AgentChatLauncher, type ChatAgentEnv } from './chatTabs/launch';
 import { ConfigManager } from './configManager';
+import { sessionGroupStore } from './sessionGroups';
 import { databaseService } from './database';
 import { memorySecretStore } from '../test/memorySecretStore';
 import { FakeKeychain } from '../test/fakeKeychain';
@@ -117,11 +118,11 @@ describe.skipIf(process.platform === 'win32')('the account an agent starts on', 
     fs.writeFileSync(path.join(accountFolder(id), 'signed-in'), '');
   }
 
-  function saveSession(session: { id: string; paneId?: string; accounts?: object }) {
+  function saveSession(session: { id: string; paneId?: string; accounts?: object; groupId?: string }) {
     const at = '2026-12-21T00:00:00.000Z';
     sessions.push({
       id: session.id, name: session.id, agent: 'claude', internalSessionId: `${session.id}-internal`, panelIds: { claude: `${session.id}-panel` }, goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
-      associations: session.paneId ? [{ paneId: session.paneId, panelIds: [], attachedAt: at }] : [], activity: [], revision: 1, createdAt: at, updatedAt: at, accounts: session.accounts,
+      associations: session.paneId ? [{ paneId: session.paneId, panelIds: [], attachedAt: at }] : [], activity: [], revision: 1, createdAt: at, updatedAt: at, accounts: session.accounts, groupId: session.groupId,
     });
     fs.writeFileSync(path.join(root, 'pane', 'orchestration-sessions.json'), JSON.stringify({ version: 1, sessions }));
   }
@@ -210,6 +211,56 @@ describe.skipIf(process.platform === 'win32')('the account an agent starts on', 
 
     await expect(startTerminal('worker-pane', { agentType: 'claude', initialCommand: 'claude' })).rejects.toMatchObject({ code, message: expect.stringMatching(message) });
     expect(ptyHost.spawnOptions).toEqual([]);
+  });
+
+  describe('in a Session Group that names an account', () => {
+    const claude = { agentType: 'claude' as const, initialCommand: 'claude' };
+    const codex = { agentType: 'codex' as const, initialCommand: 'codex' };
+    const groupWith = (name: string, accounts: AccountChoices) => {
+      const store = sessionGroupStore(path.join(root, 'pane'));
+      return store.update(store.create({ name }).id, { accounts });
+    };
+
+    it('uses what the Session picked, then its group\'s, then the computer\'s default, for each tool by itself', async () => {
+      signIn(SIDE);
+      forgetAccountStatus(SIDE);
+      config = { ...config, agentAccountDefaults: { claude: SIDE, codex: TEAM } };
+      const { id: groupId } = groupWith('Client', { claude: WORK });
+      saveSession({ id: 'follows', paneId: 'follows-pane', groupId });
+      saveSession({ id: 'picked', paneId: 'picked-pane', groupId, accounts: { claude: 'claude/main' } });
+      saveSession({ id: 'outside', paneId: 'outside-pane' });
+
+      const folders = async (paneId: string) => [(await startTerminal(paneId, claude)).CLAUDE_CONFIG_DIR, (await startTerminal(paneId, codex)).CODEX_HOME];
+      expect(await folders('follows-pane')).toEqual([accountFolder(WORK), accountFolder(TEAM)]);
+      expect(await folders('picked-pane')).toEqual([undefined, accountFolder(TEAM)]);
+      expect(await folders('outside-pane')).toEqual([accountFolder(SIDE), accountFolder(TEAM)]);
+    });
+
+    it('counts a change for the next agent, and names the ones that go on as they were', async () => {
+      const group = groupWith('Client', { claude: WORK });
+      saveSession({ id: 'follows', paneId: 'follows-pane', groupId: group.id });
+      expect((await startTerminal('follows-pane', claude)).CLAUDE_CONFIG_DIR).toBe(accountFolder(WORK));
+
+      sessionGroupStore(path.join(root, 'pane')).update(group.id, { accounts: {} });
+      expect(managers[0].runningAccounts()).toMatchObject([{ id: WORK }]);
+      expect(accountsLeftBehind('claude/main', undefined, managers[0].runningAccounts())).toEqual([WORK]);
+      expect(await startTerminal('follows-pane', claude)).not.toHaveProperty('CLAUDE_CONFIG_DIR');
+    });
+
+    it.each([
+      ['isn\'t signed in here', SIDE, 'ACCOUNT_SIGNED_OUT', /side project isn't signed in on this computer/],
+      ['isn\'t on this computer', 'claude/elsewhere', 'ACCOUNT_NOT_HERE', /The Client group uses the account .*elsewhere, which isn't on this computer/],
+    ] as const)('starts nothing, on any account, when the group\'s %s', async (_why, id, code, message) => {
+      config = { ...config, agentAccounts: code === 'ACCOUNT_NOT_HERE' ? undefined : config.agentAccounts };
+      saveSession({ id: 'follows', paneId: 'follows-pane', groupId: groupWith('Client', { claude: id }).id });
+
+      await expect(startTerminal('follows-pane', claude)).rejects.toMatchObject({ code, message: expect.stringMatching(message), next: expect.stringContaining('on the Client group\'s page > Permissions') });
+      expect(ptyHost.spawnOptions).toEqual([]);
+      const off = 'first turn on Settings > Advanced > Experimental > Session Groups';
+      await expect(startTerminal('follows-pane', claude)).rejects.toMatchObject({ next: expect.stringContaining(off) });
+      config = { ...config, sessionGroupsEnabled: true };
+      await expect(startTerminal('follows-pane', claude)).rejects.toMatchObject({ next: expect.not.stringContaining(off) });
+    });
   });
 
   it('names the account an orchestrator needs signed in, and none when it is or when it uses the default login', async () => {

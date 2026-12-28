@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import { accountTitle, isAccountId, originalAccount, type AccountId, type AccountVendor, type AgentAccount, type AgentAccountStatus } from '../../../shared/types/agentAccounts';
+import { accountTitle, chosenAccount, isAccountId, originalAccount, type AccountChoices, type AccountId, type AccountVendor, type AgentAccount, type AgentAccountStatus } from '../../../shared/types/agentAccounts';
 import { accountUsage, type AccountStatuses } from '../../../shared/accountLimits';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
 import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
@@ -11,6 +11,7 @@ import { showActionError } from './errorStore';
 import { useNavigationStore } from './navigationStore';
 import { useOrchestrationSessionStore } from './orchestrationSessionStore';
 import { usePanelStore } from './panelStore';
+import { useSessionGroupsStore } from './sessionGroupsStore';
 import { useSessionStore } from './sessionStore';
 
 /** A switch the person just made, while its notice shows. */
@@ -181,9 +182,14 @@ export function accountLabel(accounts: readonly AgentAccount[], vendor: AccountV
   return accountTitle(vendor, accounts.find(account => account.id === id)?.name ?? id.split('/')[1]);
 }
 
+/** The accounts a group gives its Sessions, also with Session Groups off, as main applies them. */
+export function useGroupAccounts(groupId: string | null | undefined): AccountChoices | undefined {
+  return useSessionGroupsStore(state => state.groups.find(group => group.id === groupId)?.permissions?.accounts?.chosen);
+}
+
 /** The account a Session's agents use in place of the computer's default; undefined while they use the default. */
-export function sessionAccount(session: Pick<OrchestrationSessionSummary, 'accounts'> | undefined, accounts: readonly AgentAccount[], vendor: AccountVendor): AccountId | undefined {
-  const chosen = session?.accounts?.[vendor];
+export function sessionAccount(session: Pick<OrchestrationSessionSummary, 'accounts'> | undefined, group: AccountChoices | undefined, accounts: readonly AgentAccount[], vendor: AccountVendor): AccountId | undefined {
+  const chosen = chosenAccount(vendor, session?.accounts, group);
   return chosen && chosen !== defaultAccount(accounts, vendor) ? chosen : undefined;
 }
 

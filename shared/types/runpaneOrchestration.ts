@@ -6,6 +6,7 @@ import type { RunpaneAgent } from './generatedRunpaneContract';
 import type { RemoteDaemonExecutableHealth } from './remoteDaemon';
 import type { TerminalGraphicsProtocol } from '../constants/terminalGraphics';
 import type { AgentState } from './agentStatus';
+import type { ProjectLimit } from './sessionGroups';
 import type { UsageByPane, UsagePaneCostSlice, UsageTotals } from './usage';
 import type {
   OrchestrationSessionArchivedPanes,
@@ -594,6 +595,8 @@ export interface RunpanePaneCreateRequest {
   associateSession?: string;
   /** Without associateSession, Pane joins new Panes to the Session the caller's Pane belongs to; true skips that. */
   noAssociate?: boolean;
+  /** From another computer: the only projects the caller's Session Group opens new Panes in. */
+  projectLimit?: ProjectLimit;
   /** The sender waits for a `runpane report`: journal `agent.report.missing` if the agent goes ready or exits without one. */
   expectReport?: boolean;
 }
@@ -623,6 +626,8 @@ export interface RunpanePaneAdoptRequest {
   associateSession?: string;
   /** Without associateSession, Pane joins adopted Panes to the caller's Session; true skips that. */
   noAssociate?: boolean;
+  /** As `RunpanePaneCreateRequest.projectLimit`. */
+  projectLimit?: ProjectLimit;
 }
 
 export type RunpanePaneAdoptResult = RunpanePaneCreateResult;
@@ -1338,6 +1343,8 @@ export interface RunpanePanelCreateRequest {
   expectReport?: boolean;
   /** `handoff`: the tab this one takes over from, whose worker name it gets. */
   replacesPanelId?: string;
+  /** From another computer: as `RunpanePaneCreateRequest.projectLimit`. */
+  projectLimit?: ProjectLimit;
 }
 
 export interface RunpanePanelCreateResult {

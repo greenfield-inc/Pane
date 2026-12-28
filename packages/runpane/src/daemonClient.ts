@@ -417,6 +417,23 @@ export async function messageSender(paneDir?: string, source?: string): Promise<
   return { from: sender?.from, unknown: !sender || (sender.agent && sender.from === undefined) };
 }
 
+const projectLimitSchema = boundary.object({ limit: boundary.optional(boundary.json) });
+
+/**
+ * The only projects this tab's Session Group opens new Panes in, asked of this computer's Pane and sent along
+ * with a request to another one, which can't tell the group itself. Undefined for any, and from a Pane before group permissions.
+ */
+export async function callersProjectLimit(paneDir?: string): Promise<JsonValue | undefined> {
+  if (!daemonCaller()) return undefined;
+  const sessionId = process.env.PANE_ORCHESTRATION_SESSION_ID?.trim() || undefined;
+  try {
+    return (await invokeDaemon('runpane:sessions:project-limit', [{ sessionId }], projectLimitSchema, { paneDir, thisMachine: true })).limit;
+  } catch (error) {
+    if (error instanceof PaneDaemonClientError && error.code === 'ERR_UNKNOWN_CHANNEL') return undefined;
+    throw error;
+  }
+}
+
 /** The id Pane here knows that machine by; its name can be another computer's too. */
 export function routedOtherMachineId(): string | null {
   return routedTarget && !routedToSelf ? routedTarget.id : null;

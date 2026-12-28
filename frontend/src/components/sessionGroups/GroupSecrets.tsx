@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { MoreHorizontal, Plus, X } from 'lucide-react';
+import { MoreHorizontal, Plus } from 'lucide-react';
 import { paneSecretKey, paneSecretNameProblem, paneSecretProjectProblem, type PaneSecretsOverview } from '../../../../shared/types/paneSecrets';
 import type { SessionGroup } from '../../../../shared/types/sessionGroups';
 import type { RunSecretChange } from '../../hooks/usePaneSecrets';
@@ -10,6 +10,7 @@ import { WhereItWorks } from '../secrets/WhereItWorks';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { SecretValueInput } from '../ui/SecretValueInput';
+import { BesidePanel } from './BesidePanel';
 
 const CARD = 'space-y-3 rounded-lg border border-border-secondary bg-bg-primary p-4';
 
@@ -27,11 +28,7 @@ export function GroupSecrets({ group, overview, error, run, onClose }: {
   const closeForm = () => { setAdding(false); requestAnimationFrame(() => addRef.current?.focus()); };
   const { own, shared } = overview ? secretsOfGroup(overview, group.id) : { own: [], shared: [] };
   return (
-    <aside aria-label="Secrets" data-testid="group-secrets" className="m-2 ml-0 w-[360px] shrink-0 overflow-y-auto rounded-lg bg-surface-secondary px-[18px] pb-6 pt-4 max-[1100px]:absolute max-[1100px]:inset-y-0 max-[1100px]:right-0 max-[1100px]:z-20 max-[1100px]:shadow-lg">
-      <div className="flex items-center justify-between">
-        <h2 className="text-[15px] font-semibold text-text-primary">Secrets</h2>
-        <button type="button" autoFocus aria-label="Close secrets" onClick={onClose} className="-mr-1.5 inline-flex h-7 w-7 items-center justify-center rounded-md text-text-secondary hover:bg-surface-hover hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive"><X className="h-4 w-4" aria-hidden="true" /></button>
-      </div>
+    <BesidePanel title="Secrets" testId="group-secrets" onClose={onClose}>
       <div className="mb-4 mt-2.5 flex items-start justify-between gap-3">
         <p className="text-[13px] leading-snug text-text-tertiary">Agents use these in commands and on websites. Values are never shown.</p>
         {!adding && <Button ref={addRef} type="button" variant="ghost" size="sm" className="needs-full-access shrink-0" icon={<Plus className="h-4 w-4" />} onClick={() => setAdding(true)}>Add</Button>}
@@ -45,7 +42,7 @@ export function GroupSecrets({ group, overview, error, run, onClose }: {
         </>
       )}
       <p className="mt-6 text-[12.5px] leading-relaxed text-text-tertiary">This keeps a Session from picking up another group&rsquo;s key by mistake. Agents run as you, so it isn&rsquo;t a lock.</p>
-    </aside>
+    </BesidePanel>
   );
 }
 
