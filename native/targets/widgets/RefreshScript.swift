@@ -10,7 +10,7 @@ enum RefreshScript {
   /// script from the app with another version is not run.
   static let api = 1
   /// The `runtimeVersion` this copy was written for.
-  static let runtime = "1.25"
+  static let runtime = "1.26"
   static let base64 = [
     "InVzZSBzdHJpY3QiOygoKT0+e3ZhciAkbj1PYmplY3QuZGVmaW5lUHJvcGVydHk7dmFyIFduPShlLG4sdCk9Pm4gaW4gZT8kbihlLG4se2VudW1lcmFibGU6",
     "ITAsY29uZmlndXJhYmxlOiEwLHdyaXRhYmxlOiEwLHZhbHVlOnR9KTplW25dPXQ7dmFyIGNlPShlLG4sdCk9PlduKGUsdHlwZW9mIG4hPSJzeW1ib2wiP24r",
