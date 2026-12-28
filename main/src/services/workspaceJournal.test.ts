@@ -37,6 +37,8 @@ describe('WorkspaceJournal', () => {
     status('idle');
     expect(wakes()).toEqual(['agent.report']);
     expect(journal.readySince('tab')).toBeDefined();
+    expect(journal.readAfter(0, { kinds: ['agent.ready'] }).entries.map(e => e.kind)).toEqual(['agent.ready']);
+    expect(journal.readAfter(0).entries.map(e => e.kind)).toEqual(['agent.busy', 'agent.ready']);
     status('working');
     status('idle');
     expect(wakes()).toEqual(['agent.report', 'agent.ready']);

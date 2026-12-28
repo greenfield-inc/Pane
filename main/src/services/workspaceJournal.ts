@@ -3,7 +3,7 @@ import { blockedPromptKey } from './agentStatus/manifestEngine';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PaneError } from '../../../shared/paneError';
-import { workspaceEntrySchema } from './workspaceJournalSchema';
+import { workspaceEntrySchema, type JournalEntry } from './workspaceJournalSchema';
 import type { PaneEventArgument, PaneEventSink } from '../core/eventSink';
 import type { AgentState } from '../../../shared/types/agentStatus';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from '../../../shared/validation/boundaryDecoder';
@@ -194,7 +194,7 @@ export class WorkspaceJournal implements PaneEventSink {
   epoch: string = randomUUID();
   githubState: JsonObject = {};
   private readonly filePath?: string;
-  private readonly ring: RunpaneWorkspaceEntry[] = [];
+  private readonly ring: JournalEntry[] = [];
   private readonly paneById = new Map<string, WorkspacePaneMetadata>();
   private readonly stateByPanel = new Map<string, AgentState>();
   private readonly readySinceByPanel = new Map<string, number>();
@@ -588,7 +588,7 @@ export class WorkspaceJournal implements PaneEventSink {
       ? Math.max(0, now - lastActivityMs)
       : undefined;
     const heldInput = kind === 'agent.ready' ? extractWorkspaceHeldInput(panel.agentType, panel.screen) : undefined;
-    const entry: Omit<RunpaneWorkspaceEntry, 'gen' | 'at'> = {
+    const entry: Omit<JournalEntry, 'gen' | 'at'> = {
       ...pane,
       kind,
       panelId,
@@ -602,8 +602,8 @@ export class WorkspaceJournal implements PaneEventSink {
     };
     if (heldInput) entry.heldInput = heldInput;
     if (kind === 'agent.blocked' && payload.screenLines?.length) entry.screenLines = payload.screenLines;
-    // A report already woke the watcher. Keep idle timing and surface any unsent input.
-    if (kind !== 'agent.ready' || !reported || heldInput) this.append(entry);
+    if (kind === 'agent.ready' && reported && !heldInput) entry.reportedTurn = true;
+    this.append(entry);
     this.exitedPanels.delete(panelId);
     this.rememberState(payload);
     if (state !== 'idle') this.readySinceByPanel.delete(panelId);
@@ -704,13 +704,15 @@ export function workspaceFilterKey(filter: WorkspaceJournalFilter): string {
 }
 
 function matchesFilter(
-  entry: RunpaneWorkspaceEntry,
+  entry: JournalEntry,
   filter: WorkspaceJournalFilter,
   membership?: WorkspaceSessionMembership,
 ): boolean {
   if (filter.kinds && !filter.kinds.includes(entry.kind)) return false;
   if (!filter.kinds && EXPLICIT_ONLY_KINDS.includes(entry.kind)) return false;
   if (!filter.kinds && filter.sessionId === undefined && entry.kind === 'agent.report') return false;
+  // A ready-only watch still needs completion. Report subscribers already got this turn.
+  if (entry.reportedTurn && (filter.kinds?.includes('agent.report') ?? filter.sessionId !== undefined)) return false;
   if (!filter.kinds && filter.sessionId === undefined && OPT_IN_KINDS.includes(entry.kind)) return false;
   if (filter.sessionId !== undefined && !matchesSession(entry, filter.sessionId, membership)) return false;
   if (filter.paneIds && !filter.paneIds.includes(entry.paneId)) return false;
@@ -755,10 +757,11 @@ export function presentStoppedPanel(
 }
 
 export function projectWorkspaceEntry(
-  entry: RunpaneWorkspaceEntry,
+  entry: JournalEntry,
   filter: WorkspaceJournalFilter,
 ): RunpaneWorkspaceEntry {
   const projected = { ...entry };
+  delete projected.reportedTurn;
   if (!filter.includeHeldInput) delete projected.heldInput;
   if (filter.includeHeldInputPresence && (entry.heldInputPresent || entry.heldInput !== undefined)) {
     projected.heldInputPresent = true;

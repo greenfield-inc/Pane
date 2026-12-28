@@ -48,6 +48,9 @@ describe('workspace access commands', () => {
       for (const file of ['../one-other/plan.md', path.join(sibling, 'plan.md'), 'link/plan.md']) {
         await expect(read(file)).rejects.toMatchObject({ code: 'ERR_ASK_SESSION_FILE' });
       }
+      await fs.rename(folder, path.join(root, 'original'));
+      await fs.symlink(sibling, folder, 'junction');
+      await expect(read('plan.md')).rejects.toMatchObject({ code: 'ERR_ASK_SESSION_FILE' });
     } finally {
       await host.shutdown();
       await fs.rm(root, { recursive: true, force: true });
