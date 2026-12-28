@@ -267,6 +267,7 @@ export interface ParsedArgs {
   snoozeUntil?: string;
   /** `runpane groups <verb>`: the words after the verb (the group, then Sessions). */
   groupArgs?: string[];
+  machineArgs?: string[];
   /** sessions add-trigger's (and send-later's) and groups' own options, as typed. */
   groupFlags?: {
     at?: string;
@@ -342,7 +343,7 @@ const formatSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.artifactForm
 const channelSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.channels);
 const agentSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.agents);
 const AGENT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/u;
-const COMMAND_GROUP_HELP_TOPICS = new Set(['panes', 'panels', 'sessions', 'groups', 'workspace', 'lock', 'machine', 'todos', 'messages', 'secrets', 'devices', 'browser']);
+const COMMAND_GROUP_HELP_TOPICS = new Set(['panes', 'panels', 'sessions', 'groups', 'workspace', 'lock', 'machine', 'machines', 'todos', 'messages', 'secrets', 'devices', 'browser']);
 const LOCK_DURATION_PATTERN = /^(\d+)(ms|s|m|h)?$/u;
 const LOCK_DURATION_UNIT_MS = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 } as const;
 const MAX_LOCK_DURATION_MS = 86_400_000;
@@ -684,7 +685,8 @@ function takeWorkspaceMachine(args: string[]): string | undefined {
 }
 
 /** `--` (or else the first word after exec's options) takes the rest of the line for workspace and secrets exec; relay takes all of it; read and write take one path; inbox ack takes item ids; secrets lease takes secret names; link takes the link; profiles show and launch take the profile's name. */
-function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs, 'workspacePath' | 'execCommand' | 'handoffDestination' | 'inboxIds' | 'pairingLink' | 'todoArgs' | 'messageArgs' | 'secretNames' | 'groupArgs'> {
+function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs, 'workspacePath' | 'execCommand' | 'handoffDestination' | 'inboxIds' | 'pairingLink' | 'todoArgs' | 'messageArgs' | 'secretNames' | 'groupArgs' | 'machineArgs'> {
+  if (command.startsWith('machines ')) return { machineArgs: takeTodoWords(args) };
   if (command.startsWith('todos ')) return { todoArgs: takeTodoWords(args) };
   if (command.startsWith('groups ')) return { groupArgs: takeTodoWords(args) };
   if (command === 'reply' || command.startsWith('messages ')) return { messageArgs: takeTodoWords(args) };
@@ -1020,7 +1022,7 @@ function parseFlags(rawArgs: string[], parsed: ParsedArgs): void {
       continue;
     }
 
-    throw new Error(`Unknown option for ${parsed.command}: ${arg}`);
+    throw new Error(`Unknown option for ${parsed.command}: ${arg.split('=', 1)[0]}`);
   }
 }
 

@@ -1,3 +1,4 @@
+import { RemoteMemberRow } from '../RemoteMemberRow';
 import { SessionApprovalsCount } from '../approvals/ApprovalsCount';
 import { flushSync } from 'react-dom';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -471,7 +472,7 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
   const workingIconProps = row.activity === 'working'
     ? {
       working: row.workingPanes,
-      names: <WorkingPaneNames names={row.panes.flatMap(pane => pane.machine.id === machine.id && pane.status === 'working' ? [paneLabel(pane)] : [])} />,
+      names: <WorkingPaneNames names={row.members.flatMap(({ row: pane }) => pane?.machine.id === machine.id && pane.status === 'working' ? [paneLabel(pane)] : [])} />,
       className: 'relative z-10',
       onClick: open,
     }
@@ -523,11 +524,11 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
                 a Session with Panes shows its expand chevron in that box on hover or keyboard focus. */}
             <span className={cn(
               'pointer-events-none flex h-4 w-4 flex-shrink-0 items-center justify-center',
-              row.panes.length > 0 && 'group-hover/row:invisible group-has-[[data-session-panes-toggle]:focus-visible]/row:invisible',
+              row.members.length > 0 && 'group-hover/row:invisible group-has-[[data-session-panes-toggle]:focus-visible]/row:invisible',
             )}>
               {dimmed ? <PausedGlyph size="sm" /> : <ProfileAvatar profileRef={session.agentProfile?.ref} agent={session.agent} size={16} />}
             </span>
-            {row.panes.length > 0 && (
+            {row.members.length > 0 && (
               <button
                 type="button"
                 onClick={onToggle}
@@ -547,7 +548,7 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
               onClick={onToggle}
               aria-expanded={expanded}
               aria-label={`${expanded ? 'Collapse' : 'Expand'} ${session.name}`}
-              disabled={row.panes.length === 0}
+              disabled={row.members.length === 0}
               className="relative z-10 flex h-5 w-5 flex-shrink-0 items-center justify-center rounded text-text-tertiary hover:text-text-primary disabled:invisible"
             >
               {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
@@ -575,14 +576,25 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
               machineId={machine.id}
               collapseWhenEmpty={profiles}
               // While Panes work the spinner alone says so, its count on hover (T-163); else the Session's Pane count.
-              otherwise={row.workingPanes === 0 && row.panes.length > 0 && <span className="text-[12px] tabular-nums text-text-tertiary">{row.panes.length}</span>}
+              otherwise={row.workingPanes === 0 && row.members.length > 0 && <span className="text-[12px] tabular-nums text-text-tertiary">{row.members.length}</span>}
             />
           </span>
         )}
         <RowActions machine={machine} outage={row.outage} label={session.name} onMenu={openMenu} />
         {profiles && <MachineLabel machine={machine} outage={row.outage} />}
       </div>
-      {expanded && row.panes.map(renderPane)}
+      {expanded && row.members.map(({ association, row: member }) => {
+        const remote = association.machine;
+        if (!remote) return member && renderPane(member);
+        const name = member && paneLabel(member);
+        return (
+          <div key={`${remote.id}:${association.paneId}`} className="ml-6">
+            <RemoteMemberRow association={association} name={name} readOnly={machine.readOnly}
+              machine={{ ...remote, state: remote.state ?? (member && !member.offline ? 'online' : 'unreachable') }}
+              open={member && !member.offline ? () => void openOnMachine(member.machine.id, { kind: 'pane', id: member.pane.id, name: paneLabel(member) }) : undefined} />
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -678,7 +690,7 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
   const inGroup = chosenGroupId ? tree.sessions.filter(row => row.session.groupId === chosenGroupId) : tree.sessions;
   // A machine away for 15 minutes folds its Sessions into one line, but for the one on screen and any with a question waiting.
   // Its Panes fold the same way under each project (D-22).
-  const { listed, away } = foldAwayRows(inGroup, views, (row) => isActiveSession(row) || row.panes.some(isActivePane));
+  const { listed, away } = foldAwayRows(inGroup, views, (row) => isActiveSession(row) || row.members.some(member => member.row && isActivePane(member.row)));
   const folded = new Set(away.map((group) => group.machine.id));
   const renderSession = (row: AllMachinesSession, reorder?: RowReorder, select?: RowSelect) => (
     <SessionRow

@@ -357,7 +357,7 @@ type NotifyServices = Pick<AppServices, 'configManager' | 'getMainWindow' | 'wor
   /** Files each Approvals item under its Session. */
   orchestrationSessionManager?: {
     /** A Session member on another saved machine; its Pane and tabs are not in this computer's database. */
-    remoteMember?(paneId: string): { machine: { id: string; label: string } } | undefined;
+    remoteMember?(paneId: string): { sessionId: string; machine: { id: string; label: string } } | undefined;
     approvalSession(paneId: string, panelId?: string): NotifySession | undefined;
     approvalSessionRecord(sessionId: string): { name: string; paneId: string; archived: boolean } | undefined;
     triggers?(): Array<{ id: string; triggers: Array<{ enabled: boolean; cron?: string }> }>;
@@ -629,7 +629,7 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
       return projectId === undefined || projectId === null ? undefined : services.databaseService?.getAllProjects().find(project => project.id === projectId)?.name;
     },
     sessionRecord: services.orchestrationSessionManager ? (sessionId) => services.orchestrationSessionManager?.approvalSessionRecord(sessionId) : undefined,
-    memberMachine: (paneId) => services.orchestrationSessionManager?.remoteMember?.(paneId)?.machine.label,
+    memberMachine: (paneId) => services.orchestrationSessionManager?.remoteMember?.(paneId)?.machine,
     todoOf: (panelId, explicit) => activeTodoService(services)?.todoLinkFor(panelId, explicit),
     onSessionsChanged: (listener) => {
       const sessions = services.orchestrationSessionManager;
@@ -639,9 +639,20 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     inbox: services.sessionInbox,
     store: services.approvalStore,
     importOutcome: services.approvalImport,
-    askerPaneGone: (item) => (item.source.paneId && services.orchestrationSessionManager?.remoteMember?.(item.source.paneId)
-      ? undefined
-      : askerPaneGone(services.databaseService, item)),
+    askerPaneGone: (item) => {
+      const { paneId, remoteMember } = item.source;
+      const sessions = services.orchestrationSessionManager;
+      if (item.originKind === 'worker' && paneId && sessions?.remoteMember) {
+        const member = sessions.remoteMember(paneId);
+        if (remoteMember) {
+          // Offline members still belong. A different worker with the same Pane id cannot take this answer.
+          return member?.machine.id === remoteMember.machineId && member.sessionId === remoteMember.sessionId
+            ? undefined : 'Remote Pane detached';
+        }
+        if (member) return undefined;
+      }
+      return askerPaneGone(services.databaseService, item);
+    },
     askerClosing: ({ source }) => {
       const panel = source.panelId ? panelManager.getPanel(source.panelId) : undefined;
       if (!panel) return false;
@@ -658,10 +669,12 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
         manager.off?.('session-updated', listener);
       };
     },
-    typeIntoTab: async (panelId, text, paneId, staged) => {
-      // A Session member on another machine: that machine's Pane runs the same checks before it types.
-      const member = !panelManager.getPanel(panelId) && paneId ? services.orchestrationSessionManager?.remoteMember?.(paneId) : undefined;
-      if (!member) return typeHere(panelId, text, staged);
+    typeIntoTab: async (panelId, text, paneId, staged, remoteMember) => {
+      // Recheck each attempt, including an answer queued while the original worker was offline.
+      const member = paneId ? services.orchestrationSessionManager?.remoteMember?.(paneId) : undefined;
+      if (remoteMember) {
+        if (member?.machine.id !== remoteMember.machineId || member.sessionId !== remoteMember.sessionId) return 'gone';
+      } else if (!member || panelManager.getPanel(panelId)) return typeHere(panelId, text, staged);
       // Pane is still starting: the machine connections come after Notify, and the next sweep tries again.
       return memberMachines ? typeIntoMemberTab(memberMachines, member.machine.id, panelId, text, staged) : 'busy';
     },

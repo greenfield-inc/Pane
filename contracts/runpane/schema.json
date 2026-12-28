@@ -1191,6 +1191,9 @@
         "lock acquire",
         "lock release",
         "lock list",
+        "machines",
+        "machines save",
+        "machines forget",
         "machine",
         "machine health",
         "machine cleanup",
@@ -1652,6 +1655,15 @@
           "$ref": "#/$defs/helpLines"
         },
         "lock list": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "machines": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "machines save": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "machines forget": {
           "$ref": "#/$defs/helpLines"
         },
         "machine": {

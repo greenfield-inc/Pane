@@ -102,6 +102,7 @@ interface RemoteMachine {
   client: MachineClient;
   state: MachineState;
   retryTimer: NodeJS.Timeout | null;
+  lastArrivalRetry?: number;
 }
 
 /** A host channel and its arguments, for one allowed command. */
@@ -181,6 +182,7 @@ export class MachineConnections {
   private readonly onConfigUpdated = () => this.refresh();
   private stopRetryOnArrival: (() => void) | null = null;
   private stopMembers?: () => void;
+  private memberStateChanged?: (machineId: string) => void;
 
   constructor(private readonly deps: MachineConnectionsDeps) {
     this.createClient = deps.createClient ?? ((profile, options) => new RemotePaneClient(profile, options));
@@ -196,17 +198,26 @@ export class MachineConnections {
     });
     const unsubscribe = events.start();
     sessions.setRemoteMachines(remoteMachineAccess(this));
+    this.memberStateChanged = id => sessions.remoteConnectionChanged(id);
     this.stopMembers = () => {
       unsubscribe();
+      this.memberStateChanged = undefined;
       sessions.setRemoteMachines(undefined);
     };
   }
 
   start(): void {
     this.deps.configManager.on('config-updated', this.onConfigUpdated);
-    // A machine back from sleep reopens its streams to the machines it reads, this one among them,
-    // before this one's next retry would reach it: try every offline machine now.
-    this.stopRetryOnArrival = readingMachines.onArrive(() => this.retryOffline());
+    // Only the returning install can wake its own connection early. Repeated streams
+    // from that install share one retry budget while the machine stays offline.
+    this.stopRetryOnArrival = readingMachines.onArrive(installId => {
+      for (const [id, machine] of this.machines) {
+        if (machine.state.status !== 'offline' || (machine.state.installId ?? this.savedComputer(id)?.machineId) !== installId) continue;
+        if (machine.lastArrivalRetry !== undefined && Date.now() - machine.lastArrivalRetry < RETRY_AFTER_GIVE_UP_MS) continue;
+        machine.lastArrivalRetry = Date.now();
+        this.retryIfOffline(id);
+      }
+    });
     this.refresh();
   }
 
@@ -399,12 +410,6 @@ export class MachineConnections {
       `Turn on Session Groups on ${label} in Settings › Advanced › Experimental, then try again.`);
   }
 
-  private retryOffline(): void {
-    for (const [id, machine] of this.machines) {
-      if (machine.state.status === 'offline') void this.retry(id).catch(() => undefined);
-    }
-  }
-
   /**
    * The window just connected to this machine, so it answers: an offline background connection to it
    * retries now instead of waiting out its backoff, which is up to a minute for one that had not answered.
@@ -457,6 +462,7 @@ export class MachineConnections {
         continue;
       }
       this.machines.delete(id);
+      this.memberStateChanged?.(id);
       void this.close(machine);
       changed = true;
     }
@@ -644,6 +650,7 @@ export class MachineConnections {
       if (state.status !== 'online') state.onlineSince = new Date().toISOString();
       state.status = 'online';
       state.offlineSince = null;
+      machine.lastArrivalRetry = undefined;
       delete state.lastHeardAt;
     } else if (status === 'reconnecting' || status === 'error') {
       // The time it first stopped answering, kept through every retry.
@@ -659,7 +666,10 @@ export class MachineConnections {
       state.status = 'offline';
       delete state.onlineSince;
     }
-    if (facts() !== before) this.emitMachines();
+    if (facts() !== before) {
+      this.emitMachines();
+      this.memberStateChanged?.(state.id);
+    }
   }
 
   private emitMachines(): void {
@@ -853,6 +863,7 @@ const paneOverviewResultSchema = boundary.object({
 /** The Session manager's view of the saved machines: remote members' rows and whether each machine sends their reports. */
 function remoteMachineAccess(machines: MachineConnections): RemoteMachineAccess {
   return {
+    connection: machineId => machines.machineState(machineId),
     installId: machineId => machines.machineState(machineId)?.installId,
     forwardsReports: machineId => machines.machineState(machineId)?.workspaceEntries,
     readPane: async (machineId, paneId) => {

@@ -834,7 +834,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       const tailnet = workspaceHost.getTailnet();
       return tailnet && workspaceHost.getAccess().visibility !== 'off' ? { dnsName: tailnet.dnsName, machineName: tailnet.machineName, port: WORKSPACE_HTTPS_PORT } : null;
     },
-  });
+  }, orchestrationSessionManager);
   // A phone with full access may show this Mac's screen (docs/REMOTE_SCREEN.md).
   if (mode === 'desktop' && process.platform === 'darwin') {
     const appearanceArguments = () => buildWindowAppearanceOptions(normalizeAppearance(configManager.getConfig()).appearance, false, {}).additionalArguments;

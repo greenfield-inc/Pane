@@ -149,6 +149,21 @@ const projectRows = (page: Page, name: string) => page.getByTestId('all-machines
   .filter({ has: page.getByRole('button', { name: `Collapse project ${name}` }) })
   .getByTestId('all-machines-pane-row');
 
+test('All machines shows remote workers the Session host can see without a local snapshot', async ({ page }, testInfo) => {
+  const hub = session('hub', 'Release checks', []);
+  const remote = (id: string, label: string, state: string) => ({
+    paneId: 'a1', name: `Build on ${label}`, machine: { id, label, state }, panelIds: [], attachedAt: '2026-10-30T08:00:00Z',
+  });
+  const members = [remote('build', 'linux-vm', 'online'), remote('old', 'staging', 'older-pane'), remote('lost', 'test-vm', 'unreachable')];
+  const build = lists(reads.build['sessions:get-all-with-projects'].data, [{ ...hub, associations: members }]);
+  await openAllMachines(page, 'light', { open: false, extra: { machineConnections: { machines, reads: { ...reads, build } } } });
+  await page.getByRole('button', { name: 'Expand Release checks' }).click();
+  await expect(page.getByRole('button', { name: /Build on linux-vm.*online/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Build on staging.*needs a Pane update/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Build on test-vm.*unreachable/ })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('all-remote-members.png') });
+});
+
 test('All machines lists every machine\'s rows, one project per repository, and keeps an offline machine\'s rows', async ({ page }) => {
   await openAllMachines(page);
 
