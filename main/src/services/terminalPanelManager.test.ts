@@ -1134,6 +1134,9 @@ describe('TerminalPanelManager hidden output delivery', () => {
       // a Codex pane wait on a reply that never came.
       manager.setVisibility(terminal.panelId, true, tileViewer);
 
+      expect(manager.writeTerminalReply(terminal.panelId, 'y\r', tileViewer)).toEqual({ delivered: false });
+      expect(manager.writeTerminalReply(terminal.panelId, CURSOR_POSITION_REPORT + '\r', tileViewer)).toEqual({ delivered: false });
+      expect(terminal.pty.write).not.toHaveBeenCalled();
       expect(manager.writeTerminalReply(terminal.panelId, CURSOR_POSITION_REPORT, tileViewer))
         .toEqual({ delivered: true });
       expect(terminal.pty.write).toHaveBeenCalledWith(CURSOR_POSITION_REPORT);

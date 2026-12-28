@@ -15,7 +15,7 @@ import path from 'path';
 import { isDesktopAlertHandedOff, showDesktopAlert } from './desktopAlerts';
 import type { AppServices } from './types';
 import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
-import { ownerDevicePaneCaller, paneCommandSignal, teammatePaneCaller } from '../daemon/commandRegistry';
+import { isProgrammaticPaneCommand, ownerDevicePaneCaller, paneCommandSignal, teammatePaneCaller } from '../daemon/commandRegistry';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
 import { getPaneEventSink } from '../core/runtime';
 import { hasHeadlessDaemonLaunchArg } from '../utils/runtimeMode';
@@ -37,7 +37,7 @@ import { paneSendId } from '../../../shared/paneNotice';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
 import { statusCard } from '../services/notify/workerContext';
 import { admitCard } from '../services/notify/cardAdmit';
-import { assertCompact, compactWarnings, staleHeadlineWarning } from '../services/notify/compactCheck';
+import { assertCompact, compactWarnings, updatedCompact } from '../services/notify/compactCheck';
 import { compactText, keepShorts, type CompactText } from '../../../shared/approvalCompact';
 import { checkCard, fitLinks, type CardFields } from '../services/notify/cardCheck';
 import { summaryPage } from '../services/notify/summaryPage';
@@ -54,7 +54,10 @@ import type { SessionEvents } from '../services/sessionEvents/sessionEvents';
 import type { SessionInboxEnded } from '../services/sessionInbox';
 import { thisMachineName, type ApprovalStore } from '../services/approvals/approvalStore';
 import type { JsonStoreImportOutcome } from '../database/jsonStoreImport';
-import type { AgentState } from '../../../shared/types/agentStatus';
+import { CODEX_MANIFEST } from '../services/agentStatus/manifests';
+import { CodexPromptBridge } from '../services/codexPrompts';
+import { panelTranscriptLocator } from '../services/agentTranscript/panelLocator';
+import type { AgentState, PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
 import { leaseReferenceText, paneSecretNameProblem, paneSecretProjectProblem, teammateSecretRefusal } from '../../../shared/types/paneSecrets';
 import { paneSecretStore, secretLeaseStore } from '../services/paneSecrets';
 import { allowSecretInGroup, secretsFor, type SecretGroupAsk } from '../services/secretUse';
@@ -402,7 +405,7 @@ type NotifyServices = Pick<AppServices, 'configManager' | 'getMainWindow' | 'wor
   orchestrationSessionManager?: {
     agentTabStatus?(panelId: string): Promise<{ state: WorkerState } | undefined>;
     /** A Session member on another saved machine; its Pane and tabs are not in this computer's database. */
-    remoteMember?(paneId: string): { machine: { id: string; label: string } } | undefined;
+    remoteMember?(paneId: string): { sessionId: string; machine: { id: string; label: string } } | undefined;
     approvalSession(paneId: string, panelId?: string): NotifySession | undefined;
     approvalSessionRecord(sessionId: string): { name: string; paneId: string; archived: boolean } | undefined;
     triggers?(): Array<{ id: string; triggers: Array<{ enabled: boolean; cron?: string }> }>;
@@ -682,7 +685,7 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
       return projectId === undefined || projectId === null ? undefined : services.databaseService?.getAllProjects().find(project => project.id === projectId)?.name;
     },
     sessionRecord: services.orchestrationSessionManager ? (sessionId) => services.orchestrationSessionManager?.approvalSessionRecord(sessionId) : undefined,
-    memberMachine: (paneId) => services.orchestrationSessionManager?.remoteMember?.(paneId)?.machine.label,
+    memberMachine: (paneId) => services.orchestrationSessionManager?.remoteMember?.(paneId)?.machine,
     todoOf: (panelId, explicit) => activeTodoService(services)?.todoLinkFor(panelId, explicit),
     onSessionsChanged: (listener) => {
       const sessions = services.orchestrationSessionManager;
@@ -692,9 +695,20 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     inbox: services.sessionInbox,
     store: services.approvalStore,
     importOutcome: services.approvalImport,
-    askerPaneGone: (item) => (item.source.paneId && services.orchestrationSessionManager?.remoteMember?.(item.source.paneId)
-      ? undefined
-      : askerPaneGone(services.databaseService, item)),
+    askerPaneGone: (item) => {
+      const { paneId, remoteMember } = item.source;
+      const sessions = services.orchestrationSessionManager;
+      if (item.originKind === 'worker' && paneId && sessions?.remoteMember) {
+        const member = sessions.remoteMember(paneId);
+        if (remoteMember) {
+          // Offline members still belong. A different worker with the same Pane id cannot take this answer.
+          return member?.machine.id === remoteMember.machineId && member.sessionId === remoteMember.sessionId
+            ? undefined : 'Remote Pane detached';
+        }
+        if (member) return undefined;
+      }
+      return askerPaneGone(services.databaseService, item);
+    },
     askerClosing: ({ source }) => {
       const panel = source.panelId ? panelManager.getPanel(source.panelId) : undefined;
       if (!panel) return false;
@@ -711,12 +725,14 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
         manager.off?.('session-updated', listener);
       };
     },
-    typeIntoTab: async (panelId, text, paneId, staged, cardKey) => {
+    typeIntoTab: async (panelId, text, paneId, staged, cardKey, remoteMember) => {
       // A staged line is already in the tab's input box: recording it as an event too would say it twice.
       if (!staged && cardKey && services.sessionEvents?.recordCardLine(panelId, cardKey, text)) return 'delivered';
-      // A Session member on another machine: that machine's Pane runs the same checks before it types.
-      const member = !panelManager.getPanel(panelId) && paneId ? services.orchestrationSessionManager?.remoteMember?.(paneId) : undefined;
-      if (!member) return typeHere(panelId, text, staged);
+      // Recheck each attempt, including an answer queued while the original worker was offline.
+      const member = paneId ? services.orchestrationSessionManager?.remoteMember?.(paneId) : undefined;
+      if (remoteMember) {
+        if (member?.machine.id !== remoteMember.machineId || member.sessionId !== remoteMember.sessionId) return 'gone';
+      } else if (!member || panelManager.getPanel(panelId)) return typeHere(panelId, text, staged);
       // Pane is still starting: the machine connections come after Notify, and the next sweep tries again.
       return memberMachines ? typeIntoMemberTab(memberMachines, member.machine.id, panelId, text, staged) : 'busy';
     },
@@ -840,6 +856,9 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     // A Mac names itself "studio.local" on its event stream; cards call it "studio".
     const device = decodeBoundary(sender, remoteSenderSchema).device.replace(/\.(local|lan|home|internal)$/i, '');
     const decoded: NotifyRemoteCommand = decodeBoundary(command, notifyRemoteCommandSchema);
+    if (isProgrammaticPaneCommand() && decoded.type === 'answer' && notify.snapshot().items.some(item => item.id === decoded.id && item.agentPrompt)) {
+      throw new PaneError('ERR_PANEL_PERMISSION_REQUIRED', 'An agent cannot answer an approval on behalf of a person.', 'Ask the person to answer in Approvals.');
+    }
     await notify.runRemote(decoded, device, teammatePaneCaller(), ownerDevicePaneCaller());
     return null;
   });
@@ -889,6 +908,7 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
   });
   for (const window of BrowserWindow.getAllWindows()) window.on('closed', () => notify.closeFloatingWindowsIfAlone());
   app.on('will-quit', () => notify.dispose());
+  startCodexPrompts(notify, services);
   startClaudePrompts(notify, services);
   startChatTabPrompts(notify, services);
   return notify;
@@ -915,6 +935,26 @@ function startChatTabPrompts(notify: NotifyService, services: NotifyServices): v
   app.on('will-quit', () => setChatTabNotify(undefined));
 }
 
+function startCodexPrompts(notify: NotifyService, services: NotifyServices): void {
+  const { configManager } = services;
+  const bridge = new CodexPromptBridge(notify.queue, panelId => {
+    if (configManager.getConfig().answerPromptsFromPane === false) return;
+    const panel = panelManager.getPanel(panelId);
+    const pane = panel && services.sessionManager.getSession(panel.sessionId);
+    const live = terminalPanelManager.getTerminalSnapshot(panelId);
+    if (!panel || !pane || pane.archived || !live?.screenText || terminalPanelManager.getForegroundProcess(panelId)?.isShell) return;
+    const locator = panelTranscriptLocator(panel, pane.worktreePath, CODEX_MANIFEST.id);
+    if (locator && live.agentSessionId) locator.sessionId = live.agentSessionId;
+    return { source: { paneId: pane.id, panelId, name: pane.name, agent: 'Codex' }, locator, screen: live.screenText };
+  }, (panelId, key) => terminalPanelManager.writeToTerminal(panelId, key));
+  terminalPanelManager.on('agent-status', (change: PanelAgentStatusEvent) => {
+    void bridge.observe(change.panelId, change.agentType === CODEX_MANIFEST.id && change.state === 'blocked', terminalPanelManager.lastViewerDecision(change.panelId));
+  });
+  configManager.on('config-updated', (config: { answerPromptsFromPane?: boolean }) => {
+    if (config.answerPromptsFromPane === false) bridge.releaseAll();
+  });
+}
+
 /** Seconds Claude holds a prompt's hook before it stops waiting on Pane; tests shorten it. */
 const CLAUDE_PROMPT_TIMEOUT_SECONDS = Number(process.env.PANE_CLAUDE_PROMPT_TIMEOUT_SECONDS) || 600;
 
@@ -933,6 +973,7 @@ function startClaudePrompts(notify: NotifyService, services: NotifyServices): vo
     },
     enabled: () => configManager.getConfig().answerPromptsFromPane !== false,
     hookTimeoutSeconds: CLAUDE_PROMPT_TIMEOUT_SECONDS,
+    lastDecision: panelId => terminalPanelManager.lastViewerDecision(panelId),
     onPrompt: () => {
       // The switch starts on for everyone (D-120), so the first prompt says where it came from once.
       if (configManager.getConfig().claudePromptsNoteShown) return;
@@ -1151,9 +1192,12 @@ function admitNotifyCard(request: NotifyRequest, stored?: CardFields): string[] 
     const admitted = admitCard(revised, { tidy: false, known: stored });
     // Files it names join the card's links; without --links the update keeps the card's own.
     if (admitted.attached.length) request.links = admitted.card.links;
-    // Only what the update gives is warned on again; a title changed under a kept headline always is.
     const given = request.compact !== undefined || request.choices !== undefined || request.questions !== undefined;
-    return [...admitted.fileWarnings, ...(given ? compactWarnings(revised, { asks: false }) : []), ...staleHeadlineWarning(stored, revised, request.compact?.headline !== undefined)];
+    const warnings = [...admitted.fileWarnings, ...(given ? compactWarnings(revised, { asks: false }) : [])];
+    if (stored.title !== revised.title && stored.choices?.length && !request.choices && !request.questions) {
+      warnings.push('The title changed. Check that the choice labels still apply. Pass --choices to update them, with "was" for each old label.');
+    }
+    return warnings;
   }
   if (!request.ui || request.ui === 'info' || request.ui === 'secret' || request.lease || request.title === undefined) return [];
   // The question is no longer waiting: nothing will be posted, and the queue says where its answer is.
@@ -1199,7 +1243,7 @@ function smallTextOf(request: NotifyRequest, stored: CardFields | undefined): Co
  * else the card's own.
  */
 function revisionOf(stored: CardFields, request: NotifyRequest): CardFields {
-  const card: CardFields = { title: request.title?.trim() ? request.title : stored.title };
+  const card: CardFields = { title: request.title?.trim() || stored.title };
   const context = request.context ?? stored.context;
   if (context !== undefined) card.context = context;
   if (request.questions) card.questions = request.questions;
@@ -1213,8 +1257,8 @@ function revisionOf(stored: CardFields, request: NotifyRequest): CardFields {
   // The queue keeps the tab a worker said to act in, also when the call passes its own links.
   const actIn = mainTabLink(stored.links);
   if (actIn) card.actIn = actIn;
-  // Each part given replaces that part; the other is kept.
-  const compact = request.compact || stored.compact ? { ...stored.compact, ...request.compact } : undefined;
+  const compact = request.update !== undefined ? updatedCompact(stored, request)
+    : request.compact || stored.compact ? { ...stored.compact, ...request.compact } : undefined;
   if (compact) card.compact = compact;
   const summaryPage = request.summaryPage ?? stored.summaryPage;
   if (summaryPage) card.summaryPage = summaryPage;

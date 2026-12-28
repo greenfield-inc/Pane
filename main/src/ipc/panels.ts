@@ -8,7 +8,7 @@ import { attachmentFileName } from '../utils/attachmentFileName';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { pathToFileURL } from 'url';
-import { rejectWithPaneErrorText, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
+import { isProgrammaticPaneCommand, rejectWithPaneErrorText, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import { getPaneEventSink, getPaneWebviewContextMap } from '../core/runtime';
 import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
@@ -877,7 +877,8 @@ export function registerPanelHandlers(
   
   commandRegistry.register('panels:send-terminal-input', async (panelId: string, data: string) => {
     try {
-      await terminalPanelManager.writeViewerInput(panelId, data);
+      if (isProgrammaticPaneCommand()) terminalPanelManager.writeProgrammaticInput(panelId, data);
+      else terminalPanelManager.writeViewerInput(panelId, data);
       return { success: true };
     } catch (error) {
       console.error('[IPC] Failed to send terminal input:', error);
@@ -890,7 +891,7 @@ export function registerPanelHandlers(
   
   // Terminal-specific handlers (internal use)
   commandRegistry.register('terminal:input', async (panelId: string, data: string) => {
-    // Desktop, phone and remote web all type through here, so it is always a person.
+    if (isProgrammaticPaneCommand()) return terminalPanelManager.writeProgrammaticInput(panelId, data);
     getMobilePushSender(services.configManager).observeInput(panelId, data);
     return terminalPanelManager.writeViewerInput(panelId, data);
   });

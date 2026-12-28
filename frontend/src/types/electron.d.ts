@@ -69,6 +69,7 @@ import type {
   OrchestrationSessionOverview,
   OrchestrationSessionRecord,
   OrchestrationSessionSelector,
+  RemoteDetachTarget,
   SessionActivity,
   SessionRuntimes,
   OrchestrationSessionUpdateInput,
@@ -358,7 +359,7 @@ interface ElectronAPI {
     /** Reload profile (T-63): takes the profile's saved files at the agent's next start, keeping the conversation. */
     reloadProfile: (selector: OrchestrationSessionSelector, request?: import('../../../shared/types/orchestrationSession').OrchestrationSessionProfileReloadRequest) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     associate: (selector: OrchestrationSessionSelector, association: OrchestrationAssociationInput) => Promise<IPCResponse<OrchestrationSessionRecord>>;
-    detach: (selector: OrchestrationSessionSelector, paneId?: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    detach: (selector: OrchestrationSessionSelector, paneId?: string | RemoteDetachTarget) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     overview: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionOverview>>;
     /** Every open Session's live activity; absent on an older host. */
     activityList?: () => Promise<IPCResponse<SessionActivity[]>>;

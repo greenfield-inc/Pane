@@ -177,6 +177,8 @@ runpane pr watch [--pane <id>] --url <PR URL> [--head <full-sha>] [--json] [--pa
 runpane pr unwatch [--pane <id>] --url <PR URL> [--json] [--pane-dir <path>]
 runpane pr list [--pane <id>] [--json] [--pane-dir <path>]
 runpane run --wait --timeout 10m --json -- pnpm test
+runpane machines save build-box --json
+runpane machines forget build-box --json
 ```
 
 `runpane` with no arguments and `runpane setup` open an interactive wizard when stdin and stdout are TTYs. The remote-host wizard asks only for a name, then runs interactive Tailscale setup with automatic port selection; explicit install daemon flags remain available for SSH and manual URLs. In non-interactive shells or CI, both forms must print help, common commands, and agent discovery hints, then exit successfully instead of waiting for input.
@@ -334,6 +336,10 @@ Commands with a contract `daemonAction` (the `panes` git, script, restore, and m
 `runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--times <n>] [--until <words>]` sends a Session's agent a message once or on a schedule, after `/compact` when asked; `sessions send-later --at <time> --message <text>` is the same as `add-trigger --at`. Agents may set triggers by themselves, saying why with `--why`; Pane shows those in blue until the person sees them. With `--cron`, `--times <n>` stops it after that many sent runs and `--until <words>` when the agent says so, with `sessions stop-trigger --trigger <id|name> [--why <text>]`; each run tells the agent which run it is and that command. A Pane too old for this refuses both. `sessions remove-trigger --trigger <id|name>` deletes one, and `sessions get` lists them with their next run and last 10 runs. Editing, pausing and Run now are in Pane.
 
 `runpane groups list|show|create|edit|delete|move|add|remove` manages Session Groups, the tiles above the Sessions list: their names, icons (a letter, a named icon, an emoji or an image), order, instructions each Session's agent reads at start, and which Sessions are in them (one group per Session). Groups are the same on every computer. The commands work whether or not the experimental Session Groups switch shows them in Pane.
+
+`runpane machines save <tailnet-name>` saves a computer on this host using its Tailscale name. Adds a Tailscale route without a password. Saving the same route again preserves its credentials.
+
+`runpane machines forget <machine>` detaches Session members on the saved computer and forgets it on this host. Closes open approvals for detached workers and drops the saved journal position. The remote Panes keep running.
 
 ## Command reference
 
@@ -516,6 +522,8 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `todos stop`: Stop a to-do: Pane stops keeping it moving until it is started again.
 - `todos snooze`: Snooze a to-do until a time: its agents stop after their current step, and Pane wakes them then with your note.
 - `todos wake`: Wake a snoozed to-do now, as its time arriving would.
+- `machines save`: Save a computer on this host using its Tailscale name.
+- `machines forget`: Detach Session members on the saved computer and forget it on this host.
 
 ```bash
 runpane help [command]
@@ -720,6 +728,8 @@ runpane todos start <todo> [--json] [--pane-dir <path>]
 runpane todos stop <todo> [--json] [--pane-dir <path>]
 runpane todos snooze <todo> --until <time> [--note <text>] [--remind-me] [--json] [--pane-dir <path>]
 runpane todos wake <todo> [--json] [--pane-dir <path>]
+runpane machines save <tailnet-name> [--json] [--pane-dir <path>]
+runpane machines forget <machine> [--json] [--pane-dir <path>]
 ```
 
 ## Agent Context
@@ -923,7 +933,7 @@ These flags are consumed by local daemon-control commands:
 --links <json>
 --content <text>
 --agent-farm <profile>
---mode <mode>
+--mode <mode> (aliases: --permission-mode)
 --arg <key=value>
 --relays <item>
 --questions <json>

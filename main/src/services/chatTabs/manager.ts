@@ -97,7 +97,7 @@ export interface ChatTabManagerOptions {
   /** The tab moved to another conversation (/clear, /resume, a profile that starts a new one): what it last said is gone from it. */
   onConversationChanged?: (panelId: string) => void;
   /** Every view the host publishes (approvals and questions for Notify). */
-  onView?: (view: ChatTabView) => void;
+  onView?: (view: ChatTabView, answeredPermission?: string) => void;
   /** The tab was closed; nothing about it is published again (its Notify cards close). */
   onClosed?: (panelId: string) => void;
   projectFolders?: (paneId: string, state: ChatPanelState) => Promise<AvailableDirectories>;
@@ -1325,13 +1325,13 @@ export class ChatTabManager {
         }
         if (event && !tab.loading && tab.run === generation) this.options.send('chat-tab:event', event);
       },
-      onState: () => { if (tab.run === generation && !tab.loading) this.publish(panelId); },
+      onState: answered => { if (tab.run === generation && !tab.loading) this.publish(panelId, answered); },
       onOwnTurn: outcome => { if (tab.run === generation) this.ownTurn(panelId, tab, outcome); },
       onExit: exit => this.exited(panelId, generation, exit),
       approveOnce: () => tab.approveOnce === true,
-      onApprovedOnce: request => {
+      onApproved: (request, actor) => {
         if (tab.run !== generation) return;
-        const event = transcript.approvedByPane(request.toolCall.toolCallId, request.toolCall.title ?? 'Tool');
+        const event = transcript.approved(request.toolCall.toolCallId, request.toolCall.title ?? 'Tool', actor);
         if (event && !tab.loading) this.options.send('chat-tab:event', event);
       },
       terminalAuth: launch.ownCli === true,
@@ -1436,8 +1436,13 @@ export class ChatTabManager {
           withoutFullAccess = true;
         });
       }
+      const { initialChoices, settings } = this.required(panelId);
+      const ask = agentConfig(state.agent)?.chat?.askMode;
       await this.applySettings(panelId, runtime);
       await this.applyInitialChoices(panelId, runtime);
+      if (ask && (initialChoices?.mode ?? settings?.mode) === ask.mode && arrangeComposerControls(runtime.controls()).mode?.currentValue !== ask.mode) {
+        throw new PaneError('CHAT_MODE_REFUSED', `${this.name(state.agent)} did not confirm "${ask.mode}". The tab stopped before sending a message.`, 'Check the permission settings and restart the tab.');
+      }
       const interrupted = this.required(panelId).turn;
       if (interrupted) {
         // The turn's own row reads "Stopped when Pane closed."
@@ -1871,14 +1876,14 @@ export class ChatTabManager {
     return tab.runtime.isRunning() || tab.runtime.isWorkingAlone() || tab.delivering ? 'working' : 'idle';
   }
 
-  private publish(panelId: string): void {
+  private publish(panelId: string, answeredPermission?: string): void {
     const state = this.options.store.state(panelId);
     if (!state) return;
     const tab = this.tab(panelId);
     const view = this.snapshot(panelId, state, tab, 0);
     this.options.send('chat-tab:view', view);
     if (agentConfig(view.agent)?.chat?.legacyClients) this.options.send('chat-tab:state', view);
-    this.options.onView?.(view);
+    this.options.onView?.(view, answeredPermission);
     const agentState = publishedState(view, tab);
     if (view.status === 'working') tab.worked = true;
     if (tab.published === agentState) return;

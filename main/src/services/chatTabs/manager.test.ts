@@ -517,6 +517,10 @@ describe('chat tab manager', () => {
     await manager.configure('p1', CHAT_FULL_ACCESS_CONTROL, 'off');
     manager.send('p1', { operationId: 'op-2', text: 'permission' });
     await expect.poll(() => manager.view('p1').permissions.length).toBe(1);
+    manager.answerPermission('p1', manager.view('p1').permissions[0].id, 'allow');
+    await expect.poll(() => manager.receipt('p1', 'op-2')?.state).toBe('completed');
+    const tools = manager.view('p1').transcript?.messages.flatMap(message => message.parts).filter(part => part.type === 'tool');
+    expect(tools?.at(-1)).toMatchObject({ status: 'completed', approvedBy: 'you' });
   });
 
   it('offers no Full access setting for an agent whose full access is its own permission mode', async () => {
@@ -574,6 +578,14 @@ describe('chat tab manager', () => {
     await expect(manager.ensure('p1')).rejects.toMatchObject({ code: 'CHAT_MODE_UNAVAILABLE' });
     expect(manager.view('p1', 0, false).status).toBe('stopped');
     expect(store.state('p1')?.initialInputSentAt).toBeUndefined();
+  });
+
+  it('changes a full-access Codex session to human review before the opening tool call', async () => {
+    const { manager, store, directory } = harness(undefined, { SCRIPTED_AGENT_INITIAL_MODE: 'agent-full-access' });
+    store.add('p1', { ...newTab(directory), agent: 'codex', initialInput: 'permission', initialChoices: { mode: 'workspace-write' } });
+    await manager.ensure('p1');
+    await expect.poll(() => manager.view('p1').permissions.length).toBe(1);
+    expect(manager.composerSettings('p1')).toMatchObject({ fullAccess: false, mode: 'workspace-write' });
   });
 
   it('sets the settings a tab was created with before its opening message, by value or shown name (#1828)', async () => {

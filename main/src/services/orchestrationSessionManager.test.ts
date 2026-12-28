@@ -3402,6 +3402,76 @@ describe('OrchestrationSessionManager', () => {
     expect(overview.status).toBe('blocked');
   });
 
+  it('marks an offline member stale at the configured age and clears the mark when it reconnects', async () => {
+    const { manager } = createFixture();
+    const { session } = await manager.create({ name: 'Hub', agent: 'claude' });
+    const selector = { sessionId: session.id };
+    await manager.associateRemote(selector, { paneId: 'build', name: 'Build', machine: { id: 'vm', label: 'VM' } });
+    const connection = { status: 'offline', offlineSince: hoursFromNow(-2) };
+    manager.setRemoteMachines({ connection: () => connection, forwardsReports: () => true, readPane: async () => 'offline' });
+    const member = async () => (await manager.list({ summary: true })).sessions.find(row => row.id === session.id)?.associations[0].machine;
+    vi.stubEnv('PANE_REMOTE_MEMBER_STALE_MS', '10800000');
+    try {
+      expect((await member())?.stale).toBeUndefined();
+      vi.stubEnv('PANE_REMOTE_MEMBER_STALE_MS', '3600000');
+      expect(await member()).toMatchObject({ state: 'unreachable', stale: true });
+      expect((await manager.overview(selector)).panes[0].machine?.stale).toBe(true);
+      connection.status = 'online';
+      expect((await member())?.stale).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('starts a missing route timeout when the outage is observed, regardless of when the worker joined', async () => {
+    const { manager } = createFixture();
+    const { session } = await manager.create({ name: 'Hub', agent: 'claude' });
+    const selector = { sessionId: session.id };
+    await manager.associateRemote(selector, { paneId: 'build', name: 'Build', machine: { id: 'vm', label: 'VM' } });
+    manager.setRemoteMachines({ connection: () => undefined, forwardsReports: () => undefined, readPane: async () => 'no-route' });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.stubEnv('PANE_REMOTE_MEMBER_STALE_MS', '60000');
+    try {
+      vi.setSystemTime(Date.now() + 86_400_000);
+      expect((await manager.overview(selector)).panes[0].machine?.stale).toBeUndefined();
+      vi.setSystemTime(Date.now() + 60_000);
+      expect((await manager.overview(selector)).panes[0].machine?.stale).toBe(true);
+    } finally {
+      manager.setRemoteMachines(undefined);
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('refuses a stale card after the Pane id has been reassigned', async () => {
+    const { manager } = createFixture();
+    const { session } = await manager.create({ name: 'Hub', agent: 'claude' });
+    const selector = { sessionId: session.id };
+    const worker = { paneId: 'build', name: 'Build', machine: { id: 'vm', label: 'VM' } };
+    const old = await manager.associateRemote(selector, worker);
+    const target = { paneId: 'build', machineId: 'vm', attachedAt: old.associations[0].attachedAt };
+    await manager.detach(selector, target);
+    await manager.associateRemote(selector, { ...worker, machine: { id: 'new', label: 'New VM' } });
+    await expect(manager.detach(selector, target)).rejects.toMatchObject({ code: 'ERR_MEMBER_CHANGED' });
+    expect(manager.remoteMember('build')?.machine.id).toBe('new');
+  });
+
+  it('forgets only the selected computer across Sessions and drops its journal position', async () => {
+    const { manager } = createFixture();
+    const machine = { id: 'vm', label: 'VM' };
+    for (const name of ['First', 'Second']) {
+      const { session } = await manager.create({ name, agent: 'claude' });
+      await manager.associateRemote({ sessionId: session.id }, { paneId: name, name, machine });
+    }
+    manager.saveRemoteCursor('vm', { epoch: 'e', gen: 7 });
+    manager.saveRemoteCursor('other', { epoch: 'o', gen: 8 });
+    expect(await manager.forgetMachine('vm')).toBe(2);
+    expect(manager.remoteMember('First')).toBeUndefined();
+    expect(manager.remoteMember('Second')).toBeUndefined();
+    expect(manager.remoteCursor('vm')).toBeUndefined();
+    expect(manager.remoteCursor('other')).toEqual({ epoch: 'o', gen: 8 });
+  });
+
   it('explains remote overview failures without exposing transport errors', async () => {
     const { manager } = createFixture();
     const { session } = await manager.create({ name: 'Remote', agent: 'claude' });

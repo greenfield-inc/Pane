@@ -520,6 +520,8 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     resolveSessionMembership: sessionId => orchestrationSessionManager.workspaceMembership(sessionId),
   });
   orchestrationSessionManager.setJournal(paneId => workspaceJournal.paneEntries(paneId));
+  const inputSubmitted = (panelId: string) => workspaceJournal.inputSubmitted(panelId);
+  terminalPanelManager.on('input-submitted', inputSubmitted);
   for (const session of sessionManager.getAllSessions()) {
     const project = sessionManager.getProjectForSession(session.id);
     workspaceJournal.rememberPane({
@@ -832,7 +834,10 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     isForwardedPort,
     options.app.getVersion(),
   );
-  registerWorkspaceCommands(commandRegistry, workspaceHost, configManager, options.app.getVersion());
+  registerWorkspaceCommands(commandRegistry, workspaceHost, configManager, options.app.getVersion(), undefined, paneId => {
+    const owner = orchestrationSessionManager.approvalSession(paneId);
+    return owner && sessionWorkspacePath(owner.id);
+  });
   const phonePreviewFiles = createPreviewFiles({
     getPanel: panelId => panelManager.getPanel(panelId),
     resolvePath: async (sessionId, filePath) => decodeBoundary(
@@ -880,7 +885,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       const tailnet = workspaceHost.getTailnet();
       return tailnet && workspaceHost.getAccess().visibility !== 'off' ? { dnsName: tailnet.dnsName, machineName: tailnet.machineName, port: WORKSPACE_HTTPS_PORT } : null;
     },
-  });
+  }, orchestrationSessionManager);
   // A phone, or the person's own computer, with full access may show this Mac's screen (docs/REMOTE_SCREEN.md).
   if (mode === 'desktop' && process.platform === 'darwin') {
     const appearanceArguments = () => buildWindowAppearanceOptions(normalizeAppearance(configManager.getConfig()).appearance, false, {}).additionalArguments;
@@ -1313,6 +1318,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       await claudeCodeManager.killAllProcesses();
       await taskQueue.close();
       sessionWaker?.dispose();
+      terminalPanelManager.off('input-submitted', inputSubmitted);
       workspaceJournal.dispose();
       await permissionIpcServer?.stop();
       remoteHostTailnetMonitor.stop();

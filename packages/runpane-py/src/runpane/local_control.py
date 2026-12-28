@@ -379,7 +379,7 @@ def run_sessions_overview(parsed: Any) -> int:
     for pane in result.get("panes", []):
         machine = pane.get("machine") or {}
         if machine.get("state") == "unreachable":
-            details = "unreachable" + (f": {machine['reason']}" if machine.get("reason") else "")
+            details = "unreachable" + (" (stale)" if machine.get("stale") else "") + (f": {machine['reason']}" if machine.get("reason") else "")
         elif machine.get("state") == "older-pane":
             details = machine.get("reason") or "Update Pane on the remote machine to receive reports."
         elif pane.get("missing"):

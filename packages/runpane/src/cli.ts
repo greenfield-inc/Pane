@@ -26,7 +26,7 @@ import { runSecretsDelete, runSecretsExec, runSecretsLease, runSecretsLeaseEnd, 
 import { runBrowser, runBrowserSignedIn } from './browser';
 import { runDevicesAct, runDevicesClose, runDevicesFree, runDevicesList, runDevicesOpen, runDevicesRun, runDevicesScreenshot, runDevicesUsage } from './devices';
 import { runThemeRead, runThemeReset, runThemeSet } from './theme';
-import { runMachineCleanup, runMachineHealth } from './machine';
+import { runMachineCleanup, runMachineHealth, runSavedMachine } from './machine';
 import { helpText, isRunArgv, parseRunpaneArgs, splitWorkspacePassThrough, wantsJsonOutput, type ParsedArgs, type RunpaneCommand } from './commands';
 import { PaneDaemonClientError, resolvePaneDirectory, routeDaemonCallsTo, routedOtherMachine, withRoutedMachine } from './daemonClient';
 import { paneIntro, renderPaneIntro } from './paneIntro';
@@ -181,6 +181,7 @@ const THIS_MACHINE_ONLY = new Set<string>([
   // A Session's events are its orchestrator's, whose tab is here.
   'next',
   // Workspace commands pick their own machine; `workspace state` is a daemon call and passes through.
+  'machines save', 'machines forget',
   'workspace list', 'workspace enable', 'workspace disable', 'workspace read', 'workspace write', 'workspace exec',
   // These read or change this machine's own secret store; another machine runs its own.
   'secrets list', 'secrets set', 'secrets delete', 'secrets exec', 'secrets request', 'secrets lease', 'secrets lease end',
@@ -392,6 +393,8 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'lock list': async (parsed, _telemetryContext) => {
     return runLockList(parsed);
   },
+  'machines save': async (parsed) => runSavedMachine(parsed),
+  'machines forget': async (parsed) => runSavedMachine(parsed),
   'machine health': async (parsed) => runMachineHealth(parsed),
   'machine cleanup': async (parsed) => runMachineCleanup(parsed),
   'todos create': async (parsed) => runTodos(parsed),
