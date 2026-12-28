@@ -1,16 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { GitBranch, MessageSquare } from 'lucide-react';
 import type { Project } from '../types/project';
 import type { CreateSessionRequest } from '../../../shared/types/session';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
-import { useErrorStore } from '../stores/errorStore';
 import { useAsOpened } from '../hooks/useAsOpened';
-import { nextHostRestored } from '../hooks/useIPCEvents';
+import { useMachineStates } from '../hooks/useMachineStates';
 import type { MachineSelectOutcome } from '../hooks/useMachines';
 import { nextOrchestrationSessionName } from '../../../shared/types/orchestrationSession';
-import { LOCAL_MACHINE_ID, type MachineState } from '../../../shared/types/machineConnections';
+import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 import type { ProjectEnvironment } from '../../../shared/types/panels';
 import type { MachineEntry, MachineOs } from '../utils/machineList';
 import {
@@ -28,7 +27,7 @@ import {
   type RepositoryOption,
 } from '../utils/newOnMachine';
 import { cn } from '../utils/cn';
-import { openPaneTarget } from './terminal/openPaneLink';
+import { openAfterSwitch, openCreatedPane, openCreatedSession } from '../utils/openAfterSwitch';
 import { rememberOnMachine } from '../utils/machineRowActions';
 import { preventComposerMenuEscape } from './chatTab/useComposerMenu';
 import { OrchestrationSessionForm } from './CreateOrchestrationSessionDialog';
@@ -57,68 +56,12 @@ export interface NewDialogProps {
   onClose: () => void;
 }
 
-/** A machine switch reloads every list first; give a slow machine this long before opening anyway. */
-const SWITCH_RESTORE_TIMEOUT_MS = 60_000;
-
 const KIND_OPTIONS = [
   { id: 'session', label: <span className="inline-flex items-center gap-1.5"><MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />Session</span> },
   { id: 'pane', label: <span className="inline-flex items-center gap-1.5"><GitBranch className="h-3.5 w-3.5" aria-hidden="true" />Pane</span> },
 ] as const;
 
 const ENVIRONMENT_BY_OS = { macOS: 'macos', Windows: 'windows', Linux: 'linux' } satisfies Record<MachineOs, ProjectEnvironment>;
-
-/** Every machine the desktop keeps a connection to, live; null until first listed. */
-function useMachineStates(): MachineState[] | null {
-  const [states, setStates] = useState<MachineState[] | null>(() => window.electronAPI?.machines ? null : []);
-  useEffect(() => {
-    const api = window.electronAPI?.machines;
-    if (!api) return;
-    let live = true;
-    void api.list().then(list => { if (live) setStates(list); }).catch(() => { if (live) setStates([]); });
-    const unsubscribe = api.onEvent(event => { if (event.type === 'machines') setStates(event.machines); });
-    return () => { live = false; unsubscribe(); };
-  }, []);
-  return states;
-}
-
-/** Switches the app to the machine something was just created on, then opens it there. */
-async function openAfterSwitch(machineName: string, select: (() => Promise<MachineSelectOutcome>) | null, open: () => Promise<void>): Promise<void> {
-  const failed = (why: string) => useErrorStore.getState().showError({
-    title: `Created on ${machineName}`,
-    error: `It was created on ${machineName}, but Pane could not switch there: ${why} Pick ${machineName} in the machine menu to open it.`,
-  });
-  if (!select) return failed('the machine menu does not list it yet.');
-  try {
-    const restored = nextHostRestored(SWITCH_RESTORE_TIMEOUT_MS);
-    const outcome = await select();
-    if (!outcome.ok) return failed(outcome.needsPassword ? 'it needs its password.' : outcome.error);
-    await restored;
-    await open();
-  } catch (cause) {
-    failed(cause instanceof Error ? cause.message : 'Pane did not say why.');
-  }
-}
-
-/**
- * Opens the new Session once the switch has landed. The switch restores the Session
- * New left in the machine's memory, so it is normally open already; selecting it
- * then would reach a machine that is still restoring and be refused.
- */
-async function openSession(sessionId: string): Promise<void> {
-  if (useOrchestrationSessionStore.getState().selectedSessionId !== sessionId) {
-    await useOrchestrationSessionStore.getState().select({ sessionId });
-  }
-  if (useSessionStore.getState().activeSessionId !== null) await useSessionStore.getState().setActiveSession(null);
-  useNavigationStore.getState().navigateToPaneChat();
-}
-
-/** Opens the first new Pane once it is listed; one still being set up opens itself when it arrives. */
-async function openCreatedPane(createdIds: readonly string[]): Promise<void> {
-  const { sessions } = useSessionStore.getState();
-  const paneId = createdIds.find(id => sessions.some(session => session.id === id && !session.archived));
-  if (paneId) await openPaneTarget({ paneId });
-  else useNavigationStore.getState().navigateToSessions();
-}
 
 function MachinePicker({ machines, selectedId, lastUsedId, disabled, onPick }: {
   machines: NewMachine[];
@@ -188,13 +131,6 @@ function ClassicNewDialog({ projects, defaultProjectId, machines: entries, onSwi
   const onOtherMachine = machine !== undefined && !machine.current;
   const showPicker = machines.length > 1;
 
-  // The latest switch action, read when a create finishes rather than tracked by the forms.
-  const switchTo = useRef<(() => Promise<MachineSelectOutcome>) | null>(null);
-  const switchEntry = entries.find(entry => entry.id === machineId);
-  useEffect(() => {
-    switchTo.current = switchEntry ? () => onSwitchMachine(switchEntry) : null;
-  }, [switchEntry, onSwitchMachine]);
-
   useEffect(() => {
     if (kind !== 'pane' || !onOtherMachine || !machineId || !machineName) return;
     let live = true;
@@ -210,10 +146,10 @@ function ClassicNewDialog({ projects, defaultProjectId, machines: entries, onSwi
     listBranches: (projectId: number) => readBranches({ id: machineId, name: machineName }, projectId),
     create: async (request: CreateSessionRequest) => {
       const { reply, createdIds, stop } = await createPaneOn({ id: machineId }, request);
-      if (reply.success) void openAfterSwitch(machineName, switchTo.current, () => openCreatedPane(createdIds)).finally(stop);
+      if (reply.success) void openAfterSwitch({ id: machineId, name: machineName }, entries, onSwitchMachine, () => openCreatedPane(createdIds)).finally(stop);
       return reply;
     },
-  } : undefined, [onOtherMachine, machineId, machineName]);
+  } : undefined, [onOtherMachine, machineId, machineName, entries, onSwitchMachine]);
   const otherRuntimes = useMemo(() => onOtherMachine && machineId && machineName
     ? () => readRuntimes({ id: machineId, name: machineName })
     : undefined, [onOtherMachine, machineId, machineName]);
@@ -259,10 +195,10 @@ function ClassicNewDialog({ projects, defaultProjectId, machines: entries, onSwi
             const name = requestedName || nextOrchestrationSessionName(await readSessionNames(machine));
             const sessionId = await createSessionOn(machine, { ...input, name, nameFromFirstMessage: !requestedName });
             rememberNewMachine(machine.id);
-            // Without the memory the switch still works; openSession then selects it after the restore.
+            // Without the memory the switch still works; openCreatedSession then selects it after the restore.
             await rememberOnMachine(machine.id, { kind: 'session', id: sessionId, name }).catch(() => undefined);
             onClose();
-            void openAfterSwitch(machine.name, switchTo.current, () => openSession(sessionId));
+            void openAfterSwitch(machine, entries, onSwitchMachine, () => openCreatedSession(sessionId));
             return;
           }
           if (!window.electronAPI?.orchestrationSessions) throw new Error('This host does not support Sessions.');

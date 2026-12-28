@@ -152,7 +152,7 @@ function activeSessionIdFromList(
  */
 function revisionAfter(state: OrchestrationSessionState, selectedSessionId: string | undefined): number {
   const adoptsRemembered = selectedSessionId !== undefined && selectedSessionId === preferredSessionId
-    && selectedSessionId !== state.selectedSessionId;
+    && (selectedSessionId !== state.selectedSessionId || state.selectionRevision === 0);
   return adoptsRemembered ? state.selectionRevision + 1 : state.selectionRevision;
 }
 
@@ -413,9 +413,9 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
     // A list that loaded before the memory was read still shows the host's pick.
     const state = get();
     const remembered = activeSessionIdFromList(state.sessions, sessionId);
-    if (remembered && state.availability === 'ready' && pendingSelectionGeneration === null
-      && state.selectedSessionId !== remembered) {
-      set({ selectedSessionId: remembered, selectionRevision: revisionAfter(state, remembered), selectionError: null });
+    const selectionRevision = revisionAfter(state, remembered);
+    if (selectionRevision !== state.selectionRevision && state.availability === 'ready' && pendingSelectionGeneration === null) {
+      set({ selectedSessionId: remembered, selectionRevision, selectionError: null });
     }
   },
 

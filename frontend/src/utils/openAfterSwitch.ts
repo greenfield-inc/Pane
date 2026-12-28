@@ -3,26 +3,49 @@ import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useErrorStore } from '../stores/errorStore';
 import { nextHostRestored } from '../hooks/useIPCEvents';
-import type { MachineSelectOutcome } from '../hooks/useMachines';
+import { latestMachineSwitchTicket, type MachineSelectOutcome } from '../hooks/useMachines';
+import { shownHostId, useConfigStore } from '../stores/configStore';
+import type { MachineEntry } from './machineList';
+import { openPaneTarget } from '../components/terminal/openPaneLink';
 
-/** A machine switch reloads every list first; give a slow machine this long before opening anyway. */
+/** A machine switch reloads every list first; give a slow machine this long to restore its workspace. */
 const SWITCH_RESTORE_TIMEOUT_MS = 60_000;
 
 /** Switches the app to the machine something was just created on, then opens it there. */
-export async function openAfterSwitch(machineName: string, select: (() => Promise<MachineSelectOutcome>) | null, open: () => Promise<void>): Promise<void> {
+export async function openAfterSwitch(
+  { id, name: machineName }: { id: string; name: string },
+  entries: readonly MachineEntry[],
+  select: (entry: MachineEntry) => Promise<MachineSelectOutcome>,
+  open: () => Promise<void>,
+): Promise<void> {
   const failed = (why: string) => useErrorStore.getState().showError({
     title: `Created on ${machineName}`,
     error: `It was created on ${machineName}, but Pane could not switch there: ${why} Pick ${machineName} in the machine menu to open it.`,
   });
-  if (!select) return failed('the machine menu does not list it yet.');
+  const entry = entries.find(candidate => candidate.id === id);
+  if (!entry) return failed('the machine menu does not list it yet.');
+  const listener = new AbortController();
   try {
-    const restored = nextHostRestored(SWITCH_RESTORE_TIMEOUT_MS);
-    const outcome = await select();
-    if (!outcome.ok) return failed(outcome.needsPassword ? 'it needs its password.' : outcome.error);
-    await restored;
+    const restored = nextHostRestored(id, SWITCH_RESTORE_TIMEOUT_MS, listener.signal);
+    const switching = select(entry);
+    const ticket = latestMachineSwitchTicket();
+    const outcome = await switching;
+    if (ticket !== latestMachineSwitchTicket()) return;
+    if (!outcome.ok) {
+      if (outcome.needsPassword) return failed('it needs its password.');
+      if (!outcome.cancelled) failed(outcome.error);
+      return;
+    }
+    const ready = await restored;
+    if (ticket !== latestMachineSwitchTicket()) return;
+    if (!ready) return failed('its workspace took too long to load.');
+    const config = useConfigStore.getState().config;
+    if (!config || shownHostId(config) !== id) return;
     await open();
   } catch (cause) {
     failed(cause instanceof Error ? cause.message : 'Pane did not say why.');
+  } finally {
+    listener.abort();
   }
 }
 
@@ -32,9 +55,24 @@ export async function openAfterSwitch(machineName: string, select: (() => Promis
  * then would reach a machine that is still restoring and be refused.
  */
 export async function openCreatedSession(sessionId: string): Promise<void> {
-  if (useOrchestrationSessionStore.getState().selectedSessionId !== sessionId) {
-    await useOrchestrationSessionStore.getState().select({ sessionId });
+  const store = useOrchestrationSessionStore.getState();
+  if (store.selectedSessionId === sessionId) {
+    store.preferSelection(sessionId);
+  } else {
+    await store.select({ sessionId });
+    const current = useOrchestrationSessionStore.getState();
+    if (current.hostRevision !== store.hostRevision || current.selectedSessionId !== sessionId) return;
   }
-  if (useSessionStore.getState().activeSessionId !== null) await useSessionStore.getState().setActiveSession(null);
+  if (useSessionStore.getState().activeSessionId !== null) void useSessionStore.getState().setActiveSession(null);
   useNavigationStore.getState().navigateToPaneChat();
+}
+
+/** A Pane still being set up opens itself when it arrives. */
+export async function openCreatedPane(createdIds: readonly string[]): Promise<void> {
+  const { sessions } = useSessionStore.getState();
+  const paneId = createdIds.find(id => sessions.some(session => session.id === id && !session.archived));
+  const navigation = useNavigationStore.getState();
+  navigation.setSidebarNavigationScope('repositories');
+  if (paneId) await openPaneTarget({ paneId });
+  else navigation.navigateToSessions();
 }

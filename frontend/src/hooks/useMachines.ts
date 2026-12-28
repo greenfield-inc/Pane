@@ -199,7 +199,7 @@ export function useMachines({ connectionState, refreshMs, wrapConnect }: UseMach
     const press = { id: machine.id, kind: machine.kind, action: machine.action, computerId: machine.computer?.id };
     const result = await requestMachinePress(press, () => switchTo(machine, password));
     // A newer press replaced this one: it says nothing, and the newer one reports for both.
-    return result.superseded ? { ok: true } : result.value;
+    return result.superseded ? { ok: false, cancelled: true, error: 'A newer machine switch took its place.' } : result.value;
   }, [switchTo, connectionState.check]);
 
   return { machines, tailnet, listError, refreshing, refresh, select, switchingId };

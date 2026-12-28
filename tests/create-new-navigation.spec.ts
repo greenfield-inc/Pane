@@ -38,7 +38,7 @@ interface TestControls {
   hold: (call: HeldCall) => void;
   release: (call: HeldCall) => void;
 }
-type HeldCall = 'create-session' | 'create-pane' | 'create-folder' | 'repository-pane' | 'machine-run' | 'launch-chat';
+type HeldCall = 'layout' | 'create-session' | 'create-pane' | 'create-folder' | 'repository-pane' | 'machine-run' | 'launch-chat';
 interface MockControls {
   emitRemoteDaemonResyncRequested: (event: { hostChanged: boolean }) => void;
   addSession: (session: JsonObject) => void;
@@ -90,6 +90,8 @@ async function openApp(page: Page, options: SessionFixtureOptions & { sessions?:
       const read = await getExpanded();
       return read.data ? { ...read, data: { ...read.data, expandedProjects: [1, 2], expandedSessions: ['busy'] } } : read;
     };
+    const readLayout = uiState.getSessionWorkspaceLayout;
+    uiState.getSessionWorkspaceLayout = async id => { await held('layout'); return readLayout(id); };
     const launchChat = uiState.getLaunchChat;
     uiState.getLaunchChat = async () => { await held('launch-chat'); return launchChat(); };
     const createFolder = folders.create;
@@ -225,6 +227,20 @@ for (const { place, go, empty } of PLACES) {
     await expectOnPane(page, 'fresh-pane');
   });
 }
+
+test('New clears the sidebar drag selection and a late saved layout keeps the new Session focused', async ({ page }) => {
+  await openApp(page, { held: 'layout' });
+  await sessionRow(page, 'busy').click();
+  await sessionRow(page, 'quiet').click({ modifiers: ['Shift'] });
+  const selected = sidebar(page).locator('[data-session-selected]');
+  await expect(selected).toHaveCount(2);
+  await writeSession(page);
+  await expect(selected).toHaveCount(0);
+  await send(page).click();
+  await expect(sessionRow(page, 'created-session-1')).toHaveAttribute('aria-current', 'page');
+  await own(page, controls => controls.release('layout'));
+  await expectOnSession(page, 'created-session-1');
+});
 
 test('a recent Session opens from New, also the one the host had selected', async ({ page }) => {
   await openApp(page);

@@ -1,6 +1,7 @@
 import { ReadOnlyPill } from './machines/ReadOnlyPill';
 import { isReadOnlyHost, useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { useActiveMachineStore } from '../stores/activeMachineStore';
+import { clearSidebarRowSelection } from '../hooks/useRowSelection';
 import { NewDialog } from './NewDialog';
 import { onOpenNewDialogRequest } from '../utils/openNewDialog';
 import { onOpenNewPaneRequest, onOpenNewSessionRequest } from '../utils/openNewSession';
@@ -404,6 +405,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
   const [newDialogRequest, setNewDialogRequest] = useState(0);
   /** Every way into New says what it asks for, so nothing is left over from the last time it was open. */
   const openNew = useCallback(({ mode, projectId }: { mode?: 'session' | 'pane'; projectId?: number } = {}) => {
+    clearSidebarRowSelection();
     setNewDialogMode(mode);
     setNewDialogProjectId(projectId);
     setNewDialogRequest(count => count + 1);
