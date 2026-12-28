@@ -57,6 +57,8 @@ interface BrowserStreamViewProps {
   keyboardRef?: { current: (() => void) | null };
   /** Hears each click, key, scroll or chip press the person sends (not hover), which keeps the stream shown. */
   onPersonInput?: () => void;
+  /** A paired desktop keeps the host page open through a sign-in, even while the agent is idle. */
+  onTakeOver?: () => void;
   /** Opens a URL in this screen's own browser (Open in your browser). */
   openOutside: (url: string) => void;
 }
@@ -67,7 +69,7 @@ interface BrowserStreamViewProps {
  * and goes to the host in order. Shows who drives, the agent's cursor, the page's dialogs and file
  * pickers, downloads and why the stream stopped.
  */
-export function BrowserStreamView({ client, panelId, stream, hostName, phone = false, keyboardRef, onPersonInput, openOutside }: BrowserStreamViewProps) {
+export function BrowserStreamView({ client, panelId, stream, hostName, phone = false, keyboardRef, onPersonInput, onTakeOver, openOutside }: BrowserStreamViewProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const keysRef = useRef<HTMLInputElement>(null);
@@ -80,7 +82,8 @@ export function BrowserStreamView({ client, panelId, stream, hostName, phone = f
   const [field, setField] = useState<'text' | 'password' | null>(null);
   const { frame, view, stop, hurry } = stream;
   const host = view?.host ?? hostName;
-  const page = useMemo(() => (frame ? { width: frame.width, height: frame.height } : undefined), [frame]);
+  const [page, setPage] = useState<{ width: number; height: number }>();
+  const [driveFailed, setDriveFailed] = useState<string | null>(null);
 
   const onResult = useCallback((result: BrowserInputResult) => {
     if (result.copied) void navigator.clipboard.writeText(result.copied).catch(() => undefined);
@@ -92,8 +95,14 @@ export function BrowserStreamView({ client, panelId, stream, hostName, phone = f
     }
   }, [phone]);
   const queue = useMemo(() => browserInputQueue(async batch => {
-    const result = await client.input(panelId, batch);
-    return { ...result, field: keyboardField(batch, result.field) };
+    try {
+      const result = await client.input(panelId, batch);
+      return { ...result, field: keyboardField(batch, result.field) };
+    } catch {
+      // The failed request can contain sign-in text. Never echo it.
+      setDriveFailed('Could not confirm input on the host. Check the page before trying again.');
+      return {};
+    }
   }, onResult), [client, panelId, onResult]);
   // Input made while the host can't be reached is dropped, never replayed late onto a page that may have changed.
   const stopRef = useRef(stop);
@@ -139,16 +148,16 @@ export function BrowserStreamView({ client, panelId, stream, hostName, phone = f
   }, []);
 
   // Draw one frame at a time; a frame that arrives while one decodes replaces the one waiting.
-  const pending = useRef<string | undefined>(undefined);
+  const pending = useRef<typeof frame>(undefined);
   const decoding = useRef(false);
   useEffect(() => {
     if (!frame) return;
-    pending.current = frame.data;
+    pending.current = frame;
     const draw = async () => {
       if (decoding.current) return;
       decoding.current = true;
       while (pending.current) {
-        const data = pending.current;
+        const { data, width, height } = pending.current;
         pending.current = undefined;
         // Decoded from the data URL's bytes: Pane's content policy lets no fetch() read data: URLs.
         const bitmap = await createImageBitmap(jpegBlob(data)).catch((cause: unknown) => { console.warn('[browser stream] Could not decode a frame:', cause); return undefined; });
@@ -160,6 +169,9 @@ export function BrowserStreamView({ client, panelId, stream, hostName, phone = f
         }
         canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
         bitmap.close();
+        // Take over resizes the host. Keep the old frame and its click coordinates
+        // together until the resized picture has actually decoded.
+        setPage(current => current?.width === width && current.height === height ? current : { width, height });
       }
       decoding.current = false;
     };
@@ -273,6 +285,8 @@ export function BrowserStreamView({ client, panelId, stream, hostName, phone = f
       }
       return;
     }
+    // A release over Take over or a dialog has no matching page press.
+    if (!pressed.current) return;
     const point = toPageClamped(event);
     if (!point) return;
     pressed.current = null;
@@ -360,7 +374,6 @@ export function BrowserStreamView({ client, panelId, stream, hostName, phone = f
   };
 
   // Take over and Hand back: nothing is sent while the host can't be reached; a failure shows for a few seconds.
-  const [driveFailed, setDriveFailed] = useState<string | null>(null);
   useEffect(() => {
     if (!driveFailed) return;
     const timer = window.setTimeout(() => setDriveFailed(null), NOTE_SHOWN_MS);
@@ -369,7 +382,13 @@ export function BrowserStreamView({ client, panelId, stream, hostName, phone = f
   const drive = (who: 'person' | 'agent') => {
     if (stopRef.current) return;
     onPersonInputRef.current?.();
-    void client.driver(panelId, who).catch((cause: unknown) => setDriveFailed(`${who === 'person' ? 'Take over' : 'Hand back'} didn't reach ${host}: ${cause instanceof Error ? cause.message : String(cause)}`));
+    hurry();
+    if (who === 'person') {
+      // Record the choice now so a late reply cannot undo Back to my copy.
+      onTakeOver?.();
+      if (!phone) keysRef.current?.focus({ preventScroll: true });
+    }
+    void client.driver(panelId, who).catch(() => setDriveFailed(`${who === 'person' ? 'Take over' : 'Hand back'} didn't reach ${host}. Try again.`));
   };
 
   const [, rerender] = useState(0);
@@ -447,10 +466,17 @@ export function BrowserStreamView({ client, panelId, stream, hostName, phone = f
           if (text) send({ kind: 'text', text });
         }}
       />
-      <div className={cn('pointer-events-none absolute inset-0 border-2 transition-colors duration-200', agentDriving ? 'border-interactive' : 'border-transparent')} data-testid="browser-agent-overlay" data-driving={agentDriving ? 'agent' : view?.driver?.by ?? 'none'}>
-        {view?.driver && (
-          <div className="pointer-events-auto absolute left-1/2 top-2 max-w-[calc(100%-16px)] -translate-x-1/2 whitespace-nowrap rounded-full bg-surface-primary text-xs shadow-md" data-testid="browser-driver-chip" onPointerDown={event => event.stopPropagation()}>
-            <DriverChip driver={view.driver} agentName={lastAgent} onTakeOver={() => drive('person')} onHandBack={() => drive('agent')} />
+      <div className={cn('pointer-events-none absolute inset-0 flex flex-col items-center border-2 transition-colors duration-200', agentDriving ? 'border-interactive' : 'border-transparent')} data-testid="browser-agent-overlay" data-driving={agentDriving ? 'agent' : view?.driver?.by ?? 'none'}>
+        {signIn && signIn.url !== signInDismissed && (
+          <div role="status" className="pointer-events-auto flex w-full flex-wrap items-center gap-1.5 border-b border-border-primary bg-bg-primary px-2 py-1 text-xs text-text-secondary" onPointerDown={event => event.stopPropagation()} data-testid="browser-stream-sign-in">
+            <SignInLine signIn={signIn} onOpen={() => { setSignInDismissed(signIn.url); openOutside(signIn.url); }} />
+          </div>
+        )}
+        {view && (view.driver || (onTakeOver && page && !stop)) && (
+          <div className="pointer-events-auto mt-2 max-w-[calc(100%-16px)] whitespace-nowrap rounded-full bg-surface-primary text-xs shadow-md" data-testid="browser-driver-chip" onPointerDown={event => event.stopPropagation()}>
+            {view.driver
+              ? <DriverChip driver={view.driver} agentName={lastAgent} onTakeOver={() => drive('person')} onHandBack={() => drive('agent')} />
+              : <button type="button" className="rounded-full border border-border-primary px-2.5 py-0.5 text-interactive hover:text-interactive-hover" onClick={() => drive('person')}>Take over</button>}
           </div>
         )}
         {cursor && page && (
@@ -461,11 +487,6 @@ export function BrowserStreamView({ client, panelId, stream, hostName, phone = f
           />
         )}
       </div>
-      {signIn && signIn.url !== signInDismissed && (
-        <div role="status" className="absolute inset-x-0 top-0 flex items-center gap-1.5 border-b border-border-primary bg-bg-primary px-2 py-1 text-xs text-text-secondary" onPointerDown={event => event.stopPropagation()} data-testid="browser-stream-sign-in">
-          <SignInLine signIn={signIn} onOpen={() => { setSignInDismissed(signIn.url); openOutside(signIn.url); }} />
-        </div>
-      )}
       {stop && stop !== 'older' && (
         <div role="status" className="absolute inset-x-0 bottom-0 flex justify-center p-3">
           <p className="rounded-md bg-surface-primary px-3 py-1.5 text-xs text-text-secondary shadow-md">{stopLine(stop, host, phone)}</p>

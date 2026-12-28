@@ -872,7 +872,7 @@ export function browserWorkspaceNext(machine: string): string {
     `Pick a Pane with ${workspace} panes list --json.`,
     `Open an agent tab with ${workspace} panels create --pane <id> --agent codex --no-focus --yes --json`,
     `or send the task with ${workspace} exec -- 'runpane agents start --pane <id> --agent codex --prompt "<browser task>" --yes --json'.`,
-    `Tabs on that screen may be copies of another computer's tabs. Sign-ins stay on the computer where the person signed in. Check with ${SIGN_IN_CHECK}.`,
+    `For a tab in this agent's Pane on ${os.hostname()}, run the browser command here without workspace. Ask the person to choose View live, then Take over, and sign in on that page. Sign-ins on a copy stay on that computer. Check with ${SIGN_IN_CHECK}.`,
   ].join(' ');
 }
 
