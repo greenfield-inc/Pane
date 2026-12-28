@@ -72,6 +72,7 @@ interface IpcMainHandleLike {
 }
 
 interface RemoteDaemonHandlerServices {
+  orchestrationSessionManager?: { forgetMachine(id: string): Promise<number> };
   app?: Pick<AppServices['app'], 'isPackaged'>;
   getMainWindow?: AppServices['getMainWindow'];
   analyticsManager?: AppServices['analyticsManager'];
@@ -101,6 +102,7 @@ export function registerRemoteDaemonHandlers(
   ipcMain: IpcMainHandleLike,
   {
     configManager,
+    orchestrationSessionManager,
     app,
     getMainWindow,
     analyticsManager,
@@ -602,6 +604,7 @@ export function registerRemoteDaemonHandlers(
       const decodedProfileId = decodeBoundary(profileId, boundary.nonEmptyString);
       // End the leases pushed to it while it can still be told; an offline one keeps them until they expire there.
       await secretLeaseService()?.releaseMachine(decodedProfileId);
+      await orchestrationSessionManager?.forgetMachine(decodedProfileId);
 
       const next = await applyRemoteClientTransition(async (current) => {
         const isActiveRemoteProfile = current.client.mode === 'remote' && current.client.activeProfileId === decodedProfileId;

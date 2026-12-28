@@ -8,7 +8,7 @@ import { RUNPANE_TODO_VERBS } from '../../../shared/types/todos';
 import { getChatTabManager } from '../services/chatTabs';
 import type { ChatTabManager } from '../services/chatTabs/manager';
 import type { ChatTabView } from '../../../shared/types/chatTab';
-import { computerTailnetName } from '../../../shared/types/remoteComputers';
+import { savedMachineProfiles } from '../../../shared/types/remoteComputers';
 import { decodeChatPanelState } from '../services/chatTabs/state';
 import { createChatTab } from './chatTabs';
 import { chatTabLastMessage, chatTabNoTerminal, chatTabOutput, chatTabScreen, submitChatTab, waitForChatTab } from './runpaneChatTabs';
@@ -280,7 +280,6 @@ import type {
   OrchestrationSessionProfileSwitchCommand,
   OrchestrationPaneOverview,
 } from '../../../shared/types/orchestrationSession';
-import type { AppConfig } from '../types/config';
 import type { PaneChatAgent } from '../../../shared/types/paneChat';
 import { getAppDirectory } from '../utils/appDirectory';
 import { collectRemoteDaemonExecutableHealthAsync } from '../daemon/remoteDaemonExecutableHealth';
@@ -931,7 +930,7 @@ export function registerRunpaneHandlers(
     return withRunpaneAction(services, 'sessions:associate-remote', {}, async () => {
       const manager = requireOrchestrationSessionManager(services);
       const normalized = decodeBoundary(request, remoteAssociationRequestSchema);
-      const [profile, namesake] = savedMachineProfiles(services.configManager.getConfig(), normalized.machine);
+      const [profile, namesake] = savedMachineProfiles(services.configManager.getConfig().remoteDaemon?.client.computers ?? [], normalized.machine);
       if (namesake) {
         throw new PaneError('ERR_WORKSPACE_MACHINE_AMBIGUOUS',
           `Several computers saved here are called ${normalized.machine}, so its Pane ${normalized.name} can't join the Session: which one it is on is not certain. The Pane was created there and keeps running.`,
@@ -8667,19 +8666,6 @@ const remoteAssociationRequestSchema = boundary.object({
   name: boundary.nonEmptyString,
   panelIds: boundary.optional(boundary.array(boundary.nonEmptyString)),
 });
-
-/** The saved computers a name can mean: the one with that id, else all with it as their Tailscale machine name or label. */
-function savedMachineProfiles(config: AppConfig, name: string): Array<{ id: string; label: string }> {
-  const computers = config.remoteDaemon?.client.computers ?? [];
-  const byId = computers.find(computer => computer.id === name.trim());
-  if (byId) return [byId];
-  // An older runpane sends the name. Where two computers share it, neither is certain.
-  const wanted = name.trim().toLowerCase();
-  return computers.filter(computer => {
-    const tailnet = computerTailnetName(computer);
-    return [computer.id, tailnet?.machine, tailnet && `${tailnet.machine}.${tailnet.domain}`, computer.label].some(value => value?.toLowerCase() === wanted);
-  });
-}
 
 /** `runpane sessions snooze|wake`: the Session (else the caller's own), and the typed time with the CLI's zone. */
 const runpaneSessionWakeSchema = boundary.object({

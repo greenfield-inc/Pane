@@ -155,6 +155,7 @@ interface TabMessage {
   reply?: string;
   /** The asking tab's Pane, which says which machine a Session member on another computer is on. */
   paneId?: string;
+  remoteMember?: NotifySource['remoteMember'];
   /** A close's line, `closed: <ref> <tail>`: closes waiting for the same tab with the same tail go as one line. */
   closed?: { ref: string; tail: string };
   /** Epoch ms it was said: after a restart, lines go out in this order. */
@@ -170,6 +171,7 @@ const savedLineSchema = boundary.object({
   itemId: boundary.nonEmptyString,
   panelId: boundary.nonEmptyString,
   paneId: boundary.optional(boundary.string),
+  remoteMember: boundary.optional(boundary.object({ machineId: boundary.nonEmptyString, sessionId: boundary.nonEmptyString })),
   text: boundary.string,
   closed: boundary.optional(boundary.object({ ref: boundary.string, tail: boundary.string })),
   at: boundary.number,
@@ -261,7 +263,7 @@ export interface NotifyQueueEnvironment {
    * more. `unsupported`: Pane can't see what runs in that terminal (Windows, WSL, the PTY host).
    * `outdated`: the tab is on another machine whose Pane is too old to type into it.
    */
-  typeIntoTab?: (panelId: string, text: string, paneId: string | undefined, staged: boolean) => Promise<'delivered' | 'busy' | 'offline' | 'staged' | keyof typeof UNDELIVERED_REASONS>;
+  typeIntoTab?: (panelId: string, text: string, paneId: string | undefined, staged: boolean, remoteMember?: NotifySource['remoteMember']) => Promise<'delivered' | 'busy' | 'offline' | 'staged' | keyof typeof UNDELIVERED_REASONS>;
   /** Whether the asking tab is being closed, or its Pane is archived: its agent is ending, so an open call's answer would be lost. */
   askerClosing?: (item: NotifyItem) => boolean;
   /** Whether a tab still exists (an orchestrator that relayed a question). Absent: yes. */
@@ -434,7 +436,7 @@ export class NotifyQueue extends EventEmitter {
     const owed: TabMessage[] = [];
     for (const { item } of this.entries.values()) {
       if (item.state === 'answered' && !item.delivered && !item.undelivered && item.source.panelId && !item.agentPrompt) {
-        owed.push({ itemId: item.id, panelId: item.source.panelId, paneId: item.source.paneId, text: oneLine(answerLine(item)), answer: true, at: item.resolvedAt ?? now });
+        owed.push({ itemId: item.id, panelId: item.source.panelId, paneId: item.source.paneId, remoteMember: item.source.remoteMember, text: oneLine(answerLine(item)), answer: true, at: item.resolvedAt ?? now });
       }
     }
     // At the same millisecond the answer goes first: the sort keeps the order given here.
@@ -1576,7 +1578,10 @@ export class NotifyQueue extends EventEmitter {
     // The same reply is never typed twice (D-258).
     if (to?.reply && this.tabMessages.some(message => message.reply === to.reply)) return;
     const message: TabMessage = { itemId: item.id, panelId, text: oneLine(text), answer, at: Date.now() };
-    if (panelId === item.source.panelId && item.source.paneId) message.paneId = item.source.paneId;
+    if (panelId === item.source.panelId && item.source.paneId) {
+      message.paneId = item.source.paneId;
+      message.remoteMember = item.source.remoteMember;
+    }
     if (to?.reply) message.reply = to.reply;
     if (closed) message.closed = closed;
     if (!answer && !to?.reply) message.savedId = randomUUID();
@@ -1627,10 +1632,13 @@ export class NotifyQueue extends EventEmitter {
       this.messagesTyping.add(message);
       // Archive all on one asker's cards: their closes reach its tab as one line, so one turn.
       const staged = message.pending === 'staged';
-      const batch = message.closed ? this.tabMessages.filter(other => other.panelId === message.panelId && other.closed?.tail === message.closed?.tail && (other.pending === 'staged') === staged) : [message];
+      const batch = message.closed ? this.tabMessages.filter(other => other.panelId === message.panelId
+        && other.remoteMember?.machineId === message.remoteMember?.machineId
+        && other.remoteMember?.sessionId === message.remoteMember?.sessionId
+        && other.closed?.tail === message.closed?.tail && (other.pending === 'staged') === staged) : [message];
       const text = batch.length > 1 && message.closed ? closedLine(batch.map(other => other.closed?.ref ?? ''), message.closed.tail) : message.text;
       let again = false;
-      void type(message.panelId, text, message.paneId, staged).then((outcome) => {
+      void type(message.panelId, text, message.paneId, staged, message.remoteMember).then((outcome) => {
         const entry = this.entries.get(message.itemId);
         // An update can take back an answer while the remote machine is responding.
         if (message.answer && !this.tabMessages.includes(message)) return;

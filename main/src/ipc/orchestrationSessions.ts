@@ -130,6 +130,11 @@ const triggerIdSchema = boundary.object({ id: boundary.nonEmptyString });
 const reorderSchema = boundary.object({
   sessionIds: boundary.array(boundary.nonEmptyString),
 });
+const detachTargetSchema = boundary.union(boundary.nonEmptyString, boundary.object({
+  paneId: boundary.nonEmptyString,
+  machineId: boundary.nonEmptyString,
+  attachedAt: boundary.nonEmptyString,
+}));
 const detachSchema = boundary.object({
   ...selectorSchemaFields(),
   paneId: boundary.optional(boundary.nonEmptyString),
@@ -375,7 +380,7 @@ export function registerOrchestrationSessionHandlers(
   commandRegistry.register('orchestration-sessions:detach', async (value: PaneCommandValue, paneId?: PaneCommandValue) => {
     const decoded = paneId === undefined
       ? decodeBoundary(value, detachSchema)
-      : { ...decodeSelector(value), paneId: decodeBoundary(paneId, boundary.optional(boundary.nonEmptyString)) };
+      : { ...decodeSelector(value), paneId: decodeBoundary(paneId, detachTargetSchema) };
     return invokeSafely(() => requireManager().detach(
       { sessionId: decoded.sessionId, name: decoded.name },
       decoded.paneId,

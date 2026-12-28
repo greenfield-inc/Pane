@@ -7,7 +7,7 @@ import path from 'path';
 import { pathToFileURL } from 'url';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
-import { followSavedMachines, registerNotifyHandlers, type NotifyMachines, tabTakesText, typeIntoLocalTab } from './notify';
+import { followSavedMachines, registerNotifyHandlers, setMemberMachines, type NotifyMachines, tabTakesText, typeIntoLocalTab } from './notify';
 import { PaneError } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { ConfigManager } from '../services/configManager';
@@ -532,6 +532,7 @@ describe('Approvals items, through the registered handlers', () => {
   let sessionTriggers: Array<{ id: string; triggers: Array<{ enabled: boolean; cron?: string }> }> = [];
   const sessionListeners = new Set<() => void>();
   const sessions = {
+    remoteMember: (_paneId: string): { sessionId: string; machine: { id: string; label: string } } | undefined => undefined,
     approvalSession: (paneId: string) => paneId === 'session-pane' ? { ...launch, orchestrator: true } : paneId === 'worker' ? launch : undefined,
     approvalSessionRecord: (sessionId: string) => {
       const session = openSessions.find(candidate => candidate.id === sessionId);
@@ -600,6 +601,34 @@ describe('Approvals items, through the registered handlers', () => {
     id: 'in-1', sessionId: 'session-1', kind: 'report', at: new Date(at).toISOString(), paneId: 'worker', paneName: 'api-fix', panelId: 'worker-panel',
     report: { state: 'blocked', question: 'Use the invoice id or number in the PDF filename?', // What `runpane report --summary-file` sends: the whole status file, with its path.
     summary: JSON.stringify({ state: 'blocked', step: 'Invoice PDFs', needs_you: { questions: [{ q: 'Id or number?', why: 'Ids are stable; numbers can be reissued.' }] } }), summaryPath: '/work/api-fix/status.json', reportedAt: new Date(at).toISOString() },
+  });
+
+  it('keeps a remote question until detach even when a local Pane shares its id', async () => {
+    const member = vi.spyOn(sessions, 'remoteMember').mockReturnValue({ sessionId: 'session-1', machine: { id: 'vm', label: 'Build VM' } });
+    const pane = await startWithSessions(inboxOf([blocked(Date.now())]));
+    expect(pane.notify.snapshot().items[0]).toMatchObject({ state: 'waiting', source: { remoteMember: { machineId: 'vm' } } });
+    member.mockReturnValue(undefined);
+    for (const listener of sessionListeners) listener();
+    await vi.waitFor(() => expect(pane.notify.snapshot().items[0]).toMatchObject({ state: 'expired', closed: { reason: 'Remote Pane detached' } }));
+    pane.notify.dispose();
+  });
+
+  it('does not type a pending answer into a different worker reusing the same Pane id', async () => {
+    const member = vi.spyOn(sessions, 'remoteMember').mockReturnValue({ sessionId: 'session-1', machine: { id: 'vm', label: 'Build VM' } });
+    const pane = await startWithSessions(inboxOf([blocked(Date.now())]));
+    const invokeOn = vi.fn(async () => 'delivered');
+    setMemberMachines({ ...savedMachines({ other: stateOf('Other') }).machines, invokeOn });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      pane.notify.queue.run({ type: 'answer', id: 'in-1', answer: { text: 'Use the invoice id' } });
+      member.mockReturnValue({ sessionId: 'session-1', machine: { id: 'other', label: 'Other' } });
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(pane.notify.snapshot().items[0].undelivered).toBeDefined();
+      expect(invokeOn).not.toHaveBeenCalled();
+    } finally {
+      setMemberMachines(null);
+      pane.notify.dispose();
+    }
   });
 
   it("files the orchestrator's question under its Session, and a standalone Pane's under none", async () => {

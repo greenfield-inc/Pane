@@ -843,6 +843,10 @@ One watcher covers the whole Session:
 - The daemon re-reads this Session's Panes on every read. A Pane you
   associate later is included, a detached or archived Pane drops out, and
   your own panel never appears. Never re-arm after associate or detach.
+- On the Session host, \`runpane machines save <tailnet-name>\` saves a worker
+  computer. Check stale workers with \`runpane sessions overview\`. When asked
+  to retire a computer, \`runpane machines forget <machine>\` detaches its
+  workers across Sessions and closes their open approvals.
 - Arm the follow command once the Session has an associated Pane.
   A discussion-only Session does not run a follow watcher.
 - Keep the \`session-<uuid>\` cursor across restarts, and capture a fresh

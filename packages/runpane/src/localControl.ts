@@ -48,7 +48,7 @@ interface OrchestrationAssociation {
   panelIds: string[];
   attachedAt: string;
   /** A Pane on another saved machine, and its name there. */
-  machine?: { id: string; label: string };
+  machine?: { id: string; label: string; installId?: string; state?: 'online' | 'unreachable' | 'older-pane'; stale?: boolean };
   name?: string;
 }
 
@@ -187,7 +187,7 @@ interface OrchestrationPaneOverview {
   paneId: string;
   name: string;
   /** A Pane on another saved machine: `unreachable` when it didn't answer, `older-pane` when its Pane can't send reports here. */
-  machine?: { id: string; label: string; state: 'online' | 'unreachable' | 'older-pane'; reason?: string };
+  machine?: { id: string; label: string; state: 'online' | 'unreachable' | 'older-pane'; stale?: boolean; reason?: string };
   worktreePath?: string;
   branch?: string;
   archived: boolean;
@@ -1652,7 +1652,13 @@ const orchestrationAssociationSchema: BoundarySchema<OrchestrationAssociation> =
   paneId: boundary.nonEmptyString,
   panelIds: boundary.array(boundary.nonEmptyString),
   attachedAt: boundary.nonEmptyString,
-  machine: boundary.optional(boundary.object({ id: boundary.nonEmptyString, label: boundary.nonEmptyString })),
+  machine: boundary.optional(boundary.object({
+    id: boundary.nonEmptyString,
+    label: boundary.nonEmptyString,
+    installId: boundary.optional(boundary.string),
+    state: boundary.optional(boundary.enumeration('online', 'unreachable', 'older-pane')),
+    stale: boundary.optional(boundary.boolean),
+  })),
   name: boundary.optional(boundary.nonEmptyString),
 });
 const orchestrationActivitySchema: BoundarySchema<OrchestrationActivity> = boundary.object({
@@ -1781,6 +1787,7 @@ const orchestrationPaneOverviewSchema: BoundarySchema<OrchestrationPaneOverview>
     id: boundary.nonEmptyString,
     label: boundary.nonEmptyString,
     state: boundary.enumeration('online', 'unreachable', 'older-pane'),
+    stale: boundary.optional(boundary.boolean),
     reason: boundary.optional(boundary.string),
   })),
 });
@@ -2851,7 +2858,7 @@ export async function runSessionsOverview(parsed: ParsedArgs): Promise<number> {
   }
   console.log(`${result.session.name}: ${result.status}`);
   for (const pane of result.panes) {
-    const details = pane.machine?.state === 'unreachable' ? (pane.machine.reason ? `unreachable: ${pane.machine.reason}` : 'unreachable')
+    const details = pane.machine?.state === 'unreachable' ? `unreachable${pane.machine.stale ? ' (stale)' : ''}${pane.machine.reason ? `: ${pane.machine.reason}` : ''}`
       : pane.machine?.state === 'older-pane' ? `older Pane on ${pane.machine.label}: update it there for its reports to reach this Session`
         : pane.missing ? 'missing' : pane.archived ? 'archived' : pane.panels.map(panel => `${panel.title}=${panel.type === undefined || panel.type === 'terminal' ? panel.state : panel.type}`).join(', ') || 'no panels';
     console.log(`  ${pane.name}${pane.machine ? ` (${pane.machine.label})` : ''}: ${details}`);

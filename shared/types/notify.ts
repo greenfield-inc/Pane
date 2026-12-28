@@ -462,6 +462,8 @@ export interface NotifyCorrection {
   at: number;
 }
 export interface NotifySource {
+  /** The saved machine of a remote worker when it asked, retained across detach and restart. */
+  remoteMember?: { machineId: string; sessionId: string };
   /** The Pane the call came from, when it was linked to one. */
   paneId?: string;
   panelId?: string;
