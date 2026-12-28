@@ -230,7 +230,7 @@ import { availableDirectories, paneProject, type AvailableDirectories } from './
 import { terminalFolderAccess, withSessionFolderAccess } from './agents/sessionFolderAccess';
 import { agentConfig, agentLabel, agentTerminalCommand } from '../../../shared/agents';
 import { isPosixShell, quoteShellWord } from './agents/shellWord';
-import { CONVERSATION_HOOK, withClaudePromptHooks } from './claudePrompts';
+import { claudePermissionPending, CONVERSATION_HOOK, withClaudePromptHooks } from './claudePrompts';
 import { forgetTab } from './tabListener';
 import { grantPaneMcp, paneMcpConfigEnv, paneMcpTabSettings, terminalUsesPaneMcp, withPaneMcpConfig } from './paneMcpEndpoint';
 import { PANE_MCP_TOKEN_ENV, PANE_MCP_URL_ENV } from './paneMcpNames';
@@ -602,6 +602,7 @@ interface TerminalProcess {
   /** What viewers typed while Pane types its own message (`typeUndisturbed`), written after it. */
   heldViewerInput?: string[];
   viewerInputAt?: number;
+  viewerDecisionAt?: number;
   /** The program asked for bracketed paste (`CSI ?2004h`), so a paste reaches it as one. */
   bracketedPasteMode?: boolean;
   pasteModeSequenceTail?: string;
@@ -2026,7 +2027,11 @@ export class TerminalPanelManager extends EventEmitter {
     if (viewerId === undefined) return REPLY_DROPPED;
     if (this.normalizeVisibilityViewerId(viewerId) !== designated) return REPLY_DROPPED;
 
-    this.writeViewerInput(panelId, data);
+    // Only reports from the terminal query handlers belong here. Never count them as a person's input.
+    // oxlint-disable-next-line no-control-regex -- terminal reports start with ESC
+    if (!/^\x1b(?:\[(?:[?>][\d;]*c|0n|\??\d+;\d+R|\d+(?:;\d+)*t|\??\d+;\d+\$y)|P(?:>\|[\w. ()-]+|!\|[\da-fA-F]+)\x1b\\)$/u.test(data)) return REPLY_DROPPED;
+    const terminal = this.terminals.get(panelId);
+    if (!terminal?.answersConsoleQueries || !terminal.screenEmulator?.isLive || withoutConsoleQueryAnswers(data)) this.writeToTerminal(panelId, data);
     return REPLY_DELIVERED;
   }
 
@@ -2043,7 +2048,10 @@ export class TerminalPanelManager extends EventEmitter {
     const answered = terminal?.answersConsoleQueries && terminal.screenEmulator?.isLive;
     const data = answered ? withoutConsoleQueryAnswers(input) : input;
     if (!data) return;
-    if (terminal) terminal.viewerInputAt = Date.now();
+    if (terminal) {
+      terminal.viewerInputAt = Date.now();
+      if (data.length === 1 && '\r\n\x1bynYN123456789'.includes(data) && this.showsPermission(panelId)) terminal.viewerDecisionAt = terminal.viewerInputAt;
+    }
     if (terminal?.heldViewerInput) terminal.heldViewerInput.push(data);
     else this.writeToTerminal(panelId, data);
   }
@@ -3436,6 +3444,38 @@ export class TerminalPanelManager extends EventEmitter {
     this.flushOutputBuffer(terminal);
   }
 
+  /** A tool approval may arrive between a paste and Enter. Check the live frame at every automated write. */
+  showsPermission(panelId: string, shown?: { screenText?: string; agentType?: string }): boolean {
+    if (claudePermissionPending(panelId)) return true;
+    const live = this.terminals.get(panelId)?.screenEmulator?.state;
+    const screen = live?.screenText ?? shown?.screenText ?? '';
+    const agent = shown?.agentType ?? this.terminals.get(panelId)?.agentType ?? detectAgentFromScreen(screen);
+    const rule = detectAgentState(getManifestForAgent(agent), { screen, oscTitle: '', oscProgress: '' }).matchedRuleId;
+    if (rule === 'workspace_trust_prompt' || rule === 'folder_trust_prompt') return false;
+    if (live?.programStatus?.kind === 'permission' && live.programStatus.state === 'blocked') return true;
+    if (rule === 'mcp_tool_approval' || rule === 'live_approval_prompt' || rule === 'live_permission_action'
+      || rule === 'bash_permission_prompt' || rule === 'generic_permission_prompt' || rule === 'dynamic_workflow_prompt') return true;
+    // A numbered permission menu can also win as Claude's generic selection menu.
+    const lines = screen.split('\n').map(line => line.trim()).filter(Boolean);
+    if (/^allow command\?\s+yes\s+no$/iu.test(lines.slice(-2).join(' '))) return true;
+    const first = lines.map(line => /^[\u276f\u203a\u00bb>]?\s*1\.\s/u.test(line)).lastIndexOf(true);
+    if (first < 0) return rule === 'live_overlay' && /allow once.*always allow/iu.test(lines.slice(-3).join(' '));
+    const choice = lines[first].replace(/^[\u276f\u203a\u00bb>]\s*/u, '');
+    const question = lines[first - 1] ?? '';
+    if (/^1\. yes\b/iu.test(choice) && /^(?:do you want to (?:proceed|allow|make this edit)|would you like to allow)/iu.test(question)) {
+      return /(?:esc to cancel[^\n]*|\(esc\)|\d+\.\s*no)$/iu.test(lines.at(-1) ?? '');
+    }
+    return /^1\.\s*(?:Yes, proceed \(y\)|Allow\s+Run the tool and continue)/iu.test(choice)
+      && /esc to cancel$/iu.test(lines.at(-1) ?? '');
+  }
+
+  writeProgrammaticInput(panelId: string, data: string, shown?: TerminalPanelSnapshot): void {
+    if (this.showsPermission(panelId, shown)) {
+      throw new PaneError('ERR_PANEL_PERMISSION_REQUIRED', 'This permission prompt requires human approval. Pane sent no input.', 'Ask the person to answer in Approvals or directly in the tab.');
+    }
+    this.writeToTerminal(panelId, data);
+  }
+
   writeToTerminal(panelId: string, data: string): void {
     const terminal = this.terminals.get(panelId);
     if (!terminal) {
@@ -3876,6 +3916,10 @@ export class TerminalPanelManager extends EventEmitter {
     return this.terminals.get(panelId)?.lastActivity;
   }
 
+  lastViewerDecision(panelId: string): number | undefined {
+    return this.terminals.get(panelId)?.viewerDecisionAt;
+  }
+
   getAgentStatus(panelId: string): AgentState | undefined {
     return this.agentStatusMonitor.getState(panelId);
   }
@@ -3975,7 +4019,12 @@ export class TerminalPanelManager extends EventEmitter {
       reason,
       agentType: terminal.agentType,
     };
-    if (state === 'blocked' && screenLines?.length) payload.screenLines = screenLines;
+    if (state === 'blocked' && screenLines?.length) {
+      // The journal is shared with agents. Keep raw MCP parameters out of its screen excerpt.
+      const screen = terminal.screenEmulator?.state.screenText ?? '';
+      const mcp = terminal.agentType === CODEX_MANIFEST.id && detectAgentState(CODEX_MANIFEST, { screen, oscTitle: '', oscProgress: '' }).matchedRuleId === 'mcp_tool_approval';
+      payload.screenLines = mcp ? ['Codex requests permission to run an MCP tool. Check Approvals or the terminal.'] : screenLines;
+    }
     if (state === 'idle') {
       payload.workedVisibly = terminal.workedVisibly ?? false;
       terminal.workedVisibly = false;

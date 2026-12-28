@@ -161,6 +161,10 @@ export const AGENTS_CONFIG = {
           "OPENAI_API_KEY",
           "CODEX_API_KEY"
         ],
+        "askMode": {
+          "mode": "workspace-write",
+          "env": "INITIAL_AGENT_MODE"
+        },
         "fullAccess": {
           "mode": "agent-full-access"
         },

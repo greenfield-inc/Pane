@@ -919,7 +919,9 @@ What each line means under follow (the JSON \`kind\` is in parentheses):
 - BLOCKED (\`agent.blocked\`): the agent is waiting on a human, such as an
   AskUserQuestion picker, a permission or trust prompt, or Codex's update
   screen, even if it never reported. \`screenLines\` holds the prompt. It
-  arrives within 30 seconds and skips the batch.
+  arrives within 30 seconds and skips the batch. Permission prompts require
+  a person in Approvals or the tab. Pane refuses automated keys and messages
+  while a permission prompt is open.
 - IDLE (\`agent.idle\`): nothing is dispatched. It repeats after 10 minutes,
   30 minutes, 1 hour, 3 hours, then daily, and any activity
   resets it.

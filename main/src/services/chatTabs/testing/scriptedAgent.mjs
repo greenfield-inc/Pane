@@ -100,7 +100,7 @@ function savedAt(id) { return statSync(existsSync(journal(id)) ? journal(id) : f
 function configOptions(session) {
   return [
     { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: session.config.model, options: [{ value: 'default', name: 'Default' }, { value: 'fast', name: 'Fast' }] },
-    { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: session.config.mode, options: [{ value: 'default', name: 'Ask' }, { value: 'plan', name: 'Plan' }, { value: 'bypassPermissions', name: 'Bypass' }] },
+    { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: session.config.mode, options: [{ value: 'workspace-write', name: 'Workspace access' }, { value: 'default', name: 'Ask' }, { value: 'plan', name: 'Plan' }, { value: 'bypassPermissions', name: 'Bypass' }] },
   ];
 }
 
@@ -115,7 +115,7 @@ const app = agent()
   .onRequest(methods.agent.session.new, async ({ params, client }) => {
     if (process.env.SCRIPTED_AGENT_SIGNED_OUT === '1') throw RequestError.authRequired();
     const id = `scripted-${randomUUID()}`;
-    sessions.set(id, { cwd: params.cwd, updates: [], config: { model: 'default', mode: 'default' }, meta: params._meta ?? null, directories: params.additionalDirectories });
+    sessions.set(id, { cwd: params.cwd, updates: [], config: { model: 'default', mode: process.env.SCRIPTED_AGENT_INITIAL_MODE ?? 'default' }, meta: params._meta ?? null, directories: params.additionalDirectories });
     persist(id);
     if (process.env.SCRIPTED_AGENT_WORKER === 'exit-on-create') {
       process.stderr.write(`Session ${id}: Claude Agent process died: Claude Code process terminated by signal SIGTERM\n`);

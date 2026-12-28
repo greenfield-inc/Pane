@@ -1466,7 +1466,9 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
     if flag == "--agent-farm":
         parsed.agent_farm = value
         return
-    if flag == "--mode":
+    if flag in ("--mode", "--permission-mode"):
+        if parsed.chat_mode is not None:
+            raise ValueError("Choose one permission mode with --mode or --permission-mode.")
         parsed.chat_mode = value
         return
     if flag == "--model":

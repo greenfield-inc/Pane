@@ -1077,6 +1077,25 @@ describe('program status reports (OSC 7501)', () => {
     expect(fixture.terminal.pty.write.mock.calls.map(call => call[0])).toEqual(['\x1b[?1;2c', '\x1b[1;1R']);
   });
 
+  it('keeps permission keys for the viewer while trust, recaps and questions still take automated input', async () => {
+    const tab = attach('codex');
+    const draw = async (text: string) => {
+      tab.data('\x1b[2J\x1b[H' + text.replaceAll('\n', '\r\n'));
+      await pollAgentStatus();
+    };
+    await draw('Codex wants to run a command\nallow command?\n Yes    No');
+    expect(() => manager.writeProgrammaticInput('p', 'y')).toThrow('human approval');
+    await draw('The recap says Yes, proceed (y)\nWhich suite?\n\u203a 1. Unit\n  2. All\nPress enter to confirm or esc to cancel');
+    manager.writeProgrammaticInput('p', '1');
+    await draw('\x1b]7501;state=blocked:app=codex:kind=permission\x07Trust this folder?\n\u203a 1. Trust and continue\n2. Quit\nenter continue \u00b7 esc quit');
+    manager.writeProgrammaticInput('p', '\r');
+    await draw('Field 1/1\nAllow the files MCP server to run tool "save"?\npassword: private\n\u203a 1. Allow  Run the tool and continue\n  2. Cancel  Cancel this tool call\nenter to submit | esc to cancel');
+    expect(JSON.stringify(statuses().at(-1))).not.toContain('private');
+    expect(() => manager.writeProgrammaticInput('p', '\r')).toThrow('human approval');
+    manager.writeViewerInput('p', '\r');
+    expect(tab.terminal.pty.write.mock.calls.map(call => call[0])).toEqual(['1', '\r', '\r']);
+  });
+
   it('follows the reports real agents send, and reads the prompt off the screen when a blocked report has no message', async () => {
     // Captured from Codex 0.172.0 (ST-terminated, no msg) and Claude Code 2.1.335 (BEL-terminated).
     const codex = attach('codex', 0, 'codex');

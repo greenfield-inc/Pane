@@ -155,6 +155,8 @@ export class AgentChatLauncher implements ChatTabLauncher {
       if (state.acpSessionId) await bringConversation(state.agent, state.acpSessionId, state.cwd, launch.command.env).catch(error => console.warn(`[ChatTabs] ${panel.id}'s conversation wasn't brought to its profile's store:`, error));
       return launch;
     }
+    const ask = chat.askMode;
+    if (ask && (state.initialChoices?.mode ?? state.settings?.mode) === ask.mode) env[ask.env] = ask.mode;
     // The CLI is checked in the folder and environment it will run in (#1236).
     await checkAgentCli(state.agent, executable, { cwd: state.cwd, env });
     const launch: ResolvedLaunch = { command: chatCommand(agent, chat, executable, state, env) };

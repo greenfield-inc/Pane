@@ -8,6 +8,10 @@ import { mergeClaudeSettings, mergeClaudeSettingsFlag, type ClaudeSettings } fro
 
 let bridge: ClaudePromptBridge | undefined;
 
+export function claudePermissionPending(panelId: string): boolean {
+  return bridge?.hasPermission(panelId) ?? false;
+}
+
 /** Set once Notify starts; Claude tabs launched before then start without Pane's prompt hooks. */
 export function setClaudePromptBridge(next: ClaudePromptBridge | undefined): void {
   bridge = next;

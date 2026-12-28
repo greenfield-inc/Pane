@@ -277,6 +277,10 @@
             "OPENAI_API_KEY",
             "CODEX_API_KEY"
           ],
+          "askMode": {
+            "mode": "workspace-write",
+            "env": "INITIAL_AGENT_MODE"
+          },
           "fullAccess": {
             "mode": "agent-full-access"
           },
@@ -4264,6 +4268,7 @@
       },
       {
         "name": "--mode",
+        "aliases": ["--permission-mode"],
         "value": "<mode>",
         "description": "panels create --chat only: the composer's permission mode, set before the first prompt; a choice's value or its shown name."
       },
@@ -5674,6 +5679,7 @@
         "  --parent <token>              With --agent-farm: the Agent Farm parent token from the starting agent's launch links; needs Profiles on.",
         "  --full-access                 With --chat: turn on the composer's Full access before the first prompt.",
         "  --mode <mode>                 With --chat: the composer's permission mode, by value or shown name.",
+        "  --permission-mode <mode>      Alias for --mode. For Codex, ask and default select workspace-write with human review.",
         "  --model <model>               With --chat: the composer's model, by value or shown name.",
         "  --effort <level>              With --chat: the composer's reasoning effort, by value or shown name.",
         "  --title <title>               Panel title override.",
@@ -8712,6 +8718,7 @@
         "  --parent <token>              With --agent-farm: the Agent Farm parent token from the starting agent's launch links; needs Profiles on.",
         "  --full-access                 With --chat: turn on the composer's Full access before the first prompt.",
         "  --mode <mode>                 With --chat: the composer's permission mode, by value or shown name.",
+        "  --permission-mode <mode>      Alias for --mode. For Codex, ask and default select workspace-write with human review.",
         "  --model <model>               With --chat: the composer's model, by value or shown name.",
         "  --effort <level>              With --chat: the composer's reasoning effort, by value or shown name.",
         "  --title <title>               Panel title override.",
@@ -26632,7 +26639,7 @@
           "The response includes sequenceName, verifiedSubmitted, delivery and nextCommand. For Claude and Codex, `delivery.state` is `taken` (the agent started a turn with the text), `queued` (it holds the text until its current turn ends), `in-composer` (the text is still in the composer) or `unknown`, and `delivery.evidence` is `transcript` (the agent's own transcript) or `screen`. verifiedSubmitted is true for `taken` or `queued`; never resend those. If ok is false, inspect blocked and do not assume the turn started.",
           "Do not follow `panels submit` with `panels submit-composer`; Claude and Codex composer submission is handled atomically.",
           "Use `panels input` for Ctrl-C, escape sequences, or any workflow requiring exact bytes.",
-          "On `blocked.kind: agent-prompt`, the agent asks a question or shows a menu, where typed words could pick an answer, so nothing was typed; if `inputBytes` is not 0, the question opened while Pane typed, or did not react to the one key it was sent, and Pane pressed no Enter. Read `panels screen`, have the question answered (`panels input` presses keys; ask the person before you approve anything), then submit again.",
+          "On `blocked.kind: agent-prompt`, the agent asks a question or shows a menu, where typed words could pick an answer, so nothing was typed; if `inputBytes` is not 0, the question opened while Pane typed, or did not react to the one key it was sent, and Pane pressed no Enter. Read `panels screen`, then submit again once someone answers. Permission prompts require a person in Approvals or the tab. Pane refuses programmatic input, including single keys and composer submission.",
           "On `blocked.kind: composer-unknown`, nothing was typed. Check `panels screen`; if the agent is at a prompt Pane does not recognise, use `panels input`.",
           "For Claude, text starting with `!`, `#`, `/` or `@` is sent unchanged and the result carries a `warnings` entry (for example `leading-bang-runs-shell`), because Claude Code gives those characters a meaning of its own.",
           "`--as-file-pointer` writes the text to a prompt file readable only by you, inside the Pane's git worktree at `.pane/prompts/` (hidden by the repository's `.git/info/exclude`, never committed) when it has one, otherwise under `<pane-dir>/prompts/<pane-id>/`, so an agent limited to its working directories reads it without a permission prompt, and sends the one line `Read and follow <path>`, with the path relative to the worktree (where the agent starts) when the file is inside it; the result's `promptFile` is always absolute. Prefer it for long prompts.",
@@ -26710,7 +26717,7 @@
           "panelResumeManyResult"
         ],
         "notes": [
-          "If readiness.blocked is present, the agent is at a startup prompt (trust, update, [y/n]); inspect `panels screen` or follow blocked.suggestedCommand. Ask the user before answering trust or permission prompts.",
+          "If readiness.blocked is present, the agent is at a startup prompt (trust, update, [y/n]); inspect `panels screen` or follow blocked.suggestedCommand. Ask the user before answering trust prompts. Permission prompts require a person in Approvals or the tab.",
           "A Claude panel resumes the conversation whose session id Pane launched it with; a Codex panel resumes the session id Pane captured from its output. Without one, the panel relaunches its original command.",
           "A bulk resume is ok only when every panel resumed and, with --wait-ready, became ready. Check items[].readiness.blocked and items[].error per panel."
         ]
@@ -27095,6 +27102,12 @@
             "name": "--full-access",
             "required": false,
             "description": "With --chat --agent: the composer's Full access, on before the first prompt is sent. The agent then acts without asking: through its own permission mode or launch flag, or through Pane allowing each step once (ACP Registry agents, OpenCode). Refused with --agent-farm."
+          },
+          {
+            "name": "--permission-mode",
+            "value": "<mode>",
+            "required": false,
+            "description": "Alias for --mode. With Codex, ask and default select workspace-write with human review before the first prompt."
           },
           {
             "name": "--mode",

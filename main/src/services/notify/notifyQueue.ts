@@ -2142,10 +2142,16 @@ export class NotifyQueue extends EventEmitter {
    * Earlier today with `summary`. An answer still in its Undo hold never reached the agent, so it
    * is dropped; one already delivered stands.
    */
-  settle(id: string, summary: string): void {
+  settle(id: string, summary: string, by?: NotifyActor): void {
     const entry = this.entries.get(id);
     if (!entry || !isOpen(entry.item)) return;
     entry.item.answeredOn = undefined;
+    if (entry.item.agentPrompt && by === 'pane') {
+      entry.item.answeredBy = undefined;
+      this.close(id, { state: 'expired', closed: { by, reason: summary, at: Date.now() } }, unavailable(summary), false);
+      return;
+    }
+    if (entry.item.agentPrompt) entry.item.answeredBy = by ? { by } : undefined;
     entry.item.delivered = { via: 'call', at: Date.now() };
     this.close(id, { state: 'answered', summary }, unavailable(summary), false);
   }

@@ -16,6 +16,7 @@ export interface AgentChatConfig {
   adapter?: { package: string; executableEnv: string; npmShimScript?: string; sessionFolderSettingsMeta?: string };
   minimumVersion: string;
   apiKeyEnv?: readonly string[];
+  askMode?: { mode: string; env: string };
   fullAccess?: { mode?: string; args?: true };
   riskyModes?: readonly string[];
   terminalConversationsLoad: boolean;
