@@ -19,7 +19,7 @@ type Unsubscribe = (() => void) | undefined;
 /** Where a client hears the host's panel status: the desktop's IPC, or a phone's event stream. */
 export interface PanelStatusSource {
   onAgentStatus: (callback: (event: PanelAgentStatusEvent) => void) => Unsubscribe;
-  onActivityStatus: (callback: (event: { panelId: string; status: 'active' | 'idle'; lastActivityAt?: string }) => void) => Unsubscribe;
+  onActivityStatus: (callback: (event: { panelId: string; sessionId?: string; status: 'active' | 'idle'; lastActivityAt?: string }) => void) => Unsubscribe;
   onPanelDeleted: (callback: (event: { panelId: string; sessionId: string }) => void) => Unsubscribe;
   onSessionDeleted?: (callback: (session: { id: string }) => void) => Unsubscribe;
   onPanelCreated: (callback: (panel: { id: string }) => void) => Unsubscribe;
@@ -52,8 +52,11 @@ export function subscribePanelStatus(source: PanelStatusSource = desktopStatusSo
   let changedDuringRead = new Set<string>();
   const deleted = new Set<string>();
   const forgotten = new Set<string>();
+  // Restoring a Pane allows fresh events, but cannot make an older snapshot current.
+  let excludedFromSnapshot = new Set<string>();
   const unsubscribeSession = source.onSessionDeleted?.(({ id }) => {
     forgotten.add(id);
+    excludedFromSnapshot.add(id);
     usePanelStore.getState().forgetSession(id);
   });
   const unsubscribeSessions = useSessionStore.subscribe(({ sessions }, previous) => {
@@ -99,9 +102,8 @@ export function subscribePanelStatus(source: PanelStatusSource = desktopStatusSo
     markIfSettled(data.sessionId);
   });
   const unsubscribeActivity = source.onActivityStatus(data => {
-    if (!deleted.has(data.panelId)) {
-      usePanelStore.getState().setActivityStatus(data.panelId, data.status, data.lastActivityAt);
-    }
+    if (deleted.has(data.panelId) || (data.sessionId !== undefined && forgotten.has(data.sessionId))) return;
+    usePanelStore.getState().setActivityStatus(data.panelId, data.status, data.lastActivityAt);
   });
   const unsubscribeDeleted = source.onPanelDeleted(data => {
     changedDuringRead.add(data.panelId);
@@ -117,6 +119,7 @@ export function subscribePanelStatus(source: PanelStatusSource = desktopStatusSo
   const refresh = async () => {
     const currentRequest = ++requestId;
     changedDuringRead = new Set();
+    excludedFromSnapshot = new Set(forgotten);
     try {
       const snapshot = await source.readStatuses();
       if (disposed || currentRequest !== requestId) return;
@@ -135,7 +138,7 @@ export function subscribePanelStatus(source: PanelStatusSource = desktopStatusSo
           }
         }
         for (const panel of snapshot) {
-          if (changedDuringRead.has(panel.panelId) || forgotten.has(panel.sessionId)) continue;
+          if (changedDuringRead.has(panel.panelId) || excludedFromSnapshot.has(panel.sessionId)) continue;
           deleted.delete(panel.panelId);
           agentStatus[panel.panelId] = panel.state;
           agentStatusSession[panel.panelId] = panel.sessionId;

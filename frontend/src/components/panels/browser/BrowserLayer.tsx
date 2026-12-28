@@ -32,7 +32,7 @@ const lastRects = new Map<string, { left: number; top: number; width: number; he
 /** The last panel seen for each page, so a held page stays mounted while its Pane's tabs reload. */
 const lastPanels = new Map<string, ToolPanel>();
 /** Held tabs whose Pane's tabs this window asked main for, so it asks once. */
-const requested = new Map<string, 'pending' | 'loaded'>();
+const requested = new Map<string, 'pending' | 'deleted' | 'loaded'>();
 /** `hosted`: main loaded the tab's page itself, in a hidden window; this window draws it as a stream. */
 interface HeldTab { panelId: string; sessionId?: string; painting?: boolean; hosted?: boolean }
 let held: readonly HeldTab[] = [];
@@ -133,12 +133,16 @@ export const BrowserLayer = memo(function BrowserLayer() {
       if (lastPanels.has(panel.id)) lastPanels.set(panel.id, panel);
       changed();
     });
+    const stopDeletes = window.electronAPI?.events?.onPanelDeleted?.(({ panelId }) => {
+      if (requested.get(panelId) === 'pending') requested.set(panelId, 'deleted');
+    });
     const onResize = () => relayout(count => count + 1);
     window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener(HELD_EVENT, onHeld);
       window.removeEventListener(BUSY_EVENT, onBusy);
       stopUpdates?.();
+      stopDeletes?.();
       window.removeEventListener('resize', onResize);
     };
   }, []);
@@ -151,9 +155,15 @@ export const BrowserLayer = memo(function BrowserLayer() {
       if (panelsBySession[sessionId]?.some(panel => panel.id === panelId)) continue;
       requested.set(panelId, 'pending');
       void panelApi.loadPanelsForSession(sessionId).then(panels => {
-        if (slots.has(panelId) || held.some(tab => tab.panelId === panelId)) requested.set(panelId, 'loaded');
-        else requested.delete(panelId);
-        usePanelStore.getState().setPanels(sessionId, panels);
+        if (!held.some(tab => tab.panelId === panelId && tab.sessionId === sessionId)) {
+          requested.delete(panelId);
+          return;
+        }
+        const deleted = requested.get(panelId) === 'deleted';
+        requested.set(panelId, 'loaded');
+        // Only fill the missing tab. Other tabs and even this tab may have changed during the read.
+        const tab = panels.find(panel => panel.id === panelId && panel.sessionId === sessionId && panel.type === 'browser');
+        if (tab && !deleted) usePanelStore.getState().addPanel(tab);
       }).catch(() => requested.delete(panelId));
     }
   }, [panelsBySession, layerVersion]);

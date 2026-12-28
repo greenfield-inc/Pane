@@ -57,7 +57,7 @@ import {
   sessionTodosTabId,
   reconcile,
   removePanelFromLayout,
-  showPanelInSplit,
+  activateRequestedPanel,
   splitGroup,
   subsetInsertIndex,
   updateSizes,
@@ -514,12 +514,7 @@ export function SessionWorkspacePanels({
     const panel = store.panels[sessionId]?.find(saved => saved.id === activationRequest.panelId);
     if (!current || !panel) return;
     if (panel.id !== agentPanelId && !isStagePanel(panel, agentPanelIdsRef.current, layoutPanelIds(current))) return;
-    const focused = findGroup(current.root, current.focusedGroupId ?? '') ?? primaryGroup(current.root);
-    // A split request also moves a tab out of the conversation's group.
-    const root = activationRequest.placement === 'split'
-      ? showPanelInSplit(current.root, panel.id)
-      : addPanelToGroup(current.root, focused.id, panel.id);
-    applyLayout(activatePanelInLayout({ ...current, root }, panel.id));
+    applyLayout(activateRequestedPanel(current, activationRequest));
   }, [activationRequest, loaded, sessionId, agentPanelId, todosId, applyLayout, openSidebar, showStage]);
 
   async function toggleTool(type: 'terminal' | 'explorer') {

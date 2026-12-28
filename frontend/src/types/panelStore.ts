@@ -1,7 +1,7 @@
 import { ToolPanel, SessionPanelLayout, PanelActivationRequest } from '../../../shared/types/panels';
 import { AgentState } from '../../../shared/types/agentStatus';
 
-type TabActivationRequest = PanelActivationRequest & { openerPanelId?: string };
+export type TabActivationRequest = PanelActivationRequest & { openerPanelId?: string };
 
 export interface PanelStore {
   // State (using plain objects instead of Maps for React reactivity)

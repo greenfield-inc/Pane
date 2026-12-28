@@ -53,10 +53,9 @@ import {
   splitGroup,
   movePanel as movePanelInLayout,
   removePanelFromLayout,
-  addPanelToGroup,
   applyPanelReplacements,
   placeCreatedPanel,
-  showPanelInSplit,
+  activateRequestedPanel,
   findGroup,
   primaryGroup,
   allGroups,
@@ -309,6 +308,13 @@ export const SessionView = memo(() => {
   // A null entry records a deletion even when the tab was absent from the local list.
   const loadingPanels = useRef<Map<string, ToolPanel | null> | null>(null);
   const tabSelections = useRef(new Map<string, number>());
+  const pendingCreates = useRef(new Set<{ sid: string; deleted: Set<string> }>());
+  const notePanelDeletion = useCallback((sid: string, panelId: string) => {
+    if (activeSessionIdRef.current === sid) loadingPanels.current?.set(panelId, null);
+    for (const pending of pendingCreates.current) {
+      if (pending.sid === sid) pending.deleted.add(panelId);
+    }
+  }, [activeSessionIdRef]);
 
   // Load panels AND layout when session changes
   useEffect(() => {
@@ -423,7 +429,7 @@ export const SessionView = memo(() => {
   }, [activeSession?.id, projectViewShown, selectionRevision, hostId, panelRetry, setPanels, setActivePanelInStore, setLayoutInStore, setFocusedGroupInStore, flushLayoutPersist]);
 
   // Both IPC paths can arrive first. Only a still-current local create takes focus.
-  const placePanel = useCallback((panel: ToolPanel, activate: boolean) => {
+  const placePanel = useCallback((panel: ToolPanel, activate: boolean, initialGroupId?: string) => {
     const sid = panel.sessionId;
     addPanel(panel);
     const store = usePanelStore.getState();
@@ -432,9 +438,13 @@ export const SessionView = memo(() => {
       if (activate) setActivePanelInStore(sid, panel.id);
       return;
     }
+    const initial = initialGroupId && findGroup(current.root, initialGroupId);
     const focused = store.focusedGroupIds[sid];
-    const group = (focused && findGroup(current.root, focused)) || primaryGroup(current.root);
-    const root = placeCreatedPanel(current.root, group.id, panel);
+    const group = initial || (focused && findGroup(current.root, focused)) || primaryGroup(current.root);
+    // The event may have placed the new tab in a split focused after the request.
+    const misplaced = initial && !initial.panelIds.includes(panel.id) && findGroupContainingPanel(current.root, panel.id);
+    const base = misplaced ? removePanelFromLayout(current.root, panel.id) ?? current.root : current.root;
+    const root = placeCreatedPanel(base, group.id, panel);
     if (activate) applyLayout(sid, activatePanelInLayout({ ...current, root }, panel.id));
     else if (root !== current.root) applyLayout(sid, { ...current, root });
   }, [addPanel, applyLayout, setActivePanelInStore]);
@@ -467,8 +477,8 @@ export const SessionView = memo(() => {
 
     // Handle panel deletion events (for backend-initiated deletes)
     const handlePanelDeleted = (data: { panelId: string; sessionId: string }) => {
+      notePanelDeletion(data.sessionId, data.panelId);
       if (data.sessionId === sid) {
-        loadingPanels.current?.set(data.panelId, null);
         removePanel(sid, data.panelId);
         // Reconcile layout. A null result means the tree collapsed entirely;
         // keep one empty group so later creates have a landing spot.
@@ -496,7 +506,7 @@ export const SessionView = memo(() => {
       unsubscribeDeleted?.();
       unsubscribeActivation?.();
     };
-  }, [activeSession?.id, placePanel, updatePanelState, removePanel, applyLayout]);
+  }, [activeSession?.id, placePanel, updatePanelState, removePanel, applyLayout, notePanelDeletion]);
 
   // Terminal collapse state with localStorage persistence (collapsed by default)
   const [isTerminalCollapsed, setIsTerminalCollapsed] = useState(() => {
@@ -528,19 +538,7 @@ export const SessionView = memo(() => {
       return;
     }
     if (isInspectorPanelType(panel.type)) return;
-    const focusedGid = store.focusedGroupIds[sid];
-    const group = (focusedGid && findGroup(current.root, focusedGid)) || primaryGroup(current.root);
-    // A popup belongs with its opener, even if its creation event landed in another split.
-    const opener = activationRequest.openerPanelId && findGroupContainingPanel(current.root, activationRequest.openerPanelId);
-    let root = current.root;
-    if (opener && !opener.panelIds.includes(panel.id)) {
-      root = movePanelInLayout(root, panel.id, { groupId: opener.id, index: opener.panelIds.length });
-    } else if (activationRequest.placement === 'split') {
-      root = showPanelInSplit(root, panel.id);
-    } else {
-      root = addPanelToGroup(root, group.id, panel.id);
-    }
-    applyLayout(sid, activatePanelInLayout({ ...current, root }, panel.id));
+    applyLayout(sid, activateRequestedPanel(current, activationRequest));
   }, [activationRequest, panelLoadReady, applyLayout]);
 
   // Get panels for current session with memoization
@@ -1015,7 +1013,7 @@ export const SessionView = memo(() => {
       const sid = activeSession.id;
       const { activePanels, panels } = usePanelStore.getState();
 
-      if (activeSessionIdRef.current === sid) loadingPanels.current?.set(panel.id, null);
+      notePanelDeletion(sid, panel.id);
       // Remove from store first for immediate UI update
       removePanel(sid, panel.id);
 
@@ -1067,7 +1065,7 @@ export const SessionView = memo(() => {
       // Delete on backend
       await panelApi.deletePanel(panel.id);
     },
-    [activeSession, activeSessionIdRef, isInspectorPanel, removePanel, setActivePanelInStore, applyLayout]
+    [activeSession, notePanelDeletion, isInspectorPanel, removePanel, setActivePanelInStore, applyLayout]
   );
 
   const handlePanelCreate = useCallback(
@@ -1080,9 +1078,17 @@ export const SessionView = memo(() => {
       const sid = activeSession.id;
 
       const selection = tabSelections.current.get(sid);
-      const newPanel = await panelApi.createPanel(toolPanelRequest(sid, type, options));
-      placePanel(newPanel, selection === tabSelections.current.get(sid));
-      return newPanel;
+      const groupId = usePanelStore.getState().focusedGroupIds[sid];
+      const pending = { sid, deleted: new Set<string>() };
+      pendingCreates.current.add(pending);
+      try {
+        const newPanel = await panelApi.createPanel(toolPanelRequest(sid, type, options));
+        if (pending.deleted.has(newPanel.id)) return;
+        placePanel(newPanel, selection === tabSelections.current.get(sid), groupId);
+        return newPanel;
+      } finally {
+        pendingCreates.current.delete(pending);
+      }
     },
     [activeSession, placePanel]
   );
@@ -1135,6 +1141,7 @@ export const SessionView = memo(() => {
     // group (capture phase), and re-applying focus would schedule a layout
     // persist and an IPC write per click.
     if (usePanelStore.getState().focusedGroupIds[sid] === groupId) return;
+    noteTabSelection(sid);
     const currentLayout = usePanelStore.getState().layouts[sid];
     if (currentLayout) {
       const group = findGroup(currentLayout.root, groupId);
@@ -1148,7 +1155,7 @@ export const SessionView = memo(() => {
     } else {
       setFocusedGroupInStore(sid, groupId);
     }
-  }, [activeSession, setFocusedGroupInStore, setActivePanelInStore, applyLayout]);
+  }, [activeSession, setFocusedGroupInStore, setActivePanelInStore, applyLayout, noteTabSelection]);
 
   const handleDropZoneChange = useCallback((groupId: string, zone: DropZone | null) => {
     setDropZones(prev => {

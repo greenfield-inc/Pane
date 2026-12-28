@@ -16,6 +16,8 @@ import { TodoStore } from '../todos/todoStore';
 import { activeTodoService } from '../todos/todosFeature';
 
 describe('NotifyService in-use poll', () => {
+  const publish = vi.fn();
+  const onQuestion = vi.fn();
   let idleSeconds: number;
   let reads: number;
   let service: NotifyService;
@@ -41,7 +43,8 @@ describe('NotifyService in-use poll', () => {
       rendererArguments: () => [],
       headless: true,
       machine: 'mini',
-      publish: () => {},
+      publish: publish.mockReset(),
+      onQuestion: onQuestion.mockReset(),
       sendToMachine: async () => {},
       refreshMachine: async () => {},
       idleSeconds: () => { reads += 1; return idleSeconds; },
@@ -53,6 +56,20 @@ describe('NotifyService in-use poll', () => {
     service.dispose();
     vi.unstubAllEnvs();
     vi.useRealTimers();
+  });
+
+  it('cancels only the answered phone alert even if sharing the answer fails', async () => {
+    vi.stubEnv('PANE_APPROVALS_PUSH_AFTER_MS', '1000');
+    for (const panelId of ['one', 'two']) {
+      void service.queue.ask({ question: { ui: 'approve', title: panelId }, source: { name: 'feature', agent: 'Claude', paneId: 'p1', panelId } });
+    }
+    await vi.advanceTimersByTimeAsync(10);
+    const [id, waiting] = service.queue.snapshot().queue;
+    publish.mockImplementationOnce(() => { throw new Error('offline'); });
+    service.queue.run({ type: 'answer', id, answer: { approved: true } });
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(onQuestion).toHaveBeenCalledOnce();
+    expect(onQuestion).toHaveBeenCalledWith(expect.objectContaining({ item: expect.objectContaining({ id: waiting }), open: true }));
   });
 
   it('does not read whether the computer is in use while nothing waits', async () => {

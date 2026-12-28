@@ -958,21 +958,26 @@ export class NotifyService {
     // The revision also rises on changes that never reach the shared state, such as another
     // machine's questions arriving; publishing those would echo between two machines forever.
     const key = JSON.stringify({ ...state, revision: undefined });
-    if (key === this.lastShared) return;
-    const previous = this.lastStates;
-    this.deps.publish(state);
-    this.lastShared = key;
-    this.lastStates = new Map(state.items.map(item => [item.id, ringing(item)]));
-    this.followPush(state, previous);
+    try {
+      if (key !== this.lastShared) {
+        this.deps.publish(state);
+        this.lastShared = key;
+      }
+    } finally {
+      // Local phone timers must follow the queue even when another screen misses an update.
+      this.followPush(state);
+    }
   }
 
   /**
    * The machine holding an item pushes the phone (it can't wake itself), about 90 s after the item
    * starts ringing and only if it's still waiting (D-144). Quiet and stale items never push.
    */
-  private followPush(state: NotifySharedState, previous: Map<string, boolean>): void {
+  private followPush(state: NotifySharedState): void {
     if (!this.deps.onQuestion) return;
     const onQuestion = this.deps.onQuestion;
+    const previous = this.lastStates;
+    this.lastStates = new Map(state.items.map(item => [item.id, ringing(item)]));
     for (const item of state.items) {
       if (item.state === 'info') continue;
       // Ready again is a follow-up the person started: the phone hears only when no computer is in use (D-244).

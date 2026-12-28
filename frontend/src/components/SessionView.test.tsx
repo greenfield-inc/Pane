@@ -9,6 +9,7 @@ import { useSessionStore } from '../stores/sessionStore';
 import { usePanelStore } from '../stores/panelStore';
 import { allGroups } from '../utils/panelLayout';
 import { API } from '../utils/api';
+import { SessionWorkspacePanels } from './SessionWorkspacePanels';
 import { SessionView } from './SessionView';
 import BrowserPanel from './panels/browser/BrowserPanel';
 import { requestBrowserNavigation } from './panels/browser/browserNavigation';
@@ -58,13 +59,14 @@ beforeEach(() => {
     events: {
       onNativeAppearanceUpdated: () => () => {},
       onListeningPortsChanged: () => () => {},
-      onPanelCreated: (callback: typeof created) => { created = callback; },
-      onPanelUpdated: (callback: typeof updated) => { updated = callback; },
-      onPanelDeleted: (callback: typeof deleted) => { deleted = callback; },
+      onPanelActivationRequested: () => () => {},
+      onPanelCreated: (callback: typeof created) => { created = callback; return () => {}; },
+      onPanelUpdated: (callback: typeof updated) => { updated = callback; return () => {}; },
+      onPanelDeleted: (callback: typeof deleted) => { deleted = callback; return () => {}; },
     },
     panels: { getSessionPanels, createPanel, deletePanel, setActivePanel: async () => ({ success: true }) },
     uiState: { getPaneLayout: async () => ({ success: true, data: layout }), savePaneLayout: vi.fn() },
-    invoke: async (channel: string) => channel === 'ports:list' ? { ports: [] } : false,
+    invoke: async (channel: string) => channel === 'ports:list' ? { ports: [] } : channel === 'panels:set-layout' ? { success: true } : false,
   });
   vi.spyOn(API.sessions, 'getUpstream').mockResolvedValue({ success: true, data: null });
   vi.spyOn(API.sessions, 'getRemoteBranches').mockResolvedValue({ success: true, data: ['origin/main'] });
@@ -110,7 +112,7 @@ it('reconciles the split with live changes that arrived before the first panel l
   expect(groups()[0].panelIds).toEqual(['chosen', 'extra']);
 });
 
-it('places a delayed create in the background after a newer tab selection', async () => {
+async function startCreate() {
   let finishCreate!: (panel: ToolPanel) => void;
   createPanel.mockImplementationOnce(() => new Promise(resolve => {
     finishCreate = data => resolve({ success: true, data });
@@ -118,19 +120,53 @@ it('places a delayed create in the background after a newer tab selection', asyn
   await render();
   await click('Add tool');
   await click('Browser');
+  return () => act(async () => finishCreate(tab('late')));
+}
+
+it('discards a create reply when the tab has already closed', async () => {
+  const finish = await startCreate();
+  act(() => created(tab('late')));
+  act(() => deleted({ sessionId: 's', panelId: 'late' }));
+  await finish();
+  expect(usePanelStore.getState().panels.s.map(panel => panel.id)).toEqual(['first', 'chosen', 'source']);
+  expect(groups()[0]).toMatchObject({ activePanelId: 'first', panelIds: ['first', 'chosen'] });
+});
+
+it.each(['event', 'response'])('keeps a new tab in the original split after focus moves with the %s first', async first => {
+  const finish = await startCreate();
+  act(() => {
+    window.dispatchEvent(new CustomEvent('browser-panel:page-focused', { detail: { panelId: 'source' } }));
+  });
+  expect(usePanelStore.getState().focusedGroupIds.s).toBe('right');
+  if (first === 'event') act(() => created(tab('late')));
+  await finish();
+  if (first === 'response') act(() => created(tab('late')));
+  expect(groups()[0]).toMatchObject({ activePanelId: 'first', panelIds: ['first', 'chosen', 'late'] });
+  expect(groups()[1]).toMatchObject({ activePanelId: 'source', panelIds: ['source'] });
+  expect(usePanelStore.getState().activePanels.s).toBe('source');
+});
+
+it('places a delayed create in the background after a newer tab selection', async () => {
+  const finish = await startCreate();
   await click('chosen');
-  await act(async () => finishCreate(tab('late')));
+  await finish();
   expect(groups()[0]).toMatchObject({ activePanelId: 'chosen', panelIds: ['first', 'chosen', 'late'] });
   expect(usePanelStore.getState().activePanels.s).toBe('chosen');
 });
 
-it.each(['event', 'response'])('opens a popup beside its source with the %s first and navigates back', async first => {
+it.each([
+  ['worktree', 'event'], ['worktree', 'response'], ['named Session', 'event'], ['named Session', 'response'],
+])('%s opens a popup beside its source with the %s first', async (view, first) => {
   const popup = tab('popup');
   createPanel.mockImplementationOnce(async () => {
     if (first === 'event') created(popup);
     return { success: true, data: popup };
   });
-  await act(async () => root.render(<ThemeProvider><SessionView /><BrowserPanel panel={tab('source')} isActive={false} /></ThemeProvider>));
+  const workspace = view === 'worktree' ? <SessionView /> : (
+    <SessionWorkspacePanels agentPanel={tab('first')} agentPanelIds={['first']}
+      overviewContent={() => null} changesContent={null} todosContent={null} />
+  );
+  await act(async () => root.render(<ThemeProvider>{workspace}<BrowserPanel panel={tab('source')} isActive={false} /></ThemeProvider>));
   await act(async () => {
     window.dispatchEvent(new CustomEvent('browser-panel:popup-requested', {
       detail: { sourceSessionId: 's', sourcePanelId: 'source', url: 'https://example.com' },

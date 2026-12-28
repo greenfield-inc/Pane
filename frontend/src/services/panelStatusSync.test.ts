@@ -8,6 +8,7 @@ import type { JsonValue } from '../../../shared/validation/boundaryDecoder';
 
 let status: (event: PanelAgentStatusEvent) => void;
 let deleted: (event: { panelId: string; sessionId: string }) => void;
+let activity: (event: { panelId: string; sessionId: string; status: 'idle'; lastActivityAt: string }) => void;
 let archived: (session: { id: string }) => void;
 let resync: () => void;
 let replies: Array<(value: JsonValue) => void>;
@@ -25,6 +26,7 @@ beforeEach(() => {
   vi.stubGlobal('window', { electronAPI: {
     invoke: vi.fn(() => new Promise(resolve => replies.push(resolve))),
     events: {
+      onPanelActivityStatus: (callback: typeof activity) => { activity = callback; return vi.fn(); },
       onPanelAgentStatus: (callback: typeof status) => { status = callback; return vi.fn(); },
       onSessionDeleted: (callback: typeof archived) => { archived = callback; return vi.fn(); },
       onPanelDeleted: (callback: typeof deleted) => { deleted = callback; return vi.fn(); },
@@ -75,6 +77,13 @@ describe('panel status synchronization', () => {
     expect(usePanelStore.getState().hasUnviewedCompletedActivity('s')).toBe(false);
   });
 
+  it('ignores terminal activity during teardown of an archived Pane', () => {
+    archived({ id: 's' });
+    activity({ sessionId: 's', panelId: 'p', status: 'idle', lastActivityAt: '2026-01-01T00:00:00Z' });
+    expect(usePanelStore.getState().activityStatus.p).toBeUndefined();
+    expect(usePanelStore.getState().lastActivityAt.p).toBeUndefined();
+  });
+
   it('ignores events and pending baseline rows after archive until the Pane returns', async () => {
     status(event('working'));
     resync();
@@ -85,11 +94,17 @@ describe('panel status synchronization', () => {
     status({ ...event('idle'), reason: 'exit' });
     status(event('blocked'));
     expect(usePanelStore.getState().getSessionAgentState('s')).toBe('unknown');
+  });
 
+  it('rejects a pre-archive baseline even when the Pane returns before the reply', async () => {
+    archived({ id: 's' });
     useSessionStore.getState().setSessions([{
       id: 's', name: 'Restored', worktreePath: '/repo', prompt: '', status: 'stopped',
       createdAt: '2026-01-01T00:00:00Z', output: [], jsonMessages: [],
     }]);
+    replies[0](snapshot('blocked'));
+    await flush();
+    expect(usePanelStore.getState().getSessionAgentState('s')).toBe('unknown');
     status(event('working'));
     expect(usePanelStore.getState().getSessionAgentState('s')).toBe('working');
   });
