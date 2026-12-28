@@ -620,12 +620,45 @@ describe('terminal status events', () => {
       await pollAgentStatus();
       await pollAgentStatus();
       expect(fixture.terminal.agentType).toBe('codex');
-      fixture.terminal.pty.write.mockImplementation((data: string) => { if (data === 'say hi') fixture.data('x'); });
+      fixture.terminal.pty.write.mockImplementation((data: string) => {
+        if (data === 'say hi') fixture.data('\x1b[2J\x1b[H› say hi\r\n\r\n  gpt-5.6 high\r\n  ? for shortcuts');
+      });
       vi.setSystemTime(Date.now() + 11_000);
       await pollAgentStatus();
       expect(manager.getAgentStatus('p')).toBe('idle');
       await settle(1_500);
       expect(fixture.terminal.pty.write.mock.calls.map(call => call[0])).toEqual(['say hi', '\x1b[13;5u\r']);
+    });
+
+    it.each([false, true])('checks the live Claude box before submitting a Codex wrapper message (exited: %s)', async exited => {
+      const fixture = attachWrapper('say hi');
+      Object.assign(customState, {
+        agentType: 'codex', agentDetection: 'declared', launchMode: 'wrapped', initialInputSubmitStrategy: 'codex-ctrl-enter',
+      });
+      fixture.terminal.agentType = 'codex';
+      // Keep the emulator's existing data listener when the launch adds its CLI-ready listener.
+      fixture.terminal.pty.onData = () => ({ dispose() {} });
+      await manager.relaunchInShell('p');
+      fixture.terminal.pty.write.mockClear();
+      fixture.data('› ');
+      await pollAgentStatus();
+      vi.setSystemTime(Date.now() + 11_000);
+      await pollAgentStatus();
+      await settle(100);
+      expect(fixture.terminal.pty.write).not.toHaveBeenCalled();
+
+      fixture.data(`\x1b[2J\x1b[H${rule}\r\n❯ \r\n${rule}\r\n`);
+      await pollAgentStatus();
+      await pollAgentStatus();
+      expect(manager.getTerminalSnapshot('p')).toMatchObject({ agentType: 'claude' });
+      expect(customState).toMatchObject({ agentDetection: 'screen', launchCommand: 'agent-farm run greenfield/planner:opus' });
+      fixture.terminal.pty.write.mockImplementation((data: string) => {
+        if (data === 'say hi') fixture.data(exited ? '\r\nPS C:\\repo> ' : `\x1b[2J\x1b[H${rule}\r\n❯ say hi\r\n${rule}`);
+      });
+      vi.setSystemTime(Date.now() + 11_000);
+      await pollAgentStatus();
+      await settle();
+      expect(fixture.terminal.pty.write.mock.calls.map(call => call[0])).toEqual(exited ? ['say hi'] : ['say hi', '\r']);
     });
 
     it('never types the message when no supported agent appears, and records why', async () => {

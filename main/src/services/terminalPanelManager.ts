@@ -60,7 +60,7 @@ import { hasConfiguredCodexScreen, piComposer } from '../ipc/runpaneComposerEvid
 import { runpaneWaits, terminalMidTurn, terminalRestsWithBackgroundWork } from './agentStatus/midTurn';
 import type { TerminalWorkerEvidence } from './sessionWorkers';
 import { blockedPromptKey, blockedScreenLines, detectAgentState } from './agentStatus/manifestEngine';
-import { CLAUDE_MANIFEST, CODEX_MANIFEST, PI_MANIFEST, getManifestForAgent } from './agentStatus/manifests';
+import { CLAUDE_MANIFEST, CODEX_MANIFEST, CURSOR_MANIFEST, PI_MANIFEST, getManifestForAgent } from './agentStatus/manifests';
 import { syncClaudeTabTitle } from './claudeTabTitle';
 import { detectionFromProgramStatus, programStatusQueryReply } from './agentStatus/programStatus';
 import { paneStartsAgent, prefersBundledConpty, spawnOnBundledConpty, withoutConsoleQueryAnswers } from '../ptyHost/bundledConpty';
@@ -203,6 +203,7 @@ const QUIT_TEARDOWN_TIMEOUT_MS = 8000;
 export const MAX_RESTORE_PAYLOAD_SIZE = 512 * 1024;
 
 import {
+  CLI_AGENT_TYPES,
   CliAgentType,
   isShellProcessName,
   isVersionedExecutableName,
@@ -212,7 +213,7 @@ import {
   resolveAgentTypeFromProcessName,
 } from './agents/agentIdentity';
 import { readPanelAgentReport } from './agentReport';
-import { agentFrameOnScreen, claudeFolderTrustKey, detectAgentComposer, detectAgentFromScreen, showsCodexSecurityBanner } from './agents/agentScreenSignature';
+import { agentFrameOnScreen, claudeFolderTrustKey, detectAgentComposer, detectAgentFromScreen, isRule, showsCodexSecurityBanner } from './agents/agentScreenSignature';
 import { readForegroundExecutablePath, readForegroundGroupMembers, readForegroundProcessGroup, readShellsWithJobs, type ForegroundGroup, typedAtPrompt } from '../utils/foregroundProcess';
 import { buildCursorLaunchCommand, createCursorReadyDetector, extractCursorChatId } from './agents/cursorLaunch';
 import { assertDirectOpenCodeLaunchCommand, extractOpenCodeSessionId, openCodeSessionLaunchError, resolveOpenCodeLaunchCommand } from './agents/opencodeLaunch';
@@ -322,6 +323,7 @@ export interface TerminalPanelSnapshot {
   alternateScreenBuffer: string;
   /** Plain text for the current emulated viewport. */
   screenText?: string;
+  shellPromptRow?: number;
   isAlternateScreen: boolean;
   activityStatus: 'active' | 'idle';
   lastActivityTime: string;
@@ -529,7 +531,7 @@ interface TerminalProcess {
   lastOutputFlushAt?: number;
   /** `performance.now()` of the first read buffered after a quiet spell; that output goes out within one interval of it. */
   quietOutputSince?: number;
-  /** Foreground-process and screen evidence gathered while `agentType` is unresolved. */
+  /** Foreground and screen evidence until a launch's agent is confirmed. */
   agentProbe?: AgentProbe;
   /** The agent showed its own working signal since it last went idle. */
   workedVisibly?: boolean;
@@ -642,6 +644,48 @@ interface AgentProbe {
   screenMatches: number;
   processName?: string;
   executableLookupInFlight?: boolean;
+}
+
+/** An agent typed into a dock shell also gets launchMode wrapped, but has no launch command. */
+export function isWrappedLaunch(panel: ToolPanel): boolean {
+  const state = terminalCustomState(panel.state);
+  return state.launchMode === 'wrapped' && Boolean(state.initialCommand);
+}
+
+const CODEX_AGENT = 'codex';
+
+/** A wrapper can run a different agent on each launch. A lone prompt glyph is also a shell theme. */
+export function wrappedComposerAgent(frame: Pick<TerminalPanelSnapshot, 'screenText' | 'shellPromptRow'>, foreground?: TerminalForegroundProcess): CliAgentType | undefined {
+  if (foreground?.isShell) return undefined;
+  const text = frame.screenText ?? '';
+  const screen = frame.shellPromptRow === undefined ? text : text.split('\n').slice(frame.shellPromptRow + 1).join('\n');
+  if (!screen.trim() || endsAtShellPrompt(screen)) return undefined;
+  const lines = screen.split('\n').map(line => line.trim()).filter(Boolean);
+  const last = lines.at(-1) ?? '';
+  // A shell can echo the same text after the same glyph. Require independent evidence before Enter.
+  if (hasConfiguredCodexScreen(screen) || /^›\s+Ask Codex to do anything[.!]?$/iu.test(last)
+    || (resolveAgentTypeFromProcessName(foreground?.name) === CODEX_AGENT && /^›\s+\S/u.test(last))
+    || (CODEX_FOOTER.test(last) && /^\s*›(?:\s|$)/mu.test(screen))) {
+    return detectAgentComposer(screen, CODEX_AGENT).isPresent ? CODEX_AGENT : undefined;
+  }
+  const signature = detectAgentFromScreen(screen);
+  const claudeFooter = /^(?:\? for shortcuts|⏵⏵ (?:bypass permissions|auto mode|accept edits) on)|shift\+tab to cycle/iu.test(last);
+  if (signature && getManifestForAgent(signature) === CLAUDE_MANIFEST
+    && (isRule(last) || (claudeFooter && isRule(lines.at(-2))))
+    && detectAgentComposer(screen, signature).isPresent) return signature;
+  // Cursor and the typed-message agents identify their input boxes in their status manifests.
+  return CLI_AGENT_TYPES.find(agent => {
+    const manifest = getManifestForAgent(agent);
+    if (manifest === CLAUDE_MANIFEST || manifest === CODEX_MANIFEST) return false;
+    if (manifest === CURSOR_MANIFEST) {
+      let row = lines.length - 1;
+      if (/^(?:[A-Z]:[\\/]|[~/]).* \| .+/iu.test(last)) row--;
+      if (/^▀{3,}$/u.test(lines[row])) row--;
+      if (!/^[→⌆]\s+(?:Add a follow-up|Plan, search, build anything)$/iu.test(lines[row])) return false;
+    }
+    if (manifest === PI_MANIFEST && piComposer(screen) === undefined) return false;
+    return detectAgentState(manifest, { screen, oscTitle: '', oscProgress: '' }).matchedRuleId === 'idle_composer';
+  });
 }
 
 /** The program in the foreground of a panel's PTY, when the platform can tell. */
@@ -1227,7 +1271,8 @@ export class TerminalPanelManager extends EventEmitter {
       }
 
       // A detected Codex submits with its own sequence, whatever was stored at create.
-      const submitStrategy = terminal.agentType === 'codex' ? 'codex-ctrl-enter' : delivery.submitStrategy;
+      const submitStrategy = !terminal.agentType ? delivery.submitStrategy
+        : terminal.agentType === CODEX_AGENT ? 'codex-ctrl-enter' : 'enter';
       console.log(`[TerminalPanelManager] Starting message writing for panel ${panelId}: ${this.startingMessageFields(terminal, {
         bytes: Buffer.byteLength(delivery.input, 'utf8'),
         submit: submitStrategy,
@@ -1277,7 +1322,7 @@ export class TerminalPanelManager extends EventEmitter {
     const held = terminal.heldInitialInput;
     if (!held) return;
     const status = this.agentStatusMonitor.getState(terminal.panelId);
-    if (!terminal.agentType) {
+    if (!terminal.agentType || terminal.agentProbe) {
       const now = Date.now();
       if (status === 'blocked') held.since = now;
       if (now - held.since < HELD_INPUT_AGENT_WINDOW_MS) return;
@@ -1433,11 +1478,24 @@ export class TerminalPanelManager extends EventEmitter {
     submitStrategy: NonNullable<TerminalPanelState['initialInputSubmitStrategy']>,
   ): Promise<void> {
     const text = stripTrailingNewlines(normalizePromptNewlines(input));
+    const panel = panelManager.getPanel(terminal.panelId);
+    const wrapped = panel && isWrappedLaunch(panel);
+    const agent = terminal.agentType;
+    const lostComposer = () => wrapped && (!agent
+      || wrappedComposerAgent(terminal.screenEmulator?.state ?? {}, this.getForegroundProcess(terminal.panelId)) !== agent);
+    if (lostComposer()) {
+      await this.markInitialInputError(terminal.panelId, 'The agent input box disappeared before Pane could type the starting message.');
+      return;
+    }
     const generation = terminal.outputGeneration;
     this.writeToTerminal(terminal.panelId, isLongPrompt(text) && terminal.bracketedPasteMode ? bracketedPaste(text) : text);
     const isCodex = submitStrategy === 'codex-ctrl-enter';
     await this.waitForInputSettle(terminal, generation, isCodex ? CODEX_INPUT_SETTLE_MIN_MS : CLAUDE_INPUT_SETTLE_MIN_MS);
     if (this.terminals.get(terminal.panelId) !== terminal || terminal.destroying) return;
+    if (lostComposer()) {
+      await this.markInitialInputError(terminal.panelId, 'The agent input box disappeared after Pane typed the starting message, so Pane did not press Enter.');
+      return;
+    }
     if (this.showsQuestion(terminal.panelId, undefined, text)) {
       const label = agentLabel(terminal.agentType ?? '');
       console.warn(`[TerminalPanelManager] Starting message not submitted for panel ${terminal.panelId}: ${label} opened a question`);
@@ -2237,7 +2295,7 @@ export class TerminalPanelManager extends EventEmitter {
     terminal.launchedCommand = launch.commandToRun;
     this.watchRelaunch(terminal);
     // The saved state now says not ready; the relaunched agent must say ready again.
-    if (launch.isCliCommand) this.armCliReadySignal(terminal, launch.customState.agentType);
+    if (launch.isCliCommand) this.armCliReadySignal(terminal, launch.customState);
   }
 
   /**
@@ -2245,7 +2303,9 @@ export class TerminalPanelManager extends EventEmitter {
    * once the agent first draws, or after 10 s regardless. Armed for every
    * launch of the command, including a relaunch in the same shell.
    */
-  private armCliReadySignal(terminalProcess: TerminalProcess, agentType: CliAgentType | undefined): void {
+  private armCliReadySignal(terminalProcess: TerminalProcess, launch: TerminalPanelState): void {
+    const agentType = launch.launchMode === 'wrapped' ? undefined : launch.agentType;
+    if (launch.launchMode === 'wrapped') terminalProcess.agentProbe = { screenMatches: 0 };
     const panelId = terminalProcess.panelId;
     const ptyProcess = terminalProcess.pty;
     let cliReadySignaled = false;
@@ -3069,7 +3129,7 @@ export class TerminalPanelManager extends EventEmitter {
 
           // For CLI tool terminals, signal the frontend when the CLI responds
           if (isCliCommand) {
-            this.armCliReadySignal(terminalProcess, launchResolution.customState.agentType);
+            this.armCliReadySignal(terminalProcess, launchResolution.customState);
           } else if (initialInput) {
             // A command Pane does not know yet may be a wrapper: its message waits for an identified agent.
             this.holdInitialInput(panelId);
@@ -3784,6 +3844,7 @@ export class TerminalPanelManager extends EventEmitter {
       scrollbackBuffer: terminal.scrollbackBuffer,
       alternateScreenBuffer: terminal.alternateScreenBuffer,
       screenText: terminal.screenEmulator?.state.screenText,
+      shellPromptRow: terminal.screenEmulator?.state.shellPromptRow,
       isAlternateScreen: terminal.screenEmulator?.state.isAlternateScreen ?? terminal.isAlternateScreen,
       activityStatus: this.deriveActivityStatus(panelId),
       lastActivityTime: terminal.lastActivity.toISOString(),
@@ -3997,7 +4058,7 @@ export class TerminalPanelManager extends EventEmitter {
         // The emulator only pushes a new object when the screen changed, so an
         // idle panel reuses its last detection instead of rescanning.
         const screen = emulator.state;
-        if (!terminal.agentType) this.detectForegroundAgent(terminal, screen);
+        if (!terminal.agentType || terminal.agentProbe) this.detectForegroundAgent(terminal, screen);
         else this.forgetExitedAgent(terminal);
         const manifest = getManifestForAgent(terminal.agentType);
         let detection = terminal.lastStatusScan?.screen === screen ? terminal.lastStatusScan.detection : null;
@@ -4548,7 +4609,8 @@ export class TerminalPanelManager extends EventEmitter {
       probe.screenMatches = 0;
       return;
     }
-    let screenAgent = probe.screen === screen ? probe.screenAgent : detectAgentFromScreen(screen.screenText);
+    let screenAgent = probe.screen === screen ? probe.screenAgent
+      : terminal.agentType ? wrappedComposerAgent(screen) : detectAgentFromScreen(screen.screenText);
     if (terminal.leftAgentFrame !== undefined && probe.screen !== screen) {
       const frame = agentFrameOnScreen(screen.screenText);
       if (frame !== undefined && terminal.leftAgentFrame.endsWith(frame)) screenAgent = undefined;
@@ -4588,7 +4650,7 @@ export class TerminalPanelManager extends EventEmitter {
     probe.executableLookupInFlight = true;
     this.readForegroundExecutable(terminal.pty.pid)
       .then((executablePath) => {
-        if (this.terminals.get(terminal.panelId) !== terminal || terminal.destroying || terminal.agentType) return;
+        if (this.terminals.get(terminal.panelId) !== terminal || terminal.destroying || terminal.agentProbe !== probe) return;
         const agentType = resolveAgentTypeFromExecutablePath(executablePath);
         if (agentType) this.applyDetectedAgent(terminal, agentType, 'process');
       })
