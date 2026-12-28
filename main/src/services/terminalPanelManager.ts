@@ -2637,12 +2637,14 @@ export class TerminalPanelManager extends EventEmitter {
     if (directories?.folders.length) {
       projectEnv.env.PANE_EXTRA_DIRECTORIES = JSON.stringify(directories.folders);
       if (sessionState.launchMode === 'wrapped' || sessionState.preserveLaunchCommand || effectiveCustomResume(sessionState)) {
-        projectEnv.warnings.push('This launcher manages its own folder access. Extra paths are in PANE_EXTRA_DIRECTORIES.');
+        projectEnv.warnings.push('This launcher controls folder access. Pane shares paths through PANE_EXTRA_DIRECTORIES.');
       } else {
         const agent = sessionState.agentType ?? resolveAgentTypeFromCommand(agentCommand);
         const config = agent && agentConfig(agent);
         if (!config?.terminal.editableDirectoryFlag && !config?.chat?.adapter?.sessionFolderSettingsMeta) {
-          projectEnv.warnings.push('This agent has no extra folder flag in Pane. Paths are in PANE_EXTRA_DIRECTORIES.');
+          projectEnv.warnings.push('Pane can only share paths with this agent through PANE_EXTRA_DIRECTORIES. The agent controls folder access.');
+        } else if (config.terminal.editableDirectoryFlag && directories.folders.some(folder => !folder.editable)) {
+          projectEnv.warnings.push('Pane shares read-only folder paths through PANE_EXTRA_DIRECTORIES. Pane cannot enforce read-only access for this agent.');
         }
       }
     }

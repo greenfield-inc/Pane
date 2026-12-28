@@ -14,6 +14,13 @@ describe('project folder access', async () => {
     { path: "\\\\wsl.localhost\\Ubuntu\\home\\me\\it's shared", editable: true },
   ], { wsl_enabled: true, wsl_distribution: 'Ubuntu' });
 
+  it('preserves trailing spaces in POSIX grants and rejects a literal backslash before launch', async () => {
+    const project = { wsl_enabled: true, wsl_distribution: 'Ubuntu' };
+    const paths = await projectDirectories([{ path: '/shared/lib ', editable: true }], project);
+    expect(terminalFolderAccess('codex', 'codex', 'codex', paths, 'bash', true).command).toBe("codex --add-dir '/shared/lib '");
+    await expect(projectDirectories([{ path: '/shared/a\\b' }], project)).rejects.toThrow('backslashes');
+  });
+
   it('passes only writable roots to a WSL terminal and leaves the launch prompt last', () => {
     const command = terminalFolderAccess('codex', 'codex --yolo', "codex --yolo 'go'", folders, 'powershell', true).command;
     expect(command).toBe("codex --add-dir '/home/me/it'\\''s shared' --yolo 'go'");
