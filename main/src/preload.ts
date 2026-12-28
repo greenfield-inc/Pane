@@ -528,6 +528,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     answer: (panelId: string, questionId: string, response: ChatTabAnswer) => invokeIpc('chat-tab:answer', panelId, questionId, response),
     restart: (panelId: string) => invokeIpc('chat-tab:restart', panelId),
     conversations: (panelId: string) => invokeIpc('chat-tab:conversations', panelId),
+    editMessage: (panelId: string, generation: number, messageId: string, text: string) => invokeIpc('chat-tab:edit-message', panelId, generation, messageId, text),
     resume: (panelId: string, sessionId: string) => invokeIpc('chat-tab:resume', panelId, sessionId),
     dismissBanner: (panelId: string) => invokeIpc('chat-tab:dismiss-banner', panelId),
     files: (panelId: string, query: string) => invokeIpc('chat-tab:files', panelId, query),

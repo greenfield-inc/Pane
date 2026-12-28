@@ -34,7 +34,9 @@ async function mount(draft = '', options: { canAttachImages?: boolean; status?: 
   const eventListeners = new Set<(event: ChatTabEvent) => void>();
   let deferredGet: (() => Promise<ChatTabView>) | undefined;
   const unused = async (): Promise<never> => { throw new Error('Unexpected chat action'); };
+  const editMessage = vi.fn(async (_id: string, _generation: number, _message: string, _text: string) => {});
   const client: ChatTabClient = {
+    editMessage,
     get: async () => (deferredGet ? deferredGet() : { ...view }),
     agents: async () => [],
     onState: callback => { stateListeners.add(callback); return () => { stateListeners.delete(callback); }; },
@@ -67,8 +69,48 @@ async function mount(draft = '', options: { canAttachImages?: boolean; status?: 
     return event.defaultPrevented;
   };
   const emitEvent = (event: ChatTabEvent) => eventListeners.forEach(listener => listener(event));
-  return { client, view, viewer, box, press, send, emitState, emitEvent, deferNextGet };
+  return { client, view, viewer, box, press, send, editMessage, emitState, emitEvent, deferNextGet };
 }
+
+it('offers edits only at idle fork points and keeps both drafts when the agent refuses', async () => {
+  const { editMessage, view, viewer, box, send, emitState } = await mount('Unsent draft');
+  view.transcript!.messages = [
+    { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'No fork here' }] },
+    { id: 'u2', role: 'user', editable: true, parts: [{ type: 'text', text: 'Original question' }] },
+  ];
+  await act(async () => viewer.refresh());
+  const buttons = () => document.querySelectorAll<HTMLButtonElement>('button[aria-label="Edit and continue"]');
+  expect(buttons()).toHaveLength(0);
+  view.canEditMessages = true;
+  emitState();
+  expect(buttons()).toHaveLength(1);
+  view.status = 'working';
+  emitState();
+  expect(buttons()).toHaveLength(0);
+  view.status = 'idle';
+  emitState();
+  act(() => buttons()[0].click());
+  const dialog = document.querySelector('dialog[aria-label="Edit and continue"]')!;
+  const input = dialog.querySelector('textarea')!;
+  expect(input.value).toBe('Original question');
+  expect(dialog.textContent).toContain('Files stay as they are');
+  expect(dialog.textContent).toContain('Use /resume to reopen the original, including later messages');
+  expect(editMessage).not.toHaveBeenCalled();
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'New question');
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  });
+  const submit = dialog.querySelectorAll('button')[1];
+  editMessage.mockRejectedValueOnce(new Error('Cannot fork here'));
+  await act(async () => submit.click());
+  expect(dialog.textContent).toContain('Cannot fork here');
+  expect(input.value).toBe('New question');
+  expect(box.value).toBe('Unsent draft');
+  await act(async () => submit.click());
+  expect(editMessage).toHaveBeenLastCalledWith('chat', 1, 'u2', 'New question');
+  expect(dialog.isConnected).toBe(false);
+  expect(send).not.toHaveBeenCalled();
+});
 
 it('shows a streamed reply in order while keeping the next draft ready to send', async () => {
   const { box, view, emitState, emitEvent } = await mount('Next question', { status: 'working' });

@@ -173,6 +173,7 @@ export class RemoteRuntimeAdapter {
     answer: (panelId, questionId, response) => this.invoke('chat-tab:answer', [panelId, questionId, response]),
     restart: panelId => this.invoke('chat-tab:restart', [panelId]),
     conversations: async panelId => decodeChatConversations(await this.invoke('chat-tab:conversations', [panelId])),
+    editMessage: (panelId, generation, messageId, text) => this.invoke('chat-tab:edit-message', [panelId, generation, messageId, text]),
     resume: (panelId, sessionId) => this.invoke('chat-tab:resume', [panelId, sessionId]),
     dismissBanner: panelId => this.invoke('chat-tab:dismiss-banner', [panelId]),
     files: async (panelId, query) => decodeChatFiles(await this.invoke('chat-tab:files', [panelId, query])),

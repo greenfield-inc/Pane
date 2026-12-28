@@ -1758,6 +1758,82 @@ describe('chat tab manager', () => {
   });
 });
 
+describe('editing a sent message', () => {
+  it('forks at the selected live message, keeps later turns reachable and can edit a replay', async () => {
+    const { manager, store, directory } = harness(undefined, { SCRIPTED_AGENT_FORK: '1' });
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    const original = store.state('p1')!.acpSessionId!;
+    const view = () => decodeChatTabView(manager.view('p1'));
+    for (const text of ['first', 'second', 'third']) {
+      manager.send('p1', { operationId: text, text });
+      await expect.poll(() => view().status).toBe('idle');
+    }
+    const { generation, transcript } = view();
+    expect(transcript!.messages.filter(message => message.editable).map(message => message.id)).toEqual(['user:second', 'user:third']);
+    await manager.editMessage('p1', generation, 'user:second', 'revised');
+    await expect.poll(() => replyText(view())).toBe('You said: first|You said: revised');
+    expect(userTexts(view())).toEqual(['first', 'revised']);
+    await expect(manager.editMessage('p1', generation, 'user:third', 'stale')).rejects.toMatchObject({ code: 'CHAT_EDIT_STALE' });
+    expect((await manager.conversations('p1'))[0]).toMatchObject({ sessionId: original, title: 'Original before edit: first' });
+    await manager.resume('p1', original);
+    expect(userTexts(view())).toEqual(['first', 'second', 'third']);
+    const replay = view().transcript!.messages.filter(message => message.editable);
+    await manager.editMessage('p1', view().generation, replay[1].id, 'new second');
+    await expect.poll(() => replyText(view())).toBe('You said: first|You said: new second');
+  }, 30_000);
+
+  it('returns to the source instead of sending into an empty chat if the fork cannot load', async () => {
+    const { manager, store, directory } = harness(undefined, { SCRIPTED_AGENT_FORK: 'missing' });
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    const source = store.state('p1')!.acpSessionId;
+    for (const text of ['first', 'second']) {
+      manager.send('p1', { operationId: text, text });
+      await expect.poll(() => manager.view('p1').status).toBe('idle');
+    }
+    await expect(manager.editMessage('p1', manager.view('p1').generation, 'user:second', 'replacement')).rejects.toMatchObject({ code: 'CHAT_CONVERSATION_NOT_FOUND' });
+    expect(store.state('p1')!.acpSessionId).toBe(source);
+    expect(userTexts(manager.view('p1'))).toEqual(['first', 'second']);
+    expect(manager.view('p1').queue).toEqual([]);
+  }, 20_000);
+
+  it('copies only earlier skill messages as typed and keeps the original reachable without a list', async () => {
+    const { manager, store, directory } = harness(undefined, { SCRIPTED_AGENT_FORK: '1', SCRIPTED_AGENT_SKILLS: '1', SCRIPTED_AGENT_LIST_FAILS: '1' });
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    const source = store.state('p1')!.acpSessionId;
+    for (const [operationId, text] of [['a', 'First this, then $simplify two'], ['b', 'Replace me'], ['c', 'Later, $simplify two']]) {
+      manager.send('p1', { operationId, text });
+      await expect.poll(() => manager.view('p1').status).toBe('idle');
+    }
+    await manager.editMessage('p1', manager.view('p1').generation, 'user:b', 'New plan');
+    await expect.poll(() => manager.view('p1').status).toBe('idle');
+    expect(userTexts(manager.view('p1'))).toEqual(['First this, then $simplify two', 'New plan']);
+    expect(await manager.conversations('p1')).toEqual([{ sessionId: source, title: 'Original before edit' }]);
+  }, 20_000);
+
+  it('keeps the source usable after a rejected fork and refuses edits during a turn', async () => {
+    const { manager, store, directory } = harness(undefined, { SCRIPTED_AGENT_FORK: 'reject' });
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    const view = () => manager.view('p1');
+    const edit = () => manager.editMessage('p1', view().generation, 'user:b', 'replacement');
+    for (const text of ['a', 'b']) {
+      manager.send('p1', { operationId: text, text });
+      await expect.poll(() => view().status).toBe('idle');
+    }
+    const before = view().transcript;
+    await expect(edit()).rejects.toMatchObject({ code: 'CHAT_FORK_FAILED' });
+    expect(view().transcript).toEqual(before);
+    manager.send('p1', { operationId: 'slow', text: 'slow' });
+    await expect(edit()).rejects.toMatchObject({ code: 'CHAT_EDIT_BUSY' });
+    await manager.cancel('p1');
+    await expect.poll(() => view().status).toBe('idle');
+    expect(userTexts(view())).toEqual(['a', 'b', 'slow']);
+  }, 15_000);
+});
+
 describe('past conversations: most recent, the picker and /resume (D-282)', () => {
   /** Starts a tab, has one exchange in it, and closes it; returns its conversation. */
   async function converse(manager: ChatTabManager, store: MemoryStore, directory: string, panelId: string, text: string): Promise<string> {
