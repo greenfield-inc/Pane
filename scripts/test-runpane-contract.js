@@ -6341,6 +6341,9 @@ async function checkOverviewReportsAndLocks() {
       missing: false,
       panels: [{ panelId: 'panel-a', title: 'Claude Code', agentType: 'claude', state: 'idle', initialized: true }],
       report,
+    }, {
+      paneId: 'pane-b', name: 'Build', archived: false, missing: false, panels: [],
+      machine: { id: 'vm', label: 'VM', state: 'unreachable', reason: 'The overview request timed out.' },
     }],
     activity: [],
     refreshedAt: at,
@@ -6366,6 +6369,7 @@ async function checkOverviewReportsAndLocks() {
   }
   const text = printed.join('\n');
   assertIncludes(text, 'report ready pr#747 fc5dce9 (panel panel-a');
+  assertIncludes(text, 'Build (VM): unreachable: The overview request timed out.');
   assertIncludes(text, 'lock testing-account');
 
   // An OpenCode Session reads like any other; older Pane versions send no opencode panel id.
@@ -6379,6 +6383,7 @@ async function checkOverviewReportsAndLocks() {
   try {
     assert.strictEqual(await runSessionsOverview(parseRunpaneArgs(['sessions', 'overview', '--session', 'Release QA', '--json'])), 0);
     assert.deepStrictEqual(JSON.parse(printed.join('\n')).session.panelIds.opencode, 'orch-opencode');
+    assert.strictEqual(JSON.parse(printed.join('\n')).panes[1].machine.reason, 'The overview request timed out.');
   } finally {
     daemonClient.invokeDaemon = originalInvokeDaemon;
     console.log = originalConsoleLog;
@@ -6395,6 +6400,7 @@ local_control.invoke_daemon = lambda channel, args, **kwargs: overview
 local_control.run_sessions_overview(parse_args(["sessions", "overview", "--session", "Release QA"]))
 `, JSON.stringify(overview));
   assertIncludes(pythonText, 'report ready pr#747 fc5dce9 (panel panel-a');
+  assertIncludes(pythonText, 'Build (VM): unreachable: The overview request timed out.');
   assertIncludes(pythonText, 'lock testing-account');
 
   // Each panel carries its own report; a JSON object summary also comes back as `data`, as given.

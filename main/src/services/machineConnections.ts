@@ -17,6 +17,8 @@ import { SESSION_GROUP_CHANNELS } from '../../../shared/types/sessionGroups';
 import { SESSION_MOVE_CHANNELS } from '../../../shared/types/sessionMove';
 import { agentReportFields } from './workspaceJournalSchema';
 import type { RemoteMachineAccess } from './orchestrationSessionManager';
+import type { DaemonHostServices } from '../ipc/types';
+import { RemoteMemberEvents } from './remoteMemberEvents';
 import { readingMachines } from '../daemon/readingMachines';
 import { withTimeoutFallback } from '../utils/withTimeout';
 import { STALE_STREAM_TIMEOUT_MS } from '../../../shared/remoteClient/recoveryCycle';
@@ -71,7 +73,7 @@ export interface MachineConnectionsDeps {
   /** Readies a route before it is dialed, and saves what a computer reports about itself; the remote client controller's. */
   routes?: {
     prepare(route: RemoteRouteCandidate): Promise<RemotePaneConnectionProfile>;
-    saveReport(computerId: string, routeId: string | undefined, report: ComputerRoutesReport): Promise<void>;
+    saveReport?(computerId: string, routeId: string | undefined, report: ComputerRoutesReport): Promise<void>;
   };
   /**
    * Marks a saved computer as the person's own when its Tailscale owner is this computer's login (D-500).
@@ -181,9 +183,26 @@ export class MachineConnections {
   private readonly createClient: CreateMachineClient;
   private readonly onConfigUpdated = () => this.refresh();
   private stopRetryOnArrival: (() => void) | null = null;
+  private stopMembers?: () => void;
 
   constructor(private readonly deps: MachineConnectionsDeps) {
     this.createClient = deps.createClient ?? ((profile, options) => new RemotePaneClient(profile, options));
+  }
+
+  /** Subscribe before opening streams so the first connection catches up on missed reports. */
+  followSessionMembers({ orchestrationSessionManager: sessions, workspaceJournal: journal }: DaemonHostServices): void {
+    if (!sessions || !journal) return;
+    const events = new RemoteMemberEvents({
+      machines: { subscribe: listener => this.subscribe(listener), invoke: (id, channel, args) => this.invokeOn(id, channel, args) },
+      journal,
+      members: sessions,
+    });
+    const unsubscribe = events.start();
+    sessions.setRemoteMachines(remoteMachineAccess(this));
+    this.stopMembers = () => {
+      unsubscribe();
+      sessions.setRemoteMachines(undefined);
+    };
   }
 
   start(): void {
@@ -195,6 +214,8 @@ export class MachineConnections {
   }
 
   async stop(): Promise<void> {
+    this.stopMembers?.();
+    this.stopMembers = undefined;
     this.deps.configManager.off('config-updated', this.onConfigUpdated);
     this.stopRetryOnArrival?.();
     this.stopRetryOnArrival = null;
@@ -476,7 +497,7 @@ export class MachineConnections {
         },
         onConnectionStateChange: (status, _error, metadata) => {
           if (!isCurrent()) return;
-          if (metadata?.hostRoutes) void this.deps.routes?.saveReport(id, metadata.routeId, metadata.hostRoutes);
+          if (metadata?.hostRoutes) void this.deps.routes?.saveReport?.(id, metadata.routeId, metadata.hostRoutes);
           const moved = metadata?.routeId !== undefined && machine.state.routeId !== metadata.routeId;
           if (metadata?.routeId && moved) { machine.state.routeId = metadata.routeId; this.emitMachines(); }
           const arrived = status === 'connected' && (machine.state.status !== 'online' || moved);
@@ -836,14 +857,11 @@ export function remoteMachineAccess(machines: MachineConnections): RemoteMachine
     forwardsReports: machineId => machines.machineState(machineId)?.workspaceEntries,
     readPane: async (machineId, paneId) => {
       const state = machines.machineState(machineId);
-      if (!state || state.status === 'offline') return 'unreachable';
+      if (!state) return 'no-route';
+      if (state.status === 'offline') return 'offline';
       if (state.workspaceEntries === false) return 'older-pane';
-      try {
-        const result = decodeBoundary(await machines.invokeOn(machineId, 'runpane:panes:overview', [{ paneId }], MEMBER_READ_TIMEOUT_MS), paneOverviewResultSchema);
-        return result.pane;
-      } catch {
-        return 'unreachable';
-      }
+      const result = decodeBoundary(await machines.invokeOn(machineId, 'runpane:panes:overview', [{ paneId }], MEMBER_READ_TIMEOUT_MS), paneOverviewResultSchema);
+      return result.pane;
     },
   };
 }

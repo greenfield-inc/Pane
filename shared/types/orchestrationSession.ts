@@ -422,7 +422,7 @@ export interface OrchestrationPaneOverview {
    * rest of the row is what was known when it joined. `older-pane`: its Pane predates remote
    * members, so its reports don't reach this computer until it is updated.
    */
-  machine?: OrchestrationMemberMachine & { state: 'online' | 'unreachable' | 'older-pane' };
+  machine?: OrchestrationMemberMachine & { state: 'online' | 'unreachable' | 'older-pane'; reason?: string };
   /** The Pane's pull request as the host's PR watch last read it. Absent with none watched, or from an older Pane. */
   pr?: OrchestrationPanePr;
 }

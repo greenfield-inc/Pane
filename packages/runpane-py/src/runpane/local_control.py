@@ -375,7 +375,12 @@ def run_sessions_overview(parsed: Any) -> int:
     session = result.get("session") or {}
     print(f"{session.get('name')}: {result.get('status')}")
     for pane in result.get("panes", []):
-        if pane.get("missing"):
+        machine = pane.get("machine") or {}
+        if machine.get("state") == "unreachable":
+            details = "unreachable" + (f": {machine['reason']}" if machine.get("reason") else "")
+        elif machine.get("state") == "older-pane":
+            details = machine.get("reason") or "Update Pane on the remote machine to receive reports."
+        elif pane.get("missing"):
             details = "missing"
         elif pane.get("archived"):
             details = "archived"
@@ -384,7 +389,8 @@ def run_sessions_overview(parsed: Any) -> int:
                 f"{panel.get('title')}={panel.get('state') if panel.get('type', 'terminal') == 'terminal' else panel.get('type')}"
                 for panel in pane.get("panels", [])
             ) or "no panels"
-        print(f"  {pane.get('name')}: {details}")
+        location = f" ({machine['label']})" if machine.get("label") else ""
+        print(f"  {pane.get('name')}{location}: {details}")
         panels = pane.get("panels", [])
         report = pane.get("report")
         if any(panel.get("report") for panel in panels):

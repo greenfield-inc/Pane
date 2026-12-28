@@ -72,11 +72,12 @@ export class RemoteMemberEvents {
   /** Live entries held while that machine's catch-up runs, recorded after it. */
   private readonly held = new Map<string, Received[]>();
   private readonly rerun = new Set<string>();
+  private stopped = false;
 
   constructor(private readonly deps: RemoteMemberEventsDeps) {}
 
   start(): () => void {
-    return this.deps.machines.subscribe(event => {
+    const unsubscribe = this.deps.machines.subscribe(event => {
       if (event.type === 'resync' && event.machineId !== LOCAL_MACHINE_ID) void this.catchUp(event.machineId);
       if (event.type !== 'event' || event.channel !== 'workspace:entry' || event.machineId === LOCAL_MACHINE_ID) return;
       const [rawEntry, rawEpoch] = event.args;
@@ -88,6 +89,12 @@ export class RemoteMemberEvents {
       if (held) held.push(received);
       else this.record(event.machineId, received);
     });
+    return () => {
+      unsubscribe();
+      this.stopped = true;
+      this.held.clear();
+      this.rerun.clear();
+    };
   }
 
   /** Reads what the machine journalled for this computer's members since the newest entry recorded from it. */
@@ -123,6 +130,8 @@ export class RemoteMemberEvents {
         paneIds,
         kinds: [...REMOTE_MEMBER_KINDS],
       }]), waitResultSchema);
+      // The host can shut down while a journal read is in flight.
+      if (this.stopped) return;
       if (!result) throw new Error('its journal read had an unexpected shape');
       if (result.reset !== undefined) {
         if (++resets > MAX_RESETS) throw new Error(`its journal kept resetting (${result.reset.reason})`);
