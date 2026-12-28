@@ -37,6 +37,7 @@ import { leadingQn } from '../../../../shared/leadingQn';
 import { answerLine, askerRef, closedLine, idTag, NOT_ANSWERED, oneLine, picksText, replyLine } from '../../../../shared/notifyTabLines';
 import { newestFirst } from '../../../../shared/approvalOrder';
 import { choiceForButton, compactText } from '../../../../shared/approvalCompact';
+import { updatedCompact } from './compactCheck';
 import { withOrigins } from './linkOrigin';
 import { APPROVAL_RETENTION_MS, connectedOf, originOf, type ApprovalStore } from '../approvals/approvalStore';
 
@@ -1265,6 +1266,8 @@ export class NotifyQueue extends EventEmitter {
     // At most 10 in all: the oldest stays, and the ones after it fold away.
     while (versions.length > NOTIFY_VERSIONS_MAX - 1) versions.splice(1, 1);
     item.versions = versions;
+    const compact = updatedCompact(item, update);
+    if (compact) item.compact = compact;
     if (update.title?.trim()) item.title = update.title.trim();
     if (update.context !== undefined) item.context = update.context;
     if (update.questions) {
@@ -1275,7 +1278,6 @@ export class NotifyQueue extends EventEmitter {
       delete item.questions;
     }
     if (update.links) item.links = withOrigins(item, keepingMainTab(item.links, update.links), this.updaterOtherThanAsker(item, caller));
-    if (update.compact) item.compact = { ...item.compact, ...update.compact };
     // The asker's new version replaces what Pane tidied: it's no longer "as sent".
     if (update.title?.trim() || update.questions || update.choices) delete item.asSent;
     item.version = (item.version ?? 1) + 1;

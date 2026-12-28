@@ -712,7 +712,10 @@ new version's `--asked` and adds a warning to the result quoting them. The
 reader of a reply still has to pass `--asked`, and the refusal quotes the reply
 so nothing is hidden. It replaces whichever of
 `--title`, `--context`, `--choices`, `--questions`
-and `--links` it passes. A reworded choice carries `"was"`, its old label.
+and `--links` it passes. When the title changes, Pane derives the phone headline
+from the new title unless you pass `--headline` again. Check any commit or version
+in the buttons. To change a label, pass the full list with `--choices` and give
+the reworded choice its old label in `"was"`.
 `--update` then waits for the answer like any notify call (`waiting` and
 `unavailable` work the same). It never adds a second approval.
 
