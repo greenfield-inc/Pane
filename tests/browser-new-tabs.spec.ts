@@ -62,13 +62,6 @@ test('a new tab a page opens arrives as it would in Chrome', async ({ baseURL })
     return (frame ? main?.frames[0] : main)?.executeJavaScript(code, true);
   }, [`${site}/opener`, code, frame] as const);
   const windows = () => evaluateInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().filter(window => window.isVisible()).length);
-  /** What reached the site at `at`; says so softly, so one run names every case that fails. */
-  const arrival = async (at: string): Promise<Arrival | undefined> => {
-    await expect.soft.poll(() => seen.has(at), { message: `${at} arrived`, timeout: 15_000 }).toBe(true);
-    const got = seen.get(at);
-    seen.delete(at);
-    return got;
-  };
   const posted = (got: Arrival | undefined, at: string, from: string, type = 'application/x-www-form-urlencoded') => {
     expect.soft(got?.method, `${at} method`).toBe('POST');
     expect.soft(got?.headers['content-type'], `${at} content type`).toContain(type);
@@ -95,6 +88,20 @@ test('a new tab a page opens arrives as it would in Chrome', async ({ baseURL })
       // SAFETY: panels:list answers with the Pane's tabs, and a browser tab's state has these fields.
       const panels = data as Array<{ id: string; type: string; state: { customState?: { currentUrl?: string } } }>;
       return panels.filter(panel => panel.type === 'browser');
+    };
+    /**
+     * What reached the site at `at`; says so softly, so one run names every case that fails. A link's
+     * tab opens behind the one shown and loads once used, so a tab saved at that address is woken.
+     */
+    const arrival = async (at: string): Promise<Arrival | undefined> => {
+      await expect.soft.poll(async () => {
+        const waiting = seen.has(at) ? undefined : (await saved()).reverse().find(panel => panel.state.customState?.currentUrl?.endsWith(at));
+        if (waiting) await runpane(pane, ['browser', 'snapshot', '--tab', waiting.id, '--json'], from).catch(() => undefined);
+        return seen.has(at);
+      }, { message: `${at} arrived`, timeout: 15_000 }).toBe(true);
+      const got = seen.get(at);
+      seen.delete(at);
+      return got;
     };
     const savedAt = async (url: string) => (await saved()).filter(panel => panel.state.customState?.currentUrl === url).length;
     const visible = await windows();
