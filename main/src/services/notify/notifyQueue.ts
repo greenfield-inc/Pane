@@ -163,6 +163,10 @@ interface TabMessage {
   text: string;
   /** Once staged, a retry only checks whether the terminal took the line. */
   pending?: 'staged' | 'busy' | 'offline';
+  /** Looks at a staged line again after 30 s, between sweeps. */
+  stagedCheck?: { at: number; timer: NodeJS.Timeout };
+  /** Still staged at that check: its card asks the person to look at the tab until the line goes out. */
+  stuck?: boolean;
   /** Marks the item's answer delivered. A close or correction just needs saying. */
   answer: boolean;
   /** A reply's line: marks that reply delivered, or passes it to the next reader when its tab can't take it. */
@@ -2028,6 +2032,7 @@ export class NotifyQueue extends EventEmitter {
         if (outcome === 'staged' || outcome === 'busy' || (outcome === 'offline' && (!words || staged))) {
           if (!staged) for (const line of batch) line.pending = outcome;
           again = this.handOffDelivery(message);
+          if (!again && message.pending === 'staged') this.noteStaged(message);
           if (!again && words && entry && message.pending !== 'staged') this.settleEnded(entry);
           return;
         }
@@ -2054,6 +2059,29 @@ export class NotifyQueue extends EventEmitter {
         if (again && this.tabMessages.some(other => other.panelId === message.panelId)) this.flushTabMessages();
       });
     }
+  }
+
+  /** A staged line is only watched, never typed again, so after 30 s only the person can send it. */
+  private noteStaged(message: TabMessage): void {
+    message.stagedCheck ??= { at: Date.now(), timer: setTimeout(() => this.flushTabMessages(), WORKER_DELIVERY_MS) };
+    if (message.stuck || Date.now() - message.stagedCheck.at < WORKER_DELIVERY_MS) return;
+    message.stuck = true;
+    this.changed();
+  }
+
+  /**
+   * A card whose line is stuck shows as one whose delivery was never confirmed. Only screens get this:
+   * the saved card still owes the line, so the inbox never tells an orchestrator to send it again.
+   */
+  private withStuckLine(item: NotifyItem): NotifyItem {
+    const line = this.tabMessages.find(message => message.stuck && message.itemId === item.id && (message.words ?? message.answer));
+    if (!line) return item;
+    if (line.answer) return { ...item, undelivered: { reason: UNDELIVERED_REASONS.unconfirmed, at: line.at } };
+    // Words said since wait behind the stuck line.
+    const unsent = openWords(item).filter(said => said.state === 'sending');
+    const shown: NotifyItem = { ...item, talk: item.talk?.map(said => (unsent.includes(said) ? { ...said, ended: 'silent' } : said)) };
+    if (unsent.some(said => said.id === item.reply?.id)) shown.reply = undefined;
+    return shown;
   }
 
   /** The person came back to or left this computer, or "Show cards on" moved: the strip and Settings follow (D-144). */
@@ -2133,7 +2161,7 @@ export class NotifyQueue extends EventEmitter {
 
   private localItems(): NotifyItem[] {
     const enabled = this.env.settings().enabled;
-    const items = [...this.entries.values()].map(withTalkState).filter(item => enabled || !isOpen(item));
+    const items = [...this.entries.values()].map(entry => this.withStuckLine(withTalkState(entry))).filter(item => enabled || !isOpen(item));
     if (!this.env.todosOff?.()) return items;
     return items.filter(item => !isTodosOwnCard(item)).map(item => item.todo ? { ...item, todo: undefined } : item);
   }
@@ -2543,6 +2571,7 @@ export class NotifyQueue extends EventEmitter {
       if (isOpen(entry.item)) entry.waiter?.resolve(unavailable('Pane quit.'));
       clearEntryTimers(entry);
     }
+    for (const { stagedCheck } of this.tabMessages) clearTimeout(stagedCheck?.timer);
     clearTimeout(this.pauseTimer);
     this.clearTransient();
   }

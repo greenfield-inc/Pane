@@ -702,6 +702,53 @@ describe('NotifyQueue: comment, or submit and move on', () => {
       expect(writes).toHaveLength(1);
     });
 
+    describe.each(['a comment', 'a submission', 'an answer'] as const)('%s stuck in the input box', (what) => {
+      const stuck = async () => {
+        const box = { taken: false, writes: 0 };
+        const queue = posted(layout, orchestrator, { typeIntoTab: async (_panel, _text, _pane, staged) => {
+          if (staged) return box.taken ? 'delivered' : 'busy';
+          box.writes += 1;
+          return 'staged';
+        } });
+        if (what === 'a comment') comment(queue, words);
+        else if (what === 'a submission') submit(queue, words, ['Grid']);
+        else pickAlone(queue, ['Grid']);
+        await settle();
+        return { queue, box };
+      };
+      const warns = (queue: NotifyQueue) => (what === 'an answer'
+        ? card(queue).undelivered !== undefined
+        : talkLine(card(queue))?.text === "Pane lost the connection while sending this. Check Claude's tab before you send it again.");
+
+      it('asks the person to check the tab after 30 seconds, until the line goes out', async () => {
+        const { queue, box } = await stuck();
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(warns(queue)).toBe(false);
+        const changed = vi.fn();
+        queue.on('change', changed);
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(warns(queue)).toBe(true);
+        expect(changed).toHaveBeenCalledTimes(1);
+        expect(approvalHolder(card(queue))).toBe(what === 'an answer' ? 'done' : 'you');
+        // Only screens hear it: the inbox would tell the orchestrator to send the answer a second time.
+        expect(store.readItem('c1')?.undelivered).toBeUndefined();
+        box.taken = true;
+        queue.sweep();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(warns(queue)).toBe(false);
+        expect(card(queue)).toMatchObject(what === 'an answer' ? { delivered: { via: 'tab' } } : { talk: [{ state: 'delivered' }] });
+        expect(box.writes).toBe(1);
+      });
+
+      it('never warns about a line that went out before then', async () => {
+        const { queue, box } = await stuck();
+        box.taken = true;
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(warns(queue)).toBe(false);
+        expect(card(queue)).toMatchObject(what === 'an answer' ? { delivered: { via: 'tab' } } : { talk: [{ state: 'delivered' }] });
+      });
+    });
+
     it.each([['a comment', undefined], ['a submission', ['Grid']]])("%s its worker can't read goes to the relay's next call, or shows as unread", async (_what, picks) => {
       tabs.set('w1', 'gone');
       tabs.set('orch', 'gone');

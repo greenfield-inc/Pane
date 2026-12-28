@@ -785,6 +785,7 @@ changes nothing.
 | Tab closed | "Its tab closed", on the answered card | The relaying orchestrator, else unread |
 | On a computer that is offline | Typed when it's back | The relaying orchestrator, else unread and typed when it's back |
 | On a computer that never confirmed it | Never sent again; the card says to check the tab | The same; the card goes back to the person |
+| Typed, but still in the agent's input box after 30 seconds | Never typed again; the card says to check the tab until the line goes out | The same; the card is back with the person until then |
 
 For a relayed worker question that the worker reads, the orchestrator's relay
 call gets the reply as its answer. When the worker updates the card for it, Pane
