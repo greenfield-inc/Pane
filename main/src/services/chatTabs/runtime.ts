@@ -4,7 +4,7 @@ import {
   client, methods, RequestError, type AvailableCommand, type ClientConnection, type ContentBlock, type CreateElicitationRequest, type CreateElicitationResponse,
   type ClientCapabilities, type InitializeResponse, type LoadSessionRequest, type LoadSessionResponse, type NewSessionRequest, type NewSessionResponse,
   type PromptResponse, type AnyMessage, type Stream, type RequestPermissionRequest, type SessionInfo, type SessionNotification, type RequestPermissionResponse, type SessionConfigOption, type SessionUpdate,
-} from '@agentclientprotocol/sdk';
+} from '@agentclientprotocol/sdk/unstable';
 import type { AgentChatConfigOption } from '../../../../shared/types/agentChat';
 import { CHAT_CONVERSATION_LIMIT, type ChatTabCommand, type ChatTabContextUsage, type ChatTabTask } from '../../../../shared/types/chatTab';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
@@ -155,6 +155,7 @@ export class ChatTabRuntime {
   private connection?: ClientConnection;
   private initialization?: InitializeResponse;
   private sessionId?: string;
+  private sessionRequest?: NewSessionRequest;
   private configOptions: SessionConfigOption[] = [];
   private availableCommands: ChatTabCommand[] = [];
   /** The adapter's last `usage_update`; a new conversation has none until it reports. */
@@ -282,8 +283,7 @@ export class ChatTabRuntime {
     });
     try {
       const clientCapabilities: ClientCapabilities = { elicitation: { form: {} }, _meta: { terminal_output_delta: true, jetbrains: { air: { version: 1, capabilities: ['asyncTasks'] } } } };
-      // The draft capability is newer than the SDK's ClientSessionCapabilities.
-      if (this.options.promptSuggestions !== false) Object.assign(clientCapabilities, { session: { promptSuggestions: {} } });
+      clientCapabilities.session = { cursors: {}, ...(this.options.promptSuggestions !== false && { promptSuggestions: {} }) };
       if (this.options.terminalAuth) clientCapabilities.auth = { terminal: true };
       this.initialization = await this.bounded(this.connection.agent.request(methods.agent.initialize, {
         protocolVersion: 1,
@@ -326,6 +326,7 @@ export class ChatTabRuntime {
     try {
       response = await this.bounded(this.agent().request(methods.agent.session.new, request)).catch(error => { throw chatFailure(error); });
     } finally { this.opening = false; }
+    this.sessionRequest = request;
     this.sessionId = response.sessionId;
     // The exit on stderr can arrive before session/new names the session on stdout.
     this.checkWorkerExit(this.process.stderrTail());
@@ -336,19 +337,37 @@ export class ChatTabRuntime {
   }
 
   /** Loads a saved conversation; the agent replays its history as updates before this resolves. */
-  async load(request: LoadSessionRequest): Promise<LoadSessionResponse> {
+  async load(request: LoadSessionRequest, forEdit = false): Promise<LoadSessionResponse> {
     if (!this.canLoad()) throw new PaneError('CHAT_LOAD_UNSUPPORTED', 'This agent adapter cannot reopen a saved conversation.', 'Start a new chat tab, or update the adapter.');
     this.acceptSuggestions = true;
     this.setSuggestion(undefined);
+    this.sessionRequest = request;
     this.sessionId = request.sessionId;
     this.opening = true;
-    // History replay of a long session can take a while; it is bounded by the process, not a timer.
-    const response = await this.agent().request(methods.agent.session.load, request).catch(error => {
+    // Ordinary history replay can take as long as necessary. A modal edit waits for the load.
+    const loading = this.agent().request(methods.agent.session.load, request);
+    const response = await (forEdit ? this.bounded(loading) : loading).catch(error => {
       throw chatFailure(error, decodeOptionalBoundary(error, rpcError)?.code === RESOURCE_NOT_FOUND ? { code: 'CHAT_CONVERSATION_NOT_FOUND', next: 'Press Restart.' } : undefined);
     }).finally(() => { this.opening = false; });
     this.configOptions = response.configOptions ?? [];
     this.options.onState();
     return response;
+  }
+
+  canFork(): boolean {
+    return !!this.initialization?.agentCapabilities?.sessionCapabilities?.fork && this.canLoad();
+  }
+
+  /** ACP copies the history before the cursor. The source stays open until the host switches. */
+  async fork(cursorId: string): Promise<string> {
+    if (!this.canFork() || !this.sessionId || !this.sessionRequest || !cursorId) {
+      throw new PaneError('CHAT_EDIT_UNAVAILABLE', 'This agent cannot continue from that message.', 'Keep working in this conversation.');
+    }
+    const result = await this.bounded(this.agent().request(methods.agent.session.fork, {
+      ...this.sessionRequest, sessionId: this.sessionId, cursorId,
+    })).catch(error => { throw chatFailure(error, { code: 'CHAT_FORK_FAILED', next: 'Try editing again or continue in the original conversation.' }); });
+    if (!result.sessionId || result.sessionId === this.sessionId) throw new PaneError('CHAT_FORK_FAILED', 'The agent did not create a new conversation.', 'Try editing again.');
+    return result.sessionId;
   }
 
   async prompt(content: ContentBlock[]): Promise<PromptResponse> {
@@ -506,6 +525,7 @@ export class ChatTabRuntime {
   private receive(params: SessionNotification): void {
     if (params.sessionId !== this.sessionId || this.stopping) return;
     const update = params.update;
+    if (update.sessionUpdate === 'cursor_update' && !this.canFork()) return;
     if (update.sessionUpdate === 'session_info_update') {
       const meta = decodeOptionalBoundary(update._meta, suggestionMeta);
       if (meta) this.setSuggestion(meta.promptSuggestions.suggestions[0]?.text.trim() || undefined);

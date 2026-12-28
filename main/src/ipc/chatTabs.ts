@@ -163,6 +163,9 @@ export function registerChatTabHandlers(ipcMain: IpcMain, services: AppServices,
   });
   registry.register('chat-tab:restart', async (id: string) => { await manager.restart(panelId(id)); });
   registry.register('chat-tab:conversations', (id: string) => manager.conversations(panelId(id)));
+  registry.register('chat-tab:edit-message', (id: string, generation: number, messageId: string, text: string) => manager.editMessage(
+    panelId(id), decodeBoundary(generation, boundary.number), decodeBoundary(messageId, boundary.nonEmptyString), decodeBoundary(text, boundary.string),
+  ));
   registry.register('chat-tab:resume', async (id: string, sessionId: string) => { await manager.resume(panelId(id), decodeBoundary(sessionId, boundary.nonEmptyString)); });
   registry.register('chat-tab:dismiss-banner', (id: string) => { manager.dismissBanner(panelId(id)); return undefined; });
   registry.register('chat-tab:files', (id: string, query: string) => chatTabFiles(services, panelId(id), decodeBoundary(query, boundary.string)));

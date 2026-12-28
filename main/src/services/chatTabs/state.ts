@@ -21,6 +21,7 @@ const schema: BoundarySchema<ChatPanelState> = boundary.object({
   launch: launchSchema,
   cwd: boundary.string,
   acpSessionId: boundary.optional(boundary.string),
+  editSource: boundary.optional(boundary.string),
   status: boundary.enumeration('starting', 'idle', 'working', 'blocked', 'stopped'),
   problem: boundary.optional(boundary.object({
     code: boundary.enumeration('signed-out', 'not-installed', 'adapter-setup', 'exited', 'failed', 'unsupported-host'),

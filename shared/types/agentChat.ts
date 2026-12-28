@@ -11,6 +11,8 @@ export interface AgentChatMessage {
   id: string;
   role: 'user' | 'assistant';
   parts: AgentChatPart[];
+  /** The agent offers a fork immediately before this user message. */
+  editable?: true;
 }
 
 export interface AgentChatTranscript {
