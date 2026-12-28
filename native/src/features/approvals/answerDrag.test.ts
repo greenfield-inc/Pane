@@ -9,6 +9,7 @@ const did = vi.hoisted((): string[] => []);
 const tabRows = vi.hoisted((): object[] => []);
 
 vi.mock('./CommentFiles', () => ({ CommentFiles: 'CommentFiles' }));
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 vi.mock('react-native', async () => ({
   AccessibilityInfo: { announceForAccessibility: () => undefined, isScreenReaderEnabled: () => Promise.resolve(false), addEventListener: () => ({ remove: () => undefined }) },
   ActivityIndicator: () => null, RefreshControl: () => null, ScrollView: 'RCTView', View: 'RCTView', Pressable: (await import('@/testing/touch')).Pressable,
