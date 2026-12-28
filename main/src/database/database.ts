@@ -4764,19 +4764,21 @@ export class DatabaseService {
 
   // Journey timing operations: each journey keeps its most recent samples only.
   recordJourneyTiming(journey: Journey, durationMs: number): void {
-    this.db
-      .prepare("INSERT INTO journey_timings (journey, duration_ms) VALUES (?, ?)")
-      .run(journey, Math.round(durationMs));
-    this.db
-      .prepare(
-        `
-      DELETE FROM journey_timings
-      WHERE journey = ? AND id <= (
-        SELECT id FROM journey_timings WHERE journey = ? ORDER BY id DESC LIMIT 1 OFFSET ?
-      )
-    `,
-      )
-      .run(journey, journey, JOURNEY_TIMING_SAMPLES);
+    this.transaction(() => {
+      this.db
+        .prepare("INSERT INTO journey_timings (journey, duration_ms) VALUES (?, ?)")
+        .run(journey, Math.round(durationMs));
+      this.db
+        .prepare(
+          `
+        DELETE FROM journey_timings
+        WHERE journey = ? AND id <= (
+          SELECT id FROM journey_timings WHERE journey = ? ORDER BY id DESC LIMIT 1 OFFSET ?
+        )
+      `,
+        )
+        .run(journey, journey, JOURNEY_TIMING_SAMPLES);
+    });
   }
 
   getJourneyTimingSummary(): JourneyTimingSummary[] {

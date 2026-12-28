@@ -26,6 +26,48 @@ async function waitFor(check: () => boolean, label: string): Promise<void> {
 }
 
 describe('relay agent', () => {
+  it('discards superseded control upgrades and data upgrades from a previous start', async () => {
+    const key = await loadComputerKey({ read: async () => fixture('computer.key').toString(), write: async () => undefined });
+    const sockets: tls.TLSSocket[] = [];
+    const connect = vi.spyOn(tls, 'connect').mockImplementation(() => {
+      const socket = new tls.TLSSocket(new net.Socket());
+      sockets.push(socket);
+      return socket;
+    });
+    cleanups.push(() => { connect.mockRestore(); });
+    const onClient = vi.fn();
+    const agent = new RelayAgent({
+      relayHost: RELAY_HOST, key, displayName: () => 'test', localAddresses: () => [], onClient,
+    });
+    cleanups.push(() => agent.stop());
+    const upgrade = async (socket: tls.TLSSocket) => {
+      socket.emit('data', Buffer.from('HTTP/1.1 101 Switching Protocols\r\n\r\n'));
+      await new Promise(resolve => setImmediate(resolve));
+    };
+
+    agent.start();
+    agent.reconnectNow();
+    agent.reconnectNow();
+    const [late, failed, current] = sockets;
+    await upgrade(current);
+    current.emit('data', '{"t":"welcome"}\n');
+    await upgrade(late);
+    expect(late.destroyed).toBe(true);
+    failed.emit('error', new Error('old connection failed'));
+    await new Promise(resolve => setImmediate(resolve));
+    expect(agent.getState().status).toBe('online');
+
+    current.emit('data', '{"t":"open","conn":"one"}\n{"t":"open","conn":"two"}\n');
+    agent.stop();
+    await upgrade(sockets[3]);
+    agent.start();
+    await upgrade(sockets[4]);
+    expect(sockets[3].destroyed).toBe(true);
+    expect(sockets[4].destroyed).toBe(true);
+    expect(onClient).not.toHaveBeenCalled();
+    await upgrade(sockets[5]);
+  });
+
   it('serves a dev server to a phone through the relay, ending TLS with the computer certificate', async () => {
     const relay = await startFakeRelay();
     cleanups.push(relay.close);

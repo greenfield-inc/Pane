@@ -16,6 +16,8 @@ import { TodoStore } from '../todos/todoStore';
 import { activeTodoService } from '../todos/todosFeature';
 
 describe('NotifyService in-use poll', () => {
+  const publish = vi.fn();
+  const onQuestion = vi.fn();
   let idleSeconds: number;
   let reads: number;
   let service: NotifyService;
@@ -41,7 +43,8 @@ describe('NotifyService in-use poll', () => {
       rendererArguments: () => [],
       headless: true,
       machine: 'mini',
-      publish: () => {},
+      publish: publish.mockReset(),
+      onQuestion: onQuestion.mockReset(),
       sendToMachine: async () => {},
       refreshMachine: async () => {},
       idleSeconds: () => { reads += 1; return idleSeconds; },
@@ -53,6 +56,20 @@ describe('NotifyService in-use poll', () => {
     service.dispose();
     vi.unstubAllEnvs();
     vi.useRealTimers();
+  });
+
+  it('cancels only the answered phone alert even if sharing the answer fails', async () => {
+    vi.stubEnv('PANE_APPROVALS_PUSH_AFTER_MS', '1000');
+    for (const panelId of ['one', 'two']) {
+      void service.queue.ask({ question: { ui: 'approve', title: panelId }, source: { name: 'feature', agent: 'Claude', paneId: 'p1', panelId } });
+    }
+    await vi.advanceTimersByTimeAsync(10);
+    const [id, waiting] = service.queue.snapshot().queue;
+    publish.mockImplementationOnce(() => { throw new Error('offline'); });
+    service.queue.run({ type: 'answer', id, answer: { approved: true } });
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(onQuestion).toHaveBeenCalledOnce();
+    expect(onQuestion).toHaveBeenCalledWith(expect.objectContaining({ item: expect.objectContaining({ id: waiting }), open: true }));
   });
 
   it('does not read whether the computer is in use while nothing waits', async () => {
@@ -250,19 +267,19 @@ describe('NotifyService in the background', () => {
   });
 });
 
-describe('NotifyService links in a card', () => {
+describe('NotifyService main window', () => {
   let service: NotifyService | undefined;
   afterEach(() => {
     service?.dispose();
     vi.unstubAllEnvs();
   });
 
-  function withSetting(openLinksIn: 'pane' | 'system') {
+  function withSetting(openLinksIn: 'pane' | 'system', publish?: () => void) {
     vi.stubEnv('PANE_DISABLE_OS_INTEGRATION', '1');
     const navigated = vi.fn();
     const opened = vi.fn(async () => undefined);
     // The main window, with only what navigating uses.
-    const window: BrowserWindow = Object.assign(Object.create(BrowserWindow.prototype), { isDestroyed: () => false, isMinimized: () => false, restore: () => {}, show: () => {}, showInactive: () => {}, focus: () => {}, webContents: { send: navigated } });
+    const window: BrowserWindow = Object.assign(Object.create(BrowserWindow.prototype), { setOverlayIcon: () => {}, isDestroyed: () => false, isMinimized: () => false, restore: () => {}, show: () => {}, showInactive: () => {}, focus: () => {}, webContents: { send: navigated } });
     class FakeConfigManager extends EventEmitter {
       getConfig(): AppConfig { return { machineId: 'mini' }; }
     }
@@ -272,9 +289,9 @@ describe('NotifyService links in a card', () => {
       getMainWindow: () => window,
       findPane: () => undefined,
       rendererArguments: () => [],
-      headless: true,
+      headless: !publish,
       machine: 'mini',
-      publish: () => {},
+      publish: publish ?? (() => {}),
       sendToMachine: async () => {},
       refreshMachine: async () => {},
       linksOpenIn: () => openLinksIn,
@@ -284,6 +301,21 @@ describe('NotifyService links in a card', () => {
     const id = service.queue.snapshot().items[0]?.id ?? '';
     return { service, id, navigated, opened };
   }
+
+  it('delivers the local snapshot and retries identical shared state after a publish failure', async () => {
+    const publish = vi.fn().mockImplementationOnce(() => { throw new Error('offline'); });
+    const { service, navigated } = withSetting('pane', publish);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(navigated).toHaveBeenCalledWith('notify:snapshot', expect.objectContaining({ items: [expect.anything()] }));
+    expect(publish).toHaveBeenCalledTimes(1);
+
+    service.queue.setActiveMachine('devbox');
+    await new Promise(resolve => setImmediate(resolve));
+    expect(publish).toHaveBeenCalledTimes(2);
+    service.queue.setActiveMachine('local');
+    await new Promise(resolve => setImmediate(resolve));
+    expect(publish).toHaveBeenCalledTimes(2);
+  });
 
   it('opens a card\'s link beside its Pane in the main window, raised', async () => {
     const { service, id, navigated, opened } = withSetting('pane');

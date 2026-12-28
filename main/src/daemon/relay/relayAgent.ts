@@ -102,6 +102,7 @@ const REFUSAL_CODES = new Set(['full', 'over-limit', 'blocked']);
 export class RelayAgent {
   private control: tls.TLSSocket | null = null;
   private stopped = true;
+  private generation = 0;
   private attempt = 0;
   /** Set when the relay refused this computer, so the next retry waits REFUSED_RETRY_MS. */
   private refused = false;
@@ -208,13 +209,14 @@ export class RelayAgent {
   }
 
   private connect(): void {
+    const generation = this.generation;
     this.attempt += 1;
     this.setState({ status: 'connecting', attempt: this.attempt, lastError: this.state.status === 'connecting' ? this.state.lastError : null });
     let socket: tls.TLSSocket;
     upgrade(this.options, '/v1/agent')
       .then(({ stream }) => {
         socket = stream;
-        if (this.stopped) {
+        if (this.stopped || generation !== this.generation) {
           socket.destroy();
           return;
         }
@@ -226,7 +228,9 @@ export class RelayAgent {
         socket.on('error', (error) => this.onControlClosed(socket, error.message));
         socket.resume();
       })
-      .catch((error: Error) => this.scheduleRetry(error.message));
+      .catch((error: Error) => {
+        if (generation === this.generation) this.scheduleRetry(error.message);
+      });
   }
 
   private readFrames(socket: tls.TLSSocket): void {
@@ -250,6 +254,7 @@ export class RelayAgent {
         } catch {
           continue;
         }
+        if (this.control !== socket) return;
         if (frame) this.onFrame(frame);
       }
     });
@@ -310,8 +315,13 @@ export class RelayAgent {
   }
 
   private openData(conn: string, peer: string): void {
+    const generation = this.generation;
     upgrade(this.options, `/v1/data/${encodeURIComponent(conn)}`)
       .then(({ stream }) => {
+        if (this.stopped || generation !== this.generation) {
+          stream.destroy();
+          return;
+        }
         // Whoever takes the stream adds its own handling; a reset before then is not a crash.
         stream.on('error', (error) => this.options.log?.(`[relay] a client connection failed: ${error.message}`));
         this.options.onClient(stream, peer);
@@ -365,6 +375,7 @@ export class RelayAgent {
   }
 
   private teardown(error: Error): void {
+    this.generation++;
     this.clearHandshakeTimer();
     if (this.pingTimer) clearInterval(this.pingTimer);
     this.pingTimer = null;
