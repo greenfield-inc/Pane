@@ -877,7 +877,9 @@ each day (arrows go through the others; the name opens the person's X page), and
 buttons that open a browser, a terminal or an agent there, from the same list as
 **+**. While the Session has approvals waiting, an amber button with their count
 takes the quote's place and opens the first. A page an agent opens there opens a
-closed split; an approval opens it until the approval closes. Tiled Sessions
+closed split; a tab it makes in the background (`runpane panels run` or `create`)
+doesn't. An approval opens it until the approval closes, and **+** is with the split
+button meanwhile. Tiled Sessions
 each keep their own split, with **+** in the tile's header while it has none. A
 window without Pane's title bar (Linux with its own frame) has the name, **+**
 and the split button in one row over the chat.

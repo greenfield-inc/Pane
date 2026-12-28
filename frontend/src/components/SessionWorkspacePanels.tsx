@@ -463,9 +463,11 @@ export function SessionWorkspacePanels({
       // With Profiles on, a Session whose agent changed (Switch profile to the other agent, T-63) opens on its
       // new agent's tab, not on whatever took the old agent's place. Off, the layout is main's.
       const agentNew = isProfilesEnabled(useConfigStore.getState().config) && stored?.version === 1 && !layoutPanelIds(base).has(agentPanelId);
-      // Closed, a tab new to the right side opens it, once: what is saved from here has it there. Otherwise focus stays in view.
+      // Closed, a saved tab moved off the chat, or a page or computer to show, opens the right side, once: what is saved
+      // from here has it there. A tab made in the background doesn't. Otherwise focus stays in view.
       const wasRight = new Set(rightSide(withTodos).flatMap(allPanelIds));
-      const arrived = rightSide(reconciled).flatMap(allPanelIds).some(id => !wasRight.has(id));
+      const opens = new Set([...storedIds, ...stage.filter(panel => panel.metadata?.openPlacement === 'split' || panel.type === 'computer').map(panel => panel.id)]);
+      const arrived = rightSide(reconciled).flatMap(allPanelIds).some(id => opens.has(id) && !wasRight.has(id));
       arrivedUnseen.current = arrived && peekingRef.current;
       if (holdsSplit && arrived && !peekingRef.current && useHeldSplitStore.getState().open === false) useHeldSplitStore.getState().setOpen(true);
       const placed = agentNew ? activatePanelInLayout(reconciled, agentPanelId) : reconciled;
@@ -503,7 +505,10 @@ export function SessionWorkspacePanels({
       // Agents open pages and files beside the conversation by default.
       // Another client's new tab never moves this one; activation requests do.
       const root = placeCreatedPanel(current.root, focused.id, panel, agentPanelId);
-      if (root !== current.root) applyLayout({ ...current, root });
+      if (root === current.root) return;
+      // A tab made in the background leaves a closed right side closed; a page to show opens it.
+      if (panel.metadata?.openPlacement === 'split') applyLayout({ ...current, root });
+      else commitLayout({ ...current, root });
     });
     const updated = events.onPanelUpdated(panel => {
       if (panel.sessionId === sessionId) usePanelStore.getState().updatePanelState(panel);
@@ -962,12 +967,12 @@ export function SessionWorkspacePanels({
     endTabDrag();
     if (current) applyLayout({ ...current, root: movePanel(current.root, panelId, { groupId, index: insertIndex }) });
   }, [sessionId, withPlaceholderFor, applyLayout, endTabDrag]);
-  // "+" is in the right side's tab row while that is on screen, and here while it isn't.
+  // "+" is in the right side's tab row while that can be reached, and here while it isn't on screen or an approval covers it.
   const chatFills = right.length === 0 || (zoomedGroupId !== null && zoomedGroupId === primaryGroup(shownLayout?.root ?? right[0]).id);
   const tabControls = (
     <>
       {maximized && (chatFills || !zoomedGroupId) && <RestoreRegionButton onRestore={() => toggleMaximize()} />}
-      {chatFills && <SessionAddToolMenu inHeader disabled={!loaded} onAdd={tool => { void addTool(tool); }} />}
+      {(chatFills || placement === 'over') && <SessionAddToolMenu inHeader disabled={!loaded} onAdd={tool => { void addTool(tool); }} />}
       {holdsSplit && splitToggle}
     </>
   );

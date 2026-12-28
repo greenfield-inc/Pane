@@ -2808,6 +2808,92 @@ test('a saved layout with tabs beside the conversation moves them to the right a
   await expect.poll(() => tabNames(sideStrip(page))).toEqual(['plan.html', 'notes.html']);
 });
 
+/** A tab as the host announces one: made in the background, or with `split` a page to show beside the chat. */
+const announceTab = (page: Page, id: string, split = false) => page.evaluate(({ id, split }) => {
+  // SAFETY: installElectronApiMock adds this control before the app loads.
+  const mock = (window as typeof window & { __paneTestElectronMock: { emitPanelCreated: (panel: JsonObject) => void } }).__paneTestElectronMock;
+  const now = new Date(0).toISOString();
+  mock.emitPanelCreated({ id, sessionId: '__orchestration_session_plansterminal__', type: 'browser', title: id,
+    state: { isActive: false, hasBeenViewed: false, customState: { currentUrl: 'about:blank' } },
+    metadata: { createdAt: now, lastActiveAt: now, position: 6, openedBy: { source: 'agent' }, ...(split && { openPlacement: 'split' }) } });
+}, { id, split });
+
+/** "Plan demo" with one page on its right side, which the person has closed. */
+async function openWithSideClosed(page: Page): Promise<void> {
+  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString()), sessionFixture('other', 'Other', '', '', new Date(0).toISOString())], [], {
+    initialPanels: [savedPage('plans', 'plan-page', 'plan.html')],
+    initialLayout: { version: 1, focusedGroupId: 'g1', root: { type: 'split', id: 's1', direction: 'row', sizes: [50, 50], children: [
+      { type: 'group', id: 'g1', panelIds: ['__orchestration_panel_plans_claude'], activePanelId: '__orchestration_panel_plans_claude' },
+      { type: 'group', id: 'g2', panelIds: ['plan-page'], activePanelId: 'plan-page' },
+    ] } },
+    rememberPaneLayouts: true, initialConfig: { todosEnabled: false },
+  });
+  await gotoApp(page);
+  await page.getByTestId('orchestration-session-plans').click();
+  await page.getByRole('button', { name: 'Close split', exact: true }).click();
+  await expectChatAlone(page);
+}
+
+/** The tab is saved as placed on the right, and that side is still closed. */
+async function expectPlacedUnseen(page: Page, id: string): Promise<void> {
+  await expect.poll(() => page.evaluate(() => window.localStorage.getItem('__pane_test_pane_layouts__'))).toContain(id);
+  await expectChatAlone(page);
+}
+
+test('tabs an agent makes in the background leave a closed right side closed, each time', async ({ page }) => {
+  await openWithSideClosed(page);
+  await announceTab(page, 'first-run');
+  await expectPlacedUnseen(page, 'first-run');
+  await announceTab(page, 'second-run');
+  await expectPlacedUnseen(page, 'second-run');
+  // They are there, behind the tab the person left showing, once the person opens it.
+  await page.getByRole('button', { name: 'Open split', exact: true }).click();
+  await expect.poll(() => tabNames(sideStrip(page))).toEqual(['plan.html', 'first-run', 'second-run']);
+  await expect(sideStrip(page).getByRole('tab', { name: 'plan.html' })).toHaveAttribute('aria-selected', 'true');
+});
+
+for (const split of [false, true]) {
+  test(`${split ? 'a page to show, opened' : 'a background tab made'} while another Session is on screen ${split ? 'opens' : 'leaves'} the closed right side ${split ? 'on the way back' : 'closed'}`, async ({ page }) => {
+    await openWithSideClosed(page);
+    await page.getByTestId('orchestration-session-other').click();
+    await expect(page.locator('[data-session-content-id]:visible')).toHaveCount(1);
+    await expect(page.getByRole('heading', { level: 1, name: 'Other', exact: true })).toBeAttached();
+    await announceTab(page, 'made-away', split);
+    await expectChatAlone(page);
+    await page.getByTestId('orchestration-session-plans').click();
+    if (split) await expect.poll(() => tabNames(sideStrip(page))).toEqual(['plan.html', 'made-away']);
+    else await expectPlacedUnseen(page, 'made-away');
+  });
+}
+
+test('a page an agent opens without focus, and a tab the person adds, still open a closed right side', async ({ page }) => {
+  await openWithSideClosed(page);
+  await announceTab(page, 'report-page', true);
+  await expect.poll(() => tabNames(sideStrip(page))).toEqual(['plan.html', 'report-page']);
+  await page.getByRole('button', { name: 'Close split', exact: true }).click();
+  await expectChatAlone(page);
+  await addToolButton(page).click();
+  await page.getByRole('menuitem', { name: 'Browser', exact: true }).click();
+  await expect(sideStrip(page).getByRole('tab', { name: 'Browser' })).toHaveAttribute('aria-selected', 'true');
+});
+
+test('a saved layout with a tab beside the conversation opens a right side that was closed, once', async ({ page }) => {
+  await page.addInitScript(() => { if (!window.localStorage.getItem('pane-session-split')) window.localStorage.setItem('pane-session-split', 'closed 0.5'); });
+  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString())], [], {
+    initialPanels: [savedPage('plans', 'plan-page', 'plan.html')],
+    initialLayout: { version: 1, root: { type: 'group', id: 'g1', panelIds: ['__orchestration_panel_plans_claude', 'plan-page'], activePanelId: 'plan-page' }, focusedGroupId: 'g1' },
+    rememberPaneLayouts: true, initialConfig: { todosEnabled: false },
+  });
+  await gotoApp(page);
+  await page.getByTestId('orchestration-session-plans').click();
+  await expect.poll(() => tabNames(sideStrip(page))).toEqual(['plan.html']);
+  await page.getByRole('button', { name: 'Close split', exact: true }).click();
+  await expectPlacedUnseen(page, 'plan-page');
+  await page.reload();
+  await page.getByTestId('orchestration-session-plans').click();
+  await expectChatAlone(page);
+});
+
 test('a file opened from the chat opens a closed right side, and the conversation stays', async ({ page }) => {
   await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString())], [], {
     initialPanels: [chatAgent], initialConfig: { todosEnabled: false },
@@ -5514,6 +5600,12 @@ test('an approval covers the Session\'s right split exactly, and ✕ shows it ag
   // The split underneath stays mounted at its size, and the chat beside it doesn't move.
   expect(await layoutBox(right)).toEqual(rightBefore);
   expect(await layoutBox(left)).toEqual(leftBefore);
+  // The approval covers that side's "+", so there is one with the Session's controls: its tab goes under the approval, which names it.
+  await addToolButton(page).first().click();
+  await page.getByRole('menuitem', { name: 'Browser', exact: true }).click();
+  await expect(overlay.getByTestId('approval-column-close')).toHaveAccessibleName('Back to Browser');
+  await stage.getByRole('tab', { name: 'plan.html', includeHidden: true }).evaluate((tab: HTMLElement) => tab.click());
+  await expect(overlay.getByTestId('approval-column-close')).toHaveAccessibleName('Back to plan.html');
   const over = testInfo.outputPath('session-approval-over-split.png');
   await page.screenshot({ path: over });
   await testInfo.attach('session-approval-over-split.png', { path: over, contentType: 'image/png' });
