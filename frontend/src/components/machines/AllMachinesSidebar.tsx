@@ -17,7 +17,7 @@ import { machineProfileHost, profileChangeBlockedReason } from '../../utils/sess
 import { readProfiles } from '../../utils/newOnMachine';
 import { showActionError, useErrorStore } from '../../stores/errorStore';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
-import { LEGACY_ORCHESTRATION_SESSION_ID } from '../../../../shared/types/orchestrationSession';
+import { LEGACY_ORCHESTRATION_SESSION_ID, remoteMemberStatus } from '../../../../shared/types/orchestrationSession';
 import { SessionName } from '../SessionName';
 import { Button } from '../ui/Button';
 import { PopoverButton, TerminalPopover } from '../terminal/TerminalPopover';
@@ -372,7 +372,7 @@ function rowLook(profiles: boolean, active: boolean, machine: MachineRef, outage
 /** ", reconnecting" or ", offline" after a row's spoken machine name, which its mark used to say. */
 const spokenOutage = (outage: OutagePhase | null) => { const said = markOutage(outage); return said ? `, ${said}` : ''; };
 
-function PaneRow({ row, active, nested, onMenu, reorder }: { row: AllMachinesPane; active: boolean; nested: boolean; onMenu: (menu: RowMenu) => void; reorder?: RowReorder }) {
+function PaneRow({ row, active, nested, onMenu, reorder, memberStatus }: { row: AllMachinesPane; memberStatus?: string; active: boolean; nested: boolean; onMenu: (menu: RowMenu) => void; reorder?: RowReorder }) {
   const { pane, machine } = row;
   const label = paneLabel(row);
   const openMenu = (x: number, y: number) => { if (!machine.readOnly) onMenu({ x, y, machine, target: { kind: 'pane', row } }); };
@@ -402,6 +402,7 @@ function PaneRow({ row, active, nested, onMenu, reorder }: { row: AllMachinesPan
         onClick={() => void openOnMachine(machine.id, { kind: 'pane', id: pane.id, name: label })}
         aria-current={active ? 'page' : undefined}
         aria-label={`${label} on ${machine.name}${spokenOutage(row.outage)}`}
+        title={memberStatus}
         className="absolute inset-0 z-0 rounded-md focus:outline-none focus:ring-2 focus:ring-inset focus:ring-interactive"
       />
       <div className="pane-row-fade-end pointer-events-none flex min-w-0 flex-1">
@@ -420,6 +421,7 @@ function PaneRow({ row, active, nested, onMenu, reorder }: { row: AllMachinesPan
           notifyWaiting={row.waiting}
         />
       </div>
+      {memberStatus && <span className={cn('pointer-events-none max-w-[55%] shrink-0 truncate text-[11px] text-text-tertiary', !machine.readOnly && 'pane-row-trailing')}>{memberStatus}</span>}
       {/* A read-only machine's pill sits left of the pin; a writable row's actions button overlays the row's end. */}
       <RowActions machine={machine} outage={row.outage} label={label} onMenu={openMenu} />
       {pane.isFavorite && <PinnedMark />}
@@ -448,7 +450,7 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
   onToggle: () => void;
   onMenu: (menu: RowMenu) => void;
   /** Draws a Pane row under it. */
-  renderPane: (row: AllMachinesPane) => React.ReactNode;
+  renderPane: (row: AllMachinesPane, memberStatus?: string) => React.ReactNode;
 }) {
   const { session, machine } = row;
   const openMenu = (x: number, y: number) => { if (!machine.readOnly) onMenu({ x, y, machine, target: { kind: 'session', row } }); };
@@ -586,12 +588,13 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
       {expanded && row.members.map(({ association, row: member }) => {
         const remote = association.machine;
         if (!remote) return member && renderPane(member);
-        const name = member && paneLabel(member);
+        if (member) {
+          const status = remote.state ? remoteMemberStatus(remote) : member.offline ? 'unreachable' : 'online';
+          return renderPane(member, machine.readOnly ? 'not shared with you' : status);
+        }
         return (
           <div key={`${remote.id}:${association.paneId}`} className="ml-6">
-            <RemoteMemberRow association={association} name={name} readOnly={machine.readOnly}
-              machine={{ ...remote, state: remote.state ?? (member && !member.offline ? 'online' : 'unreachable') }}
-              open={member && !member.offline ? () => void openOnMachine(member.machine.id, { kind: 'pane', id: member.pane.id, name: paneLabel(member) }) : undefined} />
+            <RemoteMemberRow association={association} machine={remote} readOnly={machine.readOnly} />
           </div>
         );
       })}
@@ -678,8 +681,8 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
   };
 
   const isActivePane = (row: AllMachinesPane) => row.machine.id === activeMachineId && activeView === 'sessions' && row.pane.id === activeSessionId;
-  const renderPane = (row: AllMachinesPane) => (
-    <PaneRow key={row.key} row={row} active={isActivePane(row)} nested onMenu={setMenu} />
+  const renderPane = (row: AllMachinesPane, memberStatus?: string) => (
+    <PaneRow key={row.key} row={row} memberStatus={memberStatus} active={isActivePane(row)} nested onMenu={setMenu} />
   );
   // While an engage runs, its Session is the one shown as active (T-116 PR 7).
   const isActiveSession = (row: AllMachinesSession) => engaging
@@ -824,7 +827,7 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
                 {/* An away machine's Panes, under its line at the foot of the project. They keep the places they had. */}
                 {expanded && panes.away.map((group) => (
                   <AwayMachineLine key={group.machine.id} machine={group.machine} since={group.since} count={group.rows.length} noun="Pane" project={project} {...awayLine(project.key, group)}>
-                    {group.rows.map(renderPane)}
+                    {group.rows.map(pane => renderPane(pane))}
                   </AwayMachineLine>
                 ))}
               </div>

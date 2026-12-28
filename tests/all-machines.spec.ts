@@ -1380,6 +1380,7 @@ test('expanding a Session shows and opens its remote Pane on the member machine'
   await expect(members.first().getByRole('button', { name: 'add-dark-mode on studio-mac' })).toBeVisible();
   const remote = members.last().getByRole('button', { name: 'load-test-checkout on build-box' });
   await expect(remote).toBeVisible();
+  await expect(remote).toHaveAccessibleDescription('online');
   const tint = (row: Locator) => row.evaluate(el => getComputedStyle(el, '::after').backgroundColor);
   expect(await tint(members.last())).toBe(await tint(sessionRows(page).filter({ hasText: 'Backup rotation' })));
   expect(await tint(members.last())).not.toBe(await tint(parent));
