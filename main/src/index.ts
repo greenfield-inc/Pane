@@ -1591,10 +1591,7 @@ async function initializeServices() {
   machineConnections = new MachineConnections({
     configManager,
     invokeLocal: (channel, args) => commandRegistry.invoke(channel, args),
-    routes: {
-      prepare: (route) => remotePaneClientController.prepareRoute(route),
-      saveReport: (computerId, routeId, report) => remotePaneClientController.saveRoutesReport(computerId, routeId, report),
-    },
+    routes: remotePaneClientController,
     // D-500: a saved computer is yours when its Tailscale owner is this computer's Tailscale login.
     ownership: {
       check: (tailnet) => tailnetLoginMatches(tailnet, readTailscaleStatus),

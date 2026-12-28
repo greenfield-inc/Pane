@@ -9,7 +9,7 @@ const DEVBOX = 'tailnet-devbox';
 const member = { machine: { id: DEVBOX, label: 'parsa-devbox' } };
 
 /** The devbox: its own journal, a connection that is up or down, and the Mac at the other end. */
-function setup(options: { devboxCapacity?: number } = {}) {
+function setup(options: { devboxCapacity?: number; failFirstRead?: boolean } = {}) {
   const devbox = new WorkspaceJournal({ capacity: options.devboxCapacity });
   const cursors = new Map<string, { epoch: string; gen: number }>();
   const mac = new WorkspaceJournal();
@@ -23,6 +23,10 @@ function setup(options: { devboxCapacity?: number } = {}) {
       subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
       invoke: async (_machineId, channel, args): Promise<PaneCommandValue> => {
         if (!online) throw new Error('offline');
+        if (options.failFirstRead) {
+          options.failFirstRead = false;
+          throw new Error('connection replaced');
+        }
         expect(channel).toBe('runpane:workspace:wait');
         // SAFETY: RemoteMemberEvents sends one wait request with these fields; the test reads its own call.
         const request = args[0] as { since: number; epoch?: string; paneIds: string[]; kinds: RunpaneWorkspaceEntry['kind'][]; limit: number };
@@ -70,6 +74,16 @@ describe('RemoteMemberEvents', () => {
     await reconnect();
 
     expect(recorded().map(entry => entry.report?.summary)).toEqual(['first', 'second', 'third']);
+  });
+
+  it('keeps the gap before a live report when the first catch-up read fails during reconnect', async () => {
+    const { report, recorded, reconnect, goOffline } = setup({ failFirstRead: true });
+    goOffline();
+    report('missed');
+    const reconnecting = reconnect();
+    report('live');
+    await reconnecting;
+    expect(recorded().map(entry => entry.report?.summary)).toEqual(['missed', 'live']);
   });
 
   it("reads on from the oldest entry the machine still keeps once its journal has wrapped", async () => {

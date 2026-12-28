@@ -4,7 +4,6 @@ import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 import type { OrchestrationMemberMachine } from '../../../shared/types/orchestrationSession';
 import type { RunpaneWorkspaceEntry, RunpaneWorkspaceEntryKind } from '../../../shared/types/runpaneOrchestration';
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
-import { reasonOf } from '../../../shared/paneError';
 import { workspaceEntrySchema } from './workspaceJournalSchema';
 
 /**
@@ -72,6 +71,7 @@ export class RemoteMemberEvents {
   /** Live entries held while that machine's catch-up runs, recorded after it. */
   private readonly held = new Map<string, Received[]>();
   private readonly rerun = new Set<string>();
+  private readonly retry = new Set<string>();
   private stopped = false;
 
   constructor(private readonly deps: RemoteMemberEventsDeps) {}
@@ -85,6 +85,7 @@ export class RemoteMemberEvents {
       const epoch = decodeOptionalBoundary(rawEpoch, boundary.string);
       if (!entry || epoch === undefined) return;
       const received: Received = { entry, epoch };
+      if (this.retry.has(event.machineId)) void this.catchUp(event.machineId);
       const held = this.held.get(event.machineId);
       if (held) held.push(received);
       else this.record(event.machineId, received);
@@ -94,27 +95,44 @@ export class RemoteMemberEvents {
       this.stopped = true;
       this.held.clear();
       this.rerun.clear();
+      this.retry.clear();
     };
   }
 
   /** Reads what the machine journalled for this computer's members since the newest entry recorded from it. */
   async catchUp(machineId: string): Promise<void> {
+    if (this.stopped) return;
     if (this.held.has(machineId)) {
       this.rerun.add(machineId);
       return;
     }
-    this.held.set(machineId, []);
+    this.retry.delete(machineId);
+    const held: Received[] = [];
+    this.held.set(machineId, held);
     try {
-      const paneIds = this.deps.members.remoteMemberPaneIds(machineId);
-      if (paneIds.length > 0) await this.readBacklog(machineId, paneIds);
-    } catch (error) {
-      // The next connect reads again from the same cursor.
-      console.warn(`[RemoteMemberEvents] Couldn't read ${machineId}'s journal: ${reasonOf(error)}`);
+      let retried = false;
+      do {
+        this.rerun.delete(machineId);
+        try {
+          const paneIds = this.deps.members.remoteMemberPaneIds(machineId);
+          if (paneIds.length) await this.readBacklog(machineId, paneIds);
+        } catch {
+          if (this.stopped) return;
+          // A replacement stream can deliver newer entries while the old read fails.
+          // Retry before advancing the cursor past entries we have yet to read.
+          if (!retried && held.length) {
+            retried = true;
+            this.rerun.add(machineId);
+          } else if (!this.rerun.has(machineId)) {
+            this.retry.add(machineId);
+            console.warn(`[RemoteMemberEvents] Couldn't read ${machineId}'s journal. Retrying on the next entry or reconnect.`);
+            return;
+          }
+        }
+      } while (this.rerun.has(machineId));
+      if (!this.stopped) for (const received of held) this.record(machineId, received);
     } finally {
-      const held = this.held.get(machineId) ?? [];
       this.held.delete(machineId);
-      for (const received of held) this.record(machineId, received);
-      if (this.rerun.delete(machineId)) void this.catchUp(machineId);
     }
   }
 

@@ -8,9 +8,8 @@ import {
 import { setupConsoleWrapper } from '../utils/consoleWrapper';
 import { usageManager } from '../services/usage/usageManager';
 import { MachineConnections } from '../services/machineConnections';
-import { readTailscaleStatus, resolveTailnetMachineUrl } from '../services/tailnetMachines';
-import { prepareSavedRoute } from './client/remotePaneClient';
-import { ensureSshRoute } from './sshRoute';
+import { remotePaneClientController } from './client/remotePaneClient';
+import { setMemberMachines } from '../ipc/notify';
 
 let startup: ReturnType<typeof startHeadlessHost> | undefined;
 let shutdownInProgress = false;
@@ -25,16 +24,16 @@ export async function startHeadlessHost(
   const machines = new MachineConnections({
     configManager,
     invokeLocal: (channel, args) => host.commandRegistry.invoke(channel, args),
-    routes: {
-      prepare: route => prepareSavedRoute(route, configManager, machine => resolveTailnetMachineUrl(machine, readTailscaleStatus), ensureSshRoute),
-    },
+    routes: remotePaneClientController,
   });
   const stop = async () => {
+    setMemberMachines(null);
     usage.stop();
     await machines.stop().catch(() => console.warn('[Pane daemon] Could not close all remote connections.'));
     await host.shutdown();
   };
   try {
+    setMemberMachines(machines);
     machines.followSessionMembers(host.services);
     machines.start();
     await usage.start();

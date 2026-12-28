@@ -1451,23 +1451,6 @@ interface RemotePaneClientControllerOptions {
   prepareSshRoute?: (route: ComputerRoute) => Promise<string>;
 }
 
-/** Resolve a saved route without opening a desktop workspace on that machine. */
-export async function prepareSavedRoute(
-  route: RemoteRouteCandidate,
-  configManager: ConfigManager | null,
-  resolveTailnet: RemotePaneClientControllerOptions['resolveTailnetMachineUrl'],
-  prepareSsh: RemotePaneClientControllerOptions['prepareSshRoute'],
-): Promise<RemotePaneConnectionProfile> {
-  const machine = tailnetMachineRef(route.profile);
-  if (machine && resolveTailnet) return { ...route.profile, baseUrl: await resolveTailnet(machine) };
-  if (route.kind === 'ssh' && configManager && prepareSsh) {
-    const saved = normalizeRemoteDaemonConfig(configManager.getConfig().remoteDaemon).client.computers
-      .find(computer => computer.id === route.profile.id)?.routes.find(candidate => candidate.id === route.routeId);
-    if (saved) return { ...route.profile, baseUrl: await prepareSsh(saved) };
-  }
-  return route.profile;
-}
-
 const defaultCheckDependencies: ConnectionCheckDependencies = {
   readTailscaleStatus,
   lookupTailnetMachine,
@@ -2097,7 +2080,16 @@ export class RemotePaneClientController extends EventEmitter {
 
   /** A Tailscale route's address is looked up again; an SSH route's tunnel is opened. */
   async prepareRoute(route: RemoteRouteCandidate): Promise<RemotePaneConnectionProfile> {
-    return prepareSavedRoute(route, this.configManager, this.resolveTailnetMachineUrl, this.prepareSshRoute);
+    const machine = tailnetMachineRef(route.profile);
+    if (machine && this.resolveTailnetMachineUrl) return { ...route.profile, baseUrl: await this.resolveTailnetMachineUrl(machine) };
+    if (route.kind === 'ssh') {
+      const saved = this.configManager
+        ? normalizeRemoteDaemonConfig(this.configManager.getConfig().remoteDaemon).client.computers
+          .find((computer) => computer.id === route.profile.id)?.routes.find((candidate) => candidate.id === route.routeId)
+        : undefined;
+      if (saved && this.prepareSshRoute) return { ...route.profile, baseUrl: await this.prepareSshRoute(saved) };
+    }
+    return route.profile;
   }
 
   /** Saves what a host said about itself: its install id, OS and the routes it can be reached on. */

@@ -36,7 +36,7 @@ for WSL path conversion when present.
   remote Pane, `association.machine`. Confirm the Pane in the Session overview.
   Both desktop and headless Session hosts receive remote reports and tab exits.
   If a machine is unreachable, read `panes[].machine.reason` in the overview
-  for the cause and the next step.
+  for connection details and suggested checks.
   A failed association can leave a live worker whose reports never reach you.
   Keep its ID and resolve ownership before sending more work. Never take a
   Pane from another Session.

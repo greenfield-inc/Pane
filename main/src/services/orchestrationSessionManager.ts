@@ -3167,7 +3167,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         : 'Could not read the remote Pane. Check the saved connection and its credentials.');
     }
     if (read === 'no-route') return unavailable('No usable route to this machine. Check the saved machine on the Session host.');
-    if (read === 'offline') return unavailable('The machine is offline. Check that Pane is running there.');
+    if (read === 'offline') return unavailable('The connection is offline. Check the remote host and saved credentials.');
     if (read === 'older-pane') return unavailable('Update Pane on the remote machine to receive reports.', 'older-pane');
     const panels = association.panelIds.length === 0 ? read.panels : read.panels.filter(panel => association.panelIds.includes(panel.panelId));
     return { ...read, panels, machine: { ...machine, state: 'online' } };
