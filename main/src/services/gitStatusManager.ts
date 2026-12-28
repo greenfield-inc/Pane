@@ -271,6 +271,7 @@ export class GitStatusManager extends EventEmitter {
     // Cancel all active operations
     this.abortControllers.forEach(controller => controller.abort());
     this.abortControllers.clear();
+    this.runningRefreshes.clear();
   }
 
   // Called when window focus changes
@@ -381,9 +382,14 @@ export class GitStatusManager extends EventEmitter {
 
     const running = this.runningRefreshes.get(sessionId);
     if (running) return running;
-    const refresh = this.fetchGitStatus(sessionId)
-      .then(status => status && this.updateCache(sessionId, status))
-      .finally(() => this.runningRefreshes.delete(sessionId));
+    return this.trackRefresh(sessionId, this.fetchGitStatus(sessionId)
+      .then(status => status && this.updateCache(sessionId, status)));
+  }
+
+  private trackRefresh(sessionId: string, scan: Promise<GitStatus | null>): Promise<GitStatus | null> {
+    const refresh = scan.finally(() => {
+      if (this.runningRefreshes.get(sessionId) === refresh) this.runningRefreshes.delete(sessionId);
+    });
     this.runningRefreshes.set(sessionId, refresh);
     return refresh;
   }
@@ -580,14 +586,12 @@ export class GitStatusManager extends EventEmitter {
         this.refreshWaiters.delete(sessionId);
         this.gitLogger.logDebounce(sessionId, 'complete');
 
-        const refresh = this.runDebouncedRefresh(sessionId, isUserInitiated)
+        const scan = this.runDebouncedRefresh(sessionId, isUserInitiated)
           .catch((error) => {
             this.logger?.error(`[GitStatus] Debounced refresh failed for session ${sessionId}:`, error instanceof Error ? error : new Error(String(error)));
             return null;
-          })
-          .finally(() => this.runningRefreshes.delete(sessionId));
-        this.runningRefreshes.set(sessionId, refresh);
-        const status = await refresh;
+          });
+        const status = await this.trackRefresh(sessionId, scan);
         waiters.forEach(settle => settle(status));
       }, this.DEBOUNCE_MS);
 
@@ -943,13 +947,8 @@ export class GitStatusManager extends EventEmitter {
    * Cancel git status operations for a session
    */
   cancelSessionGitStatus(sessionId: string): void {
-    // Cancel any active fetch for this session
-    const controller = this.abortControllers.get(sessionId);
-    if (controller) {
-      controller.abort();
-      this.abortControllers.delete(sessionId);
-    }
-    
+    this.abortScan(sessionId);
+
     // Clear from loading state by emitting loading false
     this.setGitStatusLoading(sessionId, false);
     
@@ -957,6 +956,12 @@ export class GitStatusManager extends EventEmitter {
     this.cancelRefreshDebounce(sessionId);
   }
   
+  private abortScan(sessionId: string): void {
+    this.runningRefreshes.delete(sessionId);
+    this.abortControllers.get(sessionId)?.abort();
+    this.abortControllers.delete(sessionId);
+  }
+
   /**
    * Helper to set git status loading state
    */
@@ -1009,6 +1014,7 @@ export class GitStatusManager extends EventEmitter {
         this.dependencies.fastCheckWorkingDirectory(session.worktreePath, ctx.commandRunner.wslContext),
         this.worktreeManager.getSessionComparisonBranch(session, ctx),
       ]);
+      if (abortController.signal.aborted) return null;
       const hasUncommittedChanges = quickStatus.hasModified || quickStatus.hasStaged;
       const hasUntrackedFiles = quickStatus.hasUntracked;
       const hasMergeConflicts = quickStatus.hasConflicts;
@@ -1213,12 +1219,7 @@ export class GitStatusManager extends EventEmitter {
     // L5: drain refreshDebounceTimers and their waiters
     this.cancelRefreshDebounce(sessionId);
 
-    // L5: drain abortControllers
-    const ac = this.abortControllers.get(sessionId);
-    if (ac) {
-      ac.abort();
-      this.abortControllers.delete(sessionId);
-    }
+    this.abortScan(sessionId);
 
     const prTimer = this.prEnrichmentTimers.get(sessionId);
     if (prTimer) {

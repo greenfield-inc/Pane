@@ -357,8 +357,12 @@ class PanelManager {
     await withLock(`panel-update-${panelId}`, async () => {
       const panel = this.getPanel(panelId);
       if (!panel || panel.sessionId !== sourceId) throw new Error('Chat ownership changed');
+      const previousId = databaseService.getActivePanelId(targetId);
       databaseService.movePanel(panelId, sourceId, targetId);
       panel.sessionId = targetId;
+      const previous = previousId ? this.panels.get(previousId) : undefined;
+      if (previous?.sessionId === targetId) previous.state.isActive = false;
+      panel.state.isActive = true;
       this.sendRendererEvent('panel:deleted', { panelId, sessionId: sourceId });
       this.sendRendererEvent('panel:created', panel);
     });
@@ -422,9 +426,10 @@ class PanelManager {
       if (updates.state !== undefined) {
         const { state } = splitPanelBufferState(updates.state);
         // SQLite removes cleared keys. A later tab switch no longer reloads the cache.
-        panel.state = state.customState
-          ? { ...state, customState: Object.fromEntries(Object.entries(state.customState).filter(([, value]) => value !== undefined)) }
-          : state;
+        panel.state = { ...state, isActive: databaseService.getActivePanelId(panel.sessionId) === panelId };
+        if (state.customState) {
+          panel.state.customState = Object.fromEntries(Object.entries(state.customState).filter(([, value]) => value !== undefined));
+        }
       }
       if (metadata) panel.metadata = metadata;
       

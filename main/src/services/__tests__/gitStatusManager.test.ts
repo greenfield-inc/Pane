@@ -190,6 +190,37 @@ describe('GitStatusManager', () => {
       );
     });
 
+    it.each([
+      ['getGitStatus', 'cancelSessionGitStatus'],
+      ['refreshSessionGitStatus', 'clearSessionCache'],
+    ] as const)('lets a retry replace a cancelled %s scan after %s', async (start, cancel) => {
+      vi.useFakeTimers();
+      try {
+        const id = mockSession.id;
+        let finishOld = () => {};
+        let finishRetry = () => {};
+        fastCheckWorkingDirectory
+          .mockReturnValueOnce(new Promise(resolve => { finishOld = () => resolve(cleanIndexStatus); }))
+          .mockReturnValueOnce(new Promise(resolve => { finishRetry = () => resolve(cleanIndexStatus); }));
+        const old = gitStatusManager[start](id);
+        await vi.advanceTimersByTimeAsync(2_000);
+        gitStatusManager[cancel](id);
+        const retry = gitStatusManager.getGitStatus(id);
+        await vi.advanceTimersByTimeAsync(0);
+        finishOld();
+        expect(await old).toBeNull();
+        const joined = gitStatusManager.getGitStatus(id);
+        finishRetry();
+        const result = await retry;
+        expect(result?.state).toBe('clean');
+        expect(await joined).toBe(result);
+        expect(fastCheckWorkingDirectory).toHaveBeenCalledTimes(2);
+      } finally {
+        gitStatusManager.stopPolling();
+        vi.useRealTimers();
+      }
+    });
+
     it('discards a status read cancelled while Git is running', async () => {
       let finish = (_status: GitIndexStatus): void => { throw new Error('Git not started'); };
       fastCheckWorkingDirectory.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));

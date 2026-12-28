@@ -74,6 +74,36 @@ describe('panel activation', () => {
     }
   });
 
+  it('keeps the active tab through a late state save, another switch and a restart', async () => {
+    const a = await tab('A');
+    const b = await tab('B');
+    const c = await tab('C');
+    await panelManager.rememberActivePanel(sessionId, a);
+    const late = { ...panelManager.getPanel(a)!.state };
+    await panelManager.rememberActivePanel(sessionId, b);
+    await panelManager.updatePanel(a, { state: late });
+    await panelManager.rememberActivePanel(sessionId, c);
+
+    expect([a, b, c].filter(id => panelManager.getPanel(id)?.state.isActive)).toEqual([c]);
+    const startup = databaseService.getPanelsForStartup().filter(p => p.sessionId === sessionId && p.state.isActive);
+    expect(startup.map(p => p.id)).toEqual([c]);
+  });
+
+  it('moves an inactive tab into the active slot of the destination Pane', async () => {
+    const moved = await tab('Moved');
+    const target = sessionId + '-target';
+    databaseService.createSession({
+      id: target, name: target, initial_prompt: '', worktree_name: target,
+      worktree_path: '/tmp/pane-target', project_id: null, tool_type: 'none',
+    });
+    const previous = await panelManager.createPanel({ sessionId: target, type: 'logs', title: 'Previous' });
+    await panelManager.movePanel(moved, sessionId, target);
+
+    expect(panelManager.getPanel(moved)).toMatchObject({ sessionId: target, state: { isActive: true } });
+    expect(panelManager.getPanel(previous.id)?.state.isActive).toBe(false);
+    expect(databaseService.getActivePanelId(target)).toBe(moved);
+  });
+
   it('asks clients on the Pane to show a host-activated tab', async () => {
     const u = await tab('U');
     send.mockReset();
