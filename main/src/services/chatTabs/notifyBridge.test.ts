@@ -6,11 +6,12 @@ import { ChatTabNotifyBridge, type ChatPromptQueue } from './notifyBridge';
 function fakeQueue() {
   const asked: Array<{ id: string; question: NotifyQuestion; answer: (result: NotifyResult) => void }> = [];
   const settled: Array<[string, string]> = [];
+  const actors: string[] = [];
   const queue: ChatPromptQueue = {
     ask: request => new Promise(resolve => asked.push({ ...request, answer: resolve })),
-    settle: (id, summary) => { settled.push([id, summary]); const entry = asked.find(item => item.id === id); entry?.answer({ unavailable: summary, next: '' }); },
+    settle: (id, summary, by) => { if (by) actors.push(by); settled.push([id, summary]); const entry = asked.find(item => item.id === id); entry?.answer({ unavailable: summary, next: '' }); },
   };
-  return { queue, asked, settled };
+  return { queue, asked, settled, actors };
 }
 
 const base: ChatTabView = { panelId: 'p1', agent: 'claude', generation: 1, status: 'blocked', canAttachImages: false, controls: [], commands: [], permissions: [], questions: [], queue: [], messageCount: 0 };
@@ -37,11 +38,12 @@ describe('chat tab prompts in Notify', () => {
   });
 
   it('closes the card when the chat answered first', () => {
-    const { queue, settled } = fakeQueue();
+    const { queue, settled, actors } = fakeQueue();
     const bridge = new ChatTabNotifyBridge({ sendMessage: () => undefined, queue, enabled: () => true, source: () => ({ name: 'pane', agent: 'Claude' }), answerPermission: () => { throw new Error('should not answer'); }, answerQuestion: () => undefined });
     bridge.observe({ ...base, permissions: [permission] });
-    bridge.observe({ ...base, status: 'working', permissions: [] });
+    bridge.observe({ ...base, status: 'working', permissions: [] }, permission.id);
     expect(settled).toEqual([['chat:p1:1:p1', 'Answered in the chat']]);
+    expect(actors).toEqual(['you']);
   });
 
   it('asks a single-choice question and answers with the chosen value, or a typed answer in its own words', async () => {

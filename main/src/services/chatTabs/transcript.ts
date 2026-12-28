@@ -328,11 +328,10 @@ export class ChatTranscript {
     }
   }
 
-  /** Marks a step Pane approved with the agent's "allow once" while the tab has full access. */
-  approvedByPane(toolCallId: string, title: string): ChatTabEvent | undefined {
+  approved(toolCallId: string, title: string, approvedBy: 'pane' | 'you'): ChatTabEvent | undefined {
     const id = `tool:${toolCallId}`;
-    if (!this.indexes.has(id)) return this.commit({ type: 'replace', message: { id, role: 'assistant', parts: [{ type: 'tool', id: toolCallId, title, status: 'pending', approvedBy: 'pane' }] } });
-    return this.commit({ type: 'tool', id, patch: { approvedBy: 'pane' } });
+    if (!this.indexes.has(id)) return this.commit({ type: 'replace', message: { id, role: 'assistant', parts: [{ type: 'tool', id: toolCallId, title, status: 'pending', approvedBy }] } });
+    return this.commit({ type: 'tool', id, patch: { approvedBy } });
   }
 
   /**

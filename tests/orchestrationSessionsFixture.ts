@@ -12,6 +12,8 @@ import type { SessionInstructionMode } from '../shared/types/sessionProfile';
 import type { CustomCommandResume } from '../shared/types/customCommandResume';
 
 export type UiAssociationFixture = {
+  name?: string;
+  machine?: OrchestrationSessionOverview['panes'][number]['machine'];
   paneId: string;
   panelIds: string[];
   attachedAt: string;
@@ -519,7 +521,9 @@ export async function installSessionsFixture(
         }
         return success(clone(record));
       },
-      detach: async (selector: Selector, paneId?: string) => {
+      detach: async (selector: Selector, target?: string | { paneId: string }) => {
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- The mock accepts both typed detach targets.
+        const paneId = typeof target === 'string' ? target : target?.paneId;
         rejectPendingMembership();
         const record = find(selector);
         record.associations = paneId

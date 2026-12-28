@@ -1870,7 +1870,7 @@ const PARSER_DEFAULT_DIFFERENCES = {
   asFilePointer: false, interrupt: false, noAssociate: false, removeWorktree: false, merged: false, closed: false,
   quiet: false, readOnly: false, launch: false, chat: false, fullAccess: false, launchArgs: {},
   all: false, inboxIds: [], waitForResult: false, paused: false, stackTabs: [], stackNext: false,
-  todoArgs: [], messageArgs: [], groupArgs: [], groupFlags: {}, awaitReply: false, forPerson: false, noStart: false, escalate: false, remindMe: false,
+  todoArgs: [], messageArgs: [], groupArgs: [], machineArgs: [], groupFlags: {}, awaitReply: false, forPerson: false, noStart: false, escalate: false, remindMe: false,
   answerApprove: false, answerDeny: false, hook: false, web: false, yaml: false, newConversation: false,
 };
 
@@ -3625,6 +3625,7 @@ async function checkChatTabCreateParity() {
     // #1828: the composer's settings, set before the first prompt.
     ['panels', 'create', '--pane', 'pane-1', '--chat', '--agent', 'goose', '--full-access', '--initial-input', 'Fix it', '--yes'],
     ['panels', 'create', '--pane', 'pane-1', '--chat', '--agent', 'claude', '--mode', 'plan', '--model', 'Opus 5.5', '--effort', 'high', '--yes'],
+    ['panels', 'create', '--pane', 'pane-1', '--chat', '--agent', 'codex', '--permission-mode', 'ask', '--yes'],
   ];
   const npm = [];
   for (const args of cases) npm.push(JSON.parse(JSON.stringify(await buildPanelCreateRequest(parseRunpaneArgs(args)))));
@@ -3635,6 +3636,7 @@ async function checkChatTabCreateParity() {
   assert.deepStrictEqual(npm[3], { paneId: 'pane-1', type: 'chat', chat: { profile: 'greenfield/planner', parent: 'greenfield/orchestrator:claude@af-1' } });
   assert.deepStrictEqual(npm[4], { paneId: 'pane-1', type: 'chat', chat: { agent: 'goose', initialInput: 'Fix it', fullAccess: true } });
   assert.deepStrictEqual(npm[5], { paneId: 'pane-1', type: 'chat', chat: { agent: 'claude', mode: 'plan', model: 'Opus 5.5', effort: 'high' } });
+  assert.deepStrictEqual(npm[6], { paneId: 'pane-1', type: 'chat', chat: { agent: 'codex', mode: 'ask' } });
   // A terminal tab would drop them, so they are refused without --chat.
   await assert.rejects(buildPanelCreateRequest(parseRunpaneArgs(['panels', 'create', '--pane', 'p', '--agent', 'claude', '--full-access', '--yes'])), (error) => error.code === 'ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT' && /--full-access sets a chat tab's composer setting, so it needs --chat/.test(error.message));
   await assert.rejects(buildPanelCreateRequest(parseRunpaneArgs(['panels', 'create', '--pane', 'p', '--agent', 'claude', '--mode', 'plan', '--model', 'opus', '--yes'])), /--mode, --model set a chat tab's composer settings, so they need --chat/);
@@ -6365,7 +6367,7 @@ async function checkOverviewReportsAndLocks() {
       report,
     }, {
       paneId: 'pane-b', name: 'Build', archived: false, missing: false, panels: [],
-      machine: { id: 'vm', label: 'VM', state: 'unreachable', reason: 'The overview request timed out.' },
+      machine: { id: 'vm', label: 'VM', state: 'unreachable', stale: true, reason: 'The overview request timed out.' },
     }],
     activity: [],
     refreshedAt: at,
@@ -6391,7 +6393,7 @@ async function checkOverviewReportsAndLocks() {
   }
   const text = printed.join('\n');
   assertIncludes(text, 'report ready pr#747 fc5dce9 (panel panel-a');
-  assertIncludes(text, 'Build (VM): unreachable: The overview request timed out.');
+  assertIncludes(text, 'Build (VM): unreachable (stale): The overview request timed out.');
   assertIncludes(text, 'lock testing-account');
 
   // An OpenCode Session reads like any other; older Pane versions send no opencode panel id.
@@ -6422,7 +6424,7 @@ local_control.invoke_daemon = lambda channel, args, **kwargs: overview
 local_control.run_sessions_overview(parse_args(["sessions", "overview", "--session", "Release QA"]))
 `, JSON.stringify(overview));
   assertIncludes(pythonText, 'report ready pr#747 fc5dce9 (panel panel-a');
-  assertIncludes(pythonText, 'Build (VM): unreachable: The overview request timed out.');
+  assertIncludes(pythonText, 'Build (VM): unreachable (stale): The overview request timed out.');
   assertIncludes(pythonText, 'lock testing-account');
 
   // Each panel carries its own report; a JSON object summary also comes back as `data`, as given.
@@ -6479,7 +6481,7 @@ local_control.run_sessions_overview(parse_args(["sessions", "overview", "--sessi
 async function checkMachineParity() {
   const daemonClient = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'daemonClient.js'));
   const { parseRunpaneArgs } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'commands.js'));
-  const { runMachineHealth, runMachineCleanup } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'machine.js'));
+  const { runMachineHealth, runMachineCleanup, runSavedMachine } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'machine.js'));
   const { decodeBoundary } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'boundaryDecoder.js'));
   const GB = 1024 ** 3;
   const replaced = { kind: 'update-snapshot', tier: 1, modifiedAt: 1, sessionId: null, reason: 'A replaced update snapshot.' };
@@ -6520,6 +6522,8 @@ async function checkMachineParity() {
   };
   // A newer Pane may send fields this CLI does not know; both CLIs leave them out of cleanup's JSON.
   const replies = {
+    'computers:save': { id: 'tailnet-lab.ts.net-build', label: 'build', token: 'hidden' },
+    'computers:forget': { id: 'tailnet-lab.ts.net-build', label: 'build', detached: 2 },
     'resource-monitor:machine-health': snapshot,
     'resource-monitor:machine-inventory': { ...inventory, items: inventory.items.map(item => ({ ...item, addedLater: true })) },
     'resource-monitor:machine-cleanup': { ...run, addedLater: true, removed: run.removed.map(entry => ({ ...entry, addedLater: true })) },
@@ -6535,6 +6539,10 @@ async function checkMachineParity() {
     ['machine', 'cleanup', '--kind', 'foreign-pane-data', '--yes', '--json'],
     ['machine', 'cleanup', '--kind', 'bogus', '--yes'],
     ['machine', 'cleanup', '--kind', 'update-snapshot', '--dry-run', '--yes'],
+    ['machines', 'save', 'build', '--json'],
+    ['machines', 'forget', 'build', '--json'],
+    ['machines', 'save'],
+    ['machines', 'forget', 'build', 'another'],
   ];
 
   const originalInvokeDaemon = daemonClient.invokeDaemon;
@@ -6551,7 +6559,7 @@ async function checkMachineParity() {
       console.log = (line) => result.stdout.push(...String(line).split('\n'));
       const parsed = parseRunpaneArgs(args);
       try {
-        await (parsed.command === 'machine health' ? runMachineHealth : runMachineCleanup)(parsed);
+        await (parsed.command.startsWith('machines ') ? runSavedMachine : parsed.command === 'machine health' ? runMachineHealth : runMachineCleanup)(parsed);
       } catch (error) {
         result.error = { code: error.code, message: error.message, next: error.next };
       }
@@ -6582,7 +6590,7 @@ for args in fixture["scenarios"]:
     stdout = io.StringIO()
     try:
         with contextlib.redirect_stdout(stdout):
-            (machine.run_machine_health if parsed.command == "machine health" else machine.run_machine_cleanup)(parsed)
+            (machine.run_saved_machine if parsed.command.startswith("machines ") else machine.run_machine_health if parsed.command == "machine health" else machine.run_machine_cleanup)(parsed)
     except machine.RunpaneError as error:
         result["error"] = {"code": error.code, "message": str(error), "next": error.next}
     result["stdout"] = stdout.getvalue().splitlines()
@@ -6596,7 +6604,15 @@ print(json.dumps(results))
     stdout: scenarios[index].includes('--json') && result.stdout.length > 0 ? JSON.parse(result.stdout.join('\n')) : result.stdout,
   }));
   assert.deepStrictEqual(comparable(python), comparable(node));
-  const [health, healthJson, dryRun, dryRunJson, cleanup, cleanupJson, refused, refusedYes, unknown, rehearsed] = comparable(node);
+  const [health, healthJson, dryRun, dryRunJson, cleanup, cleanupJson, refused, refusedYes, unknown, rehearsed, saved, forgotten, missing, extra] = comparable(node);
+  assert.deepStrictEqual(saved.calls, [{ channel: 'computers:save', args: [{ name: 'build' }] }]);
+  assert.deepStrictEqual(saved.stdout, { ok: true, id: 'tailnet-lab.ts.net-build', label: 'build' });
+  assert.deepStrictEqual(forgotten.calls, [{ channel: 'computers:forget', args: [{ name: 'build' }] }]);
+  assert.deepStrictEqual(forgotten.stdout, { ok: true, id: 'tailnet-lab.ts.net-build', label: 'build', detached: 2 });
+  for (const invalid of [missing, extra]) {
+    assert.strictEqual(invalid.error.code, 'ERR_MACHINE_ARGUMENT');
+    assert.deepStrictEqual(invalid.calls, []);
+  }
   // --dry-run wins over --yes: it lists, and never asks Pane to delete.
   assert.deepStrictEqual(rehearsed, dryRun);
 

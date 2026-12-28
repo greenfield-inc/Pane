@@ -1,3 +1,4 @@
+import { RemoteMemberRow } from './RemoteMemberRow';
 import { isReadOnlyHost, useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { CreateOrchestrationSessionDialog, type SessionCreateRequest } from './CreateOrchestrationSessionDialog';
 import { flushSync } from 'react-dom';
@@ -75,7 +76,7 @@ import { switchMark } from '../../../shared/switchMarks';
 function LocalSessionRowCounts({ session, paneIds }: { session: OrchestrationSessionSummary; paneIds: readonly string[] }) {
   const blocked = useSessionBlockedPaneCount(paneIds);
   const { workingPanes } = useSessionActivity(session.id);
-  return <SessionRowCounts session={session} opensApprovals blocked={blocked} working={workingPanes} panes={paneIds.length} />;
+  return <SessionRowCounts session={session} opensApprovals blocked={blocked} working={workingPanes} panes={paneIds.length + session.associations.filter(member => member.machine).length} />;
 }
 
 interface OrchestrationSessionNavProps {
@@ -710,11 +711,13 @@ export function OrchestrationSessionNav({
 
   const renderSessionRow = (session: OrchestrationSessionSummary, placement: SessionRowPlacement): ReactNode => {
     const visibleAssociations = session.associations.filter(association => (
-      !availablePaneIds || availablePaneIds.has(association.paneId)
+      association.machine || !availablePaneIds || availablePaneIds.has(association.paneId)
     ));
     const paneRows = renderPane
       ? visibleAssociations
-        .map((association, index) => renderPane(association.paneId, session.id, index))
+        .map((association, index) => association.machine
+          ? <RemoteMemberRow key={`${association.machine.id}:${association.paneId}`} association={association} machine={association.machine} readOnly={readOnlyHost} />
+          : renderPane(association.paneId, session.id, index))
         .filter((row): row is ReactNode => row !== null && row !== undefined)
       : [];
     const expanded = paneRows.length > 0 && expandedSessions.has(session.id);
@@ -733,7 +736,7 @@ export function OrchestrationSessionNav({
           session={session}
           placement={placement}
           group={placement === 'grouped' ? groups.find(group => group.id === tileOfSession(session, groups)) : undefined}
-          paneIds={renderPane ? visibleAssociations.map(association => association.paneId) : NO_PANE_IDS}
+          paneIds={renderPane ? visibleAssociations.flatMap(association => association.machine ? [] : [association.paneId]) : NO_PANE_IDS}
           hasPaneRows={paneRows.length > 0}
           expanded={expanded}
           isOpen={activeView === 'pane-chat' && session.id === selectedSessionId}

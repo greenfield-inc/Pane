@@ -483,6 +483,14 @@ export class OrchestrationSessionStore {
     this.stamps.remote = writeAtomically(this.remoteFilePath, jsonText({ associations: remoteMembersOf(this.data), cursors: this.cursors }));
   }
 
+  forgetRemoteCursor(machineId: string): void {
+    this.ensureLoaded();
+    if (!Object.hasOwn(this.cursors, machineId)) return;
+    const { [machineId]: _removed, ...cursors } = this.cursors;
+    this.stamps.remote = writeAtomically(this.remoteFilePath, jsonText({ associations: remoteMembersOf(this.data), cursors }));
+    this.cursors = cursors;
+  }
+
   /** The remote members' file beside the store. */
   private get remoteFilePath(): string {
     return this.filePath.replace(/(\.json)?$/, '-remote.json');

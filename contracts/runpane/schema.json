@@ -953,6 +953,16 @@
             "minLength": 1
           }
         },
+        "askMode": {
+          "description": "The session mode that sends permission requests to the person and the adapter variable that selects it at launch.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "env"],
+          "properties": {
+            "mode": { "type": "string", "minLength": 1 },
+            "env": { "type": "string", "minLength": 1 }
+          }
+        },
         "fullAccess": {
           "description": "How the agent acts without asking: a session mode, or the terminal fullAccessArgs passed to the chat CLI. Absent: Pane answers each request with allow once.",
           "type": "object",
@@ -1195,6 +1205,9 @@
         "lock acquire",
         "lock release",
         "lock list",
+        "machines",
+        "machines save",
+        "machines forget",
         "machine",
         "machine health",
         "machine cleanup",
@@ -1669,6 +1682,15 @@
           "$ref": "#/$defs/helpLines"
         },
         "lock list": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "machines": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "machines save": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "machines forget": {
           "$ref": "#/$defs/helpLines"
         },
         "machine": {

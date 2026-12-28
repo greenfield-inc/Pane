@@ -297,6 +297,10 @@ const CONTRACT_SECTION_9 = {
           "OPENAI_API_KEY",
           "CODEX_API_KEY"
         ],
+        "askMode": {
+          "mode": "workspace-write",
+          "env": "INITIAL_AGENT_MODE"
+        },
         "fullAccess": {
           "mode": "agent-full-access"
         },
@@ -3729,6 +3733,36 @@ const CONTRACT_SECTION_11 = [
       "todoResult"
     ],
     "localControl": true
+  },
+  {
+    "name": "machines save",
+    "summary": "Save a computer on this host using its Tailscale name.",
+    "usage": [
+      "runpane machines save <tailnet-name> [--json] [--pane-dir <path>]"
+    ],
+    "mutates": true,
+    "toolsets": [
+      "machine"
+    ],
+    "jsonSchemas": [
+      "savedMachineResult"
+    ],
+    "localControl": true
+  },
+  {
+    "name": "machines forget",
+    "summary": "Detach Session members on the saved computer and forget it on this host.",
+    "usage": [
+      "runpane machines forget <machine> [--json] [--pane-dir <path>]"
+    ],
+    "mutates": true,
+    "toolsets": [
+      "machine"
+    ],
+    "jsonSchemas": [
+      "savedMachineResult"
+    ],
+    "localControl": true
   }
 ] as const;
 
@@ -4319,6 +4353,9 @@ const CONTRACT_SECTION_12 = {
     },
     {
       "name": "--mode",
+      "aliases": [
+        "--permission-mode"
+      ],
       "value": "<mode>",
       "description": "panels create --chat only: the composer's permission mode, set before the first prompt; a choice's value or its shown name."
     },
@@ -4824,6 +4861,8 @@ const CONTRACT_SECTION_13 = {
       "  runpane lock acquire --name <name> --ttl <duration> [--wait <milliseconds>] [--note <text>] [--pane <pane-id>] [--panel <panel-id>] [--json] [--pane-dir <path>]",
       "  runpane lock release --name <name> [--force] [--session <id|name>] [--note <text>] [--pane <pane-id>] [--panel <panel-id>] [--json] [--pane-dir <path>]",
       "  runpane lock list [--session <id|name>] [--json] [--pane-dir <path>]",
+      "  runpane machines save <tailnet-name> [--json]",
+      "  runpane machines forget <machine> [--json]",
       "  runpane machine health [--json]",
       "  runpane machine cleanup --kind <kind> [--yes] [--json]",
       "  runpane todos list [--all] [--json]",
@@ -5744,6 +5783,7 @@ const CONTRACT_SECTION_13 = {
       "  --parent <token>              With --agent-farm: the Agent Farm parent token from the starting agent's launch links; needs Profiles on.",
       "  --full-access                 With --chat: turn on the composer's Full access before the first prompt.",
       "  --mode <mode>                 With --chat: the composer's permission mode, by value or shown name.",
+      "  --permission-mode <mode>      Alias for --mode. For Codex, ask and default select workspace-write with human review.",
       "  --model <model>               With --chat: the composer's model, by value or shown name.",
       "  --effort <level>              With --chat: the composer's reasoning effort, by value or shown name.",
       "  --title <title>               Panel title override.",
@@ -7932,6 +7972,35 @@ const CONTRACT_SECTION_13 = {
       "  runpane groups <list|show|create|edit|delete|move|add|remove> [options]",
       "",
       "Session Groups are the tiles above the Sessions list: named sets of Sessions, with an icon and instructions each Session's agent reads at start. The same groups are on every computer."
+    ],
+    "machines": [
+      "Usage:",
+      "  runpane machines save <tailnet-name>",
+      "  runpane machines forget <machine>",
+      "",
+      "Manage the saved computers on this host. Both commands accept --json and --pane-dir <path>."
+    ],
+    "machines save": [
+      "Usage:",
+      "runpane machines save <tailnet-name> [--json] [--pane-dir <path>]",
+      "",
+      "Save a computer on this host using its Tailscale name.",
+      "Adds a Tailscale route without a password. Saving the same route again preserves its credentials.",
+      "",
+      "Options:",
+      "  --json                       Print JSON output.",
+      "  --pane-dir <path>            Connect to a specific Pane data directory."
+    ],
+    "machines forget": [
+      "Usage:",
+      "runpane machines forget <machine> [--json] [--pane-dir <path>]",
+      "",
+      "Detach Session members on the saved computer and forget it on this host.",
+      "Closes open approvals for detached workers and drops the saved journal position. The remote Panes keep running.",
+      "",
+      "Options:",
+      "  --json                       Print JSON output.",
+      "  --pane-dir <path>            Connect to a specific Pane data directory."
     ]
   },
   "pip": {
@@ -8017,6 +8086,8 @@ const CONTRACT_SECTION_13 = {
       "  runpane lock acquire --name <name> --ttl <duration> [--wait <milliseconds>] [--note <text>] [--pane <pane-id>] [--panel <panel-id>] [--json] [--pane-dir <path>]",
       "  runpane lock release --name <name> [--force] [--session <id|name>] [--note <text>] [--pane <pane-id>] [--panel <panel-id>] [--json] [--pane-dir <path>]",
       "  runpane lock list [--session <id|name>] [--json] [--pane-dir <path>]",
+      "  python -m runpane machines save <tailnet-name> [--json]",
+      "  python -m runpane machines forget <machine> [--json]",
       "  python -m runpane machine health [--json]",
       "  python -m runpane machine cleanup --kind <kind> [--yes] [--json]",
       "  python -m runpane todos list [--all] [--json]",
@@ -8854,6 +8925,7 @@ const CONTRACT_SECTION_13 = {
       "  --parent <token>              With --agent-farm: the Agent Farm parent token from the starting agent's launch links; needs Profiles on.",
       "  --full-access                 With --chat: turn on the composer's Full access before the first prompt.",
       "  --mode <mode>                 With --chat: the composer's permission mode, by value or shown name.",
+      "  --permission-mode <mode>      Alias for --mode. For Codex, ask and default select workspace-write with human review.",
       "  --model <model>               With --chat: the composer's model, by value or shown name.",
       "  --effort <level>              With --chat: the composer's reasoning effort, by value or shown name.",
       "  --title <title>               Panel title override.",
@@ -10727,6 +10799,35 @@ const CONTRACT_SECTION_13 = {
       "  python -m runpane groups <list|show|create|edit|delete|move|add|remove> [options]",
       "",
       "Session Groups are the tiles above the Sessions list: named sets of Sessions, with an icon and instructions each Session's agent reads at start. The same groups are on every computer."
+    ],
+    "machines": [
+      "Usage:",
+      "  python -m runpane machines save <tailnet-name>",
+      "  python -m runpane machines forget <machine>",
+      "",
+      "Manage the saved computers on this host. Both commands accept --json and --pane-dir <path>."
+    ],
+    "machines save": [
+      "Usage:",
+      "python -m runpane machines save <tailnet-name> [--json] [--pane-dir <path>]",
+      "",
+      "Save a computer on this host using its Tailscale name.",
+      "Adds a Tailscale route without a password. Saving the same route again preserves its credentials.",
+      "",
+      "Options:",
+      "  --json                       Print JSON output.",
+      "  --pane-dir <path>            Connect to a specific Pane data directory."
+    ],
+    "machines forget": [
+      "Usage:",
+      "python -m runpane machines forget <machine> [--json] [--pane-dir <path>]",
+      "",
+      "Detach Session members on the saved computer and forget it on this host.",
+      "Closes open approvals for detached workers and drops the saved journal position. The remote Panes keep running.",
+      "",
+      "Options:",
+      "  --json                       Print JSON output.",
+      "  --pane-dir <path>            Connect to a specific Pane data directory."
     ]
   }
 } as const;
@@ -10870,7 +10971,9 @@ const CONTRACT_SECTION_14 = {
     "runpane pr watch [--pane <id>] --url <PR URL> [--head <full-sha>] [--json] [--pane-dir <path>]",
     "runpane pr unwatch [--pane <id>] --url <PR URL> [--json] [--pane-dir <path>]",
     "runpane pr list [--pane <id>] [--json] [--pane-dir <path>]",
-    "runpane run --wait --timeout 10m --json -- pnpm test"
+    "runpane run --wait --timeout 10m --json -- pnpm test",
+    "runpane machines save build-box --json",
+    "runpane machines forget build-box --json"
   ],
   "commandDescriptions": [
     "`runpane` with no arguments and `runpane setup` open an interactive wizard when stdin and stdout are TTYs. The remote-host wizard asks only for a name, then runs interactive Tailscale setup with automatic port selection; explicit install daemon flags remain available for SSH and manual URLs. In non-interactive shells or CI, both forms must print help, common commands, and agent discovery hints, then exit successfully instead of waiting for input.",
@@ -10950,7 +11053,9 @@ const CONTRACT_SECTION_14 = {
     "`runpane pr list`: List PR registrations and stopped watches.",
     "`runpane sessions snooze [--session <id|name>] --until <time> [--message <text>]` snoozes a Session: it waits under Snoozed until the time, when the computer that runs it wakes it and sends the message; a question from it or a worker's report wakes it early. `sessions wake` ends a snooze now. `--until` and `--at` use the snooze box's reader, and the reply states the exact time chosen.",
     "`runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--times <n>] [--until <words>]` sends a Session's agent a message once or on a schedule, after `/compact` when asked; `sessions send-later --at <time> --message <text>` is the same as `add-trigger --at`. Agents may set triggers by themselves, saying why with `--why`; Pane shows those in blue until the person sees them. With `--cron`, `--times <n>` stops it after that many sent runs and `--until <words>` when the agent says so, with `sessions stop-trigger --trigger <id|name> [--why <text>]`; each run tells the agent which run it is and that command. A Pane too old for this refuses both. `sessions remove-trigger --trigger <id|name>` deletes one, and `sessions get` lists them with their next run and last 10 runs. Editing, pausing and Run now are in Pane.",
-    "`runpane groups list|show|create|edit|delete|move|add|remove` manages Session Groups, the tiles above the Sessions list: their names, icons (a letter, a named icon, an emoji or an image), order, instructions each Session's agent reads at start, and which Sessions are in them (one group per Session). Groups are the same on every computer. The commands work whether or not the experimental Session Groups switch shows them in Pane."
+    "`runpane groups list|show|create|edit|delete|move|add|remove` manages Session Groups, the tiles above the Sessions list: their names, icons (a letter, a named icon, an emoji or an image), order, instructions each Session's agent reads at start, and which Sessions are in them (one group per Session). Groups are the same on every computer. The commands work whether or not the experimental Session Groups switch shows them in Pane.",
+    "`runpane machines save <tailnet-name>` saves a computer on this host using its Tailscale name. Adds a Tailscale route without a password. Saving the same route again preserves its credentials.",
+    "`runpane machines forget <machine>` detaches Session members on the saved computer and forgets it on this host. Closes open approvals for detached workers and drops the saved journal position. The remote Panes keep running."
   ],
   "wrapperFlagNote": "The top-level `runpane --version` form prints the wrapper version. The install subcommand form `runpane install --version vX.Y.Z` selects a Pane release.",
   "localControlFlagNote": "`runpane doctor --json`, `runpane repos list`, `runpane panes ...`, and `runpane panels ...` commands use or describe the local framed daemon socket/pipe for a running Pane app. `--pane-dir` points the wrapper at a non-default Pane data directory, such as `PANE_DIR=~/.pane_test` in development. `runpane agent-context` is local/offline and can be used before Pane is running. `agent-context` and `version` accept and ignore `--pane-dir`, so one `--pane-dir` can be passed to every runpane command. In a Pane repository checkout, if `runpane` is not on PATH, build the local wrapper with `pnpm --filter runpane build` and run it with patched Node 22.23.4+ (22.x), 24.22.1+ (24.x), or 26.12.1+ (26.x), for example `node packages/runpane/dist/cli.js doctor --json`. From WSL, if the user runs Windows Pane, use Pane's own `runpane` (on PATH in Pane's WSL terminals, or `/mnt/c/Users/<you>/.pane/bin/runpane`), which reaches the Windows named-pipe daemon through WSL interop; older Pane builds need `powershell.exe -NoProfile -Command 'Set-Location $env:TEMP; runpane ...'`.",
@@ -12634,6 +12739,18 @@ const CONTRACT_SECTION_15 = {
       "Tests",
       "pnpm",
       "test"
+    ],
+    [
+      "machines",
+      "save",
+      "build-box",
+      "--json"
+    ],
+    [
+      "machines",
+      "forget",
+      "build-box",
+      "--json"
     ]
   ],
   "topLevelHelpIncludes": [
@@ -24446,6 +24563,29 @@ const CONTRACT_SECTION_16 = {
       }
     },
     "additionalProperties": false
+  },
+  "savedMachineResult": {
+    "type": "object",
+    "required": [
+      "ok",
+      "id",
+      "label"
+    ],
+    "properties": {
+      "ok": {
+        "const": true
+      },
+      "id": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      },
+      "detached": {
+        "type": "integer",
+        "minimum": 0
+      }
+    }
   }
 } as const;
 
@@ -27136,7 +27276,7 @@ const CONTRACT_SECTION_17 = {
         "The response includes sequenceName, verifiedSubmitted, delivery and nextCommand. For Claude and Codex, `delivery.state` is `taken` (the agent started a turn with the text), `queued` (it holds the text until its current turn ends), `in-composer` (the text is still in the composer) or `unknown`, and `delivery.evidence` is `transcript` (the agent's own transcript) or `screen`. verifiedSubmitted is true for `taken` or `queued`; never resend those. If ok is false, inspect blocked and do not assume the turn started.",
         "Do not follow `panels submit` with `panels submit-composer`; Claude and Codex composer submission is handled atomically.",
         "Use `panels input` for Ctrl-C, escape sequences, or any workflow requiring exact bytes.",
-        "On `blocked.kind: agent-prompt`, the agent asks a question or shows a menu, where typed words could pick an answer, so nothing was typed; if `inputBytes` is not 0, the question opened while Pane typed, or did not react to the one key it was sent, and Pane pressed no Enter. Read `panels screen`, have the question answered (`panels input` presses keys; ask the person before you approve anything), then submit again.",
+        "On `blocked.kind: agent-prompt`, the agent asks a question or shows a menu, where typed words could pick an answer, so nothing was typed; if `inputBytes` is not 0, the question opened while Pane typed, or did not react to the one key it was sent, and Pane pressed no Enter. Read `panels screen`, then submit again once someone answers. Permission prompts require a person in Approvals or the tab. Pane refuses programmatic input, including single keys and composer submission.",
         "On `blocked.kind: composer-unknown`, nothing was typed. Check `panels screen`; if the agent is at a prompt Pane does not recognise, use `panels input`.",
         "For Claude, text starting with `!`, `#`, `/` or `@` is sent unchanged and the result carries a `warnings` entry (for example `leading-bang-runs-shell`), because Claude Code gives those characters a meaning of its own.",
         "`--as-file-pointer` writes the text to a prompt file readable only by you, inside the Pane's git worktree at `.pane/prompts/` (hidden by the repository's `.git/info/exclude`, never committed) when it has one, otherwise under `<pane-dir>/prompts/<pane-id>/`, so an agent limited to its working directories reads it without a permission prompt, and sends the one line `Read and follow <path>`, with the path relative to the worktree (where the agent starts) when the file is inside it; the result's `promptFile` is always absolute. Prefer it for long prompts.",
@@ -27214,7 +27354,7 @@ const CONTRACT_SECTION_17 = {
         "panelResumeManyResult"
       ],
       "notes": [
-        "If readiness.blocked is present, the agent is at a startup prompt (trust, update, [y/n]); inspect `panels screen` or follow blocked.suggestedCommand. Ask the user before answering trust or permission prompts.",
+        "If readiness.blocked is present, the agent is at a startup prompt (trust, update, [y/n]); inspect `panels screen` or follow blocked.suggestedCommand. Ask the user before answering trust prompts. Permission prompts require a person in Approvals or the tab.",
         "A Claude panel resumes the conversation whose session id Pane launched it with; a Codex panel resumes the session id Pane captured from its output. Without one, the panel relaunches its original command.",
         "A bulk resume is ok only when every panel resumed and, with --wait-ready, became ready. Check items[].readiness.blocked and items[].error per panel."
       ]
@@ -27599,6 +27739,12 @@ const CONTRACT_SECTION_17 = {
           "name": "--full-access",
           "required": false,
           "description": "With --chat --agent: the composer's Full access, on before the first prompt is sent. The agent then acts without asking: through its own permission mode or launch flag, or through Pane allowing each step once (ACP Registry agents, OpenCode). Refused with --agent-farm."
+        },
+        {
+          "name": "--permission-mode",
+          "value": "<mode>",
+          "required": false,
+          "description": "Alias for --mode. With Codex, ask and default select workspace-write with human review before the first prompt."
         },
         {
           "name": "--mode",
@@ -34101,6 +34247,70 @@ const CONTRACT_SECTION_17 = {
       "notes": [
         "Regroup Sessions only when the person asks you to."
       ]
+    },
+    "machines save": {
+      "name": "machines save",
+      "summary": "Save a computer on this host using its Tailscale name.",
+      "details": "Adds a Tailscale route without a password. Saving the same route again preserves its credentials.",
+      "requiresPaneDaemon": true,
+      "mutates": true,
+      "arguments": [
+        {
+          "name": "<tailnet-name>",
+          "required": true,
+          "description": "The short machine name from Tailscale."
+        },
+        {
+          "name": "--json",
+          "required": false,
+          "description": "Print machine-readable output."
+        },
+        {
+          "name": "--pane-dir",
+          "value": "<path>",
+          "required": false,
+          "description": "Connect to a specific Pane data directory."
+        }
+      ],
+      "examples": [
+        "runpane machines save build-box --json"
+      ],
+      "jsonSchemas": [
+        "savedMachineResult"
+      ],
+      "notes": []
+    },
+    "machines forget": {
+      "name": "machines forget",
+      "summary": "Detach Session members on the saved computer and forget it on this host.",
+      "details": "Closes open approvals for detached workers and drops the saved journal position. The remote Panes keep running.",
+      "requiresPaneDaemon": true,
+      "mutates": true,
+      "arguments": [
+        {
+          "name": "<machine>",
+          "required": true,
+          "description": "The saved computer id, Tailscale name or unique label."
+        },
+        {
+          "name": "--json",
+          "required": false,
+          "description": "Print machine-readable output."
+        },
+        {
+          "name": "--pane-dir",
+          "value": "<path>",
+          "required": false,
+          "description": "Connect to a specific Pane data directory."
+        }
+      ],
+      "examples": [
+        "runpane machines forget build-box --json"
+      ],
+      "jsonSchemas": [
+        "savedMachineResult"
+      ],
+      "notes": []
     }
   },
   "managedBlock": [

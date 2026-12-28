@@ -251,14 +251,34 @@ removed still go under "Autopilot", marked "written by Autopilot".
   working for one release.
 - **Any other agent** calls `notify` as before.
 
-Claude's permission prompts and chat tab prompts (below) still come straight
-from the asking tab, filed under its Session.
+Claude and Codex terminal permission prompts and chat tab prompts come
+straight from the asking tab, filed under its Session.
 
 Each row also names the machine that wrote it twice: `machine`, its
 hostname-style name, which macOS changes with the network (`Mac`,
 `Tylers-MacBook-Pro`, `tylers-mbp`), and `install_id`, the stable install id
 made on first start (`machineId` in `config.json`). Nothing keys on
 `machine`. Rows written before `install_id` was added keep it empty.
+
+## Codex terminal MCP prompts
+
+With **Settings > AI agents > Answer prompts from Pane** on, a Codex terminal
+request to run an MCP tool also appears in Approvals. For a standard prompt,
+Pane reads the outstanding call from the tab's Codex transcript and shows
+the arguments with sensitive fields redacted. **Allow once** and **Cancel**
+apply to that call only. Pane checks the call and the terminal again after
+the Undo period.
+
+Use **Open** to decide in the terminal when the prompt has custom wording,
+the call is ambiguous or unavailable, the details exceed 32,000 characters,
+or Enter would select a different option.
+
+Permission prompts require a person in Approvals or the tab. Pane refuses
+automated input, including single keys and composer submission, until the
+prompt closes. Ordinary questions and folder trust menus still take keys.
+For a remote decision, use a paired phone with a verified device ID or
+paired glasses. Other remote clients can open the prompt for review and
+leave the decision to someone at the host computer.
 
 ## Claude's own prompts
 
@@ -820,7 +840,10 @@ so nothing is hidden. It replaces whichever of
 `--title`, `--context`, `--choices`, `--questions`
 and `--links` it passes. To add or replace the Explainer page, pass
 `--context '{"needs_you":{"summary":"/abs/page.html"}}'`, with `why` to change the text
-too; after editing the page's file, pass the same path again and open screens read it again. A reworded choice carries `"was"`, its old label.
+too; after editing the page's file, pass the same path again and open screens read it again.
+When the title changes, Pane derives the phone headline from the new title unless you pass
+`--headline` again. Check any commit or version in the buttons. To change a label, pass the
+full list with `--choices` and give the reworded choice its old label in `"was"`.
 `--update` then waits for the answer like any notify call (`waiting` and
 `unavailable` work the same). It never adds a second approval.
 

@@ -442,6 +442,18 @@ export function withRoutes(routes: readonly ComputerRoute[], added: readonly Com
   return next;
 }
 
+/** The saved computers a name can mean: the one with that id, else all with it as their Tailscale machine name or label. */
+export function savedMachineProfiles(computers: readonly RemoteComputer[], name: string): RemoteComputer[] {
+  const byId = computers.find(computer => computer.id === name.trim());
+  if (byId) return [byId];
+  // An older runpane sends the name. Where two computers share it, neither is certain.
+  const wanted = name.trim().toLowerCase();
+  return computers.filter(computer => {
+    const tailnet = computerTailnetName(computer);
+    return [computer.id, tailnet?.machine, tailnet && `${tailnet.machine}.${tailnet.domain}`, computer.label].some(value => value?.toLowerCase() === wanted);
+  });
+}
+
 /** What a computer is told apart by: its install id, else its relay id, else (Tailscale only) its name. */
 export interface ComputerIdentity {
   machineId?: string;

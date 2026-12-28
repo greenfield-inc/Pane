@@ -134,6 +134,7 @@ import {
   type OrchestrationSessionRecord,
   type SessionReadState,
   type OrchestrationSessionSelector,
+  type RemoteDetachTarget,
   type OrchestrationSessionStatus,
   type OrchestrationSessionStoreData,
   type OrchestrationSessionUpdateInput,
@@ -174,8 +175,14 @@ import { messagePreview } from './messagePreview';
 import { createReplyProbe, hostReplyProbeSources, type ReplyProbe, type TurnReply } from './sessionReply';
 import type { TranscriptCursor } from './agentTranscript';
 
+function remoteMemberStaleMs(): number {
+  const ms = Number(process.env.PANE_REMOTE_MEMBER_STALE_MS);
+  return Number.isFinite(ms) && ms > 0 ? ms : 24 * 60 * 60 * 1000;
+}
+
 /** The Session host's connections to saved machines. */
 export interface RemoteMachineAccess {
+  connection?(machineId: string): { status: string; offlineSince: string | null } | undefined;
   installId?(machineId: string): string | undefined;
   /** A remote member's row from its machine, or why it could not be read. */
   readPane(machineId: string, paneId: string): Promise<OrchestrationPaneOverview | 'no-route' | 'offline' | 'older-pane'>;
@@ -216,6 +223,7 @@ export class OrchestrationSessionManager extends EventEmitter {
   });
   private remoteMachines: RemoteMachineAccess | undefined;
   private journalOf: ((paneId: string) => readonly RunpaneWorkspaceEntry[]) | undefined;
+  private readonly outages = new Map<string, { since: number; timer?: NodeJS.Timeout }>();
   private pullRequestOf: ((paneId: string) => OrchestrationPanePr | undefined) | undefined;
   /** When each Session was open before the visit it is on now, by its chat Pane's id. */
   private readonly previousVisits = new Map<string, string>();
@@ -272,13 +280,17 @@ export class OrchestrationSessionManager extends EventEmitter {
   /** The list a read answers with, from the store data it just read or wrote. */
   private listed(data: OrchestrationSessionStoreData, options: OrchestrationSessionListOptions | undefined): OrchestrationSessionListResult<OrchestrationSessionSummary> {
     const sessions = orderedSessions(data).map(record => this.withComputed(options?.summary ? summaryOf(record) : clone(record)));
-    if (options?.summary) {
+    if (!readOnlyPaneCaller()) {
       for (const session of sessions) {
         for (const { machine } of session.associations) {
           if (!machine) continue;
           const installId = this.remoteMachines?.installId?.(machine.id)
             ?? this.configManager.getConfig().remoteDaemon?.client.computers.find(computer => computer.id === machine.id)?.machineId;
           if (installId) machine.installId = installId;
+          const connection = this.remoteMachines?.connection?.(machine.id);
+          machine.state = connection?.status !== 'online' ? 'unreachable'
+            : this.remoteMachines?.forwardsReports(machine.id) === false ? 'older-pane' : 'online';
+          if (this.remoteStale(machine.id)) machine.stale = true;
         }
       }
     }
@@ -1989,8 +2001,77 @@ export class OrchestrationSessionManager extends EventEmitter {
     this.store.saveRemoteCursor(machineId, cursor);
   }
 
+  /** Detach all of this computer's members, including archived Sessions, in one store write. */
+  async forgetMachine(machineId: string): Promise<number> {
+    return withLock('orchestration-sessions', async () => {
+      await this.ensureInitializedUnlocked();
+      const data = this.store.look();
+      const removed = new Map<string, string[]>();
+      const sessions = data.sessions.map(session => {
+        const members = session.associations.filter(item => item.machine?.id === machineId);
+        if (!members.length) return session;
+        removed.set(session.id, members.map(item => item.paneId));
+        const next = {
+          ...session,
+          associations: session.associations.filter(item => item.machine?.id !== machineId),
+          revision: session.revision + 1,
+          updatedAt: new Date().toISOString(),
+          activity: [...session.activity, this.activity('detached', `Detached the Panes on ${members[0].machine?.label}.`, 'user')],
+        };
+        this.trimActivity(next);
+        return next;
+      });
+      if (removed.size) await this.store.save({ ...data, sessions });
+      for (const session of sessions) {
+        const ids = removed.get(session.id);
+        if (ids) this.emitChanged(session, 'detached', false, ids);
+      }
+      this.store.forgetRemoteCursor(machineId);
+      this.clearOutage(machineId);
+      return [...removed.values()].flat().length;
+    });
+  }
+
+  private clearOutage(machineId: string): void {
+    clearTimeout(this.outages.get(machineId)?.timer);
+    this.outages.delete(machineId);
+  }
+
+  /** A missing route has no connection clock. Start at the first observed outage, even for an old member. */
+  private remoteStale(machineId: string): boolean {
+    if (!this.remoteMachines?.connection) return false;
+    const connection = this.remoteMachines.connection(machineId);
+    if (connection && connection.status !== 'offline') {
+      this.clearOutage(machineId);
+      return false;
+    }
+    const outage = this.outages.get(machineId) ?? { since: connection?.offlineSince ? Date.parse(connection.offlineSince) : Date.now() };
+    const remaining = outage.since + remoteMemberStaleMs() - Date.now();
+    if (remaining <= 0) return true;
+    if (!outage.timer) {
+      outage.timer = setTimeout(() => {
+        outage.timer = undefined;
+        this.remoteConnectionChanged(machineId);
+      }, Math.min(remaining, 2_147_483_647));
+      outage.timer.unref();
+      this.outages.set(machineId, outage);
+    }
+    return false;
+  }
+
+  remoteConnectionChanged(machineId: string): void {
+    if (this.remoteMachines?.connection?.(machineId)?.status === 'online') this.clearOutage(machineId);
+    for (const session of this.store.look().sessions) {
+      if (!session.archived && session.associations.some(member => member.machine?.id === machineId)) {
+        this.remoteStale(machineId);
+        this.emit('changed', { sessionId: session.id, kind: 'updated' });
+      }
+    }
+  }
+
   /** Reads remote members through the host's machine connections. */
   setRemoteMachines(access: RemoteMachineAccess | undefined): void {
+    for (const id of this.outages.keys()) this.clearOutage(id);
     this.remoteMachines = access;
   }
 
@@ -1999,11 +2080,17 @@ export class OrchestrationSessionManager extends EventEmitter {
     return this.remoteMachines?.forwardsReports(machineId);
   }
 
-  async detach(selector: OrchestrationSessionSelector, paneId?: string): Promise<OrchestrationSessionRecord> {
+  async detach(selector: OrchestrationSessionSelector, target?: string | RemoteDetachTarget): Promise<OrchestrationSessionRecord> {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       const data = this.store.look();
       const current = this.findSession(data, selector);
+      // oxlint-disable-next-line anti-slop/no-runtime-typeof -- IPC decoded the union of a Pane id and a specific remote attachment.
+      const { paneId, expected } = typeof target === 'string' ? { paneId: target } : { paneId: target?.paneId, expected: target };
+      if (expected && !current.associations.some(member => member.paneId === paneId
+        && member.machine?.id === expected.machineId && member.attachedAt === expected.attachedAt)) {
+        throw new PaneError('ERR_MEMBER_CHANGED', 'The remote member changed before it could be detached.', 'Refresh the Session overview and check the current worker.');
+      }
       const removed = paneId ? current.associations.filter(item => item.paneId === paneId) : current.associations;
       if (paneId && removed.length === 0) throw new Error(`Session ${current.name} is not associated with Pane ${paneId}`);
       const paneName = paneId ? this.sessionManager.getSession(paneId)?.name : undefined;
@@ -3401,7 +3488,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       archived: false,
       missing: false,
       panels: [],
-      machine: { ...machine, state, reason },
+      machine: { ...machine, state, reason, ...(!readOnlyPaneCaller() && state === 'unreachable' && this.remoteStale(machine.id) && { stale: true }) },
     });
     // A read-only device reaches this computer, not the owner's other ones through it.
     if (readOnlyPaneCaller()) return unavailable('Reading another machine requires full access.');

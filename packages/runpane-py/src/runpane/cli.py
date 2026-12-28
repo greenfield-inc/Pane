@@ -83,7 +83,7 @@ from .local_control import (
     run_pr_watch_command,
     run_workspace_state,
 )
-from .machine import run_machine_cleanup, run_machine_health
+from .machine import run_machine_cleanup, run_machine_health, run_saved_machine
 from .notify import RunpaneError, run_notify
 from .todos_feature import is_todo_command, todos_disabled_error, todos_on, without_todo_lines
 from .pairing_link import run_link
@@ -125,6 +125,7 @@ COMMAND_GROUP_HELP_TOPICS = {"panes", "panels", "workspace"}
 COMMAND_GROUP_HELP_TOPICS.add("sessions")
 COMMAND_GROUP_HELP_TOPICS.add("lock")
 COMMAND_GROUP_HELP_TOPICS.add("machine")
+COMMAND_GROUP_HELP_TOPICS.add("machines")
 COMMAND_GROUP_HELP_TOPICS.add("todos")
 COMMAND_GROUP_HELP_TOPICS.add("messages")
 COMMAND_GROUP_HELP_TOPICS.add("secrets")
@@ -460,6 +461,7 @@ class ParsedArgs:
     snooze_until: Optional[str] = None
     # runpane groups <verb>: the words after the verb (the group, then Sessions).
     group_args: List[str] = field(default_factory=list)
+    machine_args: List[str] = field(default_factory=list)
     # sessions add-trigger's (and send-later's) and groups' own options, as typed.
     group_flags: Dict[str, Any] = field(default_factory=dict)
     # todos snooze --remind-me: a reminder card for the person instead of waking the agents.
@@ -781,6 +783,8 @@ def parse_args(argv: List[str]) -> ParsedArgs:
         parsed.pairing_link = args.pop(0)
     if parsed.command.startswith("todos "):
         parsed.todo_args = take_todo_words(args)
+    if parsed.command.startswith("machines "):
+        parsed.machine_args = take_todo_words(args)
     if parsed.command.startswith("groups "):
         parsed.group_args = take_todo_words(args)
     if parsed.command == "reply" or parsed.command.startswith("messages "):
@@ -1203,7 +1207,7 @@ def parse_flags(raw_args: List[str], parsed: ParsedArgs) -> None:
                 index += 1
                 parsed.remote_setup_args.append(args[index])
         else:
-            raise ValueError(f"Unknown option for {parsed.command}: {arg}")
+            raise ValueError(f"Unknown option for {parsed.command}: {arg.partition('=')[0]}")
         index += 1
 
 
@@ -1467,7 +1471,9 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
     if flag == "--agent-farm":
         parsed.agent_farm = value
         return
-    if flag == "--mode":
+    if flag in ("--mode", "--permission-mode"):
+        if parsed.chat_mode is not None:
+            raise ValueError("Choose one permission mode with --mode or --permission-mode.")
         parsed.chat_mode = value
         return
     if flag == "--model":
@@ -2086,6 +2092,8 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "lock acquire": lambda parsed, context: run_lock_acquire(parsed),
     "lock release": lambda parsed, context: run_lock_release(parsed),
     "lock list": lambda parsed, context: run_lock_list(parsed),
+    "machines save": lambda parsed, context: run_saved_machine(parsed),
+    "machines forget": lambda parsed, context: run_saved_machine(parsed),
     "machine health": lambda parsed, context: run_machine_health(parsed),
     "machine cleanup": lambda parsed, context: run_machine_cleanup(parsed),
     "todos create": lambda parsed, context: run_todos(parsed),

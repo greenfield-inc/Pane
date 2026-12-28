@@ -10,7 +10,7 @@ import { agentLabel } from '../../../../shared/agents';
 /** What the bridge needs from Notify (NotifyQueue), as #1215's Claude prompt bridge uses it. */
 export interface ChatPromptQueue {
   ask(request: { id: string; question: NotifyQuestion; source: NotifySource }, signal: AbortSignal): Promise<NotifyResult>;
-  settle(id: string, summary: string): void;
+  settle(id: string, summary: string, by?: 'you' | 'pane'): void;
 }
 
 export interface ChatTabNotifyOptions {
@@ -33,7 +33,7 @@ const SKIP = 'Skip question';
 const MAX_CHOICES = 8;
 
 /** One open Notify item; a form's series reuses its key while it moves from field to field. */
-interface Asked { abort: AbortController; queueId: string }
+interface Asked { abort: AbortController; queueId: string; permission?: boolean }
 
 /** One Notify item of a form: a field, and the free-text field a typed answer fills, if any. */
 interface Step { field: QuestionField; companion?: string }
@@ -49,7 +49,7 @@ export class ChatTabNotifyBridge {
   constructor(private readonly options: ChatTabNotifyOptions) {}
 
   /** Call with every view the host publishes. */
-  observe(view: ChatTabView): void {
+  observe(view: ChatTabView, answeredPermission?: string): void {
     const open = new Set<string>();
     if (this.options.enabled()) {
       for (const permission of view.permissions) {
@@ -70,13 +70,14 @@ export class ChatTabNotifyBridge {
     for (const [id, entry] of this.asked) {
       if (!id.startsWith(`chat:${view.panelId}:`) || open.has(id)) continue;
       this.asked.delete(id);
-      this.options.queue.settle(entry.queueId, ANSWERED_IN_CHAT);
+      const answered = id === 'chat:' + view.panelId + ':' + answeredPermission;
+      this.options.queue.settle(entry.queueId, answered || !entry.permission ? ANSWERED_IN_CHAT : 'The permission request ended', answered ? 'you' : 'pane');
       entry.abort.abort();
     }
   }
 
   forget(panelId: string): void {
-    for (const [id, entry] of this.asked) if (id.startsWith(`chat:${panelId}:`)) { this.asked.delete(id); this.options.queue.settle(entry.queueId, 'The chat tab closed'); entry.abort.abort(); }
+    for (const [id, entry] of this.asked) if (id.startsWith(`chat:${panelId}:`)) { this.asked.delete(id); this.options.queue.settle(entry.queueId, 'The chat tab closed', 'pane'); entry.abort.abort(); }
   }
 
   private askPermission(id: string, view: ChatTabView, permission: AgentChatPermission): void {
@@ -141,7 +142,7 @@ export class ChatTabNotifyBridge {
   }
 
   private ask(id: string, queueId: string, question: NotifyQuestion, source: NotifySource, apply: (answer: string, note?: string) => void): void {
-    const entry: Asked = { abort: new AbortController(), queueId };
+    const entry: Asked = { abort: new AbortController(), queueId, permission: !!question.agentPrompt };
     this.asked.set(id, entry);
     void this.options.queue.ask({ id: queueId, question, source }, entry.abort.signal).then(result => {
       if (entry.abort.signal.aborted || this.asked.get(id) !== entry) return;

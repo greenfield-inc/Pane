@@ -12,7 +12,7 @@ import { RUNPANE_TODO_VERBS } from '../../../shared/types/todos';
 import { getChatTabManager } from '../services/chatTabs';
 import type { ChatTabManager } from '../services/chatTabs/manager';
 import type { ChatTabView } from '../../../shared/types/chatTab';
-import { computerTailnetName } from '../../../shared/types/remoteComputers';
+import { savedMachineProfiles } from '../../../shared/types/remoteComputers';
 import { decodeChatPanelState } from '../services/chatTabs/state';
 import { createChatTab } from './chatTabs';
 import { chatTabLastMessage, chatTabNoTerminal, chatTabOutput, chatTabScreen, submitChatTab, waitForChatTab } from './runpaneChatTabs';
@@ -297,7 +297,6 @@ import type {
   OrchestrationPaneOverview,
   SessionWorkers,
 } from '../../../shared/types/orchestrationSession';
-import type { AppConfig } from '../types/config';
 import type { PaneChatAgent } from '../../../shared/types/paneChat';
 import { getAppDirectory } from '../utils/appDirectory';
 import { collectRemoteDaemonExecutableHealthAsync } from '../daemon/remoteDaemonExecutableHealth';
@@ -969,7 +968,7 @@ export function registerRunpaneHandlers(
     return withRunpaneAction(services, 'sessions:associate-remote', {}, async () => {
       const manager = requireOrchestrationSessionManager(services);
       const normalized = decodeBoundary(request, remoteAssociationRequestSchema);
-      const [profile, namesake] = savedMachineProfiles(services.configManager.getConfig(), normalized.machine);
+      const [profile, namesake] = savedMachineProfiles(services.configManager.getConfig().remoteDaemon?.client.computers ?? [], normalized.machine);
       if (namesake) {
         throw new PaneError('ERR_WORKSPACE_MACHINE_AMBIGUOUS',
           `Several computers saved here are called ${normalized.machine}, so its Pane ${normalized.name} can't join the Session: which one it is on is not certain. The Pane was created there and keeps running.`,
@@ -1153,9 +1152,9 @@ export function registerRunpaneHandlers(
 
   commandRegistry.register('runpane:panes:cost', async (request: PaneCommandValue = {}): Promise<RunpanePaneCostResult> => {
     let repoId: number | undefined;
-    return withRunpaneAction(services, 'panes:cost', {}, (): RunpanePaneCostResult => {
+    return withRunpaneAction(services, 'panes:cost', {}, async (): Promise<RunpanePaneCostResult> => {
       const normalized = parsePaneCostRequest(request);
-      const report = usageManager.getPaneCosts();
+      const report = await usageManager.getPaneCosts();
       let panes = report.byPane.panes;
 
       if (normalized.paneId) {
@@ -1789,7 +1788,7 @@ export function registerRunpaneHandlers(
       }
 
       if (normalized.source === 'user') getMobilePushSender(configManager).observeInput(panel.id, normalized.input);
-      terminalPanelManager.writeToTerminal(panel.id, normalized.input);
+      terminalPanelManager.writeProgrammaticInput(panel.id, normalized.input, terminalPanelManager.getTerminalSnapshot(panel.id) ?? undefined);
 
       return {
         ok: true,
@@ -2270,6 +2269,9 @@ export function registerRunpaneHandlers(
 
     let beforeScreen = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
     if (isWrappedLaunch(panel) && (!beforeScreen.state.running || shellHasForeground())) return notAgent();
+    if (terminalPanelManager.showsPermission(panel.id, { screenText: beforeScreen.text, agentType: screenAgentType(beforeScreen) })) {
+      return blocked('This permission prompt requires human approval, so Pane typed nothing. Ask the person to answer in Approvals or directly in the tab.');
+    }
     // In a question or menu, typed words press its shortcut keys and Enter picks an option. One key is an answer to it,
     // but not when it answers something else: an approval card's answer (fromPane) or a message only an agent may get.
     const answersQuestion = isOneKey(normalized) && !agentOnlySubmits.has(panel.id);
@@ -2328,7 +2330,7 @@ export function registerRunpaneHandlers(
       }
       if (beforeScreen.state.activityStatus === 'active') {
         if (normalized.agentOnly && agentUnconfirmed()) return notAgent();
-        terminalPanelManager.writeToTerminal(panel.id, agentType === 'cursor' ? '\x03' : '\x1b');
+        terminalPanelManager.writeProgrammaticInput(panel.id, agentType === 'cursor' ? '\x03' : '\x1b');
         // Activity stays working for 10 seconds after the final interrupt redraw.
         beforeScreen = await waitForPanelScreen(panel, ready, DEFAULT_PANEL_WAIT_TIMEOUT_MS);
       }
@@ -2339,7 +2341,7 @@ export function registerRunpaneHandlers(
         const generation = terminalPanelManager.getOutputGeneration(panel.id);
         const input = ensureSubmitEnter(stagedInput);
         if (!beforeDelivery()) return notAgent();
-        terminalPanelManager.writeToTerminal(panel.id, input);
+        terminalPanelManager.writeProgrammaticInput(panel.id, input);
         const screen = await waitForPanelScreen(panel, current =>
           panelHasFreshOutputSince(panel.id, generation) &&
           detectAgentState(CURSOR_MANIFEST, { screen: current.text, oscTitle: '', oscProgress: '' }).visibleWorking === true,
@@ -2455,7 +2457,7 @@ export function registerRunpaneHandlers(
       if (normalized.agentOnly && agentUnconfirmed()) return notAgent();
       const pastePayload = bracketedPaste(stagedInput);
       const pasteBytes = Buffer.byteLength(pastePayload, 'utf8');
-      terminalPanelManager.writeToTerminal(panel.id, pastePayload);
+      terminalPanelManager.writeProgrammaticInput(panel.id, pastePayload);
       await sleep(300);
       await waitForPanelOutputQuiet(panel.id);
       if (shellTookOver()) beforeDelivery();
@@ -2484,7 +2486,7 @@ export function registerRunpaneHandlers(
       if (!beforeDelivery()) {
         return { ...blocked('Pane pasted the text, then could no longer confirm an agent in the foreground of this tab, so it did not press Enter. Check the screen before retrying.'), inputBytes: pasteBytes };
       }
-      terminalPanelManager.writeToTerminal(panel.id, '\r');
+      terminalPanelManager.writeProgrammaticInput(panel.id, '\r');
       return {
         ok: true,
         panelId: panel.id,
@@ -2510,7 +2512,7 @@ export function registerRunpaneHandlers(
     const probe = probeBase ? { ...probeBase, sentAtMs: Date.now() } : undefined;
     const outputGenerationBeforeWrite = terminalPanelManager.getOutputGeneration(panel.id);
     if (!beforeDelivery()) return notAgent();
-    terminalPanelManager.writeToTerminal(panel.id, input);
+    terminalPanelManager.writeProgrammaticInput(panel.id, input);
     const verification = probe
       ? await verifyComposerSubmitted(panel, beforeScreen, outputGenerationBeforeWrite, probe)
       : undefined;
@@ -2544,6 +2546,9 @@ export function registerRunpaneHandlers(
       const result = await submitComposerForPanel(panel, normalized.strategy, {
         cwd: sessionManager.getSession(panel.sessionId)?.worktreePath,
       }, undefined, () => askingAgent(panel.id) === undefined);
+      if (result.blocked && result.inputBytes === 0 && terminalPanelManager.showsPermission(panel.id, terminalPanelManager.getTerminalSnapshot(panel.id) ?? undefined)) return { ...result, blocked: {
+        ...result.blocked, kind: 'agent-prompt', message: 'This permission prompt requires human approval, so Pane pressed nothing. Ask the person to answer in Approvals or directly in the tab.',
+      } };
       const asking = result.blocked && result.inputBytes === 0 ? askingAgent(panel.id) : undefined;
       if (!asking || !result.blocked) return result;
       return { ...result, blocked: {
@@ -3777,7 +3782,7 @@ async function submitCreateInitialInput(
   if (!agent) {
     // A plain terminal with no launch command: its bytes as typed, then Enter.
     terminalPanelManager.emit('initial-input-delivery', panel.id);
-    terminalPanelManager.writeToTerminal(panel.id, ensureSubmitEnter(tool.initialInput));
+    terminalPanelManager.writeProgrammaticInput(panel.id, ensureSubmitEnter(tool.initialInput));
     return { delivered: true, submitted: true, verifiedSubmitted: false, verification: 'unverifiable', inputBytes, nextCommand: panelScreenCommand(panel.id) };
   }
   // An agent's composer reads CR as Enter; a detected agent gets the same text a declared one would.
@@ -3789,7 +3794,7 @@ async function submitCreateInitialInput(
     const paste = typesStartingMessage(agent) && isLongPrompt(text)
       && terminalPanelManager.isBracketedPasteEnabled(panel.id);
     logStartingMessage(panel.id, 'writing', { agent, detection, bytes: Buffer.byteLength(text, 'utf8'), submit: 'enter' });
-    terminalPanelManager.writeToTerminal(panel.id, paste ? bracketedPaste(text) : text);
+    terminalPanelManager.writeProgrammaticInput(panel.id, paste ? bracketedPaste(text) : text);
     await sleep(300);
     if (paste) await waitForPanelOutputQuiet(panel.id);
     const result = await submitCreateComposerInput(panel, agentTool, text);
@@ -3946,7 +3951,7 @@ async function submitCreateComposerInput(
     attempts = attempt;
     const outputGenerationBeforeSubmit = terminalPanelManager.getOutputGeneration(panel.id);
     terminalPanelManager.emit('initial-input-delivery', panel.id);
-    terminalPanelManager.writeToTerminal(panel.id, submit.input);
+    terminalPanelManager.writeProgrammaticInput(panel.id, submit.input);
     const attemptStartedAt = Date.now();
     let retryConfirmed = false;
 
@@ -4623,7 +4628,9 @@ async function mapSequentially<T, R>(
 /** `panels create --chat` / `--agent-farm`: a chat tab whose first prompt is the initial input. */
 async function createRunpaneChatTab(services: AppServices, paneId: string, request: RunpanePanelCreateRequest, chat: RunpaneChatTabSpec): Promise<RunpanePanelCreateResult> {
   const activate = request.focus === true || (request.noFocus !== true && request.source !== 'agent');
-  const initialChoices = { ...(chat.mode && { mode: chat.mode }), ...(chat.model && { model: chat.model }), ...(chat.effort && { effort: chat.effort }) };
+  const ask = chat.agent && agentConfig(chat.agent)?.chat?.askMode;
+  const mode = ask && (chat.mode === 'ask' || chat.mode === 'default') ? ask.mode : chat.mode;
+  const initialChoices = { ...(mode && { mode }), ...(chat.model && { model: chat.model }), ...(chat.effort && { effort: chat.effort }) };
   const settingsAsked = chat.fullAccess === true || Object.keys(initialChoices).length > 0;
   // A profile sets its agent's permissions, model and effort itself; refused before a tab exists.
   if (chat.profile && settingsAsked) {
@@ -5259,7 +5266,7 @@ async function submitComposerForPanel(
       },
     };
   }
-  terminalPanelManager.writeToTerminal(panel.id, submit.input);
+  terminalPanelManager.writeProgrammaticInput(panel.id, submit.input);
   let inputBytes = Buffer.byteLength(submit.input, 'utf8');
   let verification = await verifyComposerSubmitted(panel, beforeScreen, outputGenerationBeforeSubmit, probe);
 
@@ -5270,7 +5277,7 @@ async function submitComposerForPanel(
     && !wrapperMissingComposer(panel, verification.latestScreen, agentType) && mayPressEnter?.() !== false) {
     const outputGenerationBeforeRetry = terminalPanelManager.getOutputGeneration(panel.id);
     submit = resolveComposerSubmit('auto', agentType, verification.latestScreen.state.activityStatus);
-    terminalPanelManager.writeToTerminal(panel.id, submit.input);
+    terminalPanelManager.writeProgrammaticInput(panel.id, submit.input);
     inputBytes += Buffer.byteLength(submit.input, 'utf8');
     verification = await verifyComposerSubmitted(panel, verification.latestScreen, outputGenerationBeforeRetry, probe);
   }
@@ -5337,7 +5344,7 @@ async function stageComposerText(
   // A short Codex stage waits a fixed delay and reads no output.
   const watchesEcho = agentType === 'claude' || pasted;
   const outputGenerationBeforeStage = watchesEcho ? terminalPanelManager.getOutputGeneration(panel.id) : 0;
-  terminalPanelManager.writeToTerminal(panel.id, payload);
+  terminalPanelManager.writeProgrammaticInput(panel.id, payload);
   const landed = (screen: RunpanePanelScreenResult) =>
     screen.composer.hasUndeliveredText && panelHasFreshOutputSince(panel.id, outputGenerationBeforeStage);
 
@@ -5589,7 +5596,7 @@ function isOneKey(request: RunpanePanelSubmitRequest): boolean {
  * to another option of the same question, so it never picks one the key did not name, and never answers the next question.
  */
 async function answerWithKey(panel: ToolPanel, key: string, before: RunpanePanelScreenResult): Promise<RunpanePanelSubmitResult> {
-  terminalPanelManager.writeToTerminal(panel.id, key);
+  terminalPanelManager.writeProgrammaticInput(panel.id, key);
   await waitForPanelScreen(panel, screen => screen.text !== before.text, KEY_REACTION_TIMEOUT_MS);
   await waitForPanelOutputQuiet(panel.id);
   const after = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
@@ -5597,7 +5604,7 @@ async function answerWithKey(panel: ToolPanel, key: string, before: RunpanePanel
   const withoutMarker = (text: string) => text.replace(/[›❯→>]/gu, ' ').replace(/\s+/gu, ' ');
   const stillAsks = taken && showsAgentQuestion(panel.id, after.text, screenAgentType(after));
   const confirms = stillAsks && withoutMarker(after.text) === withoutMarker(before.text);
-  if (confirms) terminalPanelManager.writeToTerminal(panel.id, '\r');
+  if (confirms) terminalPanelManager.writeProgrammaticInput(panel.id, '\r');
   return {
     ok: taken, panelId: panel.id, paneId: panel.sessionId, inputBytes: Buffer.byteLength(key, 'utf8') + (confirms ? 1 : 0),
     enter: 'cr', sequenceName: 'enter-cr', verifiedSubmitted: false, sentAt: new Date().toISOString(),
@@ -8851,19 +8858,6 @@ const remoteAssociationRequestSchema = boundary.object({
   name: boundary.nonEmptyString,
   panelIds: boundary.optional(boundary.array(boundary.nonEmptyString)),
 });
-
-/** The saved computers a name can mean: the one with that id, else all with it as their Tailscale machine name or label. */
-function savedMachineProfiles(config: AppConfig, name: string): Array<{ id: string; label: string }> {
-  const computers = config.remoteDaemon?.client.computers ?? [];
-  const byId = computers.find(computer => computer.id === name.trim());
-  if (byId) return [byId];
-  // An older runpane sends the name. Where two computers share it, neither is certain.
-  const wanted = name.trim().toLowerCase();
-  return computers.filter(computer => {
-    const tailnet = computerTailnetName(computer);
-    return [computer.id, tailnet?.machine, tailnet && `${tailnet.machine}.${tailnet.domain}`, computer.label].some(value => value?.toLowerCase() === wanted);
-  });
-}
 
 /** `runpane sessions snooze|wake`: the Session (else the caller's own), and the typed time with the CLI's zone. */
 const runpaneSessionWakeSchema = boundary.object({
