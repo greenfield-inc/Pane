@@ -197,7 +197,7 @@ import { PowerSaveManager } from './services/powerSaveManager';
 import { warmShellPath } from './utils/shellPath';
 import { routeWebviewPopups } from './services/webviewPopups';
 import { chromeUserAgent } from './services/browser/chromeUserAgent';
-import { closeHostedPagesWithWindow, isBrowserPageHost, popupTabFor, refuseSignIn, resumeHostingPages } from './services/browser/browserHost';
+import { closeHostedPagesWithWindow, isBrowserPageHost, popupTabFor, refuseSignIn, resumeHostingPages, setBrowserTabsQuitting } from './services/browser/browserHost';
 import { openExternalUrl } from './utils/openExternalUrl';
 import { offerAppLink, openOfferedAppLink } from './services/browser/appLinks';
 import { PaneError, paneErrorText } from '../../shared/paneError';
@@ -241,6 +241,10 @@ const registeredPartitions = new Set<string>();
 let shutdownInProgress = false;
 // On macOS, closing the window hides it unless Pane is quitting.
 let appIsQuitting = false;
+function setQuitting(value: boolean): void {
+  appIsQuitting = value;
+  setBrowserTabsQuitting(value);
+}
 // A logout, a shutdown or a kill: Pane asks nothing and ends as fast as it can.
 let systemIsEnding = false;
 let mainWindowRevealed = false;
@@ -1808,7 +1812,7 @@ if (launchRemoteSetup) {
   nativeAutoUpdater.on('before-quit-for-update', () => {
     quitController.approve();
     // Squirrel closes every window before it installs an update.
-    if (process.platform === 'darwin') appIsQuitting = true;
+    if (process.platform === 'darwin') setQuitting(true);
   });
   onQuitWithoutAsking(() => quitController.approve());
 
@@ -2116,7 +2120,7 @@ if (launchRemoteSetup) {
   }
   if (!quitController.request()) return;
   shutdownInProgress = true;
-  appIsQuitting = true;
+  setQuitting(true);
   flushWindowState?.();
   logToFile('shutdown started');
 
@@ -2149,7 +2153,7 @@ if (launchRemoteSetup) {
     if (choice === 0) {
       // User chose to wait - reset guard and cancel quit
       shutdownInProgress = false;
-      appIsQuitting = false;
+      setQuitting(false);
       quitController.cancel();
       cancelRestartToUpdate();
       return;

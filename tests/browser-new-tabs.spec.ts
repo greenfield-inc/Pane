@@ -165,7 +165,7 @@ test('a new tab a page opens arrives as it would in Chrome', async ({ baseURL })
     await runpane(pane, ['browser', 'close', '--tab', openerTab, '--json'], from);
     await expect.poll(() => savedAt(`${site}/opener`)).toBe(0);
     await expect.soft.poll(() => savedAt(`${other}/landed`)).toBe(1);
-    await expect.soft.poll(() => savedAt(`${other}/post`)).toBe(2);
+    await expect.soft.poll(() => savedAt(`${other}/post`)).toBe(1);
     const tabs = await saved();
     expect(JSON.stringify(tabs)).not.toContain(SECRET);
 

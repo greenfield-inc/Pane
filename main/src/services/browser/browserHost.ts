@@ -86,6 +86,14 @@ export function resumeHostingPages(): void {
   hostingEnded = false;
 }
 
+/** Pane is quitting, so its windows close under their pages. */
+let quitting = false;
+
+/** Pane starts to quit, or the person cancelled it: a new tab whose window goes with Pane is still there next time. */
+export function setBrowserTabsQuitting(value: boolean): void {
+  quitting = value;
+}
+
 /** Browser tabs as this computer's main process has them: the panel store and the pages its window registered. */
 export function electronBrowserHost(getMainWindow: () => BrowserWindow | null, commandRegistry: PaneCommandRegistry, sessions: Pick<NodeJS.EventEmitter, 'on'>): BrowserHost {
   popupHost = { getMainWindow, commandRegistry };
@@ -332,7 +340,7 @@ function openPopupTab({ url, options, opener, openerUrl, asTab }: PopupTabReques
   const page = window.webContents;
   let tabId: string | undefined;
   const closeTab = () => {
-    if (!tabId) return;
+    if (!tabId || (asTab && quitting)) return;
     popupPages.delete(tabId);
     // Every screen goes back to the opener, where the sign-in reported back (or its line shows).
     void popupHost?.commandRegistry.invoke('panels:delete', [tabId])
