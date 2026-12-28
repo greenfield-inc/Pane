@@ -85,6 +85,10 @@ test('a new tab a page opens arrives as it would in Chrome', async ({ baseURL })
     const from = created.items[0];
     // SAFETY: `runpane browser open --json` prints the tab it opened.
     const { tab: openerTab } = JSON.parse(await runpane(pane, ['browser', 'open', '--url', `${site}/opener`, '--json'], from)) as { tab: string };
+    // A tab loads its page once it is on screen: the person has the Pane open, and the opener in it.
+    await page.getByRole('button', { name: 'new-tabs', exact: true }).first().click();
+    await expect(page.locator(`[data-browser-page="${openerTab}"] webview`)).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => inOpener('document.readyState')).toBe('complete');
     /** The Pane's browser tabs as Pane saves them. */
     const saved = async () => {
       const { data } = await page.evaluate(id => window.electronAPI.panels.getSessionPanels(id), from.paneId);
