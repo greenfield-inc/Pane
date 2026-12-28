@@ -94,28 +94,32 @@ const click = (label: string) => act(async () => {
 });
 
 it('reconciles the split with live changes that arrived before the first panel list', async () => {
-  const load = Promise.withResolvers<{ success: boolean; data: ToolPanel[] }>();
-  getSessionPanels.mockReturnValueOnce(load.promise);
+  let finishLoad!: (panels: ToolPanel[]) => void;
+  getSessionPanels.mockImplementationOnce(() => new Promise(resolve => {
+    finishLoad = data => resolve({ success: true, data });
+  }));
   await render();
   await act(async () => {
     deleted({ sessionId: 's', panelId: 'first' });
     updated(tab('first'));
     updated({ ...tab('chosen'), title: 'New title' });
     created(tab('extra'));
-    load.resolve({ success: true, data: initial });
+    finishLoad(initial);
   });
   expect(usePanelStore.getState().panels.s.map(panel => panel.title)).toEqual(['New title', 'source', 'extra']);
   expect(groups()[0].panelIds).toEqual(['chosen', 'extra']);
 });
 
 it('places a delayed create in the background after a newer tab selection', async () => {
-  const reply = Promise.withResolvers<{ success: boolean; data: ToolPanel }>();
-  createPanel.mockReturnValueOnce(reply.promise);
+  let finishCreate!: (panel: ToolPanel) => void;
+  createPanel.mockImplementationOnce(() => new Promise(resolve => {
+    finishCreate = data => resolve({ success: true, data });
+  }));
   await render();
   await click('Add tool');
   await click('Browser');
   await click('chosen');
-  await act(async () => reply.resolve({ success: true, data: tab('late') }));
+  await act(async () => finishCreate(tab('late')));
   expect(groups()[0]).toMatchObject({ activePanelId: 'chosen', panelIds: ['first', 'chosen', 'late'] });
   expect(usePanelStore.getState().activePanels.s).toBe('chosen');
 });
