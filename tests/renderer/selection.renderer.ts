@@ -169,12 +169,9 @@ test('late remembered Session layout cannot replace a clicked Session', async ({
   expect(await state(page)).toMatchObject({ route: 'pane-chat', session: 'b' });
 });
 
-async function finishPane(page: import('@playwright/test').Page, id: string) {
+async function finishPane(page: import('@playwright/test').Page, id: string, layoutError?: string) {
   await resolve(page, 'panels', id);
-  await expect.poll(() => page.evaluate(id => window.selectionTest.pending().some(request => request.kind === 'panels' && request.id === id), id)).toBe(true);
-  await resolve(page, 'panels', id);
-  await expect.poll(() => page.evaluate(id => window.selectionTest.pending().some(request => request.kind === 'layout' && request.id === id), id)).toBe(true);
-  await resolve(page, 'layout', id);
+  await resolve(page, 'layout', id, layoutError);
 }
 
 test('Pane retry completes and returning to A ignores the first A visit', async ({ page }) => {
@@ -248,11 +245,7 @@ test('B content stays mounted when the earlier A content reply arrives last', as
 
 test('Pane layout transport failure stays in the clicked Pane with Retry', async ({ page }) => {
   await page.getByRole('button', { name: 'Pane B', exact: true }).click();
-  await resolve(page, 'panels', 'b');
-  await expect.poll(() => page.evaluate(() => window.selectionTest.pending().some(request => request.kind === 'panels' && request.id === 'b'))).toBe(true);
-  await resolve(page, 'panels', 'b');
-  await expect.poll(() => page.evaluate(() => window.selectionTest.pending().some(request => request.kind === 'layout' && request.id === 'b'))).toBe(true);
-  await resolve(page, 'layout', 'b', 'Layout disconnected');
+  await finishPane(page, 'b', 'Layout disconnected');
   await expect(page.getByRole('alert').filter({ hasText: 'Layout disconnected' })).toBeVisible();
   await expect(page).toHaveTitle(/Pane B/);
   await page.getByRole('button', { name: 'Retry', exact: true }).click();

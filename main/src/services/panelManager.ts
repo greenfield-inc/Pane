@@ -419,7 +419,13 @@ class PanelManager {
       // Update in cache. Terminal bytes are stored in panel_buffers, so the
       // cached state (and the panel:updated payload) never carries them.
       if (updates.title !== undefined) panel.title = updates.title;
-      if (updates.state !== undefined) panel.state = splitPanelBufferState(updates.state).state;
+      if (updates.state !== undefined) {
+        const { state } = splitPanelBufferState(updates.state);
+        // SQLite removes cleared keys. A later tab switch no longer reloads the cache.
+        panel.state = state.customState
+          ? { ...state, customState: Object.fromEntries(Object.entries(state.customState).filter(([, value]) => value !== undefined)) }
+          : state;
+      }
       if (metadata) panel.metadata = metadata;
       
       // Emit IPC event to notify frontend
