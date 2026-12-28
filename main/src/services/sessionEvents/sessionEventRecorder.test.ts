@@ -107,6 +107,14 @@ describe('SessionEventRecorder', () => {
     ]);
   });
 
+  it('records no progress line, and still records the prompt a worker waits at when one comes', async () => {
+    status = { state: 'waiting' };
+    happens('agent.blocked', { screenLines: ['Allow edit?'] });
+    happens('agent.progress', { progress: 'Testing 9 of 21' });
+    await wait();
+    expect(bodies()).toEqual([['blocked', 'waits at a prompt on its screen\nAllow edit?']]);
+  });
+
   it('records one event for an exit that brings a missing report', async () => {
     status = { state: 'exited' };
     happens('panel.exited');

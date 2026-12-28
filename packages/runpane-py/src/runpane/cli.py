@@ -30,6 +30,7 @@ from .pane_intro import pane_intro, render_pane_intro
 from .local_control import (
     has_cadence_value_flag,
     run_agents_doctor,
+    run_agents_status,
     run_lock_acquire,
     run_lock_list,
     run_lock_release,
@@ -152,7 +153,7 @@ INLINE_VALUE_FLAGS = {
     "--command",
 }
 DEFAULTS = RUNPANE_CONTRACT["defaults"]
-REPORT_STATES = ["ready", "blocked", "failed", "done"]
+REPORT_STATES = ["working", "ready", "blocked", "failed", "done"]
 NOTIFY_VALUE_FLAGS = {
     "--ui": "notify_ui",
     "--context": "notify_context",
@@ -972,6 +973,8 @@ def validate_report_args(parsed: ParsedArgs) -> None:
         raise ValueError(f"runpane report requires --state <{'|'.join(REPORT_STATES)}>.")
     if parsed.summary is not None and parsed.summary_file is not None:
         raise ValueError("runpane report accepts either --summary or --summary-file, not both.")
+    if parsed.report_state == "working" and not (parsed.summary or "").strip() and not parsed.summary_file:
+        raise ValueError('runpane report --state working requires --summary "<progress line>".')
     if parsed.report_state == "blocked" and not (parsed.question or "").strip():
         raise ValueError('runpane report --state blocked requires --question "<what you need answered>".')
     if parsed.report_state != "blocked" and (parsed.notify_choices is not None or parsed.notify_questions is not None):
@@ -2219,7 +2222,7 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "docs search": lambda parsed, context: run_unsupported_contract(parsed, context),
     "docs read": lambda parsed, context: run_unsupported_contract(parsed, context),
     "agents start": lambda parsed, context: run_unsupported_contract(parsed, context),
-    "agents status": lambda parsed, context: run_unsupported_contract(parsed, context),
+    "agents status": lambda parsed, context: run_agents_status(parsed),
     "agents send": lambda parsed, context: run_unsupported_contract(parsed, context),
     "workers": lambda parsed, context: run_unsupported_contract(parsed, context),
     "start": lambda parsed, context: run_unsupported_contract(parsed, context),

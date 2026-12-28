@@ -431,10 +431,18 @@ class PanelManager {
     });
   }
 
+  setProgress(panelId: string, progress?: string): void {
+    const panel = this.getPanel(panelId);
+    if (!panel || panel.progress === progress) return;
+    panel.progress = progress;
+    this.sendRendererEvent('panel:updated', panel);
+  }
+
   /** Synchronous: the chat runtime's state is durable before this returns. Only the chat tab manager calls it. */
   commitChatTab(panelId: string, chat: ChatPanelState): void {
     const panel = this.getPanel(panelId);
     if (!panel || panel.type !== 'chat') throw new PaneError('CHAT_PANEL_MISSING', 'This chat tab no longer exists. Its state was not saved.', 'Open another chat tab.');
+    if (chat.status === 'stopped' || chat.paused) delete panel.progress;
     const state = { ...panel.state, customState: structuredClone(chat) };
     if (!databaseService.updatePanel(panelId, { state })) throw new PaneError('CHAT_STATE_NOT_SAVED', 'The chat tab\'s state could not be saved.', 'Check free disk space, then press Restart in the tab.');
     panel.state = state;
@@ -596,6 +604,9 @@ class PanelManager {
 
     if (shouldCache) {
       for (const panel of panels) {
+        // Refresh saved fields without dropping the running worker's progress.
+        const progress = this.panels.get(panel.id)?.progress;
+        if (progress) panel.progress = progress;
         this.panels.set(panel.id, panel);
       }
     }

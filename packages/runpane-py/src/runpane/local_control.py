@@ -12,7 +12,7 @@ import urllib.parse
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from .daemon_actions import confirm_mutation
+from .daemon_actions import build_pane_link, confirm_mutation
 from .daemon_client import PaneDaemonClientError, invoke_daemon
 from .generated_contract import RUNPANE_CONTRACT
 from .messages import wait_for_message_reply
@@ -363,6 +363,8 @@ def run_sessions_detach(parsed: Any) -> int:
 def _describe_panel_overview(panel: Dict[str, Any]) -> str:
     """`Reviewer (panel <id>): idle, report ready pr#747 fc5dce9 at <reportedAt>`; a panel without a report shows only its state."""
     line = f"{panel.get('title')} (panel {panel.get('panelId')}): {panel.get('state')}"
+    if panel.get("progress"):
+        return f"{line}, progress: {panel['progress']}"
     report = panel.get("report")
     return f"{line}, report {describe_report(report)} at {report.get('reportedAt')}" if report else line
 
@@ -375,7 +377,12 @@ def run_sessions_overview(parsed: Any) -> int:
     session = result.get("session") or {}
     print(f"{session.get('name')}: {result.get('status')}")
     for pane in result.get("panes", []):
-        if pane.get("missing"):
+        machine = pane.get("machine") or {}
+        if machine.get("state") == "unreachable":
+            details = "unreachable" + (f": {machine['reason']}" if machine.get("reason") else "")
+        elif machine.get("state") == "older-pane":
+            details = machine.get("reason") or "Update Pane on the remote machine to receive reports."
+        elif pane.get("missing"):
             details = "missing"
         elif pane.get("archived"):
             details = "archived"
@@ -384,10 +391,11 @@ def run_sessions_overview(parsed: Any) -> int:
                 f"{panel.get('title')}={panel.get('state') if panel.get('type', 'terminal') == 'terminal' else panel.get('type')}"
                 for panel in pane.get("panels", [])
             ) or "no panels"
-        print(f"  {pane.get('name')}: {details}")
+        location = f" ({machine['label']})" if machine.get("label") else ""
+        print(f"  {pane.get('name')}{location}: {details}")
         panels = pane.get("panels", [])
         report = pane.get("report")
-        if any(panel.get("report") for panel in panels):
+        if any(panel.get("progress") or panel.get("report") for panel in panels):
             for panel in panels:
                 print(f"    {_describe_panel_overview(panel)}")
         elif report:
@@ -1175,6 +1183,53 @@ def run_panes_focus(parsed: Any) -> int:
     return 0
 
 
+def run_agents_status(parsed: Any) -> int:
+    if bool(parsed.panel_id) == bool(parsed.pane_id):
+        raise ValueError("runpane agents status needs exactly one of --pane or --panel.")
+
+    def screen_for(panel_id: str) -> Dict[str, Any]:
+        return invoke_daemon("runpane:panels:screen", [{"panelId": panel_id, "limit": parsed.limit or 40}], pane_dir=parsed.pane_dir)
+
+    screen = screen_for(parsed.panel_id) if parsed.panel_id else None
+    pane_id = screen.get("paneId", "") if screen else parsed.pane_id
+    listing = invoke_daemon("runpane:panels:list", [{"paneId": pane_id}], pane_dir=parsed.pane_dir) if pane_id else {}
+    panels = listing.get("panels", [])
+    if parsed.panel_id:
+        panel = next((p for p in panels if p["panelId"] == parsed.panel_id), {})
+    else:
+        tabs = [p for p in panels if not p.get("dock") and p["type"] in ("terminal", "chat")]
+        panel = next((p for p in tabs + panels if p.get("isCliPanel") or p.get("agentType")), None)
+        if not panel and tabs and not listing.get("agentTab"):
+            panel = tabs[0]
+        if not panel:
+            if listing.get("agentTab") == "pending":
+                raise RunpaneError("ERR_AGENT_TAB_PENDING", f"The agent of Pane {pane_id} has not started yet.", f"Run runpane agents status --pane {pane_id} again later.")
+            raise RunpaneError("ERR_AGENT_TAB_MISSING", f"Pane {pane_id} has no agent tab.", "Open an agent tab in this Pane.")
+    panel_id = parsed.panel_id or panel["panelId"]
+    screen = screen or screen_for(panel_id)
+    state = invoke_daemon("runpane:workspace:state", [{}], pane_dir=parsed.pane_dir)
+    entry = next((e for e in state["entries"] if e.get("panelId") == panel_id), {})
+    statuses = {"agent.busy": "working", "agent.ready": "ready", "agent.blocked": "blocked", "agent.idle": "idle", "panel.exited": "exited"}
+    status = statuses.get(entry.get("kind"), "unknown")
+    composer = screen.get("composer") or {}
+    result = {
+        "ok": True, "paneId": pane_id, "panelId": panel_id, **optional_value("paneName", entry.get("paneName")),
+        "status": status, "screen": screen["text"], "hasUndeliveredText": composer.get("hasUndeliveredText", False),
+        "link": build_pane_link("pane", pane_id, panel_id),
+        **optional_value("progress", panel.get("progress")), **optional_value("report", panel.get("report")),
+    }
+    if parsed.json:
+        print_json(result)
+    else:
+        print(status)
+        if panel.get("progress"):
+            print(f"Progress: {panel['progress']}")
+        elif panel.get("report"):
+            print(f"Report: {describe_report(panel['report'])} ({panel['report']['reportedAt']})")
+        print(mark_suggestion_line(screen["text"], composer.get("ghostText")))
+    return 0
+
+
 def run_panels_list(parsed: Any) -> int:
     if not parsed.pane_id:
         raise ValueError("runpane panels list requires --pane.")
@@ -1570,6 +1625,8 @@ def describe_report_delivery(result: Dict[str, Any]) -> List[str]:
     watchers = live_watchers or 0
     delivered = f" Delivered to {watchers} waiting watcher{'' if watchers == 1 else 's'}." if watchers > 0 else ""
     panel_id = result.get("panelId")
+    if result.get("report", {}).get("state") == "working":
+        return [f"Progress for panel {panel_id}: {result['report']['summary']}"]
     reported = describe_report(result.get('report') or {})
     lines = [f"Reported {reported} for panel {panel_id}.{sessions}{delivered}"]
     # The blocked question's card check: posted anyway, but worth fixing next time.
@@ -2565,6 +2622,8 @@ def format_workspace_entry_line(entry: Dict[str, Any]) -> Optional[str]:
         return f"PR {name} {pane} #{(entry.get('pr') or {}).get('number', '?')} {pr_labels[kind]}{reason}"
     if kind in {"pr.conflicted", "pr.checks", "pr.merged"}:
         return format_pr_entry_line(kind, f"PR {name} {pane} #{(entry.get('pr') or {}).get('number', '?')}", entry)
+    if kind == "agent.progress":
+        return f"PROGRESS {name} {pane}{panel} {sanitize_watch_value(entry.get('progress') or '')}"
     if kind == "agent.report":
         report = entry.get("report")
         return f"REPORT {name} {pane}{panel} {describe_report(report) if report else 'unknown'}"
@@ -2649,6 +2708,7 @@ def workspace_label(kind: Any) -> str:
         "pr.conflicted": "PR CONFLICTED",
         "pr.checks": "PR CHECKS",
         "pr.merged": "PR MERGED",
+        "agent.progress": "PROGRESS",
         "agent.report": "REPORT",
         "agent.report.missing": "MISSING REPORT",
     }.get(kind, str(kind).upper())

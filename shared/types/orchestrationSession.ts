@@ -404,6 +404,7 @@ export interface OrchestrationPanelOverview {
   missing?: boolean;
   /** This panel's latest `runpane report`. */
   report?: OrchestrationPanelReport;
+  progress?: string;
   /** The tab in another Pane whose work was handed to this one. */
   replacesPanelId?: string;
   /** What this agent tab is doing, for `runpane workers`; only in `runpane:panes:overview`, and absent on a tab with no agent. */
@@ -468,7 +469,7 @@ export interface OrchestrationPaneOverview {
    * rest of the row is what was known when it joined. `older-pane`: its Pane predates remote
    * members, so its reports don't reach this computer until it is updated.
    */
-  machine?: OrchestrationMemberMachine & { state: 'online' | 'unreachable' | 'older-pane' };
+  machine?: OrchestrationMemberMachine & { state: 'online' | 'unreachable' | 'older-pane'; reason?: string };
   /** The Pane's pull request as the host's PR watch last read it. Absent with none watched, or from an older Pane. */
   pr?: OrchestrationPanePr;
 }

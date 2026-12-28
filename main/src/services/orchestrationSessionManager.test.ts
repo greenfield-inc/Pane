@@ -3343,13 +3343,27 @@ describe('OrchestrationSessionManager', () => {
       ]));
     });
 
+    it('no longer lists a worker as done once it sends progress on new work', async () => {
+      const fixture = createFixture();
+      const pane = paneFixture(fixture, 'workers-again', { name: 'Checkout' });
+      const panel = createPanel('workers-again-tab', pane.id, 'Claude');
+      panel.state.customState = { ...panel.state.customState, isCliPanel: true, isInitialized: true, agentReport: { state: 'done', reportedAt: '2026-12-21T10:00:00.000Z' } };
+      await seedPanel(panel);
+      const { session } = await fixture.manager.create({ name: 'Shop', agent: 'claude' });
+      await fixture.manager.associate({ sessionId: session.id }, { paneId: pane.id });
+      const state = async () => (await fixture.manager.workers({ sessionId: session.id })).workers[0].state;
+      expect(await state()).toBe('done');
+      panelManager.setProgress(panel.id, 'Testing 9 of 21');
+      expect(await state()).not.toBe('done');
+    });
+
     it('lists a worker on another computer as that computer reports it, by its last name while it is away, and says what an older Pane leaves out', async () => {
       const fixture = createFixture();
       const { session } = await fixture.manager.create({ name: 'Across', agent: 'claude' });
       const machine = { id: 'devbox', label: 'devbox' };
       await fixture.manager.associateRemote({ sessionId: session.id }, { paneId: 'far-pane', name: 'Build', machine });
       const tab = { panelId: 'far-tab', title: 'Codex', type: 'terminal' as const, agentType: 'codex' as const, state: 'working' as const, initialized: true };
-      let answer: Awaited<ReturnType<Parameters<typeof fixture.manager.setRemoteMachines>[0] & object>['readPane']> | 'unreachable' = 'unreachable';
+      let answer: Awaited<ReturnType<(Parameters<typeof fixture.manager.setRemoteMachines>[0] & object)['readPane']>> = 'offline';
       fixture.manager.setRemoteMachines({ forwardsReports: () => true, readPane: async () => answer });
       const read = () => fixture.manager.workers({ sessionId: session.id });
 
@@ -3361,7 +3375,7 @@ describe('OrchestrationSessionManager', () => {
       answer = { ...answer, panels: [tab] };
       expect((await read()).workers).toMatchObject([{ name: 'build', state: 'unknown', detail: expect.stringContaining('older') }]);
 
-      answer = 'unreachable';
+      answer = 'offline';
       expect((await read()).workers).toMatchObject([{ name: 'build', state: 'unknown', panelId: 'far-tab' }]);
     });
   });
@@ -3376,16 +3390,37 @@ describe('OrchestrationSessionManager', () => {
       forwardsReports: () => true,
       readPane: async (_machineId, paneId) => (paneId === 'win-pane'
         ? { paneId, name: 'Windows build', archived: false, missing: false, panels: [{ panelId: 'tab', title: 'Codex', type: 'terminal', state: 'blocked', initialized: true }] }
-        : 'unreachable'),
+        : 'offline'),
     });
 
     const overview = await fixture.manager.overview({ sessionId: named.session.id });
 
     expect(overview.panes).toMatchObject([
       { paneId: 'win-pane', machine: { label: 'parsa-devbox', state: 'online' }, panels: [{ state: 'blocked' }] },
-      { paneId: 'wsl-pane', name: 'WSL build', machine: { label: 'parsa-devbox', state: 'unreachable' }, panels: [] },
+      { paneId: 'wsl-pane', name: 'WSL build', machine: { label: 'parsa-devbox', state: 'unreachable', reason: expect.stringContaining('offline') }, panels: [] },
     ]);
     expect(overview.status).toBe('blocked');
+  });
+
+  it('explains remote overview failures without exposing transport errors', async () => {
+    const { manager } = createFixture();
+    const { session } = await manager.create({ name: 'Remote', agent: 'claude' });
+    const selector = { sessionId: session.id };
+    await manager.associateRemote(selector, { paneId: 'build', name: 'Build', machine: { id: 'vm', label: 'VM' } });
+    const machine = async () => (await manager.overview(selector)).panes[0].machine;
+    expect(await machine()).toMatchObject({ state: 'unreachable', reason: expect.stringContaining('Session host') });
+
+    const readPane = vi.fn()
+      .mockRejectedValueOnce(new PaneError('ERR_MACHINE_TIMEOUT', 'https://private.example/?token=secret'))
+      .mockRejectedValueOnce(new Error('Authorization: Bearer secret'))
+      .mockResolvedValueOnce('older-pane');
+    manager.setRemoteMachines({ forwardsReports: () => true, readPane });
+    const timeout = await machine();
+    const failure = await machine();
+    expect(timeout?.reason).toContain('timed out');
+    expect(failure?.reason).toContain('saved connection');
+    expect(JSON.stringify([timeout, failure])).not.toContain('secret');
+    expect(await machine()).toMatchObject({ state: 'older-pane', reason: expect.stringContaining('Update Pane') });
   });
 
   it('reports an archived member Pane as archived when the database stores the flag as 1', async () => {

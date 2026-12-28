@@ -176,6 +176,7 @@ export type RunpaneWorkspaceEntryKind =
   | 'panel.unpaused'
   /** A worker report, delivered only when explicitly requested in kinds. */
   | 'agent.report'
+  | 'agent.progress'
   /**
    * A panel sent work with `--expect-report` went ready or exited without running `runpane report`.
    * Delivered only when explicitly requested in kinds.
@@ -257,6 +258,7 @@ export interface RunpaneWorkspaceEntry {
   panels?: RunpaneWorkspacePanelSummary[];
   /** The report of an `agent.report` entry; its summary is cut to 2,000 characters (the panel keeps up to 16,000). */
   report?: TerminalAgentReport;
+  progress?: string;
   /**
    * What an `agent.report.missing` entry's agent said last, up to 2,000 characters: its last reply
    * from the transcript, or else the last lines on its screen (`lastOutputSource`).
@@ -1172,6 +1174,7 @@ export interface RunpanePanelSummary {
   lastActiveAt?: string;
   /** Latest `runpane report` from this panel's agent. */
   report?: TerminalAgentReport;
+  progress?: string;
   /** Set while the tab is paused; it stays stopped until `panels resume --panel` or its Pane or Session resumes. */
   paused?: TerminalPausedMark;
   /** The agent session ID Pane saved for reopening this panel; omitted when none is saved. */
@@ -1520,7 +1523,7 @@ export interface RunpaneReportRequest {
   /** The panel's Pane; when given it must own `panelId`. */
   paneId?: string;
   panelId: string;
-  state: TerminalAgentReportState;
+  state: TerminalAgentReportState | 'working';
   pr?: number;
   head?: string;
   summary?: string;
@@ -1550,7 +1553,7 @@ export interface RunpaneReportResult {
   generation?: number;
   paneId: string;
   panelId: string;
-  report: TerminalAgentReport;
+  report: TerminalAgentReport | { state: 'working'; summary: string; reportedAt: string };
   /** Named Sessions the Pane is associated with, which recorded the report as activity. */
   sessionIds: string[];
   /**

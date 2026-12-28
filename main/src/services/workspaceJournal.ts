@@ -136,6 +136,7 @@ const sessionMembershipEventSchema = boundary.object({
 });
 /** Kinds only a consumer that lists them in `kinds` receives; a Session scope alone does not. */
 const EXPLICIT_ONLY_KINDS: readonly RunpaneWorkspaceEntryKind[] = [
+  'agent.progress',
   'agent.report.missing',
 ];
 /** Kinds an older build wrote and this one no longer emits; a saved journal skips them instead of failing to load. */
