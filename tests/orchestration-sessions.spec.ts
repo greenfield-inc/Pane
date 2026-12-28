@@ -2796,10 +2796,13 @@ test('a saved layout with tabs beside the conversation moves them to the right a
   await expect.poll(saved).toContain('plan-page');
   await page.getByRole('button', { name: 'Close split', exact: true }).click();
   await expectChatAlone(page);
+  // Layouts save 300 ms after a change: this one once focus is back with the conversation.
+  await expect.poll(saved).toContain('"focusedGroupId":"g1"');
   const before = await saved();
   await page.reload();
   await page.getByTestId('orchestration-session-plans').click();
   await expectChatAlone(page);
+  await page.waitForTimeout(500);
   expect(await saved()).toBe(before);
   await page.getByRole('button', { name: 'Open split', exact: true }).click();
   await expect.poll(() => tabNames(sideStrip(page))).toEqual(['plan.html', 'notes.html']);
