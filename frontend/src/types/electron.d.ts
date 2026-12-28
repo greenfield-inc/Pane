@@ -331,6 +331,7 @@ interface ElectronAPI {
     update: (selector: OrchestrationSessionSelector, input: OrchestrationSessionUpdateInput) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     /** Saves the order of the listed Sessions among the places they hold; leaves every Session record unchanged. */
     reorder: (sessionIds: string[]) => Promise<IPCResponse<OrchestrationSessionListResult<OrchestrationSessionSummary>>>;
+    sort: (order: import('../../../shared/utils/listSort').ListSort) => Promise<IPCResponse<OrchestrationSessionListResult<OrchestrationSessionSummary>>>;
     setAgent: (selector: OrchestrationSessionSelector, agent: PaneChatAgent) => Promise<IPCResponse<OrchestrationSessionView<Session>>>;
     /** Switch profile (T-63): runs `request.ref` from the agent's next start, after its current reply; refused when `request.expect` no longer holds. */
     switchProfile: (selector: OrchestrationSessionSelector, request: import('../../../shared/types/orchestrationSession').OrchestrationSessionProfileSwitchRequest) => Promise<IPCResponse<import('../../../shared/types/orchestrationSession').OrchestrationSessionProfileSwitch>>;
@@ -508,7 +509,7 @@ interface ElectronAPI {
     /** Saves a project's Pane order on the host: the listed Panes trade the places they hold. */
     reorderInProject: (projectId: number, paneIds: string[]) => Promise<IPCResponse<{ moved: string[] }>>;
     /** Sort, once: re-sorts every project's Panes on the host and sets where new Panes land. */
-    sortPanes: (order: 'newest' | 'oldest') => Promise<IPCResponse<{ moved: string[] }>>;
+    sortPanes: (order: import('../../../shared/utils/listSort').ListSort) => Promise<IPCResponse<{ moved: string[] }>>;
     getPaneOrder: () => Promise<IPCResponse<import('../../../shared/utils/paneOrder').PaneOrderSettings>>;
     
     // Image operations

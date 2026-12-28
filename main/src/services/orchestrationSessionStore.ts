@@ -1,4 +1,5 @@
 import { PaneError } from '../../../shared/paneError';
+import { LIST_SORTS } from '../../../shared/utils/listSort';
 import { getAppDirectory } from '../utils/appDirectory';
 import { SESSION_INSTRUCTION_MODES } from '../../../shared/types/sessionProfile';
 import { customCommandResumeSchema } from '../../../shared/types/customCommandResume';
@@ -615,7 +616,7 @@ function sanitizeStore(value: JsonValue, problems: string[]): OrchestrationSessi
 
 /** A store from its envelope fields and its Sessions, each checked by `sanitize`; what is wrong with the whole goes in `problems`. */
 function assembleStore<Entry>(
-  envelope: { version?: JsonValue; selectedSessionId?: JsonValue; order?: JsonValue },
+  envelope: { version?: JsonValue; selectedSessionId?: JsonValue; order?: JsonValue; sort?: JsonValue },
   entries: readonly Entry[],
   problems: string[],
   sanitize: (entry: Entry, index: number) => OrchestrationSessionRecord | undefined,
@@ -625,6 +626,7 @@ function assembleStore<Entry>(
   }
   const selectedSessionId = optionalField(envelope.selectedSessionId, boundary.nonEmptyString, 'selectedSessionId', problems);
   const order = optionalField(envelope.order, boundary.array(boundary.nonEmptyString), 'order', problems);
+  const sort = optionalField(envelope.sort, boundary.enumeration(...LIST_SORTS), 'sort', problems);
   const sessions: OrchestrationSessionRecord[] = [];
   const ids = new Set<string>();
   entries.forEach((entry, index) => {
@@ -644,6 +646,9 @@ function assembleStore<Entry>(
   }
   // The order is a preference, not a record: forget ids of Sessions that no longer exist.
   if (order) data.order = [...new Set(order)].filter(id => ids.has(id));
+  if (sort) {
+    data.sort = sort;
+  }
   return data;
 }
 

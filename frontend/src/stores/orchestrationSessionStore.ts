@@ -1,4 +1,5 @@
 import { chosenGroupIdNow } from './sessionGroupsStore';
+import type { ListSort } from '../../../shared/utils/listSort';
 import { isReadOnlyHost } from './readOnlyHostStore';
 import { create } from 'zustand';
 import { API } from '../utils/api';
@@ -110,6 +111,10 @@ interface OrchestrationSessionState {
    * the host. If the host does not save it, the previous order comes back and the error is thrown.
    */
   reorder: (sessionIds: string[]) => Promise<void>;
+  /** The Session sort in force on the host; undefined when the Sessions are arranged by hand. */
+  sort?: ListSort;
+  /** Picks a sort on the host and shows the Sessions in its order; throws when the host refuses. */
+  sortSessions: (sort: ListSort) => Promise<void>;
 }
 
 let loadPromise: Promise<void> | null = null;
@@ -224,11 +229,12 @@ function applyList(data: OrchestrationSessionListResult<OrchestrationSessionSumm
   useOrchestrationSessionStore.setState((state) => {
     const landed = takeLanding(data.sessions);
     const sessions = keepUnchanged(state.sessions, data.sessions);
-    if (landed) return { sessions, availability: 'ready', error: null, ...landedState(state, landed) };
+    if (landed) return { sessions, sort: data.sort, availability: 'ready', error: null, ...landedState(state, landed) };
     const selectedSessionId = activeSessionIdFromList(data.sessions, ownSelectionId)
       ?? activeSessionIdFromList(data.sessions, data.selectedSessionId);
     return {
       sessions,
+      sort: data.sort,
       selectedSessionId,
       selectionRevision: revisionAfter(state, selectedSessionId),
       availability: 'ready',
@@ -278,7 +284,7 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
     loadPromise = null;
     loadSequence += 1;
     clearSessionViewCache();
-    set(state => ({ sessions: [], selectedSessionId: undefined, cursorSessionId: undefined, quietSessionId: undefined, availability: 'idle', error: null, selectionError: null, selectionRevision: 0, selectionVisits: {}, hostRevision: state.hostRevision + 1 }));
+    set(state => ({ sessions: [], sort: undefined, selectedSessionId: undefined, cursorSessionId: undefined, quietSessionId: undefined, availability: 'idle', error: null, selectionError: null, selectionRevision: 0, selectionVisits: {}, hostRevision: state.hostRevision + 1 }));
   },
 
   showAtCursor: (sessionId) => {
@@ -374,7 +380,7 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
       set((state) => {
         const landed = takeLanding(data.sessions);
         const sessions = keepUnchanged(state.sessions, data.sessions);
-        if (landed) return { sessions, availability: state.availability === 'idle' ? 'ready' : state.availability, error: null, ...landedState(state, landed) };
+        if (landed) return { sessions, sort: data.sort, availability: state.availability === 'idle' ? 'ready' : state.availability, error: null, ...landedState(state, landed) };
         // Adopting starts from this desktop's own choice and falls back to the
         // host's last-used Session only when it has none.
         const selectedSessionId = options?.adoptServerSelection && mayAdoptSelection
@@ -384,6 +390,7 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
           : activeSessionIdFromList(data.sessions, state.selectedSessionId);
         return {
           sessions,
+          sort: data.sort,
           selectedSessionId,
           selectionRevision: revisionAfter(state, selectedSessionId),
           selectionVisits: selectedSessionId && selectedSessionId !== state.selectedSessionId
@@ -525,13 +532,27 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
       const data = ensureSuccess(await API.orchestrationSessions.reorder(sessionIds), 'Failed to save the Session order');
       if (generation !== operationGeneration) return;
       refreshSequence += 1;
-      set(state => ({ sessions: data.sessions, selectedSessionId: activeSessionIdFromList(data.sessions, state.selectedSessionId) }));
+      set(state => ({ sessions: data.sessions, sort: data.sort, selectedSessionId: activeSessionIdFromList(data.sessions, state.selectedSessionId) }));
     } catch (error) {
       if (generation === operationGeneration) {
         set(state => ({ sessions: moveWithinOwnPlaces(state.sessions, previous, session => session.id) }));
       }
       throw error;
     }
+  },
+
+  sortSessions: async (sort) => {
+    if (!getOrchestrationApi()) {
+      throw new Error('Sessions are unavailable in this Pane runtime');
+    }
+    const generation = operationGeneration;
+    refreshSequence += 1;
+    const data = ensureSuccess(await API.orchestrationSessions.sort(sort), 'Failed to sort the Sessions');
+    if (generation !== operationGeneration) {
+      return;
+    }
+    refreshSequence += 1;
+    set(state => ({ sessions: data.sessions, sort: data.sort, selectedSessionId: activeSessionIdFromList(data.sessions, state.selectedSessionId) }));
   },
 }));
 

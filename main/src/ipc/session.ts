@@ -15,6 +15,7 @@ import { branchExists, forgetCheckout, keptCommitLoss, rememberCheckout, remembe
 import { workOnlyHere } from '../services/gitPlumbingCommands';
 import { ARCHIVE_WOULD_LOSE_WORK } from '../../../shared/constants/archiveCheck';
 import { ownsRemovableWorktree } from '../utils/owns-removable-worktree';
+import { LIST_SORTS } from '../../../shared/utils/listSort';
 import * as path from 'path';
 import * as fs from 'fs/promises';
 import { existsSync } from 'fs';
@@ -117,7 +118,7 @@ const paneOrderRequestSchema = boundary.object({
   projectId: boundary.number,
   paneIds: boundary.array(boundary.nonEmptyString),
 });
-const sortRequestSchema = boundary.object({ order: boundary.enumeration('newest', 'oldest') });
+const sortRequestSchema = boundary.object({ order: boundary.enumeration(...LIST_SORTS) });
 
 function decodePaneOrderRequest(value: PaneCommandValue) {
   try {
@@ -131,7 +132,7 @@ function decodeSortRequest(value: PaneCommandValue) {
   try {
     return decodeBoundary(value, sortRequestSchema);
   } catch (cause) {
-    throw new PaneError('ERR_PANE_ORDER_INVALID', `The Sort request was not understood (${reasonOf(cause)}), so nothing was sorted.`, 'Send { order: "newest" } or { order: "oldest" }.');
+    throw new PaneError('ERR_PANE_ORDER_INVALID', `The Sort request was not understood (${reasonOf(cause)}), so nothing was sorted.`, `Send { order } with one of ${LIST_SORTS.map(sort => `"${sort}"`).join(', ')}.`);
   }
 }
 
@@ -1803,6 +1804,7 @@ export function registerSessionHandlers(
       if (!restored) {
         return { success: false, error: 'Session not found or already active' };
       }
+      sessionManager.keepPanesSorted(dbSession.project_id);
       const now = databaseService.getSession(sessionId);
       const project = now && ownsRemovableWorktree(now) ? sessionManager.getProjectContextByProjectId(now.project_id) : null;
       if (project && now?.worktree_path) {

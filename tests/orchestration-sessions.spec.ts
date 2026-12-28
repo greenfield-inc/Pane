@@ -3219,6 +3219,7 @@ test('reopening a page that sits beside the Session conversation moves it into t
 type ReorderFixtureWindow = typeof window & {
   __paneTestElectronMock: {
     getOrchestrationReorderCalls: () => string[][];
+    getOrchestrationSortCalls: () => string[];
     failNextOrchestrationReorder: (message: string, thrown?: boolean) => void;
   };
 };
@@ -3312,6 +3313,34 @@ test('a Session dragged in the Sessions list stays where it is dropped, across a
   await page.reload({ waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('orchestration-session-a')).toBeVisible({ timeout: 10_000 });
   expect(await listedSessions(page, 'orchestration-sessions-list')).toEqual(['Alpha', 'Delta', 'Bravo', 'Charlie']);
+});
+
+test('the Sessions header sorts the Sessions, checks the sort in force, and a drag ends it', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await installSessionsFixture(page, fourSessions());
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  await expect(page.getByTestId('orchestration-session-a')).toBeVisible({ timeout: 10_000 });
+  const sortMenu = page.getByRole('button', { name: 'Sort Sessions' });
+
+  await sortMenu.click();
+  await expect(page.getByRole('menuitemradio')).toHaveText(['Age', 'Name', /^Ascending/, /^Descending/]);
+  await expect(page.getByRole('menuitemradio', { checked: true })).toHaveCount(0);
+  await page.getByRole('menuitemradio', { name: 'Name' }).click();
+  await expect.poll(() => listedSessions(page, 'orchestration-sessions-list')).toEqual(['Alpha', 'Bravo', 'Charlie', 'Delta']);
+  await sortMenu.click();
+  await page.getByRole('menuitemradio', { name: /^Descending/ }).click();
+  await expect.poll(() => listedSessions(page, 'orchestration-sessions-list')).toEqual(['Delta', 'Charlie', 'Bravo', 'Alpha']);
+  await sortMenu.click();
+  await expect(page.getByRole('menuitemradio', { checked: true })).toHaveText(['Name', /^Descending.*Z to A/]);
+  await page.keyboard.press('Escape');
+
+  await dragSessionOnto(page, 'orchestration-session-a', page.getByTestId('orchestration-session-d'), 'top');
+  await expect.poll(() => listedSessions(page, 'orchestration-sessions-list')).toEqual(['Alpha', 'Delta', 'Charlie', 'Bravo']);
+  await sortMenu.click();
+  await expect(page.getByRole('menuitemradio', { checked: true })).toHaveCount(0);
+  // SAFETY: installSessionsFixture adds this control before the app loads.
+  expect(await page.evaluate(() => (window as ReorderFixtureWindow).__paneTestElectronMock.getOrchestrationSortCalls())).toEqual(['name-asc', 'name-desc']);
 });
 
 test('Pinned Sessions reorder among themselves, and a drag across the Pinned line does nothing', async ({ page }) => {

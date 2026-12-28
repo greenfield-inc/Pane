@@ -5,6 +5,7 @@
  */
 
 import { create } from 'zustand';
+import { usePaneSortStore } from './paneSortStore';
 import type { Session, SessionOutput } from '../types/session';
 import type { GitStatus, ClaudeJsonMessage } from '../../../shared/types/session';
 import { API } from '../utils/api';
@@ -148,6 +149,10 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
     try {
       const response = await API.sessions.reorderInProject(projectId, paneIds);
       if (!response.success) throw new Error(response.error ?? 'The host did not save the Pane order.');
+      // A drag that moved something ends the sort in force on the host.
+      if (moved.some((pane, index) => pane.id !== listed[index]?.id)) {
+        usePaneSortStore.getState().setSort(undefined);
+      }
       if (generation > moves.savedBy) {
         moves.saved = after;
         moves.savedBy = generation;

@@ -708,6 +708,16 @@ first. A host running an older Pane cannot save an order: the list snaps back
 and the error says to update Pane on that host. Dragging a Session onto the
 workspace still tiles it.
 
+The **⋯** in the Sessions header sorts the Sessions by **Age** or **Name**, and,
+below a line, **Ascending** or **Descending**; each direction says what it means
+(ascending Age is oldest first; names compare case-blind, with numbers in number
+order). Picking one half keeps the other; from a hand-arranged list, Age starts
+newest first and Name A to Z. The sort in force is checked and stays on: new and renamed
+Sessions land where it puts them. The first drag or **Alt+↑**/**Alt+↓** that moves a
+Session ends it, keeping the order you saw, and the menu then checks nothing. The
+sort is saved on the host beside `order` (`sort` in `orchestration-sessions.json`);
+an older Pane ignores it and keeps the sorted `order`.
+
 A Session's name is bold while its agent has a message you haven't read: its
 own agent finished a turn with text you can read, after you last opened the
 Session. That counts whatever started the turn (you, a worker's report, a
@@ -801,17 +811,20 @@ focused Pane row with **Alt+↑** and **Alt+↓**; a line shows where it will la
 and a screen reader hears its new position. The order is saved on the machine
 the Pane runs on (its `display_order`), so the phone shows it too, and agent
 activity, renames and archiving other Panes never move a row. A new Pane lands
-at the top. **Sort** in the sidebar's **⋯** menu is an action on that machine:
-**Sort: Newest first** or **Sort: Oldest first** (the current one says
-*Current*) re-sorts every repository's Panes once by creation and sets where
-new Panes land (top under Newest first, bottom
-under Oldest first); drags made afterwards hold. A machine running an older
+at the top. The **⋯** in the Projects header sorts every repository's Panes on
+that machine, with the same **Age**/**Name** and **Ascending**/**Descending**
+choices; the repository's main row stays first, above the sorted Panes. The sort
+in force is checked and stays on: new, renamed and restored
+Panes land where it puts them. The first drag that moves a Pane ends it on that
+machine, and new Panes then land at the top again. A machine running an older
 Pane cannot save a Pane order: the list snaps back and the error says to update
 Pane on that host. Commands: `sessions:reorder-in-project` (`{ projectId,
 paneIds }`; the listed Panes trade the places they hold, unknown ids are
-ignored, timestamps are kept), `sessions:sort-panes` (`{ order: "newest" |
-"oldest" }`) and `sessions:get-pane-order` (`{ newPanes: "top" | "bottom",
-chosen }`).
+ignored, timestamps are kept, and a drag that moves a Pane ends the sort),
+`sessions:sort-panes` (`{ order: "newest" | "oldest" | "name-asc" | "name-desc" }`)
+and `sessions:get-pane-order` (`{ sort?, chosen, newPanes: "top" | "bottom" }`,
+where `sort` is absent once a drag arranged the Panes and `newPanes` is for older
+viewers).
 
 ### The Session row's icon
 
@@ -1012,7 +1025,10 @@ unknown ids are ignored. It writes an optional `order` id list beside the
 Sessions in `orchestration-sessions.json` (the store stays at version 1) and
 changes no Session's revision, `updatedAt` or activity. An older Pane reading
 the file ignores `order`, lists Sessions in its own default order, and drops it the next
-time it writes. Archiving the selected Session chooses an available active
+time it writes. `orchestration-sessions:sort` takes `{ order }` (`newest`, `oldest`,
+`name-asc` or `name-desc`), saves it as `sort` and the sorted ids as `order`, and
+answers with the sorted list, whose `sort` says the sort in force; a reorder that
+moves a Session clears it. Archiving the selected Session chooses an available active
 Session or clears the selection if none remain. Restoring a Session does not
 replace an unrelated selection.
 
@@ -1791,7 +1807,7 @@ The daemon and Electron IPC channels are:
 
 `orchestration-sessions:list`, `orchestration-sessions:select`,
 `orchestration-sessions:create`, `orchestration-sessions:get`,
-`orchestration-sessions:update`, `orchestration-sessions:archive-preview`, `orchestration-sessions:archive`, `orchestration-sessions:reorder`, `orchestration-sessions:set-agent`,
+`orchestration-sessions:update`, `orchestration-sessions:archive-preview`, `orchestration-sessions:archive`, `orchestration-sessions:reorder`, `orchestration-sessions:sort`, `orchestration-sessions:set-agent`,
 `orchestration-sessions:associate`, `orchestration-sessions:detach`, `orchestration-sessions:overview`,
 `orchestration-sessions:files`, and `orchestration-sessions:snapshots`.
 

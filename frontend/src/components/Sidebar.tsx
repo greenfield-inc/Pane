@@ -9,7 +9,7 @@ import { createPortal } from 'react-dom';
 import { ProjectSessionList } from './ProjectSessionList';
 import { confirmPaneArchive } from './archiveConfirm';
 import { ArchiveButton } from './ArchiveButton';
-import { ArrowUpDown, BookOpen, ChevronDown, ChevronRight, Info, Key, Keyboard, LayoutGrid, FolderGit2, Home, Monitor, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Power, Settings as SettingsIcon, Plus, RefreshCw, MessageSquare, Search, Inbox, Server, SquareTerminal } from 'lucide-react';
+import { BookOpen, ChevronDown, ChevronRight, Info, Key, Keyboard, LayoutGrid, FolderGit2, Home, Monitor, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Power, Settings as SettingsIcon, Plus, RefreshCw, MessageSquare, Search, Inbox, Server, SquareTerminal } from 'lucide-react';
 import { SessionDetailTooltip } from './SessionDetailTooltip';
 import { IconButton } from './ui/Button';
 import { PaneMarkButton } from './PaneMarkButton';
@@ -576,22 +576,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
           icon: Keyboard,
           onClick: onShortcutsClick
         },
-        // Actions on the host: each re-sorts its Panes once, then drags hold until the next pick.
         ...(readOnly ? [] : [{
-          id: 'sort-newest',
-          label: 'Sort: Newest first',
-          description: paneSort.newPanes === 'top' ? 'Current · new on top' : 'New on top',
-          icon: ArrowUpDown,
-          onClick: () => void paneSort.sort('newest')
-        },
-        {
-          id: 'sort-oldest',
-          label: 'Sort: Oldest first',
-          description: paneSort.newPanes === 'bottom' ? 'Current · new at bottom' : 'New at bottom',
-          icon: ArrowUpDown,
-          onClick: () => void paneSort.sort('oldest')
-        },
-        {
           id: 'refresh',
           label: 'Refresh git status',
           icon: RefreshCw,
@@ -1108,6 +1093,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
             onSshHostsSectionExpandedChange={handleSshHostsSectionExpandedChange}
             sessionsSectionExpanded={sidebarSectionExpansion.sessions}
             onSessionsSectionExpandedChange={handleSessionsSectionExpandedChange}
+            onSortPanes={paneSort.pick}
             showRemoteDesktopLink={showRemoteDesktopLink}
             onRemoteDesktopClick={handleOpenRemoteDesktop}
             remoteDesktopTooltip={REMOTE_DESKTOP_TOOLTIP}

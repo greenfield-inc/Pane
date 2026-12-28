@@ -11,6 +11,7 @@ import { ArchiveProgressManager } from '../services/archiveProgressManager';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import type { AppServices } from './types';
 import { registerSessionHandlers } from './session';
+import type { ListSort } from '../../../shared/utils/listSort';
 
 let directory: string;
 let databasePath: string;
@@ -82,7 +83,7 @@ describe('Pane order in a project, saved on the host', () => {
     fixture.close();
   };
   const listedOrder = async () => (await projectList())[0].sessions.map(pane => pane.id);
-  const invoke = async (channel: string, value: { projectId: number; paneIds: string[] } | { order: 'newest' | 'oldest' }) => {
+  const invoke = async (channel: string, value: { projectId: number; paneIds: string[] } | { order: ListSort }) => {
     // SAFETY: Pane order commands answer with the standard IPC envelope.
     const response = await registry.invoke(channel, [value]) as { success: boolean; error?: string };
     expect(response).toMatchObject({ success: true });
@@ -118,26 +119,81 @@ describe('Pane order in a project, saved on the host', () => {
     expect(await listedOrder()).toEqual(['d', 'a', 'c']);
   });
 
-  it('re-sorts once when Sort is picked, and puts new Panes at the bottom under Oldest first', async () => {
+  it('keeps Panes sorted oldest first, new ones at the bottom, until a drag ends the sort', async () => {
     await invoke('sessions:reorder-in-project', { projectId, paneIds: ['b', 'c'] });
     await invoke('sessions:sort-panes', { order: 'oldest' });
     expect(await listedOrder()).toEqual(['a', 'b', 'c']);
     createPane('d', 4);
     expect(await listedOrder()).toEqual(['a', 'b', 'c', 'd']);
 
-    // A drag after sorting still holds.
     await invoke('sessions:reorder-in-project', { projectId, paneIds: ['d', 'a'] });
     expect(await listedOrder()).toEqual(['d', 'b', 'c', 'a']);
+    createPane('e', 5);
+    expect(await listedOrder()).toEqual(['e', 'd', 'b', 'c', 'a']);
 
     await invoke('sessions:sort-panes', { order: 'newest' });
-    createPane('e', 5);
     expect(await listedOrder()).toEqual(['e', 'd', 'c', 'b', 'a']);
   });
 
-  it('says where new Panes land, newest first until Sort is picked', async () => {
-    expect(await registry.invoke('sessions:get-pane-order', [])).toEqual({ success: true, data: { newPanes: 'top', chosen: false } });
+  it('keeps Panes in name order as they are created, renamed and restored, ignoring case and reading numbers as numbers', async () => {
+    manager.renameSession('a', 'Pane 10');
+    manager.renameSession('b', 'pane 9');
+    manager.renameSession('c', 'Zebra');
+    await invoke('sessions:sort-panes', { order: 'name-asc' });
+    expect(await listedOrder()).toEqual(['b', 'a', 'c']);
+
+    const created = await manager.createSession('alpha', path.join(directory, 'alpha'), '', 'alpha', 'ignore', projectId);
+    manager.renameSession('c', 'Pane 1');
+    expect(await listedOrder()).toEqual([created.id, 'c', 'b', 'a']);
+
+    fs.mkdirSync(path.join(directory, 'a'));
+    db.archiveSession('a');
+    await invoke('sessions:sort-panes', { order: 'name-desc' });
+    expect(await listedOrder()).toEqual(['b', 'c', created.id]);
+    expect(await registry.invoke('sessions:restore', ['a'])).toEqual({ success: true });
+    expect(await listedOrder()).toEqual(['a', 'b', 'c', created.id]);
+  });
+
+  it('leaves the main checkout\'s Pane out of every sort and drag', async () => {
+    db.createSession({ id: 'main', name: 'aaa (Main)', initial_prompt: '', worktree_name: 'main', worktree_path: directory, project_id: projectId, tool_type: 'none', is_main_repo: true });
+    const mainOrder = db.getSession('main')?.display_order;
+
+    await invoke('sessions:sort-panes', { order: 'name-asc' });
+    await invoke('sessions:reorder-in-project', { projectId, paneIds: ['c', 'main', 'a'] });
+    manager.renameSession('main', 'zzz (Main)');
+
+    expect(await listedOrder()).toEqual(['c', 'b', 'a']);
+    expect(db.getSession('main')?.display_order).toBe(mainOrder);
+  });
+
+  it('leaves the order alone on a rename once a drag arranged the Panes', async () => {
+    await invoke('sessions:sort-panes', { order: 'name-asc' });
+    await invoke('sessions:reorder-in-project', { projectId, paneIds: ['c', 'a'] });
+    manager.renameSession('b', 'zzz');
+    expect(await listedOrder()).toEqual(['c', 'b', 'a']);
+  });
+
+  it('reports the sort in force, and none once a drag arranged the Panes', async () => {
+    const order = async () => (await registry.invoke('sessions:get-pane-order', []));
+    expect(await order()).toEqual({ success: true, data: { newPanes: 'top', chosen: false } });
     await invoke('sessions:sort-panes', { order: 'oldest' });
+    expect(await order()).toEqual({ success: true, data: { newPanes: 'bottom', chosen: true, sort: 'oldest' } });
+    await invoke('sessions:reorder-in-project', { projectId, paneIds: ['c', 'a'] });
+    expect(await order()).toEqual({ success: true, data: { newPanes: 'top', chosen: true } });
+  });
+
+  it('keeps putting new Panes at the bottom where an older Pane\'s Sort said Oldest first, until a sort is picked', async () => {
+    db.setUIState('panes.newPanePlacement', 'bottom');
+    createPane('d', 4);
+    expect(await listedOrder()).toEqual(['c', 'b', 'a', 'd']);
     expect(await registry.invoke('sessions:get-pane-order', [])).toEqual({ success: true, data: { newPanes: 'bottom', chosen: true } });
+    db.setUIState('panes.newPanePlacement', 'top');
+    expect(await registry.invoke('sessions:get-pane-order', [])).toEqual({ success: true, data: { newPanes: 'top', chosen: true } });
+  });
+
+  it('refuses a sort it does not know, and names the ones it does', async () => {
+    const response = await registry.invoke('sessions:sort-panes', [{ order: 'size' }]);
+    expect(response).toMatchObject({ success: false, error: expect.stringContaining('"newest", "oldest", "name-asc", "name-desc"') });
   });
 
   it('changes nothing when Sort cannot save every project, and says so', async () => {

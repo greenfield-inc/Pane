@@ -150,9 +150,10 @@ describe('Session order', () => {
   const four = ['a', 'b', 'c', 'd'].map(id => ({ id, name: id.toUpperCase() } as OrchestrationSessionRecord));
   const ids = (records: ReadonlyArray<{ id: string }>) => records.map(record => record.id);
   const reorder = vi.fn();
+  const sort = vi.fn();
   async function orderStore() {
     vi.resetModules();
-    vi.stubGlobal('window', { electronAPI: { orchestrationSessions: { select, list, reorder } } });
+    vi.stubGlobal('window', { electronAPI: { orchestrationSessions: { select, list, reorder, sort } } });
     const { useOrchestrationSessionStore: store } = await import('./orchestrationSessionStore');
     store.setState({ sessions: four, selectedSessionId: 'a', availability: 'ready' });
     return store;
@@ -170,6 +171,31 @@ describe('Session order', () => {
     answer.resolve({ success: true, data: { sessions: [four[0], four[3], four[2], four[1]] } });
     await saving;
     expect(ids(store.getState().sessions)).toEqual(['a', 'd', 'c', 'b']);
+  });
+
+  it('shows the host\'s sorted list with its sort, and a drag the host saves ends the sort', async () => {
+    sort.mockResolvedValue({ success: true, data: { sessions: [four[3], four[2], four[1], four[0]], sort: 'name-desc' } });
+    reorder.mockResolvedValue({ success: true, data: { sessions: [four[2], four[3], four[1], four[0]] } });
+    const store = await orderStore();
+
+    await store.getState().sortSessions('name-desc');
+
+    expect(sort).toHaveBeenCalledWith('name-desc');
+    expect(ids(store.getState().sessions)).toEqual(['d', 'c', 'b', 'a']);
+    expect(store.getState().sort).toBe('name-desc');
+    await store.getState().reorder(['c', 'd']);
+    expect(store.getState().sort).toBeUndefined();
+  });
+
+  it('keeps the order and the sort when the host does not sort', async () => {
+    sort.mockResolvedValue({ success: false, error: 'disk full' });
+    const store = await orderStore();
+    store.setState({ sort: 'oldest' });
+
+    await expect(store.getState().sortSessions('name-asc')).rejects.toThrow('disk full');
+
+    expect(ids(store.getState().sessions)).toEqual(['a', 'b', 'c', 'd']);
+    expect(store.getState().sort).toBe('oldest');
   });
 
   it('puts the order back and reports the failure when the host does not save it', async () => {

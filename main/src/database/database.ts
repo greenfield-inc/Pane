@@ -1,6 +1,6 @@
 import type { PermissionMode } from '../../../shared/types/config';
 import Database from "better-sqlite3-multiple-ciphers";
-import type { NewPanePlacement } from '../../../shared/utils/paneOrder';
+import { LIST_SORTS, type ListSort } from '../../../shared/utils/listSort';
 import { readFileSync, mkdirSync } from "fs";
 import { join, dirname } from "path";
 import { randomUUID } from "crypto";
@@ -234,8 +234,13 @@ export interface PanelBufferMigrationOutcome {
 }
 
 
-/** The ui_state key holding where this host puts new Panes (`top` or `bottom`). */
+/** The ui_state key where an older Pane kept where new Panes go (`top` or `bottom`); read until a sort is picked. */
 const NEW_PANE_PLACEMENT_KEY = 'panes.newPanePlacement';
+/** The ui_state key holding the Pane sort in force, or `manual` once a drag arranged the Panes by hand. */
+const PANE_SORT_KEY = 'panes.sort';
+
+/** How this host orders its Panes: a sort in force, `manual` after a drag, or null when nothing was ever picked. */
+export type PaneSortSetting = ListSort | 'manual' | null;
 
 /** An archived Pane's rows, set aside under other ids while a move back replaces it. */
 export interface SetAsideSession { id: string; asideId: string; panelIds: Record<string, string>; hidden: number }
@@ -3264,8 +3269,8 @@ export class DatabaseService {
         maxFolderOrder?.max_order ?? -1,
       );
       // The sidebar lists the highest display_order first: a new Pane takes the top, or the
-      // bottom once Sort was set to Oldest first on this host.
-      const displayOrder = this.getUIState(NEW_PANE_PLACEMENT_KEY) === 'bottom'
+      // bottom under Oldest first. A Name sort moves it into place right after.
+      const displayOrder = this.newPanesGoToBottom()
         ? this.minPaneDisplayOrder(data.project_id ?? null) - 1
         : maxOrder + 1;
 
@@ -4532,25 +4537,39 @@ export class DatabaseService {
     return row?.min_order ?? 0;
   }
 
-  /** Where this host puts new Panes, as Sort last set it; null until Sort is picked. */
-  getNewPanePlacement(): NewPanePlacement | null {
-    const value = this.getUIState(NEW_PANE_PLACEMENT_KEY);
-    return value === 'top' || value === 'bottom' ? value : null;
+  getPaneSort(): PaneSortSetting {
+    const value = this.getUIState(PANE_SORT_KEY);
+    if (value === 'manual') {
+      return 'manual';
+    }
+    return LIST_SORTS.find(sort => sort === value) ?? null;
   }
 
-  setNewPanePlacement(placement: NewPanePlacement): void {
-    this.setUIState(NEW_PANE_PLACEMENT_KEY, placement);
+  /** A sort was picked on this host, here or by an older Pane's Sort. */
+  paneSortChosen(): boolean {
+    const legacy = this.getUIState(NEW_PANE_PLACEMENT_KEY);
+    return this.getPaneSort() !== null || legacy === 'top' || legacy === 'bottom';
+  }
+
+  /** New Panes go to the bottom under Oldest first, or, until a sort is picked, where an older Pane's Sort put them. */
+  newPanesGoToBottom(): boolean {
+    const sort = this.getPaneSort();
+    return sort === null ? this.getUIState(NEW_PANE_PLACEMENT_KEY) === 'bottom' : sort === 'oldest';
   }
 
   /**
    * Writes each Pane's display_order and nothing else (timestamps and activity stay as they
-   * were), and, when given, where new Panes land. All of it saves, or none of it does.
+   * were), and, when given, the Pane sort. All of it saves, or none of it does.
    */
-  setPaneDisplayOrders(orders: ReadonlyArray<{ id: string; displayOrder: number }>, placement?: NewPanePlacement): void {
+  setPaneDisplayOrders(orders: ReadonlyArray<{ id: string; displayOrder: number }>, sort?: ListSort | 'manual'): void {
     const stmt = this.db.prepare('UPDATE sessions SET display_order = ? WHERE id = ?');
     this.transaction(() => {
-      for (const { id, displayOrder } of orders) stmt.run(displayOrder, id);
-      if (placement) this.setNewPanePlacement(placement);
+      for (const { id, displayOrder } of orders) {
+        stmt.run(displayOrder, id);
+      }
+      if (sort) {
+        this.setUIState(PANE_SORT_KEY, sort);
+      }
     });
   }
 

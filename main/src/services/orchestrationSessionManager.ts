@@ -1,3 +1,4 @@
+import { compareBySort, type ListSort } from '../../../shared/utils/listSort';
 import { validateCustomCommandResume, customResumeAgentType, isAgentFarmLaunchCommand, isStandardCustomResume, type CustomCommandResume } from '../../../shared/types/customCommandResume';
 import { validateWSLAvailable } from '../utils/wslUtils';
 import { sessionRuntimePath } from './sessionRuntime';
@@ -272,14 +273,19 @@ export class OrchestrationSessionManager extends EventEmitter {
         }
       }
     }
-    return { sessions, selectedSessionId: data.selectedSessionId };
+    const listed: OrchestrationSessionListResult<OrchestrationSessionSummary> = { sessions, selectedSessionId: data.selectedSessionId };
+    if (data.sort) {
+      listed.sort = data.sort;
+    }
+    return listed;
   }
 
   /**
    * Saves the order a person arranged Sessions in. The listed Sessions trade places among the
    * positions they already hold, so Sessions left out of the request (archived ones, ones in
    * another list, ones created during a drag) keep theirs. Unknown ids are ignored. The Sessions
-   * themselves are untouched: no revision, timestamp or activity changes.
+   * themselves are untouched: no revision, timestamp or activity changes. A drag ends the sort
+   * in force: the order the person saw is kept, and arranged by hand from then on.
    */
   async reorder(sessionIds: string[]): Promise<OrchestrationSessionListResult>;
   async reorder(sessionIds: string[], options: OrchestrationSessionListOptions | undefined): Promise<OrchestrationSessionListResult<OrchestrationSessionSummary>>;
@@ -287,10 +293,29 @@ export class OrchestrationSessionManager extends EventEmitter {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       const data = this.store.look();
-      const order = moveWithinOwnPlaces(orderedSessions(data).map(session => session.id), sessionIds, id => id);
-      const nextData: OrchestrationSessionStoreData = { ...data, order };
+      const shown = orderedSessions(data).map(session => session.id);
+      const order = moveWithinOwnPlaces(shown, sessionIds, id => id);
+      const { sort: _sort, ...arranged } = data;
+      const nextData: OrchestrationSessionStoreData = { ...(order.some((id, index) => id !== shown[index]) ? arranged : data), order };
       await this.store.save(nextData);
       this.emit('changed', { sessionId: sessionIds.find(id => order.includes(id)) ?? '', kind: 'reordered' });
+      return this.listed(nextData, options);
+    });
+  }
+
+  /**
+   * Picks a sort: the Sessions are listed by it, new and renamed ones included, until a drag.
+   * `order` keeps the sorted order too, for a Pane that predates sorting. Sessions are untouched.
+   */
+  async sort(sort: ListSort): Promise<OrchestrationSessionListResult>;
+  async sort(sort: ListSort, options: OrchestrationSessionListOptions | undefined): Promise<OrchestrationSessionListResult<OrchestrationSessionSummary>>;
+  async sort(sort: ListSort, options?: OrchestrationSessionListOptions): Promise<OrchestrationSessionListResult<OrchestrationSessionSummary>> {
+    return withLock('orchestration-sessions', async () => {
+      await this.ensureInitializedUnlocked();
+      const sorted: OrchestrationSessionStoreData = { ...this.store.look(), sort };
+      const nextData: OrchestrationSessionStoreData = { ...sorted, order: orderedSessions(sorted).map(session => session.id) };
+      await this.store.save(nextData);
+      this.emit('changed', { sessionId: nextData.order?.[0] ?? '', kind: 'reordered' });
       return this.listed(nextData, options);
     });
   }
@@ -3439,6 +3464,10 @@ function validateLinks(links: OrchestrationLink[] | undefined, label: string): v
 
 /** Sessions the saved order does not name (new ones) first, newest first; then the saved order. */
 function orderedSessions(data: OrchestrationSessionStoreData): OrchestrationSessionRecord[] {
+  const { sort } = data;
+  if (sort) {
+    return [...data.sessions].sort((left, right) => compareBySort(sort, left, right));
+  }
   const position = new Map((data.order ?? []).map((id, index) => [id, index]));
   return [...data.sessions].sort((left, right) => {
     const leftPosition = position.get(left.id) ?? -1;

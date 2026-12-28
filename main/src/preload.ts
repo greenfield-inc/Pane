@@ -1,4 +1,5 @@
 import type { DeviceInput } from '../../shared/types/devices';
+import type { ListSort } from '../../shared/utils/listSort';
 import type { PaneSecretEdit, PaneSecretWebsite, SecretLeaseStartRequest } from '../../shared/types/paneSecrets';
 import type { SessionTriggerInput } from '../../shared/types/sessionTrigger';
 import type { SessionGroupInput } from '../../shared/types/sessionGroups';
@@ -573,6 +574,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     open: (selector: OrchestrationSessionSelector, options?: { select?: boolean }): Promise<IPCResponse> => invokeIpc('orchestration-sessions:open', selector, { chatTabs: true, chatAgents: true }, options ?? {}),
     update: (selector: OrchestrationSessionSelector, input: OrchestrationSessionUpdateInput): Promise<IPCResponse> => invokeIpc('orchestration-sessions:update', selector, input),
     reorder: (sessionIds: string[]): Promise<IPCResponse> => invokeIpc('orchestration-sessions:reorder', { sessionIds }, SESSION_LIST_SUMMARY),
+    sort: (order: ListSort): Promise<IPCResponse> => invokeIpc('orchestration-sessions:sort', { order }, SESSION_LIST_SUMMARY),
     setAgent: (selector: OrchestrationSessionSelector, agent: PaneChatAgent): Promise<IPCResponse> => invokeIpc('orchestration-sessions:set-agent', selector, agent),
     switchProfile: (selector: OrchestrationSessionSelector, request: OrchestrationSessionProfileSwitchRequest): Promise<IPCResponse> => invokeIpc('orchestration-sessions:switch-profile', selector, request),
     reloadProfile: (selector: OrchestrationSessionSelector, request?: OrchestrationSessionProfileReloadRequest): Promise<IPCResponse> => invokeIpc('orchestration-sessions:reload-profile', selector, request),
@@ -743,7 +745,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // Reorder operations
     reorder: (sessionOrders: Array<{ id: string; displayOrder: number }>): Promise<IPCResponse> => invokeIpc('sessions:reorder', sessionOrders),
     reorderInProject: (projectId: number, paneIds: string[]): Promise<IPCResponse> => invokeIpc('sessions:reorder-in-project', { projectId, paneIds }),
-    sortPanes: (order: 'newest' | 'oldest'): Promise<IPCResponse> => invokeIpc('sessions:sort-panes', { order }),
+    sortPanes: (order: ListSort): Promise<IPCResponse> => invokeIpc('sessions:sort-panes', { order }),
     getPaneOrder: (): Promise<IPCResponse> => invokeIpc('sessions:get-pane-order'),
     
     // Image operations

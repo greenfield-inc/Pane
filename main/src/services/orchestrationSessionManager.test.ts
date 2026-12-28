@@ -4414,6 +4414,71 @@ describe('OrchestrationSessionManager Session order', () => {
     expect(await namesInOrder(stale)).toEqual(['First', 'Second']);
     expect(stale.store.read().order).toEqual(['session-first', 'session-second']);
   });
+
+  it('keeps a name sort as Sessions are created and renamed, until a drag ends it where it stood', async () => {
+    const fixture = createFixture();
+    const ids = await createInOrder(fixture, ['beta', 'Alpha', 'Session 10', 'session 9']);
+
+    const sorted = await fixture.manager.sort('name-asc');
+
+    expect(sorted.sort).toBe('name-asc');
+    expect(await namesInOrder(fixture)).toEqual(['Alpha', 'beta', 'session 9', 'Session 10']);
+    vi.setSystemTime(start + 60_000);
+    await fixture.manager.create({ name: 'aardvark' });
+    await fixture.manager.update({ sessionId: ids.beta }, { name: 'zulu' });
+    expect(await namesInOrder(fixture)).toEqual(['aardvark', 'Alpha', 'session 9', 'Session 10', 'zulu']);
+
+    const dragged = await fixture.manager.reorder([ids.beta, ids.Alpha]);
+
+    expect(dragged.sort).toBeUndefined();
+    expect(fixture.store.read().sort).toBeUndefined();
+    expect(await namesInOrder(fixture)).toEqual(['aardvark', 'zulu', 'session 9', 'Session 10', 'Alpha']);
+    await fixture.manager.update({ sessionId: ids.beta }, { name: 'beta' });
+    expect(await namesInOrder(fixture)).toEqual(['aardvark', 'beta', 'session 9', 'Session 10', 'Alpha']);
+  });
+
+  it('sorts oldest and newest first, puts new Sessions where the sort says, and saves the sorted order for an older Pane', async () => {
+    const fixture = createFixture();
+    const ids = await createInOrder(fixture, ['A', 'B', 'C']);
+    await fixture.manager.reorder([ids.B, ids.C, ids.A]);
+    expect(await namesInOrder(fixture)).toEqual(['B', 'C', 'A']);
+
+    await fixture.manager.sort('oldest');
+    vi.setSystemTime(start + 60_000);
+    await fixture.manager.create({ name: 'D' });
+    expect(await namesInOrder(fixture)).toEqual(['A', 'B', 'C', 'D']);
+
+    await fixture.manager.sort('newest');
+    expect(await namesInOrder(fixture)).toEqual(['D', 'C', 'B', 'A']);
+    const stored = fixture.store.read();
+    expect(stored.sort).toBe('newest');
+    const nameOf = new Map(stored.sessions.map(session => [session.id, session.name]));
+    expect(stored.order?.filter(id => id !== LEGACY_ORCHESTRATION_SESSION_ID).map(id => nameOf.get(id))).toEqual(['D', 'C', 'B', 'A']);
+  });
+
+  it('keeps the sort through a reorder that moves nothing, and tells clients the order changed', async () => {
+    const fixture = createFixture();
+    const ids = await createInOrder(fixture, ['A', 'B']);
+    const changes: unknown[] = [];
+    fixture.manager.on('changed', change => changes.push(change));
+    await fixture.manager.sort('name-desc');
+
+    const unchanged = await fixture.manager.reorder([ids.B, ids.A]);
+
+    expect(unchanged.sort).toBe('name-desc');
+    expect(changes).toEqual([
+      { sessionId: expect.any(String), kind: 'reordered' },
+      { sessionId: ids.B, kind: 'reordered' },
+    ]);
+  });
+
+  it('loads a saved sort', async () => {
+    const first = { ...orchestrationRecord('session-first', 'Beta'), createdAt: '2026-10-01T00:00:00.000Z' };
+    const second = { ...orchestrationRecord('session-second', 'Alpha'), createdAt: '2026-10-02T00:00:00.000Z' };
+    const sorted = createFixture('codex', { version: 1, sort: 'name-desc', sessions: [second, first] });
+    expect(await namesInOrder(sorted)).toEqual(['Beta', 'Alpha']);
+    expect((await sorted.manager.list()).sort).toBe('name-desc');
+  });
 });
 
 function partialRuntime(value: Partial<PaneRuntime>): PaneRuntime {

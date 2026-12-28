@@ -77,6 +77,38 @@ describe('orchestration-sessions:reorder', () => {
   });
 });
 
+describe('orchestration-sessions:sort', () => {
+  function registerWith(sort: (order: string) => Promise<object>): PaneCommandRegistry {
+    const registry = new PaneCommandRegistry();
+    registerOrchestrationSessionHandlers(
+      // SAFETY: The handlers only call ipcMain.handle, and this test invokes the registry directly.
+      { handle: () => undefined } as IpcMain,
+      // SAFETY: The sort channel reads only orchestrationSessionManager.sort.
+      { orchestrationSessionManager: { sort } } as AppServices,
+      registry,
+    );
+    return registry;
+  }
+
+  it('passes the picked sort to the host and returns the sorted list', async () => {
+    const sort = vi.fn(async () => ({ sessions: [], sort: 'name-asc' }));
+
+    const result = await registerWith(sort).invokeRemote('orchestration-sessions:sort', [{ order: 'name-asc' }]);
+
+    expect(sort).toHaveBeenCalledWith('name-asc', { summary: false });
+    expect(result).toEqual({ success: true, data: { sessions: [], sort: 'name-asc' } });
+  });
+
+  it('refuses a sort it does not know and leaves the order alone', async () => {
+    const sort = vi.fn(async () => ({ sessions: [] }));
+
+    const result = await registerWith(sort).invokeRemote('orchestration-sessions:sort', [{ order: 'size' }]);
+
+    expect(result).toMatchObject({ success: false });
+    expect(sort).not.toHaveBeenCalled();
+  });
+});
+
 describe('orchestration-sessions:update', () => {
   it('names every problem in an update payload at once and leaves the Session alone', async () => {
     const update = vi.fn(async () => ({}));

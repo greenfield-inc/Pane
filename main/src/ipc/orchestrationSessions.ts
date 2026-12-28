@@ -1,4 +1,5 @@
 import { SESSION_INSTRUCTION_MODES } from '../../../shared/types/sessionProfile';
+import { LIST_SORTS } from '../../../shared/utils/listSort';
 import { customCommandResumeSchema } from '../../../shared/types/customCommandResume';
 import { listWSLDistributions } from '../utils/wslUtils';
 import { terminalPanelManager } from '../services/terminalPanelManager';
@@ -130,6 +131,7 @@ const triggerIdSchema = boundary.object({ id: boundary.nonEmptyString });
 const reorderSchema = boundary.object({
   sessionIds: boundary.array(boundary.nonEmptyString),
 });
+const sortSchema = boundary.object({ order: boundary.enumeration(...LIST_SORTS) });
 const detachSchema = boundary.object({
   ...selectorSchemaFields(),
   paneId: boundary.optional(boundary.nonEmptyString),
@@ -325,6 +327,11 @@ export function registerOrchestrationSessionHandlers(
     return invokeSafely(() => requireManager().reorder(decodeBoundary(value, reorderSchema).sessionIds, decodeListOptions(options)));
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:reorder');
+
+  commandRegistry.register('orchestration-sessions:sort', async (value: PaneCommandValue, options?: PaneCommandValue) => {
+    return invokeSafely(() => requireManager().sort(decodeBoundary(value, sortSchema).order, decodeListOptions(options)));
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:sort');
 
   commandRegistry.register('orchestration-sessions:set-agent', async (value: PaneCommandValue, agent?: PaneCommandValue) => {
     const decoded = agent === undefined

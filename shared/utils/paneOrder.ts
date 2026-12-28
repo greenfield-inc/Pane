@@ -1,10 +1,16 @@
-/** Where a host puts a new Pane in its project's list: top under Newest first, bottom under Oldest first. */
+import type { ListSort } from './listSort';
+
+/** Where a host puts a new Pane in its project's list: top, or bottom under Oldest first. */
 export type NewPanePlacement = 'top' | 'bottom';
 
-/** How a host orders its Panes. `chosen` is false until Sort was picked on this host. */
+/**
+ * How a host orders its Panes. `sort` is the sort in force, absent once a drag arranged them by
+ * hand; `chosen` is false until a sort was picked on this host. `newPanes` is for older viewers.
+ */
 export interface PaneOrderSettings {
-  newPanes: NewPanePlacement;
   chosen: boolean;
+  newPanes: NewPanePlacement;
+  sort?: ListSort;
 }
 
 interface OrderedPane {

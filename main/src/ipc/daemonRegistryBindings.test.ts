@@ -98,6 +98,7 @@ const ORCHESTRATION_SESSION_CHANNELS = [
   'orchestration-sessions:archive-preview',
   'orchestration-sessions:archive',
   'orchestration-sessions:reorder',
+  'orchestration-sessions:sort',
   'orchestration-sessions:set-agent',
   'orchestration-sessions:switch-profile',
   'orchestration-sessions:reload-profile',

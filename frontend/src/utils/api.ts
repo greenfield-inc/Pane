@@ -117,6 +117,7 @@ export class API {
       'get',
       'update',
       'reorder',
+      'sort',
       'setAgent',
       'switchProfile',
       'reloadProfile',

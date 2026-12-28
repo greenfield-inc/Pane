@@ -74,7 +74,7 @@ Use when 3+ utility actions compete for toolbar space:
 - Keep the most-used action visible (with keyboard shortcut)
 - Group remaining actions behind `⋯` (MoreHorizontal) icon
 - Menu items should have icons + labels
-- Include state indicators where relevant (e.g., "Sort: Newest first")
+- Include state indicators where relevant (e.g., a check beside the sort in force)
 
 ## When NOT to Simplify
 

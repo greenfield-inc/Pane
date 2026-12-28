@@ -44,6 +44,12 @@ export interface DropdownProps {
   // Items
   items: DropdownItem[];
   selectedId?: string;
+  /**
+   * In place of `selectedId`, for a menu that holds several choices: the selected item of each.
+   * Its marks alone show the selection, with no shade, and its separators are drawn as lines
+   * so the choices read as separate groups.
+   */
+  selectedIds?: readonly string[];
   /** How the selected item is marked: a dot (default) or a check. */
   selectedMark?: 'dot' | 'check';
   /** A small label above the items. */
@@ -109,6 +115,7 @@ export function Dropdown({
   triggerClassName,
   items,
   selectedId,
+  selectedIds: groupSelection,
   selectedMark = 'dot',
   header,
   position = 'auto',
@@ -135,11 +142,13 @@ export function Dropdown({
   const contextFocus = useRef<HTMLElement | null>(null);
   const touchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const menu = useGlassExit(isOpen, contentRef);
+  const selectedIds = groupSelection ?? (selectedId === undefined ? [] : [selectedId]);
+  const firstSelected = items.find(item => selectedIds.includes(item.id))?.id;
 
   /** `focusBefore`: what had focus before the trigger took it, when the caller moved focus first. */
   const openContextMenu = (focusBefore: Element | null = document.activeElement) => {
     contextFocus.current = focusBefore instanceof HTMLElement && focusBefore !== document.body ? focusBefore : null;
-    setActiveIndex(initialActiveIndex(items, selectedId));
+    setActiveIndex(initialActiveIndex(items, firstSelected));
     setIsOpen(true);
     onOpenChange?.(true);
   };
@@ -148,7 +157,7 @@ export function Dropdown({
 
   const handleToggle = () => {
     const newState = !isOpen;
-    setActiveIndex(newState ? initialActiveIndex(items, selectedId) : -1);
+    setActiveIndex(newState ? initialActiveIndex(items, firstSelected) : -1);
     setIsOpen(newState);
     onOpenChange?.(newState);
   };
@@ -189,7 +198,7 @@ export function Dropdown({
     setActiveIndex((current) =>
       current >= 0 && current < items.length && !items[current].disabled
         ? current
-        : initialActiveIndex(items, selectedId),
+        : initialActiveIndex(items, firstSelected),
     );
     // oxlint-disable-next-line react/exhaustive-deps -- re-seeds on open and on item count, not on every new items array
   }, [isOpen, items.length]);
@@ -449,8 +458,8 @@ export function Dropdown({
               {header && <div className="px-2.5 pb-1 pt-1.5 text-[11px] font-medium text-text-tertiary">{header}</div>}
               {items.map((item, index) => {
                 const Icon = item.icon;
-                const isSelectable = selectedId !== undefined;
-                const isSelected = item.id === selectedId;
+                const isSelectable = selectedId !== undefined || groupSelection !== undefined;
+                const isSelected = selectedIds.includes(item.id);
                 const variant = item.variant || 'default';
                 const menuButton = (
                     <button
@@ -470,7 +479,7 @@ export function Dropdown({
                         // The icon and label fade; a description (why it's disabled) stays readable.
                         item.disabled && 'cursor-not-allowed',
                         !item.disabled && !isSelected && variantStyles[variant],
-                        isSelected && selectedVariantStyles[variant],
+                        isSelected && (groupSelection === undefined ? selectedVariantStyles[variant] : [variantStyles[variant], 'text-text-primary']),
                         itemClassName,
                         item.trailing !== undefined && 'pr-14',
                       )}
@@ -504,7 +513,7 @@ export function Dropdown({
                 return (
                   <React.Fragment key={item.id}>
                     {item.separatorBefore && index > 0 ? (
-                      <hr className="pane-glass-divider my-1 border-0 border-t border-border-primary" />
+                      <hr className={cn('my-1 border-0 border-t border-border-primary', groupSelection === undefined && 'pane-glass-divider')} />
                     ) : separateVariants && index > 0 && items[index - 1].variant !== item.variant && (
                       <div className="h-2" />
                     )}

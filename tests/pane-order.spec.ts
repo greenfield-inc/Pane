@@ -86,26 +86,37 @@ test('Rename Pane… and Move chat to Session… on a Pane\'s menu open their di
   await expect(page.getByRole('dialog', { name: 'Choose chat to promote' })).toBeVisible();
 });
 
-test('Sort re-sorts once and dragging afterwards still holds', async ({ page }, testInfo) => {
+test('the Projects header sorts the Panes, and a drag ends the sort', async ({ page }, testInfo) => {
   await openSidebar(page);
-  await page.getByRole('button', { name: 'More' }).click();
-  await expect(page.getByRole('menuitem', { name: /Sort: Newest first.*Current/ })).toBeVisible();
+  const sortMenu = () => page.getByRole('button', { name: 'Sort Panes' });
+  await sortMenu().click();
+  await expect(page.getByRole('menuitemradio', { checked: true })).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('pane-order-sort-menu.png') });
-  await page.getByRole('menuitem', { name: /Sort: Oldest first/ }).click();
+  await page.getByRole('menuitemradio', { name: /^Ascending/ }).click();
   await expect(paneRows(page)).toHaveText([/add-dark-mode/, /fix-checkout-race/, /load-test/]);
+
+  await sortMenu().click();
+  await expect(page.getByRole('menuitemradio', { checked: true })).toHaveText(['Age', /^Ascending.*Oldest first/]);
+  await page.getByRole('menuitemradio', { name: 'Name' }).click();
+  await expect(paneRows(page)).toHaveText([/add-dark-mode/, /fix-checkout-race/, /load-test/]);
+  await sortMenu().click();
+  await page.getByRole('menuitemradio', { name: /^Descending/ }).click();
+  await expect(paneRows(page)).toHaveText([/load-test/, /fix-checkout-race/, /add-dark-mode/]);
 
   await page.getByRole('button', { name: 'fix-checkout-race', exact: true }).focus();
   await page.keyboard.press('Alt+ArrowUp');
-  await expect(paneRows(page)).toHaveText([/fix-checkout-race/, /add-dark-mode/, /load-test/]);
+  await expect(paneRows(page)).toHaveText([/fix-checkout-race/, /load-test/, /add-dark-mode/]);
+  await sortMenu().click();
+  await expect(page.getByRole('menuitemradio', { checked: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
 
   await page.getByRole('button', { name: 'More' }).click();
-  await expect(page.getByRole('menuitem', { name: /Sort: Oldest first.*Current/ })).toBeVisible();
-  await page.getByRole('menuitem', { name: /Sort: Newest first/ }).click();
-  await expect(paneRows(page)).toHaveText([/load-test/, /fix-checkout-race/, /add-dark-mode/]);
+  await expect(page.getByRole('menuitem', { name: /Sort/ })).toHaveCount(0);
   expect(await (await mock(page)).evaluate(api => api.getPaneOrderCalls())).toEqual([
     { sortPanes: 'oldest' },
-    { reorderInProject: { projectId: 7, paneIds: ['fix-checkout-race', 'add-dark-mode', 'load-test'] } },
-    { sortPanes: 'newest' },
+    { sortPanes: 'name-asc' },
+    { sortPanes: 'name-desc' },
+    { reorderInProject: { projectId: 7, paneIds: ['fix-checkout-race', 'load-test', 'add-dark-mode'] } },
   ]);
 });
 

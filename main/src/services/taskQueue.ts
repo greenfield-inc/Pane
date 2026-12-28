@@ -390,6 +390,7 @@ export class TaskQueue {
                   sm.db.updateSession(capturedSessionId, { name: finalName });
                   liveSession.name = finalName;
                   sm.emit('session-updated', liveSession);
+                  sm.keepPanesSorted(liveSession.projectId);
                 }
               }
             }).catch(err => {

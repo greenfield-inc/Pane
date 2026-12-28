@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { usePaneSortStore } from './paneSortStore';
 import type { Session, SessionOutput } from '../types/session';
 import type { GitStatus } from '../../../shared/types/session';
 import { useSessionStore } from './sessionStore';
@@ -490,6 +491,17 @@ describe('moving a Pane within its project', () => {
 
     expect(reorderInProject).toHaveBeenCalledWith(1, ['b', 'c', 'a']);
     expect(ids()).toEqual(['b', 'c', 'a']);
+  });
+
+  it('ends the Pane sort the Projects menu marks once a drag moves a Pane, and keeps it when nothing moved', async () => {
+    reorderInProject.mockResolvedValue({ success: true });
+    usePaneSortStore.getState().setSort('name-asc');
+
+    await useSessionStore.getState().reorderPanes(1, ['c', 'b']);
+    expect(usePaneSortStore.getState().sort).toBe('name-asc');
+
+    await useSessionStore.getState().reorderPanes(1, ['b', 'c']);
+    expect(usePaneSortStore.getState().sort).toBeUndefined();
   });
 
   it('keeps a newer saved move when an older move fails afterwards', async () => {

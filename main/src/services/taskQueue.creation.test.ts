@@ -391,6 +391,26 @@ describe('pane creation name reuse', () => {
     }
   });
 
+  it('keeps a sorted Pane list in order when the AI name replaces the fallback name', async () => {
+    withoutCheckout();
+    const keepPanesSorted = vi.fn(() => []);
+    const named = vi.fn(async () => 'Named by AI');
+    Object.assign(queueOptions.sessionManager, {
+      getSession: (id: string) => {
+        const row = database.getSession(id);
+        return row && partialMock<Session>({ id, name: row.name, projectId: row.project_id });
+      },
+      emit: vi.fn(),
+      keepPanesSorted,
+    });
+    Object.assign(queueOptions.worktreeNameGenerator, { generateFallbackSessionName: () => 'fix-login', generateSessionName: named });
+
+    const created = await newQueue().createSessionAndWait({ projectId: project.id, worktreeTemplate: '', prompt: '', toolType: 'none', baseBranch: 'main' });
+
+    await vi.waitFor(() => expect(keepPanesSorted).toHaveBeenCalledWith(project.id));
+    expect(database.getSession(created.sessionId)?.name).toBe('Named by AI');
+  });
+
   it('reports the created session id while setup is still running', async () => {
     withoutCheckout();
     let finishBuild: (result: { success: boolean }) => void = () => {};

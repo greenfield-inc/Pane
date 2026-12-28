@@ -12,6 +12,9 @@ import { CreateSessionDialog } from './CreateSessionDialog';
 import { AddProjectDialog } from './AddProjectDialog';
 import ProjectSettings from './ProjectSettings';
 import { Dropdown } from './ui/Dropdown';
+import { SidebarSortMenu } from './SidebarSortMenu';
+import { usePaneSortStore } from '../stores/paneSortStore';
+import type { ListSort } from '../../../shared/utils/listSort';
 import { Tooltip } from './ui/Tooltip';
 import { AgentActivityDot, AgentStatusDot, PausedGlyph } from './ui/AgentStatusDot';
 import { resumeIfOpenResumes } from '../utils/pause';
@@ -72,6 +75,8 @@ interface ProjectSessionListProps {
   onSshHostsSectionExpandedChange: (expanded: boolean) => void;
   sessionsSectionExpanded: boolean;
   onSessionsSectionExpandedChange: (expanded: boolean) => void;
+  /** Picks a Pane sort on the host; without it the Projects header has no sort menu. */
+  onSortPanes?: (sort: ListSort) => Promise<void>;
   showRemoteDesktopLink?: boolean;
   onRemoteDesktopClick?: () => void;
   remoteDesktopTooltip?: string;
@@ -89,6 +94,7 @@ export const ProjectSessionList = memo(function ProjectSessionList({
   onSshHostsSectionExpandedChange,
   sessionsSectionExpanded,
   onSessionsSectionExpandedChange,
+  onSortPanes,
   showRemoteDesktopLink = false,
   onRemoteDesktopClick,
   remoteDesktopTooltip,
@@ -169,6 +175,7 @@ export const ProjectSessionList = memo(function ProjectSessionList({
   const [paneOrderAnnouncement, setPaneOrderAnnouncement] = useState('');
   const reorderPane = useRowReorder(setPaneOrderAnnouncement);
   const readOnly = useReadOnlyHost();
+  const paneSort = usePaneSortStore(state => state.sort);
   /** A project's Panes as one list; a move is saved on the host they run on. */
   const paneList = (projectId: number, panes: Session[]): ReorderList => ({
     id: `project:${projectId}`,
@@ -539,6 +546,9 @@ export const ProjectSessionList = memo(function ProjectSessionList({
               )}
             </span>
           </button>
+          {onSortPanes && !readOnly && (
+            <SidebarSortMenu noun="Panes" sort={paneSort} onPick={sort => void onSortPanes(sort)} testId="sort-panes" />
+          )}
           <button
             type="button"
             data-testid="new-project"

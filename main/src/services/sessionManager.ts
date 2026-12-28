@@ -170,7 +170,8 @@ import { ProjectEnvService, type ResolvedProjectEnv } from './projectEnvVars';
 import { teammatePaneCaller } from '../daemon/commandRegistry';
 import type { AnalyticsManager } from './analyticsManager';
 import { moveWithinOwnPlaces } from '../../../shared/utils/sessionOrder';
-import { comparePaneOrder, type NewPanePlacement, type PaneOrderSettings } from '../../../shared/utils/paneOrder';
+import { comparePaneOrder, type PaneOrderSettings } from '../../../shared/utils/paneOrder';
+import { compareBySort, type ListSort } from '../../../shared/utils/listSort';
 
 export class SessionManager extends EventEmitter {
   private activeSessions: Map<string, Session> = new Map();
@@ -447,6 +448,15 @@ export class SessionManager extends EventEmitter {
       .sort((a, b) => comparePaneOrder({ displayOrder: a.display_order, createdAt: a.created_at }, { displayOrder: b.display_order, createdAt: b.created_at }));
   }
 
+  private activePaneSort(): ListSort | undefined {
+    const setting = this.db.getPaneSort();
+    return setting === null || setting === 'manual' ? undefined : setting;
+  }
+
+  private panesSortedBy(projectId: number, sort: ListSort): DbSession[] {
+    return this.panesInOrder(projectId).sort((a, b) => compareBySort(sort, { name: a.name, createdAt: a.created_at }, { name: b.name, createdAt: b.created_at }));
+  }
+
   /** The display_order writes that make `ordered` a project's order, highest first. */
   private paneOrderChanges(ordered: readonly DbSession[]): Array<{ id: string; displayOrder: number }> {
     return ordered
@@ -459,10 +469,10 @@ export class SessionManager extends EventEmitter {
    * Saves every change in one transaction, then tells viewers about each Pane that moved. The
    * order is saved by then, so a viewer that cannot be told is logged, not reported as a failure.
    */
-  private savePaneOrders(changes: ReadonlyArray<{ id: string; displayOrder: number }>, placement?: NewPanePlacement): string[] {
-    if (changes.length === 0 && !placement) return [];
-    this.db.setPaneDisplayOrders(changes, placement);
-    for (const { id } of changes) {
+  private savePaneOrders(changes: ReadonlyArray<{ id: string; displayOrder: number }>, sort?: ListSort | 'manual', unannouncedId?: string): string[] {
+    if (changes.length === 0 && !sort) return [];
+    this.db.setPaneDisplayOrders(changes, sort);
+    for (const { id } of changes.filter(change => change.id !== unannouncedId)) {
       try {
         this.publishSessionMetadata(id, this.db.getSession(id));
       } catch (error) {
@@ -475,30 +485,46 @@ export class SessionManager extends EventEmitter {
   /**
    * Puts the listed Panes of a project in the given order within the places they hold, as a
    * drag does; ids that are not the project's listed Panes are ignored. Timestamps are kept.
+   * A drag ends the sort in force: the Panes are arranged by hand from then on.
    * Returns the ids of the Panes whose saved place changed.
    */
   reorderPanesInProject(projectId: number, paneIds: readonly string[]): string[] {
     const panes = this.panesInOrder(projectId);
-    return this.savePaneOrders(this.paneOrderChanges(moveWithinOwnPlaces(panes, paneIds, (pane) => pane.id)));
+    const changes = this.paneOrderChanges(moveWithinOwnPlaces(panes, paneIds, (pane) => pane.id));
+    return this.savePaneOrders(changes, changes.length > 0 && this.activePaneSort() ? 'manual' : undefined);
   }
 
   /**
-   * Sort, picked once: re-sorts every project's Panes by creation, newest or oldest first, and
-   * puts new Panes on top (newest) or at the bottom (oldest) from then on. Drags still hold after.
-   * Every project and the placement save together, or nothing changes.
+   * Picks a sort: re-sorts every project's Panes and keeps them sorted, placing new and renamed
+   * Panes, until a drag. Every project and the sort save together, or nothing changes.
    */
-  sortPanes(order: 'newest' | 'oldest'): string[] {
-    const changes = this.db.getAllProjects().flatMap((project) => {
-      const created = this.panesInOrder(project.id)
-        .sort((a, b) => comparePaneOrder({ createdAt: a.created_at }, { createdAt: b.created_at }));
-      return this.paneOrderChanges(order === 'newest' ? created : created.reverse());
-    });
-    return this.savePaneOrders(changes, order === 'newest' ? 'top' : 'bottom');
+  sortPanes(sort: ListSort): string[] {
+    const changes = this.db.getAllProjects().flatMap((project) => this.paneOrderChanges(this.panesSortedBy(project.id, sort)));
+    return this.savePaneOrders(changes, sort);
+  }
+
+  /**
+   * Moves a project's Panes back into the order of the sort in force, after a Pane was added,
+   * renamed or restored. A Pane being created is not announced here: its creator announces it.
+   */
+  keepPanesSorted(projectId: number | null | undefined, unannouncedId?: string): string[] {
+    const sort = this.activePaneSort();
+    if (!sort || projectId === null || projectId === undefined) {
+      return [];
+    }
+    return this.savePaneOrders(this.paneOrderChanges(this.panesSortedBy(projectId, sort)), undefined, unannouncedId);
   }
 
   getPaneOrderSettings(): PaneOrderSettings {
-    const placement = this.db.getNewPanePlacement();
-    return { newPanes: placement ?? 'top', chosen: placement !== null };
+    const setting = this.db.getPaneSort();
+    const settings: PaneOrderSettings = {
+      chosen: this.db.paneSortChosen(),
+      newPanes: this.db.newPanesGoToBottom() ? 'bottom' : 'top',
+    };
+    if (setting !== null && setting !== 'manual') {
+      settings.sort = setting;
+    }
+    return settings;
   }
 
   getSession(id: string): Session | undefined {
@@ -601,7 +627,9 @@ export class SessionManager extends EventEmitter {
       is_hidden: options?.hidden === true
     };
 
-    const dbSession = this.db.createSession(sessionData);
+    const created = this.db.createSession(sessionData);
+    this.keepPanesSorted(created.project_id, id);
+    const dbSession = this.db.getSession(id) ?? created;
     startSessionLogs(id);
     addSessionLog(id, 'info', `Creating session: ${name}`, 'SessionManager');
     
@@ -726,7 +754,9 @@ export class SessionManager extends EventEmitter {
   renameSession(id: string, name: string): Session {
     const trimmedName = name.trim();
     if (!trimmedName) throw new Error('Session name must be non-empty');
-    return this.publishSessionMetadata(id, this.db.updateSession(id, { name: trimmedName }));
+    const renamed = this.db.updateSession(id, { name: trimmedName });
+    this.keepPanesSorted(renamed?.project_id);
+    return this.publishSessionMetadata(id, this.db.getSession(id) ?? renamed);
   }
 
   setFavorite(id: string, pinned: boolean): Session {

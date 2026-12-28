@@ -111,6 +111,13 @@ export type SessionFixtureOptions = {
   profileEditor?: ElectronApiMockOptions['profileEditor'];
 };
 
+/** A list answer as the host sends it: `sort` only while a sort is in force. */
+interface SessionListAnswer {
+  selectedSessionId?: string;
+  sessions: UiSessionFixture[];
+  sort?: string;
+}
+
 export function sessionFixture(
   id: string,
   name: string,
@@ -261,6 +268,8 @@ export async function installSessionsFixture(
     const busyAtArchive = new Set<string>();
     // A failed answer, or a thrown error the way an older host's refusal reaches the renderer.
     let nextReorderFailure: { message: string; thrown: boolean } | null = null;
+    let sessionSort: 'newest' | 'oldest' | 'name-asc' | 'name-desc' | undefined;
+    const sortCalls: string[] = [];
     const reorderCalls: string[][] = [];
     let nextMembershipRejection: string | null = null;
     const rejectPendingMembership = () => {
@@ -331,7 +340,8 @@ export async function installSessionsFixture(
         const selected = selectedSessionId && sessions.find(session => session.id === selectedSessionId && !session.archived)
           ? selectedSessionId
           : undefined;
-        const snapshot = { sessions: clone(sessions), selectedSessionId: selected };
+        const snapshot: SessionListAnswer = { sessions: clone(sessions), selectedSessionId: selected };
+        if (sessionSort) snapshot.sort = sessionSort;
         if (heldLists) await heldLists;
         if (currentListDelayMs > 0) await new Promise(resolve => setTimeout(resolve, currentListDelayMs));
         return success(snapshot);
@@ -453,10 +463,28 @@ export async function installSessionsFixture(
         const listed = [...new Set(sessionIds)].filter(id => sessions.some(session => session.id === id));
         const byId = new Map(sessions.map(session => [session.id, session]));
         let next = 0;
-        sessions = sessions.map(session => listed.includes(session.id) ? byId.get(listed[next++]) ?? session : session);
+        const arranged = sessions.map(session => listed.includes(session.id) ? byId.get(listed[next++]) ?? session : session);
+        if (arranged.some((session, index) => session !== sessions[index])) sessionSort = undefined;
+        sessions = arranged;
         persistState();
         changed('reordered');
-        return success({ sessions: clone(sessions), selectedSessionId });
+        const reordered: SessionListAnswer = { sessions: clone(sessions), selectedSessionId };
+        if (sessionSort) reordered.sort = sessionSort;
+        return success(reordered);
+      },
+      // Like the host: the sort orders the list and stays until a reorder moves a Session.
+      sort: async (order: 'newest' | 'oldest' | 'name-asc' | 'name-desc') => {
+        sortCalls.push(order);
+        const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+        const newestFirst = (a: SessionRecord, b: SessionRecord) => Date.parse(b.createdAt) - Date.parse(a.createdAt);
+        sessions = [...sessions].sort((a, b) => order === 'newest' ? newestFirst(a, b)
+          : order === 'oldest' ? -newestFirst(a, b)
+            : order === 'name-asc' ? names.compare(a.name, b.name) || newestFirst(a, b)
+              : names.compare(b.name, a.name) || newestFirst(a, b));
+        sessionSort = order;
+        persistState();
+        changed('reordered');
+        return success({ sessions: clone(sessions), selectedSessionId, sort: order });
       },
       // T-63: Switch profile and Reload profile, as the host answers them.
       switchProfile: async (selector: Selector, request: { ref: string; agent?: string; expect: { agent: string; ref?: string; effect: string } }) => {
@@ -586,6 +614,7 @@ export async function installSessionsFixture(
       makePaneBusyAtArchive: (paneId: string) => { busyAtArchive.add(paneId); },
       failNextOrchestrationReorder: (message: string, thrown = false) => { nextReorderFailure = { message, thrown }; },
       getOrchestrationReorderCalls: () => clone(reorderCalls),
+      getOrchestrationSortCalls: () => clone(sortCalls),
       // Stands in for a lost transport: the next associate or detach rejects instead of answering.
       rejectNextOrchestrationMembership: (message: string) => { nextMembershipRejection = message; },
       // Stands in for another host's Sessions: the list changes without an event.

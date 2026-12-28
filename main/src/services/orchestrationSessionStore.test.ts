@@ -323,7 +323,7 @@ describe('OrchestrationSessionStore', () => {
 
   it('salvages the Sessions of a store with another version or a bad envelope', () => {
     const filePath = createStorePath();
-    const raw = JSON.stringify({ version: 2, selectedSessionId: 42, order: 'session-1', sessions: [createRecord()] });
+    const raw = JSON.stringify({ version: 2, selectedSessionId: 42, order: 'session-1', sort: 'size', sessions: [createRecord()] });
     fs.writeFileSync(filePath, raw);
     const store = new OrchestrationSessionStore(filePath);
 
@@ -333,6 +333,14 @@ describe('OrchestrationSessionStore', () => {
     expect(new OrchestrationSessionStore(filePath).read()).toEqual(createData());
     const backups = fs.readdirSync(path.dirname(filePath)).filter(name => name.includes('.corrupt-'));
     expect(fs.readFileSync(path.join(path.dirname(filePath), backups[0]), 'utf8')).toBe(raw);
+  });
+
+  it('keeps a saved sort', () => {
+    const filePath = createStorePath();
+    const store = new OrchestrationSessionStore(filePath);
+    store.write({ ...createData(), sort: 'name-desc' });
+
+    expect(new OrchestrationSessionStore(filePath).read().sort).toBe('name-desc');
   });
 
   it('drops bad entries, keeps the rest, and saves the original file aside', () => {

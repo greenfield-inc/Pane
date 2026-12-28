@@ -1,4 +1,5 @@
 import type { SessionInstructionMode } from './sessionProfile';
+import type { ListSort } from '../utils/listSort';
 import type { SessionMoveMark } from './sessionMove';
 import type { CustomCommandResume } from './customCommandResume';
 import type { AgentState } from './agentStatus';
@@ -299,11 +300,15 @@ export interface OrchestrationSessionStoreData {
    */
   order?: string[];
   sessions: OrchestrationSessionRecord[];
+  /** The sort in force, which orders the Sessions instead of `order` until a drag; absent when arranged by hand. */
+  sort?: ListSort;
 }
 
 export interface OrchestrationSessionListResult<TSession extends OrchestrationSessionSummary = OrchestrationSessionRecord> {
   sessions: TSession[];
   selectedSessionId?: string;
+  /** The sort in force; absent when the Sessions are arranged by hand. */
+  sort?: ListSort;
 }
 
 /**

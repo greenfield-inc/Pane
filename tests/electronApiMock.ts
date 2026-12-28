@@ -560,7 +560,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     const sessionFavoriteToggleCalls: string[] = [];
     const sessionMarkViewedCalls: string[] = [];
     const paneOrderCalls: JsonValue[] = [];
-    let newPanePlacement: 'top' | 'bottom' | null = null;
+    let paneSort: 'newest' | 'oldest' | 'name-asc' | 'name-desc' | 'manual' | null = null;
     const hostOutdated = (channel: string) => Promise.reject(new Error(`Error invoking remote method '${channel}': Error: build-box runs an older Pane that does not have this command (${channel}). Nothing was changed. Next: Update Pane on build-box (run \`runpane update\` there), then try again.`));
     const paneTime = (pane: JsonObject) => Date.parse(String(pane.createdAt ?? '')) || 0;
     /** The host's order: highest displayOrder first, then newest. */
@@ -2104,23 +2104,30 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           const panes = projectPanes(projectId);
           const listed = paneIds.filter((id, index) => paneIds.indexOf(id) === index && panes.some((pane) => pane.id === id));
           const queue = listed.map((id) => panes.find((item) => item.id === id) ?? null);
-          savePaneOrder(panes.map((pane) => (listed.includes(String(pane.id)) ? queue.shift() ?? pane : pane)));
+          const arranged = panes.map((pane) => (listed.includes(String(pane.id)) ? queue.shift() ?? pane : pane));
+          if (paneSort !== null && arranged.some((pane, index) => pane !== panes[index])) paneSort = 'manual';
+          savePaneOrder(arranged);
           return success({ moved: [] });
         },
-        sortPanes: (order: 'newest' | 'oldest') => {
+        sortPanes: (order: 'newest' | 'oldest' | 'name-asc' | 'name-desc') => {
           paneOrderCalls.push({ sortPanes: order });
           if (mockOptions.paneOrderUnsupported) return hostOutdated('sessions:sort-panes');
-          newPanePlacement = order === 'newest' ? 'top' : 'bottom';
+          paneSort = order;
           const projectIds = [...new Set(mockSessions.map((pane) => Number(pane.projectId)))];
+          const byName = (a: typeof mockSessions[number], b: typeof mockSessions[number]) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true, sensitivity: 'base' });
           for (const projectId of projectIds) {
-            const created = projectPanes(projectId).sort((a, b) => paneTime(b) - paneTime(a));
-            savePaneOrder(order === 'newest' ? created : created.reverse());
+            const panes = projectPanes(projectId);
+            const sorted = order === 'newest' ? panes.sort((a, b) => paneTime(b) - paneTime(a))
+              : order === 'oldest' ? panes.sort((a, b) => paneTime(a) - paneTime(b))
+                : order === 'name-asc' ? panes.sort(byName) : panes.sort((a, b) => byName(b, a));
+            savePaneOrder(sorted);
           }
           return success({ moved: [] });
         },
         getPaneOrder: () => {
           if (mockOptions.paneOrderUnsupported) return hostOutdated('sessions:get-pane-order');
-          return success({ newPanes: newPanePlacement ?? 'top', chosen: newPanePlacement !== null });
+          const sort = paneSort === null || paneSort === 'manual' ? {} : { sort: paneSort };
+          return success({ newPanes: paneSort === 'oldest' ? 'bottom' : 'top', chosen: paneSort !== null, ...sort });
         },
         getAll: () => {
           sessionsGetCount += 1;

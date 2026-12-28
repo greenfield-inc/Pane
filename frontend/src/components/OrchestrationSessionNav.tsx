@@ -49,6 +49,7 @@ import { archiveOrchestrationSession, clearArchivedToast, restoreArchivedPanes, 
 import { useMoveToHostBlockedReason } from '../hooks/useMoveToHostBlockedReason';
 import { useOnlyChatTabs } from '../hooks/useOnlyChatTabs';
 import { showActionError } from '../stores/errorStore';
+import { SidebarSortMenu } from './SidebarSortMenu';
 import { PausedGlyph } from './ui/AgentStatusDot';
 import { PausedTooltipLines } from './SessionDetailTooltip';
 import { resumeIfOpenResumes, runPauseAction, setPaused, type PauseTarget } from '../utils/pause';
@@ -337,6 +338,8 @@ export function OrchestrationSessionNav({
   const create = useOrchestrationSessionStore(state => state.create);
   const update = useOrchestrationSessionStore(state => state.update);
   const reorder = useOrchestrationSessionStore(state => state.reorder);
+  const sessionSort = useOrchestrationSessionStore(state => state.sort);
+  const sortSessions = useOrchestrationSessionStore(state => state.sortSessions);
   const navigateToPaneChat = useNavigationStore(state => state.navigateToPaneChat);
   const activeView = useNavigationStore(state => state.activeView);
   // This sidebar lists the window's own machine; its rows follow the cursor when it is this computer (T-116).
@@ -875,6 +878,14 @@ export function OrchestrationSessionNav({
               )}
             </span>
           </button>
+          {!readOnly && (
+            <SidebarSortMenu
+              noun="Sessions"
+              sort={sessionSort}
+              onPick={sort => void sortSessions(sort).catch(cause => showActionError('The Sessions were not sorted', cause))}
+              testId="sort-orchestration-sessions"
+            />
+          )}
           <button
             type="button"
             data-testid="new-orchestration-session"
