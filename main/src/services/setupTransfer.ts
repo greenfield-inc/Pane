@@ -448,17 +448,32 @@ const themeField = boundary.optional<Theme>({
 
 const resumeField = boundary.optional(boundary.nullable(customCommandResumeSchema));
 
-const sectionSchemas = {
-  agentPresets: boundary.object({
-    defaultOrchestratorAgent: boundary.optional(configuredAgentSchema),
-    defaultSessionCommand: stringField,
-    defaultSessionResume: resumeField,
-    defaultSessionProfile: stringField,
-    defaultSessionInstructionMode: boundary.optional(boundary.enumeration(...SESSION_INSTRUCTION_MODES)),
-    defaultSessionPinned: booleanField,
-    defaultPermissionMode: boundary.optional(boundary.enumeration(...PERMISSION_MODES)),
-    defaultModel: stringField,
-  }),
+export const agentPresetFields = {
+  defaultOrchestratorAgent: boundary.optional(configuredAgentSchema),
+  defaultSessionCommand: stringField,
+  defaultSessionResume: resumeField,
+  defaultSessionProfile: stringField,
+  defaultSessionInstructionMode: boundary.optional(boundary.enumeration(...SESSION_INSTRUCTION_MODES)),
+  defaultSessionPinned: booleanField,
+  defaultPermissionMode: boundary.optional(boundary.enumeration(...PERMISSION_MODES)),
+  defaultModel: stringField,
+};
+
+export const sessionPreferenceFields = {
+  sessionCount: boundary.optional(boundary.number),
+  toolType: boundary.optional(boundary.enumeration('claude', 'none')),
+  selectedTools: boundary.optional(boundary.object({ claude: booleanField })),
+  claudeConfig: boundary.optional(boundary.object({
+    model: boundary.optional(boundary.enumeration('auto', 'sonnet', 'opus', 'haiku')),
+    permissionMode: boundary.optional(boundary.enumeration(...PERMISSION_MODES)),
+    ultrathink: booleanField,
+  })),
+  showAdvanced: booleanField,
+  startPinned: booleanField,
+};
+
+export const sectionSchemas = {
+  agentPresets: boundary.object(agentPresetFields),
   customCommands: boundary.array(boundary.object({
     name: boundary.nonEmptyString,
     command: boundary.string,
@@ -533,18 +548,7 @@ const sectionSchemas = {
     notesEnabled: booleanField,
     todosEnabled: booleanField,
     autoContinueSessions: booleanField,
-    sessionCreationPreferences: boundary.optional(boundary.object({
-      sessionCount: boundary.optional(boundary.number),
-      toolType: boundary.optional(boundary.enumeration('claude', 'none')),
-      selectedTools: boundary.optional(boundary.object({ claude: booleanField })),
-      claudeConfig: boundary.optional(boundary.object({
-        model: boundary.optional(boundary.enumeration('auto', 'sonnet', 'opus', 'haiku')),
-        permissionMode: boundary.optional(boundary.enumeration(...PERMISSION_MODES)),
-        ultrathink: booleanField,
-      })),
-      showAdvanced: booleanField,
-      startPinned: booleanField,
-    })),
+    sessionCreationPreferences: boundary.optional(boundary.object(sessionPreferenceFields)),
     auto_rename_sessions_to_pr: stringField,
     sidebar_pane_row_layout: stringField,
     sidebar_attention_inbox: stringField,

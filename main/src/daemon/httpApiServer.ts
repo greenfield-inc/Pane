@@ -397,9 +397,9 @@ export class PaneRemoteHttpApiServer {
   private server: http.Server | null = null;
   private voiceDeepgramWss: WebSocketServer | null = null;
   private portStreamWss: WebSocketServer | null = null;
-  /** Open port and glasses voice streams and who opened them; each one closes when its caller loses access. */
-  private readonly admittedSockets = new Map<WebSocket, { remoteClientId: string | null; allowed: () => boolean }>();
-  private admittedSocketCheckTimer: NodeJS.Timeout | null = null;
+  /** How to close each WebSocket or media response when its caller loses access. */
+  private readonly admittedStreams = new Map<() => void, { remoteClientId: string | null; allowed: () => boolean }>();
+  private admittedStreamCheckTimer: NodeJS.Timeout | null = null;
   private readonly eventClients = new Map<string, ConnectedRemoteEventClient>();
   /** Per remote client/runtime visibility map: clientPrefix -> viewerId -> visible panel IDs. */
   private readonly visiblePanelsByClientPrefix = new Map<string, Map<string, Set<string>>>();
@@ -515,14 +515,13 @@ export class PaneRemoteHttpApiServer {
       this.dropEventClient(clientConnectionId);
     }
 
-    const streams = [...this.admittedSockets.entries()]
-      .filter(([, { remoteClientId }]) => !clientIdSet || (remoteClientId !== null && clientIdSet.has(remoteClientId)))
-      .map(([stream]) => stream);
-    for (const stream of streams) {
-      stream.terminate();
+    let disconnected = clientConnectionIds.length;
+    for (const [close, { remoteClientId }] of this.admittedStreams) {
+      if (clientIdSet && (!remoteClientId || !clientIdSet.has(remoteClientId))) continue;
+      close();
+      disconnected++;
     }
-
-    return clientConnectionIds.length + streams.length;
+    return disconnected;
   }
 
   async start(): Promise<void> {
@@ -626,8 +625,8 @@ export class PaneRemoteHttpApiServer {
     this.address = null;
     this.stopWatchingGlassesRevokes?.();
     this.stopWatchingGlassesRevokes = null;
-    if (this.admittedSocketCheckTimer) clearInterval(this.admittedSocketCheckTimer);
-    this.admittedSocketCheckTimer = null;
+    if (this.admittedStreamCheckTimer) clearInterval(this.admittedStreamCheckTimer);
+    this.admittedStreamCheckTimer = null;
     const webSocketServers = [this.voiceDeepgramWss, this.portStreamWss];
     this.voiceDeepgramWss = null;
     this.portStreamWss = null;
@@ -722,7 +721,7 @@ export class PaneRemoteHttpApiServer {
     const glassesClient = glasses?.client;
     const identity = glassesClient ? glassesIdentity(glassesClient) : auth?.ok ? this.admittedIdentity(request, auth, url) : null;
     wss.handleUpgrade(request, socket, head, (client) => {
-      if (identity) this.trackAdmittedSocket(client, identity.remoteClientId, () => this.isStillAdmitted(identity));
+      if (identity) this.trackAdmittedStream(client, identity.remoteClientId, () => this.isStillAdmitted(identity));
       relayDeepgramLive(client, deepgramApiKey, { endpoint: this.deepgramListenEndpoint, language: dictationLanguageOf(config) });
     });
   }
@@ -780,7 +779,7 @@ export class PaneRemoteHttpApiServer {
     }
     const identity = this.admittedIdentity(request, auth, url);
     wss.handleUpgrade(request, socket, head, (client) => {
-      this.trackAdmittedSocket(client, identity.remoteClientId, () => this.isStillAdmitted(identity));
+      this.trackAdmittedStream(client, identity.remoteClientId, () => this.isStillAdmitted(identity));
       // By name, so a service on either IPv4 or IPv6 loopback answers.
       const upstream = net.connect({ host: 'localhost', port });
       const stream = createWebSocketStream(client);
@@ -806,7 +805,7 @@ export class PaneRemoteHttpApiServer {
       return;
     }
     wss.handleUpgrade(request, socket, head, (client) => {
-      this.trackAdmittedSocket(client, device.id, device.allowed);
+      this.trackAdmittedStream(client, device.id, device.allowed);
       host.attach(client, device);
     });
   }
@@ -866,8 +865,8 @@ export class PaneRemoteHttpApiServer {
     writeRawHttpError(socket, 403, `${refusal.message} ${refusal.next}`, refusal.code);
   }
 
-  /** Who an admitted WebSocket belongs to, so a later revoke or narrower access closes it. */
-  private admittedIdentity(request: IncomingMessage, auth: Extract<RemoteRequestAuthResult, { ok: true }>, url: URL): AdmittedIdentity {
+  /** Pass the URL only on routes that accept a token from the query string. */
+  private admittedIdentity(request: IncomingMessage, auth: Extract<RemoteRequestAuthResult, { ok: true }>, url?: URL): AdmittedIdentity {
     return {
       remoteClientId: auth.client?.id ?? null,
       remoteClientTokenHash: auth.client?.tokenHash ?? null,
@@ -875,30 +874,31 @@ export class PaneRemoteHttpApiServer {
       workspaceCredentials: this.workspace
         ? {
           login: request.headers['tailscale-user-login'],
-          authorization: getAuthorizationHeaderForRequest(request, url.searchParams.get('access_token')),
+          authorization: getAuthorizationHeaderForRequest(request, url?.searchParams.get('access_token')),
         }
         : null,
       glassesOrigin: null,
     };
   }
 
-  /**
-   * A removed pairing code, narrower visibility, a new password, a revoked glasses device or a
-   * removed glasses origin closes the socket within one heartbeat.
-   */
-  private trackAdmittedSocket(client: WebSocket, remoteClientId: string | null, allowed: () => boolean): void {
-    this.admittedSockets.set(client, { remoteClientId, allowed });
-    this.admittedSocketCheckTimer ??= setInterval(() => {
-      for (const [stream, admitted] of this.admittedSockets) {
-        if (!admitted.allowed()) stream.terminate();
+  /** Recheck idle or backpressured streams within one heartbeat. */
+  private trackAdmittedStream(client: WebSocket | ServerResponse, remoteClientId: string | null, allowed: () => boolean): void {
+    const close = () => {
+      if (client instanceof WebSocket) client.terminate();
+      else client.destroy();
+    };
+    this.admittedStreams.set(close, { remoteClientId, allowed });
+    this.admittedStreamCheckTimer ??= setInterval(() => {
+      for (const [disconnect, admitted] of this.admittedStreams) {
+        if (!admitted.allowed()) disconnect();
       }
     }, this.heartbeatIntervalMs);
-    this.admittedSocketCheckTimer.unref?.();
+    this.admittedStreamCheckTimer.unref?.();
     client.once('close', () => {
-      this.admittedSockets.delete(client);
-      if (this.admittedSockets.size === 0 && this.admittedSocketCheckTimer) {
-        clearInterval(this.admittedSocketCheckTimer);
-        this.admittedSocketCheckTimer = null;
+      this.admittedStreams.delete(close);
+      if (this.admittedStreams.size === 0 && this.admittedStreamCheckTimer) {
+        clearInterval(this.admittedStreamCheckTimer);
+        this.admittedStreamCheckTimer = null;
       }
     });
   }
@@ -1247,6 +1247,9 @@ export class PaneRemoteHttpApiServer {
       this.writeJson(response, 403, { ok: false, error: readOnlyRefusal('file previews') } satisfies RemoteInvokeErrorPayload);
       return;
     }
+    if (response.destroyed || request.socket.destroyed) return;
+    const identity = this.admittedIdentity(request, auth);
+    const stillAdmitted = () => this.isStillAdmitted(identity);
     const abort = new AbortController();
     response.once('close', () => abort.abort());
     const range = request.headers.range;
@@ -1254,6 +1257,14 @@ export class PaneRemoteHttpApiServer {
       sessionId: url.searchParams.get('sessionId') ?? '',
       filePath: url.searchParams.get('filePath') ?? '',
     }, new Request(url, { method: request.method, headers: range ? { Range: range } : {}, signal: abort.signal }));
+    // Resolving the worktree path and opening the file can outlast the caller's access.
+    if (response.destroyed || request.socket.destroyed) return abort.abort();
+    if (!stillAdmitted()) {
+      abort.abort();
+      response.writeHead(403, withCorsHeaders());
+      response.end();
+      return;
+    }
     const headers: http.OutgoingHttpHeaders = {};
     media.headers.forEach((value, name) => { headers[name] = value; });
     response.writeHead(media.status, withCorsHeaders(headers));
@@ -1261,9 +1272,18 @@ export class PaneRemoteHttpApiServer {
       response.end();
       return;
     }
+    this.trackAdmittedStream(response, identity.remoteClientId, stillAdmitted);
     // SAFETY: the DOM and Node typings describe the same WHATWG ReadableStream.
-    // A client that stops reading (a seek) closes the response; that ends the file read.
-    await pipeline(Readable.fromWeb(media.body as NodeReadableStream<Uint8Array>), response).catch(() => {});
+    const source = Readable.fromWeb(media.body as NodeReadableStream<Uint8Array>);
+    await pipeline(source, async function* (chunks) {
+      for await (const chunk of chunks) {
+        if (!stillAdmitted()) {
+          response.destroy();
+          return;
+        }
+        yield chunk;
+      }
+    }, response).catch(() => {});
   }
 
   private handleHealthRequest(request: IncomingMessage, response: ServerResponse): void {
@@ -1869,8 +1889,8 @@ export class PaneRemoteHttpApiServer {
       return Boolean(glasses && remoteClientId && remoteClientTokenHash && !this.funnelRefusesGlasses(glasses)
         && glasses.isCurrent(remoteClientId, remoteClientTokenHash) && glasses.allowsOrigin(client.glassesOrigin));
     }
-    if (client.access === 'read' && this.workspace) {
-      // A read-only device is admitted by its token alone, whichever Tailscale login carried it.
+    if (remoteClientId !== null && this.workspace) {
+      // A paired device is admitted by its token alone, whichever Tailscale login carried it.
       return this.hasClient(remoteClientId, remoteClientTokenHash);
     }
     if (this.workspace) {
@@ -1887,11 +1907,10 @@ export class PaneRemoteHttpApiServer {
       return false;
     }
 
-    if (pairingWaived(remoteConfig)) {
-      return true;
-    }
-
-    return this.hasClient(remoteClientId, remoteClientTokenHash);
+    // Only a caller admitted without a token can keep using the loopback waiver.
+    return remoteClientId === null
+      ? pairingWaived(remoteConfig)
+      : this.hasClient(remoteClientId, remoteClientTokenHash);
   }
 
   /** Whether the device is still paired with this computer, by the token it signed in with. */

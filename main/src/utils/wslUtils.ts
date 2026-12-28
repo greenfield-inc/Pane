@@ -1,6 +1,7 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import path from 'path';
+import { reasonOf } from '../../../shared/paneError';
 import { windowsSystemProgram } from './windowsProgram';
 
 const execFileAsync = promisify(execFile);
@@ -218,7 +219,7 @@ export function getWSLShellSpawn(distro: string, cwd?: string, windowsRcFile?: s
   } else {
     args.push('--login');
   }
-  // By full path: node-pty finds no program for a bare name that is also a file in Pane's working folder.
+  // ConPTY resolves a bare name against the PTY host's PATH before it sees the child's environment.
   return { path: windowsSystemProgram('wsl.exe'), name: 'wsl', args };
 }
 
@@ -267,7 +268,7 @@ export async function bumpWSLInotifyLimits(distros: string[]): Promise<void> {
 type RunWSL = (args: string[]) => Promise<Buffer>;
 
 const runWSL: RunWSL = async args =>
-  (await execFileAsync('wsl.exe', args, { encoding: 'buffer', timeout: 5000, windowsHide: true })).stdout;
+  (await execFileAsync(windowsSystemProgram('wsl.exe'), args, { encoding: 'buffer', timeout: 5000, windowsHide: true })).stdout;
 
 export async function listWSLDistributions(run: RunWSL = runWSL): Promise<string[]> {
   const output = await run(['-l', '-q']);
@@ -291,22 +292,17 @@ export async function getDefaultWSLDistribution(run: RunWSL = runWSL): Promise<s
  * Returns error message if invalid, null if OK.
  */
 export async function validateWSLAvailable(distro: string, run: RunWSL = runWSL): Promise<string | null> {
-  try {
-    await run(['--version']);
-  } catch {
-    return 'WSL is not installed or not available on this system.';
-  }
-
+  if (!distro.trim()) return 'The repository has no WSL distribution configured.';
   let distros: string[];
   try {
     distros = await listWSLDistributions(run);
-  } catch {
-    return 'Failed to list WSL distributions.';
+  } catch (error) {
+    return `Could not list distributions with wsl.exe (${reasonOf(error)}).`;
   }
 
   const found = distros.some(d => d.toLowerCase() === distro.toLowerCase());
   if (!found) {
-    return `WSL distribution '${distro}' is not installed. Available: ${distros.join(', ')}`;
+    return `WSL distribution '${distro}' is not installed. Available: ${distros.join(', ') || 'none'}`;
   }
   return null;
 }

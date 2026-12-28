@@ -38,7 +38,7 @@ import { paneScratchDirectory } from './paneScratch';
 import { ProjectEnvService } from './projectEnvVars';
 import { ShellDetector } from '../utils/shellDetector';
 import type { AnalyticsManager } from './analyticsManager';
-import { getWSLShellSpawn, buildWSLENV, WSLContext } from '../utils/wslUtils';
+import { getWSLShellSpawn, buildWSLENV, validateWSLAvailable, WSLContext } from '../utils/wslUtils';
 import { getGitAttributionEnv } from '../utils/attribution';
 import { interactiveTerminalEnv } from '../utils/inheritedProcessEnv';
 import { createShellStartupPromptWatcher } from './shellStartupPrompts';
@@ -2612,6 +2612,13 @@ export class TerminalPanelManager extends EventEmitter {
     let spawnCwd: string | undefined = cwd;
 
     if (wslContext && process.platform === 'win32') {
+      const problem = await validateWSLAvailable(wslContext.distribution);
+      if (problem) {
+        throw new PaneError('ERR_WSL_UNAVAILABLE', problem, 'Run `wsl.exe --list --quiet` in PowerShell and check that WSL and the selected distribution are installed.');
+      }
+      if (!cwd) {
+        throw new PaneError('ERR_WSL_CWD', 'The WSL terminal has no working directory.', 'Check the Pane’s worktree path and reopen the tab.');
+      }
       const wslShell = getWSLShellSpawn(wslContext.distribution, cwd, getRunpaneShimState()?.wslBashRcFile, command?.line);
       shellPath = wslShell.path;
       shellArgs = wslShell.args;

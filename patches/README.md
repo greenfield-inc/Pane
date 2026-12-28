@@ -136,14 +136,17 @@ The patch, in both `lib/` bundles:
      control character for a letter key (3 for the C key), the US character
      for a punctuation key (91 for the "[" key, where Russian types the
      letter х), instead of the typed letter's code point.
-4. Drops a mouse report whose position is not a number
-   (`MouseStateService.restrictMouseEvent`). A touch scroll that keeps
-   gliding after the finger lifts raises wheel events with no coordinates,
-   and with mouse reporting on the program received `NaN;NaNM` as typed text.
-   The glide's reports are dropped, not given a position, so a program that
-   reads the mouse stops scrolling when the finger lifts.
+4. Drops mouse reports with missing or non-finite coordinates. After a
+   finger lifts, a touch scroll can keep gliding without a position.
+   Programs that read mouse events received `NaN;NaNM` as typed text.
+   `MouseCoordsService.getMouseReportCoords` checks the position before
+   clamping it to the screen, where infinity would become an edge click.
+   `MouseStateService.restrictMouseEvent` checks the resulting cell and,
+   for pixel reports, the pixel coordinates before encoding.
 
 `frontend/src/components/terminal/xtermLayoutKeys.test.ts` covers 3 and 4.
+`tests/remote-pwa-view-state.spec.ts` checks the position before clamping
+by sending wheel events to the browser terminal.
 
 When bumping `@xterm/xterm`, first check whether upstream fixed each:
 `SortedList.delete` (or `DecorationService`'s dispose path),

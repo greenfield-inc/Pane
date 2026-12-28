@@ -16,7 +16,7 @@ import { useNavigationStore } from '../stores/navigationStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { useAsOpened } from '../hooks/useAsOpened';
 import { startOwnPaneCreation } from '../utils/ownPaneCreations';
-import { areKeyboardShortcutsEnabled, isProfilesEnabled, useConfigStore } from '../stores/configStore';
+import { areKeyboardShortcutsEnabled, isProfilesEnabled, shownHostId, useConfigStore } from '../stores/configStore';
 import { generatePaneName, sanitizePaneName } from '../../../shared/utils/paneName';
 
 interface BranchInfo {
@@ -138,7 +138,8 @@ export function CreatePaneForm({
   const branchInputRef = useRef<HTMLInputElement>(null);
   const branchListRef = useRef<HTMLDivElement>(null);
   const { showError } = useErrorStore();
-  const { preferences, loadPreferences, updatePreferences } = useSessionPreferencesStore();
+  const { preferences, loadPreferences, updatePreferences, isLoading: loadingPreferences, error: preferenceError } = useSessionPreferencesStore();
+  const hostId = useConfigStore(state => shownHostId(state.config));
   const existingSessions = useSessionStore(state => state.sessions);
   const keyboardShortcutsEnabled = useConfigStore((state) => areKeyboardShortcutsEnabled(state.config));
   // With Profiles on (T-63), New Pane shows no hotkey hint, like Create New.
@@ -156,7 +157,7 @@ export function CreatePaneForm({
       setAddToSession(true);
       setFormData(prev => ({ ...prev, count: 1, permissionMode: undefined, baseBranch: initialBaseBranch }));
     }
-  }, [isOpen, loadPreferences, initialSessionName, initialBaseBranch]);
+  }, [isOpen, hostId, loadPreferences, initialSessionName, initialBaseBranch]);
 
   useEffect(() => {
     if (preferences) {
@@ -454,6 +455,12 @@ export function CreatePaneForm({
         <div className="flex-1 overflow-y-auto">
           <form id="create-session-form" onSubmit={handleSubmit}>
             {showMain && repositoryPicker}
+            {preferenceError && (
+              <div className="flex items-center gap-3 px-6 py-2 text-xs text-text-secondary" role="status">
+                <span>{preferenceError}. Changes here apply only to this Pane until preferences reload.</span>
+                <Button type="button" size="sm" variant="secondary" onClick={() => void loadPreferences()}>Retry</Button>
+              </div>
+            )}
             {/* 1. Base Branch (select first, auto-populates session name) */}
             {showMain && <SkeletonSwap loading={isLoadingBranches && branches.length === 0} skeleton={
               <>
@@ -516,11 +523,12 @@ export function CreatePaneForm({
                         placeholder={isBranchDropdownOpen ? 'Search branches...' : 'Select a branch'}
                         className="w-full px-2 py-2 bg-transparent text-text-primary text-sm focus:outline-none"
                         autoComplete="off"
-                        disabled={isLoadingBranches}
+                        disabled={isLoadingBranches || loadingPreferences}
                       />
                       <button
                         type="button"
                         tabIndex={-1}
+                        disabled={loadingPreferences}
                         aria-label={isBranchDropdownOpen ? 'Close branch options' : 'Open branch options'}
                         onClick={() => {
                           setBranchDropdownOpen(!isBranchDropdownOpen);
@@ -689,6 +697,7 @@ export function CreatePaneForm({
                   setShowAdvanced(newShowAdvanced);
                   savePreferences({ showAdvanced: newShowAdvanced });
                 }}
+                disabled={loadingPreferences}
                 aria-expanded={showAdvanced}
                 aria-controls={advancedOptionsId}
                 variant="ghost"
@@ -714,7 +723,7 @@ export function CreatePaneForm({
                     </div>
                     <Toggle
                       checked={startPinned && !joiningSession}
-                      disabled={joiningSession}
+                      disabled={joiningSession || loadingPreferences}
                       aria-label="Start pinned"
                       onChange={(checked) => {
                         setStartPinned(checked);

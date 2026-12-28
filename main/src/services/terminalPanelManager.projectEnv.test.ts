@@ -10,12 +10,14 @@ import { ConfigManager } from './configManager';
 import { databaseService } from './database';
 import { panelManager as panelManagerMock } from '../test/setup';
 import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
-import { TerminalPanelManager } from './terminalPanelManager';
+import { terminalPanelManager, TerminalPanelManager } from './terminalPanelManager';
 import { ProjectEnvService } from './projectEnvVars';
 import type { PaneSecretStore } from './paneSecrets';
 import { TabSecrets } from './secretUse';
 import { FakeKeychain } from '../test/fakeKeychain';
 import { memorySecretStore } from '../test/memorySecretStore';
+import * as wslUtils from '../utils/wslUtils';
+import { SessionManager } from './sessionManager';
 
 class FakePtyHandle implements PtyHandleLike {
   readonly pid = 4242;
@@ -68,6 +70,7 @@ describe('terminal panels and project environment variables', () => {
   let secrets: PaneSecretStore;
 
   beforeEach(async () => {
+    vi.spyOn(wslUtils, 'validateWSLAvailable').mockResolvedValue(null);
     // The fake PTY pid may belong to a real process here: never snapshot or reap it when a terminal closes.
     vi.spyOn(ArchiveProcessTracker.prototype, 'capture').mockResolvedValue();
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-terminal-project-env-'));
@@ -188,6 +191,41 @@ describe('terminal panels and project environment variables', () => {
     const shown = lastManager?.getTerminalSnapshot(panel.id)?.scrollbackBuffer ?? '';
     expect(shown).toContain('User interaction is not allowed');
     expect(shown).not.toContain('sk-test-secret');
+  });
+
+  it('resumes an interrupted agent in its WSL worktree even with no Windows tools on PATH', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    vi.stubEnv('SystemRoot', 'D:\\Windows');
+    vi.stubEnv('PATH', '');
+    const panel = panelIn('cura', 'interrupted', {
+      agentType: 'claude', initialCommand: 'claude', wasInterrupted: true,
+      agentSessionId: '22222222-2222-4222-8222-222222222222', hasClaudeSessionId: true,
+    });
+    databaseService.updateProject(curaId, { path: '/repos/cura', wsl_enabled: true, wsl_distribution: 'Ubuntu' });
+    databaseService.updateSession(panel.sessionId, { status: 'interrupted', worktree_path: '/repos/cura/worktrees/fix one' });
+    databaseService.createPanel(panel);
+    panelManagerMock.getPanel.mockImplementation((id: string) => databaseService.getPanel(id));
+    const manager = new TerminalPanelManager(inProcessEmulatorHost, undefined, undefined, projectEnv);
+    managers.push(manager);
+    vi.spyOn(terminalPanelManager, 'initializeTerminal').mockImplementation(manager.initializeTerminal.bind(manager));
+
+    await new SessionManager(databaseService).resumeInterruptedSessions([panel.sessionId]);
+
+    expect(ptyHost.spawnOptions[0]).toMatchObject({
+      shell: 'D:\\Windows\\System32\\wsl.exe', cwd: undefined,
+      args: ['-d', 'Ubuntu', '--exec', 'bash', '-c', expect.stringContaining("cd '/repos/cura/worktrees/fix one' &&")],
+    });
+  });
+
+  it('explains a missing WSL distribution before starting a PTY', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    vi.mocked(wslUtils.validateWSLAvailable).mockResolvedValue("WSL distribution 'Ubuntu' is not installed. Available: Debian");
+    await expect(start(panelIn('cura', 'agent', { initialCommand: 'claude' }), {
+      enabled: true, distribution: 'Ubuntu', linuxPath: '/repos/cura',
+    })).rejects.toMatchObject({
+      code: 'ERR_WSL_UNAVAILABLE', message: expect.stringContaining('Ubuntu'), next: expect.stringContaining('wsl.exe --list'),
+    });
+    expect(ptyHost.spawnOptions).toHaveLength(0);
   });
 
   it('applies the repository permission mode on a built-in Claude launch and resume in WSL', async () => {

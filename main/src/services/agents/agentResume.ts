@@ -1,8 +1,8 @@
 import { TerminalPanelState } from '../../../../shared/types/panels';
 import { effectiveCustomResume } from '../../../../shared/types/customCommandResume';
-import { CliAgentType } from './agentIdentity';
-import { readPanelLoggedSessionIdSync, usesPanelSessionIdLog } from './chosenSessionLaunch';
-import { isValidOpenCodeSessionId } from './opencodeLaunch';
+import { codexResumeBase, hasClaudeResumeFlag, type CliAgentType } from './agentIdentity';
+import { readPanelLoggedSessionIdSync, takesSessionFlag, usesPanelSessionIdLog } from './chosenSessionLaunch';
+import { isValidOpenCodeSessionId, resolveOpenCodeLaunchCommand } from './opencodeLaunch';
 import { isAgentSessionId } from '../../../../shared/agents';
 
 /**
@@ -11,26 +11,42 @@ import { isAgentSessionId } from '../../../../shared/agents';
  * id falls back to each CLI's own recovery entry point ('interactive' picker /
  * 'latest' chat). OpenCode resumes only a captured, validated session id, and
  * another agent with a session flag only an id of the form its config gives.
- * Custom resumes, including recognized Agent Farm commands, need a recorded id.
+ * Session orchestrators use composite panel ids and skip the CLI recovery
+ * pickers. They and custom commands need a recorded conversation.
  */
 export function resolveResumeId(
   agentType: CliAgentType | undefined,
   panelId: string,
-  state: Pick<TerminalPanelState, 'agentSessionId' | 'customResume' | 'initialCommand' | 'launchMode' | 'preserveLaunchCommand' | 'sshHost'>,
+  state: Pick<TerminalPanelState, 'agentSessionId' | 'orchestrationSessionId' | 'customResume' | 'initialCommand' | 'launchMode' | 'preserveLaunchCommand' | 'sshHost'>,
 ): string | undefined {
   if (effectiveCustomResume(state)) return state.agentSessionId;
+  const { initialCommand = '', agentSessionId, orchestrationSessionId } = state;
+  if (orchestrationSessionId && state.launchMode === 'wrapped') return;
+  // Native OpenCode validates its command and adds the saved selector even on older preserved launches.
+  if (agentType === 'opencode') {
+    if (!agentSessionId || !isValidOpenCodeSessionId(agentSessionId)) return;
+    if (!orchestrationSessionId) return agentSessionId;
+    try {
+      const launch = resolveOpenCodeLaunchCommand({ baseCommand: initialCommand, persistedSessionId: agentSessionId });
+      return launch.sessionId === agentSessionId ? agentSessionId : undefined;
+    } catch {
+      return;
+    }
+  }
+  if (orchestrationSessionId && state.preserveLaunchCommand) return;
   switch (agentType) {
     case 'claude':
-      return state.agentSessionId ?? panelId;
+      if (!orchestrationSessionId) return agentSessionId ?? panelId;
+      if (initialCommand.includes('--session-id') || hasClaudeResumeFlag(initialCommand)) return;
+      return agentSessionId;
     case 'codex':
-      return state.agentSessionId ?? 'interactive';
+      if (!orchestrationSessionId) return agentSessionId ?? 'interactive';
+      return codexResumeBase(initialCommand) ? agentSessionId : undefined;
     case 'cursor':
-      return state.agentSessionId ?? 'latest';
-    case 'opencode':
-      return state.agentSessionId && isValidOpenCodeSessionId(state.agentSessionId)
-        ? state.agentSessionId
-        : undefined;
+      if (!orchestrationSessionId) return agentSessionId ?? 'latest';
+      return /--resume\b|--continue\b/.test(initialCommand) ? undefined : agentSessionId;
     default: {
+      if (orchestrationSessionId && (!agentType || !takesSessionFlag(initialCommand, agentType))) return;
       const direct = !state.sshHost && state.launchMode !== 'wrapped' && !state.preserveLaunchCommand;
       const logged = agentType && direct && state.initialCommand !== undefined && usesPanelSessionIdLog(state.initialCommand, agentType)
         ? readPanelLoggedSessionIdSync(agentType, panelId)

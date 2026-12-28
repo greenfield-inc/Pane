@@ -2413,6 +2413,24 @@ export class OrchestrationSessionManager extends EventEmitter {
       .map(session => session.internalSessionId);
   }
 
+  /** The hidden Pane can keep a previous agent's tab and its creation name after a switch or rename. */
+  resumableSessionOwners() {
+    const owners = new Map<string, { name: string; panelId: string }>();
+    let sessions: OrchestrationSessionRecord[];
+    try {
+      sessions = this.store.look().sessions;
+    } catch (error) {
+      console.warn(`[Sessions] Could not read Sessions for resume. Continuing with repository Panes: ${reasonOf(error)}`);
+      return owners;
+    }
+    for (const session of sessions) {
+      if (session.archived || session.move || this.movingNow.has(session.id)) continue;
+      const panelId = session.panelIds[session.agent];
+      if (panelId) owners.set(session.internalSessionId, { name: `${ORCHESTRATION_SESSION_TITLE}: ${session.name}`, panelId });
+    }
+    return owners;
+  }
+
   /**
    * Panes associated with a Session that is not archived, for the Session PR monitor. Reads the
    * in-memory store without taking the Session lock, like `workspaceMembership`.

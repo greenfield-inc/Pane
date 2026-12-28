@@ -9269,7 +9269,11 @@ describe('runpane IPC handlers', () => {
     });
 
     it('names an acknowledged answer Pane could not type into its worker tab, and never one still queued for it (#1976)', async () => {
-      const services = createServices({ workspaceJournal: new WorkspaceJournal() });
+      // SAFETY: The inbox handler only calls get, stubbed below.
+      const orchestrationSessionManager = Object.create(OrchestrationSessionManager.prototype) as OrchestrationSessionManager;
+      // SAFETY: Bulk acknowledgement only reads the Session id.
+      vi.spyOn(orchestrationSessionManager, 'get').mockResolvedValue({ id: 'session-a' } as Awaited<ReturnType<OrchestrationSessionManager['get']>>);
+      const services = createServices({ orchestrationSessionManager, workspaceJournal: new WorkspaceJournal() });
       const registry = createRegistry(services);
       const store = services.approvalStore;
       if (!store) throw new Error('the handlers create the approval store');
@@ -9281,7 +9285,10 @@ describe('runpane IPC handlers', () => {
       const ack = () => registry.invoke('runpane:inbox:ack', [{ ids: ['q-9'], decision: 'D-3' }]);
 
       vi.spyOn(store, 'readItem').mockReturnValue(answered({ undelivered: { reason: 'Pane can not see what runs in its tab', at: 3_000 } }));
-      expect(await ack()).toMatchObject({ acknowledged: ['q-9'], undelivered: [{ id: 'q-9', answer: 'Invoice id', worker: 'api-fix', panelId: terminalPanel.id, undelivered: 'Pane can not see what runs in its tab' }] });
+      const failed = { acknowledged: ['q-9'], undelivered: [{ id: 'q-9', answer: 'Invoice id', worker: 'api-fix', panelId: terminalPanel.id, undelivered: 'Pane can not see what runs in its tab' }] };
+      expect(await ack()).toMatchObject(failed);
+      vi.spyOn(services.sessionInbox!, 'ackAll').mockReturnValue(['q-9']);
+      expect(await registry.invoke('runpane:inbox:ack', [{ all: true, session: 'session-a' }])).toMatchObject(failed);
       // Queued: Pane types it at the tab's next prompt, so passing it on as well would deliver it twice.
       vi.mocked(store.readItem).mockReturnValue(answered({}));
       expect(await ack()).toEqual({ ok: true, acknowledged: ['q-9'], unknown: [] });

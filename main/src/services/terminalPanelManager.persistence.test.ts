@@ -23,7 +23,7 @@ import { MAX_RESTORE_PAYLOAD_SIZE, TerminalPanelManager, terminalPanelManager } 
 import { OrchestrationSessionStore } from './orchestrationSessionStore';
 import { getAppDirectory } from '../utils/appDirectory';
 import { sessionWorkspacePath } from './sessionWorkspace';
-import { windowsPathToWSLMount } from '../utils/wslUtils';
+import * as wslUtils from '../utils/wslUtils';
 import { commandExecutor } from '../utils/commandExecutor';
 import * as shellPathUtils from '../utils/shellPath';
 import { ShellDetector } from '../utils/shellDetector';
@@ -1251,6 +1251,7 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
 
   function saveWslSession(panel: ToolPanel, agent: 'codex' | 'claude') {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    vi.spyOn(wslUtils, 'validateWSLAvailable').mockResolvedValue(null);
     const store = new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json'));
     store.write({ version: 1, sessions: [{
       id: agent === 'claude' ? reportedClaude.orchestrationSessionId : 'wsl-session', name: 'WSL Session', runtime: 'wsl', wslDistribution: 'Ubuntu', agent,
@@ -1346,9 +1347,9 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
     try {
       const { manager } = await startTerminal(panel);
       const first = spawn.mock.calls[0][0];
-      expect(first.shell).toMatch(/^[A-Z]:\\.*\\System32\\wsl\.exe$/i);
+      expect(first.shell).toMatch(/^[a-z]:\\.*\\System32\\wsl\.exe$/i);
       expect(first.args.slice(0, 3)).toEqual(['-d', 'Ubuntu', '--exec']);
-      expect(first.args.at(-1)).toContain(windowsPathToWSLMount(sessionWorkspacePath('wsl-session')));
+      expect(first.args.at(-1)).toContain(wslUtils.windowsPathToWSLMount(sessionWorkspacePath('wsl-session')));
       expect(first.env.PANE_ORCHESTRATION_SESSION_ID).toBe('wsl-session');
       expect(first.env.WSLENV).toContain('GIT_CEILING_DIRECTORIES');
       expect(first.env.GIT_CEILING_DIRECTORIES).not.toMatch(/^[A-Z]:/i);

@@ -1,8 +1,12 @@
+import fs from 'fs/promises';
 import http from 'http';
+import { syncBuiltinESMExports } from 'module';
+import os from 'os';
+import path from 'path';
 import zlib from 'zlib';
 import WebSocket, { WebSocketServer } from 'ws';
 import type { AddressInfo } from 'net';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createDefaultRemoteDaemonConfig, NATIVE_APP_WEBSOCKET_ORIGIN, type RemoteDaemonClientRecord, type RemoteDaemonConfig, type RemoteInvokeRequest } from '../../../shared/types/remoteDaemon';
 import { PaneCommandRegistry, teammatePaneCaller } from './commandRegistry';
 import { SESSION_MOVE_CHANNELS, SESSION_MOVE_TARGET_CHANNELS } from '../../../shared/types/sessionMove';
@@ -1397,14 +1401,16 @@ describe('PaneRemoteHttpApiServer', () => {
     stream.close();
   });
 
-  it('drops existing SSE subscribers when the paired client token rotates', async () => {
+  it.each([true, false])('drops SSE subscribers when their token rotates (pairing required locally: %s)', async pairingRequired => {
     const registry = new PaneCommandRegistry();
-    const remoteConfig = createEnabledRemoteConfig();
+    const remoteConfig = createEnabledRemoteConfig({ pairingRequired });
+    remoteConfig.relay = { enabled: false };
     const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(remoteConfig));
     activeServers.push(server);
     await server.start();
 
-    const stream = await openEventStream(server, 'secret-token');
+    // A page on another origin always needs its token, even when local clients can connect without one.
+    const stream = await openEventStream(server, 'secret-token', { Origin: 'https://example.com' });
     await stream.nextEvent();
     await stream.nextEvent();
 
@@ -1831,6 +1837,95 @@ describe('workspace identity mode', () => {
   const passwordIs = (expected: string): WorkspaceSecretVerifier => ({
     check: async (secret) => (secret === expected ? 'valid' : 'invalid'),
     isProved: (secret) => secret === expected,
+  });
+
+  describe('media downloads', () => {
+    async function preview(policy: WorkspaceAccessPolicy, options: { resolving?: () => void; heartbeatIntervalMs?: number } = {}) {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-media-'));
+      const clip = path.join(dir, 'clip.mp4');
+      await fs.writeFile(clip, '0123456789');
+      const file = await fs.open(clip, 'r');
+      // Give the server a real handle whose reads we can hold and whose close we can observe.
+      const open = vi.spyOn(fs, 'open').mockResolvedValueOnce(file);
+      syncBuiltinESMExports();
+      onTestFinished(async () => {
+        open.mockRestore();
+        syncBuiltinESMExports();
+        await file.close();
+        await fs.rm(dir, { recursive: true, force: true });
+      });
+      const registry = new PaneCommandRegistry();
+      registry.register('file:getPath', () => {
+        options.resolving?.();
+        return { success: true, path: clip, url: 'file:///clip.mp4' };
+      });
+      const config = createEnabledRemoteConfig();
+      const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(config), {
+        workspace: { listenPort: 0, pathSecret: 'serve-secret', access: () => policy },
+        heartbeatIntervalMs: options.heartbeatIntervalMs,
+      });
+      activeServers.push(server);
+      await server.start();
+      const url = `http://127.0.0.1:${server.getAddress()?.port}/serve-secret/media?sessionId=s&filePath=clip.mp4`;
+      return { file, clip, url, config };
+    }
+
+    it('refuses the preview before sending headers if access changes during path resolution', async () => {
+      const policy = ownerOnly({ visibility: 'tailnet' });
+      const { file, url } = await preview(policy, { resolving: () => { policy.visibility = 'owner'; } });
+      const response = await fetch(url, { headers: as(teammate) });
+      expect(response.status).toBe(403);
+      expect(response.headers.has('Content-Range')).toBe(false);
+      await expect.poll(() => file.fd).toBe(-1);
+    });
+
+    it.each([
+      { range: '', status: 200, bytes: '0123456789', contentRange: null },
+      { range: 'bytes=2-5', status: 206, bytes: '2345', contentRange: 'bytes 2-5/10' },
+    ])('serves an authorized $status response and closes the file', async ({ range, status, bytes, contentRange }) => {
+      const { file, url } = await preview(ownerOnly({ verifySecret: passwordIs('correct horse') }));
+      const headers = as(owner, 'correct horse');
+      if (range) headers.Range = range;
+      const response = await fetch(url, { headers });
+      expect(response.status).toBe(status);
+      expect(response.headers.get('Content-Range')).toBe(contentRange);
+      expect(await response.text()).toBe(bytes);
+      await expect.poll(() => file.fd).toBe(-1);
+    });
+
+    it.each(['Only me', 'password enabled', 'password rotated', 'pairing revoked'])('ends an active download on %s', async change => {
+      const policy = ownerOnly({ visibility: 'tailnet' });
+      const rotating = change === 'password rotated';
+      const paired = change === 'pairing revoked';
+      if (rotating) policy.verifySecret = passwordIs('old password');
+      const { clip, file, url, config } = await preview(policy, { heartbeatIntervalMs: rotating ? 25 : 60_000 });
+      await fs.truncate(clip, 512 * 1024);
+      // Hold the second file read until the client has received bytes and the policy changes.
+      let resume!: () => void;
+      const held = new Promise<void>(resolve => { resume = resolve; });
+      const read = file.read.bind(file);
+      vi.spyOn(file, 'read').mockImplementationOnce(read).mockImplementationOnce(async (...args) => {
+        await held;
+        return read(...args);
+      });
+      try {
+        const headers = paired ? { Authorization: 'Bearer secret-token' } : as(teammate, rotating ? 'old password' : undefined);
+        const response = await fetch(url, { headers });
+        expect(response.status).toBe(200);
+        const reader = response.body!.getReader();
+        expect((await reader.read()).value?.byteLength).toBeGreaterThan(0);
+        if (paired) config.host.clients = [];
+        else if (change === 'Only me') policy.visibility = 'owner';
+        else policy.verifySecret = passwordIs('new password');
+        // A stalled download must close on the heartbeat even before the read finishes.
+        if (!rotating) resume();
+        reader.releaseLock();
+        await expect(response.body!.pipeTo(new WritableStream())).rejects.toThrow();
+      } finally {
+        resume();
+      }
+      await expect.poll(() => file.fd).toBe(-1);
+    });
   });
 
   it('takes a linked computer\'s or phone\'s token from any login (D-51), and only the linked computer runs machine commands', async () => {

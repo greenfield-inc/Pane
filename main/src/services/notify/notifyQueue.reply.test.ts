@@ -663,6 +663,23 @@ describe('NotifyQueue replies (the reply contract)', () => {
     expect(queue.took({ panelId: 'orch' }, 'Q-21', 'answer')).toMatchObject({ took: 'answer' });
   });
 
+  it('returns the picks and text to the relay when the worker stays busy, with an inbox receipt', async () => {
+    const queue = queueWith();
+    tabs.set('w1', 'busy');
+    queue.addWorkerQuestion({ id: 'in-1', question: q20.title, source: worker, at: Date.now() });
+    const relay = queue.ask({ relays: 'in-1', question: q20, source: orchestrator });
+    queue.run({ type: 'answer', id: 'in-1', answer: { picks: ['Not yet', 'One train'], text: 'Check first' } });
+    await vi.advanceTimersByTimeAsync(30_000);
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(relay).resolves.toMatchObject({ picks: ['Not yet', 'One train'], reply: 'Check first', replyId: expect.any(String) });
+    expect(store.answeredRecord('s1')).toMatchObject([{ id: 'in-1', undelivered: { reason: 'the worker tab did not become ready' } }]);
+    tabs.set('w1', 'delivered');
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toEqual([]);
+  });
+
   it('offers an unread worker reply to a relay as soon as it starts waiting outside a tab', async () => {
     const queue = queueWith();
     tabs.set('w1', 'gone');

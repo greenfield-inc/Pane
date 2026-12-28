@@ -32,6 +32,8 @@ interface AIAgentsSettingsProps {
 }
 export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSettingsProps) {
   const config = persistence.config!;
+  const remote = config.remoteDaemon?.client.mode === 'remote';
+  const telemetryLabel = remote ? 'Save Agent Farm telemetry' : 'Save Agent Farm telemetry on this computer';
   const [claudePath, setClaudePath] = useState(config.claudeExecutablePath ?? '');
   const [resumeDraft, setResumeDraft] = useState<CustomCommandResume | null>();
   const [sessionCommand, setSessionCommand] = useState(config.defaultSessionCommand ?? '');
@@ -61,7 +63,7 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
   }, [chatTabsOn]);
 
   return (
-    <SettingsPage title="AI & Agents" description="Application-wide defaults for Sessions and coding-agent integrations.">
+    <SettingsPage title="AI & Agents" description="Defaults for Sessions and coding-agent integrations.">
       <SettingsSection title="Agent defaults">
         <SettingRow
           settingId="chat-tabs"
@@ -146,12 +148,12 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
         {/* Profiles off (T-63): Agent Farm's own telemetry setting decides, as before, so there is no switch. */}
         {isProfilesEnabled(config) && <SettingRow
           settingId="agent-farm-telemetry"
-          label="Save Agent Farm telemetry on this computer"
+          label={telemetryLabel}
           description="Agent Farm, which runs agent profiles for Pane, can record each agent it starts: the agent's own traces, logs and metrics, with its profile, model, folder, branch, username and hostname. They stay as local files, in Pane's agent-farm/telemetry folder unless a repository's own Agent Farm settings name another folder, and are never sent anywhere. Conversation text is recorded only if Agent Farm's capture_content setting is on. Off by default, and off means off even in a repository whose settings turn it on. Each computer keeps its own setting; agents started after a change follow it. An AGENT_FARM_TELEMETRY variable in your shell or a project's environment overrides this switch: remove it there to let this switch decide."
           saveState={persistence.saveStates['agent-farm-telemetry']}
         >
           <ImmediateToggle
-            label="Save Agent Farm telemetry on this computer"
+            label={telemetryLabel}
             value={config.agentFarmTelemetry === true}
             onSave={(value) => persistence.saveConfig('agent-farm-telemetry', { agentFarmTelemetry: value })}
           />
@@ -246,7 +248,7 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
         <SettingRow
           settingId="claude-executable"
           label="Custom Claude executable"
-          description="Application-wide executable override. Leave empty to use the claude command from PATH."
+          description={remote ? 'Enter the path on the host. Leave empty to use claude from its PATH.' : 'Leave empty to use the claude command from PATH.'}
           saveState={persistence.saveStates['claude-executable']}
           align="start"
         >
@@ -259,7 +261,7 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
                 placeholder="/usr/local/bin/claude"
                 fullWidth
               />
-              <Button
+              {!remote && <Button
                 type="button"
                 variant="secondary"
                 size="sm"
@@ -275,7 +277,7 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
                 }}
               >
                 Browse
-              </Button>
+              </Button>}
             </div>
             <div className="flex justify-end">
               <Button type="button" size="sm" disabled={!claudeDirty} onClick={() => void persistence.saveConfig('claude-executable', { claudeExecutablePath: claudePath.trim() })}>Apply Claude path</Button>

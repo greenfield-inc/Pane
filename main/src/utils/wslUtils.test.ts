@@ -37,6 +37,18 @@ describe('getWSLShellSpawn', () => {
 });
 
 describe('validateWSLAvailable', () => {
+  it('checks the System32 launcher with an empty PATH and identifies a missing executable', async () => {
+    vi.stubEnv('SystemRoot', 'C:\\PaneMissingWindows');
+    vi.stubEnv('PATH', '');
+    try {
+      const problem = await validateWSLAvailable('Ubuntu');
+      expect(problem).toContain('C:\\PaneMissingWindows\\System32\\wsl.exe');
+      expect(problem).toContain('ENOENT');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   function fakeWsl(listOutput: Buffer) {
     return async (args: string[]) => (args[0] === '-l' ? listOutput : Buffer.alloc(0));
   }
