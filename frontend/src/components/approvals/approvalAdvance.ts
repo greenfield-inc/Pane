@@ -14,10 +14,10 @@ interface Advance {
   order: readonly string[];
   /** The order when it was sent, for the answered card's place if it already left `order`. */
   before?: readonly string[];
-  /** The approval just answered or dismissed. */
+  /** The approval just answered or dismissed, or left with its agent. */
   fromId: string;
   items: readonly NotifyItem[];
-  /** How it finished: answered (the next card says it was sent, with Undo), closed or dismissed (nothing to say). */
+  /** How it finished: answered or left with its agent (the next card says so), closed or dismissed (nothing to say). */
   done: ApprovalDone;
   open: (itemId: string) => void;
   /** Nothing else waits on this surface: it goes back to where the person was (T-156). */
@@ -56,10 +56,10 @@ export function advanceApproval({ surface, order, before = order, fromId, items,
   // The card leaving is done: it says so as it goes, and the next comes from its side of the list.
   const from = before.indexOf(fromId);
   const to = before.indexOf(next);
-  noteSwitchIntent(surface, { to: next, dir: from !== -1 && to !== -1 && to < from ? -1 : 1, done });
+  noteSwitchIntent(surface, { to: next, dir: from !== -1 && to !== -1 && to < from ? -1 : 1, done: done === 'next' ? undefined : done });
   open(next);
   // After opening it: opening an approval on its own ends the line, as paging does.
-  useApprovalColumnStore.getState().noteAdvanced(surface, done === 'sent' ? fromId : null);
+  useApprovalColumnStore.getState().noteAdvanced(surface, done === 'sent' || done === 'next' ? fromId : null);
   focus(surface, next);
   return next;
 }

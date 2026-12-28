@@ -37,8 +37,9 @@ describe('questionStep', () => {
 });
 
 it('leaves a submission with its agent until there is something new to submit or the agent can’t answer', () => {
-  const words = { id: 't1', text: 'Is CI green?', at: 1, submitted: true as const, picks: ['Merge'], state: 'delivered' as const };
-  const submitted = item({ takesComments: true, talk: [words], reply: { id: 't1', text: words.text, at: 1, state: 'question', picks: ['Merge'] } });
+  const at = Date.now();
+  const words = { id: 't1', text: 'Is CI green?', at, submitted: true as const, picks: ['Merge'], state: 'delivered' as const };
+  const submitted = item({ takesComments: true, talk: [words], reply: { id: 't1', text: words.text, at, state: 'question', picks: ['Merge'] } });
   expect(submittedAsItStands(submitted, ['Merge'], '')).toBe(true);
   expect(submittedAsItStands(submitted, ['Wait'], '')).toBe(false);
   expect(submittedAsItStands(submitted, ['Merge'], 'Also')).toBe(false);

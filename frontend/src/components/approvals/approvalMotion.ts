@@ -7,14 +7,17 @@ import type { ApprovalSurface } from '../../stores/approvalColumnStore';
  * Only the card body moves: the header, pager and reply box stay still.
  */
 
-/** How the person finished a card: Send (an answer or a reply), Close (with a reason or none), or Dismiss. */
-export type ApprovalDone = 'sent' | 'closed' | 'dismissed';
+/**
+ * How the person left a card: Send (an answer or a reply), Close (with a reason or none), Dismiss, or
+ * Next approval, on one that waits on its agent.
+ */
+export type ApprovalDone = 'sent' | 'closed' | 'dismissed' | 'next';
 
 /** Why the card is changing: the side the next card comes from, and whether the one leaving is done. */
 export interface SwitchIntent {
   to: string;
   dir: 1 | -1;
-  done?: ApprovalDone | 'archived';
+  done?: Exclude<ApprovalDone, 'next'> | 'archived';
 }
 
 const intents = new Map<ApprovalSurface, SwitchIntent>();

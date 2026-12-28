@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3-multiple-ciphers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { approvalHolder } from '../../../../shared/approvalStatus';
+import { approvalHolder, noAnswerYet } from '../../../../shared/approvalStatus';
 import { talkLine } from '../../../../shared/approvalTalk';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem, type NotifyQuestion, type NotifySource } from '../../../../shared/types/notify';
 import { ApprovalStore } from '../approvals/approvalStore';
@@ -65,7 +65,7 @@ describe('NotifyQueue: comment, or submit and move on', () => {
   });
 
   describe('a comment', () => {
-    it('is typed once, as not an answer, and leaves the card with the person', async () => {
+    it('is typed once, as not an answer, and leaves the card with its agent', async () => {
       const queue = posted();
       comment(queue, 'Why not the list?');
       expect(card(queue).talk).toMatchObject([{ text: 'Why not the list?', state: 'sending' }]);
@@ -73,6 +73,64 @@ describe('NotifyQueue: comment, or submit and move on', () => {
       expect(typed).toEqual([['orch', 'comment: Q-20 → "Why not the list?" [not an answer; reply: runpane notify --update Q-20 --what-changed "…" (keep it short; Markdown bold and bullets work)] (by you)']]);
       expect(card(queue)).toMatchObject({ state: 'waiting', talk: [{ state: 'delivered' }] });
       expect(card(queue).reply).toBeUndefined();
+      expect(approvalHolder(card(queue))).toBe('agent');
+      await reply(queue, 'Names wrap on small phones.');
+      expect(approvalHolder(card(queue))).toBe('you');
+    });
+
+    it('can be answered while its agent has it, and the pick is the answer', async () => {
+      const queue = posted();
+      comment(queue, 'Why not the list?');
+      await settle();
+      pickAlone(queue, ['Grid']);
+      await settle();
+      expect(card(queue).state).toBe('answered');
+    });
+
+    it('leaves the strip and the round until it is back', async () => {
+      const queue = posted();
+      queue.setPaneFocused(true);
+      expect(queue.snapshot().hidden).toEqual([]);
+      comment(queue, 'Why not the list?');
+      await settle();
+      expect(queue.snapshot()).toMatchObject({ hidden: ['c1'], strip: null });
+      await reply(queue, 'Names wrap on small phones.');
+      expect(queue.snapshot().hidden).toEqual([]);
+    });
+
+    it('brings a stale or dismissed card back into play', async () => {
+      const queue = posted();
+      await vi.advanceTimersByTimeAsync(4 * 24 * 60 * MINUTE);
+      queue.run({ type: 'dismiss', id: 'c1' });
+      queue.sweep();
+      comment(queue, 'Why not the list?');
+      queue.sweep();
+      expect(card(queue).staleSince).toBeUndefined();
+      expect(card(queue).dismissedAt).toBeUndefined();
+    });
+
+    it('stays with its agent across a restart, until the agent is read again', async () => {
+      const queue = posted();
+      comment(queue, 'Why not the list?');
+      await settle();
+      await vi.advanceTimersByTimeAsync(20 * MINUTE);
+      queue.noteAgent('c1', 'working');
+      queue.dispose();
+      const restarted = queueWith();
+      expect(approvalHolder(card(restarted))).toBe('agent');
+      expect(noAnswerYet(card(restarted))).toBe(true);
+      restarted.noteAgent('c1', 'stopped');
+      expect(approvalHolder(card(restarted))).toBe('you');
+    });
+
+    it('whose agent Pane can no longer see is counted again after 15 minutes', async () => {
+      const queue = posted();
+      comment(queue, 'Why not the list?');
+      await settle();
+      queue.noteAgent('c1', undefined);
+      expect(approvalHolder(card(queue))).toBe('agent');
+      await vi.advanceTimersByTimeAsync(16 * MINUTE);
+      queue.noteAgent('c1', undefined);
       expect(approvalHolder(card(queue))).toBe('you');
     });
 
@@ -272,6 +330,7 @@ describe('NotifyQueue: comment, or submit and move on', () => {
       queue.noteAgent('c1', 'stopped');
       expect(card(queue)).toMatchObject({ state: 'waiting', talk: [{ text: 'Why not the list?', state: 'sending' }], talkStatus: { kind: 'stopped' } });
       expect(card(queue).talk?.[0]).not.toHaveProperty('ended');
+      expect(approvalHolder(card(queue))).toBe('you');
       // An orchestrator's comment is an event, and one with the same id is dropped.
       expect(card(queue).talk?.[0].id).not.toBe(first.id);
       tabs.delete('orch');

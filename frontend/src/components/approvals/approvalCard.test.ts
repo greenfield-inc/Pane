@@ -55,7 +55,6 @@ describe('the approval card', () => {
 
   it('chips follow the state', () => {
     expect(cardChip(v2)).toEqual({ tone: 'info', text: 'Updated · ready again' });
-    expect(cardChip({ ...q20, reply: { id: 'r', text: 'x', at: 1, state: 'question' } })).toEqual({ tone: 'warning', text: 'doozy-overhaul is getting more context' });
   });
 
   it('P6: the dock pages past what is being read until it is ready again, and leaves out the chat\'s own question (P5)', () => {

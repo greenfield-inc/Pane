@@ -16,14 +16,14 @@ const MAX_TEXT_SCALE = 1.3;
 
 /**
  * Opens one of a Session's approvals over the Session, so Back returns to it. On Waiting on you the
- * approval screen then steps through that Session's approvals alone; one the agent holds, or a stale
- * one, opens on the list that holds it. On the Duo on its side it opens beside the chat instead.
+ * approval screen then steps through that Session's approvals alone, as Next approval does from one the
+ * agent holds; that one, or a stale one, opens on the list that holds it. On the Duo on its side it opens beside the chat instead.
  */
 export function openSessionApproval(sessionId: string, target: QnTarget): void {
   if (duoOpensApproval(target.id)) return;
   router.push({
     pathname: '/approval/[notifyId]',
-    params: target.list === 'waiting' ? { notifyId: target.id, session: sessionId } : { notifyId: target.id, list: target.list },
+    params: { notifyId: target.id, session: sessionId, ...(target.list === 'waiting' ? {} : { list: target.list }) },
   });
 }
 

@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import type { NotifyItem } from '../../../../shared/types/notify';
 import { selectNotifyItems, useNotifyStore } from '../../stores/notifyStore';
 import { openSessionApproval, useApprovalColumnStore } from '../../stores/approvalColumnStore';
-import { bridgedFrom, firstToOpen, sessionApprovals } from './approvalCard';
+import { bridgedFrom, firstToOpen, isBeingRead, sessionApprovals } from './approvalCard';
 import { sessionTodoScope, useSessionTodoScope } from '../../stores/todosStore';
 
 /** A Session's waiting approvals, newest first, as its pager walks them (J14, T-88); `held` as in `sessionApprovals`. */
@@ -11,6 +11,12 @@ export function useSessionApprovals(sessionId: string, machineId?: string, held 
   // With its to-dos' approvals, their own hidden Sessions' included (T-22).
   const todos = useSessionTodoScope(sessionId, machineId);
   return useMemo(() => sessionApprovals(items, sessionId, todos, held), [items, sessionId, todos, held]);
+}
+
+/** Those that wait on the person now: what every count in the Session counts, without the ones its agent has. */
+export function useSessionNeedsYou(sessionId: string): NotifyItem[] {
+  const items = useSessionApprovals(sessionId);
+  return useMemo(() => items.filter(item => !isBeingRead(item)), [items]);
 }
 
 /**

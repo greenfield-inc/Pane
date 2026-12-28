@@ -3,7 +3,7 @@ import { Bot, ChevronLeft, ChevronRight } from 'lucide-react';
 import { openSessionApproval } from '../stores/approvalColumnStore';
 import { quoteForDay } from '../utils/dailyQuote';
 import { firstToOpen } from './approvals/approvalCard';
-import { useSessionApprovals } from './approvals/useSessionApprovals';
+import { useSessionNeedsYou } from './approvals/useSessionApprovals';
 import { useNow } from './notify/useNow';
 import { toolLabel, useSessionTools, type SessionToolSpec } from './SessionAddToolMenu';
 import { Dropdown } from './ui/Dropdown';
@@ -19,7 +19,7 @@ export function SessionEmptySide({ sessionId, onAdd }: {
   onAdd: (tool: SessionToolSpec) => Promise<void>;
 }) {
   const tools = useSessionTools();
-  const waiting = useSessionApprovals(sessionId);
+  const waiting = useSessionNeedsYou(sessionId);
   const first = firstToOpen(waiting);
   const [steps, setSteps] = useState(0);
   const quote = quoteForDay(useNow(), steps);

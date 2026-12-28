@@ -114,27 +114,27 @@ function You({ approval, text, at, note }: { approval?: string; text: string; at
 }
 
 /** `by` said the words beside it; without it, whoever has the person's. */
-function AgentMark({ item, by }: { item: NotifyItem; by?: string }) {
+export function AgentMark({ item, by, size = MARK }: { item: NotifyItem; by?: string; size?: number }) {
   const { colors } = useTheme();
   const profile = speakerProfile(item, by);
-  if (profile) return <ProfileMark profile={profile} />;
+  if (profile) return <ProfileMark profile={profile} size={size} />;
   const logo = LOGO_PATHS[item.source.agent.toLowerCase()];
   return (
-    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.mark, styles.agent, { backgroundColor: colors.skeleton }]}>
-      {logo ? <Svg width={17} height={17} viewBox="0 0 24 24"><Path d={logo} fill={colors.text} /></Svg>
-        : <Text variant="rowDetail" maxScale={1} style={styles.bold}>{item.source.agent.charAt(0).toUpperCase()}</Text>}
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.mark, { width: size, height: size, borderRadius: size * 0.29, backgroundColor: colors.skeleton }]}>
+      {logo ? <Svg width={size * 0.6} height={size * 0.6} viewBox="0 0 24 24"><Path d={logo} fill={colors.text} /></Svg>
+        : <Text variant={size < MARK ? 'caption' : 'rowDetail'} maxScale={1} style={styles.bold}>{item.source.agent.charAt(0).toUpperCase()}</Text>}
     </View>
   );
 }
 
 /** The profile's picture from the card's own computer, and until it comes its initials. */
-function ProfileMark({ profile }: { profile: string }) {
+function ProfileMark({ profile, size }: { profile: string; size: number }) {
   // A Read only phone is refused both reads.
   const quiet = { meta: { onScreen: false }, refetchOnWindowFocus: false, refetchOnReconnect: false, enabled: !useReadOnlyHost() };
   const profiles = useInvokeQuery<AgentFarmProfileList>('chat-tab:profiles', [], { retry: false, staleTime: 60_000, ...quiet });
   const pictures = useInvokeQuery<ProfilePictures>('profiles:photos', [], { ...PICTURES_READ, ...quiet });
   const title = profiles.data?.profiles.find(entry => entry.ref === profile.split(':')[0])?.title;
-  return <ProfileAvatar profileRef={profile} title={title} picture={profilePicture(pictures.data, profile)} size={MARK} />;
+  return <ProfileAvatar profileRef={profile} title={title} picture={profilePicture(pictures.data, profile)} size={size} />;
 }
 
 function Name({ name, at }: { name: string; at?: string }) {
@@ -233,7 +233,6 @@ const styles = StyleSheet.create({
   mark: { width: MARK, height: MARK, alignItems: 'center', justifyContent: 'center' },
   small: { height: 22 },
   round: { borderRadius: MARK / 2 },
-  agent: { borderRadius: 8 },
   words: { flex: 1, minWidth: 0, gap: 2, paddingTop: 3, paddingBottom: 16 },
   answer: { gap: 8 },
   smallWords: { paddingTop: 1, paddingBottom: 12 },

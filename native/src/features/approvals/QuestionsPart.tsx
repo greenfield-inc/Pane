@@ -16,7 +16,7 @@ import { Button, Icon, Text } from '@/ui';
 import { hasWords, LEFT_LINE, placedQuestions, sendState, stillToAnswer, takesReply, type PlacedQuestion } from './answerInPlace';
 import { useAnsweringState } from './Answering';
 import { AddComment, ApprovalConversation } from './ApprovalConversation';
-import { ApprovalFooter, FooterButton, PreviousQuestion } from './ApprovalFooter';
+import { ApprovalFooter, FooterButton, PreviousQuestion, type FooterLineSlot } from './ApprovalFooter';
 import { openTabLink } from './approvalLinks';
 import { questionStep } from './approvalRules';
 import { asksQuestions } from './approvalRules';
@@ -123,7 +123,7 @@ export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt, cl
 }
 
 /** Skip, Next, or Send (Submit, where comments are taken) once every question has its answer and every file has arrived. While its computer is away, only that. */
-export function QuestionsFooter({ item, reply, copying, answer, at, onAt, close }: { item: NotifyItem; reply: ApprovalReply; /** Files still on their way. */ copying: readonly string[]; answer: ReturnType<typeof useSendAnswer>; at: number; onAt: (at: number) => void; close?: ReactNode }) {
+export function QuestionsFooter({ item, reply, copying, answer, at, onAt, close, line: heldLine, beside }: FooterLineSlot & { item: NotifyItem; reply: ApprovalReply; /** Files still on their way. */ copying: readonly string[]; answer: ReturnType<typeof useSendAnswer>; at: number; onAt: (at: number) => void; close?: ReactNode }) {
   const { live, setTarget, bringIntoView } = useAnsweringState();
   const { names } = pageQuestions(item, reply);
   /** Sends the draft as it is now, dictated words included, or goes to the question it still lacks. */
@@ -142,7 +142,7 @@ export function QuestionsFooter({ item, reply, copying, answer, at, onAt, close 
   const { line, ready } = sendState(item, reply.picks, reply.text, copying);
   const blocked = copying.length > 0 || voice.phase === 'starting' || (ready && !reply.canSend && voice.phase === 'idle');
   return (
-    <ApprovalFooter>
+    <ApprovalFooter line={heldLine} beside={beside}>
       {names.length > 1 ? <PreviousQuestion disabled={at === 0} onPress={() => onAt(at - 1)} /> : null}
       {step.kind === 'send'
         ? <FooterButton testID="notify-reply-send" title={item.takesComments ? 'Submit' : 'Send'} under={line} quiet={!ready || blocked} disabled={blocked} busy={answer.busy || voice.phase === 'transcribing'} onPress={() => { if (!voice.finishAndSend()) deliver(); setTarget(null); }} />

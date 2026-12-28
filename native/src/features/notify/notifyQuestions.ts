@@ -1,5 +1,5 @@
-import { approvalStatus } from '@shared/approvalStatus';
-import { askingAgent, isSubmission } from '@shared/approvalTalk';
+import { approvalHolder, approvalStatus } from '@shared/approvalStatus';
+import { askingAgent, backNote, isSubmission, wordsReader } from '@shared/approvalTalk';
 import { withoutPaths } from '@shared/attachedFiles';
 import type { NotifyAnswer, NotifyItem, NotifySharedState, NotifyUi } from '@shared/types/notify';
 
@@ -12,9 +12,9 @@ export const NOTIFY_KIND_LABEL = {
   info: 'Update',
 } satisfies Record<NotifyUi, string>;
 
-/** Questions still waiting for an answer, oldest first. */
+/** Questions that wait on the person, oldest first. */
 export function waitingQuestions(state: NotifySharedState | undefined): NotifyItem[] {
-  return (state?.items ?? []).filter(item => item.state === 'waiting').sort((a, b) => a.createdAt - b.createdAt);
+  return (state?.items ?? []).filter(item => approvalHolder(item) === 'you').sort((a, b) => a.createdAt - b.createdAt);
 }
 
 /** An agent prompt whose agent stopped waiting on Pane: only its terminal can answer it now. */
@@ -43,6 +43,12 @@ export interface ReplyStatus {
 export function replyStateLine(item: NotifyItem): { text: string; tone: ReplyTone } | null {
   const status = approvalStatus(item);
   return status ? { text: status.text, tone: status.tone === 'info' ? 'accent' : status.tone } : null;
+}
+
+/** On a row or a short card of the person's: who replied, why nobody did, or where their reply stands. */
+export function backLine(item: NotifyItem): { text: string; tone: ReplyTone } | null {
+  if (item.state === 'waiting' && item.readyAgain !== undefined && item.talk?.length) return { text: `${wordsReader(item)} replied`, tone: 'accent' };
+  return backNote(item) ?? replyStateLine(item);
 }
 
 export function replyStatus(item: NotifyItem): ReplyStatus | null {

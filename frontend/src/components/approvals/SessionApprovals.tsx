@@ -6,7 +6,7 @@ import { openSessionApproval, useApprovalColumnStore } from '../../stores/approv
 import { useApprovalSentToastStore } from '../../stores/approvalSentToastStore';
 import { ApprovalColumn } from './ApprovalColumn';
 import { firstToOpen, readyCount, sessionApprovals, sessionColumnNext } from './approvalCard';
-import { useSessionApprovals } from './useSessionApprovals';
+import { useSessionApprovals, useSessionNeedsYou } from './useSessionApprovals';
 import { advanceApproval } from './approvalAdvance';
 
 /**
@@ -14,7 +14,7 @@ import { advanceApproval } from './approvalAdvance';
  * ready-again approval, or the first waiting one. Nothing shows while nothing waits.
  */
 export function SessionApprovalsButton({ sessionId }: { sessionId: string }) {
-  const waiting = useSessionApprovals(sessionId);
+  const waiting = useSessionNeedsYou(sessionId);
   if (waiting.length === 0) return null;
   const ready = readyCount(waiting);
   return (
@@ -38,7 +38,7 @@ export function SessionApprovalsButton({ sessionId }: { sessionId: string }) {
  * plain count (J15): it opens the Session and its newest ready-again or first waiting approval.
  */
 export function SessionApprovalsCountButton({ sessionId, onOpenSession }: { sessionId: string; onOpenSession: () => void }) {
-  const waiting = useSessionApprovals(sessionId);
+  const waiting = useSessionNeedsYou(sessionId);
   if (waiting.length === 0) return null;
   return (
     <button

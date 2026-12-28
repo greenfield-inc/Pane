@@ -3,12 +3,16 @@ import { AccessibilityInfo, ActivityIndicator, Pressable, StyleSheet, useWindowD
 
 import { approvalTime } from '@shared/approvalOrder';
 import { standingPicks } from '@shared/approvalReply';
+import { noAnswerYet, waitingSince } from '@shared/approvalStatus';
+import { backNote, wordsReader } from '@shared/approvalTalk';
 import { withoutPaths } from '@shared/attachedFiles';
 import type { NotifyItem } from '@shared/types/notify';
 
 import { useDaemon } from '@/daemon';
 import { Focusable } from '@/features/controller/Focusable';
 import { AgentPromptActions } from '@/features/notify/AgentPromptActions';
+import { useClock } from '@/features/home/HomeNotes';
+import { rowTime } from '@/features/home/homeSessions';
 import { ReplyStatusLines } from '@/features/notify/QuestionForm';
 import { carried, useApprovalReply } from '@/features/notify/replyDrafts';
 import { RowTouch } from '@/features/panes/RowTouch';
@@ -37,7 +41,7 @@ const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numer
 
 /**
  * An approval on a Session's screen. In its chat (`inChat`) it is a few lines: Go through them opens
- * it in full, and Take recommended answers it there. On the Approvals tab it is answered in place:
+ * it in full, and Take recommended answers it there; while its agent has it, one row. On the Approvals tab it is answered in place:
  * options to pick, words of the person's own typed in the composer, and one Send once every question
  * is answered. What it can't take there (a secret, a lease) opens in full.
  */
@@ -51,6 +55,9 @@ export function AnswerCard({ item, sessionId, inChat = false }: { item: NotifyIt
   const closing = useClosing(item, 'card');
   if (item.state !== 'waiting') return <AnsweredCard item={item} onOpen={openInFull} />;
 
+  if (inChat && isWithAgent(item) && !closing) return <HeldCard item={item} onOpen={openInFull} />;
+
+  const back = inChat ? backNote(item) : null;
   const inPlace = !inChat && answersInPlace(item);
   let body: ReactNode;
   if (closing) body = <View style={[styles.section, { borderTopColor: colors.border }]}><CloseWithMessage item={item} /></View>;
@@ -84,10 +91,34 @@ export function AnswerCard({ item, sessionId, inChat = false }: { item: NotifyIt
             <Icon ios="chevron.right" android="chevron_right" size={13} color={colors.accentText} />
           </Pressable>
         ) : null}
-        {inPlace ? null : <ApprovalConversation item={item} latest />}
+        {back ? <Text testID={`answer-back-${item.id}`} variant="subhead" style={[styles.bold, { color: back.tone === 'warning' ? colors.warning : colors.textSecondary }]}>{back.text}</Text>
+          : inPlace ? null : <ApprovalConversation item={item} latest />}
         {item.readyAgain ? null : <ReplyStatusLines item={item} />}
       </View>
       {body}
+      </Pressable>
+    </RowTouch>
+  );
+}
+
+/** In the chat, one its agent has: a row that opens it. */
+function HeldCard({ item, onOpen }: { item: NotifyItem; onOpen: () => void }) {
+  const theme = useTheme();
+  const { colors } = theme;
+  const now = useClock();
+  const late = noAnswerYet(item, now);
+  const since = rowTime(waitingSince(item), now);
+  const words = late ? `No answer yet, ${since}` : `Waiting on ${wordsReader(item)} · ${since}`;
+  return (
+    <RowTouch testID={`answer-held-${item.id}`} style={[styles.card, { borderRadius: theme.radius.card, backgroundColor: colors.card, borderColor: colors.border }]}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`${item.title}, ${words}`} accessibilityHint="Opens the approval in full" onPress={onOpen}
+        style={({ pressed }) => [styles.held, { opacity: pressedOpacity(pressed) }]}>
+        <Icon ios="clock" android="schedule" size={16} color={late ? colors.warning : colors.textSecondary} />
+        <View style={styles.fill}>
+          <Text variant="callout" tone="secondary" numberOfLines={1}>{item.title}</Text>
+          <Text variant="footnote" tone="muted" numberOfLines={1} style={late && { color: colors.warning }}>{words}</Text>
+        </View>
+        <Icon ios="chevron.right" android="chevron_right" size={14} color={colors.textSecondary} />
       </Pressable>
     </RowTouch>
   );
@@ -267,6 +298,7 @@ const styles = StyleSheet.create({
   hidden: { opacity: 0 },
   card: { borderWidth: StyleSheet.hairlineWidth * 2, overflow: 'hidden' },
   head: { padding: 14, gap: 4 },
+  held: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 14, paddingVertical: 10 },
   kind: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   titleRow: { flexDirection: 'row', alignItems: 'baseline', gap: 10 },
   time: { fontVariant: ['tabular-nums'] },

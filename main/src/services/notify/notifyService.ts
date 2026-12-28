@@ -7,6 +7,7 @@ import { pathToFileURL } from 'url';
 import type { ConfigManager } from '../configManager';
 import type { AppConfig } from '../../types/config';
 import { approvalHolder } from '../../../../shared/approvalStatus';
+import { agentTrouble, troubleWords } from '../../../../shared/approvalTalk';
 import {
   countsAsWaiting,
   DEFAULT_NOTIFY_SETTINGS,
@@ -183,7 +184,7 @@ export class NotifyService {
   /** One WSL sync at a time, in the order the settings changed. */
   private wslSync: Promise<void> = Promise.resolve();
   private lastShared = '';
-  private lastStates = new Map<string, boolean>();
+  private lastStates = new Map<string, NotifyItem>();
   private mainWindowFocused = false;
   private readonly stoppers: Array<() => void> = [];
   private readonly timers: Array<ReturnType<typeof setInterval>> = [];
@@ -946,7 +947,7 @@ export class NotifyService {
     if (!this.windows.isRoundOpen()) this.queue.setRoundOpen(false);
     this.tray.update({
       settings: snapshot.settings,
-      waiting: this.queue.waitingItems().filter(item => item.staleSince === undefined && !item.quiet),
+      waiting: this.queue.waitingItems().filter(ringing),
       paused: snapshot.pausedUntil !== null,
     });
     this.showBadge(snapshot.settings.enabled ? snapshot.items.filter(item => countsAsWaiting(item) && approvalHolder(item) !== 'agent' && !item.quiet).length : 0);
@@ -972,7 +973,7 @@ export class NotifyService {
     if (!first) return;
     const open = () => { void this.openInPane(first.id); };
     if (items.length === 1 && first.machineHealth) this.deps.alert?.(`${first.machine}: ${first.title}`, first.context ?? '', open);
-    else if (items.length === 1) this.deps.alert?.(`${first.source.name} ${first.readyAgain ? 'updated its question' : 'needs your answer'}`, first.title, open);
+    else if (items.length === 1) this.deps.alert?.(agentTrouble(first) ? troubleWords(first) : `${first.source.name} ${first.readyAgain ? 'updated its question' : 'needs your answer'}`, first.title, open);
     else this.deps.alert?.(`${items.length} approvals are waiting`, first.title, () => this.navigate('inbox'));
   }
 
@@ -996,7 +997,7 @@ export class NotifyService {
     if (key === this.lastShared) return;
     const previous = this.lastStates;
     this.lastShared = key;
-    this.lastStates = new Map(state.items.map(item => [item.id, ringing(item)]));
+    this.lastStates = new Map(state.items.map(item => [item.id, item]));
     this.deps.publish(state);
     this.followPush(state, previous);
   }
@@ -1005,7 +1006,8 @@ export class NotifyService {
    * The machine holding an item pushes the phone (it can't wake itself) as the item starts ringing;
    * the push waits while the person is active (`MobilePushSender`). Quiet and stale items never push.
    */
-  private followPush(state: NotifySharedState, previous: Map<string, boolean>): void {
+  private followPush(state: NotifySharedState, previous: Map<string, NotifyItem>): void {
+    const troubled = new Set(state.items.filter(item => this.queue.cameBackInTrouble(previous.get(item.id), item)).map(item => item.id));
     if (!this.deps.onQuestion) return;
     const onQuestion = this.deps.onQuestion;
     const ask = (item: NotifyItem) => onQuestion({
@@ -1022,9 +1024,10 @@ export class NotifyService {
         if (previous.has(item.id)) ask(item);
       }
       const open = ringing(item);
-      if (open === previous.get(item.id)) continue;
+      const before = previous.get(item.id);
+      if (before && open === ringing(before)) continue;
       if (!open) onQuestion({ item, open: false });
-      else if (!item.pushed) ask(item);
+      else if (!item.pushed || troubled.has(item.id)) ask(item);
     }
   }
 
@@ -1042,7 +1045,7 @@ const UNREACHABLE_CODES = new Set(['ERR_REMOTE_OFFLINE', 'ERR_REMOTE_TRANSPORT',
 
 /** Waiting on the person, and allowed to interrupt them. */
 function ringing(item: NotifyItem): boolean {
-  return item.state === 'waiting' && !item.quiet && item.staleSince === undefined;
+  return approvalHolder(item) === 'you' && !item.quiet && item.staleSince === undefined;
 }
 
 function notifySettings(config: AppConfig): NotifySettings {

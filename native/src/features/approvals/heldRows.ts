@@ -1,4 +1,5 @@
 import { questionsOf } from '@shared/approvalReply';
+import { approvalHolder } from '@shared/approvalStatus';
 import type { NotifyItem } from '@shared/types/notify';
 
 /**
@@ -7,7 +8,7 @@ import type { NotifyItem } from '@shared/types/notify';
  */
 export function approvalMark(item: NotifyItem): string {
   return JSON.stringify([
-    item.id, item.version ?? 1, item.state, item.reply?.state, item.readyAgain !== undefined, item.title, item.context, item.detail,
+    item.id, item.version ?? 1, item.state, approvalHolder(item), item.reply?.state, item.readyAgain !== undefined, item.title, item.context, item.detail,
     questionsOf(item).map(({ title, why, choices }) => [title, why, choices.map(({ label, detail }) => [label, detail])]),
   ]);
 }

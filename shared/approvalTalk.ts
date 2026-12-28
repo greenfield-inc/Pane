@@ -1,14 +1,21 @@
 import { profileDisplayName } from './agentProfiles';
-import { sentenceStart } from './approvalStatus';
 import { pickedAnswer, questionsOf } from './approvalReply';
 import { leadingQn } from './leadingQn';
 import { isTodosOwnCard, notifyAnswerCommand, type NotifyAnswerCommand, type NotifyCommentCommand, type NotifyItem, type NotifyReply, type NotifyTalkEntry } from './types/notify';
 
 /**
- * Comment and Submit on an approval: a comment leaves the card with the person, and a submission with
- * words (or with a comment still unanswered) leaves it with the agent. The machine that holds the card
- * and every screen read the same rules here.
+ * Comment and Submit on an approval: both leave the card with the agent until it answers
+ * (`approvalHolder` in approvalStatus.ts), and a comment is never the answer. The machine that holds
+ * the card and every screen read the same rules here.
  */
+
+/** This long without an answer reads "No answer yet". */
+export const NO_ANSWER_MS = 15 * 60_000;
+
+/** "the Doozy orchestrator" opens a sentence as "The Doozy orchestrator"; a tab's name ("okta-sso-account") stays as it is. */
+export function sentenceStart(text: string): string {
+  return /^the\s/u.test(text) ? `T${text.slice(1)}` : text;
+}
 
 /** Whether the person can comment on this card. The rest pause the agent's turn on the answer itself, or are Pane's own. */
 export function canTakeComments(item: NotifyItem): boolean {
@@ -18,7 +25,7 @@ export function canTakeComments(item: NotifyItem): boolean {
 }
 
 /** What the person said that the agent hasn't answered, oldest first. */
-export function unansweredWords(item: NotifyItem): NotifyTalkEntry[] {
+export function unansweredWords(item: Pick<NotifyItem, 'talk'>): NotifyTalkEntry[] {
   return (item.talk ?? []).filter(said => said.by === undefined && said.ended !== 'answered');
 }
 
@@ -28,13 +35,74 @@ export function timesSaid(item: NotifyItem): number {
 }
 
 /** Those the agent may still answer in this turn: not the ones it read and left. */
-export function openWords(item: NotifyItem): NotifyTalkEntry[] {
+export function openWords(item: Pick<NotifyItem, 'talk'>): NotifyTalkEntry[] {
   return unansweredWords(item).filter(said => said.ended === undefined);
 }
 
-/** Submit sends picks alone as the answer; with words, or a comment still open, the agent has to act first. */
+/** Whether the first of the words the agent hasn't answered is 15 minutes old. */
+export function saidUnanswered(item: Pick<NotifyItem, 'talk'>, now: number): boolean {
+  const first = openWords(item)[0];
+  return first !== undefined && now - first.at >= NO_ANSWER_MS;
+}
+
+/**
+ * Why the agent can't answer the person's words now, so the card is theirs again: it stopped, is at its
+ * usage limit, or waits on a question in its own tab; no agent can read them, or they may not have arrived.
+ */
+export function agentTrouble(item: Pick<NotifyItem, 'state' | 'readyAgain' | 'talk' | 'talkStatus'>): 'stopped' | 'limit' | 'prompt' | 'unread' | 'lost' | undefined {
+  if (item.state !== 'waiting' || item.readyAgain !== undefined) return undefined;
+  const said = unansweredWords(item).at(-1);
+  if (!said) return undefined;
+  if (said.ended === 'limit') return 'limit';
+  if (said.ended) return said.state === 'delivered' ? undefined : 'lost';
+  if (said.state === 'unread') return 'unread';
+  const kind = item.talkStatus?.kind;
+  return kind === 'stopped' || kind === 'limit' || kind === 'prompt' ? kind : undefined;
+}
+
+/** The same in a few words, for a list row or a line: "Greenfield stopped". */
+export function troubleWords(item: NotifyItem): string {
+  const agent = wordsReader(item);
+  switch (agentTrouble(item)) {
+    case 'limit': return `${agent} is at its usage limit`;
+    case 'prompt': return `${agent} is asking you something in its tab`;
+    case 'unread': return 'No agent can read your comment';
+    case 'lost': return `Check ${agent}'s tab`;
+    default: return `${agent} stopped`;
+  }
+}
+
+/** The same on its own card, with what the person can do. `here`: the card sits over the agent's own chat. */
+export function troubleHelp(item: NotifyItem, here = false): string {
+  const agent = wordsReader(item);
+  const act = item.ui === 'ask' ? 'answer' : 'pick';
+  switch (agentTrouble(item)) {
+    case 'limit': return `${agent} is at its usage limit. You can still ${act}.`;
+    case 'prompt': return `${agent} is asking you something ${here ? 'below' : 'in its tab'}. Answer that, or ${act} without it.`;
+    case 'unread': return `No agent can read your comment right now. You can still ${act}.`;
+    case 'lost': return `Pane lost the connection while sending your comment. Check ${agent}'s tab.`;
+    default: return `${agent} stopped. Start it, or ${act} without it.`;
+  }
+}
+
+/** Read, and the agent's turn ended without a reply: "Greenfield read this. No reply." */
+export function readWithoutReply(item: NotifyItem): boolean {
+  const said = item.state === 'waiting' && item.readyAgain === undefined ? unansweredWords(item).at(-1) : undefined;
+  return said?.ended === 'silent' && said.state === 'delivered';
+}
+
+/** Why a card that came back without a reply is the person's again: its agent can't answer (amber), or read it and left. */
+export function backNote(item: NotifyItem): { tone: 'warning' | 'muted'; text: string } | null {
+  if (agentTrouble(item)) return { tone: 'warning', text: troubleWords(item) };
+  return readWithoutReply(item) ? { tone: 'muted', text: `${wordsReader(item)} read this. No reply` } : null;
+}
+
+/**
+ * Submit sends picks alone as the answer; with words, or a comment still open, the agent has to act
+ * first. One that can't answer doesn't hold up a pick, unless the pick is hard to undo.
+ */
 export function submitsAnswer(item: NotifyItem, text: string): boolean {
-  return !text.trim() && openWords(item).length === 0;
+  return !text.trim() && (openWords(item).length === 0 || (agentTrouble(item) !== undefined && !isHardToUndo(item)));
 }
 
 /**
@@ -69,9 +137,9 @@ export function answersFirst(item: NotifyItem, picks: readonly string[], text: s
     : `${wordsReader(item)} answers your comment before acting on “${picked}”.`;
 }
 
-/** What the person hears once a submission with words is in. */
+/** Said once the person moves on from a card whose agent has their words. */
 export function submittedLine(item: NotifyItem): string {
-  return `Submitted. Waiting on ${wordsReader(item)}; the card comes back when it replies`;
+  return `${leadingQn(item.title) ?? 'The approval'} is with ${wordsReader(item)}. It comes back when it replies.`;
 }
 
 /** The words of several comments as one text. */
@@ -160,16 +228,17 @@ export interface TalkLine {
 }
 
 /** Null when nothing is unanswered. */
-export function talkLine(item: NotifyItem): TalkLine | null {
+export function talkLine(item: NotifyItem, now = Date.now()): TalkLine | null {
   const said = item.state === 'waiting' ? unansweredWords(item).at(-1) : undefined;
   if (!said) return null;
   const agent = wordsReader(item);
   const warning = (text: string): TalkLine => ({ text, moving: false, tone: 'warning' });
   if (said.ended === 'limit') return warning(`${agent} reached its usage limit before it answered.`);
   if (said.ended && said.state !== 'delivered') return warning(`Pane lost the connection while sending this. Check ${agent}'s tab before you send it again.`);
-  if (said.ended) return warning(`${agent} didn't answer.`);
+  if (said.ended) return { text: `${agent} read this. No reply.`, moving: false, tone: 'muted' };
   if (said.state === 'unread') return warning('No agent can read this right now. You can still submit a pick.');
   const read = said.state === 'delivered';
+  if (item.talkStatus === undefined && saidUnanswered(item, now)) return warning(`Pane can't see ${agent}, so it may not have read this.`);
   switch (item.talkStatus?.kind ?? (read ? 'received' : 'sending')) {
     case 'sending': return { text: `Sending to ${agent}`, moving: true, tone: 'muted' };
     case 'received': return { text: `${agent} has your comment`, moving: true, tone: 'muted' };

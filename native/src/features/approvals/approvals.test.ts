@@ -419,6 +419,16 @@ describe('Waiting on you and With the agent (P7)', () => {
     expect(itemEntry(plain, 'mac').withAgent).toBeUndefined();
   });
 
+  it('counts a commented approval only once it is the person\'s again', () => {
+    const talk: NotifyItem['talk'] = [{ id: 't1', text: 'Why?', at: Date.now(), state: 'delivered' }];
+    const commented = item('commented', 1_000, { ui: 'options', takesComments: true, talk, talkStatus: { kind: 'working' } });
+    const counted = (entry: NotifyItem) => waitingCounts([itemEntry(entry, 'mac')]).total;
+    expect(counted(commented)).toBe(0);
+    for (const kind of ['stopped', 'limit', 'prompt'] as const) expect(counted({ ...commented, talkStatus: { kind } })).toBe(1);
+    expect(counted({ ...commented, talk: [{ ...talk[0], ended: 'silent' }] })).toBe(1);
+    expect(counted({ ...commented, readyAgain: 2 })).toBe(1);
+  });
+
   it('keeps each list\'s sort: By project groups With the agent the same way', () => {
     const inProject = (id: string, createdAt: number, project: string) => item(id, createdAt, { ui: 'options', reply: reply('reading'), source: { name: 'x', agent: 'Claude', project } });
     const agentState = at(inProject('a', 1, 'Pane'), inProject('b', 2, 'Doozy'), inProject('c', 3, 'Pane'));

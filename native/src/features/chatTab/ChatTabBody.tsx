@@ -21,6 +21,7 @@ import { AnswerCard } from '../approvals/AnswerCard';
 import { approvalLinkTarget } from '../approvals/approvals';
 import { approvalMark } from '../approvals/heldRows';
 import { chatApprovals } from '../approvals/sessionApprovalRows';
+import { SessionWaitingLine } from '../approvals/SessionWaitingLine';
 import { openSessionApproval } from '../approvals/SessionApprovalsPill';
 import { TapGuard, useTapGuard } from '../approvals/tapGuard';
 import { useSessionTodoScope } from '../approvals/useSessionTodoScope';
@@ -122,6 +123,7 @@ export function ChatTabBody({ panel, panels, title, uploads }: {
         paneLine={paneLine}
         approvals={approvals}
         renderApproval={renderApproval}
+        waitingLine={sessionId ? <SessionWaitingLine approvals={approvals} onOpen={openApproval} /> : undefined}
         files={files}
         renderFiles={renderFiles}
         offline={sessionId ? <OfflineNotice machine={profile.label} /> : undefined}

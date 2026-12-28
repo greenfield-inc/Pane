@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
 
 import { chatApprovals, sessionApprovalRows } from './sessionApprovalRows';
+import { sessionApprovalToOpen, sessionWaitingApprovals } from './sessionApprovals';
 
 const now = new Date(2026, 11, 12, 15).getTime();
 const item = (id: string, createdAt: number, extra: Partial<NotifyItem> = {}): NotifyItem => ({
@@ -45,4 +46,13 @@ it('puts a Session’s approvals in its chat, without those the chat asks itself
     item('own-prompt', 5, { agentPrompt: prompt, source: { ...item('x', 0).source, panelId: 'chat' } }),
     item('worker-prompt', 6, { agentPrompt: prompt }),
   ), 's1', 'chat').map(approval => approval.id)).toEqual(['a', 'b', 'worker-prompt']);
+});
+
+it('leaves a commented approval in the chat, out of the Session’s count, until its agent stops', () => {
+  const commented = item('commented', 2, { talk: [{ id: 't1', text: 'Why?', at: Date.now(), state: 'delivered' }], talkStatus: { kind: 'working' } });
+  const count = (...items: NotifyItem[]) => sessionWaitingApprovals(state(...items), 's1').map(({ id }) => id);
+  expect(chatApprovals(state(commented), 's1', 'chat')).toHaveLength(1);
+  expect(count(commented, item('a', 1))).toEqual(['a']);
+  expect(sessionApprovalToOpen(state(commented), 's1')).toBeNull();
+  expect(count({ ...commented, talkStatus: { kind: 'stopped' } }, item('a', 1))).toEqual(['commented', 'a']);
 });

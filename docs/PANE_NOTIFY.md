@@ -389,8 +389,9 @@ asker stopped waiting").
   its full name and its waiting count. Under a Session's header a row shows only
   its question, on up to two lines; elsewhere it also names who asked and where. Waiting sorts by when it was asked and Done today by when it was
   answered. A new item never moves the selection or the selected row. The
-  list stays compact rows, each with a chip for "Reading your reply…" or
-  "Updated · ready again". The selected item opens
+  list stays compact rows, each with a chip for "Claude replied" or "Updated · ready again", and a line
+  when an agent couldn't answer the person's comment. The ones an agent has sit
+  on a shelf under the list instead ([While an agent has it](#while-an-agent-has-it)). The selected item opens
   in **the approval column** beside the list (see below); its pager follows
   the list as grouped. **Go to Session** in the column's header opens the
   Session an orchestrator's item came from; **Go to Pane** opens a worker's or
@@ -414,9 +415,7 @@ asker stopped waiting").
   message** sends the close at once with the typed or dictated message as
   its reason. A close the computer refuses shows why
   under its row until dismissed. Permission prompts, relayed questions
-  and items on an unreachable machine have no archive. Under Most
-  recent, once a typed reply is with an agent, Waiting splits into **Waiting
-  on you** and **Waiting on Claude** (or whichever agent), each row naming who reads the reply. Inside Pane there is no
+  and items on an unreachable machine have no archive. Inside Pane there is no
   Notify row in the sidebar.
 - **The approval column**: one tabbed column for an approval, the same on
   every surface. Its one header row pages through what's waiting (‹ n of N ›, ←
@@ -469,12 +468,11 @@ asker stopped waiting").
   with the column's. Its ✕ (**Dismiss**) takes the card out of that chat
   without answering it (and closes the column if it was open there): it
   keeps waiting in Approvals, and comes back to the chat only when it changes
-  (a new version, a reply or ready again). Focus moves to the next card (the
+  (a new version, a comment, a reply or ready again). Focus moves to the next card (the
   one before when it was last), or to the message box when none is left. The chat's own AskUserQuestion isn't docked: the chat
   already shows Claude's card, and Approvals and the phone keep the copy.
-  **Send** closes the column, and a status line in the chat names the agent
-  reading the reply ("okta-sso-account is reading your reply to Q-42"), then
-  how it was taken, with **Reopen**. "Taken as your answer" shows only on that
+  A line above the card says which approvals wait on their agent
+  ([While an agent has it](#while-an-agent-has-it)), then how the last reply was taken, with **Reopen**. "Taken as your answer" shows only on that
   approval, its row and that line. The card open in the column has a darker
   grey outline and an **open** label. In a Session, the chat tab is live too: an orchestrator's item shows its
   Session, and a worker's or a Pane's item shows the tab that asked.
@@ -723,12 +721,15 @@ in the box it reads **Submit with comment**:
 - A comment is typed as `comment: Q-20 → "…" [not an answer; reply: runpane
   notify --update Q-20 --what-changed "…" (keep it short; Markdown bold and
   bullets work)] (by you)`, or returned by the open
-  call with `comment: true`. The card stays with the person.
+  call with `comment: true`. The card stays open and is with the agent until it answers
+  ([While an agent has it](#while-an-agent-has-it)).
 - Submit with picks alone is an answer, as above. With words, or with a comment
-  still unanswered, the card is **Waiting on Claude**: the `reply:` line carries
+  still unanswered, the `reply:` line carries
   `[when done: … --took Q-20 answer; to reply: … --update …]`. `--took` finishes
   the card; `--update` gives it back to the person. `--update` with only
-  `--what-changed` replies in words and makes no new version.
+  `--what-changed` replies in words and makes no new version. An agent that stopped, is at its
+  limit or asks something in its own tab can't act on the words, so picks alone are then the answer,
+  except on a card that is hard to undo.
 - The card draws the agent's words as Markdown, each plain line a paragraph of its own;
   no picture loads from the network, and only web links open (mail ones too on the desktop). The person's words stay as typed.
 - On a card that is hard to undo (`--hard-to-undo`, or a merge, release, publish,
@@ -743,7 +744,7 @@ in the box it reads **Submit with comment**:
   person said. With more said since, the card stays open for that.
 - When the agent's turn ends (at rest for 20 seconds after it read the words)
   with neither command, a safe pick with nothing said after it goes to Done with "didn't confirm", and
-  anything else goes back to the person, saying the agent didn't answer. At its
+  anything else goes back to the person, as "Claude read this. No reply." At its
   usage limit even a safe pick goes back. Where Pane can't see the agent, 15
   minutes after delivery stands for the end of its turn. A late `--took` or
   `--update` still works, once.
@@ -751,6 +752,32 @@ in the box it reads **Submit with comment**:
   comment is sent again once its tab is back.
 - Words no agent has read when the card's Session or tab goes are kept on it as
   an answer that wasn't delivered.
+
+### While an agent has it
+
+After a comment, or Submit with words, the approval is the agent's to answer. It is one
+rule, `approvalHolder` in `shared/approvalStatus.ts`, worked out from the card's `talk` and
+what its agent is doing (`talkStatus`), which every count, list and alert reads:
+
+| The agent | The approval |
+| --- | --- |
+| Has the words, or is working | With the agent: out of Approvals' count, the Session row and title bar, the app badge and the phone. It stays open and can be answered |
+| Hasn't answered after 15 minutes | "No answer yet", in amber. Still not counted |
+| Replied or updated the card | Back and counted, and it alerts |
+| Stopped, reached its usage limit, or asks something in its own tab | Back and counted, in amber, and it alerts once for what the person said |
+| Read it and ended its turn without a reply | Back and counted, in grey: "Claude read this. No reply." No alert |
+| Can't be seen by Pane | With the agent for 15 minutes from the comment, then back and counted. On a computer that can't be reached it counts at once |
+
+- **Approvals** keeps them on a shelf under the list, "Waiting on Claude", in every sort, two
+  rows high before it scrolls. The phone has them under **With agents**, with an amber clock on
+  the tab once one has waited 15 minutes.
+- **The open approval** stays open after a comment and says who has it and for how long. With
+  nothing picked or typed its button is **Next approval**; a pick makes it **Submit** again. When a
+  reply or trouble arrives on another card, one line offers to open it. The card being read, the
+  focus and the caret stay where they are.
+- **In a Session** its compact card gives its place to the next one that needs the person, and one
+  line above the message box says what waits: "Waiting on Claude · Q-20 · 4m", several folded
+  into one with the longest wait. On the phone its card in the chat shrinks to one row.
 
 The phone has the same **Add a comment** and **Submit**. The pop-up card and the
 round keep one Send, which submits. What it sends is one rule for all of them
@@ -847,9 +874,10 @@ before versions were sent.
 | State | Shows |
 | --- | --- |
 | Waiting, no reply | Waiting |
+| A comment, or a submission with words | "Waiting on <agent>": see [While an agent has it](#while-an-agent-has-it) |
 | Reply waiting for a busy reader | "<reader> is reading your reply…", naming the reader for every kind ("okta-sso-account", "The Doozy orchestrator") |
 | Reply delivered | "Taken as your answer" |
-| Updated | A short conversation under the options (`shared/approvalConversation.ts`): what you typed, the asker's What changed lines, and "Changed 2 options and 1 file · See what changed", which lists the differences. When there are no words of yours to read above an answer, the asker's `--asked` shows as the asker's, never as a quote. One line runs from the options through each comment and change to "Add a comment", and a talk longer than six messages folds the older ones behind "Show N earlier comments". Only the list row says "Updated · ready again". A new version clears what was picked and keeps what was typed (D-653); on a card that takes comments a pick stays unless its own option changed |
+| Updated | A short conversation under the options (`shared/approvalConversation.ts`): what you typed, the asker's What changed lines, and "Changed 2 options and 1 file · See what changed", which lists the differences. When there are no words of yours to read above an answer, the asker's `--asked` shows as the asker's, never as a quote. One line runs from the options through each comment and change to "Add a comment", and a talk longer than six messages folds the older ones behind "Show N earlier comments". Only the list row says "Claude replied", or "Updated · ready again" with no comment before it. A new version clears what was picked and keeps what was typed (D-653); on a card that takes comments a pick stays unless its own option changed |
 | No reader | "No agent can read replies right now. You can still pick an option." |
 | A chat tab's built-in question | "Sent to <agent>": the typed reply is its answer |
 | A chat tab's built-in question that takes only its choices | "Sent to <agent>": words that name no choice skip the question and go to the chat as your message; beside a pick, the pick answers and the words follow as a message |
@@ -915,7 +943,7 @@ Alerts interrupt you on the device you're using (D-144):
   never its tab's "needs your input" too. While Dictate runs, it shows a tab's prompt as that tab
   needing input, so Pane sends nothing more for it; every other approval still
   notifies from Pane.
-- **The app badge** counts what you can answer now, as Approvals does, on the Dock (macOS) or the launcher
+- **The app badge** counts what needs you now, as Approvals does (not one its agent has), on the Dock (macOS) or the launcher
   (Linux desktops that support it). On Windows it is a dot on the taskbar button.
 - **The phone** gets a push only when you're away: 30 seconds after the last key or
   mouse input on every computer Pane hears from, or as soon as they lock or sleep
@@ -927,7 +955,8 @@ Alerts interrupt you on the device you're using (D-144):
   notice on the computer in use (a silent system notification while Pane is in the
   background), with no chime, plus its badges and counts. The
   phone's push waits until you're away, like any other. You started the follow-up,
-  so it doesn't ring like a new approval.
+  so it doesn't ring like a new approval. One whose agent stopped, reached its limit or
+  asks something in its own tab after your comment alerts the same way.
 - A computer can ring only for machines it has saved; the phone push still
   arrives.
 - **Show cards on** (Settings → Approvals) moves the system notification
