@@ -73,6 +73,12 @@ describe('FinishedPaneMonitor', () => {
     expect(archived).toEqual([]);
   });
 
+  it('archives each Pane once across overlapping scheduled and manual requests', async () => {
+    const { m, archived } = monitor([finished('a'), finished('b')], true);
+    await Promise.all([m.check(), m.check(), m.archive(['a', 'a'], 'ui')]);
+    expect(archived).toEqual(['a', 'b']);
+  });
+
   it('with the switch on, archives finished Panes that are not protected, in one pass', async () => {
     const { m, archived, runs } = monitor([finished('a'), finished('b', 'It is pinned.')], true);
     await m.check();

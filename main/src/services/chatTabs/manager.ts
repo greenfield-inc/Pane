@@ -86,7 +86,7 @@ export interface ChatTabManagerOptions {
   /** The tab moved to another conversation (/clear, /resume, a profile that starts a new one): what it last said is gone from it. */
   onConversationChanged?: (panelId: string) => void;
   /** Every view the host publishes (approvals and questions for Notify). */
-  onView?: (view: ChatTabView, answeredPermission?: string) => void;
+  onView?: (view: ChatTabView, answeredPrompt?: string) => void;
   /** The tab was closed; nothing about it is published again (its Notify cards close). */
   onClosed?: (panelId: string) => void;
   projectFolders?: (paneId: string, state: ChatPanelState) => Promise<AvailableDirectories>;
@@ -1264,6 +1264,7 @@ export class ChatTabManager {
       promptSuggestions,
       generation,
       onUpdate: update => {
+        if (tab.run !== generation) return;
         this.lastUpdateAt = tab.activeAt = Date.now();
         // A replayed call is history: one it left open (Pane quit mid-call) runs in no turn now.
         if (!tab.loading) trackToolCall(tab, update);
@@ -1713,17 +1714,17 @@ export class ChatTabManager {
       // The adapter outlived the agent. Detach it before publishing the stop so even
       // an immediate Restart waits for teardown. Its late prompt result is ignored.
       console.warn(`[ChatTabs] ${panelId}: ${exit.message} Stopping adapter ${tab.runtime.pid}.`);
-      this.trackStop(tab, this.release(tab));
-      const turn = this.options.store.state(panelId)?.turn;
-      if (turn) {
-        const marker = this.endTurn(panelId, tab, { type: 'pane_turn', stopReason: 'exited', startedAt: turn.startedAt, endedAt: new Date().toISOString() });
-        if (marker) this.options.send('chat-tab:event', marker);
-        this.update(panelId, state => ({
-          ...state, turn: undefined,
-          receipts: state.receipts?.map(receipt => receipt.operationId === turn.operationId ? { ...receipt, state: 'failed', error: exit.message } : receipt),
-        }));
-      }
-    } else tab.runtime = undefined;
+    }
+    this.trackStop(tab, this.release(tab));
+    const turn = this.options.store.state(panelId)?.turn;
+    if (turn) {
+      const marker = this.endTurn(panelId, tab, { type: 'pane_turn', stopReason: 'exited', startedAt: turn.startedAt, endedAt: new Date().toISOString() });
+      if (marker) this.options.send('chat-tab:event', marker);
+      this.update(panelId, state => ({
+        ...state, turn: undefined,
+        receipts: state.receipts?.map(receipt => receipt.operationId === turn.operationId ? { ...receipt, state: 'failed', error: exit.message } : receipt),
+      }));
+    }
     if (!this.options.store.state(panelId)) return;
     const detail = exit.stderr.split('\n').filter(Boolean).at(-1);
     this.stopWith(panelId, { code: 'exited', message: `${exit.message}${detail ? ` Last output: ${detail}` : ''}`, next: 'Press Restart to start it again. The conversation is kept.', action: 'restart' });
@@ -1827,14 +1828,14 @@ export class ChatTabManager {
     return tab.runtime.isRunning() || tab.runtime.isWorkingAlone() || tab.delivering ? 'working' : 'idle';
   }
 
-  private publish(panelId: string, answeredPermission?: string): void {
+  private publish(panelId: string, answeredPrompt?: string): void {
     const state = this.options.store.state(panelId);
     if (!state) return;
     const tab = this.tab(panelId);
     const view = this.snapshot(panelId, state, tab, 0);
     this.options.send('chat-tab:view', view);
     if (agentConfig(view.agent)?.chat?.legacyClients) this.options.send('chat-tab:state', view);
-    this.options.onView?.(view, answeredPermission);
+    this.options.onView?.(view, answeredPrompt);
     const agentState = publishedState(view, tab);
     if (view.status === 'working') tab.worked = true;
     if (tab.published === agentState) return;

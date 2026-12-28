@@ -60,6 +60,18 @@ afterEach(() => {
 
 // Real-Git history capture uses the integration budget, not a latency contract.
 describe('GitDiffManager asynchronous history and execution capture', { timeout: 15000 }, () => {
+  it('uses one untracked listing for the patch, names and totals', async () => {
+    const cwd = repository();
+    write(cwd, 'new.txt', 'new content\n');
+    const { manager, runner } = harness(cwd);
+    const commands = vi.spyOn(runner, 'execAsync');
+    const working = await manager.captureWorkingDirectoryDiff(cwd, runner);
+    expect(working.diff).toContain('+new content');
+    expect(working.changedFiles).toEqual(['new.txt']);
+    expect(working.stats).toEqual({ additions: 1, deletions: 0, filesChanged: 1 });
+    expect(commands.mock.calls.filter(([command]) => command.startsWith('git ls-files'))).toHaveLength(1);
+  });
+
   it('keeps history, graph, commit diffs, and working changes usable through the async runner', async () => {
     const cwd = repository();
     const before = head(cwd);

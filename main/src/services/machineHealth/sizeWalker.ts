@@ -87,8 +87,10 @@ function walk(root: string, request: SizeRequest): SizeResult {
         else if (bucket === 'build') result.buildOutputBytes += size;
         else if (bucket === 'scratch') result.scratchBytes += size;
       }
+    } catch {
+      // The directory became unreadable. Keep what we counted and visit its siblings.
     } finally {
-      handle.closeSync();
+      try { handle.closeSync(); } catch { /* Continue with the next directory. */ }
     }
   }
   return result;

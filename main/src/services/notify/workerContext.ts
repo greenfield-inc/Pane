@@ -364,8 +364,9 @@ export function workerCard(summary: string | undefined, question: string, option
   }
   const statusLink = summaryPath && options.statusLabel ? [{ label: options.statusLabel, path: summaryPath }] : [];
   const actIn = options.actIn ? [tabLink(actInLabel(options.actIn.label), options.actIn.pane, options.actIn.panel, true)] : [];
-  const fileLinks = options.quietly ? keptFileTabLinks(card.links) : checkedFileTabLinks(card.links, 'needs_you.files');
-  const fitted = fitLinks([...actIn, ...statusLink, ...(fileLinks ?? []).filter(link => !('path' in link) || link.path !== summaryPath)], card.context);
+  const proposed = [...actIn, ...statusLink, ...(card.links ?? []).filter(link => !('path' in link) || link.path !== summaryPath)];
+  const checked = options.quietly ? keptFileTabLinks(proposed) : checkedFileTabLinks(proposed, 'needs_you.files');
+  const fitted = fitLinks(checked ?? [], card.context);
   const compact = options.compact || card.compact ? { ...card.compact, ...options.compact } : undefined;
   const summaryPage = html ? summaryPath : card.summaryPage;
   const fields = { title: question, context: fitted.context, choices: card.choices, questions: card.questions, links: fitted.links.length ? fitted.links : undefined, compact, summaryPage };

@@ -104,7 +104,7 @@ describe('Notify across machines, through the registered handlers', () => {
     host.notify.dispose();
   });
 
-  it('refuses an answer another device gives to a version its asker has since updated, and takes one that names no version', async () => {
+  it('accepts only the current version from another device after an update', async () => {
     const host = await startPane();
     const caller = { cwd: '/repo/api' };
     const asked = host.registry.invoke<NotifyResult>('runpane:notify', [{ ui: 'approve', title: 'Approve plan v1?', context: 'Retry queue with backoff.', compact: { headline: 'Approve plan v1?' }, caller }]);
@@ -124,9 +124,10 @@ describe('Notify across machines, through the registered handlers', () => {
       .rejects.toMatchObject({ code: 'ERR_NOTIFY_CHANGED', next: 'Review the new version, then answer again.' });
     expect((await host.registry.invoke<NotifySharedState>('notify:remote-snapshot', [])).items[0].state).toBe('waiting');
 
-    // A phone from before answers named a version is taken as before.
+    await expect(host.registry.invoke('notify:remote-command', [{ type: 'answer', id, answer: { approved: true } }, { device: 'parsa-air' }]))
+      .rejects.toMatchObject({ code: 'ERR_NOTIFY_CHANGED' });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    await host.registry.invoke('notify:remote-command', [{ type: 'answer', id, answer: { approved: true } }, { device: 'parsa-air' }]);
+    await host.registry.invoke('notify:remote-command', [{ type: 'answer', id, answer: { approved: true }, version: 2 }, { device: 'parsa-air' }]);
     await vi.advanceTimersByTimeAsync(3_000);
     vi.useRealTimers();
     expect(await updated).toEqual({ approved: true });

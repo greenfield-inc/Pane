@@ -58,6 +58,20 @@ describe('MachineHealthService', () => {
     ]);
   });
 
+  it('keeps the last critical disk reading until a successful sample shows recovery', async () => {
+    let free = 2;
+    const { service, changes } = harness({
+      readDisk: async () => free < 0 ? [] : [{ path: '/data', roles: ['pane-data'], totalBytes: 500 * GB, freeBytes: free * GB }],
+    });
+    await service.sample();
+    free = -1;
+    expect((await service.sample()).disk).toMatchObject({ level: 'critical', volumes: [{ freeBytes: 2 * GB }] });
+    expect(changes).toEqual([{ kind: 'disk', previous: 'ok', level: 'critical' }]);
+    free = 50;
+    expect((await service.sample()).disk.level).toBe('ok');
+    expect(changes.at(-1)).toEqual({ kind: 'disk', previous: 'critical', level: 'ok' });
+  });
+
   it('keeps the processes and a standing leak warning through a failed process read', async () => {
     const { state, service, leaks } = harness();
     for (let m = 0; m <= 7; m++) {
@@ -133,6 +147,23 @@ describe('MachineHealthService', () => {
     expect(scans).toBe(1);
     // Reading never deletes: the cleanup pass runs only after a scheduled scan or an explicit refresh.
     expect(passes).toBe(0);
+  });
+
+  it('shares refreshes during both the scan and cleanup, then measures the result once', async () => {
+    let scans = 0;
+    let passes = 0;
+    const { service } = harness({ scanInventory: async () => ({
+      scannedAt: ++scans, durationMs: 0, items: [], panes: [],
+      buckets: { paneWorktrees: 0, dependencies: 0, qaAndScratch: 0, agentTemp: 0, paneData: 0 },
+    }) });
+    service.setScheduledCleanup(async () => {
+      if (++passes === 1) service.getInventory(true);
+    });
+    service.getInventory(true);
+    service.getInventory(true);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(passes).toBe(1);
+    expect(service.cachedInventory()?.scannedAt).toBe(2);
   });
 
   it('rescans on a disk warning only when the last scan is over an hour old', async () => {

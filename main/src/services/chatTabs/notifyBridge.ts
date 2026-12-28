@@ -33,7 +33,7 @@ const SKIP = 'Skip question';
 const MAX_CHOICES = 8;
 
 /** One open Notify item; a form's series reuses its key while it moves from field to field. */
-interface Asked { abort: AbortController; queueId: string; permission?: boolean }
+interface Asked { panelId: string; abort: AbortController; queueId: string; permission?: boolean }
 
 /** One Notify item of a form: a field, and the free-text field a typed answer fills, if any. */
 interface Step { field: QuestionField; companion?: string }
@@ -49,9 +49,10 @@ export class ChatTabNotifyBridge {
   constructor(private readonly options: ChatTabNotifyOptions) {}
 
   /** Call with every view the host publishes. */
-  observe(view: ChatTabView, answeredPermission?: string): void {
+  observe(view: ChatTabView, answeredPrompt?: string): void {
     const open = new Set<string>();
-    if (this.options.enabled()) {
+    const enabled = this.options.enabled();
+    if (enabled) {
       for (const permission of view.permissions) {
         const id = `chat:${view.panelId}:${permission.id}`;
         open.add(id);
@@ -68,16 +69,22 @@ export class ChatTabNotifyBridge {
     }
     // Answered in the chat, withdrawn by a cancel, or the tab stopped: close the card.
     for (const [id, entry] of this.asked) {
-      if (!id.startsWith(`chat:${view.panelId}:`) || open.has(id)) continue;
+      if (entry.panelId !== view.panelId || open.has(id)) continue;
       this.asked.delete(id);
-      const answered = id === 'chat:' + view.panelId + ':' + answeredPermission;
-      this.options.queue.settle(entry.queueId, answered || !entry.permission ? ANSWERED_IN_CHAT : 'The permission request ended', answered ? 'you' : 'pane');
+      const answered = enabled && answeredPrompt !== undefined && id === 'chat:' + view.panelId + ':' + answeredPrompt;
+      const ended = entry.permission ? 'The permission request ended' : 'The question ended';
+      this.options.queue.settle(entry.queueId, answered ? ANSWERED_IN_CHAT : ended, answered ? 'you' : 'pane');
       entry.abort.abort();
     }
   }
 
   forget(panelId: string): void {
-    for (const [id, entry] of this.asked) if (id.startsWith(`chat:${panelId}:`)) { this.asked.delete(id); this.options.queue.settle(entry.queueId, 'The chat tab closed', 'pane'); entry.abort.abort(); }
+    for (const [id, entry] of this.asked) {
+      if (entry.panelId !== panelId) continue;
+      this.asked.delete(id);
+      this.options.queue.settle(entry.queueId, 'The chat tab closed', 'pane');
+      entry.abort.abort();
+    }
   }
 
   private askPermission(id: string, view: ChatTabView, permission: AgentChatPermission): void {
@@ -97,7 +104,7 @@ export class ChatTabNotifyBridge {
     // An options card shows its context, as for a terminal agent's prompt; `detail` is for approve cards only.
     if (detail) question.context = detail;
     if (yes && no) question.agentPrompt = { yes, no };
-    this.ask(id, id, question, source, answer => {
+    this.ask(view.panelId, id, id, question, source, answer => {
       const option = permission.options.find(entry => entry.name === answer);
       if (option) this.options.answerPermission(view.panelId, permission.id, option.optionId);
     });
@@ -119,7 +126,7 @@ export class ChatTabNotifyBridge {
     // person's own message, after the pick when there is one.
     prompt.replyIsAnswer = true;
     if (retry) prompt.context = [retry, prompt.context].filter(Boolean).join('\n');
-    this.ask(id, queueId, prompt, source, (picked, note) => {
+    this.ask(view.panelId, id, queueId, prompt, source, (picked, note) => {
       const words = takesText(step) ? note ?? picked : picked;
       const aside = takesText(step) ? undefined : note?.trim();
       if (spoken(words) === spoken(SKIP)) {
@@ -141,8 +148,8 @@ export class ChatTabNotifyBridge {
     });
   }
 
-  private ask(id: string, queueId: string, question: NotifyQuestion, source: NotifySource, apply: (answer: string, note?: string) => void): void {
-    const entry: Asked = { abort: new AbortController(), queueId, permission: !!question.agentPrompt };
+  private ask(panelId: string, id: string, queueId: string, question: NotifyQuestion, source: NotifySource, apply: (answer: string, note?: string) => void): void {
+    const entry: Asked = { panelId, abort: new AbortController(), queueId, permission: !!question.agentPrompt };
     this.asked.set(id, entry);
     void this.options.queue.ask({ id: queueId, question, source }, entry.abort.signal).then(result => {
       if (entry.abort.signal.aborted || this.asked.get(id) !== entry) return;

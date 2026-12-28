@@ -106,6 +106,22 @@ export class CleanupEngine {
     }
   }
 
+  private async inUse(item: ReclaimItem): Promise<string | null> {
+    // Agent temp and orphaned folders have no checkout to inspect.
+    if (item.sessionId && item.kind !== 'agent-temp' && item.kind !== 'orphaned-worktree-folder') {
+      const reason = await this.deps.protectionOf(item.sessionId);
+      if (reason) return reason;
+    }
+    if (item.kind === 'migration-backup') return null;
+    if (isWslPath(item.path)) return 'Pane cannot check for running processes inside WSL.';
+    const listed = await this.deps.processCwds();
+    if (!listed) return 'Pane could not check for running processes.';
+    // Compare real paths: lsof reports /private/tmp where the item says /tmp.
+    const itemPath = await realpath(item.path).catch(() => item.path);
+    const cwds = await Promise.all(listed.map(cwd => realpath(cwd).catch(() => cwd)));
+    return cwds.some(cwd => inside(cwd, itemPath)) ? 'A running process is working in this folder.' : null;
+  }
+
   private async execute(request: CleanupRequest): Promise<CleanupRun> {
     const inventory = await this.deps.inventory();
     let items = inventory.items;
@@ -141,31 +157,15 @@ export class CleanupEngine {
     const run: CleanupRun = { at: this.deps.now(), source: request.source, removed: [], skipped: [], freedBytes: 0 };
     if (items.length === 0) return this.record(run);
 
-    // Compare real paths: lsof reports /private/tmp where the item says /tmp.
-    const listed = await this.deps.processCwds();
-    const cwds = listed && await Promise.all(listed.map(cwd => realpath(cwd).catch(() => cwd)));
-    const protections = new Map<string, string | null>();
     const trashed: string[] = [];
     /** Free bytes before, per device, read at a folder on that device. */
-    const volumes = new Map<number, { folder: string; before: number }>();
+    const volumes = new Map<number, { folder: string; before: number | null }>();
     for (const item of items) {
       const entry: CleanupEntry = { id: item.id, kind: item.kind, path: item.path, sizeBytes: item.sizeBytes };
-      let reason: string | null = null;
-      // An archived Pane's leftover folder still gets the uncommitted-work check; agent temp belongs to no worktree,
-      // and an orphaned folder is no checkout (recheck confirms that), so git has nothing to say about it.
-      if (item.sessionId && item.kind !== 'agent-temp' && item.kind !== 'orphaned-worktree-folder') {
-        if (!protections.has(item.sessionId)) protections.set(item.sessionId, await this.deps.protectionOf(item.sessionId));
-        reason = protections.get(item.sessionId) ?? null;
-      }
-      // A backup is a file: no process works in it.
-      if (!reason && item.kind !== 'migration-backup') {
-        const itemPath = await realpath(item.path).catch(() => item.path);
-        if (cwds === null) reason = 'Pane could not check for running processes.';
-        else if (isWslPath(item.path)) reason = 'Pane cannot check for running processes inside WSL.';
-        else if (cwds.some(cwd => inside(cwd, itemPath))) reason = 'A running process is working in this folder.';
-      }
+      const keepLogs = item.sessionId && (item.kind === 'paused-scratch' || item.kind === 'archived-pane-folder' || item.kind === 'orphaned-worktree-folder');
+      let reason = keepLogs ? await this.inUse(item) : null;
       if (!reason) reason = await this.deps.recheck(item);
-      if (!reason && item.sessionId && (item.kind === 'paused-scratch' || item.kind === 'archived-pane-folder' || item.kind === 'orphaned-worktree-folder')) {
+      if (!reason && item.sessionId && keepLogs) {
         // Keep agent transcripts (an isolated QA home, for example) as archive does.
         reason = await preserveAgentLogs(path.dirname(item.path), item.path, item.sessionId)
           .then(() => null, error => `Pane could not keep its agent logs first (${error instanceof Error ? error.message : String(error)}).`);
@@ -176,7 +176,7 @@ export class CleanupEngine {
       }
       const parent = path.dirname(item.path);
       const device = await stat(parent).then(info => info.dev, () => -1);
-      if (!volumes.has(device)) volumes.set(device, { folder: parent, before: await this.deps.freeBytes(parent).catch(() => 0) });
+      if (!volumes.has(device)) volumes.set(device, { folder: parent, before: await this.deps.freeBytes(parent).catch(() => null) });
       const trashPath = path.join(parent, TRASH_DIR, `${path.basename(item.path)}-${randomBytes(4).toString('hex')}`);
       let late: string | null = null;
       const move = async () => {
@@ -185,6 +185,8 @@ export class CleanupEngine {
         late = item.kind === 'archived-pane-folder' || item.kind === 'orphaned-worktree-folder' ? await this.deps.recheck(item) : null;
         if (late) return;
         await archiveFs.mkdir(path.dirname(trashPath), { recursive: true });
+        late = await this.inUse(item);
+        if (late) return;
         await renameWhileBusy(item.path, trashPath, BUSY_RETRY_MS);
       };
       try {
@@ -218,11 +220,12 @@ export class CleanupEngine {
   }
 
   /** Deletes what a run moved to the trash and measures the space freed; a delete that fails is retried on the next start. */
-  private async deleteTrashed(run: CleanupRun, trashed: string[], volumes: Array<{ folder: string; before: number }>): Promise<void> {
+  private async deleteTrashed(run: CleanupRun, trashed: string[], volumes: Array<{ folder: string; before: number | null }>): Promise<void> {
     const results = await Promise.all(trashed.map(trashPath => deleteTrashEntry(trashPath)));
     const failed = trashed.filter((_, index) => !results[index]);
     if (failed.length > 0) this.deps.log(`[MachineHealth] could not delete ${failed.join(', ')}; the next start tries again.`);
     for (const { folder, before } of volumes) {
+      if (before === null) continue;
       run.freedBytes += Math.max(0, (await this.deps.freeBytes(folder).catch(() => before)) - before);
     }
     run.deleting = false;

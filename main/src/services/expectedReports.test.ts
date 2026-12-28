@@ -176,15 +176,27 @@ describe('ExpectedReportTracker', () => {
     expect(missing()).toHaveLength(1);
   });
 
-  it('drops the expectation when the tab is paused, so resumed work can be sent again', async () => {
-    const { expectations, journal, missing, settle, tracker } = setup();
-    expectations.set('panel-1', { since: '2026-10-15T10:00:00.000Z' });
-    journal.append({ kind: 'panel.paused', paneId: 'pane-1', paneName: 'Worker', panelId: 'panel-1', source: 'session', reason: 'manual' });
+  it('drops undelivered work on exit without reporting it missing', async () => {
+    const { tracker, journal, missing, settle } = setup();
+    tracker.arm('panel-1', '2026-10-15T10:00:00.000Z', true);
+    journal.appendPaneEntry('pane-1', { kind: 'panel.exited', panelId: 'panel-1', source: 'exit' });
+    expect(tracker.expectation('panel-1')).toBeUndefined();
     await settle();
-
     expect(missing()).toEqual([]);
+    tracker.dispose();
+  });
+
+  it('drops the expectation when the tab is paused, so resumed work can be sent again', async () => {
+    const { expectations, journal, missing, settle, tracker, ready } = setup();
+    expectations.set('panel-1', { since: '2026-10-15T10:00:00.000Z' });
+    ready(); // Pause while the last output is being read.
+    journal.append({ kind: 'panel.paused', paneId: 'pane-1', paneName: 'Worker', panelId: 'panel-1', source: 'session', reason: 'manual' });
     expect(expectations.has('panel-1')).toBe(false);
-    expect(() => tracker.arm('panel-1', '2026-10-15T11:00:00.000Z')).not.toThrow();
+    tracker.arm('panel-1', '2026-10-15T11:00:00.000Z');
+    await settle();
+    expect(missing()).toEqual([]);
+    expect(tracker.expectation('panel-1')).toEqual({ since: '2026-10-15T11:00:00.000Z' });
+    tracker.dispose();
   });
 
   it('frees a panel whose agent exited to the shell, journalling the report it owed', async () => {

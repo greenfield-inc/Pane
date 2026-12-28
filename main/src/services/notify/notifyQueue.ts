@@ -100,7 +100,6 @@ type Timer = ReturnType<typeof setTimeout>;
 
 interface Waiter {
   resolve: (result: NotifyResult) => void;
-  detach: () => void;
   /** Its 15 minutes ended during an Undo hold: the held answer still reaches it, and an Undo ends it. */
   pastCap?: boolean;
 }
@@ -635,17 +634,17 @@ export class NotifyQueue extends EventEmitter {
   /**
    * Refuses an answer given to an earlier version of a waiting item: its asker updated it
    * (`update`) after the screen that answers last read it, so the person may not have seen what
-   * they would be answering. An answer that names no version comes from a sender that predates
-   * the check, and is taken as before, except typed words for each question: every sender of those
-   * names a version, and without one the words could land on another question than they were typed for.
+   * they would be answering. Older clients may omit the version on an original card,
+   * except for answers with words for each question.
    */
   private refuseEarlierVersion(command: NotifyAnswerCommand): void {
     const item = this.entries.get(command.id)?.item;
     if (!item || item.state !== 'waiting') return;
     const current = item.version ?? 1;
     if (command.version === undefined) {
+      if (current > 1) throw new PaneError(NOTIFY_CHANGED_CODE, 'This question changed since it was first asked. Nothing was sent.', 'Review the new version, then answer again.');
       if (!('answers' in command.answer)) return;
-      throw new PaneError(current > 1 ? NOTIFY_CHANGED_CODE : 'ERR_NOTIFY_INVALID', `That answer has words for each question but doesn't say which version of the card it was typed on${current > 1 ? `, and the card is now version ${current}` : ''}. Nothing was sent.`, 'Review the card, then answer again.');
+      throw new PaneError('ERR_NOTIFY_INVALID', "That answer has words for each question but doesn't say which version of the card it was typed on. Nothing was sent.", 'Review the card, then answer again.');
     }
     if (command.version === current) return;
     throw new PaneError(NOTIFY_CHANGED_CODE, `This question changed: ${item.revision?.by ?? item.source.name} updated it after the version you answered (you saw version ${command.version}, it is now version ${current}). Nothing was sent.`, 'Review the new version, then answer again.');
@@ -2270,7 +2269,7 @@ export class NotifyQueue extends EventEmitter {
         // its answer in its tab, so an orchestrator's ended --relays call only lets go of it.
         // A card held for a move waits for its answer on the other machine, in the moved tab.
         if (entry.item.originKind === 'worker' || this.heldForMove(entry)) {
-          waiter.detach();
+          waiter.resolve(waitingResult(entry.item));
           return;
         }
         // Pane stopping its server ends every call; that isn't the asker leaving (J6).
@@ -2278,13 +2277,10 @@ export class NotifyQueue extends EventEmitter {
       };
       const waiter: Waiter = {
         resolve: (result) => {
-          waiter.detach();
-          resolve(result);
-        },
-        detach: () => {
           clearTimeout(returnTimer);
           signal?.removeEventListener('abort', onAbort);
           if (entry.waiter === waiter) entry.waiter = undefined;
+          resolve(result);
         },
       };
       entry.waiter = waiter;

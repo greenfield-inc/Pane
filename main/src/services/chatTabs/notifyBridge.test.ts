@@ -46,6 +46,26 @@ describe('chat tab prompts in Notify', () => {
     expect(actors).toEqual(['you']);
   });
 
+  it('ends unanswered questions only for the affected tab, including when prompts are disabled', () => {
+    const { queue, settled, actors } = fakeQueue();
+    let enabled = true;
+    const bridge = new ChatTabNotifyBridge({
+      queue, enabled: () => enabled, source: () => ({ name: 'pane', agent: 'Claude' }),
+      sendMessage: () => undefined, answerPermission: () => undefined, answerQuestion: () => undefined,
+    });
+    for (const panelId of ['p1', 'p1:other', 'p10']) bridge.observe({ ...base, panelId, questions: [colour] });
+    bridge.forget('p1');
+    bridge.observe({ ...base, panelId: 'p1:other', status: 'stopped' });
+    enabled = false;
+    bridge.observe({ ...base, panelId: 'p10', questions: [colour] });
+    expect(settled).toEqual([
+      ['chat:p1:1:q1', 'The chat tab closed'],
+      ['chat:p1:other:1:q1', 'The question ended'],
+      ['chat:p10:1:q1', 'The question ended'],
+    ]);
+    expect(actors).toEqual(['pane', 'pane', 'pane']);
+  });
+
   it('asks a single-choice question and answers with the chosen value, or a typed answer in its own words', async () => {
     const { queue, asked } = fakeQueue();
     const answers: unknown[] = [];
@@ -151,7 +171,7 @@ describe('chat tab prompts in Notify', () => {
     asked[0].answer({ answer: 'one' });
     await settle();
     expect(asked).toHaveLength(2);
-    bridge.observe({ ...base, status: 'working', questions: [] });
+    bridge.observe({ ...base, status: 'working', questions: [] }, form.id);
     expect(settled).toEqual([[asked[1].id, 'Answered in the chat']]);
     await settle();
     expect(asked).toHaveLength(2);

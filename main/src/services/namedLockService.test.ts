@@ -142,6 +142,35 @@ describe('NamedLockService', () => {
     });
   });
 
+  it('releases an expired holding without blaming or releasing its successor', async () => {
+    const locks = createService();
+    await locks.acquire({ name: 'build', ttlMs: MINUTE, owner: workerA });
+    const waiting = locks.acquire({ name: 'build', ttlMs: MINUTE, waitMs: 2 * MINUTE, owner: workerB });
+    vi.setSystemTime(Date.now() + MINUTE);
+    expect(locks.release({ name: 'build', owner: workerA })).toMatchObject({ ok: true, released: false });
+    expect(await waiting).toMatchObject({ acquired: true });
+    expect(locks.list()).toMatchObject([{ owner: workerB }]);
+  });
+
+  it('keeps the first waiter in line across a failed handoff write', async () => {
+    const store = new NamedLockStore(createStorePath());
+    const locks = new NamedLockService(store);
+    services.push(locks);
+    await locks.acquire({ name: 'build', ttlMs: MINUTE, owner: workerA });
+    const waiting = locks.acquire({ name: 'build', ttlMs: MINUTE, waitMs: MINUTE, owner: workerB });
+    const write = store.write.bind(store);
+    const failure = vi.spyOn(store, 'write').mockImplementation(records => {
+      if (records.some(lock => lock.owner.panelId === workerB.panelId)) throw new Error('disk full');
+      write(records);
+    });
+    expect(() => locks.release({ name: 'build', owner: workerA })).toThrow('disk full');
+    failure.mockRestore();
+    expect(await locks.acquire({ name: 'build', ttlMs: MINUTE, owner: human })).toMatchObject({ acquired: false });
+    locks.release({ name: 'build', owner: workerA });
+    expect(await waiting).toMatchObject({ acquired: true });
+    expect(store.read()).toMatchObject([{ owner: workerB }]);
+  });
+
   it('wakes a waiting acquire when the holder expires, oldest waiter first', async () => {
     const locks = createService();
     await locks.acquire({ name: 'testing-account', ttlMs: MINUTE, owner: workerA });

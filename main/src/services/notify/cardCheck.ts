@@ -210,7 +210,7 @@ export function checkCard(card: CardFields): CardCheck {
     ...question.choices.flatMap(choice => [...bareIds(choice.label), ...bareIds(choice.detail ?? '')]),
   ]))];
   if (optionIds.length) warnings.push(`Some options name ${optionIds.join(', ')} only by id: say what each is beside it, or name it instead, for a reader who never saw the Session.`);
-  if (!card.summaryPage?.trim() && !(card.links ?? []).some(isHtmlPage)) warnings.push(EXPLAINER_WARNING);
+  if (!/\.html$/iu.test(card.summaryPage?.trim() ?? '') && !(card.links ?? []).some(isHtmlPage)) warnings.push(EXPLAINER_WARNING);
   const agentFacing = agentFacingLinks(card.links);
   if (agentFacing.length) warnings.push(`The card's links are ${agentFacing.length === card.links?.length ? 'all' : 'mostly'} files written for agents (${agentFacing.join(', ')}): attach what the person reviews (PRs, HTML pages, mock-ups, screenshots), and leave briefs, status files, logs and findings notes off unless this decision needs one.`);
   return { warnings };

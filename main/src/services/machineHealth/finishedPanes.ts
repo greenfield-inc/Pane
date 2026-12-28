@@ -91,6 +91,7 @@ const FIRST_CHECK_DELAY_MS = 15 * 60_000;
 export class FinishedPaneMonitor extends EventEmitter {
   private latest: FinishedPane[] | null = null;
   private timer: NodeJS.Timeout | null = null;
+  private archives: Promise<unknown> = Promise.resolve();
   private sweeping: Promise<FinishedPane[]> | null = null;
 
   constructor(private readonly deps: FinishedMonitorDeps) {
@@ -143,7 +144,13 @@ export class FinishedPaneMonitor extends EventEmitter {
   }
 
   /** Archives the named Panes that are still finished and unprotected right now; only those are checked again. */
-  async archive(paneIds: readonly string[], source: CleanupSource): Promise<CleanupRun> {
+  archive(paneIds: readonly string[], source: CleanupSource): Promise<CleanupRun> {
+    const run = this.archives.then(() => this.archiveFinished([...new Set(paneIds)], source));
+    this.archives = run.catch(() => undefined);
+    return run;
+  }
+
+  private async archiveFinished(paneIds: readonly string[], source: CleanupSource): Promise<CleanupRun> {
     const current = new Map((await this.deps.find({ ids: paneIds })).map(pane => [pane.sessionId, pane]));
     const run: CleanupRun = { at: this.deps.now(), source, removed: [], skipped: [], freedBytes: 0 };
     for (const id of paneIds) {

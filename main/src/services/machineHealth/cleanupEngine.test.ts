@@ -58,6 +58,28 @@ describe('CleanupEngine', () => {
     expect(cleanup.history()).toHaveLength(1);
   });
 
+  it('reports no measured savings when the first free space reading failed', async () => {
+    const { cleanup } = engine([item('update-snapshot', 1, folder('old'))], {
+      freeBytes: vi.fn<CleanupDeps['freeBytes']>().mockRejectedValueOnce(new Error('timeout')).mockResolvedValue(50_000),
+    });
+    const run = await cleanup.run({ source: 'schedule', tiers: [1] });
+    expect(run.removed).toHaveLength(1);
+    expect(run.freedBytes).toBe(0);
+  });
+
+  it.each(['pin', 'process'])('keeps a folder when a %s appears during the lock wait', async change => {
+    const leftover = folder('repo/worktrees/old');
+    let locked = false;
+    const { cleanup } = engine([item('archived-pane-folder', 2, leftover, 'p1')], {
+      moveWorktree: async (_, move) => { locked = true; await move(); },
+      protectionOf: async () => locked && change === 'pin' ? 'Pinned' : null,
+      processCwds: async () => locked && change === 'process' ? [leftover] : [],
+    });
+    const run = await cleanup.run({ source: 'ui', tiers: [2], kinds: ['archived-pane-folder'] });
+    expect(run.skipped.map(entry => entry.reason)).toEqual([change === 'pin' ? 'Pinned' : 'A running process is working in this folder.']);
+    expect(existsSync(leftover)).toBe(true);
+  });
+
   it('leaves tier 2 alone on a schedule until its automatic switch is on', async () => {
     const temp = folder('claude-temp/old');
     const { cleanup, settings } = engine([item('agent-temp', 2, temp)]);
