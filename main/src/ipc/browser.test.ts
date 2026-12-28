@@ -206,7 +206,9 @@ function setup(initial: ToolPanel[] = [], options: { cursors?: string[]; held?: 
     // As Chromium does: a page whose window is resized while it is captured never hears the new size.
     sizeHidden: (id, size) => {
       const page = pages.get(id);
-      if (!page || !options.mounted?.includes(id)) return;
+      // SAFETY: browserTab builds every tab's customState as a BrowserPanelState.
+      const state = tabs.find(tab => tab.id === id)?.state.customState as BrowserPanelState | undefined;
+      if (!page || !(options.mounted?.includes(id) || state?.signInPopup)) return;
       const { width, height } = size ?? { width: 1280, height: 800 };
       options.sized?.push(`${width}x${height}`);
       page.window = { width, height };
@@ -852,6 +854,15 @@ describe('browser tabs: the size of a page main hosts', () => {
     };
     return { fixture, page, sized, fill, shoot };
   }
+
+  it('sizes the page of a new tab a page opened to its tab', async () => {
+    const popup = browserTab('popup', 'pane-a');
+    popup.state.customState = { currentUrl: 'https://pay.example/', signInPopup: true };
+    const sized: string[] = [];
+    const fixture = setup([popup], { sized, holds });
+    await fixture.registry.invoke('browser:watch', ['popup', 'host-window', { kind: 'desktop', onScreen: true, width: 640, height: 900 }]);
+    await vi.waitFor(() => expect(sized).toEqual(['640x900']));
+  });
 
   it('gives the page a size that came while it was being captured', async () => {
     const { page, fill, shoot } = await hosted();

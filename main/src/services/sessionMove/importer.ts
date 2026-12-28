@@ -826,6 +826,9 @@ export class MoveImporter {
           delete state.problem;
           delete state.turn;
           state.paused = paused;
+        } else if (tab.type === 'browser') {
+          // A popup's page stays on the source, so here its tab is an ordinary one.
+          delete state.signInPopup;
         }
         if (tab.buffers) {
           const buffers = decodeBoundary(JSON.parse(await fs.promises.readFile(this.receiver.filePath(moveId, tab.buffers), 'utf8')), panelBuffersSchema);
@@ -920,7 +923,8 @@ export class MoveImporter {
     // The tab as it was is saved beside the record first, so a restart can still put it back.
     this.ledger.saveSide(job.status.moveId, panel.id, toJsonObject({
       id: panel.id, sessionId: panel.sessionId, type: panel.type, title: panel.title,
-      customState: panel.state.customState ?? {}, metadata: panel.metadata ?? {},
+      // A popup's page closes with its tab, which comes back as an ordinary one.
+      customState: { ...panel.state.customState, signInPopup: undefined }, metadata: panel.metadata ?? {},
     }));
     this.journal(job, `tab ${panel.title}`, { kind: 'putBackPanel', panelId: panel.id });
     if (this.tabs.isTerminalInitialized(panel.id)) await this.tabs.destroyTerminal(panel.id).catch(() => undefined);

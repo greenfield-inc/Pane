@@ -117,6 +117,11 @@ class PanelManager {
         databaseService.deletePanel(panel.id);
         return;
       }
+      // The page a popup's tab held ended with the last run, however that ended: it is an ordinary tab now.
+      if (panel.type === 'browser' && panel.state?.customState && 'signInPopup' in panel.state.customState) {
+        panel.state.customState = { ...panel.state.customState, signInPopup: undefined };
+        databaseService.updatePanel(panel.id, { state: panel.state });
+      }
       // Cache the panel
       this.panels.set(panel.id, panel);
     });
@@ -400,6 +405,8 @@ class PanelManager {
         if (current?.driver && !('driver' in update)) customState = { ...customState, driver: current.driver };
         if (current?.pageSize && !('pageSize' in update)) customState = { ...customState, pageSize: current.pageSize };
         if (current?.agentUse && !('agentUse' in update)) customState = { ...customState, agentUse: current.agentUse };
+        // The page that opened the tab is only for its first load: a save without it follows that load.
+        if (current?.openedFrom && !('openedFrom' in update)) customState = { ...customState, openedFrom: undefined };
         updates = { ...updates, state: { ...updates.state, customState } };
       } else if (panel.type === 'chat' && updates.state?.customState) {
         // A chat tab's state belongs to the host's chat runtime (commitChatTab);

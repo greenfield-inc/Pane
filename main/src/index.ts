@@ -197,14 +197,14 @@ import { PowerSaveManager } from './services/powerSaveManager';
 import { warmShellPath } from './utils/shellPath';
 import { routeWebviewPopups } from './services/webviewPopups';
 import { chromeUserAgent } from './services/browser/chromeUserAgent';
-import { closeHostedPagesWithWindow, isBrowserPageHost, popupTabFor, refuseSignIn, resumeHostingPages } from './services/browser/browserHost';
+import { closeHostedPagesWithWindow, isBrowserPageHost, popupTabFor, refuseSignIn, resumeHostingPages, setBrowserTabsQuitting } from './services/browser/browserHost';
 import { openExternalUrl } from './utils/openExternalUrl';
 import { offerAppLink, openOfferedAppLink } from './services/browser/appLinks';
 import { PaneError, paneErrorText } from '../../shared/paneError';
 import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
 import type { PaneWebviewContext } from './core/runtime';
 import { DOCS_BROWSER_PARTITION } from '../../shared/constants/browserPartitions';
-import { hardenWebviewPreferences } from './services/webviewPreferences';
+import { hardenWebviewPreferences, readWebviewReferrer } from './services/webviewPreferences';
 import { approvalPagePreferences, confineApprovalPage, isApprovalPageWebview } from './services/approvalPageRules';
 import { approvalPageSession, registerApprovalPageIpc } from './services/approvalPageSession';
 import { closeInlineDevTools, openInlineDevTools, resizeInlineDevTools } from './services/browser/browserPanelHost';
@@ -241,6 +241,10 @@ const registeredPartitions = new Set<string>();
 let shutdownInProgress = false;
 // On macOS, closing the window hides it unless Pane is quitting.
 let appIsQuitting = false;
+function setQuitting(value: boolean): void {
+  appIsQuitting = value;
+  setBrowserTabsQuitting(value);
+}
 // A logout, a shutdown or a kill: Pane asks nothing and ends as fast as it can.
 let systemIsEnding = false;
 let mainWindowRevealed = false;
@@ -906,6 +910,7 @@ async function createWindow() {
   // Security and opacity hook for every webview tag, including the docs dialog
   mainWindow.webContents.on('will-attach-webview', (_event, webPreferences, params) => {
     hardenWebviewPreferences(webPreferences);
+    readWebviewReferrer(params);
     // An approval page (D-680): scripts on, walled off, with Pane's own preload in an isolated world.
     if (isApprovalPageWebview(params)) approvalPagePreferences(webPreferences, __dirname);
   });
@@ -1807,7 +1812,7 @@ if (launchRemoteSetup) {
   nativeAutoUpdater.on('before-quit-for-update', () => {
     quitController.approve();
     // Squirrel closes every window before it installs an update.
-    if (process.platform === 'darwin') appIsQuitting = true;
+    if (process.platform === 'darwin') setQuitting(true);
   });
   onQuitWithoutAsking(() => quitController.approve());
 
@@ -2115,7 +2120,7 @@ if (launchRemoteSetup) {
   }
   if (!quitController.request()) return;
   shutdownInProgress = true;
-  appIsQuitting = true;
+  setQuitting(true);
   flushWindowState?.();
   logToFile('shutdown started');
 
@@ -2148,7 +2153,7 @@ if (launchRemoteSetup) {
     if (choice === 0) {
       // User chose to wait - reset guard and cancel quit
       shutdownInProgress = false;
-      appIsQuitting = false;
+      setQuitting(false);
       quitController.cancel();
       cancelRestartToUpdate();
       return;

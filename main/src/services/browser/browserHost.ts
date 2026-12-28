@@ -1,10 +1,10 @@
 import { app, BrowserWindow, ipcMain, session, webContents, type WebContents } from 'electron';
 import { hasHeadlessDaemonLaunchArg } from '../../utils/runtimeMode';
 import { SHARED_BROWSER_PARTITION } from '../../../../shared/constants/browserPartitions';
-import { BROWSER_PASSKEY_FAILED_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, type BrowserTabNotice, type StoppedSignIn } from '../../../../shared/types/browser';
+import { BROWSER_PAGE_DRAWN_CHANNEL, BROWSER_PASSKEY_FAILED_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, type BrowserTabNotice, type StoppedSignIn } from '../../../../shared/types/browser';
 import path from 'path';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
-import { hardenWebviewPreferences } from '../webviewPreferences';
+import { hardenWebviewPreferences, openedFromSchema } from '../webviewPreferences';
 import type { BrowserPanelState } from '../../../../shared/types/panels';
 import { getPaneWebviewContextMap } from '../../core/runtime';
 import type { PaneCommandRegistry } from '../../daemon/commandRegistry';
@@ -84,6 +84,14 @@ export function closeHostedPagesWithWindow(platform: NodeJS.Platform = process.p
 /** Pane has a window again (a test opens one after closing another): main may host pages again. */
 export function resumeHostingPages(): void {
   hostingEnded = false;
+}
+
+/** Pane is quitting, so its windows close under their pages. */
+let quitting = false;
+
+/** Pane starts to quit, or the person cancelled it: a new tab whose window goes with Pane is still there next time. */
+export function setBrowserTabsQuitting(value: boolean): void {
+  quitting = value;
 }
 
 /** Browser tabs as this computer's main process has them: the panel store and the pages its window registered. */
@@ -256,6 +264,8 @@ const hostedPages = new Map<string, BrowserWindow>();
 
 /** Sign-in popups that became tabs, by tab: each one's hidden window, still linked to its opener. */
 const popupPages = new Map<string, BrowserWindow>();
+/** The pages of new tabs, which every screen draws as a picture, so their menus open inside them (drawnPickers.ts). */
+const newTabPages = new WeakSet<WebContents>();
 
 /** The tab each sign-in popup's tab came from, for as long as both are linked. */
 const popupOpeners = new Map<string, string>();
@@ -297,23 +307,28 @@ function failPasskeyPrompts(): void {
     const url = (opener ?? sender).getURL();
     if (tab) refuseSignIn(tab.panelId, hostOf(url), url, 'passkey');
   });
+  ipcMain.handle(BROWSER_PAGE_DRAWN_CHANNEL, ({ sender }) => newTabPages.has(sender));
 }
 
 /**
- * How a sign-in popup from `opener` opens: as a tab beside it when nobody would see a window on this
- * computer (another device watches the opener, or there is no window), else undefined.
+ * How a page `opener` opened becomes a tab beside it: always where Chrome opens a tab, and for a
+ * sign-in popup when nobody would see a window on this computer (another device watches the opener,
+ * or there is no window). Else undefined, also for a tab of another computer this window shows: its
+ * tabs live there, and the page (with any form data) stays here, in a window.
  */
-export function popupTabFor(opener: { panelId: string }): ((request: PopupTabRequest) => WebContents) | undefined {
+export function popupTabFor(opener: { panelId: string }, asTab: boolean): ((request: PopupTabRequest) => WebContents) | undefined {
   if (!popupHost) return undefined;
+  if (asTab) return panelManager.getPanel(opener.panelId) ? openPopupTab : undefined;
   return remotelyWatched.has(opener.panelId) || !popupHost.getMainWindow() ? openPopupTab : undefined;
 }
 
 /**
- * Opens a sign-in popup as a tab beside its opener. Its page is the one Chromium made for the popup,
- * in a hidden window here, so it keeps its opener and can report the sign-in back; every screen
- * streams it. The tab closes when the popup closes itself or its opener goes.
+ * Opens a sign-in popup, or a new tab that needs the page Chromium made for it, as a tab beside its
+ * opener. That page lives in a hidden window here, so it keeps its opener and any form data it was
+ * sent; every screen streams it. The tab closes when the page closes itself, a sign-in popup's also
+ * when its opener goes. Only its address is saved: after a restart the tab loads that, without the form.
  */
-function openPopupTab({ url, options, opener, openerUrl }: PopupTabRequest): WebContents {
+function openPopupTab({ url, options, opener, openerUrl, asTab }: PopupTabRequest): WebContents {
   const webPreferences = { ...options.webPreferences };
   hardenWebviewPreferences(webPreferences);
   const window = new BrowserWindow({
@@ -326,9 +341,10 @@ function openPopupTab({ url, options, opener, openerUrl }: PopupTabRequest): Web
     webPreferences,
   });
   const page = window.webContents;
+  if (asTab) newTabPages.add(page);
   let tabId: string | undefined;
   const closeTab = () => {
-    if (!tabId) return;
+    if (!tabId || (asTab && quitting)) return;
     popupPages.delete(tabId);
     // Every screen goes back to the opener, where the sign-in reported back (or its line shows).
     void popupHost?.commandRegistry.invoke('panels:delete', [tabId])
@@ -336,7 +352,7 @@ function openPopupTab({ url, options, opener, openerUrl }: PopupTabRequest): Web
       .catch(() => undefined);
   };
   window.once('closed', closeTab);
-  routeHiddenPage(page, {
+  routeHiddenPage(page, asTab ? {} : {
     // A sign-in the popup reaches that refuses apps closes the popup; its opener says so, offering
     // the opener's page, since the popup's own page needs its opener.
     refuseSignIn: ({ site }) => {
@@ -344,8 +360,8 @@ function openPopupTab({ url, options, opener, openerUrl }: PopupTabRequest): Web
       if (!window.isDestroyed()) window.close();
     },
   });
-  let title = 'Sign in';
-  try { title = new URL(url).host || title; } catch { /* about:blank until the sign-in script navigates it */ }
+  let title = asTab ? 'New tab' : 'Sign in';
+  try { title = new URL(url).host || title; } catch { /* about:blank until its opener navigates it */ }
   const customState: BrowserPanelState = { currentUrl: url, signInPopup: true };
   void panelManager.createPanel({
     sessionId: opener.sessionId,
@@ -366,6 +382,8 @@ function openPopupTab({ url, options, opener, openerUrl }: PopupTabRequest): Web
     popupOpeners.set(panel.id, opener.panelId);
     registerPage(page, { panelId: panel.id, sessionId: opener.sessionId });
     rememberUrl(page, panel.id);
+    // The page may have moved on (a blank tab its opener filled in) before the tab was there to remember it.
+    saveUrl(panel.id, page.getURL());
   }).catch(error => {
     console.warn('[browser] A sign-in popup could not open as a tab:', error);
     if (!window.isDestroyed()) window.destroy();
@@ -375,11 +393,13 @@ function openPopupTab({ url, options, opener, openerUrl }: PopupTabRequest): Web
 
 /** The tab remembers where its page went, as a tab in a window does, so waking it returns there. */
 function rememberUrl(page: WebContents, panelId: string): void {
-  page.on('did-navigate', (_event, pageUrl) => {
-    const current = panelManager.getPanel(panelId);
-    if (!current) return;
-    void panelManager.updatePanel(panelId, { state: { ...current.state, customState: { ...decodeOptionalBoundary(current.state.customState, boundary.jsonObject), currentUrl: pageUrl } } }).catch(() => undefined);
-  });
+  page.on('did-navigate', (_event, pageUrl) => saveUrl(panelId, pageUrl));
+}
+
+function saveUrl(panelId: string, pageUrl: string): void {
+  const current = panelManager.getPanel(panelId);
+  if (!current) return;
+  void panelManager.updatePanel(panelId, { state: { ...current.state, customState: { ...decodeOptionalBoundary(current.state.customState, boundary.jsonObject), currentUrl: pageUrl, openedFrom: undefined } } }).catch(() => undefined);
 }
 
 /**
@@ -390,8 +410,8 @@ function rememberUrl(page: WebContents, panelId: string): void {
 function routeHiddenPage(page: WebContents, overrides: Partial<Pick<Parameters<typeof routeWebviewPopups>[1], 'refuseSignIn'>> = {}): void {
   routeWebviewPopups(page, {
     contextOf: id => getPaneWebviewContextMap().get(id),
-    openBrowserTab: ({ url, sourceSessionId }) => {
-      const customState: BrowserPanelState = { currentUrl: url, isPopup: true };
+    openBrowserTab: ({ url, referrer, sourceSessionId }) => {
+      const customState: BrowserPanelState = { currentUrl: url, isPopup: true, openedFrom: { ...referrer, to: url } };
       void panelManager.createPanel({ sessionId: sourceSessionId, type: 'browser', title: hostOf(url), initialState: { customState }, metadata: { openPlacement: 'split' }, activate: true, announceActivation: true })
         .catch(error => console.warn('[browser] A hidden page\'s new tab did not open:', error));
     },
@@ -446,7 +466,7 @@ function hostPage(panelId: string): WebContents | undefined {
   if (existing && !existing.isDestroyed()) return existing.webContents;
   const panel = panelManager.getPanel(panelId);
   if (!panel) return undefined;
-  const state = decodeOptionalBoundary(panel.state.customState, boundary.object({ currentUrl: boundary.optional(boundary.string), pageSize: boundary.optional(boundary.object({ width: boundary.number, height: boundary.number })) }));
+  const state = decodeOptionalBoundary(panel.state.customState, boundary.object({ currentUrl: boundary.optional(boundary.string), pageSize: boundary.optional(boundary.object({ width: boundary.number, height: boundary.number })), openedFrom: boundary.optional(openedFromSchema) }));
   const webPreferences = { partition: SHARED_BROWSER_PARTITION };
   hardenWebviewPreferences(webPreferences);
   const size = state?.pageSize ?? HIDDEN_PAGE;
@@ -467,6 +487,7 @@ function hostPage(panelId: string): WebContents | undefined {
   rememberUrl(window.webContents, panelId);
   // A tab with no address yet has an empty page, as it does in the window.
   const url = state?.currentUrl || 'about:blank';
-  void window.loadURL(url).catch(error => console.warn(`[browser] A held tab's hidden page did not load ${url}:`, error));
+  const httpReferrer = state?.openedFrom?.to === url ? state.openedFrom : undefined;
+  void window.loadURL(url, httpReferrer && { httpReferrer }).catch(error => console.warn(`[browser] A held tab's hidden page did not load ${url}:`, error));
   return window.webContents;
 }

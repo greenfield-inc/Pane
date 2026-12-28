@@ -10,6 +10,7 @@ import { usageManager } from '../services/usage/usageManager';
 import { MachineConnections } from '../services/machineConnections';
 import { remotePaneClientController } from './client/remotePaneClient';
 import { setMemberMachines } from '../ipc/notify';
+import { setBrowserTabsQuitting } from '../services/browser/browserHost';
 
 let startup: ReturnType<typeof startHeadlessHost> | undefined;
 let shutdownInProgress = false;
@@ -50,6 +51,7 @@ async function shutdown(exitCode: number): Promise<void> {
   }
 
   shutdownInProgress = true;
+  setBrowserTabsQuitting(true);
   try {
     // A failed start already stopped the services it opened.
     const host = await startup?.catch(() => undefined);
