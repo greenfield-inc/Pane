@@ -967,6 +967,11 @@ export type NotifyMachines = Pick<MachineConnections, 'subscribe' | 'list' | 're
 /** The saved machines, for typing an answer into a remote Session member's tab. */
 let memberMachines: NotifyMachines | null = null;
 
+/** Headless hosts deliver answers to Session members without mirroring every machine's inbox. */
+export function setMemberMachines(machines: NotifyMachines | null): void {
+  memberMachines = machines;
+}
+
 /** The host channel that types an owed answer into one of its tabs, for a Session on another computer. */
 const NOTIFY_TYPE_INTO_TAB = 'notify:type-into-tab';
 
@@ -1021,7 +1026,7 @@ export function prepareNotifyForQuit(): void {
  * that machine's own connection, for as long as the connections run. Call after `registerNotifyHandlers`.
  */
 export function followSavedMachines(machines: NotifyMachines): void {
-  memberMachines = machines;
+  setMemberMachines(machines);
   followMachines?.(machines);
 }
 

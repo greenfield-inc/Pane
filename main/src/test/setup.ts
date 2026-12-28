@@ -151,6 +151,7 @@ export const panelManager = {
   getPanel: vi.fn(),
   getPanelsForSession: vi.fn((): ToolPanel[] => []),
   updatePanel: vi.fn(),
+  setProgress: vi.fn(),
   commitPaused: vi.fn(),
   updateCommand: vi.fn(),
   commitProgramResume: vi.fn(async () => {}),

@@ -871,7 +871,10 @@ numeric generation/epoch cursor.
 
 What each line means under follow (the JSON \`kind\` is in parentheses):
 
-- REPORT (\`agent.report\`): a worker ran \`runpane report\`. This is the
+- PROGRESS (\`agent.progress\`): a worker ran \`runpane report --state working --summary "<line>"\`.
+  Read the latest line in \`agents status\` or \`sessions overview\`. Only a watch
+  listing \`agent.progress\` receives it. Keep waiting for the result.
+- REPORT (\`agent.report\`): a worker sent its result. This is the
   completion signal. It arrives at once and skips the batch, carrying the
   state (ready, blocked, failed, or done), PR number, head commit, summary,
   and a blocked worker's question. Read the full report with

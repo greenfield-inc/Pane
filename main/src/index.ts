@@ -170,11 +170,10 @@ import { SessionGroupSync } from './services/sessionGroupSync';
 import { sessionGroupStore } from './services/sessionGroups';
 import { profileSync } from './ipc/profiles';
 import { startSecretLeases } from './services/secretLeaseRuntime';
-import { MachineConnections, remoteMachineAccess } from './services/machineConnections';
+import { MachineConnections } from './services/machineConnections';
 import { MachineMirror } from './services/machineMirror';
 import { readTailscaleStatus, tailnetLoginMatches, tailnetRelayKey } from './services/tailnetMachines';
 import { MACHINE_MIRROR_FOLDER } from '../../shared/types/machineMirror';
-import { RemoteMemberEvents } from './services/remoteMemberEvents';
 import { registerMachineConnectionHandlers } from './ipc/machineConnections';
 import { registerComputerScreenHandlers } from './ipc/computerScreens';
 import { ComputerScreens } from './services/computerScreens';
@@ -1612,10 +1611,7 @@ async function initializeServices() {
   machineConnections = new MachineConnections({
     configManager,
     invokeLocal: (channel, args) => commandRegistry.invoke(channel, args),
-    routes: {
-      prepare: (route) => remotePaneClientController.prepareRoute(route),
-      saveReport: (computerId, routeId, report) => remotePaneClientController.saveRoutesReport(computerId, routeId, report),
-    },
+    routes: remotePaneClientController,
     // D-500: a saved computer is yours when its Tailscale owner is this computer's Tailscale login.
     ownership: {
       check: (tailnet) => tailnetLoginMatches(tailnet, readTailscaleStatus),
@@ -1662,17 +1658,7 @@ async function initializeServices() {
   powerMonitor.on('resume', () => { machines.resume(); activity.wake(); });
   // The Notify inbox, badge and tray count cover every saved machine, in any mode.
   followSavedMachines(machineConnections);
-  // A Session's members on saved machines: their reports reach this computer's journal and overview.
-  const sessionsManager = services.orchestrationSessionManager;
-  if (sessionsManager && services.workspaceJournal) {
-    const remoteMembers = new RemoteMemberEvents({
-      machines: { subscribe: listener => machines.subscribe(listener), invoke: (machineId, channel, args) => machines.invokeOn(machineId, channel, args) },
-      journal: services.workspaceJournal,
-      members: sessionsManager,
-    });
-    remoteMembers.start();
-    sessionsManager.setRemoteMachines(remoteMachineAccess(machines));
-  }
+  machines.followSessionMembers(services);
 
   // Read before the first identity lookup overwrites it, so the renderer can
   // tell when the desktop id changed since the last launch.
