@@ -8,7 +8,7 @@ import { commandOf, type PanelLayoutNode, type SessionPanelLayout, type Terminal
 import { panelApi, toolPanelRequest } from '../services/panelApi';
 import { computerOf, computerScreens, isMinimized, rememberComputer, useComputerScreens } from '../stores/computerScreens';
 import { confirmTerminalClose } from './terminalClose';
-import { isArchivedOrchestrationSession, useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
+import { isArchivedOrchestrationSession, sessionConversationId, useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { isProfilesEnabled, isTodosEnabled, useConfigStore } from '../stores/configStore';
 import { readPaneLayout, rememberPaneLayout } from '../utils/paneLayoutMemory';
 import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
@@ -549,6 +549,9 @@ export function SessionWorkspacePanels({
   const dockId = terminal?.id;
   useEffect(() => {
     if (!activationRequest || !loaded) return;
+    // The Session has moved to another conversation (Switch to chat): this waits for the layout that has it.
+    const conversation = sessionConversationId(sessionId);
+    if (conversation && conversation !== agentPanelId) return;
     const store = usePanelStore.getState();
     store.clearActivationRequest(sessionId);
     const current = store.layouts[sessionId];
@@ -672,7 +675,7 @@ export function SessionWorkspacePanels({
     } catch {
       setError('Could not open the tool. Please try again.');
     }
-  }, [sessionId, placeholderId, applyLayout, commitLayout, withPlaceholderFor]);
+  }, [sessionId, placeholderId, applyLayout, commitLayout, withPlaceholderFor, agentPanelId]);
 
   // What the open split shows in a Session with nothing on its right.
   const emptySide = useMemo(

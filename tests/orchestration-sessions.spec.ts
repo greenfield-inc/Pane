@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { installElectronApiMock, gotoApp } from './electronApiMock';
 import { holdTerminalLoading } from './heldTerminal';
 import { dismissStartupDialogs, dragSessionOntoTile, expectEvenRows, installSessionsFixture, layoutBox, paneFixture, ROW_MARK_VIEWS, rowMarkColumns, sessionFixture, sessionRowParts, triggerFixture, waitingApprovals, type UiPaneOverviewFixture, type UiSessionFixture } from './orchestrationSessionsFixture';
-import type { JsonObject } from '../shared/validation/boundaryDecoder';
+import type { JsonObject, JsonValue } from '../shared/validation/boundaryDecoder';
 import type { PanelActivationRequest, PanelLayoutNode, SessionPanelLayout, ToolPanel } from '../shared/types/panels';
 import type { TailnetMachine } from '../shared/types/workspaceAccess';
 import { QUOTES, quoteForDay } from '../frontend/src/utils/dailyQuote';
@@ -2901,6 +2901,56 @@ test('a tiled Session has one header row, with its name, "+" and close, and no t
   await expect.poll(() => tabNames(sideStrip(page))).toEqual(['Browser']);
   await expect(headers.first().getByRole('button', { name: 'Add tool', exact: true })).toHaveCount(0);
 });
+
+for (const moved of [false, true]) {
+  test(`Switch to chat that can't finish loses neither tab: the one that isn't the conversation is on the right (the Session ${moved ? 'moved' : 'did not move'} to the chat)`, async ({ page }) => {
+    const chat = { ...chatAgent, id: 'switched-chat', title: 'Plan demo, switched', metadata: { createdAt: new Date(0).toISOString(), lastActiveAt: new Date(0).toISOString(), position: 0, replacesPanelId: '__orchestration_panel_plans_claude' } };
+    await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString())], [], { initialPanels: [terminalAgent], initialConfig: { todosEnabled: false, chatTabsEnabled: true } });
+    await page.addInitScript(({ chat, moved }) => {
+      let adopted = false;
+      type Session = { panelIds: JsonObject };
+      type Answer = { data: { session: Session; sessions: Session[] } };
+      const onChat = (session: Session) => ({ ...session, panelIds: { ...session.panelIds, claude: chat.id } });
+      // SAFETY: the Session fixture serves these two reads with `data` of these shapes.
+      const sessions = (window as typeof window & { electronAPI: { orchestrationSessions: Record<'get' | 'list', (input: JsonValue) => Promise<Answer>> } }).electronAPI.orchestrationSessions;
+      const { get, list } = sessions;
+      sessions.get = async input => {
+        const answer = await get(input);
+        return adopted ? { ...answer, data: { ...answer.data, panel: chat, session: onChat(answer.data.session) } } : answer;
+      };
+      sessions.list = async input => {
+        const answer = await list(input);
+        return adopted ? { ...answer, data: { ...answer.data, sessions: answer.data.sessions.map(onChat) } } : answer;
+      };
+      const view = { panelId: chat.id, agent: 'claude', generation: 1, status: 'idle', canAttachImages: false, controls: [], commands: [], permissions: [], questions: [], queue: [], messageCount: 0,
+        transcript: { panelId: chat.id, generation: 1, revision: 0, start: 0, messages: [] } };
+      Object.assign(window.electronAPI, { chatTab: {
+        agents: async () => [{ id: 'claude', label: 'Claude Code', icon: 'claude', source: 'config', installed: true, fullAccess: 'agent', switchFromTerminal: { ok: true } }],
+        get: async () => view, history: async () => [], conversations: async () => [], files: async () => [], receipt: async () => undefined,
+        onEvent: () => () => undefined, onState: () => () => undefined,
+        switch: async () => {
+          // SAFETY: the fixtures add these controls before the app loads.
+          const mock = (window as typeof window & { __paneTestElectronMock: { emitPanelCreated: (panel: JsonObject) => void; emitOrchestrationChanged: () => void } }).__paneTestElectronMock;
+          mock.emitPanelCreated(chat);
+          adopted = moved;
+          if (moved) mock.emitOrchestrationChanged();
+          return { panelId: chat.id, terminalKept: true, outcome: 'known', reason: 'The other tab could not be closed.' };
+        },
+      } });
+    }, { chat, moved });
+    await gotoApp(page);
+    await page.getByTestId('orchestration-session-plans').click();
+    await expectChatAlone(page);
+    await page.getByRole('button', { name: 'Plan demo', exact: true }).last().click();
+    await page.getByRole('menuitem', { name: 'Switch to chat…' }).click();
+    await page.getByRole('dialog', { name: 'Switch to chat' }).getByRole('button', { name: 'Switch to chat' }).click();
+    await expect(page.getByText('Both tabs stayed open')).toBeVisible();
+    await page.keyboard.press('Escape');
+    const [left, right] = moved ? ['Plan demo, switched', 'Plan demo · Claude Code'] : ['Plan demo · Claude Code', 'Plan demo, switched'];
+    await expect(page.locator('[data-panel-group-id]').first().getByRole('tabpanel', { name: left })).toBeVisible();
+    await expect.poll(() => tabNames(sideStrip(page))).toEqual([right]);
+  });
+}
 
 /** The base mock's machine controls (T-45): another machine's events, navigation memory and host switches. */
 type MachinesMock = {

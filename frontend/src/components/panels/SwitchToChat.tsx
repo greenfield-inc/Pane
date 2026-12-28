@@ -5,7 +5,7 @@ import { useChatAgents } from '../../stores/chatAgentsStore';
 import { isChatTabsEnabled, useConfigStore } from '../../stores/configStore';
 import { useHotkey } from '../../hooks/useHotkey';
 import { useNavigationStore } from '../../stores/navigationStore';
-import { sessionConversationId } from '../../stores/orchestrationSessionStore';
+import { sessionConversationId, useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
 import { usePanelStore } from '../../stores/panelStore';
 import { useErrorStore } from '../../stores/errorStore';
 import { Button } from '../ui/Button';
@@ -36,7 +36,8 @@ export function SwitchToChatDialog({ panel, isOpen, onClose }: { panel: ToolPane
       close();
       // The chat tab may already be in front, and this dialog goes with the terminal's tab: say why both stay app-wide.
       if (result.terminalKept) {
-        // In a Session the conversation has no tab row: the tab that isn't it shows on the right.
+        // In a Session the conversation has no tab row: the tab that isn't it shows on the right. The Session may have only just moved.
+        if (sessionConversationId(panel.sessionId)) await useOrchestrationSessionStore.getState().refresh();
         const conversation = sessionConversationId(panel.sessionId);
         if (conversation) usePanelStore.getState().requestActivation({ sessionId: panel.sessionId, panelId: conversation === panel.id ? result.panelId : panel.id });
       }
