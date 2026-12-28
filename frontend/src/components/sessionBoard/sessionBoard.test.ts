@@ -31,6 +31,20 @@ function board(facts: Partial<OrchestrationSessionOverview>, approvals: NotifyIt
 }
 
 describe('the step a piece of work is on', () => {
+  it('shows a new progress line when a worker takes up work after its last result', () => {
+    const worker = pane('a', 'Checkout', 'idle', report('a', 'done', '10:00'));
+    worker.panels[0].progress = 'Testing 9 of 21';
+    const result = board({ panes: [worker] });
+    expect(result.work[0].waitsOn).toBe('agent');
+    expect(boardRowNote(result.work[0])).toBe('Testing 9 of 21 · No PR yet');
+  });
+
+  it('keeps a failure visible when a different tab has progress', () => {
+    const worker = pane('a', 'Checkout', 'idle', report('a', 'failed', '10:00'));
+    worker.panels.push({ panelId: 'other', title: 'Tests', state: 'idle', initialized: true, progress: 'Testing' });
+    expect(board({ panes: [worker] }).stuck).toMatchObject([{ name: 'Checkout' }]);
+  });
+
   it('follows its pull request: none is Build, unpassed checks Test, passed checks Review, merged Done', () => {
     const result = board({ panes: [
       pane('a', 'Gift cards', 'working'),

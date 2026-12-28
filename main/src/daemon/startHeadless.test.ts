@@ -45,11 +45,11 @@ it('follows remote Session members through credential changes until headless shu
   inbox.attach(journal);
   let access: RemoteMachineAccess | undefined;
   const sessions: Pick<OrchestrationSessionManager, 'on' | 'off' | 'approvalSession' | 'approvalSessionRecord' |
-    'setRemoteMachines' | 'remoteMember' | 'remoteMemberPaneIds' | 'remoteCursor' | 'saveRemoteCursor'> = {
+    'setRemoteMachines' | 'remoteMember' | 'remoteMemberPaneIds' | 'remoteCursor' | 'saveRemoteCursor' | 'notifyPaneOverview'> = {
     on: vi.fn(), off: vi.fn(), approvalSession: vi.fn(), approvalSessionRecord: vi.fn(),
     setRemoteMachines: (value: RemoteMachineAccess | undefined) => { access = value; },
     remoteMember: id => id === 'build' ? { machine, sessionId: 'hub', ...pane } : undefined,
-    remoteMemberPaneIds: () => ['build'], remoteCursor: vi.fn(), saveRemoteCursor: vi.fn(),
+    remoteMemberPaneIds: () => ['build'], remoteCursor: vi.fn(), saveRemoteCursor: vi.fn(), notifyPaneOverview: vi.fn(),
   };
   const commandRegistry = new PaneCommandRegistry();
   const notify = registerNotifyHandlers(ipcMain, {

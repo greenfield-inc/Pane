@@ -1870,8 +1870,8 @@ export class OrchestrationSessionManager extends EventEmitter {
     this.pullRequestOf = pullRequestOf;
   }
 
-  /** A member Pane's pull request or its checks changed: the overviews that show the Pane read again. */
-  notifyPullRequest(paneId: string): void {
+  /** A member Pane changed. Refresh every open overview that shows it. */
+  notifyPaneOverview(paneId: string): void {
     for (const session of this.store.memberships()) {
       if (!session.archived && session.associations.some(association => association.paneId === paneId)) this.emit('overview-updated', { sessionId: session.id });
     }
@@ -3103,6 +3103,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         initialized: initialized || customState.isInitialized === true,
         lastActivityAt: snapshot?.lastActivityTime,
       };
+      if (panel.progress) overview.progress = panel.progress;
       const report = panelOverviewReport(panel);
       if (report) overview.report = report;
       return overview;

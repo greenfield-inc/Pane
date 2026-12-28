@@ -10,7 +10,7 @@ import { workspaceEntrySchema } from './workspaceJournalSchema';
  * The entries a member Pane's machine sends to a Session on another computer. `agent.busy` clears
  * a blocked item once the worker moves on, as it does for a local Pane.
  */
-export const REMOTE_MEMBER_KINDS: ReadonlySet<RunpaneWorkspaceEntryKind> = new Set<RunpaneWorkspaceEntryKind>(['agent.report', 'agent.blocked', 'agent.busy', 'panel.exited']);
+export const REMOTE_MEMBER_KINDS: ReadonlySet<RunpaneWorkspaceEntryKind> = new Set<RunpaneWorkspaceEntryKind>(['agent.report', 'agent.progress', 'agent.blocked', 'agent.busy', 'panel.exited']);
 
 /** Journal resets one catch-up follows (a truncated cursor, then a new epoch) before it gives up until the next connect. */
 const MAX_RESETS = 3;
@@ -30,6 +30,7 @@ export interface RemoteMemberEventsDeps {
   members: {
     remoteMember(paneId: string): { machine: OrchestrationMemberMachine } | undefined;
     remoteMemberPaneIds(machineId: string): string[];
+    notifyPaneOverview(paneId: string): void;
     /** Where the machine's next catch-up starts: the newest entry recorded from it. */
     remoteCursor(machineId: string): JournalPosition | undefined;
     saveRemoteCursor(machineId: string, cursor: JournalPosition): void;
@@ -79,7 +80,15 @@ export class RemoteMemberEvents {
   start(): () => void {
     const unsubscribe = this.deps.machines.subscribe(event => {
       if (event.type === 'resync' && event.machineId !== LOCAL_MACHINE_ID) void this.catchUp(event.machineId);
-      if (event.type !== 'event' || event.channel !== 'workspace:entry' || event.machineId === LOCAL_MACHINE_ID) return;
+      if (event.type !== 'event' || event.machineId === LOCAL_MACHINE_ID) return;
+      if (event.channel === 'panel:updated') {
+        const panel = decodeOptionalBoundary(event.args[0], boundary.object({ sessionId: boundary.string }));
+        if (panel && this.deps.members.remoteMember(panel.sessionId)?.machine.id === event.machineId) {
+          this.deps.members.notifyPaneOverview(panel.sessionId);
+        }
+        return;
+      }
+      if (event.channel !== 'workspace:entry') return;
       const [rawEntry, rawEpoch] = event.args;
       const entry = decodeOptionalBoundary(rawEntry, workspaceEntrySchema);
       const epoch = decodeOptionalBoundary(rawEpoch, boundary.string);
@@ -115,6 +124,8 @@ export class RemoteMemberEvents {
         this.rerun.delete(machineId);
         try {
           const paneIds = this.deps.members.remoteMemberPaneIds(machineId);
+          // The member's current line may have changed or cleared while disconnected.
+          for (const paneId of paneIds) this.deps.members.notifyPaneOverview(paneId);
           if (paneIds.length) await this.readBacklog(machineId, paneIds);
         } catch {
           if (this.stopped) return;
@@ -146,7 +157,8 @@ export class RemoteMemberEvents {
         timeoutMs: 0,
         limit: PAGE,
         paneIds,
-        kinds: [...REMOTE_MEMBER_KINDS],
+        // Progress is live only. Older machines reject a backlog request that names the new kind.
+        kinds: [...REMOTE_MEMBER_KINDS].filter(kind => kind !== 'agent.progress'),
       }]), waitResultSchema);
       // The host can shut down while a journal read is in flight.
       if (this.stopped) return;
@@ -183,6 +195,7 @@ export class RemoteMemberEvents {
       source: entry.source,
       reason: entry.reason,
       exitCode: entry.exitCode,
+      progress: entry.progress,
       report: entry.report,
       screenLines: entry.screenLines,
       machine: { id: machineId, label: member.machine.label, epoch, gen: entry.gen },

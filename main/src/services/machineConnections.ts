@@ -817,6 +817,7 @@ const panelOverviewSchema: BoundarySchema<OrchestrationPanelOverview> = boundary
   initialized: boundary.boolean,
   lastActivityAt: boundary.optional(boundary.string),
   missing: boundary.optional(boundary.boolean),
+  progress: boundary.optional(boundary.string),
   report: boundary.optional(boundary.object({ ...agentReportFields, data: boundary.optional(boundary.jsonObject) })),
 });
 /** A member's row as its machine's `runpane:panes:overview` returns it. */
@@ -850,7 +851,7 @@ const paneOverviewResultSchema = boundary.object({
 });
 
 /** The Session manager's view of the saved machines: remote members' rows and whether each machine sends their reports. */
-export function remoteMachineAccess(machines: MachineConnections): RemoteMachineAccess {
+function remoteMachineAccess(machines: MachineConnections): RemoteMachineAccess {
   return {
     installId: machineId => machines.machineState(machineId)?.installId,
     forwardsReports: machineId => machines.machineState(machineId)?.workspaceEntries,

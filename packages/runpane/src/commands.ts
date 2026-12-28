@@ -313,9 +313,9 @@ export interface ParsedArgs {
 }
 
 /** `runpane report --state`: what a worker says about its task. */
-type ReportState = 'ready' | 'blocked' | 'failed' | 'done';
-const REPORT_STATES: readonly ReportState[] = ['ready', 'blocked', 'failed', 'done'];
-const reportStateSchema = boundary.enumeration('ready', 'blocked', 'failed', 'done');
+type ReportState = 'working' | 'ready' | 'blocked' | 'failed' | 'done';
+const REPORT_STATES: readonly ReportState[] = ['working', 'ready', 'blocked', 'failed', 'done'];
+const reportStateSchema = boundary.enumeration(...REPORT_STATES);
 const HEAD_PATTERN = /^[0-9a-fA-F]{7,40}$/;
 
 /** `runpane panels conversation --source`: what started the conversation, as Claude Code's SessionStart hook names it. */
@@ -790,6 +790,9 @@ function validateReportArgs(parsed: ParsedArgs): void {
   }
   if (parsed.summary !== undefined && parsed.summaryFile !== undefined) {
     throw new Error('runpane report accepts either --summary or --summary-file, not both.');
+  }
+  if (parsed.reportState === 'working' && !parsed.summary?.trim() && !parsed.summaryFile) {
+    throw new Error('runpane report --state working requires --summary "<progress line>".');
   }
   if (parsed.reportState === 'blocked' && !parsed.question?.trim()) {
     throw new Error('runpane report --state blocked requires --question "<what you need answered>".');
