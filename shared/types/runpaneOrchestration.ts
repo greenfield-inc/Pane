@@ -1,3 +1,4 @@
+import type { ProjectDirectory } from './projectDirectory';
 import type { ProjectEnvVar } from './projectEnvVars';
 import type { NotifyChoice, NotifyCompact, NotifySubQuestion } from './notify';
 import type { PanelOpener, ProjectEnvironment, TerminalAgentReport, TerminalAgentReportState, TerminalCommand, TerminalExpectedReport, TerminalPausedMark, ToolPanelType } from './panels';
@@ -477,6 +478,7 @@ export interface RunpaneRepoSettings {
   buildScript: RunpaneRepoScriptSetting;
   runScript: RunpaneRepoScriptSetting;
   archiveScript: RunpaneRepoScriptSetting;
+  extraDirectories: ProjectDirectory[];
   /** Project environment variables: plain values in full, keychain items and Pane secrets as references only. */
   envVars: ProjectEnvVar[];
 }
@@ -496,12 +498,13 @@ export interface RunpaneRepoSettingsUpdate {
   worktreeFolder?: string | null;
   openIdeCommand?: string | null;
   systemPrompt?: string | null;
+  extraDirectories?: ProjectDirectory[];
   envVars?: RunpaneRepoEnvVarsUpdate;
 }
 
 export type RunpaneRepoSettingField = keyof RunpaneRepoSettingsUpdate;
 /** The settings stored as one nullable text column each. */
-export type RunpaneRepoTextSettingField = Exclude<RunpaneRepoSettingField, 'envVars'>;
+export type RunpaneRepoTextSettingField = Exclude<RunpaneRepoSettingField, 'envVars' | 'extraDirectories'>;
 
 export interface RunpaneRepoGetRequest {
   repo?: RunpaneRepoSelector;

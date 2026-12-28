@@ -240,6 +240,17 @@ const NEW_PANE_PLACEMENT_KEY = 'panes.newPanePlacement';
 /** An archived Pane's rows, set aside under other ids while a move back replaces it. */
 export interface SetAsideSession { id: string; asideId: string; panelIds: Record<string, string>; hidden: number }
 
+type ProjectRow = Omit<Project, 'extra_directories'> & { extra_directories: string | null };
+
+function projectFromRow(row: ProjectRow): Project {
+  const { extra_directories, ...project } = row;
+  if (!extra_directories) return project;
+  const directories = decodeBoundary(JSON.parse(extra_directories), boundary.array(boundary.object({
+    path: boundary.string, editable: boundary.boolean,
+  })));
+  return { ...project, extra_directories: directories };
+}
+
 export class DatabaseService {
   private db: Database.Database;
   private readonly dbPath: string;
@@ -1724,6 +1735,10 @@ export class DatabaseService {
       (col: SqliteTableInfo) => col.name === "worktree_folder",
     );
 
+    if (!projectsTableInfoWorktree.some(col => col.name === "extra_directories")) {
+      this.db.prepare("ALTER TABLE projects ADD COLUMN extra_directories TEXT").run();
+    }
+
     if (!hasWorktreeFolderColumn) {
       this.db
         .prepare("ALTER TABLE projects ADD COLUMN worktree_folder TEXT")
@@ -2695,23 +2710,21 @@ export class DatabaseService {
 
   getProject(id: number): Project | undefined {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    return this.fixed("SELECT * FROM projects WHERE id = ?").get(id) as
-      | Project
-      | undefined;
+    const row = this.fixed("SELECT * FROM projects WHERE id = ?").get(id) as ProjectRow | undefined;
+    return row && projectFromRow(row);
   }
 
   getProjectByPath(path: string): Project | undefined {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    return this.db
-      .prepare("SELECT * FROM projects WHERE path = ?")
-      .get(path) as Project | undefined;
+    const row = this.db.prepare("SELECT * FROM projects WHERE path = ?").get(path) as ProjectRow | undefined;
+    return row && projectFromRow(row);
   }
 
   getActiveProject(): Project | undefined {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
     const project = this.db
       .prepare("SELECT * FROM projects WHERE active = 1 LIMIT 1")
-      .get() as Project | undefined;
+      .get() as ProjectRow | undefined;
     if (project) {
       console.log(`[Database] Retrieved active project:`, {
         id: project.id,
@@ -2720,16 +2733,13 @@ export class DatabaseService {
         run_script: project.run_script,
       });
     }
-    return project;
+    return project && projectFromRow(project);
   }
 
   getAllProjects(): Project[] {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    return this.db
-      .prepare(
-        "SELECT * FROM projects ORDER BY display_order ASC, created_at ASC",
-      )
-      .all() as Project[];
+    const rows = this.db.prepare("SELECT * FROM projects ORDER BY display_order ASC, created_at ASC").all() as ProjectRow[];
+    return rows.map(projectFromRow);
   }
 
   updateProject(
@@ -2772,6 +2782,10 @@ export class DatabaseService {
     if (updates.open_ide_command !== undefined) {
       fields.push("open_ide_command = ?");
       values.push(updates.open_ide_command);
+    }
+    if (updates.extra_directories !== undefined) {
+      fields.push("extra_directories = ?");
+      values.push(updates.extra_directories.length ? JSON.stringify(updates.extra_directories) : null);
     }
     if (updates.worktree_folder !== undefined) {
       fields.push("worktree_folder = ?");
@@ -3319,6 +3333,15 @@ export class DatabaseService {
       FROM sessions s LEFT JOIN projects p ON p.id = s.project_id WHERE s.id = ?
     `).pluck().get(sessionId);
     return mode === 'auto' || mode === 'approve' || mode === 'ignore' ? mode : undefined;
+  }
+
+  /** Include hidden and archived Panes whose cleanup may still be pending. */
+  managedWorktreePaths(): Array<{ folder: string; distro: string }> {
+    return decodeBoundary(this.db.prepare(`
+      SELECT DISTINCT s.worktree_path AS folder, CASE WHEN p.wsl_enabled THEN COALESCE(p.wsl_distribution, '') ELSE '' END AS distro
+      FROM sessions s JOIN projects p ON p.id = s.project_id
+      WHERE s.worktree_ownership = 'pane' AND s.is_main_repo = 0 AND s.worktree_name != ''
+    `).all(), boundary.array(boundary.object({ folder: boundary.string, distro: boundary.string })));
   }
 
   getSessionByWorktreePath(worktreePath: string): Session | undefined {

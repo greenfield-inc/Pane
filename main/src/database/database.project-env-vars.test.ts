@@ -19,6 +19,23 @@ afterEach(() => {
   }
 });
 
+it('keeps extra folder access with its project across a restart', () => {
+  const file = tempDatabasePath();
+  const first = new DatabaseService(file);
+  first.initialize();
+  const project = first.createProject('app', '/app');
+  const folders = [{ path: '/shared library', editable: false }, { path: '/app-docs', editable: true }];
+  first.updateProject(project.id, { extra_directories: folders });
+  first.close();
+
+  const reopened = new DatabaseService(file);
+  reopened.initialize();
+  expect(reopened.getAllProjects()[0].extra_directories).toEqual(folders);
+  reopened.updateProject(project.id, { extra_directories: [] });
+  expect(reopened.getProject(project.id)?.extra_directories ?? []).toEqual([]);
+  reopened.close();
+});
+
 describe('project environment variables storage', () => {
   it('keeps each project\'s variables in order across reopens', () => {
     const databasePath = tempDatabasePath();

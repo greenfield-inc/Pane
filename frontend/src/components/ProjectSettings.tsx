@@ -30,10 +30,11 @@ interface SettingsForm {
   archiveScript: string;
   openIdeCommand: string;
   worktreeFolder: string;
+  extraDirectories: NonNullable<Project['extra_directories']>;
 }
 
 const EMPTY_FORM: SettingsForm = {
-  name: '', path: '', permissionMode: '', systemPrompt: '', runScript: '', buildScript: '', archiveScript: '', openIdeCommand: '', worktreeFolder: '',
+  name: '', path: '', permissionMode: '', systemPrompt: '', runScript: '', buildScript: '', archiveScript: '', openIdeCommand: '', worktreeFolder: '', extraDirectories: [],
 };
 
 function formFromProject(project: Project): SettingsForm {
@@ -47,11 +48,12 @@ function formFromProject(project: Project): SettingsForm {
     archiveScript: project.archive_script || '',
     openIdeCommand: project.open_ide_command || '',
     worktreeFolder: project.worktree_folder || '',
+    extraDirectories: project.extra_directories ?? [],
   };
 }
 
 const FORM_FIELDS: readonly (keyof SettingsForm)[] = [
-  'name', 'path', 'permissionMode', 'systemPrompt', 'runScript', 'buildScript', 'archiveScript', 'openIdeCommand', 'worktreeFolder',
+  'name', 'path', 'permissionMode', 'systemPrompt', 'runScript', 'buildScript', 'archiveScript', 'openIdeCommand', 'worktreeFolder', 'extraDirectories',
 ];
 
 interface ProjectSettingsProps {
@@ -91,6 +93,9 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
   const setArchiveScript = setField('archiveScript');
   const setOpenIdeCommand = setField('openIdeCommand');
   const setWorktreeFolder = setField('worktreeFolder');
+
+  const folders = form.extraDirectories;
+  const setFolders = (extraDirectories: SettingsForm['extraDirectories']) => setForm(current => ({ ...current, extraDirectories }));
 
   // The branch and config file shown beside the scripts, read from the project's path.
   // Detection is best-effort: if a call fails the badges simply don't appear, which is
@@ -191,6 +196,7 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
       if (edited('buildScript')) updates.build_script = buildScript || null;
       if (edited('archiveScript')) updates.archive_script = archiveScript || null;
       if (edited('openIdeCommand')) updates.open_ide_command = openIdeCommand || null;
+      if (edited('extraDirectories')) updates.extra_directories = folders;
       if (edited('worktreeFolder')) updates.worktree_folder = worktreeFolder || null;
 
       if (Object.keys(updates).length > 0) {
@@ -340,6 +346,34 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
                 </div>
               </div>
             </FieldWithTooltip>
+
+            <section aria-label="Extra folders" className="space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <h4 className="text-sm font-medium text-text-primary">Extra folders</h4>
+                <Button variant="secondary" size="sm" onClick={async () => {
+                  const result = await API.dialog.openDirectory({ title: 'Add an extra folder', buttonLabel: 'Add folder' });
+                  const path = result.success && result.data;
+                  if (path && !folders.some(folder => folder.path === path)) setFolders([...folders, { path, editable: false }]);
+                }}>Add folder</Button>
+              </div>
+              <p className="text-sm text-text-tertiary">
+                New agent tabs use these folders in place. Type @ in chat to find their files.
+                Pane requests write access only for editable folders. Shell commands and agents with full access can still change files.
+              </p>
+              {folders.map((folder, index) => (
+                <div key={folder.path} className="flex items-center gap-3">
+                  <span className="min-w-0 flex-1 break-all font-mono text-sm text-text-primary">{folder.path}</span>
+                  <select aria-label={`Access to ${folder.path}`} value={folder.editable ? 'edit' : 'read'}
+                    className="rounded-md border border-border-primary bg-surface-secondary px-2 py-1 text-sm text-text-primary"
+                    onChange={event => setFolders(folders.map((item, i) => i === index ? { ...item, editable: event.target.value === 'edit' } : item))}>
+                    <option value="read">Read-only</option>
+                    <option value="edit">Editable</option>
+                  </select>
+                  <Button variant="secondary" size="sm" aria-label={`Remove ${folder.path}`}
+                    onClick={() => setFolders(folders.filter((_, i) => i !== index))}>Remove</Button>
+                </div>
+              ))}
+            </section>
 
             <FieldWithTooltip
               label="Current Branch"

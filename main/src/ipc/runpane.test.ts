@@ -2744,6 +2744,7 @@ describe('runpane IPC handlers', () => {
       const base = createServices();
       const databaseService = {
         getDb: memoryDatabase,
+        managedWorktreePaths: () => [{ folder: path.join(repoPath, 'worktrees', 'feature'), distro: '' }],
         getProjectEnvVars: vi.fn(() => envVars.map(variable => ({ ...variable }))),
         replaceProjectEnvVars: vi.fn((_projectId: number, next: readonly ProjectEnvVar[]) => { envVars.splice(0, envVars.length, ...next); }),
         getAllProjects: vi.fn(() => projects),
@@ -2804,8 +2805,52 @@ describe('runpane IPC handlers', () => {
           },
           archiveScript: { value: null, fallback: null, effective: null },
           envVars: [],
+          extraDirectories: [],
         },
       });
+    });
+
+    it('previews and saves extra directories, collapsing duplicates and defaulting to read-only', async () => {
+      const { services, repoPath } = createSettingsServices();
+      const registry = createRegistry(services);
+      const library = path.join(repoPath, 'shared library');
+      const docs = path.join(repoPath, 'docs');
+      const settings = { extraDirectories: [{ path: library }, { path: library + '/' }, { path: docs, editable: true }] };
+      const expected = { extraDirectories: [{ path: library, editable: false }, { path: docs, editable: true }] };
+      const get = () => registry.invoke('runpane:repos:get', [{ repo: '7' }]);
+      const update = (dryRun: boolean) => registry.invoke('runpane:repos:update', [{ repo: '7', settings, dryRun }]);
+      await expect(update(true)).resolves.toMatchObject({ changed: ['extraDirectories'], settings: expected });
+      await expect(get()).resolves.toMatchObject({ settings: { extraDirectories: [] } });
+      await update(false);
+      await expect(get()).resolves.toMatchObject({ settings: expected });
+      await expect(update(false)).resolves.toMatchObject({ changed: [] });
+      await registry.invoke('runpane:repos:update', [{ repo: '7', settings: { extraDirectories: null } }]);
+      await expect(get()).resolves.toMatchObject({ settings: { extraDirectories: [] } });
+    });
+
+    it('rejects folders inside managed worktrees and overlapping roots with conflicting access', async () => {
+      const { services, repoPath } = createSettingsServices();
+      const registry = createRegistry(services);
+      const docs = path.join(repoPath, 'worktrees', 'feature', 'docs');
+      const link = path.join(repoPath, 'shared');
+      fs.mkdirSync(docs, { recursive: true });
+      fs.symlinkSync(docs, link, 'junction');
+      for (const extraDirectories of [
+        [{ path: docs }],
+        [{ path: link }],
+        [{ path: repoPath, editable: true }, { path: path.join(repoPath, 'docs') }],
+      ]) {
+        await expect(registry.invoke('runpane:repos:update', [{ repo: '7', settings: { extraDirectories } }]))
+          .rejects.toMatchObject({ code: 'ERR_RUNPANE_REPO_SETTINGS_INVALID' });
+      }
+    });
+
+    it.each([[{ path: '../escape' }], [{ path: '/bad\ncommand' }], [{ path: '/lib', editable: 'true' }]])('rejects an invalid extra folder %j before saving other changes', async folder => {
+      const { services } = createSettingsServices();
+      await expect(createRegistry(services).invoke('runpane:repos:update', [{
+        repo: '7', settings: { name: 'App', extraDirectories: [folder] },
+      }])).rejects.toMatchObject({ code: 'ERR_RUNPANE_REPO_SETTINGS_INVALID' });
+      expect(services.databaseService.updateProject).not.toHaveBeenCalled();
     });
 
     it('adds, replaces and removes project variables, returning Pane secrets and keychain items as references only', async () => {

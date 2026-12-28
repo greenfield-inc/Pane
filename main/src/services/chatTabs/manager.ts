@@ -29,6 +29,9 @@ import { sessionMovingError } from '../../../../shared/types/sessionMove';
 import { NEW_SESSION_FIRST_MESSAGE_OPENING, promptForAgent } from '../../../../shared/types/paneChat';
 import { CHAT_STALL_MS, chatMidTurn, isRunpaneWait } from '../agentStatus/midTurn';
 import { transcriptMarkdown, transcriptPrompt, writeTranscriptFile } from './transcriptFile';
+import type { AvailableDirectories } from '../projectDirectories';
+import { claudeFolderSettings } from '../agents/sessionFolderAccess';
+import { mergeClaudeSettings } from '../claudePrompts/claudeLaunchSettings';
 import { profilesOn } from '../agentFarm/profilesFeature';
 
 /** Everything the agent process needs, rebuilt at every start. Never saved. */
@@ -85,6 +88,7 @@ export interface ChatTabManagerOptions {
   onView?: (view: ChatTabView) => void;
   /** The tab was closed; nothing about it is published again (its Notify cards close). */
   onClosed?: (panelId: string) => void;
+  projectFolders?: (paneId: string, state: ChatPanelState) => Promise<AvailableDirectories>;
   /** Whether a Pane is archived: its tabs keep their records for Restore, but take no message and start no agent. */
   paneArchived?: (paneId: string) => boolean;
   /** A tab's paused mark was set or cleared (a pause, a move, a resume): its Pane and Session may read as paused or not. */
@@ -1148,6 +1152,7 @@ export class ChatTabManager {
     tab.resuming = !!this.required(panelId).paused;
     this.update(panelId, state => ({ ...state, status: 'starting', problem: undefined, paused: undefined, resumedAt: state.paused ? new Date().toISOString() : state.resumedAt }));
     this.publish(panelId);
+    let directories: AvailableDirectories | undefined;
     let launch: ResolvedLaunch;
     let transcript: ChatTranscript;
     try {
@@ -1167,6 +1172,9 @@ export class ChatTabManager {
       const dividers = saved.dividers?.filter(divider => divider.sessionId === saved.acpSessionId);
       transcript = tab.transcript = new ChatTranscript(panelId, tab.generation, { spoolFile: path.join(this.options.spoolDirectory, safeName(panelId), 'transcript.jsonl'), windowMessages: this.options.windowMessages, turnTimes, dividers, sentMessages: this.sentMessages.of(saved.acpSessionId) });
       launch = await this.options.launcher.resolve(panel, this.required(panelId));
+      if (!saved.orchestrationSessionId) directories = await this.options.projectFolders?.(panel.sessionId, saved);
+      delete launch.command.env.PANE_EXTRA_DIRECTORIES;
+      if (directories?.folders.length) launch.command.env.PANE_EXTRA_DIRECTORIES = JSON.stringify(directories.folders);
     } catch (error) {
       if (tab.run !== generation) return;
       const failure = chatFailure(error, { code: 'CHAT_LAUNCH_FAILED', next: 'Press Restart.' });
@@ -1228,6 +1236,21 @@ export class ChatTabManager {
       const state = this.required(panelId);
       const request: NewSessionRequest = { cwd: state.cwd, mcpServers: launch.mcpServers ?? [] };
       if (launch.meta) request._meta = launch.meta;
+      if (directories?.folders.length) {
+        const namespace = agentConfig(state.agent)?.chat?.adapter?.sessionFolderSettingsMeta;
+        if (namespace) {
+          const settings = claudeFolderSettings(directories.folders);
+          request._meta = mergeClaudeSettings(launch.meta ?? {}, { [namespace]: { options: { settings } } });
+        } else {
+          // ACP additionalDirectories may grant writes. Read-only paths stay available by @ and environment.
+          const editable = directories.folders.filter(folder => folder.editable).map(folder => folder.path);
+          if (editable.length && initialized.agentCapabilities?.sessionCapabilities?.additionalDirectories) {
+            request.additionalDirectories = editable;
+          } else if (!initialized.agentCapabilities?.sessionCapabilities?.additionalDirectories) {
+            directories.warnings.push(this.name(state.agent) + ' cannot add folders in chat. Use @ to reference files.');
+          }
+        }
+      }
       const create = async () => {
         const created = await runtime.create(request);
         // A new conversation's dividers (a switch that started it) belong to it from now on.
@@ -1314,6 +1337,10 @@ export class ChatTabManager {
         // An opening message's turn starts by itself, so its end must not take the notice away unseen.
         const { initialInput, initialInputSentAt } = this.required(panelId);
         if (initialInput && !initialInputSentAt) tab.noticeAfterOpening = tab.notice;
+      }
+      if (directories?.warnings.length) {
+        tab.notice = [tab.notice, ...directories.warnings].filter(Boolean).join(' ');
+        if (state.initialInput && !state.initialInputSentAt) tab.noticeAfterOpening = tab.notice;
       }
       tab.held = undefined;
       tab.activeAt = Date.now();

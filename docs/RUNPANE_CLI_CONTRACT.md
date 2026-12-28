@@ -352,7 +352,7 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `repos list`: List repositories saved in the running Pane app.
 - `repos add`: Register an existing git repository with the running Pane app.
 - `repos get`: Show a saved repository's Project Settings and the scripts Pane will run.
-- `repos update`: Change a saved repository's Project Settings: scripts, worktree folder, name, IDE command, system prompt, and environment variables.
+- `repos update`: Change a saved repository's Project Settings: scripts, worktree folder, name, IDE command, system prompt, extra folders, and environment variables.
 - `repos rename`: Rename a repository saved in the running Pane app.
 - `secrets list`: List the Pane secrets on this machine: typed secrets, 1Password references and live leases, with when and where each was set. Never shows a value.
 - `secrets set`: Save a Pane secret, adding or replacing it, or the website agents start at with it. Reads the value from stdin.
@@ -532,7 +532,7 @@ runpane link <link> [--yes] [--json] [--pane-dir <path>]
 runpane repos list [--json] [--pane-dir <path>]
 runpane repos add --path <path> [--name <name>] [--json] [--yes] [--pane-dir <path>]
 runpane repos get [--repo <selector>] [--json] [--pane-dir <path>]
-runpane repos update --repo <selector> [--name <name>] [--build-script <script>] [--run-script <script>] [--archive-script <script>] [--worktree-folder <path>] [--open-ide-command <command>] [--system-prompt <text>] [--env <json>] [--env-remove <name,...>] [--clear <setting,...>] [--from-json <path|->] --yes [--dry-run] [--json] [--pane-dir <path>]
+runpane repos update --repo <selector> [--name <name>] [--build-script <script>] [--run-script <script>] [--archive-script <script>] [--worktree-folder <path>] [--open-ide-command <command>] [--system-prompt <text>] [--extra-directories <json>] [--env <json>] [--env-remove <name,...>] [--clear <setting,...>] [--from-json <path|->] --yes [--dry-run] [--json] [--pane-dir <path>]
 runpane repos rename --repo <selector> --name <name> --yes [--json] [--pane-dir <path>]
 runpane secrets list [--project <project>] [--json] [--pane-dir <path>]
 runpane secrets set --project <project> --name <name> [--site <url,...>] --yes [--json] [--pane-dir <path>]
@@ -741,7 +741,7 @@ Brief tools:
 - `repos list`: List repositories saved in the running Pane app.
 - `repos add`: Register an existing git repository with the running Pane app.
 - `repos get`: Show a saved repository's Project Settings and the scripts Pane will run.
-- `repos update`: Change a saved repository's Project Settings: scripts, worktree folder, name, IDE command, system prompt, and environment variables.
+- `repos update`: Change a saved repository's Project Settings: scripts, worktree folder, name, IDE command, system prompt, extra folders, and environment variables.
 - `repos rename`: Rename a repository saved in the running Pane app.
 - `secrets list`: List Pane secrets: project, name, time and machine, plus 1Password references and live leases. Never a value.
 - `secrets exec`: Run a command with Pane secrets in its environment.
@@ -887,6 +887,7 @@ These flags are consumed by local daemon-control commands:
 --worktree-folder <path>
 --open-ide-command <command>
 --system-prompt <text>
+--extra-directories <json>
 --clear <setting,...>
 --env <VAR=NAME|json>
 --env-remove <name,...>

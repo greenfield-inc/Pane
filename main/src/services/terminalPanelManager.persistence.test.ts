@@ -244,6 +244,27 @@ describe('terminal panel persistence', () => {
     return { manager, handle: ptyHost.latest() };
   }
 
+  it('launches with project folders while leaving a duplicate Session folder under Session access', async () => {
+    const sessionFolder = path.join(tempDir, 'Session');
+    const library = path.join(tempDir, 'library');
+    fs.mkdirSync(sessionFolder);
+    fs.mkdirSync(library);
+    const project = databaseService.createProject('context', tempDir);
+    databaseService.updateProject(project.id, { extra_directories: [
+      { path: sessionFolder, editable: true }, { path: library, editable: false },
+      { path: path.join(tempDir, 'missing'), editable: false },
+    ] });
+    const panel = makePanel('project-folders');
+    panel.sessionId = 'project-folders-session';
+    databaseService.createSession({ id: panel.sessionId, name: 'context', initial_prompt: '', worktree_name: 'context',
+      worktree_path: path.join(tempDir, 'feature'), project_id: project.id, tool_type: 'none' });
+    panel.state.customState = { launchCommand: 'claude', agentType: 'claude', sessionFolder };
+    const { manager } = await startTerminal(panel);
+    await manager.stageInitialCommand(panel.id, 'claude');
+    expect(claudePrompts.withClaudePromptHooks).toHaveBeenCalledWith(panel.id, expect.stringContaining('--session-id'), expect.anything(), expect.anything(),
+      expect.objectContaining({ permissions: expect.objectContaining({ additionalDirectories: [library] }) }));
+  });
+
   it('starts a plain shell where the person had typed an agent before Pane restarted', async () => {
     const panel = makePanel('typed-agent');
     panel.state.customState = { cwd: tempDir, agentType: 'claude', agentDetection: 'screen', isCliPanel: true, launchMode: 'wrapped', agentSessionId: 'conversation-1' };
