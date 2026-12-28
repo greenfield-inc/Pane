@@ -35,7 +35,7 @@ import { terminalTiming } from '../utils/terminalTiming';
 import { appendAnsiSafe, trimAnsiSafe } from '../utils/ansiTrim';
 import { databaseService } from './database';
 import { paneScratchDirectory } from './paneScratch';
-import { ProjectEnvService } from './projectEnvVars';
+import { ProjectEnvService, type ResolvedProjectEnv } from './projectEnvVars';
 import { ShellDetector } from '../utils/shellDetector';
 import type { AnalyticsManager } from './analyticsManager';
 import { getWSLShellSpawn, buildWSLENV, validateWSLAvailable, WSLContext } from '../utils/wslUtils';
@@ -226,7 +226,8 @@ import {
   usesPanelSessionIdLog,
   withSessionIdLog,
 } from './agents/chosenSessionLaunch';
-import { withSessionFolderAccess } from './agents/sessionFolderAccess';
+import { availableDirectories, paneProject, type AvailableDirectories } from './projectDirectories';
+import { terminalFolderAccess, withSessionFolderAccess } from './agents/sessionFolderAccess';
 import { agentConfig, agentLabel, agentTerminalCommand } from '../../../shared/agents';
 import { isPosixShell, quoteShellWord } from './agents/shellWord';
 import { CONVERSATION_HOOK, withClaudePromptHooks } from './claudePrompts';
@@ -513,6 +514,7 @@ interface TerminalProcess {
   lastOutputAt?: Date;
   outputGeneration: number;
   isWSL?: boolean;
+  extraDirectories?: AvailableDirectories['folders'];
   /**
    * WSL context captured at spawn time. Stored so `respawnAll` can re-inject
    * the same distro / user / WSLENV propagation after a ptyHost supervisor
@@ -855,9 +857,19 @@ export class TerminalPanelManager extends EventEmitter {
       resolution.customState = { ...resolution.customState, initialInput: undefined, initialInputFile: undefined, updateResumeId: undefined };
     }
     const state = resolution.customState;
-    const direct = resolution.isCliCommand && !isWSL && !state.sshHost && state.launchMode !== 'wrapped' && !state.preserveLaunchCommand;
+    const plain = resolution.isCliCommand && !state.sshHost && state.launchMode !== 'wrapped' && !state.preserveLaunchCommand;
+    const direct = plain && !isWSL;
+    const folders = this.terminals.get(panelId)?.extraDirectories;
+    const access = folders?.length && plain && !effectiveCustomResume(state)
+      ? terminalFolderAccess(state.agentType, initialCommand, resolution.commandToRun, folders, shellType, isWSL, state.sessionFolder)
+      : undefined;
+    if (access) resolution.commandToRun = access.command;
+    if (access?.warning) this.showNotice(panelId, access.warning);
     if (direct && state.agentType === 'claude') {
-      resolution.commandToRun = withClaudePromptHooks(panelId, resolution.commandToRun, state.cwd ?? process.cwd(), shellType, paneMcpTabSettings(panelId, state.agentType)) ?? resolution.commandToRun;
+      const extra = { ...paneMcpTabSettings(panelId, state.agentType), ...access?.settings };
+      const merged = withClaudePromptHooks(panelId, resolution.commandToRun, state.cwd ?? process.cwd(), shellType, extra);
+      if (!merged && access?.settings) this.showNotice(panelId, 'Pane could not apply extra folders to this launch.');
+      resolution.commandToRun = merged ?? resolution.commandToRun;
     }
     if (direct && !effectiveCustomResume(state) && usesPanelSessionIdLog(initialCommand, state.agentType, isWSL ? 'linux' : process.platform)) {
       const withLog = withSessionIdLog(panelId, state.agentType, resolution.commandToRun, shellType);
@@ -2609,9 +2621,30 @@ export class TerminalPanelManager extends EventEmitter {
     // Read the project's variables before taking a spawn slot: a keychain item
     // another app owns can make macOS ask the user first. Session panels belong
     // to no project.
-    const projectEnv = sessionState.orchestrationSessionId
+    const projectEnv: ResolvedProjectEnv = sessionState.orchestrationSessionId
       ? { env: {}, warnings: [] }
       : await this.projectEnv.resolveForSession(panel.sessionId, panel.metadata?.teammate ?? null);
+
+    // An adopted agent is staged after the shell starts and has only launchCommand here.
+    const agentCommand = sessionState.initialCommand ?? sessionState.launchCommand;
+    const directories = !commandOf(panel) && !sessionState.orchestrationSessionId && !sessionState.sshHost && agentCommand
+      ? await availableDirectories(databaseService, paneProject(databaseService, panel.sessionId), cwd, sessionState.sessionFolder)
+      : undefined;
+    if (directories) projectEnv.warnings.push(...directories.warnings);
+    if (directories?.folders.length) {
+      projectEnv.env.PANE_EXTRA_DIRECTORIES = JSON.stringify(directories.folders);
+      if (sessionState.launchMode === 'wrapped' || sessionState.preserveLaunchCommand || effectiveCustomResume(sessionState)) {
+        projectEnv.warnings.push('This launcher controls folder access. Pane shares paths through PANE_EXTRA_DIRECTORIES.');
+      } else {
+        const agent = sessionState.agentType ?? resolveAgentTypeFromCommand(agentCommand);
+        const config = agent && agentConfig(agent);
+        if (!config?.terminal.editableDirectoryFlag && !config?.chat?.adapter?.sessionFolderSettingsMeta) {
+          projectEnv.warnings.push('Pane can only share paths with this agent through PANE_EXTRA_DIRECTORIES. The agent controls folder access.');
+        } else if (config.terminal.editableDirectoryFlag && directories.folders.some(folder => !folder.editable)) {
+          projectEnv.warnings.push('Pane shares read-only folder paths through PANE_EXTRA_DIRECTORIES. Pane cannot enforce read-only access for this agent.');
+        }
+      }
+    }
 
     // Wait for a spawn slot (caps concurrent PTY spawns to prevent CPU spikes)
     await this.acquireSpawnSlot(priority);
@@ -2787,6 +2820,7 @@ export class TerminalPanelManager extends EventEmitter {
     // A Pane launched from an orchestrator must not inherit the parent's role or Session folder.
     delete inheritedEnv.PANE_ORCHESTRATION_SESSION_ID;
     delete inheritedEnv.PANE_SESSION_DIR;
+    delete inheritedEnv.PANE_EXTRA_DIRECTORIES;
     // Only the grant below may point this tab at an MCP endpoint, never one Pane inherited from an outer tab.
     delete inheritedEnv[PANE_MCP_URL_ENV];
     delete inheritedEnv[PANE_MCP_TOKEN_ENV];
@@ -2949,6 +2983,7 @@ export class TerminalPanelManager extends EventEmitter {
     const terminalProcess: TerminalProcess = {
       updateResumeNonce,
       launchCwd: cwd,
+      extraDirectories: directories?.folders,
       runsCommand: Boolean(command),
       pty: ptyProcess,
       ptyId: ptyHostId,

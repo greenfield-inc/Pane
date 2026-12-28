@@ -34,6 +34,7 @@ import { getAppDirectory } from '../utils/appDirectory';
 import { canReadClaudeTranscripts, findClaudeSessionTranscript } from '../services/claudeSessionTranscript';
 import type { TerminalPanelState } from '../../../shared/types/panels';
 import { paneScratchDirectory } from '../services/paneScratch';
+import { availableDirectories, type AvailableDirectories } from '../services/projectDirectories';
 import { contains, existingFiles, fileSearch, leavesFolder } from '../services/fileSearch';
 import { decodeChatPanelState } from '../services/chatTabs/state';
 import { isOrchestrationInternalSessionId } from '../../../shared/types/orchestrationSession';
@@ -162,6 +163,9 @@ export function registerChatTabHandlers(ipcMain: IpcMain, services: AppServices,
   });
   registry.register('chat-tab:restart', async (id: string) => { await manager.restart(panelId(id)); });
   registry.register('chat-tab:conversations', (id: string) => manager.conversations(panelId(id)));
+  registry.register('chat-tab:edit-message', (id: string, generation: number, messageId: string, text: string) => manager.editMessage(
+    panelId(id), decodeBoundary(generation, boundary.number), decodeBoundary(messageId, boundary.nonEmptyString), decodeBoundary(text, boundary.string),
+  ));
   registry.register('chat-tab:resume', async (id: string, sessionId: string) => { await manager.resume(panelId(id), decodeBoundary(sessionId, boundary.nonEmptyString)); });
   registry.register('chat-tab:dismiss-banner', (id: string) => { manager.dismissBanner(panelId(id)); return undefined; });
   registry.register('chat-tab:files', (id: string, query: string) => chatTabFiles(services, panelId(id), decodeBoundary(query, boundary.string)));
@@ -252,8 +256,8 @@ class QuietGitRunner extends CommandRunner {
 }
 
 /**
- * The @ menu's files (chat-tab:files): names under the tab's own folder, which the host finds from the
- * tab. Nothing when that folder is outside the tab's Pane (a Session's chat is in the Session's own Pane).
+ * The host chooses the tab's folder and its project's extra roots. A query cannot select another root.
+ * An extra result uses its absolute path so identical relative names stay distinct in the menu and prompt.
  */
 async function chatTabFiles(services: AppServices, id: string, query: string): Promise<ChatTabFile[]> {
   const panel = panelManager.getPanel(id);
@@ -270,7 +274,10 @@ async function chatTabFiles(services: AppServices, id: string, query: string): P
   const roots = await Promise.all([worktree, state.cwd].map(folder => fs.realpath(pathResolver.toFileSystem(folder)))).catch(() => undefined);
   if (!roots || !contains(roots[0], roots[1])) return [];
   const commandRunner = new QuietGitRunner(context?.project ?? { path: worktree });
-  const found = fileSearch.search({ storedPath: state.cwd, pathResolver, commandRunner, walk }, query, CHAT_FILES_LIMIT);
+  const current = fileSearch.search({ storedPath: state.cwd, pathResolver, commandRunner, walk }, query, CHAT_FILES_LIMIT);
+  const found = context?.project.extra_directories?.length
+    ? withExtraFiles(current, availableDirectories(services.databaseService, context.project, state.cwd, state.sessionFolder), query, pathResolver, commandRunner)
+    : current;
   if (query.trim() || walk || !context) return found;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const changes = services.gitDiffManager.getDiffManifest(worktree, { kind: 'session' }, commandRunner, {
@@ -284,6 +291,28 @@ async function chatTabFiles(services: AppServices, id: string, query: string): P
   const first = (await existingFiles(roots[1], mine.sort((a, b) => a.localeCompare(b)), CHAT_FILES_LIMIT)).map(file => ({ ...file, changed: true as const }));
   const shown = new Set(first.map(file => file.path));
   return [...first, ...files.filter(file => !shown.has(file.path))].slice(0, CHAT_FILES_LIMIT);
+}
+
+async function withExtraFiles(
+  current: Promise<ChatTabFile[]>, directories: Promise<AvailableDirectories>, query: string,
+  pathResolver: PathResolver, commandRunner: QuietGitRunner,
+): Promise<ChatTabFile[]> {
+  const [local, { folders }] = await Promise.all([current, directories]);
+  const others = await Promise.all(folders.map(async folder => {
+    const files = await fileSearch.search({ storedPath: folder.path, pathResolver, commandRunner }, query, CHAT_FILES_LIMIT).catch(() => []);
+    const prefix = folder.path.split(path.sep).join('/');
+    return files.map(file => ({ ...file, path: prefix + '/' + file.path }));
+  }));
+  const lists = [local, ...others];
+  // Give every root a turn even when the first has more than a menu full of matches.
+  const results: ChatTabFile[] = [];
+  for (let i = 0; i < CHAT_FILES_LIMIT; i++) {
+    for (const list of lists) {
+      if (list[i]) results.push(list[i]);
+      if (results.length === CHAT_FILES_LIMIT) return results;
+    }
+  }
+  return results;
 }
 
 /** `openedBy` is set only by runpane (`--source`), never from a renderer's request. */

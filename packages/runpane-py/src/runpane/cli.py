@@ -304,6 +304,7 @@ class ParsedArgs:
     worktree_folder: Optional[str] = None
     open_ide_command: Optional[str] = None
     system_prompt: Optional[str] = None
+    extra_directories: Optional[str] = None
     clear: Optional[List[str]] = None
     # `--env`, repeatable: VAR=NAME for secrets exec, a JSON array of variables for repos update.
     env_args: Optional[List[str]] = None
@@ -1506,6 +1507,9 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
     if flag == "--open-ide-command":
         parsed.open_ide_command = value
         return
+    if flag == "--extra-directories":
+        parsed.extra_directories = value
+        return
     if flag == "--system-prompt":
         parsed.system_prompt = value
         return
@@ -1784,7 +1788,7 @@ def append_remote_arg(parsed: ParsedArgs, flag: str, value: Optional[str] = None
     raise ValueError(f'{flag} is only valid with "runpane install daemon".')
 
 
-REPO_SETTING_FLAGS = {"--build-script", "--run-script", "--archive-script", "--worktree-folder", "--open-ide-command", "--system-prompt"}
+REPO_SETTING_FLAGS = {"--build-script", "--run-script", "--archive-script", "--worktree-folder", "--open-ide-command", "--system-prompt", "--extra-directories"}
 
 
 def set_notify_took_as(parsed: ParsedArgs, value: str) -> None:

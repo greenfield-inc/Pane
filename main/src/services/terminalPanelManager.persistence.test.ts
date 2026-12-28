@@ -232,17 +232,93 @@ describe('terminal panel persistence', () => {
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
-  async function startTerminal(panel: ToolPanel, visible = true): Promise<{ manager: TerminalPanelManager; handle: FakePtyHandle }> {
+  async function startTerminal(panel: ToolPanel, visible = true, cwd = tempDir): Promise<{ manager: TerminalPanelManager; handle: FakePtyHandle }> {
     const manager = new TerminalPanelManager(inProcessEmulatorHost);
     managers.push(manager);
     panelManagerMock.getPanel.mockReturnValue(panel);
     if (!databaseService.getPanel(panel.id)) {
       databaseService.createPanel({ id: panel.id, sessionId: panel.sessionId, type: 'terminal', title: panel.title, state: panel.state });
     }
-    await manager.initializeTerminal(panel, tempDir);
+    await manager.initializeTerminal(panel, cwd);
     if (visible) manager.setVisibility(panel.id, true);
     return { manager, handle: ptyHost.latest() };
   }
+
+  function addProjectFolders(panel: ToolPanel, folders: Array<{ path: string; editable: boolean }>, managed = true) {
+    const worktree = path.join(tempDir, 'repo', 'feature');
+    fs.mkdirSync(worktree, { recursive: true });
+    const project = databaseService.createProject(panel.id, managed ? path.dirname(worktree) : worktree);
+    databaseService.updateProject(project.id, { extra_directories: folders });
+    panel.sessionId = panel.id + '-session';
+    databaseService.createSession({ id: panel.sessionId, name: panel.id, initial_prompt: '', worktree_name: 'feature',
+      worktree_path: worktree, is_main_repo: !managed, project_id: project.id, tool_type: 'none' });
+    return worktree;
+  }
+
+  function terminalOutput() {
+    return events.filter(event => event.channel === 'terminal:output')
+      .map(event => decodeBoundary(event.args[0], outputEventSchema).output).join('');
+  }
+
+  it('gives staged agents project folders, notices and flags without duplicating Session access', async () => {
+    const sessionFolder = path.join(tempDir, 'Session');
+    const library = path.join(tempDir, 'library');
+    const missing = path.join(tempDir, 'missing');
+    fs.mkdirSync(sessionFolder);
+    fs.mkdirSync(library);
+    const panel = makePanel('project-folders');
+    const cwd = addProjectFolders(panel, [
+      { path: sessionFolder, editable: true }, { path: library, editable: false }, { path: missing, editable: false },
+    ]);
+    panel.state.customState = { launchCommand: 'claude', agentType: 'claude', sessionFolder };
+    const { manager, handle } = await startTerminal(panel, true, cwd);
+    expect(JSON.parse(ptyHost.spawnOptions[0].env.PANE_EXTRA_DIRECTORIES)).toEqual([{ path: library, editable: false }]);
+    handle.emit('$ ');
+    await expect.poll(terminalOutput).toContain(missing);
+    await manager.stageInitialCommand(panel.id, 'claude');
+    expect(claudePrompts.withClaudePromptHooks).toHaveBeenCalledWith(panel.id, expect.stringContaining('--session-id'), expect.anything(), expect.anything(),
+      expect.objectContaining({ permissions: expect.objectContaining({ additionalDirectories: [library] }) }));
+  });
+
+  it.each([
+    { launcher: 'native OpenCode', notice: 'only share paths' },
+    { launcher: 'a wrapper', notice: 'launcher controls folder access' },
+  ])('exports project folders as JSON and warns about path-only access for $launcher', async ({ launcher, notice }) => {
+    const panel = launcher === 'native OpenCode'
+      ? makeOpenCodePanel('opencode-project-folders')
+      : makeOpenCodePanel('wrapped-project-folders', { initialCommand: 'custom-launcher', launchMode: 'wrapped' });
+    const library = path.join(tempDir, 'library');
+    fs.mkdirSync(library);
+    const cwd = addProjectFolders(panel, [{ path: library, editable: false }]);
+    const { handle } = await startTerminal(panel, true, cwd);
+    handle.emit('$ ');
+    await expect.poll(terminalOutput).toContain(notice);
+    expect(JSON.parse(ptyHost.spawnOptions[0].env.PANE_EXTRA_DIRECTORIES)).toEqual([{ path: library, editable: false }]);
+  });
+
+  it.each([true, false])('keeps read-only access across aliases and skips worktree overlaps (editable first = %s)', async editableFirst => {
+    const panel = makePanel('overlap-' + editableFirst);
+    panel.state.customState = { launchCommand: 'claude', agentType: 'claude' };
+    const parent = path.join(tempDir, 'repo');
+    const child = path.join(parent, 'feature', 'child');
+    const library = path.join(tempDir, 'library');
+    const alias = path.join(tempDir, 'alias');
+    fs.mkdirSync(child, { recursive: true });
+    fs.mkdirSync(library);
+    fs.symlinkSync(library, alias, 'junction');
+    const editable = { path: alias, editable: true };
+    const reference = { path: library, editable: false };
+    const cwd = addProjectFolders(panel, [
+      { path: parent, editable: false }, { path: child, editable: false },
+      ...(editableFirst ? [editable, reference] : [reference, editable]),
+    ], false);
+    const { handle } = await startTerminal(panel, true, cwd);
+    expect(JSON.parse(ptyHost.spawnOptions[0].env.PANE_EXTRA_DIRECTORIES)).toEqual([reference]);
+    handle.emit('$ ');
+    await expect.poll(terminalOutput).toContain(alias);
+    expect(terminalOutput()).toContain('"' + child + '"');
+    expect(terminalOutput()).toContain('"' + parent + '"');
+  });
 
   it('starts a plain shell where the person had typed an agent before Pane restarted', async () => {
     const panel = makePanel('typed-agent');

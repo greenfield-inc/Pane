@@ -17,6 +17,8 @@ import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { ChatProblem } from './ChatProblem';
 import { ChatQuestionCard } from './ChatQuestionCard';
 import { ChatPermissionCard } from './ChatPermissionCard';
+import { editGeneration, messageEdit, type MessageEdit } from '../../../../shared/chatTabEdit';
+import { EditMessageDialog } from './EditMessageDialog';
 import { ChatTurnView, WorkerNoteLine, type ChatTurnActions } from './ChatTurns';
 import { ImageViewer } from '../approvals/imageViewer/ApprovalImageViewer';
 import type { ViewerImage } from '../approvals/imageViewer/approvalImages';
@@ -840,10 +842,13 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     runPaneCommand: openPicker, sessions: clearable && !!view, hostId: machine?.id, draftOwner: viewer,
   });
   const [viewing, setViewing] = useState<{ images: ViewerImage[]; at: number }>();
+  const [editing, setEditing] = useState<MessageEdit>();
+  const editable = !disabled && !busy && client.editMessage ? editGeneration(view, snapshot.transcript?.generation) : undefined;
   const turnActions = useMemo<ChatTurnActions>(() => ({
     ...actions,
+    onEditMessage: editable === undefined ? undefined : message => setEditing(messageEdit(message, editable)),
     onOpenPicture: (pictures, at) => setViewing({ images: pictures.map(({ src }, index) => ({ src, caption: 'Attached to your message', tab: '', tabKey: String(index) })), at }),
-  }), [actions]);
+  }), [actions, editable]);
   const menuOpen = !!composerMenu.menu;
   const composer = runtime.thread.composer;
   // The composer owns attachments and in-flight image submissions. The viewer also keeps draft text while delivery is pending.
@@ -908,6 +913,9 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       {unsureWords && <div role="alert" className="chat-alert">{unsureWords} <button type="button" className="underline" onClick={() => setUnsureWords(undefined)}>Close</button></div>}
       {draftNote && <div role="alert" className="chat-alert" data-testid="chat-draft-note">{draftNote.note}</div>}
       {keptDraft.olderWaits && <div role="status" className="chat-alert chat-alert-calm" data-testid="chat-older-draft">Another unsent message is kept for this chat. It comes back here once you send this one.</div>}
+      {editing && client.editMessage && <EditMessageDialog edit={editing} disabled={editable !== editing.generation}
+        onClose={() => setEditing(undefined)}
+        onSend={text => client.editMessage!(panelId, editing.generation, editing.messageId, text)} />}
       {picking && <ConversationPicker load={loadConversations} onResume={resumeConversation} onClose={() => setPicking(false)} />}
       <AttachmentAlert problems={[...missingFiles, ...upload.problems]} dismiss={() => {
         upload.dismiss();

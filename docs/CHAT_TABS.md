@@ -229,7 +229,7 @@ on desktop, the web app and the phone, and a pick goes into the text.
 | --- | --- | --- |
 | `@` | files and folders of the tab's folder; with nothing typed, the files this Pane changed, then top-level folders and files | `@path`, or `@"path"` when it has a space; a folder ends with `/` |
 | `$` | the agent's skills | `$name` |
-| `/` first in the message | the agent's commands and skills, plus Pane's own **/clear** and, except on the phone, **/resume** | `/name` for a command, `$name` for a skill |
+| `/` first in the message | the agent's commands and skills, plus Pane's own **/clear** and **/resume** | `/name` for a command, `$name` for a skill |
 | `/` later in the message | skills whose name it begins | `$name` |
 
 - **Keys**: the first row is chosen. ↑ and ↓ wrap, Enter or Tab picks, Escape closes
@@ -256,22 +256,34 @@ on desktop, the web app and the phone, and a pick goes into the text.
   the message as typed, also after a restart: Pane keeps its text beside the conversation, for any tab that opens it, since
   Claude's own history holds only the skill's part.
 
+## Edit and continue
+
+Hover over your message and choose **Edit and continue**. On the phone,
+press and hold the message. When you choose **Send edit**, Pane starts a
+new conversation with the history before that message and sends your edit
+with its attached images. Type `/resume` and choose **Original before edit**
+to reopen the full conversation, including the later turns.
+
+Files stay as they are. The agent can change them as it responds. The action
+appears when the agent is idle, the queue is empty and the agent offers a
+fork at that message. Claude and Codex both offer these fork points.
+
 ## Continuing a past conversation (/resume)
 
 Any chat tab can continue another conversation from its folder. Type `/resume`
 (the composer menu lists it as Pane's own, since Claude Code hides its `/resume`
 from chat and Codex has none) or press **Pick another** on the banner. The
-picker lists the folder's conversations newest first, with a filter. The tab's
-own is marked "open here"; one open in another Pane tab shows "Open in tab …"
+picker puts the original before your edit first, then lists the other
+conversations in this folder from newest to oldest. Desktop and web also
+offer a filter. The current conversation is marked "open here"; one open in another Pane tab shows "Open in tab …"
 and can't be picked, so two processes never write one conversation. Picking one
 reloads the tab on it with its history; the tab keeps its Session. Picking is
 refused while the agent is in the middle of a turn, and while messages wait in
 the queue, since they were written for the current conversation (remove them or
 let them send first). Pane lists up to the newest 2,000 conversations of a
-folder; past that the picker says older ones aren't shown. A conversation running
+folder. A conversation running
 outside Pane (a plain shell `claude`) can't be detected and is listed like any
-other. The picker works in the desktop chat tab and the remote web app. The phone
-has no picker: `/resume` there isn't sent to the agent, and a line says where to use it.
+other. The picker works on desktop, in the web app and on the phone.
 
 ## Where the agent runs, and sign-in
 

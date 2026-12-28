@@ -321,6 +321,7 @@ interface RepoSettings {
   runScript: RepoScriptSetting;
   archiveScript: RepoScriptSetting;
   /** Absent from a Pane older than project environment variables. */
+  extraDirectories?: { path: string; editable: boolean }[];
   envVars?: ProjectEnvVar[];
 }
 
@@ -1592,6 +1593,7 @@ const repoSettingsSchema: BoundarySchema<RepoSettings> = boundary.object({
   buildScript: repoScriptSettingSchema,
   runScript: repoScriptSettingSchema,
   archiveScript: repoScriptSettingSchema,
+  extraDirectories: boundary.optional(boundary.array(boundary.object({ path: boundary.string, editable: boundary.boolean }))),
   envVars: boundary.optional(boundary.array(boundary.union(
     boundary.object({ key: boundary.string, source: boundary.literal('plain'), value: boundary.string }),
     boundary.object({ key: boundary.string, source: boundary.literal('keychain'), service: boundary.string, account: boundary.string }),
@@ -2519,6 +2521,7 @@ const REPO_SETTINGS = [
   { key: 'archiveScript', flag: '--archive-script', value: (parsed: ParsedArgs) => parsed.archiveScript },
   { key: 'worktreeFolder', flag: '--worktree-folder', value: (parsed: ParsedArgs) => parsed.worktreeFolder },
   { key: 'openIdeCommand', flag: '--open-ide-command', value: (parsed: ParsedArgs) => parsed.openIdeCommand },
+  { key: 'extraDirectories', flag: '--extra-directories', value: (parsed: ParsedArgs) => parsed.extraDirectories },
   { key: 'systemPrompt', flag: '--system-prompt', value: (parsed: ParsedArgs) => parsed.systemPrompt },
 ] as const;
 const CLEARABLE_REPO_SETTINGS = REPO_SETTINGS.filter((setting) => setting.key !== 'name').map((setting) => setting.flag.slice(2));
@@ -2588,7 +2591,13 @@ function buildRepoSettingsUpdate(parsed: ParsedArgs): RepoSettingsUpdate {
     if (value !== undefined && clear) {
       throw invalidRepoSettings(`runpane repos update both sets and clears ${setting.flag.slice(2)}; pass one.`);
     }
-    if (value !== undefined) settings[setting.key] = value;
+    if (value !== undefined && setting.key === 'extraDirectories') {
+      try {
+        settings.extraDirectories = decodeBoundary(JSON.parse(value), boundary.array(boundary.json));
+      } catch {
+        throw invalidRepoSettings('--extra-directories must be a JSON array of folders.');
+      }
+    } else if (value !== undefined) settings[setting.key] = value;
     if (clear) settings[setting.key] = null;
   }
   applyEnvVarFlags(parsed, settings);
@@ -2643,6 +2652,9 @@ function printRepoSettings(repo: RepoSummary, settings: RepoSettings): void {
       : `from ${effective.source}`;
     const command = effective.command.includes('\n') ? `\n    ${effective.command.split('\n').join('\n    ')}` : ` ${effective.command}`;
     console.log(`${label} (${from}):${command}`);
+  }
+  for (const folder of settings.extraDirectories ?? []) {
+    console.log('Extra folder (' + (folder.editable ? 'editable' : 'read-only') + '): ' + folder.path);
   }
   if (settings.envVars === undefined) return;
   console.log(`Environment variables:${settings.envVars.length === 0 ? ' none' : ''}`);

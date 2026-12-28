@@ -27,7 +27,18 @@ export class SentMessages {
 
   /** Best-effort: without it a reload shows the part the agent kept, and the message is still sent. */
   add(sessionId: string, message: SentMessage): void {
-    let kept = [...this.of(sessionId), message].slice(-KEPT);
+    const kept = [...this.of(sessionId), message].slice(-KEPT);
+    this.save(sessionId, kept);
+  }
+
+  /** Only typed forms before the edit belong to the copy. Matching the whole
+   * source from the end could substitute a later use of the same skill. */
+  fork(source: string, sessionId: string, omitted: number): void {
+    const messages = this.of(source);
+    if (messages.length > omitted) this.save(sessionId, messages.slice(0, messages.length - omitted));
+  }
+
+  private save(sessionId: string, kept: SentMessage[]): void {
     const size = (entries: SentMessage[]) => entries.reduce((sum, entry) => sum + (entry.text.length + entry.parts.join('').length) * 2, 0);
     while (kept.length > 1 && size(kept) > KEPT_CHARACTERS) kept = kept.slice(1);
     const file = this.file(sessionId);
