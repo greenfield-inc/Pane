@@ -98,15 +98,17 @@ export function bareIds(text: string): string[] {
 /** Files written for agents, not the person: briefs, status files, logs, handoff notes. */
 const AGENT_FACING = /\.(?:md|markdown|json|jsonl|ndjson|log|txt)$/iu;
 
-/** An HTML page: a plan, design or explainer the person can read. */
-const HTML_PAGE = /\.html?$/iu;
+/** Only a # after the HTML extension in the final path component starts a fragment. */
+export function htmlPagePath(target: string | undefined): string | undefined {
+  return target?.trim().match(/^(.*?\.html?)(?:#[^/\\]*)?$/iu)?.[1];
+}
 
 /** Whether a link opens an HTML page, a local file or an http(s) page. */
 function isHtmlPage(link: NotifyLink): boolean {
-  if ('path' in link) return HTML_PAGE.test(link.path.replace(/#.*$/u, ''));
+  if ('path' in link) return !!htmlPagePath(link.path);
   if (isTabLink(link) || !('url' in link)) return false;
   try {
-    return HTML_PAGE.test(new URL(link.url).pathname);
+    return !!htmlPagePath(new URL(link.url).pathname);
   } catch {
     return false;
   }
@@ -210,7 +212,7 @@ export function checkCard(card: CardFields): CardCheck {
     ...question.choices.flatMap(choice => [...bareIds(choice.label), ...bareIds(choice.detail ?? '')]),
   ]))];
   if (optionIds.length) warnings.push(`Some options name ${optionIds.join(', ')} only by id: say what each is beside it, or name it instead, for a reader who never saw the Session.`);
-  if (!HTML_PAGE.test((card.summaryPage?.trim() ?? '').replace(/#.*$/u, '')) && !(card.links ?? []).some(isHtmlPage)) warnings.push(EXPLAINER_WARNING);
+  if (!htmlPagePath(card.summaryPage) && !(card.links ?? []).some(isHtmlPage)) warnings.push(EXPLAINER_WARNING);
   const agentFacing = agentFacingLinks(card.links);
   if (agentFacing.length) warnings.push(`The card's links are ${agentFacing.length === card.links?.length ? 'all' : 'mostly'} files written for agents (${agentFacing.join(', ')}): attach what the person reviews (PRs, HTML pages, mock-ups, screenshots), and leave briefs, status files, logs and findings notes off unless this decision needs one.`);
   return { warnings };

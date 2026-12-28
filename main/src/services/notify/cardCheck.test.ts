@@ -96,7 +96,7 @@ describe('checking an approval card', () => {
     expect(checkCard({ title: 'Ship the login timeout fix today?', context: subtitle, choices, links: [pr, { label: 'Plan', path: '/Users/me/q/plan.md' }] }).warnings).toHaveLength(1);
   });
 
-  it.each(['plan.htm', 'plan.html#section'])('accepts %s as the summary page', page => {
+  it.each(['plan.htm', 'plan.html#section', 'release#1/plan.html', 'release#1\\plan.htm#section'])('accepts %s as the summary page', page => {
     expect(checkCard({ title: 'Approve the login timeout plan?', context: subtitle, choices, summaryPage: page }).warnings).toEqual([]);
   });
 
@@ -104,6 +104,7 @@ describe('checking an approval card', () => {
     for (const plan of [
       { label: 'Plan', path: '/Users/me/q/plan.html' },
       { label: 'Design', path: '/Users/me/q/design.HTM#options' },
+      { label: 'Plan', path: 'release#1/plan.html#section' },
       { label: 'Plan', url: 'https://example.com/plans/login.html?v=2' },
     ]) expect(checkCard({ title: 'Approve the login timeout plan?', context: subtitle, choices, links: [plan] }).warnings, plan.label).toEqual([]);
   });
