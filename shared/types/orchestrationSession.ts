@@ -84,6 +84,15 @@ export interface OrchestrationMemberMachine {
   label: string;
   /** Added to summaries so another computer can match this host's saved profile to its own. */
   installId?: string;
+  /** The Session host's connection, computed when it lists the Session. */
+  state?: 'online' | 'unreachable' | 'older-pane';
+  stale?: boolean;
+}
+
+export function remoteMemberStatus(machine: OrchestrationMemberMachine): string {
+  if (machine.state === 'older-pane') return 'needs a Pane update';
+  if (machine.state === 'online') return 'online';
+  return machine.stale ? 'unreachable (stale)' : 'unreachable';
 }
 
 export type OrchestrationActivityKind =
@@ -667,6 +676,12 @@ export interface SessionUsageLimit {
 export interface OrchestrationSessionSelector {
   sessionId?: string;
   name?: string;
+}
+
+export interface RemoteDetachTarget {
+  paneId: string;
+  machineId: string;
+  attachedAt: string;
 }
 
 export interface OrchestrationAssociationInput {

@@ -26,7 +26,7 @@ const launchHooksSchema = boundary.object({
 async function setup(onPrompt?: () => void) {
   let enabled = true;
   const queue = new NotifyQueue({ settings: () => DEFAULT_NOTIFY_SETTINGS, showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [] });
-  const bridge = new ClaudePromptBridge({ queue, tab: () => ({ source, project: 'acme-web' }), enabled: () => enabled, hookTimeoutSeconds: 600, onPrompt });
+  const bridge = new ClaudePromptBridge({ queue, tab: () => ({ source, project: 'acme-web' }), enabled: () => enabled, hookTimeoutSeconds: 600, onPrompt, lastDecision: () => Date.now() });
   await bridge.start();
   const hook = decodeBoundary(bridge.hookSettings('panel-1'), launchHooksSchema).hooks.PermissionRequest[0].hooks[0];
   /** POSTs one hook event as Claude does, to the URL Pane registered for it; resolves with the response. */
@@ -112,6 +112,7 @@ describe('ClaudePromptBridge', () => {
     ctx.bridge.panelStatus('panel-1', 'working');
 
     expect(await (await response).json()).toEqual({});
+    expect(ctx.queue.snapshot().items[0].answeredBy).toEqual({ by: 'you' });
     expect(ctx.queue.snapshot().items[0]).toMatchObject({ state: 'answered', answerSummary: ANSWERED_IN_TERMINAL });
   });
 
@@ -284,7 +285,7 @@ describe('ClaudePromptBridge', () => {
       if (!item) throw new Error(`nothing waiting in ${panelId}`);
       return item;
     });
-    // Each tab asks four prompts in turn; each is answered a different way.
+    // Each tab asks four prompts. Only the first receives a decision.
     const ways: Array<(panelId: string, id: string, toolInput: JsonObject) => Promise<void>> = [
       async (_panelId, id) => queue.runRemote({ type: 'answer', id, answer: { choice: 'Yes' } }, 'iPhone', null),
       async (panelId, _id, toolInput) => { await post(panelId, { hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: toolInput }, true); },
@@ -307,7 +308,8 @@ describe('ClaudePromptBridge', () => {
     expect(outputs.filter(output => output === '{}')).toHaveLength(15);
     expect(outputs.filter(output => output.includes('"behavior":"allow"'))).toHaveLength(5);
     expect(queue.snapshot().queue).toEqual([]);
-    expect(queue.snapshot().items.filter(item => item.state !== 'answered')).toEqual([]);
+    expect(queue.snapshot().items.filter(item => item.state === 'answered')).toHaveLength(5);
+    expect(queue.snapshot().items.filter(item => item.state === 'expired' && !item.answeredBy)).toHaveLength(15);
   }, 30_000);
 
   it('refuses a request without a live tab token, and asks nothing while the setting is off', async () => {

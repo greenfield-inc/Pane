@@ -2,7 +2,7 @@ import type { AppConfig } from '../types/config';
 import { allRouteProfiles } from '../../../shared/types/remoteComputers';
 import { isRemotePaneCommand, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { PaneWorkspaceHostController, WorkspaceHostStatus } from '../daemon/workspaceHost';
-import { describeMachine, execOnMachine, readMachineFile, writeMachineFile } from '../services/workspaceMachine';
+import { describeMachine, execOnMachine, readMachineFile, readSessionFile, writeMachineFile } from '../services/workspaceMachine';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { hashWorkspacePassword } from '../daemon/workspacePassword';
 import {
@@ -33,7 +33,10 @@ import {
   type GlassesVouchResult,
 } from '../../../shared/types/glasses';
 
-const readRequestSchema = boundary.object({ path: boundary.nonEmptyString });
+const readRequestSchema = boundary.union(
+  boundary.object({ sessionFile: boundary.nonEmptyString, paneId: boundary.nonEmptyString }),
+  boundary.object({ path: boundary.nonEmptyString }),
+);
 const writeRequestSchema = boundary.object({
   path: boundary.nonEmptyString,
   content: boundary.string,
@@ -80,13 +83,17 @@ export function registerWorkspaceCommands(
   configManager: WorkspaceCommandConfig,
   paneVersion: string,
   discovery: { readStatus: () => Promise<string | null>; probe: WorkspaceProbe; call: WorkspaceCall } = { readStatus: readTailscaleStatus, probe: probeWorkspace, call: callWorkspace },
+  sessionFolder?: (paneId: string) => string | undefined,
 ): void {
   const preferredShell = () => configManager.getConfig().preferredShell;
   const status = (): WorkspaceStatusResult => ({ enabled: host.isEnabled(), ...host.getStatus() });
 
   registry.register('runpane:machine:info', () => describeMachine(preferredShell()));
-  registry.register('runpane:machine:read', (request: PaneCommandValue) =>
-    readMachineFile(decodeBoundary(request, readRequestSchema)));
+  registry.register('runpane:machine:read', (request: PaneCommandValue) => {
+    const read = decodeBoundary(request, readRequestSchema);
+    if ('sessionFile' in read) return readSessionFile(sessionFolder?.(read.paneId), read.sessionFile);
+    return readMachineFile(read);
+  });
   registry.register('runpane:machine:write', (request: PaneCommandValue) =>
     writeMachineFile(decodeBoundary(request, writeRequestSchema)));
   registry.register('runpane:machine:exec', (request: PaneCommandValue) =>

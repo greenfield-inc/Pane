@@ -75,7 +75,10 @@ const workspacePanelSummarySchema: BoundarySchema<RunpaneWorkspacePanelSummary> 
   agentState: boundary.optional(agentStateSchema),
   running: boundary.optional(boundary.boolean),
 });
-export const workspaceEntrySchema: BoundarySchema<RunpaneWorkspaceEntry> = boundary.object({
+/** The journal keeps this bit across restarts and strips it from watch output. */
+export type JournalEntry = RunpaneWorkspaceEntry & { reportedTurn?: boolean };
+
+export const workspaceEntrySchema: BoundarySchema<JournalEntry> = boundary.object({
   gen: boundary.number,
   at: boundary.string,
   kind: workspaceEntryKindSchema,
@@ -97,6 +100,7 @@ export const workspaceEntrySchema: BoundarySchema<RunpaneWorkspaceEntry> = bound
   idleCount: boundary.optional(boundary.number),
   heldInput: boundary.optional(boundary.string),
   heldInputPresent: boundary.optional(boundary.boolean),
+  reportedTurn: boundary.optional(boundary.boolean),
   screenLines: boundary.optional(boundary.array(boundary.string)),
   lastOutput: boundary.optional(boundary.string),
   lastOutputSource: boundary.optional(boundary.enumeration('transcript', 'screen')),

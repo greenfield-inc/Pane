@@ -32,7 +32,7 @@ export const ANSWERED_IN_TERMINAL = 'Answered in the terminal';
 interface ClaudePromptQueue {
   ask(request: { id: string; question: NotifyQuestion; source: NotifySource }, signal: AbortSignal): Promise<NotifyResult>;
   handOver(id: string): void;
-  settle(id: string, summary: string): void;
+  settle(id: string, summary: string, by: 'you' | 'pane'): void;
 }
 
 export interface ClaudePromptBridgeOptions {
@@ -48,12 +48,14 @@ export interface ClaudePromptBridgeOptions {
   hookTimeoutSeconds: number;
   /** Each prompt Pane shows, before it shows. */
   onPrompt?(): void;
+  lastDecision?(panelId: string): number | undefined;
   /** The loopback listener and tab tokens it shares with Pane's other tab features. */
   listener?: TabListener;
 }
 
 interface WaitingPrompt {
   id: string;
+  openedAt: number;
   panelId: string;
   sessionId: string;
   toolName: string;
@@ -144,8 +146,18 @@ export class ClaudePromptBridge {
     for (const prompt of this.waiting.values()) {
       if (prompt.panelId !== panelId) continue;
       if (state === 'blocked') prompt.shownBlocked = true;
-      else if (prompt.shownBlocked && (state === 'working' || state === 'idle')) this.options.queue.settle(prompt.id, ANSWERED_IN_TERMINAL);
+      else if (prompt.shownBlocked && (state === 'working' || state === 'idle')) this.settle(prompt);
     }
+  }
+
+  private settle(prompt: WaitingPrompt): void {
+    const at = this.options.lastDecision?.(prompt.panelId);
+    if (at && at >= prompt.openedAt) this.options.queue.settle(prompt.id, ANSWERED_IN_TERMINAL, 'you');
+    else this.options.queue.settle(prompt.id, 'The Claude prompt ended in the terminal', 'pane');
+  }
+
+  hasPermission(panelId: string): boolean {
+    return [...this.waiting.values()].some(prompt => prompt.panelId === panelId);
   }
 
   /** The setting was turned off: every open question expires and its hook goes with no decision. */
@@ -197,11 +209,11 @@ export class ClaudePromptBridge {
       case 'PostToolUse':
       case 'PostToolUseFailure':
         for (const prompt of this.prompts(panelId, event.session_id)) {
-          if (sameCall(prompt, event.tool_name, event.tool_input)) this.options.queue.settle(prompt.id, ANSWERED_IN_TERMINAL);
+          if (sameCall(prompt, event.tool_name, event.tool_input)) this.settle(prompt);
         }
         return {};
       case 'Stop':
-        for (const prompt of this.prompts(panelId, event.session_id)) this.options.queue.settle(prompt.id, ANSWERED_IN_TERMINAL);
+        for (const prompt of this.prompts(panelId, event.session_id)) this.settle(prompt);
         return {};
       case 'SessionEnd':
         for (const prompt of this.prompts(panelId, event.session_id)) prompt.abort.abort();
@@ -218,6 +230,7 @@ export class ClaudePromptBridge {
     if (!tab) return {};
     const { question, decide } = claudePromptQuestion(event, tab.project);
     const prompt: WaitingPrompt = {
+      openedAt: Date.now(),
       id: randomUUID(),
       panelId,
       sessionId: event.session_id,
@@ -270,7 +283,7 @@ export class ClaudePromptBridge {
     watch.reading = false;
     if (!this.waiting.has(prompt.id)) return;
     // Esc can land while this first read is in flight; its result is nowhere later for the poll to find.
-    if (settled) this.options.queue.settle(prompt.id, ANSWERED_IN_TERMINAL);
+    if (settled) this.settle(prompt);
     prompt.poll = setInterval(() => {
       if (watch.stopped) {
         clearInterval(prompt.poll);
@@ -280,7 +293,7 @@ export class ClaudePromptBridge {
       watch.reading = true;
       void readNewLines(watch, prompt, 0).then((settled) => {
         watch.reading = false;
-        if (settled) this.options.queue.settle(prompt.id, ANSWERED_IN_TERMINAL);
+        if (settled) this.settle(prompt);
       });
     }, TRANSCRIPT_POLL_MS);
     prompt.poll.unref();

@@ -43,6 +43,7 @@ import { NO_ANSWER_MS, agentTrouble, askingAgent, canTakeComments, isHardToUndo,
 import { approvalHolder } from '../../../../shared/approvalStatus';
 import { newestFirst } from '../../../../shared/approvalOrder';
 import { choiceForButton, compactText } from '../../../../shared/approvalCompact';
+import { updatedCompact } from './compactCheck';
 import { withOrigins } from './linkOrigin';
 import { APPROVAL_RETENTION_MS, connectedOf, originOf, type ApprovalStore } from '../approvals/approvalStore';
 
@@ -176,6 +177,7 @@ interface TabMessage {
   words?: string;
   /** The asking tab's Pane, which says which machine a Session member on another computer is on. */
   paneId?: string;
+  remoteMember?: NotifySource['remoteMember'];
   /** A close's line, `closed: <ref> <tail>`: closes waiting for the same tab with the same tail go as one line. */
   closed?: { ref: string; tail: string };
   /** Epoch ms it was said: after a restart, lines go out in this order. */
@@ -196,6 +198,7 @@ const savedLineSchema = boundary.object({
   itemId: boundary.nonEmptyString,
   panelId: boundary.nonEmptyString,
   paneId: boundary.optional(boundary.string),
+  remoteMember: boundary.optional(boundary.object({ machineId: boundary.nonEmptyString, sessionId: boundary.nonEmptyString })),
   text: boundary.string,
   closed: boundary.optional(boundary.object({ ref: boundary.string, tail: boundary.string })),
   at: boundary.number,
@@ -292,7 +295,7 @@ export interface NotifyQueueEnvironment {
    * `outdated`: the tab is on another machine whose Pane is too old to type into it.
    * `cardKey` names the card's version (`versionKey`) and, for a reply's line, that reply.
    */
-  typeIntoTab?: (panelId: string, text: string, paneId: string | undefined, staged: boolean, cardKey?: string) => Promise<'delivered' | 'busy' | 'offline' | 'staged' | keyof typeof UNDELIVERED_REASONS>;
+  typeIntoTab?: (panelId: string, text: string, paneId: string | undefined, staged: boolean, cardKey?: string, remoteMember?: NotifySource['remoteMember']) => Promise<'delivered' | 'busy' | 'offline' | 'staged' | keyof typeof UNDELIVERED_REASONS>;
   /** Whether this is the tab of an orchestrator that gets events: typeIntoTab puts the line in its Session's events. */
   takesEvents?: (panelId: string) => boolean;
   /** A call took the card's answer, so an event with it is no longer needed. `keep`: the lines whose words weren't in it. */
@@ -477,7 +480,7 @@ export class NotifyQueue extends EventEmitter {
       const { item } = entry;
       if (item.state === 'answered' && !item.delivered && !item.undelivered && item.source.panelId && !item.agentPrompt) {
         if (this.noteUnreadWords(entry)) this.save(entry);
-        owed.push({ itemId: item.id, panelId: item.source.panelId, paneId: item.source.paneId, text: oneLine(answerLine(item)), answer: true, at: item.resolvedAt ?? now });
+        owed.push({ itemId: item.id, panelId: item.source.panelId, paneId: item.source.paneId, remoteMember: item.source.remoteMember, text: oneLine(answerLine(item)), answer: true, at: item.resolvedAt ?? now });
       }
     }
     // At the same millisecond the answer goes first: the sort keeps the order given here.
@@ -1618,6 +1621,8 @@ export class NotifyQueue extends EventEmitter {
     // At most 10 in all: the oldest stays, and the ones after it fold away.
     while (versions.length > NOTIFY_VERSIONS_MAX - 1) versions.splice(1, 1);
     item.versions = versions;
+    const compact = updatedCompact(item, update);
+    if (compact) item.compact = compact;
     if (update.title?.trim()) item.title = update.title.trim();
     if (update.context !== undefined) item.context = update.context;
     if (update.questions) {
@@ -1628,7 +1633,6 @@ export class NotifyQueue extends EventEmitter {
       delete item.questions;
     }
     if (update.links) item.links = withOrigins(item, keepingMainTab(item.links, update.links), this.updaterOtherThanAsker(item, caller));
-    if (update.compact) item.compact = { ...item.compact, ...update.compact };
     // The asker's new version replaces what Pane tidied: it's no longer "as sent".
     if (update.title?.trim() || update.questions || update.choices) delete item.asSent;
     item.version = (item.version ?? 1) + 1;
@@ -1979,7 +1983,10 @@ export class NotifyQueue extends EventEmitter {
     // The same reply is never typed twice (D-258).
     if (to?.reply && this.tabMessages.some(message => message.reply === to.reply)) return;
     const message: TabMessage = { itemId: item.id, panelId, text: oneLine(text), answer, at: Date.now() };
-    if (panelId === item.source.panelId && item.source.paneId) message.paneId = item.source.paneId;
+    if (panelId === item.source.panelId && item.source.paneId) {
+      message.paneId = item.source.paneId;
+      message.remoteMember = item.source.remoteMember;
+    }
     if (to?.reply) message.reply = to.reply;
     if (to?.words) message.words = to.words;
     if (closed) message.closed = closed;
@@ -2037,11 +2044,14 @@ export class NotifyQueue extends EventEmitter {
       this.messagesTyping.add(message);
       // Archive all on one asker's cards: their closes reach its tab as one line, so one turn.
       const staged = message.pending === 'staged';
-      const batch = message.closed ? this.tabMessages.filter(other => other.panelId === message.panelId && other.closed?.tail === message.closed?.tail && (other.pending === 'staged') === staged) : [message];
+      const batch = message.closed ? this.tabMessages.filter(other => other.panelId === message.panelId
+        && other.remoteMember?.machineId === message.remoteMember?.machineId
+        && other.remoteMember?.sessionId === message.remoteMember?.sessionId
+        && other.closed?.tail === message.closed?.tail && (other.pending === 'staged') === staged) : [message];
       const text = batch.length > 1 && message.closed ? closedLine(batch.map(other => other.closed?.ref ?? ''), message.closed.tail) : message.text;
       let again = false;
       const item = this.entries.get(message.itemId)?.item;
-      void type(message.panelId, text, message.paneId, staged, item && `${versionKey(item)}${message.reply ?? message.words ?? ''}`).then((outcome) => {
+      void type(message.panelId, text, message.paneId, staged, item && `${versionKey(item)}${message.reply ?? message.words ?? ''}`, message.remoteMember).then((outcome) => {
         const entry = this.entries.get(message.itemId);
         // A reply or comment has other possible readers. An answer still belongs to the offline worker.
         const words = message.reply !== undefined || message.words !== undefined;
@@ -2589,10 +2599,16 @@ export class NotifyQueue extends EventEmitter {
    * Earlier today with `summary`. An answer still in its Undo hold never reached the agent, so it
    * is dropped; one already delivered stands.
    */
-  settle(id: string, summary: string): void {
+  settle(id: string, summary: string, by?: NotifyActor): void {
     const entry = this.entries.get(id);
     if (!entry || !isOpen(entry.item)) return;
     entry.item.answeredOn = undefined;
+    if (entry.item.agentPrompt && by === 'pane') {
+      entry.item.answeredBy = undefined;
+      this.close(id, { state: 'expired', closed: { by, reason: summary, at: Date.now() } }, unavailable(summary), false);
+      return;
+    }
+    if (entry.item.agentPrompt) entry.item.answeredBy = by ? { by } : undefined;
     entry.item.delivered = { via: 'call', at: Date.now() };
     this.close(id, { state: 'answered', summary }, unavailable(summary), false);
   }

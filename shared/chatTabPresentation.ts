@@ -23,7 +23,7 @@ export interface ChatStep {
   diff?: { path: string; oldText: string | null; newText: string };
   command?: string;
   /** `pane`: Pane approved this step with "allow once" because the tab has full access. */
-  approvedBy?: 'pane';
+  approvedBy?: 'pane' | 'you';
   /** Command output or tool result as text, for the step's own row. */
   output?: string;
   input?: JsonValue;

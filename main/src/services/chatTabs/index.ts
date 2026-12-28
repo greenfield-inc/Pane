@@ -95,7 +95,7 @@ export function getChatTabManager(): ChatTabManager {
       // The profile switch already cleared the preview and owns the new conversation.
       if (!manager?.relaunchPending(panelId)) terminalPanelManager.emit('conversation-changed', panelId);
     },
-    onView: view => notifyBridge?.observe(view),
+    onView: (view, answered) => notifyBridge?.observe(view, answered),
     onClosed: panelId => { notifyBridge?.forget(panelId); forgetTab(panelId); },
     // A chat pausing or resuming can change whether its Pane and Session read as paused (T-134 QA F-1).
     // No tab ids: Notify withdraws cards only for terminal pauses, as before.

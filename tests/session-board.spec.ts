@@ -76,6 +76,39 @@ const send = (page: Page, items: NotifyItem[]) => page.evaluate(next => {
 }, snapshot(items));
 
 test.describe('the live board in a Session Overview', () => {
+  test('keeps remote workers under the Session and below its status page', async ({ page }, testInfo) => {
+    const machine = { id: 'vm', label: 'build-box', state: 'unreachable' as const, stale: true };
+    const worker = member('build', 'Linux build', 'unknown', { machine, panels: [], branch: undefined });
+    await installSessionsFixture(page, [
+      sessionFixture(SHOP, 'Release checks', '', '', ago(600), [
+        { paneId: 'build', name: worker.name, machine, panelIds: [], attachedAt: ago(500) },
+      ]),
+    ], [paneFixture('build', 'Unrelated local work')], { overviewPanes: { [SHOP]: [worker] }, initialConfig: { sessionProfilesEnabled: true } });
+    await gotoApp(page);
+    await dismissStartupDialogs(page);
+    await expect(page.getByTestId('session-approvals-slot')).toHaveText('1');
+    await page.evaluate(() => {
+      const invoke = window.electronAPI.invoke;
+      window.electronAPI.invoke = (channel: string, ...args: unknown[]) => {
+        if (channel === 'file:exists') return Promise.resolve(true);
+        if (channel === 'file:getPath') return Promise.resolve({ success: true, url: 'file:///session/index.html' });
+        return invoke(channel, ...args);
+      };
+    });
+    await page.getByRole('button', { name: 'Expand Release checks Panes' }).click();
+    const row = page.getByRole('button', { name: /Linux build.*build-box.*unreachable/ });
+    await expect(row).toBeVisible();
+    await expect(row).toBeDisabled();
+    await page.getByTestId(`orchestration-session-${SHOP}`).click();
+    await page.getByRole('button', { name: 'Show details', exact: true }).click();
+    await page.getByRole('button', { name: 'Show status page' }).click();
+    await expect(page.locator('webview[src="file:///session/index.html"]')).toBeVisible();
+    await expect(page.getByText(/On build-box.*unreachable \(stale\)/)).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('remote-members.png') });
+    await page.getByRole('button', { name: 'Detach', exact: true }).click();
+    await expect(row).toHaveCount(0);
+  });
+
   test('shows each piece of work, its step and who it waits on', async ({ page }) => {
     const board = await openBoard(page, { items: [question('search-q', 'Ready to merge #809. Checks and review passed.', 'search', 130), question('gift-q', 'Can one gift card pay for two orders?', 'gift', 42)] });
     const row = (name: string) => board.getByTestId('session-board-row').filter({ hasText: name });

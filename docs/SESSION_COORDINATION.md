@@ -1,5 +1,26 @@
 # Coordinate Pane workers across machines and shared resources
 
+## Save a worker computer
+
+On the desktop or headless Session host, run `runpane machines save build-box`
+with the computer's short Tailscale name. Pane finds it on the current tailnet
+and saves the route without asking for a password. Saving the same route again
+keeps its credentials. Use `--json` to read the saved computer's `id` and `label`.
+
+Expand the Session in the sidebar or All machines to see each remote Pane,
+its computer and whether it is online, unreachable or needs a Pane update.
+Overview shows the member cards below an open status page.
+
+After 24 hours offline, the host marks a member stale. To change the timeout,
+set `PANE_REMOTE_MEMBER_STALE_MS` to a positive number of milliseconds before
+starting the host. Reconnecting clears the mark. In Overview, use **Detach**
+on a stale card to remove just that Pane from the Session.
+
+To retire the computer, run `runpane machines forget build-box` on the Session
+host. Use the saved id if names overlap. Pane detaches its workers across
+Sessions, closes their open approval cards and forgets the saved computer
+and its journal position. The workers keep running on their computer.
+
 ## Locate the checkout
 
 Use the Session host for `runpane sessions overview --session <id> --json`
@@ -42,8 +63,8 @@ for WSL path conversion when present.
   Pane from another Session.
 - Check `association.code` even when `ok` is true. With `ERR_MACHINE_OLDER_PANE`,
   reports cannot reach the Session until the remote host is updated.
-  For `ERR_MACHINE_NOT_SAVED`, ask the person to save the machine on the
-  Session host.
+  For `ERR_MACHINE_NOT_SAVED`, save the machine on the Session host with
+  `runpane machines save <tailnet-name>` when authorized.
   Check the existing worker after reconnecting. For uncertain delivery, use
   `runpane docs read --doc docs/SESSION_RECOVERY.md`.
 

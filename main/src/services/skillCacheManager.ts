@@ -843,6 +843,10 @@ One watcher covers the whole Session:
 - The daemon re-reads this Session's Panes on every read. A Pane you
   associate later is included, a detached or archived Pane drops out, and
   your own panel never appears. Never re-arm after associate or detach.
+- On the Session host, \`runpane machines save <tailnet-name>\` saves a worker
+  computer. Check stale workers with \`runpane sessions overview\`. When asked
+  to retire a computer, \`runpane machines forget <machine>\` detaches its
+  workers across Sessions and closes their open approvals.
 - Arm the follow command once the Session has an associated Pane.
   A discussion-only Session does not run a follow watcher.
 - Keep the \`session-<uuid>\` cursor across restarts, and capture a fresh
@@ -915,7 +919,9 @@ What each line means under follow (the JSON \`kind\` is in parentheses):
 - BLOCKED (\`agent.blocked\`): the agent is waiting on a human, such as an
   AskUserQuestion picker, a permission or trust prompt, or Codex's update
   screen, even if it never reported. \`screenLines\` holds the prompt. It
-  arrives within 30 seconds and skips the batch.
+  arrives within 30 seconds and skips the batch. Permission prompts require
+  a person in Approvals or the tab. Pane refuses automated keys and messages
+  while a permission prompt is open.
 - IDLE (\`agent.idle\`): nothing is dispatched. It repeats after 10 minutes,
   30 minutes, 1 hour, 3 hours, then daily, and any activity
   resets it.

@@ -217,6 +217,7 @@ type RemoteRequestAuthResult =
       label: string;
       /** "computer" for a computer linked through QR pairing. */
       kind?: 'glasses' | 'computer';
+      phoneId?: string;
       /** Linked computers only: the computer's relay id. */
       computerId?: string;
       /** "read" for a device paired Read only; absent for full access. */
@@ -1201,7 +1202,7 @@ export class PaneRemoteHttpApiServer {
       const result = await this.commandRegistry.invokeRemote(
         invokeRequest.channel,
         this.getInvokeArgsForRequest(invokeRequest, auth, request),
-        { teammate, readOnly: access === 'read', owner: this.ownerOf(request, auth), caller: invokeRequest.caller },
+        { teammate, readOnly: access === 'read', owner: this.ownerOf(request, auth), phone: Boolean(auth.client?.phoneId), caller: invokeRequest.caller },
       );
       const compacted = compactRemoteInvokeResult(invokeRequest.channel, result);
       return access === 'read' ? readableResult(invokeRequest.channel, serializeJsonTransport(compacted ?? null, boundary.json)) : compacted;

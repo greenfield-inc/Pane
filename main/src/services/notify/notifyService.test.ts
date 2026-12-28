@@ -400,7 +400,7 @@ describe('NotifyService: a remote member\'s --todo (T-51, D-1 C, D-4)', () => {
       publish: () => {},
       sendToMachine: async () => {},
       refreshMachine: async () => {},
-      memberMachine: (paneId) => (paneId === 'pane-b' ? 'tylers-macbook-pro' : undefined),
+      memberMachine: (paneId) => (paneId === 'pane-b' ? { id: 'book', label: 'tylers-macbook-pro' } : undefined),
       // As main wires it (ipc/notify.ts): the to-do service only while To-dos is on.
       todoOf: (panelId, explicit) => activeTodoService({ todoService: todos, configManager })?.todoLinkFor(panelId, explicit),
       sessionRecord: () => ({ name: 'Firecracker Grain', paneId: 'owner-a', archived: false }),

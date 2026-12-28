@@ -3,7 +3,7 @@ import { moveWithinOwnPlaces } from '../../../shared/utils/sessionOrder';
 import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 import type { AgentDisplayStatus, AgentState, PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
 import type { NotifySharedState } from '../../../shared/types/notify';
-import type { OrchestrationSessionSummary, SessionActivity } from '../../../shared/types/orchestrationSession';
+import type { OrchestrationAssociation, OrchestrationSessionSummary, SessionActivity } from '../../../shared/types/orchestrationSession';
 import type { PanePermissionRequest } from '../../../shared/types/permissions';
 import type { Project } from '../types/project';
 import type { Session } from '../types/session';
@@ -99,8 +99,8 @@ export interface AllMachinesSession {
   activity: SessionActivity['state'];
   /** Panes with a tab working, by the same machine's rule. */
   workingPanes: number;
-  /** Its visible Panes across machines, in association order. */
-  panes: AllMachinesPane[];
+  /** A remote member can be known only to its Session host, with no row on this computer. */
+  members: Array<{ association: OrchestrationAssociation; row?: AllMachinesPane }>;
 }
 
 interface AllMachinesProject {
@@ -246,22 +246,21 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
         waiting: waitingSessions.has(session.id),
         activity: live?.state ?? 'idle',
         workingPanes: live?.workingPanes ?? 0,
-        panes: [],
+        members: [],
       });
     }
   }
 
   // A saved profile id only identifies a computer on the Session host.
   for (const row of sessions) {
-    for (const { machine, paneId } of row.session.associations) {
+    for (const association of row.session.associations) {
+      const { machine, paneId } = association;
       const host = machine && row.machine.id !== LOCAL_MACHINE_ID
         ? machine.installId && byInstall.get(machine.installId)
         : machine?.id ?? row.machine.id;
-      if (!host) continue;
-      const member = paneByKey.get(`${host}:${paneId}`);
-      if (!member) continue;
-      row.panes.push(member);
-      if (member.waiting) row.waiting = true;
+      const member = host ? paneByKey.get(`${host}:${paneId}`) : undefined;
+      if (member || machine) row.members.push({ association, row: member });
+      if (member?.waiting) row.waiting = true;
     }
   }
 

@@ -107,7 +107,7 @@ export interface NotifyServiceDependencies {
   /** A Session's name and state, archived too; undefined once it's gone. */
   sessionRecord?: (sessionId: string) => { name: string; paneId: string; archived: boolean } | undefined;
   /** The saved machine a Session member's Pane runs on, when it isn't this computer. */
-  memberMachine?: (paneId: string) => string | undefined;
+  memberMachine?: (paneId: string) => { id: string; label: string } | undefined;
   /**
    * To-dos (D-408): the to-do a question is about: `--todo T-n` when given (an unknown one throws),
    * else the one open to-do the asking tab is assigned to, if exactly one.
@@ -318,7 +318,8 @@ export class NotifyService {
       // Carded already: its status file isn't read again on every inbox change.
       if (this.queue.holdsWorkerQuestion(entry.id)) continue;
       // A worker on another machine names it: the card says where to go to see its tab.
-      const machine = this.deps.memberMachine?.(entry.paneId);
+      const member = this.deps.memberMachine?.(entry.paneId);
+      const machine = member?.label;
       const session = this.deps.sessionRecord?.(entry.sessionId);
       // The status file's needs_you, never its JSON: the question's why, its options and files.
       // Tidied when the question is an old paragraph (P8); a report recorded before the check stays as sent.
@@ -335,6 +336,7 @@ export class NotifyService {
         actIn: entry.report?.actIn ? { pane: entry.paneId, ...entry.report.actIn } : undefined,
       });
       const source: NotifySource = { paneId: entry.paneId, panelId: entry.panelId, name: machine ? `${entry.paneName} on ${machine}` : entry.paneName, agent: agentName(entry.agentType) };
+      if (member) source.remoteMember = { machineId: member.id, sessionId: entry.sessionId };
       if (session) source.session = { id: entry.sessionId, name: session.name, paneId: session.paneId };
       this.queue.addWorkerQuestion({
         id: entry.id,

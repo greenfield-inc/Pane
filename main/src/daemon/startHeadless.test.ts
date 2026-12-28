@@ -45,8 +45,9 @@ it('follows remote Session members through credential changes until headless shu
   inbox.attach(journal);
   let access: RemoteMachineAccess | undefined;
   const sessions: Pick<OrchestrationSessionManager, 'on' | 'off' | 'approvalSession' | 'approvalSessionRecord' |
-    'setRemoteMachines' | 'remoteMember' | 'remoteMemberPaneIds' | 'remoteCursor' | 'saveRemoteCursor' | 'notifyPaneOverview'> = {
+    'remoteConnectionChanged' | 'setRemoteMachines' | 'remoteMember' | 'remoteMemberPaneIds' | 'remoteCursor' | 'saveRemoteCursor' | 'notifyPaneOverview'> = {
     on: vi.fn(), off: vi.fn(), approvalSession: vi.fn(), approvalSessionRecord: vi.fn(),
+    remoteConnectionChanged: vi.fn(),
     setRemoteMachines: (value: RemoteMachineAccess | undefined) => { access = value; },
     remoteMember: id => id === 'build' ? { machine, sessionId: 'hub', ...pane } : undefined,
     remoteMemberPaneIds: () => ['build'], remoteCursor: vi.fn(), saveRemoteCursor: vi.fn(), notifyPaneOverview: vi.fn(),

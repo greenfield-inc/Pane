@@ -9,7 +9,7 @@ import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
 import { readProfilesSwitchFrom } from '../services/agentFarm/profilesFeature';
 import { getChatTabManager } from '../services/chatTabs';
-import { followSavedMachines, registerNotifyHandlers, type NotifyMachines, tabTakesText, typeIntoLocalTab } from './notify';
+import { followSavedMachines, registerNotifyHandlers, setMemberMachines, type NotifyMachines, tabTakesText, typeIntoLocalTab } from './notify';
 import { PaneError } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { ORCHESTRATION_SESSION_STORE_VERSION } from '../../../shared/types/orchestrationSession';
@@ -608,6 +608,7 @@ describe('Approvals items, through the registered handlers', () => {
   let sessionTriggers: Array<{ id: string; triggers: Array<{ enabled: boolean; cron?: string }> }> = [];
   const sessionListeners = new Set<() => void>();
   const sessions = {
+    remoteMember: (_paneId: string): { sessionId: string; machine: { id: string; label: string } } | undefined => undefined,
     approvalSession: (paneId: string) => paneId === 'session-pane' ? { ...launch, orchestrator: true } : paneId === 'worker' ? launch : undefined,
     approvalSessionRecord: (sessionId: string) => {
       const session = openSessions.find(candidate => candidate.id === sessionId);
@@ -625,13 +626,14 @@ describe('Approvals items, through the registered handlers', () => {
   afterEach(() => { openSessions = [launch, later]; sessionTriggers = []; });
 
   /** A Pane with Sessions and, optionally, a Session inbox. */
-  async function startWithSessions(inbox?: ReturnType<typeof inboxOf>) {
+  async function startWithSessions(inbox?: ReturnType<typeof inboxOf>, sessionEvents?: { recordCardLine: () => boolean }) {
     const registry = new PaneCommandRegistry();
     const configManager = new ConfigManager();
     await configManager.initialize();
     await configManager.updateConfig({ notify: { enabled: true } });
     const services = {
       configManager,
+      ...(sessionEvents && { sessionEvents: { takesTab: () => false, isUnread: () => false, dropAnswer: () => {}, ...sessionEvents } }),
       sessionManager: { getSession: (id: string) => panes.get(id) },
       getMainWindow: () => null,
       orchestrationSessionManager: sessions,
@@ -676,6 +678,53 @@ describe('Approvals items, through the registered handlers', () => {
     id: 'in-1', sessionId: 'session-1', kind: 'report', at: new Date(at).toISOString(), paneId: 'worker', paneName: 'api-fix', panelId: 'worker-panel',
     report: { state: 'blocked', question: 'Use the invoice id or number in the PDF filename?', // What `runpane report --summary-file` sends: the whole status file, with its path.
     summary: JSON.stringify({ state: 'blocked', step: 'Invoice PDFs', needs_you: { questions: [{ q: 'Id or number?', why: 'Ids are stable; numbers can be reissued.' }] } }), summaryPath: '/work/api-fix/status.json', reportedAt: new Date(at).toISOString() },
+  });
+
+  it('keeps a remote question until detach even when a local Pane shares its id', async () => {
+    const member = vi.spyOn(sessions, 'remoteMember').mockReturnValue({ sessionId: 'session-1', machine: { id: 'vm', label: 'Build VM' } });
+    const pane = await startWithSessions(inboxOf([blocked(Date.now())]));
+    expect(pane.notify.snapshot().items[0]).toMatchObject({ state: 'waiting', source: { remoteMember: { machineId: 'vm' } } });
+    member.mockReturnValue(undefined);
+    for (const listener of sessionListeners) listener();
+    await vi.waitFor(() => expect(pane.notify.snapshot().items[0]).toMatchObject({ state: 'expired', closed: { reason: 'Remote Pane detached' } }));
+    pane.notify.dispose();
+  });
+
+  it('does not type a pending answer into a different worker reusing the same Pane id', async () => {
+    const member = vi.spyOn(sessions, 'remoteMember').mockReturnValue({ sessionId: 'session-1', machine: { id: 'vm', label: 'Build VM' } });
+    const pane = await startWithSessions(inboxOf([blocked(Date.now())]));
+    const invokeOn = vi.fn(async () => 'delivered');
+    setMemberMachines({ ...savedMachines({ other: stateOf('Other') }).machines, invokeOn });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      pane.notify.queue.run({ type: 'answer', id: 'in-1', answer: { text: 'Use the invoice id' } });
+      member.mockReturnValue({ sessionId: 'session-1', machine: { id: 'other', label: 'Other' } });
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(pane.notify.snapshot().items[0].undelivered).toBeDefined();
+      expect(invokeOn).not.toHaveBeenCalled();
+    } finally {
+      setMemberMachines(null);
+      pane.notify.dispose();
+    }
+  });
+
+  it("sends a remote worker's answer to its computer, not to an orchestrator here whose tab has the same id", async () => {
+    vi.spyOn(sessions, 'remoteMember').mockReturnValue({ sessionId: 'session-1', machine: { id: 'vm', label: 'Build VM' } });
+    const recordCardLine = vi.fn(() => true);
+    const pane = await startWithSessions(inboxOf([blocked(Date.now())]), { recordCardLine });
+    const invokeOn = vi.fn(async () => 'delivered');
+    setMemberMachines({ ...savedMachines({ vm: stateOf('Build VM') }).machines, invokeOn });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      pane.notify.queue.run({ type: 'answer', id: 'in-1', answer: { text: 'Use the invoice id' } });
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(recordCardLine).not.toHaveBeenCalled();
+      expect(invokeOn).toHaveBeenCalledTimes(1);
+      expect(pane.notify.snapshot().items[0].delivered).toMatchObject({ via: 'tab' });
+    } finally {
+      setMemberMachines(null);
+      pane.notify.dispose();
+    }
   });
 
   it("files the orchestrator's question under its Session, and a standalone Pane's under none", async () => {
@@ -1438,7 +1487,7 @@ describe('Approvals items, through the registered handlers', () => {
       pane.notify.dispose();
     });
 
-    it('V-F7: an update keeps a reworded choice\'s word, and a changed title keeps the headline with a warning', async () => {
+    it('previews and posts the new headline while keeping button words for reworded choices', async () => {
       const pane = await startWithSessions();
       // The person asks back; the asker takes it as a question and updates the card by the reply's id.
       const asked = pane.registry.invoke<NotifyResult>('runpane:notify', [q13(true)]);
@@ -1451,11 +1500,14 @@ describe('Approvals items, through the registered handlers', () => {
       const reworded = await check(pane, { update: id, asked: 'What is the focus issue?', whatChanged: 'Reworded the fix', choices: [{ label: 'Merge #1848 as is', recommended: true }, { label: 'Fix the focus first, then merge', was: 'Fix focus, then merge' }, { label: 'Hold' }], caller });
       expect(reworded.small?.words.map(word => word.text)).toEqual(['Merge', 'Fix first', 'Hold']);
       expect(reworded.warnings.filter(warning => warning.startsWith('The title changed'))).toEqual([]);
-      const retitled = await check(pane, { update: id, asked: 'What is the focus issue?', whatChanged: 'Retitled', title: 'Q-13 Merge desktop launch D (#1848) after the focus fix?', caller });
-      expect(retitled.warnings).toContain('The title changed but the headline did not: phones still show "Merge the desktop launch animation?". Pass --headline with the new version if it no longer fits.');
-      expect(retitled.small?.headline).toEqual({ text: 'Merge the desktop launch animation?', from: 'agent' });
-      void pane.registry.invoke('runpane:notify', [{ update: id, asked: 'What is the focus issue?', whatChanged: 'Reworded the fix', choices: [{ label: 'Merge #1848 as is', recommended: true }, { label: 'Fix the focus first, then merge', was: 'Fix focus, then merge' }, { label: 'Hold' }], caller, returnAfterMs: 1 }]);
+      const update = { update: id, asked: 'What is the focus issue?', whatChanged: 'Retitled', title: 'Q-13 Merge after the focus fix?', caller };
+      const retitled = await check(pane, update);
+      expect(retitled.warnings).toContainEqual(expect.stringContaining('--choices'));
+      expect(retitled.small?.headline).toEqual({ text: 'Merge after the focus fix?', from: 'cut' });
+      expect((await check(pane, { ...update, compact: { headline: 'Merge now?' } })).small?.headline).toEqual({ text: 'Merge now?', from: 'agent' });
+      void pane.registry.invoke('runpane:notify', [{ ...update, choices: [{ label: 'Merge #1848 as is', recommended: true }, { label: 'Fix the focus first, then merge', was: 'Fix focus, then merge' }, { label: 'Hold' }], returnAfterMs: 1 }]);
       await flush();
+      expect(pane.notify.snapshot().items[0].compact?.headline).toBeUndefined();
       expect(pane.notify.snapshot().items[0].choices?.map(choice => choice.short)).toEqual(['Merge', 'Fix first', 'Hold']);
 
       pane.notify.dispose();
