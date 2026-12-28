@@ -2479,6 +2479,13 @@ expiry means re-arm with the next dispatch.
 
 ## Worker reports
 
+During a long step, run `runpane report --state working --summary "Testing 9 of 21"`.
+The tab and Session board show the latest line (up to 2,000 characters).
+Read `progress` in `agents status`, `panels list` or `sessions overview`.
+Only watches that list `agent.progress` in `--kinds` receive these updates.
+The worker still owes a result. Progress creates no approval or inbox item
+and clears when the worker reports a result or the tab stops.
+
 Workers hand back a structured report when they finish or get blocked. Every
 worker prompt ends with:
 

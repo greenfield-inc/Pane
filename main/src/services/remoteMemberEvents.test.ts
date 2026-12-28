@@ -18,6 +18,7 @@ function setup(options: { devboxCapacity?: number } = {}) {
   const emit = (event: MachineConnectionsEvent) => { for (const listener of listeners) listener(event); };
   // The devbox's host sends each entry live while connected, as bootstrap does.
   devbox.subscribe(entry => { if (online) emit({ type: 'event', machineId: DEVBOX, channel: 'workspace:entry', args: [entry, devbox.epoch] }); });
+  const refreshed: string[] = [];
   const bridge = new RemoteMemberEvents({
     machines: {
       subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
@@ -37,6 +38,7 @@ function setup(options: { devboxCapacity?: number } = {}) {
     journal: mac,
     members: {
       remoteMember: paneId => (paneId === 'pane-win' ? member : undefined),
+      notifyPaneOverview: paneId => { refreshed.push(paneId); },
       remoteMemberPaneIds: machineId => (machineId === DEVBOX ? ['pane-win'] : []),
       remoteCursor: machineId => cursors.get(machineId),
       saveRemoteCursor: (machineId, cursor) => { cursors.set(machineId, cursor); },
@@ -49,10 +51,23 @@ function setup(options: { devboxCapacity?: number } = {}) {
   });
   const reconnect = async () => { online = true; await bridge.catchUp(DEVBOX); };
   const recorded = () => mac.readAfter(0, { kinds: ['agent.report', 'agent.blocked', 'panel.exited'] }).entries;
-  return { devbox, report, recorded, reconnect, goOffline: () => { online = false; } };
+  return { devbox, mac, emit, refreshed, report, recorded, reconnect, goOffline: () => { online = false; } };
 }
 
 describe('RemoteMemberEvents', () => {
+  it('forwards live progress to subscribers and refreshes the member when the line changes or clears', async () => {
+    const { devbox, mac, emit, refreshed, reconnect } = setup();
+    devbox.append({ kind: 'agent.progress', paneId: 'pane-win', paneName: 'Windows build', panelId: 'tab-1', source: 'agent', progress: 'Testing' });
+    expect(mac.readAfter(0, { kinds: ['agent.progress'] }).entries).toMatchObject([{ progress: 'Testing' }]);
+    for (const panel of [{ sessionId: 'pane-win', progress: 'Testing' }, { sessionId: 'pane-win' }, { sessionId: 'another' }]) {
+      emit({ type: 'event', machineId: DEVBOX, channel: 'panel:updated', args: [panel] });
+    }
+    expect(refreshed).toEqual(['pane-win', 'pane-win']);
+    refreshed.length = 0;
+    await reconnect();
+    expect(refreshed).toEqual(['pane-win']);
+  });
+
   it("records a member's live report once, tagged with its machine", () => {
     const { report, recorded } = setup();
     report('built');

@@ -9179,6 +9179,57 @@ describe('runpane IPC handlers', () => {
       todoDb.close();
     });
 
+    it('delivers progress only to subscribers and keeps the expected report and inbox separate', async () => {
+      const panelId = terminalPanel.id;
+      // SAFETY: Only the membership and report callbacks below are used.
+      const orchestrationSessionManager = Object.create(OrchestrationSessionManager.prototype) as OrchestrationSessionManager;
+      vi.spyOn(orchestrationSessionManager, 'memberSessionIds').mockReturnValue(['session-a']);
+      vi.spyOn(orchestrationSessionManager, 'recordAgentReport').mockResolvedValue(['session-a']);
+      const services = createServices({ orchestrationSessionManager });
+      const registry = createRegistry(services);
+      const expected = services.expectedReportTracker?.arm(panelId, new Date().toISOString());
+      const wait = (kinds: string[]) => registry.invoke('runpane:workspace:wait', [{ since: 0, timeoutMs: 5_000, kinds }]);
+      const completion = wait(['agent.report', 'agent.blocked', 'panel.exited', 'pane.gone']);
+      const progress = wait(['agent.progress']);
+      const send = (summary: string) => registry.invoke('runpane:report', [{ panelId, state: 'working', summary }]);
+      const current = async () => (await registry.invoke('runpane:panels:list', [{ paneId: session.id }])).panels[0];
+
+      await send('Building');
+      await expect(progress).resolves.toMatchObject({ entries: [{ kind: 'agent.progress', progress: 'Building' }] });
+      await send('Testing 9 of 21');
+      expect((await current()).progress).toBe('Testing 9 of 21');
+      expect((await current()).report).toBeUndefined();
+      expect(services.expectedReportTracker?.expectation(panelId)).toEqual(expected);
+      expect(services.sessionInbox?.list('session-a')).toEqual([]);
+      expect(orchestrationSessionManager.recordAgentReport).not.toHaveBeenCalled();
+      expect((await registry.invoke('runpane:workspace:wait', [{ since: 0, timeoutMs: 0 }])).entries).toEqual([]);
+
+      await registry.invoke('runpane:report', [{ panelId, state: 'ready', summary: 'Passed' }]);
+      await expect(completion).resolves.toMatchObject({ entries: [{ kind: 'agent.report', report: { state: 'ready' } }] });
+      expect((await current()).progress).toBeUndefined();
+      expect(services.expectedReportTracker?.expectation(panelId)).toBeUndefined();
+      expect(services.sessionInbox?.list('session-a')).toMatchObject([{ kind: 'report' }]);
+    });
+
+    it('refuses progress after the worker has returned to its shell', async () => {
+      const registry = createRegistry(createServices());
+      const send = () => registry.invoke('runpane:report', [{ panelId: terminalPanel.id, state: 'working', summary: 'Testing' }]);
+      await send();
+      vi.mocked(terminalPanelManager.hasLaunchCommandExited).mockResolvedValue(true);
+      await expect(send()).rejects.toMatchObject({ code: 'ERR_PROGRESS_STOPPED' });
+      expect(stored.progress).toBeUndefined();
+    });
+
+    it.each(['panel.exited', 'panel.stopped', 'panel.paused', 'agent.report.missing'] as const)('drops current progress on %s', async kind => {
+      const services = createServices();
+      const registry = createRegistry(services);
+      const panelId = terminalPanel.id;
+      await registry.invoke('runpane:report', [{ panelId, state: 'working', summary: 'Building' }]);
+      services.workspaceJournal?.appendPaneEntry(session.id, { kind, panelId, source: 'agent' });
+      const listed = await registry.invoke('runpane:panels:list', [{ paneId: session.id }]);
+      expect(listed.panels[0].progress).toBeUndefined();
+    });
+
     it('stores the latest report in the panel custom state and journals an opt-in agent.report', async () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-09-27T18:00:00.000Z'));

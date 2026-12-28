@@ -64,6 +64,7 @@ const workspaceEntryKindSchema = boundary.enumeration(
   'github.unavailable',
   'github.recovered',
   'agent.report',
+  'agent.progress',
   'agent.report.missing',
 );
 const agentStateSchema = boundary.enumeration('blocked', 'working', 'idle', 'unknown');
@@ -111,6 +112,7 @@ export const workspaceEntrySchema: BoundarySchema<RunpaneWorkspaceEntry> = bound
   base: boundary.optional(boundary.object({ from: boundary.string, to: boundary.string })),
   checks: boundary.optional(boundary.enumeration('passed', 'failed')),
   failingChecks: boundary.optional(boundary.array(boundary.string)),
+  progress: boundary.optional(boundary.string),
   report: boundary.optional(agentReportSchema),
   panels: boundary.optional(boundary.array(workspacePanelSummarySchema)),
 });

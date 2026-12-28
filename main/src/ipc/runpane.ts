@@ -630,6 +630,13 @@ export function registerRunpaneHandlers(
   const consumerRuntime = new Map<string, { lastReadAt?: number; cadence?: WatchCadence }>();
   services.namedLockService = namedLocks;
   services.workspaceJournal = workspaceJournal;
+  workspaceJournal.subscribe(entry => {
+    if (entry.machine || !entry.panelId) return;
+    if (entry.kind === 'agent.report' || entry.kind === 'agent.report.missing'
+      || entry.kind === 'panel.exited' || entry.kind === 'panel.stopped' || entry.kind === 'panel.paused') {
+      panelManager.setProgress(entry.panelId);
+    }
+  });
   services.workspaceStateReader = workspaceStateReader;
   services.workspaceCursorStore = workspaceCursorStore;
   if (!services.sessionInbox) {
@@ -2456,6 +2463,32 @@ export function registerRunpaneHandlers(
       const todoService = activeTodoService(services);
       const normalized = todoService ? parsed : { ...parsed, todo: undefined };
       const panel = resolveAgentPanel(normalized.panelId);
+      if (normalized.paneId && normalized.paneId !== panel.sessionId) {
+        throw new Error(`Panel ${panel.id} belongs to Pane ${panel.sessionId}, not ${normalized.paneId}.`);
+      }
+      if (normalized.state === 'working') {
+        const progress = normalized.summary?.trim();
+        if (!progress || /[\r\n]/u.test(progress) || progress.length > 2_000) {
+          throw new PaneError('ERR_PROGRESS_LINE', 'Working needs one line of up to 2,000 characters.', 'Pass --summary "Testing 9 of 21".');
+        }
+        if (normalized.question || normalized.choices || normalized.questions || normalized.compact || normalized.actIn || normalized.keep) {
+          throw new PaneError('ERR_PROGRESS_OPTIONS', 'A progress update cannot ask a question or leave processes running.', 'Use --state blocked for a question or --state done for --keep.');
+        }
+        const exited = panel.type === 'terminal' && await terminalPanelManager.hasLaunchCommandExited(panel.id);
+        const { agentType, running } = panelToSummary(panel, undefined, exited);
+        if (!running) {
+          panelManager.setProgress(panel.id);
+          throw new PaneError('ERR_PROGRESS_STOPPED', 'This tab has stopped.', 'Start the worker before sending progress.');
+        }
+        const { liveWatchers, entry } = workspaceJournal.deliverPaneEntry(panel.sessionId, {
+          kind: 'agent.progress', panelId: panel.id, panelTitle: panel.title, agentType, source: 'agent', progress,
+        });
+        panelManager.setProgress(panel.id, progress);
+        return {
+          ok: true as const, paneId: panel.sessionId, panelId: panel.id, sessionIds: [], liveWatchers,
+          report: { state: 'working' as const, summary: progress, reportedAt: entry.at },
+        };
+      }
       // To-dos (D-408): a --todo that names no open to-do is refused before anything is recorded, when this
       // machine can tell the to-do is its own. T-51 (D-4): a Pane in no Session here may be a member of a
       // Session on another machine, which reads the number as its own to-do; this machine then records nothing.
@@ -2463,14 +2496,11 @@ export function registerRunpaneHandlers(
       const todoCheck = normalized.todo && todoService
         ? todoService.checkReportTodo(panel.id, normalized.todo, services.orchestrationSessionManager?.approvalSession(panel.sessionId, panel.id) !== undefined)
         : undefined;
-      if (normalized.paneId && normalized.paneId !== panel.sessionId) {
-        throw new Error(`Panel ${panel.id} belongs to Pane ${panel.sessionId}, not ${normalized.paneId}.`);
-      }
       // Its buttons take notify's own checks (count, distinct labels, choices or questions).
       checkNotifyOptions(normalized.choices, normalized.questions);
       // The state check comes first: --act-in on a report that isn't blocked is refused for that, not for its tab.
       if (normalized.state !== 'blocked' && normalized.actIn !== undefined) throw new Error(ACT_IN_NOT_BLOCKED);
-      const report = normalizeAgentReport({ ...normalized, actIn: reportActIn(normalized.actIn, panel.sessionId) }, new Date().toISOString());
+      const report = normalizeAgentReport({ ...normalized, state: normalized.state, actIn: reportActIn(normalized.actIn, panel.sessionId) }, new Date().toISOString());
       // T-51: which machine sent the number, for the Session's machine.
       const installId = report.todo ? services.configManager.getConfig().machineId : undefined;
       if (installId) report.installId = installId;
@@ -3128,6 +3158,7 @@ function panelToSummary(panel: ToolPanel, dockPanelId?: string, launchExited = f
     createdAt: toIsoString(panel.metadata.createdAt),
     lastActiveAt: toIsoString(panel.metadata.lastActiveAt),
     report: readPanelAgentReport(panel),
+    progress: launchExited ? undefined : panel.progress,
     paused: pausedMarkOf(panel),
     ...panelResumeSummary(customState, initialCommand),
     openedBy: panel.metadata.openedBy,
@@ -5977,6 +6008,7 @@ const workspaceEntryKindSchema = boundary.enumeration(
   'github.unavailable',
   'github.recovered',
   'agent.report',
+  'agent.progress',
   'agent.report.missing',
 );
 
@@ -6630,7 +6662,7 @@ function memoryText(megabytes: number | undefined): string {
 const reportRequestSchema = boundary.object({
   paneId: boundary.optional(boundary.string),
   panelId: boundary.nonEmptyString,
-  state: boundary.enumeration(...AGENT_REPORT_STATES),
+  state: boundary.enumeration(...AGENT_REPORT_STATES, 'working'),
   pr: boundary.optional(boundary.number),
   head: boundary.optional(boundary.string),
   summary: boundary.optional(boundary.string),

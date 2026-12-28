@@ -797,6 +797,7 @@ const panelOverviewSchema: BoundarySchema<OrchestrationPanelOverview> = boundary
   initialized: boundary.boolean,
   lastActivityAt: boundary.optional(boundary.string),
   missing: boundary.optional(boundary.boolean),
+  progress: boundary.optional(boundary.string),
   report: boundary.optional(boundary.object({ ...agentReportFields, data: boundary.optional(boundary.jsonObject) })),
 });
 /** A member's row as its machine's `runpane:panes:overview` returns it. */

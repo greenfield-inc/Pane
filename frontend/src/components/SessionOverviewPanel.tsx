@@ -491,6 +491,7 @@ function PaneOverviewCard({ pane }: { pane: OrchestrationSessionOverview['panes'
             className="flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left text-[11px] enabled:hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive">
             <span className="flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center text-text-muted" aria-hidden="true">{panel.type && getPanelIcon(panel.type, { title: panel.title }, 'h-3.5 w-3.5')}</span>
             <span className="min-w-0 flex-1 truncate text-text-secondary">{inspector?.label ?? panel.title}</span>
+            {panel.progress && <span className="max-w-[60%] truncate text-text-secondary" title={panel.progress}>{panel.progress}</span>}
             {stateLabel && <span className={cn('flex-shrink-0', panel.state === 'blocked' ? 'text-status-error' : panel.state === 'working' ? 'text-status-warning' : 'text-text-muted')}>{stateLabel}</span>}
           </button>
         );
