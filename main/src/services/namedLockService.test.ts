@@ -142,6 +142,18 @@ describe('NamedLockService', () => {
     });
   });
 
+  it('releases the owner’s global lock when its session lock has expired', async () => {
+    const locks = createService();
+    await locks.acquire({ name: 'build', ttlMs: 2 * MINUTE, owner: workerA });
+    await locks.acquire({ name: 'build', ttlMs: MINUTE, owner: workerA, sessionId: 'session-1' });
+    vi.setSystemTime(Date.now() + MINUTE);
+
+    expect(locks.release({ name: 'build', owner: workerA, sessionId: 'session-1' })).toMatchObject({
+      ok: true, released: true, forced: false, lock: { scope: 'global' },
+    });
+    expect(locks.list()).toEqual([]);
+  });
+
   it('releases an expired holding without blaming or releasing its successor', async () => {
     const locks = createService();
     await locks.acquire({ name: 'build', ttlMs: MINUTE, owner: workerA });

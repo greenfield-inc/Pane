@@ -177,13 +177,20 @@ export class CleanupEngine {
       const parent = path.dirname(item.path);
       const device = await stat(parent).then(info => info.dev, () => -1);
       if (!volumes.has(device)) volumes.set(device, { folder: parent, before: await this.deps.freeBytes(parent).catch(() => null) });
-      const trashPath = path.join(parent, TRASH_DIR, `${path.basename(item.path)}-${randomBytes(4).toString('hex')}`);
+      const trashDir = path.join(parent, TRASH_DIR);
+      const trashPath = path.join(trashDir, `${path.basename(item.path)}-${randomBytes(4).toString('hex')}`);
       let late: string | null = null;
       const move = async () => {
-        await archiveFs.mkdir(path.dirname(trashPath), { recursive: true });
-        // Recheck inside the repository lock and after every wait for a busy folder.
-        late = await renameWhileBusy(item.path, trashPath, BUSY_RETRY_MS, async () =>
-          (await this.inUse(item)) ?? this.deps.recheck(item));
+        const created = await archiveFs.mkdir(trashDir, { recursive: true });
+        let moved = false;
+        try {
+          // Recheck inside the repository lock and after every wait for a busy folder.
+          late = await renameWhileBusy(item.path, trashPath, BUSY_RETRY_MS, async () =>
+            (await this.inUse(item)) ?? this.deps.recheck(item));
+          moved = !late;
+        } finally {
+          if (created && !moved) await archiveFs.rmdir(trashDir).catch(() => undefined);
+        }
       };
       try {
         await (item.kind === 'archived-pane-folder' ? this.deps.moveWorktree(item, move) : move());
