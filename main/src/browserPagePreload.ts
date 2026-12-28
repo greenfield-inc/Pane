@@ -8,14 +8,15 @@
  */
 import { contextBridge, ipcRenderer, webFrame } from 'electron';
 import { BROWSER_PAGE_DRAWN_CHANNEL, BROWSER_PASSKEY_FAILED_CHANNEL } from '../../shared/types/browser';
-import { DRAWN_SELECT_CSS, drawDatePickers } from './services/browser/drawnPickers';
+import { DRAWN_SELECT_CSS, drawDatePickers, drawDropdowns } from './services/browser/drawnPickers';
 import { failPasskeysFast } from './services/browser/passkeyScript';
 
 contextBridge.executeInMainWorld({ func: failPasskeysFast, args: [() => ipcRenderer.send(BROWSER_PASSKEY_FAILED_CHANNEL)] });
 
 void ipcRenderer.invoke(BROWSER_PAGE_DRAWN_CHANNEL).then(drawn => {
   if (!drawn) return;
-  // The person's own style, so a site's style for its dropdowns can't bring the hidden menu back.
+  // As the person's own style, a site's can't override it.
   webFrame.insertCSS(DRAWN_SELECT_CSS, { cssOrigin: 'user' });
+  drawDropdowns();
   drawDatePickers();
 }, () => undefined);

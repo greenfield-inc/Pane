@@ -4,11 +4,35 @@
  * frames, outside the page's own world, so both open inside the page, where the picture has them.
  */
 
-/** Chromium's own dropdown, drawn by the page: the mouse, arrows, letters and Enter work as usual. */
-export const DRAWN_SELECT_CSS = `
-  select:not([multiple]):not([size]), select[size="1"]:not([multiple]) { appearance: base-select !important; }
-  select::picker(select) { appearance: base-select !important; }
-`;
+/** For a dropdown `drawDropdowns` switched: its list, whatever the site's style, and no second arrow. */
+export const DRAWN_SELECT_CSS = 'select::picker(select) { appearance: base-select !important; } select::picker-icon { display: none !important; }';
+
+/**
+ * Chromium's own dropdown, drawn by the page: the mouse, arrows, letters and Enter work as usual. A
+ * dropdown looks as its site made it until the person uses it, and again once they leave it.
+ */
+export function drawDropdowns(): void {
+  const use = ({ target: select, isTrusted }: Event) => {
+    if (!isTrusted || !(select instanceof HTMLSelectElement) || select.multiple || select.size > 1) return;
+    const { style } = select;
+    if (style.getPropertyValue('appearance') === 'base-select') return;
+    // It keeps its place and size, which the drawn kind would change.
+    const { display, fontSize } = getComputedStyle(select);
+    const drawn = { appearance: 'base-select', 'box-sizing': 'border-box', display: display === 'block' ? 'flex' : display, width: `${select.offsetWidth}px`, height: `${select.offsetHeight}px`, 'min-height': '0px', 'font-size': fontSize };
+    const before = Object.entries(drawn).map(([name, value]) => ({ name, value, was: style.getPropertyValue(name), priority: style.getPropertyPriority(name) }));
+    for (const { name, value } of before) style.setProperty(name, value, 'important');
+    const leave = ({ relatedTarget }: FocusEvent) => {
+      // The focus only moved into its open list.
+      if (relatedTarget instanceof Node && select.contains(relatedTarget)) return;
+      select.removeEventListener('focusout', leave);
+      // What the page changed meanwhile stays.
+      for (const { name, value, was, priority } of before) if (style.getPropertyValue(name) === value) style.setProperty(name, was, priority);
+    };
+    select.addEventListener('focusout', leave);
+  };
+  addEventListener('mousedown', use, true);
+  addEventListener('keydown', use, true);
+}
 
 const CALENDAR_CSS = `
   div { font: 13px system-ui; color: #1c1c1c; }

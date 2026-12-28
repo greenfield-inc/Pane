@@ -2,6 +2,7 @@ import { EventEmitter } from 'events';
 import { webContents, WebContentsView, type BrowserWindow } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetPaneRuntimeForTests, setPaneRuntime, type PaneRuntime, type PaneWebviewContext } from '../../core/runtime';
+import { panelManager } from '../panelManager';
 import { closeInlineDevTools, openInlineDevTools, registerWebview } from './browserPanelHost';
 
 /** Stands in for an object of Electron's or Pane's that the host reads only a few members of. */
@@ -120,5 +121,16 @@ describe('what main keeps for a browser tab\'s page', () => {
     expect(drawnViews()).toEqual([]);
     expect(views[1].closed).toBe(true);
     expect(shown.devToolsOpen).toBe(false);
+  });
+
+  it('forgets the page that opened a tab as soon as the tab has loaded', () => {
+    const customState = { currentUrl: 'https://pay.example/', openedFrom: { url: 'https://example.com/account?id=7', policy: 'default' as const, to: 'https://pay.example/' } };
+    vi.spyOn(panelManager, 'getPanel').mockReturnValue({ id: 'tab', sessionId: 'pane', type: 'browser', title: 'pay', state: { isActive: true, customState }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } });
+    const update = vi.spyOn(panelManager, 'updatePanel').mockResolvedValue(undefined);
+    const loading = page(7);
+    registerWebview(7, 'tab', 'pane');
+    expect(update).not.toHaveBeenCalled();
+    loading.emit('did-navigate');
+    expect(update).toHaveBeenCalledWith('tab', { state: { isActive: true, customState: { currentUrl: 'https://pay.example/', openedFrom: undefined } } });
   });
 });

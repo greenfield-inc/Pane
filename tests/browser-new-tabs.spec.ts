@@ -190,6 +190,8 @@ test('a new tab a page opens arrives as it would in Chrome', async ({ baseURL })
       await page.keyboard.press('m');
       await page.keyboard.press('Enter');
       await value('letter').toBe('March');
+      // The one the person left looks as its site made it.
+      expect.soft(await inPay(`document.getElementById('arrows').style.length`, frame), `style left behind ${where}`).toBe(0);
       // The calendar opens under the field: its fourth row holds the days from the 21st.
       await click(`document.getElementById('picked')`);
       await expect.poll(() => inPay(`document.querySelectorAll('[popover]').length`, frame), { message: `the calendar opens ${where}` }).toBe(1);
