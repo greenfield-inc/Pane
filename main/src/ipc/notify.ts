@@ -721,7 +721,7 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
       return memberMachines ? typeIntoMemberTab(memberMachines, member.machine.id, panelId, text, staged) : 'busy';
     },
     takesEvents: (panelId) => services.sessionEvents?.takesTab(panelId) === true,
-    answerCollected: (versionKey) => { services.sessionEvents?.dropAnswer(versionKey); },
+    answerCollected: (versionKey, keep) => { services.sessionEvents?.dropAnswer(versionKey, keep); },
     eventUnread: (cardKey) => services.sessionEvents?.isUnread(cardKey) === true,
     agentState: async (panelId) => AGENT_STATES[(await services.orchestrationSessionManager?.agentTabStatus?.(panelId))?.state ?? 'unknown'],
     idleSeconds: () => (hasHeadlessDaemonLaunchArg() ? Infinity : idleSeconds()),

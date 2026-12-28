@@ -251,7 +251,7 @@ describe('NotifyService in the background', () => {
 });
 
 describe('an approval that waits on its agent', () => {
-  it('leaves the badge and the phone, and comes back with an alert for trouble, once, and none for a comment only read', async () => {
+  it.each([['after its first alert', true], ['whose first alert never went out', false]])('leaves the badge and the phone, and comes back with an alert for trouble, once, and none for a comment only read (%s)', async (_when, sentFirst) => {
     vi.stubEnv('PANE_DISABLE_OS_INTEGRATION', '1');
     vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
     class FakeConfigManager extends EventEmitter {
@@ -273,7 +273,7 @@ describe('an approval that waits on its agent', () => {
       refreshMachine: async () => {},
       alert: (title) => { alerts.push(title); },
       agentState: async () => state,
-      onQuestion: ({ open, sent }) => { pushes.push(open); sent?.(); },
+      onQuestion: ({ open, sent }) => { pushes.push(open); if (sentFirst) sent?.(); },
     });
     const { queue } = service;
     const settle = () => new Promise(resolve => setTimeout(resolve, 20));

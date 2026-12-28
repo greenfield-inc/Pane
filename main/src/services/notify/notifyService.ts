@@ -7,7 +7,7 @@ import { pathToFileURL } from 'url';
 import type { ConfigManager } from '../configManager';
 import type { AppConfig } from '../../types/config';
 import { approvalHolder } from '../../../../shared/approvalStatus';
-import { agentTrouble, troubleWords } from '../../../../shared/approvalTalk';
+import { agentTrouble, readWithoutReply, troubleWords } from '../../../../shared/approvalTalk';
 import {
   countsAsWaiting,
   DEFAULT_NOTIFY_SETTINGS,
@@ -1027,7 +1027,7 @@ export class NotifyService {
       const before = previous.get(item.id);
       if (before && open === ringing(before)) continue;
       if (!open) onQuestion({ item, open: false });
-      else if (!item.pushed || troubled.has(item.id)) ask(item);
+      else if (troubled.has(item.id) || (!item.pushed && !readWithoutReply(item))) ask(item);
     }
   }
 

@@ -730,6 +730,9 @@ in the box it reads **Submit with comment**:
   `--what-changed` replies in words and makes no new version. An agent that stopped, is at its
   limit or asks something in its own tab can't act on the words, so picks alone are then the answer,
   except on a card that is hard to undo.
+- An answer takes along, as its note, everything the person said that no agent has read:
+  `answer: Q-20 → Grid — "Why not the list?" (by you)`. Words already in the tab's input box, or
+  recorded as an event, arrive as their own line instead.
 - The card draws the agent's words as Markdown, each plain line a paragraph of its own;
   no picture loads from the network, and only web links open (mail ones too on the desktop). The person's words stay as typed.
 - On a card that is hard to undo (`--hard-to-undo`, or a merge, release, publish,
@@ -766,7 +769,7 @@ what its agent is doing (`talkStatus`), which every count, list and alert reads:
 | Replied or updated the card | Back and counted, and it alerts |
 | Stopped, reached its usage limit, or asks something in its own tab | Back and counted, in amber, and it alerts once for what the person said |
 | Read it and ended its turn without a reply | Back and counted, in grey: "Claude read this. No reply." No alert |
-| Can't be seen by Pane | With the agent for 15 minutes from the comment, then back and counted. On a computer that can't be reached it counts at once |
+| Can't be seen by Pane | With the agent for 15 minutes from the comment, then back and counted |
 
 - **Approvals** keeps them on a shelf under the list, "Waiting on Claude", in every sort, two
   rows high before it scrolls. The phone has them under **With agents**, with an amber clock on

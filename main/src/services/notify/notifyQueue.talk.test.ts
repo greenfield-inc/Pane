@@ -1,7 +1,8 @@
 import Database from 'better-sqlite3-multiple-ciphers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { approvalHolder, noAnswerYet } from '../../../../shared/approvalStatus';
-import { talkLine } from '../../../../shared/approvalTalk';
+import { submitCommand, talkLine } from '../../../../shared/approvalTalk';
+import { splitAttached } from '../../../../shared/attachedFiles';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem, type NotifyQuestion, type NotifySource } from '../../../../shared/types/notify';
 import { ApprovalStore } from '../approvals/approvalStore';
 import { ASKING_TAB_CLOSED, NotifyQueue, type NotifyQueueEnvironment } from './notifyQueue';
@@ -956,6 +957,194 @@ describe('NotifyQueue: comment, or submit and move on', () => {
       pickAlone(queue, ['Grid']);
       await settle();
       await expect(relay).resolves.toMatchObject({ answer: 'Grid' });
+    });
+  });
+
+  describe('a pick alone, while no agent has read the comment', () => {
+    const photo = '/home/mara/.pane/files/pane-1_1766850000000_ab12cd/small-phone.png';
+    const answered = 'answer: Q-20 → Grid — "Why not the list?" (by you)';
+    /** The agent was busy, so the comment waits; then it can't answer. */
+    const unread = async (state: 'stopped' | 'limit' | 'prompt', ...texts: string[]) => {
+      tabs.set('orch', 'busy');
+      const queue = posted();
+      for (const text of texts) comment(queue, text);
+      await settle();
+      queue.noteAgent('c1', state);
+      return queue;
+    };
+    const tabBack = async (queue: NotifyQueue) => {
+      tabs.clear();
+      queue.sweep();
+      await settle();
+      queue.sweep();
+      await settle();
+    };
+
+    it.each(['stopped', 'limit', 'prompt'] as const)('takes the words along to an agent that is %s, once', async (state) => {
+      const queue = await unread(state, 'Why not the list?');
+      expect(submitCommand(card(queue), ['Grid'])).toMatchObject({ type: 'answer' });
+      pickAlone(queue, ['Grid']);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(card(queue)).toMatchObject({ state: 'answered', answerSummary: 'Grid — "Why not the list?"' });
+      await tabBack(queue);
+      expect(typed).toEqual([['orch', answered]]);
+    });
+
+    it('takes every comment, with its pictures', async () => {
+      const queue = await unread('stopped', 'Why not the list?', `Like this.\n${photo}`);
+      pickAlone(queue, ['Grid']);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await tabBack(queue);
+      expect(typed).toEqual([['orch', `answer: Q-20 → Grid — "Why not the list? Like this. ${photo}" (by you)`]]);
+      expect(splitAttached(card(queue).answerSummary ?? '').files).toMatchObject([{ path: photo }]);
+    });
+
+    it('gives them to an open call as the note', async () => {
+      tabs.set('w1', 'busy');
+      const queue = queueWith();
+      queue.addWorkerQuestion({ id: 'c1', question: layout.title, source: worker, at: Date.now() });
+      const relay = queue.ask({ question: layout, source: orchestrator, relays: 'c1' });
+      comment(queue, 'Why not the list?');
+      await settle();
+      queue.noteAgent('c1', 'prompt');
+      pickAlone(queue, ['Grid']);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(relay).resolves.toEqual({ answer: 'Grid', note: 'Why not the list?' });
+    });
+
+    it('says nothing twice after Undo: the comment goes as itself', async () => {
+      const queue = await unread('stopped', 'Why not the list?');
+      pickAlone(queue, ['Grid']);
+      await vi.advanceTimersByTimeAsync(1_000);
+      queue.sweep();
+      queue.run({ type: 'undo', id: 'c1' });
+      expect(card(queue)).toMatchObject({ state: 'waiting', talk: [{ text: 'Why not the list?' }] });
+      await tabBack(queue);
+      expect(typed).toEqual([['orch', expect.stringMatching(/^comment: Q-20 → "Why not the list\?"/u)]]);
+      pickAlone(queue, ['Grid']);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(typed.slice(1)).toEqual([['orch', 'answer: Q-20 → Grid (by you)']]);
+    });
+
+    it.each([['during the Undo hold', 1_000], ['before the tab is back', 5_000]])('takes them along once over a restart %s', async (_when, after) => {
+      const queue = await unread('stopped', 'Why not the list?');
+      pickAlone(queue, ['Grid']);
+      await vi.advanceTimersByTimeAsync(after);
+      queue.dispose();
+      const restarted = queueWith();
+      await settle();
+      await tabBack(restarted);
+      expect(typed).toEqual([['orch', answered]]);
+      restarted.dispose();
+      await tabBack(queueWith());
+      expect(typed).toHaveLength(1);
+    });
+
+    it.each([['kept', false], ['undone and made again', true]])('leaves a comment already in the input box to go by itself, before the answer (pick %s)', async (_what, undone) => {
+      const got: string[] = [];
+      const box = { taken: false };
+      const queue = posted(layout, orchestrator, { typeIntoTab: async (_panel, text, _pane, staged) => {
+        if (staged) { if (!box.taken) return 'busy'; got.push(text); return 'delivered'; }
+        if (box.taken) { got.push(text); return 'delivered'; }
+        return 'staged';
+      } });
+      comment(queue, 'Why not the list?');
+      await settle();
+      queue.noteAgent('c1', 'stopped');
+      pickAlone(queue, ['Grid']);
+      queue.sweep();
+      if (undone) {
+        await vi.advanceTimersByTimeAsync(1_000);
+        queue.run({ type: 'undo', id: 'c1' });
+        queue.sweep();
+        pickAlone(queue, ['Grid']);
+      }
+      await vi.advanceTimersByTimeAsync(40_000);
+      // The answer waits behind it, and the card says to check the tab.
+      expect(card(queue)).toMatchObject({ state: 'answered', answerSummary: 'Grid', undelivered: { reason: expect.any(String) } });
+      box.taken = true;
+      await tabBack(queue);
+      expect(got).toEqual([expect.stringMatching(/^comment: Q-20 → "Why not the list\?"/u), 'answer: Q-20 → Grid (by you)']);
+      expect(card(queue).undelivered).toBeUndefined();
+    });
+
+    it('keeps a comment whose typing had begun but did not get in', async () => {
+      let finish: ((outcome: 'busy') => void) | undefined;
+      const got: string[] = [];
+      const queue = posted(layout, orchestrator, { typeIntoTab: (_panel, text) => {
+        if (!finish) return new Promise(resolve => { finish = resolve; });
+        got.push(text);
+        return Promise.resolve('delivered');
+      } });
+      comment(queue, 'Why not the list?');
+      queue.noteAgent('c1', 'stopped');
+      pickAlone(queue, ['Grid']);
+      await vi.advanceTimersByTimeAsync(5_000);
+      finish?.('busy');
+      await tabBack(queue);
+      expect(got.map(text => text.slice(0, text.indexOf(':')))).toEqual(['comment', 'answer']);
+    });
+
+    it('keeps an unread event with words a call that collects the pick did not have', async () => {
+      const collected: Array<readonly string[]> = [];
+      const queue = posted(layout, orchestrator, { eventUnread: () => true, answerCollected: (_key, keep) => { collected.push(keep); } });
+      submit(queue, 'Why not the list?', ['Grid']);
+      await settle();
+      queue.noteAgent('c1', 'limit');
+      pickAlone(queue, ['List']);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(queue.ask({ resume: 'c1', source: orchestrator })).resolves.toEqual({ answer: 'List' });
+      expect(collected).toEqual([[expect.stringContaining(card(queue).talk?.[0].id ?? 'none')]]);
+    });
+
+    it('a comment whose sending was never confirmed is on the answered card, and the answer still goes once', async () => {
+      const got: string[] = [];
+      const box = { lost: false };
+      const queue = posted(layout, orchestrator, { typeIntoTab: async (_panel, text, _pane, staged) => {
+        if (staged) return box.lost ? 'unconfirmed' : 'busy';
+        if (box.lost) { got.push(text); return 'delivered'; }
+        return 'staged';
+      } });
+      comment(queue, 'Why not the list?');
+      await settle();
+      queue.noteAgent('c1', 'stopped');
+      pickAlone(queue, ['Grid']);
+      await vi.advanceTimersByTimeAsync(5_000);
+      box.lost = true;
+      queue.sweep();
+      await settle();
+      expect(got).toEqual(['answer: Q-20 → Grid (by you)']);
+      expect(card(queue)).toMatchObject({ delivered: { via: 'tab' }, undelivered: { reason: expect.any(String) } });
+      // Only screens hear it: the inbox would tell the orchestrator to send the answer again.
+      expect(store.readItem('c1')?.undelivered).toBeUndefined();
+    });
+  });
+
+  describe("an older screen's pick on a card with an open comment", () => {
+    // What a Pane that knows comments, but not that an agent in trouble doesn't hold up a pick, sends.
+    const older = { type: 'comment' as const, id: 'c1', text: '', picks: ['Grid'], submit: true as const, version: 1 };
+
+    it.each([['stopped', 'busy'], ['limit', 'busy'], ['prompt', 'busy'], [undefined, 'gone']] as const)('is the answer, with the words, when the agent is %s and its tab %s', async (state, tab) => {
+      tabs.set('orch', tab);
+      const queue = posted();
+      comment(queue, 'Why not the list?');
+      await settle();
+      if (state) queue.noteAgent('c1', state);
+      queue.run(older);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(card(queue)).toMatchObject({ state: 'answered', answerSummary: 'Grid — "Why not the list?"' });
+    });
+
+    it('waits on an agent that is working, and is refused once the comment is answered', async () => {
+      const queue = posted();
+      comment(queue, 'Why not the list?');
+      await settle();
+      queue.noteAgent('c1', 'working');
+      queue.run(older);
+      expect(card(queue)).toMatchObject({ state: 'waiting', reply: { picks: ['Grid'], state: 'question' } });
+      await settle();
+      await reply(queue, 'Names wrap on small phones.');
+      expect(() => queue.run(older)).toThrow('your comment is no longer waiting for an answer');
     });
   });
 

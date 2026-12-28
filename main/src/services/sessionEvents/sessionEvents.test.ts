@@ -269,7 +269,10 @@ describe('SessionEvents', () => {
     events.recordCardLine('boss', 'card-2:1:r2', 'reply: Q-2 → "merge it"');
     events.dropAnswer('card-1:2:');
     events.dropAnswer('card-2:1:');
-    expect(await texts()).toEqual(['reply: Q-1 → "why?"', 'correction: Q-1 → "No"']);
+    events.recordCardLine('boss', 'card-3:1:r3', 'reply: Q-3 → "why not the list?"');
+    events.recordCardLine('boss', 'card-3:1:', 'answer: Q-3 → Grid');
+    events.dropAnswer('card-3:1:', ['card-3:1:r3']);
+    expect(await texts()).toEqual(['reply: Q-1 → "why?"', 'correction: Q-1 → "No"', 'reply: Q-3 → "why not the list?"']);
   });
 
   describe('when the Session\'s commands change', () => {
