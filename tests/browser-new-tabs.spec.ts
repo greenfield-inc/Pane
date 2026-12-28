@@ -34,7 +34,7 @@ const opener = (to: string) => `<!doctype html><title>Opener</title>
 /** Fields a person fills in on the page the form leads to, there and in another site's frame, as card forms have. */
 const FIELDS = `<style>body { margin: 20px } select, input { display: block; margin-bottom: 12px }</style>
 <select id="mouse"><option>01<option>02<option>03</select><select id="arrows"><option>01<option>02<option>03</select>
-<select id="letter"><option>January<option>February<option>March</select><input id="picked" type="date" value="2027-03-10"><input id="typed" type="date">`;
+<select id="letter"><option>January<option>February<option>March</select><input id="picked" type="date" value="2027-03-10"><input id="typed" type="date"><input id="card">`;
 
 test('a new tab a page opens arrives as it would in Chrome', async ({ baseURL }) => {
   test.setTimeout(300_000);
@@ -199,6 +199,12 @@ test('a new tab a page opens arrives as it would in Chrome', async ({ baseURL })
       await page.keyboard.type('12252027');
       await page.keyboard.press('Escape');
       await value('typed').toBe('2027-12-25');
+      await click(`document.getElementById('card')`);
+      await page.keyboard.type('4242 a5');
+      await page.keyboard.press('Backspace');
+      await page.keyboard.press('Backspace');
+      await page.keyboard.insertText('4242');
+      await value('card').toBe('4242 4242');
     }
 
     // noopener: the tab opens and the page gets no window back.

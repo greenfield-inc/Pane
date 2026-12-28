@@ -71,6 +71,21 @@ function recordingPage() {
 }
 
 describe('page driver', () => {
+  it('types into a frame from another site through the debugger, which Electron\'s input never reaches', async () => {
+    const { page, sent, log } = recordingPage();
+    const typing = [{ kind: 'key', key: '4', modifiers: 0 }, { kind: 'text', text: '242' }] as const;
+    const reached = () => sent.filter(method => ['Input.dispatchKeyEvent', 'Input.insertText'].includes(method));
+    Object.assign(page, { mainFrame: { processId: 1 }, focusedFrame: { processId: 2 } });
+    await new PageDriver(page).personInput(typing);
+    expect(reached()).toEqual(['Input.dispatchKeyEvent', 'Input.dispatchKeyEvent', 'Input.insertText']);
+    expect(log.filter(line => /^(key|insert)/.test(line))).toEqual([]);
+    // In a tab's own view the debugger's keys would go to Pane's window.
+    Object.assign(page, { hostWebContents: { id: 9 } });
+    await new PageDriver(page).personInput(typing);
+    expect(reached()).toHaveLength(3);
+    expect(log).toContain('insert 242');
+  });
+
   it('drives every verb with only its own debugger methods, and reloads through Electron', async () => {
     const { page, sent, reloads } = recordingPage();
     const driver = new PageDriver(page);
