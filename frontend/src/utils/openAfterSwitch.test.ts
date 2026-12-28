@@ -62,12 +62,12 @@ it('keeps the newly created Session over saved layout focus when only the host s
   expect(useNavigationStore.getState().activeView).toBe('pane-chat');
 });
 
-it('opens a new Pane under its repository after switching from a pinned row', async () => {
+it('opens a new Pane under its repository after switching from a pinned row', () => {
   useNavigationStore.getState().setSidebarNavigationScope('pinned');
   // SAFETY: this already loaded Pane only needs its identity to open.
   useSessionStore.setState({ sessions: [{ id: 'new' } as Session] });
   Object.assign(window.electronAPI, { invoke: async () => {} });
-  await openCreatedPane(['new']);
+  openCreatedPane(['new']);
   expect(useSessionStore.getState().activeSessionId).toBe('new');
   expect(useNavigationStore.getState()).toMatchObject({ sidebarNavigationScope: 'repositories', activeView: 'sessions' });
 });

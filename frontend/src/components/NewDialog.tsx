@@ -27,7 +27,7 @@ import {
   type RepositoryOption,
 } from '../utils/newOnMachine';
 import { cn } from '../utils/cn';
-import { openAfterSwitch, openCreatedPane, openCreatedSession } from '../utils/openAfterSwitch';
+import { openAfterSwitch, openCreatedPane, openCreatedSession, watchCreateDestination } from '../utils/openAfterSwitch';
 import { rememberOnMachine } from '../utils/machineRowActions';
 import { preventComposerMenuEscape } from './chatTab/useComposerMenu';
 import { OrchestrationSessionForm } from './CreateOrchestrationSessionDialog';
@@ -145,8 +145,10 @@ function ClassicNewDialog({ projects, defaultProjectId, machines: entries, onSwi
   const otherMachine = useMemo(() => onOtherMachine && machineId && machineName ? {
     listBranches: (projectId: number) => readBranches({ id: machineId, name: machineName }, projectId),
     create: async (request: CreateSessionRequest) => {
+      const stayed = watchCreateDestination();
       const { reply, createdIds, stop } = await createPaneOn({ id: machineId }, request);
-      if (reply.success) void openAfterSwitch({ id: machineId, name: machineName }, entries, onSwitchMachine, () => openCreatedPane(createdIds)).finally(stop);
+      if (reply.success && !stayed()) stop();
+      else if (reply.success) void openAfterSwitch({ id: machineId, name: machineName }, entries, onSwitchMachine, () => openCreatedPane(createdIds)).finally(stop);
       return reply;
     },
   } : undefined, [onOtherMachine, machineId, machineName, entries, onSwitchMachine]);
@@ -192,13 +194,14 @@ function ClassicNewDialog({ projects, defaultProjectId, machines: entries, onSwi
         machineName={formMachineName} machineId={machine.id} environment={environment} readRuntimes={otherRuntimes}
         onCreate={async ({ name: requestedName, ...input }) => {
           if (onOtherMachine) {
+            const stayed = watchCreateDestination();
             const name = requestedName || nextOrchestrationSessionName(await readSessionNames(machine));
             const sessionId = await createSessionOn(machine, { ...input, name, nameFromFirstMessage: !requestedName });
             rememberNewMachine(machine.id);
             // Without the memory the switch still works; openCreatedSession then selects it after the restore.
             await rememberOnMachine(machine.id, { kind: 'session', id: sessionId, name }).catch(() => undefined);
             onClose();
-            void openAfterSwitch(machine, entries, onSwitchMachine, () => openCreatedSession(sessionId));
+            if (stayed()) void openAfterSwitch(machine, entries, onSwitchMachine, () => openCreatedSession(sessionId));
             return;
           }
           if (!window.electronAPI?.orchestrationSessions) throw new Error('This host does not support Sessions.');

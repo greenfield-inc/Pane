@@ -228,6 +228,36 @@ for (const { place, go, empty } of PLACES) {
   });
 }
 
+test('a Pane clicked while the destination restores stays open after remote Send', async ({ page }) => {
+  await openApp(page, {
+    computers: [{ id: 'build', label: 'build-box', routes: [{ id: 'public:https://build.example', kind: 'public', source: 'link', baseUrl: 'https://build.example', token: 'synthetic' }] }],
+    machineConnections: {
+      machines: [
+        { id: 'local', label: 'This computer', kind: 'local', status: 'online', offlineSince: null },
+        { id: 'build', label: 'build-box', kind: 'remote', status: 'online', offlineSince: null },
+      ],
+      reads: { build: { 'orchestration-sessions:list': { success: true, data: { sessions: [] } } } },
+    },
+    machines: { machineRunAnswers: { build: { 'create-session': { success: true, data: { session: { id: 'busy' } } } } } },
+  });
+  await writeSession(page);
+  await newPage(page).getByRole('button', { name: 'Run on', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: 'build-box', exact: true }).click();
+  await send(page).click();
+  await expect.poll(() => own(page, controls => controls.switches)).toEqual(['build']);
+  await host(page, controls => {
+    controls.holdOrchestrationLists();
+    controls.emitRemoteDaemonResyncRequested({ hostChanged: true });
+  });
+  await expect(paneRow(page, 'refund-emails')).toBeVisible();
+  await paneRow(page, 'refund-emails').click();
+  await host(page, controls => new Promise<void>(resolve => {
+    window.addEventListener('pane:host-restored', () => resolve(), { once: true });
+    controls.releaseOrchestrationLists();
+  }));
+  await expectOnPane(page, 'refund-emails');
+});
+
 test('New clears the sidebar drag selection and a late saved layout keeps the new Session focused', async ({ page }) => {
   await openApp(page, { held: 'layout' });
   await sessionRow(page, 'busy').click();

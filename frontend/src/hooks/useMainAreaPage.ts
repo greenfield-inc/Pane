@@ -10,6 +10,11 @@ import { notePageOpened, personPlace } from '../utils/personPlace';
 /** Sidebar rows (by `data-sidebar-key`) that open something in the main area, so leave the page. */
 const SIDEBAR_DESTINATION = /^(session-|pane-|machine-session-|machine-pane-|profile:|(profiles|todos|approvals|mission-control)$)/;
 
+export function isSidebarDestination(event: MouseEvent): boolean {
+  const row = event.target instanceof Element ? event.target.closest('[data-focus-region="sidebar"] :is([data-sidebar-key], [data-sidebar-destination])') : null;
+  return !!row && (row.hasAttribute('data-sidebar-destination') || SIDEBAR_DESTINATION.test(row.getAttribute('data-sidebar-key') ?? ''));
+}
+
 /**
  * Where a page drawn over the main area (New Session, a Session Group) goes; null until it is there.
  * The views underneath stay mounted and covered while the page is.
@@ -103,8 +108,7 @@ export function useLeaveMainAreaPage(options: LeaveMainAreaPage): void {
   // Home and the compact rail's destinations carry data-sidebar-destination (#1809 F-4).
   useEffect(() => {
     const leaveOnRow = (event: MouseEvent) => {
-      const row = event.target instanceof Element ? event.target.closest('[data-focus-region="sidebar"] :is([data-sidebar-key], [data-sidebar-destination])') : null;
-      if (row && (row.hasAttribute('data-sidebar-destination') || SIDEBAR_DESTINATION.test(row.getAttribute('data-sidebar-key') ?? ''))) latest.current.onClose();
+      if (isSidebarDestination(event)) latest.current.onClose();
     };
     // Close the previous notice before the clicked row can replace it with its own.
     const capture = Boolean(options.connectionNotice);

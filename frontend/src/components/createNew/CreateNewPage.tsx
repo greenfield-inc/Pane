@@ -27,6 +27,7 @@ import { openHere, rememberOnMachine } from '../../utils/machineRowActions';
 import {
   createPaneOn,
   createSessionOn,
+  lastNewMachineId,
   newMachines,
   readBranches,
   readProfiles,
@@ -38,8 +39,7 @@ import {
   type NewMachine,
   type RepositoryOption,
 } from '../../utils/newOnMachine';
-import { personPlace } from '../../utils/personPlace';
-import { openAfterSwitch, openCreatedPane, openCreatedSession } from '../../utils/openAfterSwitch';
+import { openAfterSwitch, openCreatedPane, openCreatedSession, watchCreateDestination } from '../../utils/openAfterSwitch';
 import { modelDisplayName, sessionChoices, type SessionChoice } from '../../../../shared/newSession/sessionChoices';
 import { formatTimeAgo } from '../../../../shared/utils/timestampUtils';
 import { PortalContainerProvider } from '../../contexts/PortalContainerContext';
@@ -243,7 +243,9 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const [pickedId, setPickedId] = useState<string | null>(() => fromProject ? currentId : null);
   // The draft stays on the machine it was shown with: once the list is known, the default is fixed,
   // and a machine that drops offline holds Create until it is back or another is picked (F-1).
-  const startingId = startingNewMachineId(machines);
+  // If the list failed, require an explicit local pick before replacing a remembered remote.
+  const [lastId] = useState(lastNewMachineId);
+  const startingId = states?.length === 0 && lastId && lastId !== currentId ? undefined : startingNewMachineId(machines);
   useEffect(() => {
     if (startingId) setPickedId(current => current ?? startingId);
   }, [startingId]);
@@ -345,12 +347,12 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const otherMachine = useMemo(() => onOtherMachine && machineId && machineName ? {
     listBranches: (projectId: number) => readBranches({ id: machineId, name: machineName }, projectId),
     create: async (request: CreateSessionRequest) => {
-      const from = personPlace();
+      const stayed = watchCreateDestination();
       const { reply, createdIds, stop } = await createPaneOn({ id: machineId }, request);
       if (reply.success) {
         rememberNewMachine(machineId);
         // Left meanwhile: you went elsewhere, and the window stays on this machine.
-        if (!mounted.current || personPlace() !== from) { stop(); return reply; }
+        if (!mounted.current || !stayed()) { stop(); return reply; }
         void openAfterSwitch({ id: machineId, name: machineName }, entries, onSwitchMachine, () => openCreatedPane(createdIds)).finally(stop);
       }
       return reply;
@@ -397,8 +399,8 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
       if (!checkingProfile) setError(createBlocked);
       return;
     }
-    const from = personPlace();
-    const opens = () => mounted.current && personPlace() === from;
+    const stayed = watchCreateDestination();
+    const opens = () => mounted.current && stayed();
     setBusy(true);
     creating.current = true;
     setError(null);
