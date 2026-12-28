@@ -8,21 +8,15 @@ import { parseRelayPairingLink, type RelayPairingLink } from '@shared/remoteClie
 import { useTheme } from '@/theme';
 import { Button, EmptyState, Screen, Text } from '@/ui';
 
-import { errorDetail, errorTitle, RelayPairPrompt } from './RelayPairPrompt';
-import { usePairing } from './usePairing';
+import { RelayPairPrompt } from './RelayPairPrompt';
 
-/**
- * The camera, reading the first code it sees: a pane-remote:// connection code pairs, and a pairing
- * QR (`https://<domain>/pair#…`) goes through the same checks and questions as its link opened
- * anywhere else. `actions` sit under it, and stay offered when the camera is off.
- */
+/** Scanning a pairing link or connection code opens the same confirmation as pasting it. */
 export function PairingCamera({ caption, actions, onPaired }: { caption: string; actions: ReactNode; onPaired?: () => void }) {
   const theme = useTheme();
   // Opening the scanner asks iOS or Android directly; the system dialog shows the camera purpose string.
   const [permission, , getPermission] = useCameraPermissions({ request: true });
-  const pairing = usePairing(onPaired);
   const lastCode = useRef<string | null>(null);
-  const [scanned, setScanned] = useState<{ code: string; link: RelayPairingLink } | null>(null);
+  const [scanned, setScanned] = useState<{ code: string; link: RelayPairingLink | null } | null>(null);
 
   // Pick up a change made in Settings when the person comes back to the app.
   useEffect(() => {
@@ -54,11 +48,9 @@ export function PairingCamera({ caption, actions, onPaired }: { caption: string;
     );
   }
 
-  const error = pairing.error;
   const scanAgain = () => {
     lastCode.current = null;
     setScanned(null);
-    pairing.reset();
   };
 
   if (scanned) {
@@ -66,7 +58,7 @@ export function PairingCamera({ caption, actions, onPaired }: { caption: string;
       <SafeAreaView style={[styles.fill, { backgroundColor: theme.colors.background }]}>
         <Screen scroll>
           {/* Cancelling goes back to the camera, which passes over the same code if it still sees it. */}
-          <RelayPairPrompt code={scanned.code} link={scanned.link} onPaired={onPaired} scanner={{ cancel: () => setScanned(null), scanAgain }} />
+          <RelayPairPrompt code={scanned.code} link={scanned.link} onPaired={onPaired} onCancel={() => setScanned(null)} onScanAgain={scanAgain} />
         </Screen>
       </SafeAreaView>
     );
@@ -78,27 +70,17 @@ export function PairingCamera({ caption, actions, onPaired }: { caption: string;
         style={StyleSheet.absoluteFill}
         barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
         onBarcodeScanned={({ data }) => {
-          if (pairing.isPending || error || data === lastCode.current) return;
+          if (data === lastCode.current) return;
           const link = parseRelayPairingLink(data);
           if (!link && !data.startsWith('pane-remote://')) return;
           lastCode.current = data;
-          if (link) setScanned({ code: data, link });
-          else pairing.mutate({ code: data });
+          setScanned({ code: data, link });
         }}
       />
       <SafeAreaView style={styles.overlay} pointerEvents="box-none">
-        <Text variant="headline" style={styles.caption}>{pairing.isPending ? 'Connecting…' : caption}</Text>
+        <Text variant="headline" style={styles.caption}>{caption}</Text>
         <View style={styles.frame} />
-        <View style={styles.actions}>
-          {error ? (
-            <View testID="scan-error" accessibilityRole="alert" style={[styles.note, { backgroundColor: theme.colors.surface, borderRadius: theme.radius.md }]}>
-              <Text variant="headline">{errorTitle(error)}</Text>
-              <Text variant="subhead" tone="secondary">{errorDetail(error)}</Text>
-              <Button testID="scan-again" title="Try again" onPress={scanAgain} />
-            </View>
-          ) : null}
-          {actions}
-        </View>
+        <View style={styles.actions}>{actions}</View>
       </SafeAreaView>
     </View>
   );
@@ -110,5 +92,4 @@ const styles = StyleSheet.create({
   caption: { color: 'white', textAlign: 'center', marginTop: 16 },
   frame: { alignSelf: 'center', width: 240, height: 240, borderRadius: 24, borderWidth: 3, borderColor: 'rgba(255,255,255,0.9)' },
   actions: { gap: 8 },
-  note: { padding: 16, gap: 8 },
 });

@@ -10,6 +10,9 @@ vi.mock('@/daemon/createClient', () => ({
   createDaemonClient: (profile: { label: string }) => ({
     invoke: async (channel: string) => {
       state.calls.push(`${profile.label} ${channel}`);
+      if (profile.label === 'studio' && channel === 'credentials:shared:get') {
+        return { paneSecrets: { 'project/EXAMPLE': { value: null, source: 'studio', updatedAt: '2026-12-01T00:00:00Z' } } };
+      }
       return {};
     },
   }),
@@ -22,7 +25,7 @@ afterEach(() => { vi.useRealTimers(); });
 const profile = (label: string, access?: 'read') => ({ id: label, label, token: access ? readOnlyToken(label) : label });
 const linked = (label: string) => ({ ...profile(label), relay: { computerId: label } });
 
-async function sync(...profiles: ReturnType<typeof profile>[]): Promise<string[]> {
+async function sync(...profiles: (ReturnType<typeof profile> & { isPersonal?: boolean })[]): Promise<string[]> {
   vi.useFakeTimers();
   state.profiles = profiles;
   state.calls.length = 0;
@@ -38,15 +41,11 @@ it('reads keys from the full-access computers and asks a read-only one nothing',
   expect(calls.filter(call => call.startsWith('tyler'))).toEqual([]);
 });
 
-it('carries no key between a computer paired by link and one saved another way, which nobody agreed to', async () => {
-  expect(await sync(profile('studio'), linked('tyler'))).toEqual([]);
-  const calls = await sync(profile('studio'), profile('devbox'), linked('tyler'));
-  expect(calls.filter(call => call.startsWith('tyler'))).toEqual([]);
-  expect(calls).toContain('devbox credentials:shared:get');
-});
-
-it('still carries keys between computers linked with each other', async () => {
-  expect(await sync(linked('studio'), linked('devbox'))).toEqual(['devbox credentials:shared:get', 'studio credentials:shared:get']);
+it('syncs across pairing methods by default and skips shared computers of either kind', async () => {
+  const guest = { ...linked('guest'), isPersonal: false };
+  const loaner = { ...profile('loaner'), isPersonal: false };
+  expect(await sync(profile('studio'), guest, loaner)).toEqual([]);
+  expect(await sync(profile('studio'), linked('devbox'), guest, loaner)).toEqual(['devbox credentials:shared:apply', 'devbox credentials:shared:get', 'studio credentials:shared:get']);
 });
 
 it('does not count a read-only computer as one to sync with', async () => {

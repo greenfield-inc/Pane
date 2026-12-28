@@ -20,6 +20,9 @@ which opens on the **Phone** tab. It has four tabs:
 2. Point your phone's camera at the code.
 3. Tap the link. It opens the Pane app. Without the app, it opens a page that
    offers the App Store on an iPhone, and Pane in the phone's browser.
+4. In the app, check the computer name. For your own computer, leave
+   **This is my computer** on to [share keys and secrets](SHARED_CREDENTIALS.md).
+   Turn it off for someone else's computer. Confirm to pair.
 
 Get the iPhone app on the App Store: [Pane - Remote Coding Agents](https://apps.apple.com/app/id6808839038).
 In the EU? [Get it on TestFlight](https://testflight.apple.com/join/eKJmnzXF) for now.
@@ -127,8 +130,11 @@ After that:
   and the sidebar's machine menu, for ports and `runpane workspace`;
 - alerts from any of them reach every phone.
 
-A phone that already reaches computers links them with the new computer's
-group when it pairs, after asking (below).
+The phone app links your own full-access relay computers when you confirm.
+Turning off **This is my computer** keeps the new group separate. It also
+keeps the phone from adding more computers from that group on reconnect
+or linking it to your computers in later pairings.
+Existing desktop links stay in place.
 
 **Settings › Remote Access › Computers** shows each computer once, with a
 pill for every route Pane can reach it on and a dot on the route in use.
@@ -156,17 +162,15 @@ A computer always asks before it uses a link, unless it already reaches the
 computer that made the link: once linked, that computer can run agents on it.
 For a read-only link, the prompt says **Read only** and names the computers to
 watch.
-A phone or browser asks when it already reaches computers and the link comes
-from a computer it doesn't reach yet. A phone or browser that reaches no
-computers yet pairs without asking, since pairing gives it access and nothing
-back. The phone app still waits for a tap when the computer doesn't say what
-the link gives, or when the link goes through another relay. The prompt names
-the computers on both sides. The link's computer sends its own list, so that
-list never skips the prompt.
 
-This holds on desktop Pane, the phone app, a browser and `runpane link`.
-**Not mine, cancel** links nothing, and the link stays unused for another
-device until it expires.
+The phone app always asks before using a scanned code, pasted code or link.
+It shows the computers it would link, flags a custom relay and tells you
+when the computer didn't say what access the link gives. Read-only pairings
+keep keys separate automatically.
+
+A browser asks when it already reaches computers and the link comes from a
+computer it doesn't reach yet. Cancelling leaves the link available until
+it expires.
 
 ## Routes
 

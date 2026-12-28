@@ -1,4 +1,4 @@
-import { createElement, type ReactElement } from 'react';
+import type { ReactElement } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import { readOnlyToken } from '@shared/types/accessLevel';
@@ -11,7 +11,7 @@ const LINK = `https://runpane.net/pair#s=secret&c=${ID}&n=Tyler`;
 const phone = vi.hoisted(() => ({ profiles: [] as object[], preview: null as object | null, paired: [] as object[] }));
 
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
-vi.mock('react-native', () => ({ ActivityIndicator: 'ActivityIndicator', Alert: {}, AppState: { addEventListener: () => ({ remove: () => undefined }) }, Linking: {}, View: 'View', StyleSheet: { create: <T>(styles: T) => styles } }));
+vi.mock('react-native', () => ({ ActivityIndicator: 'ActivityIndicator', Switch: 'Switch', Alert: {}, AppState: { addEventListener: () => ({ remove: () => undefined }) }, Linking: {}, View: 'View', StyleSheet: { create: <T>(styles: T) => styles } }));
 vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView' }));
 vi.mock('expo-camera', () => ({ CameraView: 'CameraView', useCameraPermissions: () => [{ status: 'granted', granted: true }, undefined, async () => undefined] }));
 vi.mock('expo-haptics', () => ({}));
@@ -35,7 +35,7 @@ const { PairingCamera } = await import('./PairingCamera');
 const { RelayPairPrompt } = await import('./RelayPairPrompt');
 
 type Props = Record<string, unknown> & { children?: Drawn | Drawn[] };
-const list = (node: unknown): Drawn[] => (Array.isArray(node) ? node.flatMap(list) : typeof node === 'object' && node !== null && 'props' in node ? [node as Drawn, ...list((node as ReactElement<Props>).props.children)] : []);
+const list = (node: unknown): Drawn[] => (Array.isArray(node) ? node.flatMap(list) : typeof node === 'object' && node !== null && 'props' in node ? [node as Drawn, ...list((node as ReactElement<Props>).props.children), ...list((node as Drawn).props.trailing)] : []);
 /** One screen kept across redraws, so what it learned shows. */
 const screen = <P extends object>(component: (props: P) => unknown, props: P) => {
   const box = miniReact.create();
@@ -65,7 +65,7 @@ it('asks before a scanned code links this phoneâ€™s computers with someone elseâ
   phone.profiles = [saved('studio')];
   const { camera, prompt } = await scan(LINK);
   expect(phone.paired).toEqual([]);
-  expect(textOf(button(prompt!(), 'relay-pair-join') as ReactElement)).toContain('Link this phone with Tyler');
+  expect(textOf(button(prompt!(), 'relay-pair-join') as ReactElement)).toContain('Pair with Tyler');
 
   (button(prompt!(), 'relay-pair-cancel')?.props.onPress as () => void)();
   expect(camera().some(element => element.type === 'CameraView' as never)).toBe(true);
@@ -74,7 +74,7 @@ it('asks before a scanned code links this phoneâ€™s computers with someone elseâ
 
 it('asks before a scanned code connects through another relay', async () => {
   const { prompt } = await scan(LINK.replace('runpane.net', 'relay.test'));
-  expect(prompt!().some(element => (element.props as { domain?: string }).domain === 'relay.test')).toBe(true);
+  expect(textOf(button(prompt!(), 'relay-pair-domain'))).toContain('relay.test');
   expect(phone.paired).toEqual([]);
 });
 
@@ -84,13 +84,23 @@ it('waits for a tap when the computer didnâ€™t say what its code gives', async (
   expect(phone.paired).toEqual([]);
   expect(textOf(button(prompt!(), 'relay-pair') as ReactElement)).toContain('It may be Read only');
   (button(prompt!(), 'relay-pair-confirm')?.props.onPress as () => void)();
-  expect(phone.paired).toEqual([{ code: LINK, preview: null }]);
+  expect(phone.paired).toEqual([{ code: LINK, preview: null, isPersonal: true }]);
 });
 
-it('pairs a phone with no computers at once, and a connection code without a prompt', async () => {
-  await scan(LINK);
-  expect(phone.paired).toEqual([{ code: LINK, preview: { group: [{ id: ID, name: 'Tyler' }] } }]);
-  phone.paired = [];
-  expect((await scan('pane-remote://abc')).prompt).toBeNull();
-  expect(phone.paired).toEqual([{ code: 'pane-remote://abc' }]);
+it.each([LINK, 'pane-remote://abc'])('waits on a new phone and lets the person opt out before pairing', async code => {
+  const { prompt } = await scan(code);
+  expect(phone.paired).toEqual([]);
+  const toggle = button(prompt!(), 'pair-personal');
+  expect(toggle?.props.value).toBe(true);
+  (toggle?.props.onValueChange as (value: boolean) => void)(false);
+  (button(prompt!(), 'relay-pair-confirm')?.props.onPress as () => void)();
+  expect(phone.paired).toMatchObject([{ code, isPersonal: false }]);
+});
+
+it('offers no key sharing for a read-only link', async () => {
+  phone.preview = preview('read');
+  const { prompt } = await scan(LINK);
+  expect(button(prompt!(), 'pair-personal')).toBeUndefined();
+  expect(button(prompt!(), 'relay-pair-confirm')?.props.title).toBe('Pair Read only');
+  expect(phone.paired).toEqual([]);
 });

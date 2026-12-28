@@ -86,7 +86,7 @@ describe('saved hosts', () => {
 
   it('round-trips through storage and deletes a removed host token', async () => {
     const store = memoryStore();
-    const both = addHost(addHost(EMPTY_HOSTS, office), laptop);
+    const both = addHost(addHost(EMPTY_HOSTS, office), { ...laptop, isPersonal: false });
     await saveHosts(store, both, EMPTY_HOSTS);
     expect(await loadHosts(store)).toEqual(both);
 

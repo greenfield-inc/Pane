@@ -10,47 +10,38 @@ import { useTheme } from '@/theme';
 
 import { describeConnectionCode } from './describeCode';
 import { RelayPairPrompt } from './RelayPairPrompt';
-import { usePairing } from './usePairing';
 
-/**
- * The PWA's connection form (RemoteConnectionScreen): a "Connection Code"
- * box and one button that reads "Paste & Connect" while the box is empty.
- * Native additions: Scan QR, a preview of the host the code points at, and a pairing QR's link
- * (`https://runpane.net/pair#…`), which pairs the way scanning that QR does.
- */
+/** Review a pasted code before pairing. */
 export function ConnectForm({ initialCode = '', onPaired }: { initialCode?: string; onPaired?: () => void }) {
   const theme = useTheme();
   const [code, setCode] = useState(initialCode);
-  const [clipboardError, setClipboardError] = useState<string | null>(null);
-  const [relay, setRelay] = useState<{ code: string; link: RelayPairingLink } | null>(null);
-  const pairing = usePairing(onPaired);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState<{ code: string; link: RelayPairingLink | null } | null>(null);
   const host = describeConnectionCode(code);
   const trimmed = code.trim();
 
   const connect = (input: string) => {
     const link = parseRelayPairingLink(input);
-    if (link) setRelay({ code: input, link });
-    else pairing.mutate({ code: input });
+    if (link || describeConnectionCode(input)) setPending({ code: input, link });
+    else setError('Paste a pairing link or a connection code that starts with pane-remote://');
   };
 
   const submit = async () => {
-    setClipboardError(null);
+    setError(null);
     if (trimmed) {
       connect(trimmed);
       return;
     }
     const pasted = (await Clipboard.getStringAsync()).trim();
     if (!pasted) {
-      setClipboardError('The clipboard is empty. Copy a pairing link or a pane-remote:// code first.');
+      setError('The clipboard is empty. Copy a pairing link or a pane-remote:// code first.');
       return;
     }
     setCode(pasted);
     connect(pasted);
   };
 
-  if (relay) return <RelayPairPrompt code={relay.code} link={relay.link} onPaired={onPaired} />;
-
-  const error = pairing.error?.message ?? clipboardError;
+  if (pending) return <RelayPairPrompt {...pending} onPaired={onPaired} onCancel={() => setPending(null)} />;
 
   return (
     <View style={styles.container}>
@@ -82,8 +73,7 @@ export function ConnectForm({ initialCode = '', onPaired }: { initialCode?: stri
       ) : null}
       <Button
         testID="connect-submit"
-        title={pairing.isPending ? 'Connecting...' : trimmed ? 'Import & Connect' : 'Paste & Connect'}
-        loading={pairing.isPending}
+        title={trimmed ? 'Continue' : 'Paste & Continue'}
         icon={<Icon ios={trimmed ? 'arrow.right' : 'doc.on.clipboard'} android={trimmed ? 'arrow_forward' : 'content_paste'} size={16} color={theme.colors.onAccent} />}
         onPress={() => void submit()}
       />
