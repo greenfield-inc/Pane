@@ -500,6 +500,8 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     },
     resolveSessionMembership: sessionId => orchestrationSessionManager.workspaceMembership(sessionId),
   });
+  const inputSubmitted = (panelId: string) => workspaceJournal.inputSubmitted(panelId);
+  terminalPanelManager.on('input-submitted', inputSubmitted);
   for (const session of sessionManager.getAllSessions()) {
     const project = sessionManager.getProjectForSession(session.id);
     workspaceJournal.rememberPane({
@@ -786,7 +788,10 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     isForwardedPort,
     options.app.getVersion(),
   );
-  registerWorkspaceCommands(commandRegistry, workspaceHost, configManager, options.app.getVersion());
+  registerWorkspaceCommands(commandRegistry, workspaceHost, configManager, options.app.getVersion(), undefined, paneId => {
+    const owner = orchestrationSessionManager.approvalSession(paneId);
+    return owner && sessionWorkspacePath(owner.id);
+  });
   const phonePreviewFiles = createPreviewFiles({
     getPanel: panelId => panelManager.getPanel(panelId),
     resolvePath: async (sessionId, filePath) => decodeBoundary(
@@ -1253,6 +1258,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       await claudeCodeManager.killAllProcesses();
       await taskQueue.close();
       sessionWaker?.dispose();
+      terminalPanelManager.off('input-submitted', inputSubmitted);
       workspaceJournal.dispose();
       await permissionIpcServer?.stop();
       remoteHostTailnetMonitor.stop();

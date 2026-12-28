@@ -1052,9 +1052,9 @@ export function registerRunpaneHandlers(
 
   commandRegistry.register('runpane:panes:cost', async (request: PaneCommandValue = {}): Promise<RunpanePaneCostResult> => {
     let repoId: number | undefined;
-    return withRunpaneAction(services, 'panes:cost', {}, (): RunpanePaneCostResult => {
+    return withRunpaneAction(services, 'panes:cost', {}, async (): Promise<RunpanePaneCostResult> => {
       const normalized = parsePaneCostRequest(request);
-      const report = usageManager.getPaneCosts();
+      const report = await usageManager.getPaneCosts();
       let panes = report.byPane.panes;
 
       if (normalized.paneId) {

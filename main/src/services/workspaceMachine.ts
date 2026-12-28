@@ -2,6 +2,8 @@ import { spawn } from 'child_process';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
+import { PaneError } from '../../../shared/paneError';
+import { isConfinedFolder } from './worktreePaneFolder';
 import { terminateProcessTrees } from '../utils/processTree';
 import { withRunpaneBinOnPath } from './runpaneShim';
 import { getShellPath } from '../utils/shellPath';
@@ -126,8 +128,25 @@ export async function describeMachine(preferredShell?: string): Promise<MachineI
   };
 }
 
+/** Resolve on the machine that owns the Pane. Only the named file goes into the question. */
+export async function readSessionFile(folder: string | undefined, file: string): Promise<MachineReadResult> {
+  const refused = new PaneError('ERR_ASK_SESSION_FILE', 'Pane could not read that file in the owning Session.', "Use a text file inside this Pane's Session folder.");
+  if (!folder || !await isConfinedFolder(path.dirname(path.dirname(folder)), folder)) throw refused;
+  const candidate = path.resolve(folder, file);
+  const relative = path.relative(folder, candidate);
+  if (relative.startsWith('..' + path.sep) || relative === '..' || path.isAbsolute(relative)) throw refused;
+  const root = await fs.realpath(folder);
+  const target = await fs.realpath(candidate).catch(() => undefined);
+  if (!target || !target.startsWith(root + path.sep) || !(await fs.stat(target)).isFile()) throw refused;
+  return readFileAt(target);
+}
+
 export async function readMachineFile(request: { path: string }): Promise<MachineReadResult> {
   const target = resolveMachinePath(request.path, await currentHost());
+  return readFileAt(target);
+}
+
+async function readFileAt(target: string): Promise<MachineReadResult> {
   const stat = await fs.stat(target);
   if (stat.isDirectory()) {
     const entries = await fs.readdir(target, { withFileTypes: true });

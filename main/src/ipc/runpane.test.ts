@@ -442,7 +442,7 @@ describe('runpane IPC handlers', () => {
     vi.mocked(terminalPanelManager.getOutputGeneration).mockReturnValue(0);
     vi.mocked(terminalPanelManager.getAgentStatus).mockReturnValue('idle');
     findUserTurnSince.mockReset().mockResolvedValue({ state: null });
-    vi.mocked(usageManager.getPaneCosts).mockReturnValue({
+    vi.mocked(usageManager.getPaneCosts).mockResolvedValue({
       fromMs: Date.parse('2025-12-01T00:00:00.000Z'),
       toMs: Date.parse('2026-01-03T00:00:00.000Z'),
       pricingAsOf: 'bundled · 2026-08-26',

@@ -304,6 +304,29 @@ interface AskResult {
   costUsd?: number;
 }
 
+const sessionText = boundary.object({ encoding: boundary.string, content: boundary.string });
+
+/** Attach named records without extending any agent's filesystem permissions. */
+async function withSessionFiles(prompt: string, paneId: string, place: Place, paneDir?: string): Promise<string> {
+  const files = new Map<string, string>();
+  // Accept the literal variable and its shell-expanded absolute path. Quote paths containing spaces.
+  for (const match of prompt.matchAll(/(?:^|\s|\()(?:"([^"\r\n]+)"|`([^`\r\n]+)`|([^\s)]+))/gu)) {
+    const name = match[1] ?? match[2] ?? match[3].replace(/[.,;:?!]+$/u, '');
+    const relative = /^\$PANE_SESSION_DIR[\\/](.+)$/u.exec(name);
+    if (relative) files.set(name, relative[1]);
+    else if (/^(?:[A-Za-z]:)?[\\/].*[\\/]sessions[\\/]__orchestration_session_[^\\/]+[\\/]/u.test(name)) files.set(name, name);
+  }
+  for (const [name, sessionFile] of files) {
+    const args = [{ paneId, sessionFile }];
+    const file = place.remote
+      ? await invokeRemoteDaemon(place.remote, 'runpane:machine:read', args, sessionText)
+      : await invokeDaemon('runpane:machine:read', args, sessionText, { paneDir });
+    if (file.encoding !== 'utf8') throw new RunpaneError('ERR_ASK_SESSION_FILE', 'The Session file is binary.', 'Reference a UTF-8 text file.');
+    prompt += `\n\nSession file ${name}\n${file.content}`;
+  }
+  return prompt;
+}
+
 export async function runAsk(parsed: ParsedArgs): Promise<number> {
   const agent = parsed.agent;
   if (!agent) throw new RunpaneError('ERR_ASK_AGENT_REQUIRED', 'runpane ask needs --agent.', `Pick one with ${AGENTS.filter(id => agentEntry(id).ask).map(id => `--agent ${id}`).join(', ')}.`);
@@ -312,7 +335,7 @@ export async function runAsk(parsed: ParsedArgs): Promise<number> {
     throw new RunpaneError('ERR_ASK_UNSUPPORTED', `${entry.label} can't answer runpane ask: Pane has no read-only headless mode for it that refuses both edits and shell commands.`,
       `Ask ${AGENTS.filter(id => agentEntry(id).ask).map(id => agentEntry(id).label).join(', ')} instead, or give ${entry.label} a tab with runpane panes create.`);
   }
-  const prompt = parsed.initialInputFile !== undefined
+  let prompt = parsed.initialInputFile !== undefined
     ? (parsed.initialInputFile === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(parsed.initialInputFile, 'utf8'))
     : parsed.initialInput;
   if (!prompt?.trim()) throw new RunpaneError('ERR_ASK_PROMPT_REQUIRED', 'runpane ask needs a question: --prompt "<text>" or --prompt-file <path|->.', 'Add one and run it again.');
@@ -320,6 +343,7 @@ export async function runAsk(parsed: ParsedArgs): Promise<number> {
   const started = Date.now();
   const base = await placeFor(parsed.handoffMachine, parsed.paneDir);
   const { cwd, environment } = await resolveWorkingDirectory(base, parsed);
+  if (parsed.paneId) prompt = await withSessionFiles(prompt, parsed.paneId, base, parsed.paneDir);
   const place = { ...base, environment: base.remote ? environment : 'native' as const };
   if (place.remote && place.environment === 'native' && /(?:powershell|pwsh)/i.test(place.shell ?? '') && prompt.length > WINDOWS_PROMPT_LIMIT) {
     throw new RunpaneError('ERR_ASK_PROMPT_TOO_LONG', `The question is ${prompt.length} characters; a Windows command line holds about ${WINDOWS_PROMPT_LIMIT}.`, 'Shorten it, or ask from its WSL repository with --repo.');

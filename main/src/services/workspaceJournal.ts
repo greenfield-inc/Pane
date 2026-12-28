@@ -198,6 +198,7 @@ export class WorkspaceJournal implements PaneEventSink {
   private readonly paneById = new Map<string, WorkspacePaneMetadata>();
   private readonly stateByPanel = new Map<string, AgentState>();
   private readonly readySinceByPanel = new Map<string, number>();
+  private readonly reportedTurn = new Set<string>();
   private readonly exitedPanels = new Set<string>();
   private readonly waiters = new Set<WorkspaceWaiter>();
   private readonly listeners = new Set<WorkspaceJournalListener>();
@@ -407,6 +408,11 @@ export class WorkspaceJournal implements PaneEventSink {
     });
   }
 
+  /** A follow-up can reach a working tab before it ever shows idle. */
+  inputSubmitted(panelId: string): void {
+    this.reportedTurn.delete(panelId);
+  }
+
   send(channel: string, ...args: PaneEventArgument[]): void {
     if (channel === 'session:created' || channel === 'session:updated') {
       const payload = decodeOptionalBoundary(args[0], sessionEventSchema);
@@ -475,6 +481,7 @@ export class WorkspaceJournal implements PaneEventSink {
       }
       if (!payload || payload.type !== 'terminal:exit') return;
       const { panelId, sessionId: paneId } = payload.source;
+      this.reportedTurn.delete(panelId);
       if (this.exitedPanels.has(panelId)) return;
       const pane = this.lookupPane(paneId);
       if (!pane) return;
@@ -521,6 +528,7 @@ export class WorkspaceJournal implements PaneEventSink {
       this.pendingBlocked.delete(panelId);
     }
     if (payload.reason === 'terminal_start') {
+      this.reportedTurn.delete(panelId);
       this.exitedPanels.delete(panelId);
       this.stateByPanel.delete(panelId);
       this.readySinceByPanel.delete(panelId);
@@ -530,6 +538,7 @@ export class WorkspaceJournal implements PaneEventSink {
     // Ending the process is not a completed agent turn. terminal:exit records
     // the lifecycle event separately, including user destruction and archive.
     if (payload.reason === 'exit' || payload.reason === 'destroyed') {
+      this.reportedTurn.delete(panelId);
       this.stateByPanel.delete(panelId);
       this.readySinceByPanel.delete(panelId);
       this.blockedPromptByPanel.delete(panelId);
@@ -569,6 +578,7 @@ export class WorkspaceJournal implements PaneEventSink {
     if (previous === state && !newPrompt) return;
 
     const kind = agentEntryKind(state, previous);
+    const reported = this.reportedTurn.delete(panelId);
     if (!kind) { this.rememberState(payload); return; }
     const pane = this.lookupPane(paneId);
     if (!pane) return;
@@ -592,7 +602,8 @@ export class WorkspaceJournal implements PaneEventSink {
     };
     if (heldInput) entry.heldInput = heldInput;
     if (kind === 'agent.blocked' && payload.screenLines?.length) entry.screenLines = payload.screenLines;
-    this.append(entry);
+    // A report already woke the watcher. Keep idle timing and surface any unsent input.
+    if (kind !== 'agent.ready' || !reported || heldInput) this.append(entry);
     this.exitedPanels.delete(panelId);
     this.rememberState(payload);
     if (state !== 'idle') this.readySinceByPanel.delete(panelId);
@@ -624,6 +635,10 @@ export class WorkspaceJournal implements PaneEventSink {
     this.nextGeneration = full.gen;
     this.ring.push(full);
     if (this.ring.length > this.capacity) this.ring.shift();
+    if (full.kind === 'agent.report' && full.panelId && !full.machine) {
+      const state = this.stateByPanel.get(full.panelId);
+      if (state === 'working' || state === 'blocked') this.reportedTurn.add(full.panelId);
+    }
     this.notify([full]);
     return { entry: full, liveWatchers: this.resolveWaiters(full.gen) };
   }

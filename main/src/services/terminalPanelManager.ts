@@ -3468,6 +3468,7 @@ export class TerminalPanelManager extends EventEmitter {
       console.warn(`[TerminalPanelManager] Failed to write to terminal ${panelId}:`, err);
       return;
     }
+    if (/[\r\n]/.test(data)) this.emit('input-submitted', panelId);
     // Typing in the tab means its OSC 7501 done or error result has been seen.
     const reportedState = terminal.screenEmulator?.state.programStatus?.state;
     if (reportedState === 'done' || reportedState === 'error') {

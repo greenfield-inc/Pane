@@ -121,6 +121,7 @@ The machine must be saved on this computer (the machine switcher > **Add a devic
 
 ```bash
 runpane ask --agent claude --model sonnet --prompt "Is this migration safe to run twice?" --repo Pane --json
+runpane ask --agent claude --pane <pane-id> --prompt 'Does the change match $PANE_SESSION_DIR/plan.md?'
 runpane ask --agent codex --machine parsa-devbox --repo "Pane (win)" --prompt "Why does this test fail on Windows?"
 runpane ask --agent opencode --model openrouter/deepseek/deepseek-chat --machine parsa-devbox --repo "experiments (wsl)" --prompt-file question.md
 ```
@@ -128,6 +129,12 @@ runpane ask --agent opencode --model openrouter/deepseek/deepseek-chat --machine
 `--machine` runs it on another machine in your workspace, `--repo` in a saved repository there (a WSL repository runs in WSL) and `--pane` in a Pane's worktree. The agent can read files but not edit them, run shell commands or call MCP tools: Claude runs with only Read, Grep and Glob, Codex in its read-only sandbox without your Codex config, MCP servers or apps, Cursor in ask mode, and OpenCode's plan agent with edit, bash and every MCP tool denied. Pi has no such mode, so ask refuses it. `--json` prints the answer, agent, model, machine, environment, duration and cost when the agent reports one. A missing agent, a sign-in problem, an unknown model and a timeout (`--timeout`, 10 minutes by default) each fail with the agent's own words and what to do next. The MCP tool is `agents_ask`.
 
 `runpane models` lists the models each installed agent offers, from the agent's own list, with its sign-in in the agent's words. `--all` covers this computer, every saved machine and the WSL of each machine with a saved WSL repository; `--agent` and `--search` narrow it. Claude has no list command and takes `fable`, `opus`, `sonnet`, `haiku` or a full model name. To give a terminal worker a model, put the agent's model flag in `--tool-command`.
+
+With `--pane`, name a Session text file in the question as `$PANE_SESSION_DIR/plan.md`.
+Keep the dollar sign literal with single quotes around the question. Inside the
+question, put double quotes around paths with spaces. Pane reads the named files
+on the machine that owns the Pane and includes their contents in the agent's
+prompt. Each file must resolve inside that Pane's current Session folder.
 
 ## Hand a task to another machine
 

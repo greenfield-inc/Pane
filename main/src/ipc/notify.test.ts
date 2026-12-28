@@ -1266,7 +1266,7 @@ describe('Approvals items, through the registered handlers', () => {
       pane.notify.dispose();
     });
 
-    it('V-F7: an update keeps a reworded choice\'s word, and a changed title keeps the headline with a warning', async () => {
+    it('previews and posts the new headline while keeping button words for reworded choices', async () => {
       const pane = await startWithSessions();
       // The person asks back; the asker takes it as a question and updates the card by the reply's id.
       const asked = pane.registry.invoke<NotifyResult>('runpane:notify', [q13(true)]);
@@ -1279,11 +1279,14 @@ describe('Approvals items, through the registered handlers', () => {
       const reworded = await check(pane, { update: id, asked: 'What is the focus issue?', whatChanged: 'Reworded the fix', choices: [{ label: 'Merge #1848 as is', recommended: true }, { label: 'Fix the focus first, then merge', was: 'Fix focus, then merge' }, { label: 'Hold' }], caller });
       expect(reworded.small?.words.map(word => word.text)).toEqual(['Merge', 'Fix first', 'Hold']);
       expect(reworded.warnings.filter(warning => warning.startsWith('The title changed'))).toEqual([]);
-      const retitled = await check(pane, { update: id, asked: 'What is the focus issue?', whatChanged: 'Retitled', title: 'Q-13 Merge desktop launch D (#1848) after the focus fix?', caller });
-      expect(retitled.warnings).toContain('The title changed but the headline did not: phones still show "Merge the desktop launch animation?". Pass --headline with the new version if it no longer fits.');
-      expect(retitled.small?.headline).toEqual({ text: 'Merge the desktop launch animation?', from: 'agent' });
-      void pane.registry.invoke('runpane:notify', [{ update: id, asked: 'What is the focus issue?', whatChanged: 'Reworded the fix', choices: [{ label: 'Merge #1848 as is', recommended: true }, { label: 'Fix the focus first, then merge', was: 'Fix focus, then merge' }, { label: 'Hold' }], caller, returnAfterMs: 1 }]);
+      const update = { update: id, asked: 'What is the focus issue?', whatChanged: 'Retitled', title: 'Q-13 Merge after the focus fix?', caller };
+      const retitled = await check(pane, update);
+      expect(retitled.warnings).toContainEqual(expect.stringContaining('--choices'));
+      expect(retitled.small?.headline).toEqual({ text: 'Merge after the focus fix?', from: 'cut' });
+      expect((await check(pane, { ...update, compact: { headline: 'Merge now?' } })).small?.headline).toEqual({ text: 'Merge now?', from: 'agent' });
+      void pane.registry.invoke('runpane:notify', [{ ...update, choices: [{ label: 'Merge #1848 as is', recommended: true }, { label: 'Fix the focus first, then merge', was: 'Fix focus, then merge' }, { label: 'Hold' }], returnAfterMs: 1 }]);
       await flush();
+      expect(pane.notify.snapshot().items[0].compact?.headline).toBeUndefined();
       expect(pane.notify.snapshot().items[0].choices?.map(choice => choice.short)).toEqual(['Merge', 'Fix first', 'Hold']);
 
       pane.notify.dispose();

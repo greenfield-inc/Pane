@@ -31,7 +31,7 @@ import { normalizeAppearance } from '../../../shared/types/appearance';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
 import { statusCard } from '../services/notify/workerContext';
 import { admitCard } from '../services/notify/cardAdmit';
-import { assertCompact, compactWarnings, staleHeadlineWarning } from '../services/notify/compactCheck';
+import { assertCompact, compactWarnings, updatedCompact } from '../services/notify/compactCheck';
 import { compactText, keepShorts, type CompactText } from '../../../shared/approvalCompact';
 import { checkCard, fitLinks, type CardFields } from '../services/notify/cardCheck';
 import { summaryPage } from '../services/notify/summaryPage';
@@ -1076,9 +1076,12 @@ function admitNotifyCard(request: NotifyRequest, stored?: CardFields): string[] 
     const admitted = admitCard(revised, { tidy: false, known: stored });
     // Files it names join the card's links; without --links the update keeps the card's own.
     if (admitted.attached.length) request.links = admitted.card.links;
-    // Only what the update gives is warned on again; a title changed under a kept headline always is.
     const given = request.compact !== undefined || request.choices !== undefined || request.questions !== undefined;
-    return [...admitted.fileWarnings, ...(given ? compactWarnings(revised, { asks: false }) : []), ...staleHeadlineWarning(stored, revised, request.compact?.headline !== undefined)];
+    const warnings = [...admitted.fileWarnings, ...(given ? compactWarnings(revised, { asks: false }) : [])];
+    if (stored.title !== revised.title && stored.choices?.length && !request.choices && !request.questions) {
+      warnings.push('The title changed. Check that the choice labels still apply. Pass --choices to update them, with "was" for each old label.');
+    }
+    return warnings;
   }
   if (!request.ui || request.ui === 'info' || request.ui === 'secret' || request.lease || request.title === undefined) return [];
   // The question is no longer waiting: nothing will be posted, and the queue says where its answer is.
@@ -1124,7 +1127,7 @@ function smallTextOf(request: NotifyRequest, stored: CardFields | undefined): Co
  * else the card's own.
  */
 function revisionOf(stored: CardFields, request: NotifyRequest): CardFields {
-  const card: CardFields = { title: request.title?.trim() ? request.title : stored.title };
+  const card: CardFields = { title: request.title?.trim() || stored.title };
   const context = request.context ?? stored.context;
   if (context !== undefined) card.context = context;
   if (request.questions) card.questions = request.questions;
@@ -1138,8 +1141,8 @@ function revisionOf(stored: CardFields, request: NotifyRequest): CardFields {
   // The queue keeps the tab a worker said to act in, also when the call passes its own links.
   const actIn = mainTabLink(stored.links);
   if (actIn) card.actIn = actIn;
-  // Each part given replaces that part; the other is kept.
-  const compact = request.compact || stored.compact ? { ...stored.compact, ...request.compact } : undefined;
+  const compact = request.update !== undefined ? updatedCompact(stored, request)
+    : request.compact || stored.compact ? { ...stored.compact, ...request.compact } : undefined;
   if (compact) card.compact = compact;
   const summaryPage = request.summaryPage ?? stored.summaryPage;
   if (summaryPage) card.summaryPage = summaryPage;
