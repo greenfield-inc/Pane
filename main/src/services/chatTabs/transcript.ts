@@ -1,9 +1,13 @@
 import { appendFileSync, closeSync, mkdirSync, openSync, readSync, rmSync, truncateSync } from 'fs';
 import path from 'path';
-import type { ContentBlock, SessionUpdate } from '@agentclientprotocol/sdk';
+import type { ContentBlock, CursorUpdate, SessionUpdate } from '@agentclientprotocol/sdk/unstable';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { CHAT_TERMINAL_LIMIT } from '../../../../shared/types/chatTab';
 
+const cursorAnchor = boundary.object({
+  type: boundary.string, position: boundary.string, messageId: boundary.optional(boundary.string),
+  toolCallId: boundary.optional(boundary.string), compactionId: boundary.optional(boundary.string),
+});
 const terminalMeta = boundary.object({ terminal_output_delta: boundary.optional(boundary.string), terminal_output: boundary.optional(boundary.string) });
 import type { AgentChatMessage, AgentChatPart } from '../../../../shared/types/agentChat';
 import { chatMessageSchema } from '../../../../shared/types/chatTabDecoders';
@@ -57,6 +61,10 @@ export class ChatTranscript {
   private chunk?: { id: string; role: AgentChatMessage['role']; agentId?: string };
   private echo?: { text: string; received: string };
   private sequence = 0;
+  private lastEntity?: string;
+  private livePrompt?: { id: string; after?: string };
+  private readonly cursorMessages = new Map<string, string>();
+  private readonly forks = new Map<string, string>();
   private readonly windowMessages: number;
   private readonly windowBytes: number;
   private readonly turnTimes: Map<string, ChatTurnTime>;
@@ -65,6 +73,8 @@ export class ChatTranscript {
   /** A saved time row whose message just replayed; it goes in before the next new message. */
   private restore?: ChatTurnTime;
   private readonly awaited: SentMessage[];
+  /** Positions of typed skill messages, in the same order as SentMessages. */
+  private readonly typedRows: number[] = [];
   private readonly replayedUser = new Set<string>();
   /** Saved dividers by the message they follow. */
   private readonly dividersAfter = new Map<string, ChatDivider[]>();
@@ -108,6 +118,11 @@ export class ChatTranscript {
     const spooled = Math.min(end, this.base);
     if (start < spooled) result.push(...this.readSpool(start, spooled));
     for (let index = Math.max(start, this.base); index < end; index++) result.push(structuredClone(this.residentMessages[index - this.base]));
+    for (const message of result) {
+      if (message.role !== 'user') continue;
+      if (this.forks.has(message.id)) message.editable = true;
+      else delete message.editable;
+    }
     return result;
   }
 
@@ -133,6 +148,7 @@ export class ChatTranscript {
   endTurn(marker?: TurnMarker): TurnEnd {
     this.chunk = undefined;
     this.echo = undefined;
+    this.livePrompt = undefined;
     const after = this.anchor;
     this.anchor = undefined;
     // Read before the marker row goes in: the marker is the turn's own last row.
@@ -194,6 +210,7 @@ export class ChatTranscript {
     this.sequence++; // The next to-do list is this prompt's own.
     const events: ChatTabEvent[] = [];
     const id = steered ? steeredMessageId(operationId) : `user:${operationId}`;
+    if (!steered) this.livePrompt = { id, after: this.lastEntity };
     for (const block of content) {
       const part: AgentChatPart = block.type === 'text' ? { type: 'text', text: block.text } : { type: 'content', content: decodeBoundary(block, boundary.json) };
       const event = this.commit({ type: 'append', id, role: 'user', part });
@@ -203,11 +220,51 @@ export class ChatTranscript {
     return events;
   }
 
+  /** A replay names the user message. A live ACP v1 prompt has no echo, so its
+   * cursor names the entity immediately before the prompt instead. An end
+   * cursor after the new reply must never be offered for the prompt itself. */
+  private cursor({ cursorId, anchor: raw, capabilities }: CursorUpdate): ChatTabEvent | undefined {
+    const anchor = decodeOptionalBoundary(raw, cursorAnchor);
+    if (!this.cursorMessages.has(cursorId) && anchor) {
+      if (anchor.type === 'user_message' && anchor.position === 'before' && anchor.messageId) {
+        this.cursorMessages.set(cursorId, anchor.messageId);
+      } else if (anchor.position === 'after' && this.livePrompt?.after) {
+        const id = anchor.messageId ?? anchor.toolCallId ?? anchor.compactionId;
+        if (id && this.livePrompt.after === anchor.type + ':' + id) this.cursorMessages.set(cursorId, this.livePrompt.id);
+      }
+    }
+    const id = this.cursorMessages.get(cursorId);
+    if (!id || capabilities === undefined) return;
+    if (capabilities?.fork) this.forks.set(id, cursorId);
+    else if (this.forks.get(id) === cursorId) this.forks.delete(id);
+    else return;
+    const index = this.indexes.get(id);
+    const message = index === undefined ? undefined : this.residentMessages[index - this.base];
+    if (message?.role !== 'user' || !!message.editable === this.forks.has(id)) return;
+    return this.commit({ type: 'replace', message: { ...message, editable: this.forks.has(id) ? true : undefined } });
+  }
+
+  /** Called just before recording a live message kept in SentMessages. */
+  rememberTyped(): void { this.typedRows.push(this.count()); }
+
+  editPoint(id: string) {
+    const cursorId = this.forks.get(id);
+    const index = this.indexes.get(id);
+    if (!cursorId || index === undefined) return;
+    const [message] = this.history(index + 1, 1);
+    if (message?.role === 'user') return { cursorId, message, omittedSkills: this.typedRows.filter(row => row >= index).length };
+  }
+
   accept(update: SessionUpdate): ChatTabEvent | undefined {
     switch (update.sessionUpdate) {
+      case 'cursor_update': return this.cursor(update);
+      case 'compaction_update':
+        this.lastEntity = 'compaction:' + update.compactionId;
+        return;
       case 'user_message_chunk':
       case 'agent_message_chunk':
       case 'agent_thought_chunk': {
+        if (update.messageId) this.lastEntity = update.sessionUpdate.replace(/_chunk$/, '') + ':' + update.messageId;
         const role = update.sessionUpdate === 'user_message_chunk' ? 'user' : 'assistant';
         if (role === 'user' && this.echo && update.content.type === 'text') {
           const received = this.echo.received + update.content.text;
@@ -224,6 +281,7 @@ export class ChatTranscript {
       case 'tool_call': {
         this.chunk = undefined;
         const id = `tool:${update.toolCallId}`;
+        this.lastEntity = 'tool_call:' + update.toolCallId;
         const part: Extract<AgentChatPart, { type: 'tool' }> = { type: 'tool', id: update.toolCallId, title: update.title, status: update.status ?? 'pending' };
         if (update.kind) part.kind = update.kind;
         if (update.rawInput !== undefined) part.input = decodeBoundary(update.rawInput, boundary.json);
@@ -303,6 +361,7 @@ export class ChatTranscript {
       if (this.leading.length && !id.startsWith('divider:')) for (const divider of this.leading.splice(0)) this.commitDivider(divider);
       index = this.count();
       message = change.type === 'replace' ? structuredClone(change.message) : { id, role: change.role, parts: [structuredClone(change.part)] };
+      if (message.role === 'user' && this.forks.has(id)) message.editable = true;
       this.indexes.set(id, index);
       this.residentMessages.push(message);
       this.residentSizes.push(0);
@@ -349,10 +408,12 @@ export class ChatTranscript {
       for (let at = ids.length - 1; at >= 0; at -= 1) {
         const index = this.indexes.get(ids[at]);
         // Paged out of memory: its replayed form stays.
-        const message = index === undefined || index < this.base ? undefined : this.residentMessages[index - this.base];
+        if (index === undefined || index < this.base) continue;
+        const message = this.residentMessages[index - this.base];
         const text = message?.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('').trim();
         if (!message || text === undefined || !forms.includes(text)) continue;
         this.commit({ type: 'replace', message: { ...message, parts: [{ type: 'text', text: sent.text }, ...message.parts.filter(part => part.type !== 'text')] } });
+        this.typedRows.unshift(index);
         ids.splice(at);
         break;
       }

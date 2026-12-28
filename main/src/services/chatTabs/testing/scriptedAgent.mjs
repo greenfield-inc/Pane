@@ -45,7 +45,7 @@
 // SCRIPTED_AGENT_REFUSE_MODES=1 refuses every mode the same way.
 // SCRIPTED_AGENT_REPLY_MS=<ms> waits that long before each "You said" reply, so a test can act while the turn runs.
 // SCRIPTED_AGENT_SLOW_CLOSE_MS=<ms> answers session/close only after that long (a slow shutdown).
-import { agent, methods, ndJsonStream, RequestError } from '@agentclientprotocol/sdk';
+import { agent, methods, ndJsonStream, RequestError } from '@agentclientprotocol/sdk/unstable';
 import { Readable, Writable } from 'node:stream';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -57,6 +57,7 @@ mkdirSync(store, { recursive: true });
 const file = id => path.join(store, `${id}.json`);
 const journal = id => path.join(store, `${id}.updates.jsonl`);
 const sessions = new Map();
+const FORK = process.env.SCRIPTED_AGENT_FORK;
 const SKILLS = process.env.SCRIPTED_AGENT_SKILLS === '1';
 /** Background tasks still running, by id: the session they belong to. Never persisted, as a real adapter's are not. */
 const liveTasks = new Map();
@@ -108,7 +109,7 @@ const app = agent()
     clientCapabilities = params.clientCapabilities ?? {};
     const steering = process.env.SCRIPTED_AGENT_NO_STEERING === '1' ? {} : { _meta: { steering: { supported: true } } };
     const agentInfo = process.env.SCRIPTED_AGENT_WORKER ? { name: '@agentclientprotocol/claude-agent-acp', version: '0.119.2' } : undefined;
-    return { protocolVersion: 1, agentInfo, agentCapabilities: { loadSession: process.env.SCRIPTED_AGENT_NO_LOAD !== '1', promptCapabilities: { image: true }, sessionCapabilities: { close: {}, list: {} } }, ...steering };
+    return { protocolVersion: 1, agentInfo, agentCapabilities: { loadSession: process.env.SCRIPTED_AGENT_NO_LOAD !== '1', promptCapabilities: { image: true }, sessionCapabilities: { close: {}, list: {}, ...(FORK && { fork: {} }) } }, ...steering };
   })
   .onRequest(methods.agent.session.new, async ({ params, client }) => {
     if (process.env.SCRIPTED_AGENT_SIGNED_OUT === '1') throw RequestError.authRequired();
@@ -122,6 +123,16 @@ const app = agent()
     setTimeout(() => void commands(client, id), 0);
     return { sessionId: id, configOptions: configOptions(sessions.get(id)) };
   })
+  .onRequest(methods.agent.session.fork, ({ params }) => {
+    const { session, history } = read(params.sessionId);
+    const at = history.findIndex(update => update.sessionUpdate === 'user_message_chunk' && update.messageId === params.cursorId);
+    if (FORK === 'reject' || at < 0) throw RequestError.invalidParams(undefined, 'Cannot fork here');
+    const sessionId = randomUUID();
+    if (FORK === 'missing') return { sessionId };
+    sessions.set(sessionId, { ...session, updates: history.slice(0, at) });
+    persist(sessionId);
+    return { sessionId };
+  })
   .onRequest(methods.agent.session.load, async ({ params, client }) => {
     if (process.env.SCRIPTED_AGENT_SIGNED_OUT === '1') throw RequestError.authRequired();
     // A live adapter that never answers the load.
@@ -129,7 +140,14 @@ const app = agent()
     if (!existsSync(file(params.sessionId))) throw RequestError.resourceNotFound(params.sessionId);
     const { session, history } = read(params.sessionId);
     sessions.set(params.sessionId, session);
-    for (const update of history) await client.notify(methods.client.session.update, { sessionId: params.sessionId, update });
+    for (const update of history) {
+      await client.notify(methods.client.session.update, { sessionId: params.sessionId, update });
+      if (FORK && update.sessionUpdate === 'user_message_chunk' && update.messageId) {
+        await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: {
+          sessionUpdate: 'cursor_update', cursorId: update.messageId, anchor: { type: 'user_message', position: 'before', messageId: update.messageId }, capabilities: { fork: {} },
+        } });
+      }
+    }
     await commands(client, params.sessionId);
     if (process.env.SCRIPTED_AGENT_OWN_TURN_AFTER_LOAD === '1') {
       // A silent turn of its own, soon after the load: sends nothing until stopped.
@@ -211,8 +229,16 @@ async function prompt({ params, client }) {
     const say = async reply => { const messageId = randomUUID(); for (const chunk of reply.match(/[\s\S]{1,12}/g) ?? []) await send({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text: chunk } }); };
     const texts = params.prompt.flatMap(part => part.type === 'text' ? [part.text] : []);
     // As claude-agent-acp: no echo of a prompt, and the saved history of a run skill holds only its own part.
+    if (FORK && clientCapabilities.session?.cursors) {
+      const previous = read(id).history.at(-1);
+      const messageId = randomUUID();
+      if (previous?.messageId) await client.notify(methods.client.session.update, { sessionId: id, update: {
+        sessionUpdate: 'cursor_update', cursorId: messageId, anchor: { type: 'agent_message', position: 'after', messageId: previous.messageId }, capabilities: { fork: {} },
+      } });
+      record(id, { sessionUpdate: 'user_message_chunk', messageId, content: { type: 'text', text: SKILLS ? texts.at(-1) : text } });
+    }
     if (SKILLS) {
-      record(id, { sessionUpdate: 'user_message_chunk', messageId: randomUUID(), content: { type: 'text', text: texts.at(-1) } });
+      if (!FORK) record(id, { sessionUpdate: 'user_message_chunk', messageId: randomUUID(), content: { type: 'text', text: texts.at(-1) } });
       await say(`Parts: ${JSON.stringify(params.prompt.map(part => part.type === 'text' ? part.text : part.type))}`);
       return { stopReason: 'end_turn' };
     }
@@ -221,7 +247,7 @@ async function prompt({ params, client }) {
       session.delayedSuggestion = undefined;
       await send({ sessionUpdate: 'prompt_suggestions_update', suggestions: [{ prompt: [{ type: 'text', text: stale }] }] });
     }
-    await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
+    if (!FORK) await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
     const [word, ...rest] = text.trim().split(/\s+/);
     if (word === 'quota') throw new RequestError(-32003, 'Quota exceeded', { resetsAt: '2099-01-02T23:00:00Z' });
     if (word === 'signout') throw RequestError.authRequired();

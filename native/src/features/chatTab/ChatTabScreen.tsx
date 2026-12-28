@@ -7,6 +7,7 @@ import { File } from 'expo-file-system';
 import { Alert, StyleSheet, View, type TextInput } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 
+import { editGeneration, messageEdit, type MessageEdit } from '@shared/chatTabEdit';
 import { chatAgentLabel } from '@shared/chatAgentMenu';
 import { isClearCommand, isResumeCommand } from '@shared/chatCommands';
 import { arrangeComposerControls, choiceName, isRiskyMode, paneFullAccessOn, triggerLabels } from '@shared/chatComposerControls';
@@ -53,6 +54,7 @@ import { chatRows, whileLive, type ChatRowOptions } from './chatRows';
 import { awayFromLatest, openingAt, placeShown } from './chatScroll';
 import { chatImageAdapter, chatImageAttachment, chatSendFromComposer, composedText, restorableAttachments, sendingMessage } from './chatThread';
 import { firstMessageWaiting } from './firstMessage';
+import { EditMessageSheet, ResumeSheet } from './ChatHistorySheets';
 import { MessageTextSheet } from './MessageTextSheet';
 import { isLateCorrection, messageOnItsWay, sendingPrompt, stillQueued } from './chatComposer';
 import { pickChatImages } from './pickChatImages';
@@ -169,14 +171,18 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
   const skillKey = [...skillNames(commands)].sort().join('\n');
   const skills = useMemo(() => new Set(skillKey ? skillKey.split('\n') : []), [skillKey]);
   const openFile = useMemo(() => onOpenFile && ((path: string) => { void onOpenFile(path).then(problem => viewer.setError(problem)); }), [onOpenFile, viewer]);
+  const [editing, setEditing] = useState<MessageEdit>();
+  const [picking, setPicking] = useState(false);
+  const editable = live && !readOnly && !busy && chat.editMessage ? editGeneration(view, snapshot.transcript?.generation) : undefined;
   const [selecting, setSelecting] = useState<string>();
   const [viewing, setViewing] = useState<{ pictures: PagePicture[]; at: number }>();
   // Stable across streamed events, so rows that kept their identity skip rendering.
   const rowActions = useMemo<ChatRowActions>(() => whileLive(live, {
+    onEditMessage: editable === undefined ? undefined : message => setEditing(messageEdit(message, editable)),
     onToggle: key => setOpen(chatPlaces.toggle(viewer, key)),
     onViewDiff, onOpenWorker, onOpenDevice, onOpenApproval, skills, onOpenFile: openFile, onSelectText: setSelecting, onOpenPicture: (pictures, at) => setViewing({ pictures: pictures.map(({ src }, index) => ({ src, label: `Attached image ${index + 1}` })), at }),
     renderBlock: (language, content) => blocks?.[language]?.(content), renderApproval, renderFiles,
-  }), [live, viewer, onViewDiff, onOpenWorker, onOpenDevice, onOpenApproval, skills, openFile, blocks, renderApproval, renderFiles]);
+  }), [live, viewer, editable, onViewDiff, onOpenWorker, onOpenDevice, onOpenApproval, skills, openFile, blocks, renderApproval, renderFiles]);
   const starting = view?.status === 'starting';
   const body = chatBody(snapshot, rows.length, readOnly);
   const queued = [...stillQueued(view?.queue ?? [], messages).filter(item => item.operationId !== sending?.operationId), ...(sending && working ? [sendingPrompt(sending)] : [])];
@@ -299,8 +305,7 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
       emptiedBy.current = { text, at: Date.now() };
       viewer.setDraft('');
       if (isClearCommand(text)) return requestClear(text);
-      failureHaptic();
-      setNote('The phone can’t list past conversations yet. Type /resume in this chat on your computer or in the web app.');
+      setPicking(true);
       return;
     }
     let request: ChatTabSend | undefined;
@@ -690,6 +695,9 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
         <DictationSheets sheets={dictation} voice={voice} />
       </View>}
       <PictureViewer pictures={viewing?.pictures ?? []} open={viewing?.at ?? null} onClose={() => setViewing(undefined)} />
+      {editing && chat.editMessage && <EditMessageSheet edit={editing} disabled={editable !== editing.generation}
+        onClose={() => setEditing(undefined)} onSend={text => chat.editMessage!(panelId, editing.generation, editing.messageId, text)} />}
+      {picking && <ResumeSheet chat={chat} panelId={panelId} onClose={() => setPicking(false)} />}
       {selecting === undefined ? null : <MessageTextSheet text={selecting} onClose={() => setSelecting(undefined)} />}
       {/* On iPhone the settings are the system's own sheet (below); this one is Android's. */}
       <ComposerSheet visible={settings && !nativeMenus} onClose={() => setSettings(false)} testID="chat-settings-sheet">

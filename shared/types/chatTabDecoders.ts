@@ -13,7 +13,7 @@ const part: BoundarySchema<AgentChatPart> = boundary.union(
   }),
   boundary.object({ type: boundary.literal('content'), content: boundary.json }),
 );
-export const chatMessageSchema: BoundarySchema<AgentChatMessage> = boundary.object({ id: boundary.string, role: boundary.enumeration('user', 'assistant'), parts: boundary.array(part) });
+export const chatMessageSchema: BoundarySchema<AgentChatMessage> = boundary.object({ id: boundary.string, role: boundary.enumeration('user', 'assistant'), parts: boundary.array(part), editable: boundary.optional(boundary.literal(true)) });
 const patch: BoundarySchema<ChatToolPatch> = boundary.object({
   title: boundary.optional(boundary.string), status: boundary.optional(status),
   input: boundary.optional(boundary.json), output: boundary.optional(boundary.json), content: boundary.optional(boundary.array(boundary.json)),
@@ -63,6 +63,7 @@ const view: BoundarySchema<ChatTabView> = boundary.object({
   tasks: boundary.optional(boundary.array(boundary.object({ id: boundary.string, kind: boundary.string, title: boundary.optional(boundary.string), startedAt: boundary.string, canStop: boundary.optional(boundary.literal(false)) }))),
   clearedAt: boundary.optional(boundary.string),
   sendNowSteers: boundary.optional(boundary.literal(true)),
+  canEditMessages: boundary.optional(boundary.literal(true)),
   mentions: boundary.optional(boundary.object({ files: boundary.optional(boundary.literal(true)), skills: boundary.optional(boundary.literal(true)) })),
   banner: boundary.optional(banner),
 });
