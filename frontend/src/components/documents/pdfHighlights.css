@@ -1,0 +1,24 @@
+/* pdf.js positions these transparent runs over the canvas. Only Find paints them. */
+.pdf-highlights {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform-origin: 0 0;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-align: initial;
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+}
+.pdf-highlights[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.pdf-highlights[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.pdf-highlights[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+.pdf-highlights :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  transform-origin: 0 0;
+  font-size: calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
+}

@@ -90,6 +90,18 @@ describe('chat tab manager', () => {
     }
   });
 
+  it.each([
+    { support: false, notice: 'only folder paths' },
+    { support: true, notice: 'only share paths for read-only folders' },
+  ])('warns about a read-only project folder with adapter directory support = $support', async ({ support, notice }) => {
+    const { manager, store, directory } = harness(undefined, { SCRIPTED_AGENT_NO_DIRECTORIES: support ? '' : '1' }, undefined, {
+      projectFolders: async () => ({ folders: [{ path: '/reference', editable: false }], warnings: [] }),
+    });
+    store.add('p1', { ...newTab(directory), agent: 'codex' });
+    await manager.ensure('p1');
+    expect(manager.view('p1').notice).toContain(notice);
+  });
+
   it('offers a prediction only on idle views, never in the transcript or across /clear', async () => {
     const { manager, store, directory, states } = harness();
     store.add('p1', newTab(directory));

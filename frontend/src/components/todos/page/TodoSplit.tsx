@@ -15,6 +15,8 @@ import { ApprovalColumn } from '../../approvals/ApprovalColumn';
 import { SplitApprovalOverlay } from '../../approvals/SplitApprovalOverlay';
 import { MachineDocument } from '../../approvals/MachineContext';
 import { DocumentView, WebPage, FittedImage } from '../../documents/DocumentView';
+import { FindBar } from '../../find/FindBar';
+import { useSurfaceFind } from '../../find/surfaceFind';
 import { ExpandableRegion } from '../../expand/ExpandableRegion';
 import { ExpandButton } from '../../expand/ExpandButton';
 import { todoAttachmentExpandId } from '../../../stores/expandedTabStore';
@@ -343,6 +345,8 @@ function SplitAttachment({ detail, attachment, from }: { detail: TodoDetail; att
   const here = attachmentIsHere(detail, attachment, activeMachineId);
   const Icon = ATTACHMENT_KIND_ICON[attachment.kind];
   const expandId = todoAttachmentExpandId(detail.todo.number, attachment.id);
+  const findRoot = useRef<HTMLDivElement>(null);
+  useSurfaceFind(expandId, findRoot);
   const revealLabel = isMac() ? 'Reveal in Finder' : isWindows() ? 'Show in Explorer' : 'Show in folder';
   const menu = [
     { id: 'reveal', label: revealLabel, disabled: web || !here, onClick: () => revealAttachment(attachment) },
@@ -373,7 +377,8 @@ function SplitAttachment({ detail, attachment, from }: { detail: TodoDetail; att
       {/* Expand fills the main content with the page or file, without reloading it (T-161). */}
       <div className="relative min-h-0 flex-1">
         <ExpandableRegion id={expandId} label={attachment.label}>
-          <div className="flex h-full min-h-0 flex-col overflow-hidden">
+          <div ref={findRoot} tabIndex={-1} className="relative flex h-full min-h-0 flex-col overflow-hidden outline-none">
+            <FindBar panelId={expandId} />
             {web
               ? <WebPage key={attachment.target} src={attachment.target} title={attachment.label} />
               : here

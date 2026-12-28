@@ -100,7 +100,7 @@ export async function availableDirectories(database: DatabaseService, project: P
   })));
   const seen = new Set<string>();
   for (const { folder, key, exists } of candidates) {
-    if (seen.has(key) || key === worktree || key === session) continue;
+    if (key === session || (key === worktree && folder.editable)) continue;
     if (!exists) {
       warnings.push('Pane skipped the missing or inaccessible extra folder "' + folder.path + '". Check its path in Project Settings.');
       continue;
@@ -111,12 +111,15 @@ export async function availableDirectories(database: DatabaseService, project: P
     }
     // A symlink may make two distinct saved paths overlap. Keep the more restrictive access.
     const overlaps = (other: string) => contains(key, other) || contains(other, key);
-    if ((!folder.editable && contains(key, worktree)) || (folder.editable && (
-      (session && overlaps(session)) || candidates.some(other => !other.folder.editable && overlaps(other.key))
-    ))) {
-      warnings.push('Pane skipped "' + folder.path + '" because its access conflicts with another folder.');
+    if (!folder.editable && overlaps(worktree)) {
+      warnings.push('Pane skipped "' + folder.path + '" because a read-only folder overlaps the working folder.');
       continue;
     }
+    if (folder.editable && ((session && overlaps(session)) || candidates.some(other => !other.folder.editable && overlaps(other.key)))) {
+      warnings.push('Pane skipped "' + folder.path + '" because it overlaps a read-only folder.');
+      continue;
+    }
+    if (seen.has(key)) continue;
     seen.add(key);
     folders.push(folder);
   }

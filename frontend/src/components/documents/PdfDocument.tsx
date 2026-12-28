@@ -1,9 +1,11 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Download, Maximize2, Share2, ZoomIn, ZoomOut, type LucideIcon } from 'lucide-react';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFWorker, RenderTask } from 'pdfjs-dist';
 import { cn } from '../../utils/cn';
 import { Bone, LoadingStatus, Skeleton, SkeletonSwap } from '../ui/Skeleton';
 import { RemoteFileCard } from './FileCard';
+import { usePdfFind, type PageMatches } from './pdfFind';
+import { showHighlights, scrollRangeIntoView } from '../find/pageTextFinder';
 import { useFileSave } from './useFileSave';
 import { PDF_ZOOM_STEPS, base64ToBytes, nextPdfZoom, pdfPageAt, pdfPageSize, savedFileName } from './documentFiles';
 
@@ -26,16 +28,42 @@ function loadPdfLibrary() {
 
 interface PageDimensions { width: number; height: number }
 
+// pdf.js only requests ranges for HTTP URLs. Keep pane-media's grants and read
+// each range through the same endpoint as other file previews.
+async function pdfStream(lib: PdfLibrary, url: string, controller: AbortController, fail: () => void) {
+  const rangeChunkSize = 256 * 1024;
+  const read = async (begin: number, end: number) => {
+    const response = await fetch(url, { headers: { Range: `bytes=${begin}-${end - 1}` }, signal: controller.signal });
+    if (!response.ok) throw new Error('Cannot read PDF.');
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const length = Number(response.headers.get('Content-Range')?.split('/')[1]);
+    if (response.status === 200 && begin === 0) return { bytes, length: bytes.length };
+    if (!Number.isSafeInteger(length) || bytes.length !== Math.min(end, length) - begin) throw new Error('Incomplete PDF range.');
+    return { bytes, length };
+  };
+  const { bytes, length } = await read(0, rangeChunkSize);
+  if (bytes.length === length) return { data: bytes };
+  const range = new lib.PDFDataRangeTransport(length, bytes, true);
+  range.requestDataRange = (begin, end) => {
+    void read(begin, end).then(chunk => {
+      if (chunk.length !== length) throw new Error('PDF size changed.');
+      if (!controller.signal.aborted) range.onDataRange(begin, chunk.bytes);
+    }).catch(fail);
+  };
+  return { range, rangeChunkSize, disableStream: true, disableAutoFetch: true };
+}
+
 type PdfState =
   | { status: 'loading' }
   | { status: 'failed' }
   | { status: 'ready'; pdf: PDFDocumentProxy; first: PageDimensions };
 
 /** Opens the PDF's bytes in a worker of its own, and closes both when the viewer goes away. */
-function usePdf(data: string): PdfState {
+function usePdf(data: string | undefined, url: string | undefined): PdfState {
   const [state, setState] = useState<PdfState>({ status: 'loading' });
   useEffect(() => {
     let live = true;
+    const controller = new AbortController();
     let port: Worker | undefined;
     let worker: PDFWorker | undefined;
     let task: PDFDocumentLoadingTask | undefined;
@@ -43,6 +71,11 @@ function usePdf(data: string): PdfState {
     void (async () => {
       try {
         const { lib, PdfWorker } = await loadPdfLibrary();
+        if (!live) return;
+        const source = url ? await pdfStream(lib, url, controller, () => {
+          if (live) setState({ status: 'failed' });
+          controller.abort();
+        }) : { data: base64ToBytes(data ?? '') };
         if (!live) return;
         const own = new PdfWorker();
         port = own;
@@ -54,7 +87,7 @@ function usePdf(data: string): PdfState {
         worker = lib.PDFWorker.create({ port: own });
         // Nothing in the file runs: pdf.js 6 has no eval path (`isEvalSupported` is gone), scripting
         // is a part of its full viewer that this never loads, and no WebAssembly is compiled.
-        task = lib.getDocument({ data: base64ToBytes(data), worker, useWasm: false, enableXfa: false, verbosity: lib.VerbosityLevel.ERRORS });
+        task = lib.getDocument({ ...source, worker, useWasm: false, enableXfa: false, verbosity: lib.VerbosityLevel.ERRORS });
         const pdf = await Promise.race([task.promise, workerFailed]);
         const { width, height } = (await pdf.getPage(1)).getViewport({ scale: 1 });
         if (live) setState({ status: 'ready', pdf, first: { width, height } });
@@ -64,22 +97,68 @@ function usePdf(data: string): PdfState {
     })();
     return () => {
       live = false;
+      controller.abort();
       const close = () => { worker?.destroy(); port?.terminate(); };
       if (task) void task.destroy().catch(() => undefined).then(close);
       else close();
     };
-  }, [data]);
+  }, [data, url]);
   return state;
 }
 
 const PAGE_GAP = 12;
 const SIDE_PADDING = 12;
 
+/** Only pages near the viewport with matches need the text layer's glyph positions. */
+function PdfHighlights({ pdf, number, width, matches }: {
+  pdf: PDFDocumentProxy; number: number; width: number; matches: PageMatches;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const container = ref.current;
+    if (!container) return;
+    let live = true;
+    let layer: InstanceType<PdfLibrary['TextLayer']> | undefined;
+    void (async () => {
+      const [{ lib }, page] = await Promise.all([loadPdfLibrary(), pdf.getPage(number)]);
+      if (!live) return;
+      const viewport = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
+      container.style.setProperty('--total-scale-factor', String(viewport.scale * page.userUnit));
+      layer = new lib.TextLayer({ container, viewport, textContentSource: page.streamTextContent() });
+      await layer.render();
+      if (!live) return;
+      const ranges: Range[] = [];
+      let current: Range | null = null;
+      for (const hit of matches.hits) {
+        const start = layer.textDivs[hit.start.segment]?.firstChild;
+        const end = layer.textDivs[hit.end.segment]?.firstChild;
+        if (!start || !end) continue;
+        const range = new Range();
+        range.setStart(start, hit.start.offset);
+        range.setEnd(end, hit.end.offset);
+        ranges.push(range);
+        if (hit === matches.current) current = range;
+      }
+      showHighlights(container, ranges, current);
+      if (current && matches.reveal?.()) {
+        scrollRangeIntoView(current, document.body);
+      }
+    })().catch(() => undefined);
+    return () => {
+      live = false;
+      layer?.cancel();
+      showHighlights(container, [], null);
+      container.replaceChildren();
+    };
+  }, [pdf, number, width, matches]);
+  return <div ref={ref} className="pdf-highlights" aria-hidden="true" />;
+}
+
 /**
  * One page: a box of the page's size at once, and its canvas drawn only while it is near the
  * viewport. A page that scrolls far away gives its canvas memory back.
  */
-const PdfPage = memo(function PdfPage({ pdf, number, total, label, first, available, zoom, near }: {
+const PdfPage = memo(function PdfPage({ pdf, number, total, label, first, available, zoom, near, matches }: {
   pdf: PDFDocumentProxy;
   number: number;
   total: number;
@@ -89,6 +168,7 @@ const PdfPage = memo(function PdfPage({ pdf, number, total, label, first, availa
   available: number;
   zoom: number;
   near: boolean;
+  matches?: PageMatches;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [natural, setNatural] = useState<PageDimensions>(first);
@@ -139,6 +219,7 @@ const PdfPage = memo(function PdfPage({ pdf, number, total, label, first, availa
       data-drawn={drawn ? 'true' : 'false'}
     >
       <canvas ref={canvas} role="img" aria-label={`Page ${number} of ${total} of ${label}`} className={cn('block h-full w-full', !drawn && 'invisible')} />
+      {near && matches && <PdfHighlights pdf={pdf} number={number} matches={matches} width={size.cssWidth} />}
     </div>
   );
 });
@@ -159,31 +240,24 @@ function BarButton({ icon: Icon, label, onClick, disabled, testId }: { icon: Luc
   );
 }
 
-/**
- * A PDF whose bytes this screen holds (the phone web app, a document from another machine), drawn
- * by pdf.js: its pages in one scrolling column at the column's width, each drawn as it comes near,
- * under a bar with the page number, zoom, Download and Share. A file pdf.js can't read shows as a
- * file card that still downloads.
- */
-export function PdfDocument({ data, label, path, size, machine }: {
-  /** The whole file, in base64. */
-  data: string;
-  label: string;
-  path?: string;
-  size?: number;
-  /** The computer the file is on, for the lines that say where to open it. */
-  machine: string;
-}) {
-  const state = usePdf(data);
+/** A desktop preview streams from pane-media. A screen elsewhere already has the bytes. */
+type PdfProps = { label: string } & (
+  | { url: string; fallback: ReactNode; data?: never; machine?: never; path?: never; size?: never }
+  | { data: string; path?: string; size?: number; machine: string; url?: never; fallback?: never }
+);
+
+export function PdfDocument({ data, url, fallback, label, path, size, machine }: PdfProps) {
+  const state = usePdf(data, url);
   const name = savedFileName(path, label);
   const read = useCallback(() => Promise.resolve(data), [data]);
-  const save = useFileSave({ name, mime: 'application/pdf', machine, read });
+  const save = useFileSave({ name, mime: 'application/pdf', machine: machine ?? 'this computer', read });
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const [available, setAvailable] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [page, setPage] = useState(1);
   const [near, setNear] = useState<ReadonlySet<number>>(() => new Set([1]));
   const pdf = state.status === 'ready' ? state.pdf : null;
+  const matches = usePdfFind(pdf, scroller);
   const total = pdf?.numPages ?? 0;
   const laidOut = available > 0;
   const numbers = useMemo(() => Array.from({ length: total }, (_, index) => index + 1), [total]);
@@ -229,6 +303,7 @@ export function PdfDocument({ data, label, path, size, machine }: {
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
   if (state.status === 'failed') {
+    if (machine === undefined) return fallback;
     return <RemoteFileCard label={label} path={path ?? `${label}.pdf`} size={size} machine={machine} read={read} line={`Pane couldn't read ${name}. It may be damaged or locked with a password. Download it to open it in another app.`} />;
   }
   const skeleton = (
@@ -249,24 +324,30 @@ export function PdfDocument({ data, label, path, size, machine }: {
             <BarButton icon={ZoomOut} label="Zoom out" onClick={() => setZoom((current) => nextPdfZoom(current, -1))} disabled={zoom <= PDF_ZOOM_STEPS[0]} testId="pdf-doc-zoom-out" />
             <BarButton icon={ZoomIn} label="Zoom in" onClick={() => setZoom((current) => nextPdfZoom(current, 1))} disabled={zoom >= PDF_ZOOM_STEPS[PDF_ZOOM_STEPS.length - 1]} testId="pdf-doc-zoom-in" />
             <BarButton icon={Maximize2} label="Fit to width" onClick={() => setZoom(1)} disabled={zoom === 1} testId="pdf-doc-fit" />
-            <BarButton icon={Download} label={`Download ${name}`} onClick={save.download} testId="pdf-doc-download" />
-            {save.canShare && <BarButton icon={Share2} label={`Share ${name}`} onClick={save.share} testId="pdf-doc-share" />}
+            {data !== undefined && <BarButton icon={Download} label={`Download ${name}`} onClick={save.download} testId="pdf-doc-download" />}
+            {data !== undefined && save.canShare && <BarButton icon={Share2} label={`Share ${name}`} onClick={save.share} testId="pdf-doc-share" />}
           </div>
           {save.line && <p className="shrink-0 border-b border-border-secondary px-3 py-2 text-[13px] text-text-secondary" role="status" data-testid="pdf-doc-line">{save.line}</p>}
           <div
             ref={setScroller}
             onScroll={onScroll}
+            onKeyDown={event => {
+              // A zoomed page scrolls sideways before the approval column can turn the page.
+              const box = event.currentTarget;
+              if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && box.scrollWidth > box.clientWidth) event.stopPropagation();
+            }}
             tabIndex={0}
             role="group"
             aria-label={label}
             className="relative min-h-0 flex-1 overflow-auto overscroll-contain bg-surface-secondary outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive"
+            data-find-pdf=""
             data-zoom={zoom}
             data-testid="pdf-doc-pages-scroll"
           >
             {laidOut && (
               <div className="mx-auto flex w-max min-w-full flex-col items-center" style={{ gap: PAGE_GAP, padding: SIDE_PADDING }}>
                 {numbers.map((number) => (
-                  <PdfPage key={number} pdf={state.pdf} number={number} total={total} label={label} first={state.first} available={available - 2} zoom={zoom} near={near.has(number)} />
+                  <PdfPage key={number} pdf={state.pdf} number={number} total={total} label={label} first={state.first} available={available - 2} zoom={zoom} near={near.has(number)} matches={matches.get(number)} />
                 ))}
               </div>
             )}

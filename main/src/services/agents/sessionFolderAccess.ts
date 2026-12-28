@@ -62,7 +62,7 @@ export function terminalFolderAccess(
   const preset = agent && agentTerminalCommand(agent);
   const worker = sessionFolder && preset && withSessionFolderAccess({ agent, title: '', command: preset }, sessionFolder).command;
   if (!config || (initial !== preset && initial !== worker && initial !== config.executables[0])) {
-    return { command, warning: 'This launcher manages its own folder access. Extra paths are in PANE_EXTRA_DIRECTORIES.' };
+    return { command, warning: 'This launcher controls folder access. Pane shares paths through PANE_EXTRA_DIRECTORIES.' };
   }
   const args: string[] = [];
   if (config.chat?.adapter?.sessionFolderSettingsMeta) {

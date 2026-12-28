@@ -3,6 +3,7 @@
 
 /* Import design tokens - must come before Tailwind */
 @import './styles/tokens.css';
+@import './components/documents/pdfHighlights.css';
 
 @tailwind base;
 @tailwind components;

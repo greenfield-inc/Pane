@@ -185,7 +185,7 @@ describe('autopilot:read-doc', () => {
 
   // A PDF linked from an approval showed its bytes (%PDF-1.4, streams…) as text on the phone and the desktop.
   it('gives the desktop a PDF as a stream for its viewer, never as text', async () => {
-    const file = path.join(root, 'linked', 'terms.pdf');
+    const file = path.join(root, 'linked', 'terms.PdF');
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, '%PDF-1.4\n1 0 obj\n<</Title (Terms)>>\nendobj\n');
     const doc = await readDocument(file, { links: () => [file] });
@@ -195,6 +195,11 @@ describe('autopilot:read-doc', () => {
     expect(streamed.status).toBe(200);
     expect(streamed.headers.get('Content-Type')).toBe('application/pdf');
     expect(await streamed.text()).toContain('%PDF-1.4');
+    const range = new Request(doc.url, { headers: { Range: 'bytes=9-15' } });
+    const part = await streamDocumentMedia(range, new URL(doc.url), () => [file]);
+    expect(part.status).toBe(206);
+    expect(part.headers.get('Content-Range')).toBe('bytes 9-15/43');
+    expect(await part.text()).toBe('1 0 obj');
     expect((await streamDocumentMedia(new Request(doc.url), new URL(doc.url), () => [])).status).toBe(403);
   });
 
