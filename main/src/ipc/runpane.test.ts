@@ -12,7 +12,7 @@ import os from 'os';
 import path from 'path';
 import { getRemoteDaemonExecutableCandidates } from '../daemon/remoteDaemonService';
 import { pathToFileURL } from 'url';
-import { describe, expect, it, vi, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
+import { describe, expect, it, vi, beforeAll, beforeEach, afterAll, afterEach, onTestFinished } from 'vitest';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { AgentMessageService, type MessagePanelInfo } from '../services/agentMessages/agentMessageService';
 import { AgentMessageStore } from '../services/agentMessages/agentMessageStore';
@@ -12675,6 +12675,12 @@ describe('runpane IPC handlers', () => {
       ['file:///C:/repo/index.html', 'file:///C:/repo/index.html'],
       ['file://wsl.localhost/Other/home/me/index.html', 'file://wsl.localhost/Other/home/me/index.html'],
     ])('opens WSL project URL %s', async (url, expected) => {
+      // This machine has no such distro: only the address is under test.
+      // SAFETY: The file check reads only the type and size, and closes what it opens.
+      vi.spyOn(fs.promises, 'stat').mockResolvedValue({ isFile: () => true, size: 1 } as never);
+      // SAFETY: As above.
+      vi.spyOn(fs.promises, 'open').mockResolvedValue({ close: async () => undefined } as never);
+      onTestFinished(() => { vi.mocked(fs.promises.stat).mockRestore(); vi.mocked(fs.promises.open).mockRestore(); });
       const services = openServices({ ...session, worktreePath: '/home/me' });
       // SAFETY: Browser resolution reads only pathResolver.
       vi.mocked(services.sessionManager.getProjectContext).mockReturnValue({
@@ -12682,6 +12688,46 @@ describe('runpane IPC handlers', () => {
       } as never);
       const registry = createRegistry(services);
       expect(await registry.invoke('runpane:panels:open', [{ paneId: session.id, url }])).toMatchObject({ url: expected });
+    });
+
+    it('refuses a file address no tab could load, says why, and opens nothing', async () => {
+      const registry = createRegistry(openServices({ ...session, worktreePath: worktree }));
+      const address = (name: string) => pathToFileURL(path.join(worktree, name)).href;
+      for (const [url, code] of [
+        [address('missing.html'), 'ERR_BROWSER_FILE_MISSING'],
+        ['file:///%2Fpage.html', 'ERR_BROWSER_FILE_ADDRESS'],
+      ]) {
+        await expect(registry.invoke('runpane:panels:open', [{ paneId: session.id, url }])).rejects.toMatchObject({ code, message: expect.stringContaining('Nothing was opened.'), next: expect.any(String) });
+      }
+      expect(panelManager.createPanel).not.toHaveBeenCalled();
+    });
+
+    it('opens a folder, and a file larger than a connected computer loads', async () => {
+      const registry = createRegistry(openServices({ ...session, worktreePath: worktree }));
+      fs.writeFileSync(path.join(worktree, 'recording.mp4'), '');
+      fs.truncateSync(path.join(worktree, 'recording.mp4'), 16 * 1024 * 1024 + 1);
+      for (const name of ['src', 'recording.mp4']) {
+        const url = pathToFileURL(path.join(worktree, name)).href;
+        expect(await registry.invoke('runpane:panels:open', [{ paneId: session.id, url }])).toMatchObject({ url });
+      }
+    });
+
+    it.skipIf(process.platform !== 'win32')('corrects a Git Bash address when that file exists, and names the address to use when it does not', async () => {
+      const registry = createRegistry(openServices({ ...session, worktreePath: worktree }));
+      const real = pathToFileURL(path.join(worktree, 'plan.html')).href;
+      const gitBash = real.replace(/^file:\/\/\/([A-Za-z]):/, (_match, drive: string) => `file:///${drive.toLowerCase()}`);
+      expect(await registry.invoke('runpane:panels:open', [{ paneId: session.id, url: gitBash }])).toMatchObject({ url: real, title: 'plan.html' });
+      await expect(registry.invoke('runpane:panels:open', [{ paneId: session.id, url: gitBash.replace('plan', 'missing') }]))
+        .rejects.toMatchObject({ code: 'ERR_BROWSER_FILE_MISSING', next: expect.stringContaining(real.replace('plan', 'missing')) });
+      expect(panelManager.createPanel).toHaveBeenCalledTimes(1);
+    });
+
+    it.skipIf(process.platform === 'win32')('keeps a folder with a one-letter name as it is on Mac and Linux', async () => {
+      const registry = createRegistry(openServices({ ...session, worktreePath: worktree }));
+      const stat = vi.spyOn(fs.promises, 'stat').mockRejectedValue(Object.assign(new Error('gone'), { code: 'ENOENT' }));
+      onTestFinished(() => stat.mockRestore());
+      await expect(registry.invoke('runpane:panels:open', [{ paneId: session.id, url: 'file:///c/page.html' }])).rejects.toMatchObject({ code: 'ERR_BROWSER_FILE_MISSING' });
+      expect(stat).toHaveBeenCalledWith('/c/page.html');
     });
 
     it('preserves native file URLs without project context', async () => {

@@ -161,7 +161,9 @@ The "Open HTML files" setting (Settings → General) switches Explorer clicks to
 editable source, and an HTML file's right-click menu offers both "Open preview
 in browser" and "Open as file". A browser tab showing a worktree file offers
 "Open file in the editor" in its **…** menu, and an HTML editor tab offers "Preview", which works like a click. `panels open --file` always
-opens the source; `--url file://...` renders.
+opens the source; `--url file://...` renders, once the host has checked that the
+address names something it can read (on Windows a Git Bash `/c/Users/...`
+address is corrected to `C:/Users/...`).
 
 Choose **Download** in the file toolbar, or in a browser tab's **…** menu, to save the last version on disk to
 the device you are viewing it on. The host serves worktree files and linked

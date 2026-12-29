@@ -109,6 +109,27 @@ test('remote browser loads host HTML, assets and linked pages through the remote
     await page.screenshot({ path: testInfo.outputPath('refused-file-expanded.png') });
     await page.getByRole('button', { name: 'Dismiss' }).click();
     await expect(refusedNotice).toHaveCount(0);
+    // A page that failed while disconnected loads by itself once the same computer is back, over
+    // another address ('/') or the same one.
+    // The person lands on the same #part of the page.
+    for (const [suffix, part] of [['/', ''], ['', ''], ['', ''], ['', '#part'], ['/', '#part'], ['', '#part']]) {
+      await page.locator('input').fill(`${entryUrl}${part}`);
+      await page.locator('input').press('Enter');
+      await expect.poll(() => guest('location.hash + document.body.innerText')).toMatch(new RegExp(`^${part}(?!#)[^]*Rendered from the host`));
+      await page.evaluate(() => window.electronAPI.invoke('preview-test:offline'));
+      await page.getByTitle('Refresh', { exact: true }).click();
+      await expect.poll(() => guest('document.body.innerText')).toContain('Not connected to Test host');
+      await page.screenshot({ path: testInfo.outputPath('not-connected.png') });
+      await page.evaluate(address => window.electronAPI.invoke('preview-test:reconnect', address), suffix);
+      await expect.poll(() => guest('document.body.innerText')).toContain('Rendered from the host');
+      expect(await guest('location.hash')).toBe(part);
+    }
+    // One that loaded stays as the person left it.
+    await guest('document.body.dataset.kept = "yes"');
+    await page.evaluate(() => window.electronAPI.invoke('preview-test:offline'));
+    await page.evaluate(() => window.electronAPI.invoke('preview-test:reconnect', ''));
+    await page.waitForTimeout(1000);
+    expect(await guest('document.body.dataset.kept')).toBe('yes');
     await page.evaluate(() => window.electronAPI.invoke('preview-test:disconnect'));
     await page.getByTitle('Refresh', { exact: true }).click();
     await expect.poll(() => guest('document.body.innerText')).toContain('The connected host has changed');

@@ -61,6 +61,14 @@ app.whenReady().then(async () => {
   ipcMain.handle('preview-test:panel', () => remoteMode ? panel : localPanel);
   ipcMain.handle('preview-test:requests', () => ({ requests, persisted }));
   ipcMain.handle('preview-test:disconnect', async () => { await remotePaneClientController.switchToLocalMode(); remoteMode = false; });
+  // The state after a failed lookup of the computer: still remote, with no connection to send on.
+  ipcMain.handle('preview-test:offline', async () => {
+    const client = remotePaneClientController.activeClient;
+    remotePaneClientController.activeClient = null;
+    await client.disconnect();
+    remotePaneClientController.setConnectionState({ ...remotePaneClientController.getConnectionState(), status: 'error' });
+  });
+  ipcMain.handle('preview-test:reconnect', (_event, suffix) => remotePaneClientController.activateProfile({ id: 'test-host', label: 'Test host', baseUrl: `http://127.0.0.1:${address.port}${suffix}`, token: 'test-only-token', transport: 'http+sse' }));
   ipcMain.handle('preview-test:resync', async (_event, remote) => {
     if (remote) await remotePaneClientController.activateProfile({ id: 'test-host', label: 'Test host', baseUrl: `http://127.0.0.1:${address.port}`, token: 'test-only-token', transport: 'http+sse' });
     remoteMode = remote;

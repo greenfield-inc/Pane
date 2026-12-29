@@ -32,6 +32,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { browserFileContext } from '../services/browserFileContext';
+import { openableFileUrl } from '../services/browserPanelFiles';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
 import { PROFILE_REF_PATTERN } from '../../../shared/types/agentFarmProfiles';
 import { paneInactiveSince, parseSessionTimestampMs } from '../services/paneInactivity';
@@ -6613,6 +6614,7 @@ async function resolvePanelOpenUrl(rawUrl: string, services: AppServices, pane: 
       parsed = normalized;
     }
   }
+  if (parsed.protocol === 'file:') parsed = await openableFileUrl(parsed);
   const title = parsed.protocol === 'file:'
     ? path.basename(decodeURIComponent(parsed.pathname)) || 'Browser'
     : parsed.host || 'Browser';

@@ -254,6 +254,8 @@ const DOM_EVENT_CHANNELS = [
   // Escape pressed in a page (a browser tab's, an approval's) while the Pane find bar searching it is open.
   'browser-panel:find-escape',
   'browser-panel:file-refused',
+  // A browser tab's host file failed while disconnected, and its computer is connected again.
+  'browser-panel:file-reconnected',
   // A line under a browser tab's address bar: an app link to confirm, a sign-in sent out, a download.
   BROWSER_TAB_NOTICE_CHANNEL,
   // View live from a browser tab's page menu.
