@@ -727,7 +727,8 @@ needs to look at it now, and close it once that's done (see Keep the Session
 tidy below).
 
 Finished pages live in the Session folder. Publish one elsewhere, such as
-Grain, only when the person asks to keep or share it. Workers can't write to
+Grain, only when the person asks to keep or share it, or the repository's
+instructions say to publish by default. Workers can't write to
 the Session folder, so copy the pages they report out of their worktree before
 you archive their Pane: archiving removes the worktree.
 

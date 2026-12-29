@@ -506,7 +506,7 @@ ${paneContinues ? '' : `- While workers run, keep exactly one background wait ar
     ...(paneContinues ? [autoContinueSection(sessionId)] : []),
     todosSection(),
     `## Pages
-- Write each plan, report or other page as one self-contained HTML file in this Session folder, for example plans/<topic>.html, and update it in place. That is where finished pages live. Publish one elsewhere, such as Grain, only when the person asks to keep or share it.
+- Write each plan, report or other page as one self-contained HTML file in this Session folder, for example plans/<topic>.html, and update it in place. That is where finished pages live. Publish one elsewhere, such as Grain, only when the person asks to keep or share it, or the repository's instructions say to publish by default.
 - Keep one status page at session/index.html, from your first dispatch, and link everything from it. Render it with Pane's renderer, never by hand and never with another skill's: ${statusPage.command} <status.json> session/index.html. Render it again at each change the file ${statusPage.guide} lists. The Overview shows it, so never open it as a tab.
 - Open another page beside the person only when they need to look at it now: runpane panels open --url file://<path> --source agent --yes --json (--file <path> for the editable source). Files for a question go on its card as links.`,
     `## Keep the Session tidy

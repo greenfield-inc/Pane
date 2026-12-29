@@ -76,8 +76,8 @@ rather than forcing an object.
 - Save and return the page as [explain-visually](../explain-visually/SKILL.md)
   says, respect audience and privacy limits, and open it with
   `runpane panels open --file <path> --source agent --yes`. When the person asks
-  to publish it, that request overrides the renderer's local-only defaults, not
-  its visual standards; pass the workspace ID and storage rule to any writer.
+  to publish it, or the repository's instructions say to publish by default, that
+  overrides the renderer's local-only defaults, not its visual standards; pass the workspace ID and storage rule to any writer.
 - Accuracy outranks simplicity: simplify by omission, never by
   distortion, and name the biggest thing you left out in floor 3.
 - The page is the deliverable; the chat reply is one line saying where

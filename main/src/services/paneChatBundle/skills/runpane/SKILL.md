@@ -129,7 +129,8 @@ in every implementation prompt:
   (add `--question "<question>"` when blocked)." Inside a Pane terminal the
   report finds its own panel; the worker needs no ids.
 - Save pages as `page` describes. Publish one elsewhere, such as Grain, only
-  when the person asks to keep or share it; pass that request on in the prompt.
+  when the person asks to keep or share it, or the repository's instructions say
+  to publish by default; pass that request on in the prompt.
 - Review and QA post nothing. They render their findings as a page (see
   `page`) under `tmp/pages/<slug>/`, open it, and report its path.
 - No merges, unless the prompt names the exact merge the user authorized.

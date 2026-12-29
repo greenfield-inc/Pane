@@ -66,7 +66,7 @@ The note goes with every handoff: context for a carried session, and everything 
 ## Save one authoritative brief
 
 - Honor an explicit destination. Otherwise save the handoff as a page in the Session folder when you are its orchestrator, otherwise in the work's page bundle (see [page](../page/SKILL.md)), and open it for the person with `runpane panels open --file <path> --source agent --yes`.
-- Publish it elsewhere only when the person asks to keep or share it; an earlier request counts. Then update the existing task page at the document destination your workspace instructions name, or create a clearly named one. Retain its ID for subsequent updates.
+- Publish it elsewhere only when the person asks to keep or share it, or the repository's instructions say to publish by default; an earlier request counts. Then update the existing task page at the document destination your workspace instructions name, or create a clearly named one. Retain its ID for subsequent updates.
 - When the handoff lands in a published page and the `session-trace` skill is installed, attach this session's trace to it.
 - Make essential text directly readable to both humans and agents. Link existing artifacts and retain one authoritative brief.
 - When you publish for cross-device delivery, prefer a public-safe share from that destination when public sharing is authorized by the request or an established user preference. Otherwise use an appropriately restricted destination or ask before publishing.

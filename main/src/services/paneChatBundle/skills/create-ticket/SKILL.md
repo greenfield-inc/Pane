@@ -35,7 +35,7 @@ You are the keeper of intent at delegation. Help the next person understand what
 
 ## Keep a living brief
 
-- When saving intent, create or update the relevant briefs in the Session folder when you are its orchestrator, otherwise in the work's page bundle (see [page](../page/SKILL.md)). Publish a brief elsewhere only when the person asks to keep or share it; an earlier request or a destination they gave counts, and a brief that is already published is updated there. Honor brief-only, GitHub-only, combined, and draft-only requests; for ticket work, prefer a linked brief alongside the issue.
+- When saving intent, create or update the relevant briefs in the Session folder when you are its orchestrator, otherwise in the work's page bundle (see [page](../page/SKILL.md)). Publish a brief elsewhere only when the person asks to keep or share it, or the repository's instructions say to publish by default; an earlier request or a destination the person gave counts, and a brief that is already published is updated there. Honor brief-only, GitHub-only, combined, and draft-only requests; for ticket work, prefer a linked brief alongside the issue.
 - When you publish, reuse the linked page. A new page goes to the folder your workspace instructions name; explicit destinations win. Clarify ambiguous names.
 - Name the workspace for the task and retain its ID. Verify organization, folder, and audience; return its location with the link.
 - Use [explain-visually](../explain-visually/SKILL.md) when a visual would clarify the intent; contribute to this same brief.

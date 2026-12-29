@@ -39,7 +39,7 @@ gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$
 
 Every reply is posted under the person's account. Write it the way they would: short, specific, and without filler.
 
-Screenshots and videos help reviewers. Host them where the repository's workflow says (a release asset, for example, or a document destination the person asked you to use) and link them. Never commit evidence files.
+Screenshots and videos help reviewers. Host them where the repository's workflow says (a release asset, for example, or a document destination the person asked you to use or the repository's instructions say to publish to by default) and link them. Never commit evidence files.
 
 Keep an eye on the base branch and rebase when needed. The exception is a stack merging bottom-up: when the PR below merged with a merge commit and this PR was retargeted to the branch it merged into (`gh pr edit <pr> --base <branch>` if GitHub did not do it), the retarget is done. Confirm the diff shows only this PR's commits and recheck required checks (`gh pr checks <pr> --required`); do not rebase or push, since a push would start CI again for nothing. If an overlapping PR makes this one obsolete, stop monitoring, tell the person, and ask before closing it unless closing was explicitly authorized.
 

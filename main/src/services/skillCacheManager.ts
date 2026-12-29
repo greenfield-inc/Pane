@@ -713,7 +713,8 @@ what to put in delegated prompts.
   separate planning session only when the user asks.
 - Finished pages live in this Session's folder, for example
   \`plans/<topic>.html\`. Publish one elsewhere, such as Grain, only when the
-  person asks to keep or share it.
+  person asks to keep or share it, or the repository's instructions say to
+  publish by default.
 - HTML pages follow \`page\`. \`html-explainer\` is how \`eli5\` renders.
 - Reviewers and QA return findings. Only the implementation authority posts
   to GitHub, under a recorded grant. When a skill would post but has no
