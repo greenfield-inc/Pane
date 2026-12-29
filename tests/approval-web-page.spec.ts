@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { gotoApp } from './electronApiMock';
 import { notifyFixture } from './fixtures/notifySnapshot';
-import { installSessionsFixture, sessionFixture } from './orchestrationSessionsFixture';
+import { dragSessionOntoTile, installSessionsFixture, sessionFixture } from './orchestrationSessionsFixture';
 import { standInForWebviews } from './webviewStandIn';
 import type { NotifyItem, NotifySnapshot } from '../shared/types/notify';
 import type { JsonValue } from '../shared/validation/boundaryDecoder';
@@ -36,8 +36,8 @@ const setItems = (page: Page, items: NotifyItem[]) => page.evaluate((next) => {
 const web = (page: Page) => page.getByTestId('card-web-page');
 const inPage = (page: Page) => web(page).first().frameLocator('webview iframe');
 
-async function start(page: Page) {
-  await installSessionsFixture(page, [release], [], { notifySnapshot: snapshot([first, second]) });
+async function start(page: Page, sessions = [release]) {
+  await installSessionsFixture(page, sessions, [], { notifySnapshot: snapshot([first, second]) });
   await page.addInitScript(standInForWebviews, { web: WEB, outdated: false, answers: {} });
   await page.setViewportSize({ width: 1600, height: 900 });
   await gotoApp(page);
@@ -123,7 +123,7 @@ test('a card\'s web page is the same page after another tab, another card, anoth
   await expect(inPage(page).locator('h1')).toHaveText('Orders');
 });
 
-test('Refresh and a new address start the page again; an answered card lets it go; a PR keeps no bar', async ({ page }) => {
+test('Refresh and a new address start the page again; an answered card lets it go; a PR has the bar too', async ({ page }) => {
   await start(page);
   await signIn(page);
   await reference(page, 'Shop').click({ button: 'right' });
@@ -140,8 +140,7 @@ test('Refresh and a new address start the page again; an answered card lets it g
   await expect(inPage(page).locator('h1')).toHaveText('Sign in to the shop');
   await reference(page, 'PR #12').click();
   await expect(web(page)).toHaveCount(2);
-  await expect(page.getByTestId('approval-web-page')).toHaveCount(0);
-  await expect(page.getByTestId('approval-web-slot')).toBeVisible();
+  await expect(page.getByTestId('approval-web-page')).toContainText('github.com');
 
   // Answered, Approvals moves on to the next card: nobody looks at either page.
   await setItems(page, [{ ...first, state: 'answered' }, second]);
@@ -161,4 +160,92 @@ test('⌘F opens over the web page, and not for one left hidden', async ({ page 
   await expect(web(page).getByRole('search')).toHaveCount(0);
   await bar.getByRole('textbox', { name: 'Find' }).fill('late parcels');
   await expect(bar).toContainText('0 of 0');
+});
+
+/** Maximizes or restores the region with focus: ⌘K ⌘M, with ⌘ held, as a terminal needs. */
+async function maximize(page: Page) {
+  await page.keyboard.down('ControlOrMeta');
+  await page.keyboard.press('k');
+  await page.keyboard.press('m');
+  await page.keyboard.up('ControlOrMeta');
+}
+/** Maximizes the Session's own sidebar, which is open. */
+async function maximizeAside(page: Page) {
+  await page.locator('aside[data-focus-region="right-panel"]').getByRole('tab').first().focus();
+  await maximize(page);
+}
+/** Opens the first card's web page beside its Session. */
+async function openBesideSession(page: Page) {
+  await page.getByTestId(`orchestration-session-${release.id}`).click();
+  await page.getByTestId('session-approvals-button').first().click();
+  await page.getByTestId('approval-tab').filter({ hasText: 'Files' }).click();
+  await expect(web(page)).toHaveAttribute('data-shown', 'true');
+}
+
+test('a maximized sidebar covers the web page: the app\'s and the Session\'s', async ({ page }) => {
+  await start(page);
+  await openBesideSession(page);
+  await page.keyboard.press('ControlOrMeta+0');
+  await maximize(page);
+  await expectHidden(page);
+  await maximize(page);
+  await expect(web(page)).toHaveAttribute('data-shown', 'true');
+
+  await page.getByRole('button', { name: 'Show details', exact: true }).click();
+  await maximizeAside(page);
+  await expectHidden(page);
+  await maximize(page);
+  await expect(web(page)).toHaveAttribute('data-shown', 'true');
+});
+
+test('another Session\'s maximized tile covers the web page', async ({ page }) => {
+  const other = sessionFixture('s-other', 'Other work', '', '', at);
+  await start(page, [release, other]);
+  await page.setViewportSize({ width: 1900, height: 900 });
+  await page.getByTestId(`orchestration-session-${release.id}`).click();
+  const stage = (await page.getByTestId('session-tile-layout').boundingBox())!;
+  await dragSessionOntoTile(page, `orchestration-session-${other.id}`, { x: stage.x + stage.width - 20, y: stage.y + stage.height / 2 });
+  await expect(page.getByTestId('session-tile-header')).toHaveCount(2);
+  await openBesideSession(page);
+  await page.locator('[data-session-tile="s-other"]').getByRole('textbox', { name: 'Terminal input' }).focus();
+  await maximize(page);
+  await expectHidden(page);
+  await maximize(page);
+  await expect(web(page)).toHaveAttribute('data-shown', 'true');
+
+  // In a tile the card has a split of its own, which the Session's sidebar covers too.
+  await expect(page.getByTestId('session-approval-split')).toHaveCount(1);
+  await page.locator(`[data-session-tile="${release.id}"]`).getByRole('button', { name: 'Show details', exact: true }).click();
+  await maximizeAside(page);
+  await expectHidden(page);
+});
+
+test('the image viewer opens over the web page', async ({ page }) => {
+  await start(page);
+  await openBesideSession(page);
+  await page.evaluate(async (itemId) => {
+    // As from another place that shows this card.
+    const viewer = '/src/components/approvals/imageViewer/imageViewerStore.ts';
+    const { openImageViewer } = await import(viewer);
+    const image = { tabKey: 'qa', src: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' };
+    openImageViewer({ itemId, ...image, list: [{ ...image, caption: 'Shot', tab: '' }] });
+  }, first.id);
+  await expect(page.getByTestId('approval-image-viewer')).toBeVisible();
+  await expectHidden(page);
+  await page.getByTestId('approval-image-close').click();
+  await expect(web(page)).toHaveAttribute('data-shown', 'true');
+});
+
+test('⌥⌘A in the web page goes back to the chat', async ({ page }) => {
+  await start(page);
+  await page.getByTestId(`orchestration-session-${release.id}`).click();
+  // The chat takes focus once, as it loads.
+  const chat = page.getByRole('textbox', { name: 'Terminal input' });
+  await expect(chat).toBeFocused();
+  await openBesideSession(page);
+  const webview = web(page).locator('webview');
+  await webview.evaluate((element) => { element.tabIndex = -1; element.focus(); });
+  await expect(webview).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+Alt+a');
+  await expect(chat).toBeFocused();
 });

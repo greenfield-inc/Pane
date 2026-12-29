@@ -1,8 +1,10 @@
 import { create } from 'zustand';
 import { isTabLink } from '../../../../shared/types/notify';
 import { useHotkeyStore } from '../../stores/hotkeyStore';
+import { useNavigationStore } from '../../stores/navigationStore';
 import { notifyItem, useNotifyStore } from '../../stores/notifyStore';
 import { useMainAreaHost } from '../createNew/mainAreaHostStore';
+import { useImageViewerStore } from './imageViewer/imageViewerStore';
 
 /**
  * The web pages approval cards link, kept open while the person is elsewhere. A <webview> reloads
@@ -27,8 +29,6 @@ export interface CardPageSlot {
   /** The expandable region it is in (T-161), and whether that is expanded now. */
   expandId: string | null;
   expanded: boolean;
-  /** Its bottom corners are a frame's. */
-  framed: boolean;
 }
 
 interface PageRect { left: number; top: number; width: number; height: number }
@@ -55,9 +55,14 @@ const slots = new Set<CardPageSlot>();
 let lastId = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
-function rectOnScreen({ element }: CardPageSlot): PageRect | undefined {
+function rectOnScreen({ itemId, element }: CardPageSlot): PageRect | undefined {
   // A page over the main area (New, a Session Group) hides the web pages under it, as it does browser tabs.
   if (useHotkeyStore.getState().workspaceCovers > 0 && useMainAreaHost.getState().host?.parentElement?.contains(element)) return undefined;
+  // So does a maximized sidebar, the app's or the Session's, or another Session's tile (data-covered): they cover the slot, not this layer.
+  const { maximizedRegion, sidebarCollapsed } = useNavigationStore.getState();
+  if ((maximizedRegion === 'sidebar' && !sidebarCollapsed) || element.closest('[data-covered]')) return undefined;
+  // The image viewer covers its card's column from inside it.
+  if (useImageViewerStore.getState().open?.itemId === itemId) return undefined;
   if (!element.isConnected || !element.checkVisibility({ visibilityProperty: true })) return undefined;
   const { left, top, width, height } = element.getBoundingClientRect();
   return width > 0 && height > 0 ? { left, top, width, height } : undefined;
@@ -134,7 +139,7 @@ export function noteCardPage(id: number, change: Partial<Pick<CardPage, 'webview
 
 /** Follows what covers, moves or ends the pages; returns the stop. */
 export function watchCardPages(): () => void {
-  const stops = [useHotkeyStore, useMainAreaHost, useNotifyStore].map((store) => store.subscribe(refreshCardPages));
+  const stops = [useHotkeyStore, useImageViewerStore, useMainAreaHost, useNavigationStore, useNotifyStore].map((store) => store.subscribe(refreshCardPages));
   window.addEventListener('resize', refreshCardPages);
   return () => {
     stops.forEach((stop) => stop());

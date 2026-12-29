@@ -9,8 +9,8 @@ import { CARD_PAGE_Z_INDEX } from '../panels/browser/BrowserLayer';
 import { HistoryButtons, hostOf, PageFrame, useWebState } from './ApprovalPageArea';
 import { CARD_PAGE_ATTRIBUTE, holdCardPageSlot, noteCardPage, refreshCardPages, useCardWebPages, watchCardPages, type CardPage, type CardPageSlot, type WebState } from './cardWebPages';
 
-/** A card's web link: the bar, and the place CardWebPageLayer draws its page over. `bar` off (a PR): the page alone. */
-export function CardWebPage({ item, url, label, bar }: { item: NotifyItem; url: string; label: string; bar: boolean }) {
+/** A card's web link: the bar, and the place CardWebPageLayer draws its page over. */
+export function CardWebPage({ item, url, label }: { item: NotifyItem; url: string; label: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const slot = useRef<CardPageSlot>(undefined);
   const expandId = useExpandId();
@@ -19,7 +19,7 @@ export function CardWebPage({ item, url, label, bar }: { item: NotifyItem; url: 
   // Each render: what moved the column re-renders it. Before the slot is held, so its page opens with these.
   useLayoutEffect(() => {
     if (!ref.current) return;
-    slot.current = Object.assign(slot.current ?? {}, { itemId: item.id, url, title: label, element: ref.current, expandId, expanded, framed: bar });
+    slot.current = Object.assign(slot.current ?? {}, { itemId: item.id, url, title: label, element: ref.current, expandId, expanded });
     refreshCardPages();
   });
   useLayoutEffect(() => {
@@ -28,13 +28,6 @@ export function CardWebPage({ item, url, label, bar }: { item: NotifyItem; url: 
     refreshCardPages();
     return release;
   }, []);
-  const place = (
-    <div ref={ref} className="absolute inset-0 flex" data-testid="approval-web-slot">
-      {/* Behind the page; seen only when another place on screen has it. */}
-      {!page && <p className="m-auto px-6 text-center text-[13px] text-text-tertiary">This page is showing where its approval was opened last.</p>}
-    </div>
-  );
-  if (!bar) return place;
   const web = page?.web;
   const host = web?.host || hostOf(url);
   return (
@@ -43,7 +36,12 @@ export function CardWebPage({ item, url, label, bar }: { item: NotifyItem; url: 
       <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
       <span className="min-w-0 truncate font-medium text-text-secondary" data-testid="approval-page-name">{web?.title || host}</span>
       {web?.title && <span className="min-w-0 shrink truncate" data-testid="approval-page-host">· {host}</span>}
-    </>}>{place}</PageFrame>
+    </>}>
+      <div ref={ref} className="absolute inset-0 flex" data-testid="approval-web-slot">
+        {/* Behind the page; seen only when another place on screen has it. */}
+        {!page && <p className="m-auto px-6 text-center text-[13px] text-text-tertiary">This page is showing where its approval was opened last.</p>}
+      </div>
+    </PageFrame>
   );
 }
 
@@ -64,7 +62,7 @@ function KeptPage({ page: { id, url, title, slot, expanded, rect, webview } }: {
   useLayoutEffect(() => { if (!shown && webview && document.activeElement === webview) webview.blur(); }, [shown, webview]);
   return (
     <div {...{ [CARD_PAGE_ATTRIBUTE]: id }} data-testid="card-web-page" data-shown={shown} aria-hidden={!shown} inert={!shown}
-      className={`fixed flex flex-col bg-bg-primary ${slot?.framed ? 'overflow-hidden rounded-b-[11px]' : ''}`}
+      className="fixed flex flex-col overflow-hidden rounded-b-[11px] bg-bg-primary"
       style={{ ...rect, zIndex: expanded ? EXPANDED_Z_INDEX : shown ? CARD_PAGE_Z_INDEX : 0, visibility: shown ? 'visible' : 'hidden' }}>
       <ExpandIdContext.Provider value={slot?.expandId ?? null}><WebPage src={url} title={title} onWebview={attach} /></ExpandIdContext.Provider>
     </div>

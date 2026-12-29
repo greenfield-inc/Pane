@@ -14,7 +14,7 @@ const show = (shown: NotifyItem[]) => useNotifyStore.setState({ snapshot: {
 } satisfies NotifySnapshot });
 /** Opens a card's page; returns what leaving it does. */
 const open = (itemId: string) => {
-  const release = holdCardPageSlot({ itemId, url: url(itemId), title: 'Page', element: document.body.appendChild(document.createElement('div')), expandId: null, expanded: false, framed: true });
+  const release = holdCardPageSlot({ itemId, url: url(itemId), title: 'Page', element: document.body.appendChild(document.createElement('div')), expandId: null, expanded: false });
   refreshCardPages();
   return release;
 };

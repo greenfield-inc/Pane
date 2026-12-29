@@ -380,12 +380,10 @@ function ColumnHeader({ index, total, closeLabel, onClose, onStep, goTo, narrow 
   );
 }
 
-const isPullRequest = (url: string) => /\/pull\/\d+/.test(url);
-
 function tabIcon({ link }: LinkCardTab) {
   if ('approval' in link) return CircleAlert;
   if (isTabLink(link)) return AppWindow;
-  if ('url' in link) return isPullRequest(link.url) ? GitPullRequest : Globe;
+  if ('url' in link) return /\/pull\/\d+/.test(link.url) ? GitPullRequest : Globe;
   return FileText;
 }
 
@@ -977,7 +975,7 @@ export function LinkTab({ item, link, target, onOpenApproval }: { item: NotifyIt
   }
   if (isTabLink(link)) return <ApprovalTabLink item={item} link={link} />;
   // The web app has no <webview> to keep.
-  if ('url' in link && walledOffHere()) return <CardWebPage key={link.url} item={item} url={link.url} label={link.label} bar={!isPullRequest(link.url)} />;
+  if ('url' in link && walledOffHere()) return <CardWebPage key={link.url} item={item} url={link.url} label={link.label} />;
   if ('url' in link) return <div className="absolute inset-0 flex flex-col"><WebPage key={link.url} src={link.url} title={link.label} /></div>;
   const tabKey = linkTabKey(link.path);
   const page = { item, tabKey, tabLabel: link.label, source: { kind: 'link', path: link.path } } as const;
