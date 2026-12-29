@@ -83,6 +83,8 @@ import { workerCard } from '../services/notify/workerContext';
 import { summaryFiles } from '../services/notify/notifyService';
 import { approvalScopes, workerReportItem } from '../services/pageAssets/scopes';
 import { cardPageWarnings } from '../services/pageAssets/warnings';
+import { outsidePageFolderWarning } from '../services/pageAssets/outsideFolder';
+import { toLocalPagePath } from '../utils/externalUrl';
 import { checkNotifyOptions } from './notify';
 import { agentReportOptionFields } from '../services/workspaceJournalSchema';
 import { isCliAgentType, resolveAgentTypeFromCommand } from '../services/agents/agentIdentity';
@@ -1561,7 +1563,7 @@ export function registerRunpaneHandlers(
         });
       }
 
-      return {
+      const result: RunpanePanelOpenResult = {
         ok: true,
         paneId: pane.id,
         panelId: panel.id,
@@ -1573,6 +1575,10 @@ export function registerRunpaneHandlers(
         active: Boolean(panel.state.isActive),
         reused: Boolean(existing),
       };
+      // The tab opens either way: a page naming files outside its folder only earns a warning.
+      const outside = target.hostPath ? await outsidePageFolderWarning(target.hostPath).catch(() => undefined) : undefined;
+      if (outside) result.warnings = [outside];
+      return result;
     }, result => ({
       paneId: result.paneId,
       panelId: result.panelId,
@@ -6373,9 +6379,10 @@ function parsePanelOpenRequest(value: PaneCommandValue): RunpanePanelOpenRequest
   };
 }
 
+/** `hostPath`: the opened file as the host reads it, for a file URL or a worktree file. */
 type PanelOpenTarget =
-  | { type: 'browser'; title: string; filePath?: string; customState: BrowserPanelState & { currentUrl: string } }
-  | { type: 'editor'; title: string; filePath: string; customState: EditorPanelState };
+  | { type: 'browser'; title: string; filePath?: string; hostPath?: string; customState: BrowserPanelState & { currentUrl: string } }
+  | { type: 'editor'; title: string; filePath: string; hostPath?: string; customState: EditorPanelState };
 
 const PANEL_OPEN_URL_PROTOCOLS = new Set(['http:', 'https:', 'file:']);
 
@@ -6445,7 +6452,16 @@ async function resolvePanelOpenUrl(rawUrl: string, services: AppServices, pane: 
   const title = parsed.protocol === 'file:'
     ? path.basename(decodeURIComponent(parsed.pathname)) || 'Browser'
     : parsed.host || 'Browser';
-  return { type: 'browser', title, customState: { currentUrl: parsed.href } };
+  const hostPath = parsed.protocol === 'file:' ? fileUrlHostPath(parsed) : undefined;
+  return { type: 'browser', title, hostPath, customState: { currentUrl: parsed.href } };
+}
+
+function fileUrlHostPath(url: URL): string | undefined {
+  try {
+    return toLocalPagePath(url.href);
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -6481,7 +6497,7 @@ async function resolvePanelOpenFile(services: AppServices, pane: Session, rawPat
 
   const filePath = relativePath.split(path.sep).join('/');
   const title = path.basename(relativePath);
-  return { type: 'editor', title, filePath, customState: { filePath, isPreview: false, isDirty: false } };
+  return { type: 'editor', title, filePath, hostPath: fullPath, customState: { filePath, isPreview: false, isDirty: false } };
 }
 
 /**

@@ -617,6 +617,7 @@ runpane panels open --url file://<absolute path> --title <short name> --split --
 <path>` opens a file from the Pane's worktree in an editor tab. The tab opens
 beside the conversation in the calling Pane (or Session) unless you pass
 `--pane`, and reopening the same URL reloads its tab.
+On a connected desktop, a local HTML page loads files only from its own folder and subfolders.
 
 In a Session, keep one status document at `session/index.html` in the Session
 folder: the Session's Overview in the right sidebar has it behind Show status page, so don't open it. Link plans, PRs,
