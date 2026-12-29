@@ -12,7 +12,6 @@ import type { JsonValue } from '../shared/validation/boundaryDecoder';
  * The real one is approval-web-page-electron.spec.ts.
  */
 
-const SHOTS = process.env.PANE_WEB_PAGE_SHOTS;
 const at = '2026-12-20T09:00:00.000Z';
 const release = sessionFixture('s-release', 'Release work', '', '', at);
 const source = { paneId: release.internalSessionId, panelId: release.panelIds.claude, name: 'Release work', agent: 'Claude', session: { id: release.id, name: release.name, paneId: release.internalSessionId, orchestrator: true } };
@@ -37,8 +36,8 @@ const setItems = (page: Page, items: NotifyItem[]) => page.evaluate((next) => {
 const web = (page: Page) => page.getByTestId('card-web-page');
 const inPage = (page: Page) => web(page).first().frameLocator('webview iframe');
 
-async function start(page: Page, theme = 'light-rounded') {
-  await installSessionsFixture(page, [release], [], { notifySnapshot: snapshot([first, second]), initialConfig: { appearanceMode: 'fixed', theme } });
+async function start(page: Page) {
+  await installSessionsFixture(page, [release], [], { notifySnapshot: snapshot([first, second]) });
   await page.addInitScript(standInForWebviews, { web: WEB, outdated: false, answers: {} });
   await page.setViewportSize({ width: 1600, height: 900 });
   await gotoApp(page);
@@ -163,13 +162,3 @@ test('⌘F opens over the web page, and not for one left hidden', async ({ page 
   await bar.getByRole('textbox', { name: 'Find' }).fill('late parcels');
   await expect(bar).toContainText('0 of 0');
 });
-
-for (const theme of ['light-rounded', 'graphite']) {
-  test(`the web page tab in ${theme}`, async ({ page }) => {
-    test.skip(!SHOTS, 'pictures for the PR');
-    await start(page, theme);
-    await signIn(page);
-    await page.waitForTimeout(500);
-    await page.getByTestId('approval-column').screenshot({ path: `${SHOTS}/after-${theme}.png` });
-  });
-}
