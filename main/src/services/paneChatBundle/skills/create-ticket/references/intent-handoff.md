@@ -23,7 +23,7 @@ Fictional follow-up D-18: “The finance team imports these into a tool that exp
 - **Updated acceptance criteria:** A 1,250-cent refund appears as `12.50` in the refund column; a normal sale appears in the sale column; missing amounts stay blank.
 - **Inputs Needed:** Confirm how to represent the other column. A blank cell is a proposed convention, pending confirmation.
 - **Decision history:** D-17 requested signed amounts. D-18 supersedes that format because the receiving tool expects separate columns. The reconciliation goal remains current.
-- **Handoff:** Update the existing issue and the same published brief, replacing superseded acceptance criteria and retaining this short history.
+- **Handoff:** Update the existing issue and the same brief, replacing superseded acceptance criteria and retaining this short history.
 
 Apply this treatment when the motivation or intended outcome changes too: label the earlier goal as superseded, cite the new decision, and refresh scope and success criteria.
 

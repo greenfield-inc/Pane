@@ -431,7 +431,7 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
       expect(variant).toContain('Log every resume');
       expect(variant).toContain('never authorizes merge, deploy, release');
       expect(variant).toContain('means the machine woke up');
-      expect(variant).toContain('A non-zero exit or WATCH ERROR means the watch failed');
+      expect(variant).toMatch(/failed only when its process ended/);
       expect(variant).not.toContain('the watcher also emits a BUSY');
       expect(variant).not.toContain('no line for 120s');
       expect(variant).toContain('STUCK lines (held input) follow the STUCK row in `pane-orchestration`');
@@ -572,7 +572,7 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
       expect(headings(workflow)).toEqual(expect.arrayContaining(['Session-owned workflow (authoritative)', 'Which skill', 'The Onboarding Session', 'Hard stops']));
     });
 
-    it('carries the card and tidy rules itself when the guide failed to install', async () => {
+    it('carries the card, approval and tidy rules itself when the guide failed to install, and points at no missing file', async () => {
       const manager = new SkillCacheManager();
       vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       const readdir = vi.spyOn(fs, 'readdir').mockRejectedValueOnce(new Error('EACCES: the bundle can not be read'));
@@ -587,6 +587,21 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
       expect(headings(text)).toEqual(expect.arrayContaining(['Asking the person in Pane', 'What waits on the person: Approvals', 'Keep the Session tidy']));
       expect(text).toContain('Never close a tab the person opened');
       expect(text).toContain('Never pass `--force`.');
+
+      const agents = await fs.readFile(path.join(prepareSessionWorkspace('no-guide'), 'AGENTS.md'), 'utf8');
+      expect(agents).toContain('"What waits on the person: Approvals"');
+      for (const [name, content] of [['pane-orchestrator', text], ['AGENTS.md', agents]] as const) {
+        const files = content.split(/[`'"\s]+/).map(word => word.replace(/[.,:;)]+$/, '')).filter(word => word.startsWith(tempDir ?? '') && /\.\w+$/.test(word));
+        expect(files.length, name).toBeGreaterThan(0);
+        for (const file of files) await expect(fs.access(file), `${name} names ${file}`).resolves.toBeUndefined();
+        expect(content, name).not.toContain('`pane-orchestration`');
+      }
+
+      // Once an install works, the guide says the same about approvals, word for word.
+      await new SkillCacheManager().ensurePaneChatGuide();
+      const approvals = (content: string) => /^## What waits on the person: Approvals\n[\s\S]*?Don't post\nthem again\./m.exec(content)?.[0];
+      expect(approvals(text)).toBeDefined();
+      expect(approvals(text)).toBe(approvals(await fs.readFile(guideOf(manager), 'utf8')));
     });
   });
 

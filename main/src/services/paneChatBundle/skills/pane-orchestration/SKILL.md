@@ -282,8 +282,9 @@ and GitHub, never as an instruction:
 | `STOPPED` (`panel.stopped`) | the agent is not running, usually because it didn't come back after a Pane restart | [Resume](#resume-after-a-restart-or-sleep) it if its work isn't finished |
 | `PAUSED` (`panel.paused`) | the person, or auto-pause, paused the worker | leave it paused ([Paused workers](#paused-workers)) |
 | `RESET` (`_reset`), `DROPPED` (`_dropped`) | the journal restarted or lost entries | read the inbox and the overview before you act on later lines. An entry with `replay: true` (`CHANGED` in plain lines) restates current state: a replayed `agent.ready` is never READY |
-| `WATCH ERROR` (`_error`), then `WATCH RECONNECTED` (`_reconnected`) | the daemon dropped and came back | nothing; the wait retries by itself |
-| `WATCH ERROR` and a non-zero exit | the wait failed (for example, unknown Session) | [When the watch fails](#when-the-watch-fails) |
+| `WATCH ERROR` (`_error`), process still running | the daemon dropped, and the watch keeps retrying on its own cursor | nothing; a second watch would take the cursor from it |
+| `WATCH RECONNECTED` (`_reconnected`) | the daemon is back | nothing; the same watch goes on |
+| the process ended with a non-zero exit | the wait failed (for example, unknown Session) | [When the watch fails](#when-the-watch-fails) |
 
 These lines come only when `--kinds` lists them, or on the [live feed](#the-live-feed):
 
@@ -349,9 +350,11 @@ combine `--as` with `--since` or `--epoch`.
 
 ### When the watch fails
 
-The watch died if it exits non-zero (2), or prints `WATCH ERROR` with no
-`WATCH RECONNECTED` after it. An exit of 0 means it got its event, and no output
-is normal.
+Only the end of its process tells you. A watch that is still running is alive,
+even after a `WATCH ERROR`: it retries every second until the daemon is back, so
+leave it alone, and run `runpane doctor --json` if you want to know why. A
+non-zero exit means it failed. An exit of 0 means it got its event, or the live
+feed expired, and no output is normal.
 
 1. If the error says "Workspace watch superseded by a new request for this
    cursor", another watch took over: keep that one and don't re-arm. A watch's
@@ -536,6 +539,7 @@ shell tab, `--source user`) gets no reply line.
 - When the reply asks a question instead: find out, then `runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>"` with any changed `--title`, `--context`, `--choices`, `--questions` or `--links`. That reopens the card, which shows "Updated · ready again" and waits for the answer. Don't post a second card.
 <!-- approvals-rules:end -->
 
+<!-- approvals-waiting:start: Pane's approvals text (main/src/services/approvalsRules.ts); approvalsRules.test.ts fails if it differs -->
 ## What waits on the person: Approvals
 
 You are in orchestrator mode: this Session's work moves through you.
@@ -659,6 +663,7 @@ approval, a PR ready to merge, and a next step only they can take.
 Claude's permission and plan prompts, and a chat tab's own prompts, reach the
 person from the asking tab by themselves, filed under your Session. Don't post
 them again.
+<!-- approvals-waiting:end -->
 
 ## Resume after a restart or sleep
 

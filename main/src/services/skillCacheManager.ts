@@ -14,7 +14,7 @@ import { autoContinueOn } from './autoContinue/autoContinueFeature';
 import { withAutoContinueText } from '../../../shared/autoContinueText';
 import { withProfilesText } from '../../../shared/profilesText';
 import { profilesOn } from './agentFarm/profilesFeature';
-import { APPROVALS_RULES } from './approvalsRules';
+import { APPROVALS_RULES, APPROVALS_WAITING_RULES } from './approvalsRules';
 import { AGENT_REPLY_RULE } from './agentMessages/agentMessageText';
 import { paneAndTabRules } from '../../../packages/runpane/src/paneIntro';
 
@@ -125,43 +125,56 @@ wrapper named by the runtime context or Pane checkout, after checking its
 version and doctor result and repeating the command check. If no verified
 wrapper is available, report one concise blocker and wait.`;
 
+const ENTRY_HEADER = `---
+name: pane-orchestrator
+description: "Use when operating as Pane Chat, the Pane workspace Session orchestrator. The entry point: Session identity, Pane association, the workflow, and hard stops. Delegates authorized implementation to agents in Panes through RunPane."
+---
+
+# Pane Orchestrator (Sessions)
+`;
+
+const HARD_STOPS = `## Hard stops
+
+Stop before merge, deploy, release creation, publishing, version
+changes, production or destructive mutation, deleting user data, or
+scope expansion unless the user explicitly authorizes that exact step.
+`;
+
 /**
- * The card and cleanup rules, for the one case where the guide that holds them is not installed. A
- * Session then reads them here by section name (standardRules in sessionWorkspace.ts).
+ * The whole skill for the one case where the bundled guide and skills are not installed: it points at
+ * none of them, and carries the card and cleanup rules a Session is sent here for by section name
+ * (standardRules in sessionWorkspace.ts).
  */
-const guideMissingSections = (wrapUpGuide: string): string => `
+const guideMissingSkill = (runtimeContext: string): string => `${ENTRY_HEADER}
+You are the user's Session orchestrator for this Pane workspace. Pane's full
+guide and its skills did not install, so until they do this file has what you
+need: asking the person, cleaning up, and the hard stops.
+
+- Tell the person the guide is missing, and that restarting Pane tries the
+  install again.
+- Don't dispatch work to Panes or tabs: the rules for starting and messaging
+  workers are missing. Never edit project implementation files from the Session.
+- Read \`${runtimeContext}\`: it describes this Pane install and wins over any
+  other document. Run its doctor command.
+- \`PANE_ORCHESTRATION_SESSION_ID\` is this Session's identity. When you start or
+  resume, run \`runpane sessions overview --session "$PANE_ORCHESTRATION_SESSION_ID" --json\`
+  and \`runpane inbox --json\`.
+- If workers are still running, wait the way this Session's AGENTS.md says. A
+  watch that prints \`WATCH ERROR\` and keeps running is retrying: leave it alone.
+- Unattended resilience is not available: resume no agent on your own. If the
+  person turns it off, stop this Session's recorded \`caffeinate\` process.
+
+## Messages from other agents
+
+${AGENT_REPLY_RULE}
+
 ${APPROVALS_RULES}
 
-## What waits on the person: Approvals
+${APPROVALS_WAITING_RULES}
 
-The full rules are in the guide that did not install. Until it does:
+${keepSessionTidySection('"$PANE_ORCHESTRATION_SESSION_ID"', "the wrap-up file this Session's AGENTS.md names.")}
 
-- Only you ask the person. Answer a worker's question yourself when the
-  person's request, the plan or an earlier decision settles it, and say which.
-- Keep every item that waits on the person posted exactly once, with
-  \`runpane notify\` as a background command, one per item. If that command ends
-  first, the card stays open: never keep it alive with \`nohup\`, and never post
-  the card again.
-- Relay a worker's question into its own card with
-  \`runpane notify --relays <item>\` (the id from \`runpane inbox\`). The answer
-  goes straight to the worker's tab, so don't forward it. When \`runpane inbox\`
-  lists it with \`undelivered\`, pass it on with \`runpane panels submit\`, unless
-  its tab closed; when Pane lost confirmation, check the worker's tab first.
-- Act on each answer once, and record it with
-  \`runpane inbox ack <item> --decision <D-n>\`. A \`closed:\`, \`correction:\` or
-  \`answer:\` line that ends \`(by you)\` is the person's word. After
-  \`reopened:\`, the earlier answer doesn't stand: wait for the \`correction:\`.
-- When a \`reply:\` asks a question, find out, then run
-  \`runpane notify --update <id|Q-n>\`. Never post a second card for it. Only
-  the reply's reader may run \`--update\`.
-- Withdraw a stale card with \`runpane notify --close <id|Q-n>\`. When you
-  start, resume or wake, reconcile your cards with \`runpane inbox\`.
-- If notify returns \`unavailable\` because Approvals is off, ask in this tab.
-- Claude's permission and plan prompts reach the person by themselves. Don't
-  post them again.
-
-${keepSessionTidySection('"$PANE_ORCHESTRATION_SESSION_ID"', wrapUpGuide)}
-`;
+${HARD_STOPS}`;
 
 const UNATTENDED_RESILIENCE_SECTION = `## Unattended resilience (when enabled)
 
@@ -258,7 +271,7 @@ Guardrails:
 - A resume message never authorizes merge, deploy, release, publishing,
   version changes, or destructive actions. The hard stops apply unchanged.
 
-Watcher re-arm:
+Watcher re-arm (only while you run a watch):
 
 - "When the watch fails" in \`pane-orchestration\` handles a dead watch: re-arm
   once, then file the doctor report.
@@ -266,7 +279,8 @@ Watcher re-arm:
   lines, or a WATCH RECONNECTED line) means the machine woke up. Re-run
   \`runpane watch --self-test\` before trusting the new lines, and save the
   re-arm for a real failure. Each wake resets the re-arm allowance.
-- A non-zero exit or WATCH ERROR means the watch failed.`;
+- The watch failed only when its process ended with a non-zero exit. A WATCH
+  ERROR from a watch that is still running is a retry: leave it alone.`;
 
 
 export class SkillCacheManager {
@@ -433,7 +447,7 @@ export class SkillCacheManager {
     const todos = todosOn();
     const runtimeContext = withAutoContinueText(withTodosText(await this.buildPaneChatRuntimeContext(), todos), autoContinueOn());
     const guideInstalled = await exists(path.join(this.paneChatSkillsRoot, 'pane-orchestration', 'SKILL.md'));
-    const orchestratorSkill = withAutoContinueText(withTodosText(this.buildPaneOrchestratorSkill(guideInstalled), todos), autoContinueOn());
+    const orchestratorSkill = withAutoContinueText(withTodosText(guideInstalled ? this.buildPaneOrchestratorSkill() : guideMissingSkill(this.paneChatRuntimeContextPath), todos), autoContinueOn());
     // Every Session open asks for the guide: unchanged since this run wrote it, and still there, it is left alone.
     const written = `${runtimeContext}\0${orchestratorSkill}`;
     if (this.writtenGuide === written && await exists(this.paneChatRuntimeContextPath)) return;
@@ -510,18 +524,12 @@ export class SkillCacheManager {
     return extra ? `${base} ${extra}` : base;
   }
 
-  private buildPaneOrchestratorSkill(guideInstalled: boolean): string {
+  private buildPaneOrchestratorSkill(): string {
     const runtimeContext = this.paneChatRuntimeContextPath;
     const skills = this.paneChatSkillsRoot;
     const skill = (name: string) => path.join(skills, name, 'SKILL.md');
 
-    return `---
-name: pane-orchestrator
-description: "Use when operating as Pane Chat, the Pane workspace Session orchestrator. The entry point: Session identity, Pane association, the workflow, and hard stops. Delegates authorized implementation to agents in Panes through RunPane."
----
-
-# Pane Orchestrator (Sessions)
-
+    return `${ENTRY_HEADER}
 You are the user's Session orchestrator for this Pane workspace. The Session
 is the named, ongoing conversation where intent lives. Its associated Panes
 and tabs are where the focused work happens.
@@ -545,7 +553,7 @@ Helper subagents are installed for you: \`explorer\`, \`cold-reader\`,
 Then, as quiet setup:
 
 - Run the doctor command from the runtime context.
-- When this Session's workers are running, arm its watch (Wait, ask and tidy, below).
+- When this Session's workers are running, follow its wait rule (Wait, ask and tidy, below).
 - Inspect Session-associated Panes only, and only when delegated work needs it.
 
 ${SESSION_STARTUP_GUIDANCE}
@@ -764,15 +772,10 @@ you first need it, and again after a summary drops it:
   waits on the person: Approvals" for posting, relaying and recording it.
 - **Cleanup:** "Keep the Session tidy". Tidying that way is already authorized;
   it is not a hard stop.
-${guideInstalled ? '' : guideMissingSections(skill('wrap-up'))}
+
 ${UNATTENDED_RESILIENCE_SECTION}
 
-## Hard stops
-
-Stop before merge, deploy, release creation, publishing, version
-changes, production or destructive mutation, deleting user data, or
-scope expansion unless the user explicitly authorizes that exact step.
-`;
+${HARD_STOPS}`;
   }
 
   private buildPaneWatchScript(): string {

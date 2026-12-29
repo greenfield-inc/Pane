@@ -59,7 +59,7 @@ When you are a Session's agent (your terminal sets `PANE_ORCHESTRATION_SESSION_I
 - A Session can't be handed off to the machine it is on; handoff refuses before sending anything.
 - Tell the person the new Session's name and machine. This Session stays as it is; they can archive it when they're done with it, which also archives its Panes on this machine.
 
-After a whole-Session move, Pane tells the orchestrator and each agent that was working, once: which machines, the path map (also in `moved.json` in the Session folder), and that servers, watches and background commands stopped. Restart what you need, re-arm your `runpane watch`, and read paths through the map; your conversation history still names the old ones.
+After a whole-Session move, Pane tells the orchestrator and each agent that was working, once: which machines, the path map (also in `moved.json` in the Session folder), and that servers, watches and background commands stopped. Restart what you need, wait for running workers the way your Session's wait rule says, and read paths through the map; your conversation history still names the old ones.
 
 The note goes with every handoff: context for a carried session, and everything a fresh agent gets. Skip the two sections below unless the person also wants a saved or published page or a PR comment, or there is no receiving agent to start.
 
@@ -67,18 +67,18 @@ The note goes with every handoff: context for a carried session, and everything 
 
 - Honor an explicit destination. Otherwise save the handoff as a page in the Session folder when you are its orchestrator, otherwise in the work's page bundle (see [page](../page/SKILL.md)), and open it for the person with `runpane panels open --file <path> --source agent --yes`.
 - Publish it elsewhere only when the person asks to keep or share it, or the repository's instructions say to publish by default; an earlier request counts. Then update the existing task page at the document destination your workspace instructions name, or create a clearly named one. Retain its ID for subsequent updates.
-- When the handoff lands in a published page and the `session-trace` skill is installed, attach this session's trace to it.
+- The session's trace is separate from the page. When the `session-trace` skill is installed and the person or the repository's instructions explicitly allow capturing the conversation, run it for this session, private, whether or not you publish the handoff. Attach the trace to the handoff page when that is published; otherwise save it where `session-trace` says and link it from the brief. A named document destination never allows capturing a conversation.
 - Make essential text directly readable to both humans and agents. Link existing artifacts and retain one authoritative brief.
 - When you publish for cross-device delivery, prefer a public-safe share from that destination when public sharing is authorized by the request or an established user preference. Otherwise use an appropriately restricted destination or ask before publishing.
-- Inspect the full shared content for its intended audience. Use access-controlled GitHub when the brief requires private source or sensitive context. Return the verified share URL supplied by the service.
+- Inspect the full shared content for its intended audience. Use access-controlled GitHub when the brief requires private source or sensitive context. When you published, return the verified share URL supplied by the service; otherwise return the local path.
 - With a posting grant, also update a clearly labeled handoff/status section on the existing PR, or the issue if there is no PR. Preserve the original intent, acceptance criteria, and other contributors' content; use a timestamped comment when editing the body would be disruptive.
 - If you can neither save nor publish the page, return a self-contained, copyable brief in chat with its save status. Create a new issue or PR when the user requests one.
-- Keep necessary local working files and verify that required material also has a remotely accessible copy. Report connected save failures and the outcome of any fallback.
+- Keep necessary local working files. When the receiver is on another device and you are allowed to deliver there, verify that the material it needs has a copy it can reach; a local handoff needs none. Report connected save failures and the outcome of any fallback.
 
 ## Verify and deliver
 
 - Read back the saved brief and check its links, revision, and sharing scope. Verify public links in a signed-out context when possible, and state the verification status of recipient access to private resources.
-- Return the brief's link and a paste-ready instruction to resume, naming the first action and any transfer/access blockers.
+- Return the brief's link or local path and a paste-ready instruction to resume, naming the first action and any transfer/access blockers.
 - Tell the receiving agent to read repository instructions and reconcile this checkpoint with the current branch, issue/PR, and artifact state before acting.
 
 WSL receivers are currently unsupported and are rejected before committing or sending anything. An OpenCode session travels as its export: `opencode export` on this machine, then `opencode import` inside the receiving repository there, and an OpenCode receiver is accepted only to continue an OpenCode session. Use a native repository. Remote shells must be Bash, Zsh, Sh, Fish, or PowerShell; cmd is unsupported. A staged note must be unstaged before using `--push`. Cursor's session store is undocumented, so carrying a Cursor chat to another machine is best effort, and on this machine it isn't carried at all. A destination's agent store is assumed at its default location (`~/.claude`, `~/.codex`, `~/.cursor`). A copy of your session already there from an earlier handoff is replaced only when yours holds all of it and no agent there is running it; otherwise nothing is copied, that history is kept, and the result is `not-continued`. A destination whose Pane is too old to resume a carried session (`ERR_HANDOFF_RESUME_UNSUPPORTED`) is refused before anything is sent: update Pane there, or ask the person about `--note-only`.

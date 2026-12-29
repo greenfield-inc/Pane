@@ -8,8 +8,9 @@ description: Drive Pane through the runpane CLI. Covers dispatching work to agen
 Use RunPane as the control plane. Keep every authorized workstream moving until
 its pull request is ready to merge or it reaches a real blocker: a missing
 decision, a scope question, or a hard stop. Advance every step that is ready,
-then end your turn with the watch armed; the event it returns is the cue to
-check on an agent.
+then end your turn. While workers run, wait the way your Session's wait rule says
+("Wait: the one wait primitive" in `pane-orchestration`); what wakes you is the
+cue to check on an agent.
 
 `pane-orchestrator` says what a Pane Session does and when; `orchestrate-sessions`
 covers routing work to planning, implementation, and bug-report sessions. This

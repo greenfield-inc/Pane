@@ -4,7 +4,7 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { COMPACT_HEADLINE_MAX, COMPACT_SHORT_MAX, COMPACT_SUBHEAD_MAX } from '../../../shared/approvalCompact';
 import { RUNPANE_CONTRACT } from '../../../shared/types/generatedRunpaneContract';
-import { APPROVALS_RULES, APPROVALS_RULES_POINTER } from './approvalsRules';
+import { APPROVALS_RULES, APPROVALS_RULES_POINTER, APPROVALS_WAITING_RULES } from './approvalsRules';
 import { buildPaneHomeSkill } from './paneHomeSkill';
 import { prepareSessionWorkspace } from './sessionWorkspace';
 import { SkillCacheManager } from './skillCacheManager';
@@ -50,10 +50,12 @@ describe('Pane approvals rules: one text everywhere an agent learns to ask (D-34
     }
   });
 
-  it('keeps the bundled pane-orchestration guide\'s marked block the same as the source', async () => {
+  it('keeps the bundled pane-orchestration guide\'s marked blocks the same as the source', async () => {
     const text = await read(path.join(bundle, 'pane-orchestration', 'SKILL.md'));
     const block = /<!-- approvals-rules:start[^>]*-->\n([\s\S]*?)\n<!-- approvals-rules:end -->/.exec(text)?.[1];
     expect(block, 'Copy APPROVALS_RULES from approvalsRules.ts between the approvals-rules markers').toBe(APPROVALS_RULES);
+    const waiting = /<!-- approvals-waiting:start[^>]*-->\n([\s\S]*?)\n<!-- approvals-waiting:end -->/.exec(text)?.[1];
+    expect(waiting, 'Copy APPROVALS_WAITING_RULES from approvalsRules.ts between the approvals-waiting markers').toBe(APPROVALS_WAITING_RULES);
     expectNoAskUserQuestionInstruction(text.replace(APPROVALS_RULES, ''), 'pane-orchestration/SKILL.md');
   });
 

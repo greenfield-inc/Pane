@@ -2483,9 +2483,10 @@ Do not pipe follow through `head` or `grep -m1` to wait. Run `--until-event` as
 a supported background task, act on its events, then re-arm with its cursor
 (the [orchestrator guide](#orchestrator-guide) has the one wait command and
 what to do on each wake, timeout, reset and error).
-Never sleep-poll your own background task output. WATCH ERROR/nonzero exit
-means failure: re-read every worker's status, then re-arm once; a second
-failure goes to `runpane doctor --report`. A superseded cursor means keep the
+Never sleep-poll your own background task output. A nonzero exit means
+failure: re-read every worker's status, then re-arm once; a second failure goes
+to `runpane doctor --report`. A `WATCH ERROR` from a watch that is still running
+is a retry, so leave it alone. A superseded cursor means keep the
 replacement; a watch's own retries and reconnects never supersede it. A normal
 expiry means re-arm with the next dispatch.
 
