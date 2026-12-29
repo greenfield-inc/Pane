@@ -652,6 +652,21 @@ describe('browser tabs: the screens that watch them', () => {
     expect((await listed(fixture))[0]).toMatchObject({ asleep: true, watching: [] });
   });
 
+  it('by default keeps a page past 15 minutes after the last screen leaves, and sleeps it at 30', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const held: string[] = [];
+    const fixture = setup([browserTab('persons', 'pane-a')], { held });
+    await fromAfar(fixture, 'persons', 'phone-1', phone);
+    await fromAfar(fixture, 'persons', 'phone-1', null);
+    await vi.advanceTimersByTimeAsync(16 * 60_000);
+    expect(held).toEqual(['persons']);
+    await vi.advanceTimersByTimeAsync(14 * 60_000 - 1);
+    expect(held).toEqual(['persons']);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(held).toEqual([]);
+  });
+
   it('counts a screen that stopped reporting as gone', async () => {
     const held: string[] = [];
     const fixture = setup([browserTab('persons', 'pane-a')], { held, holds });

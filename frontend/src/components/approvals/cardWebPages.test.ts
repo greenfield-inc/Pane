@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem, type NotifySnapshot } from '../../../../shared/types/notify';
 import { useNotifyStore } from '../../stores/notifyStore';
 import { closeImageViewer, openImageViewer } from './imageViewer/imageViewerStore';
-import { HIDDEN_PAGE_MS, holdCardPageSlot, MAX_CARD_PAGES, refreshCardPages, useCardWebPages } from './cardWebPages';
+import { holdCardPageSlot, MAX_CARD_PAGES, refreshCardPages, useCardWebPages } from './cardWebPages';
 
 const url = (id: string) => `https://${id}.example/`;
 const items = Array.from({ length: MAX_CARD_PAGES + 1 }, (_, index): NotifyItem => ({
@@ -30,15 +30,18 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
-it('lets a page go 15 minutes after it was last seen, and never one on screen', () => {
+it('keeps a page past 15 minutes, lets it go 30 minutes after it was last seen, and never one on screen', () => {
+  const minute = 60_000;
   const leave = open('q-0');
-  vi.advanceTimersByTime(2 * HIDDEN_PAGE_MS);
+  vi.advanceTimersByTime(60 * minute);
   expect(kept()).toEqual(['q-0']);
   leave();
-  vi.advanceTimersByTime(HIDDEN_PAGE_MS - 1);
+  vi.advanceTimersByTime(30 * minute - 1);
   const leaveAgain = open('q-0');
   leaveAgain();
-  vi.advanceTimersByTime(HIDDEN_PAGE_MS - 1);
+  vi.advanceTimersByTime(16 * minute);
+  expect(kept()).toEqual(['q-0']);
+  vi.advanceTimersByTime(14 * minute - 1);
   expect(kept()).toEqual(['q-0']);
   vi.advanceTimersByTime(1);
   expect(kept()).toEqual([]);

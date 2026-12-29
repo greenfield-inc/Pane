@@ -13,7 +13,7 @@ import { useImageViewerStore } from './imageViewer/imageViewerStore';
  */
 
 /** A page left hidden this long is let go, as a browser tab's is (main's browserHost). */
-export const HIDDEN_PAGE_MS = 15 * 60_000;
+const HIDDEN_PAGE_MS = 30 * 60_000;
 /** The most pages kept, the one shown included. */
 export const MAX_CARD_PAGES = 5;
 

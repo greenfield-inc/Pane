@@ -1,7 +1,7 @@
 /**
  * This window's reports to the computers whose browser tabs it shows (`browser:watch`, a host
  * channel): which tabs are on screen and the space each gives its page. A tab's page lives on its
- * Pane's host, which keeps it alive while any screen shows it and for 15 minutes after.
+ * Pane's host, which keeps it alive while any screen shows it and for 30 minutes after.
  */
 
 /** This window, as one of the screens watching browser tabs. */
