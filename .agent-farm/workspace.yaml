@@ -6,21 +6,24 @@ instructions: |
   Use gh for GitHub tasks.
 
   Artifacts use the Grain CLI (`grain`, formerly Morph) through the `grain`
-  connection below. Grain is this project's standing artifact destination:
+  connection below. Grain is this project's document destination:
   organization YA8g3DZBN8j8x0l8Oq7Gb (DCouple), folder "Development Artifacts/DCouple/Pane".
   Pass the organization and folder explicitly to discovery and creation tools.
 
-  Treat docs=grain as the default for every bundle. tmp/greenfield/ is only the
-  local working copy; a bundle that exists only there is not delivered.
-  Publish bundles to one private Grain artifact per task unless told otherwise.
+  Finished pages live on this machine first: in the Session's local folder, or in
+  tmp/greenfield/ without an orchestrator. Publish a bundle to Grain only when the
+  person asks to keep or share it, as one private Grain artifact per task, and
+  upload only the pages they named.
   Use multi-file checkout/push, preserve relative paths and bundle.json's published
-  identity, and include evidence/telemetry/. Verify uploads; report failures.
+  identity, and include evidence/telemetry/ when they asked for the whole bundle.
+  Verify uploads; report failures.
 
   Export only this work's sessions (descendants are included):
     agent-farm telemetry export --bundle <dir> --session current
   Set AGENT_FARM_ARTIFACT_BUNDLE=<absolute-dir> before launching workers.
-  After they exit, the parent exports with --require-finished and republishes
-  the same artifact. A running session is only a snapshot; local export is not upload.
+  After they exit, the parent exports with --require-finished, then
+  updates the published copy if the person asked for the whole bundle.
+  A running session is only a snapshot; local export is not upload.
   Conversation capture/export requires explicit permission.
 
 connections:
