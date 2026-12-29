@@ -30,16 +30,19 @@ export interface WriteOptions {
   createMode?: number;
   /** Writes only over a block already there that this accepts, decided from the same read the write is based on. */
   onlyOver?: (owned: string) => boolean;
+  /** Puts the block directly above this other Pane block when it is new or stands below it; ignored while that block is missing. */
+  above?: BlockMarkers;
 }
 
 /**
  * Makes `block` (the marker lines included) the file's Pane-owned lines, or removes them when
- * `block` is undefined: appended at the end when new, replaced where they stand otherwise. Creates a
+ * `block` is undefined: appended at the end when new, replaced where they stand otherwise (`above`
+ * moves them up). Creates a
  * missing file, never deletes one. Returns whether the file changed. Throws LeftAlone for a symlink,
  * anything but a regular file, a file that isn't UTF-8, a file whose markers don't pair up, and an
  * empty file another program saved in the last moments.
  */
-export function writeOwnedBlock(file: string, markers: BlockMarkers, block: string[] | undefined, { createMode = 0o644, onlyOver }: WriteOptions = {}): boolean {
+export function writeOwnedBlock(file: string, markers: BlockMarkers, block: string[] | undefined, { createMode = 0o644, onlyOver, above }: WriteOptions = {}): boolean {
   for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
     const current = readFile(file);
     if (onlyOver) {
@@ -49,7 +52,7 @@ export function writeOwnedBlock(file: string, markers: BlockMarkers, block: stri
     if (block && current?.text === '' && BigInt(Date.now()) * 1_000_000n - current.mtimeNs < JUST_SAVED_NS && !isPanesOwnEmpty(file, current)) {
       throw new LeftAlone('It is empty and was saved just now, so another program may still be writing it. Pane tries again at its next update.');
     }
-    const next = editText(current?.text ?? '', markers, block);
+    const next = editText(current?.text ?? '', markers, block, above);
     if (next === (current?.text ?? '')) return false;
     if (commit(file, current, next, createMode)) {
       if (next === '') {
@@ -209,14 +212,18 @@ function findOwned(body: string, markers: BlockMarkers): { start: number; end: n
   return { start: body.slice(start - eol.length, start) === eol ? start - eol.length : start, end: body.length };
 }
 
-function editText(current: string, markers: BlockMarkers, block: string[] | undefined): string {
+function editText(current: string, markers: BlockMarkers, block: string[] | undefined, above?: BlockMarkers): string {
   // A byte order mark stays where it is, outside the edit; none is ever added.
   const bom = current.startsWith(BOM) ? BOM : '';
   const body = current.slice(bom.length);
   const owned = findOwned(body, markers);
   const own = owned ? body.slice(0, owned.start) + body.slice(owned.end) : body;
   if (!block) return bom + own;
-  const at = owned?.start ?? own.length;
+  const stands = owned?.start ?? own.length;
+  const other = above && findOwned(own, above);
+  // A block that ends the file without a line break owns the one before it; its first line starts after that.
+  const otherLine = other && other.start + (/^\r?\n/.exec(own.slice(other.start))?.[0].length ?? 0);
+  const at = otherLine === undefined ? stands : Math.min(stands, otherLine);
   const eol = own.includes('\r\n') ? '\r\n' : '\n';
   const text = block.join(eol);
   // At the end of text without a final line break, Pane starts the block's line and leaves the end as it found it.

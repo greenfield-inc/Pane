@@ -56,11 +56,15 @@ describe('Pane approvals rules: one text everywhere an agent learns to ask (D-34
     expectNoAskUserQuestionInstruction(text.replace(APPROVALS_RULES, ''), 'pane-orchestration/SKILL.md');
   });
 
-  it('carries the section in each Session\'s AGENTS.md', async () => {
-    const cwd = prepareSessionWorkspace('approvals-rules');
-    const agents = await read(path.join(cwd, 'AGENTS.md'));
-    expect(agents).toContain(APPROVALS_RULES);
-    expectNoAskUserQuestionInstruction(agents.replace(APPROVALS_RULES, ''), 'Session AGENTS.md');
+  it('sends each Session\'s orchestrator to the section in the installed guide, which carries it whole', async () => {
+    const manager = new SkillCacheManager();
+    await manager.ensurePaneChatGuide();
+    const agents = await read(path.join(prepareSessionWorkspace('approvals-rules'), 'AGENTS.md'));
+    const guide = /The full guide is (.+?SKILL\.md)\. Read it before your first dispatch, approval card or cleanup/.exec(agents)?.[1] ?? '';
+    expect(await read(guide)).toContain(APPROVALS_RULES);
+    expect(agents).toContain('Before your first card, read "Asking the person in Pane" in the guide');
+    expect(agents).not.toContain(APPROVALS_RULES);
+    expectNoAskUserQuestionInstruction(agents, 'Session AGENTS.md');
   });
 
   it('carries the section in the pane home skill, under the name the pointer gives', () => {

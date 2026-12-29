@@ -260,6 +260,38 @@ for delivery in json.load(sys.stdin):
   });
 }
 
+test('Python and Node print the same panels open warning for files outside the page folder', () => {
+  const result = { ok: true, paneId: 'p1', panelId: 't1', type: 'browser', title: 'index.html', url: 'file:///work/page/index.html', placement: 'split', active: true, reused: false, warnings: [{ code: 'OUTSIDE_PAGE_FOLDER', files: ['/work/shared/a.png', '/work/shared/app.js'], fix: "copy them into the page's folder or inline them" }] };
+  const args = ['panels', 'open', '--pane', 'p1', '--url', 'file:///work/page/index.html', '--yes'];
+  const warning = "Warning: the page references 2 files outside its folder, which won't load on a connected desktop: /work/shared/a.png, /work/shared/app.js. Fix: copy them into the page's folder or inline them.";
+  const env = { ...process.env, PYTHONPATH: path.join(root, 'packages/runpane-py/src'), PYTHONDONTWRITEBYTECODE: '1', RUNPANE_TELEMETRY_DISABLED: '1' };
+  const options = { cwd: root, encoding: 'utf8', timeout: 10000, env };
+  for (const json of [false, true]) {
+    const argv = json ? [...args, '--json'] : args;
+    const py = spawnSync(python, ['-c', `
+import json, sys
+import runpane.local_control as local
+from runpane.cli import main
+result = json.load(sys.stdin)
+local.invoke_daemon = lambda *args, **kwargs: result
+sys.exit(main(${JSON.stringify(argv)}))
+`], { ...options, input: JSON.stringify(result) });
+    const node = spawnSync(process.execPath, ['-e', `
+      const daemon = require('./packages/runpane/dist/daemonClient');
+      const { main } = require('./packages/runpane/dist/cli');
+      const { decodeBoundary } = require('./packages/runpane/dist/boundaryDecoder');
+      daemon.invokeDaemon = async (_channel, _args, schema) => decodeBoundary(${JSON.stringify(result)}, schema);
+      main(${JSON.stringify(argv)}).then(code => { process.exitCode = code; });
+    `], options);
+    for (const cli of [py, node]) {
+      assert.equal(cli.status, 0, cli.stderr);
+      assert.equal(cli.stderr.trim(), warning);
+      if (json) assert.deepEqual(JSON.parse(cli.stdout), result);
+      else assert.equal(cli.stdout.trim(), "Opened browser panel t1 in pane p1 (split, selected; Pane can't tell whether it is on screen): file:///work/page/index.html");
+    }
+  }
+});
+
 test('Python forwards update installer options so the shared preflight can reject unsupported choices', () => {
   const argv = JSON.parse(runPython(`
 import json
