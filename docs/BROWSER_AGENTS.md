@@ -275,6 +275,14 @@ In the phone app, a tap on such a link opens it as a browser tab in the link's P
 terminal, an approval or a file: the phone's own localhost is the phone. Where there is no Pane to
 open it in, or the phone can only view the computer, the app says so.
 
+On a connected desktop, a local HTML page loads files only from its folder and subfolders.
+`runpane panels open` and `panels_open` open the tab and list outside files in an
+`OUTSIDE_PAGE_FOLDER` warning. The CLI also prints the warning on stderr, including with
+`--json`. Copy those files into the page's folder and update the references, or inline them.
+
+The scan checks the HTML, inline styles and one level of linked stylesheets. It checks
+`@import` paths in those sheets and stops there. It returns what it finds in about 500 ms.
+
 When an agent acts on the tab (a click, typing, navigation or any other action; `browser_snapshot`,
 `browser_screenshot` and `browser_wait` don't count), the screen switches to a live stream of the
 host's page, where the agent works, with the line **Live from studio-mac** under the address bar (in the Pane phone app, **Live studio-mac** in the page's bar).

@@ -2860,7 +2860,8 @@ describe('OrchestrationSessionManager', () => {
     expect(instructions()).toContain('runpane docs read --doc skills/handoff/SKILL.md');
     expect(instructions()).toContain('runpane docs read --doc skills/pane-work/SKILL.md');
     expect(overrides().handoff).toBeUndefined();
-    expect(Buffer.byteLength(instructions())).toBeLessThan(7000);
+    // This Session has its own name, a short goal and a watch; sessionInstructions.test.ts sizes the longer cases.
+    expect(Buffer.byteLength(instructions())).toBeLessThan(7500);
 
     Object.assign(config, { defaultSessionInstructionMode: 'standard' });
     await fixture.manager.update(selector, { name: 'Renamed' });
