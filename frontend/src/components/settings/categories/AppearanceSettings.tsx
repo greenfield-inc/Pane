@@ -13,7 +13,9 @@ import { SettingsSection } from '../../ui/SettingsSection';
 import { SettingRow, SettingsPage } from '../SettingRow';
 import { ImmediateToggle, SegmentedControl } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
+import { useState } from 'react';
 import { useTheme } from '../../../contexts/ThemeContext';
+import { getLocale, setLocale, t, type Locale } from '../../../i18n';
 import { isThemeChoice, type AppearanceMode, type ThemeChoice } from '../../../../../shared/types/appearance';
 import { CUSTOM_THEME_ID, type CustomThemeState } from '../../../../../shared/types/customTheme';
 import { getThemeLabel, THEME_OPTION_GROUPS } from '../../../../../shared/theme/themeCatalog';
@@ -49,6 +51,7 @@ const paletteSelect = (label: string, value: ThemeChoice, custom: CustomThemeSta
 
 export function AppearanceSettings({ persistence }: { persistence: SettingsPersistence }) {
   const config = persistence.config!;
+  const [locale, setLocaleState] = useState<Locale>(getLocale());
   const scale = config.uiScale ?? 1;
   const { appearance, activeSystemSlot, setAppearance, customTheme } = useTheme();
 
@@ -63,13 +66,21 @@ export function AppearanceSettings({ persistence }: { persistence: SettingsPersi
   });
 
   return (
-    <SettingsPage title="Appearance" description="Application-wide interface and sidebar presentation.">
-      <SettingsSection title="Interface">
-        <SettingRow settingId="appearance-mode" label="Appearance" description="Follow the system or pin one palette." saveState={persistence.saveStates['appearance-mode']}>
+    <SettingsPage title={t('appearance.title')} description={t('appearance.description')}>
+      <SettingsSection title={t('appearance.interface')}>
+        <SettingRow label={t('settings.language')} description={t('settings.languageDesc')}>
           <SegmentedControl
-            label="Appearance mode"
+            label={t('settings.language')}
+            value={locale}
+            options={[{ id: 'en', label: 'English' }, { id: 'de', label: 'Deutsch' }, { id: 'hr', label: 'Hrvatski' }] as const}
+            onChange={(value: Locale) => { setLocale(value); setLocaleState(value); }}
+          />
+        </SettingRow>
+        <SettingRow settingId="appearance-mode" label={t('appearance.title')} description={t('appearance.modeDesc')} saveState={persistence.saveStates['appearance-mode']}>
+          <SegmentedControl
+            label={t('appearance.modeLabel')}
             value={appearance.appearanceMode}
-            options={[{ id: 'system', label: 'System' }, { id: 'fixed', label: 'Fixed' }] as const}
+            options={[{ id: 'system', label: t('appearance.system') }, { id: 'fixed', label: t('appearance.fixed') }] as const}
             onChange={(value: AppearanceMode) => { void saveAppearance('appearance-mode', { appearanceMode: value }); }}
           />
         </SettingRow>
@@ -77,7 +88,7 @@ export function AppearanceSettings({ persistence }: { persistence: SettingsPersi
           <>
             <SettingRow
               settingId="system-light-theme"
-              label="Light palette"
+              label={t('appearance.lightPalette')}
               description={activeSystemSlot === 'light' ? 'Active now' : 'Saved for when the system switches'}
               saveState={persistence.saveStates['system-light-theme']}
             >
@@ -87,7 +98,7 @@ export function AppearanceSettings({ persistence }: { persistence: SettingsPersi
             </SettingRow>
             <SettingRow
               settingId="system-dark-theme"
-              label="Dark palette"
+              label={t('appearance.darkPalette')}
               description={activeSystemSlot === 'dark' ? 'Active now' : 'Saved for when the system switches'}
               saveState={persistence.saveStates['system-dark-theme']}
             >
@@ -97,13 +108,13 @@ export function AppearanceSettings({ persistence }: { persistence: SettingsPersi
             </SettingRow>
           </>
         ) : (
-          <SettingRow settingId="theme" label="Theme" description="Choose Pane's color and surface treatment." saveState={persistence.saveStates.theme}>
+          <SettingRow settingId="theme" label={t('appearance.theme')} description={t('appearance.themeDesc')} saveState={persistence.saveStates.theme}>
             {paletteSelect('Theme', appearance.theme, customTheme, (theme) => { void saveAppearance('theme', { theme }); })}
           </SettingRow>
         )}
         <SettingRow
           settingId="custom-theme"
-          label="Custom theme"
+          label={t('appearance.customTheme')}
           description={customTheme.theme && !customTheme.error
             ? `${customLabel(customTheme)}. Reset deletes it and returns to its base.`
             : 'Ask your coding agent to restyle Pane. It writes a Custom theme that applies at once.'}
@@ -118,29 +129,29 @@ export function AppearanceSettings({ persistence }: { persistence: SettingsPersi
           saveState={persistence.saveStates['custom-theme']}
         >
           <Button type="button" variant="secondary" size="sm" className="w-20" disabled={!hasCustomFile} onClick={() => void resetCustomTheme()}>
-            Reset
+            {t('appearance.reset')}
           </Button>
         </SettingRow>
         <SettingRow
           settingId="high-contrast"
-          label="High contrast"
+          label={t('appearance.highContrast')}
           description="Raise text and terminal contrast to AAA. Helps with CLI output that renders too dim."
           saveState={persistence.saveStates['high-contrast']}
         >
           <ImmediateToggle
-            label="High contrast"
+            label={t('appearance.highContrast')}
             value={config.highContrast === true}
             onSave={(value) => persistence.saveConfig('high-contrast', { highContrast: value })}
           />
         </SettingRow>
         <SettingRow
           settingId="reduce-transparency"
-          label="Reduce transparency"
+          label={t('appearance.reduceTransparency')}
           description="Draw the command palette, menus, dialogs and toasts solid, with no blur. Your system's Reduce transparency setting does this too."
           saveState={persistence.saveStates['reduce-transparency']}
         >
           <ImmediateToggle
-            label="Reduce transparency"
+            label={t('appearance.reduceTransparency')}
             value={config.reduceTransparency === true}
             onSave={(value) => persistence.saveConfig('reduce-transparency', { reduceTransparency: value })}
           />
