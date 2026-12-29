@@ -387,12 +387,14 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     return true;
   }, [persistState]);
 
+  // Not which session: a new one after a reconnect keeps the page and #part the person was on.
+  const hasRemoteFileSession = Boolean(fileSession?.partition);
   useEffect(() => {
     // A navigation's debounced persistence is an echo, not a new load request.
     // Reassigning src here resets the guest's navigation history.
     // A host changing its file entry to HTTP also changes the guest's session,
     // even if the client already followed a link to that exact HTTP page.
-    const endsRemoteFileSession = Boolean(fileSession?.partition) && !isHostFileUrl;
+    const endsRemoteFileSession = hasRemoteFileSession && !isHostFileUrl;
     const requested = isSavedUrlRequest(currentUrlFromPanelState, {
       shownUrl: lastNavigationUrlRef.current,
       pendingSaves: pendingSavesRef.current,
@@ -400,7 +402,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     });
     if (!currentUrlFromPanelState || (!requested && !endsRemoteFileSession)) return;
     navigateTo(currentUrlFromPanelState);
-  }, [currentUrlFromPanelState, isHostFileUrl, fileSession?.partition, navigateTo]);
+  }, [currentUrlFromPanelState, isHostFileUrl, hasRemoteFileSession, navigateTo]);
 
   // An agent reopened this page after rewriting it; show the new content.
   const lastReopenedAt = useRef(reopenedAt);
