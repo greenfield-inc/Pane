@@ -85,6 +85,8 @@ export type UiSessionFixture = {
   snooze?: SessionSnooze;
   triggers?: SessionTrigger[];
   checkBack?: OrchestrationSessionSummary['checkBack'];
+  paused?: OrchestrationSessionSummary['paused'];
+  chatPaused?: true;
 };
 
 export type SessionFixtureOptions = {

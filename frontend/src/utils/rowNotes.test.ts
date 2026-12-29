@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { memberNote, notesAreBold, paneRowNotes, sessionRowNotes, spokenRow, type PaneRowFacts, type SessionRowFacts } from './rowNotes';
-import { paneRowState } from './paneRowState';
+import { panesRowState, paneRowState } from './paneRowState';
 
 const session = (facts: Partial<SessionRowFacts> = {}) => sessionRowNotes({
-  session: {}, profiles: true, asks: false, paneAsks: false, opensResuming: true, waiting: 0, withAgent: 0, readyAgain: 0, ...facts,
+  session: {}, profiles: true, own: { activity: 'idle' }, opensResuming: true, waiting: 0, withAgent: 0, readyAgain: 0, ...facts,
 });
 const pane = (facts: Partial<PaneRowFacts> = {}) => paneRowNotes({ state: { activity: 'idle' }, waiting: 0, finished: false, opensResuming: true, ...facts });
 const keys = (notes: { key: string }[]) => notes.map(note => note.key);
@@ -16,8 +16,8 @@ describe('what a Session row says', () => {
   });
 
   it('is bold for its own question, a folded Pane\'s, or an unread reply, and for nothing else', () => {
-    expect(notesAreBold(session({ asks: true }))).toBe(true);
-    expect(notesAreBold(session({ paneAsks: true }))).toBe(true);
+    expect(notesAreBold(session({ own: { activity: 'question' } }))).toBe(true);
+    expect(notesAreBold(session({ foldedPanes: { activity: 'question' } }))).toBe(true);
     expect(notesAreBold(session({ session: { readState: { clock: 2, viewed: 1, replied: 2 } } }))).toBe(true);
     expect(notesAreBold(session({ waiting: 2, withAgent: 1, readyAgain: 1, offline: 'build-box is offline since 11:40', session: { agentProfileChanged: true } }))).toBe(false);
   });
@@ -41,6 +41,24 @@ describe('what a Session row says', () => {
     expect(limited(1000)).toEqual([]);
   });
 
+  it('says an agent isn\'t running, in its own chat or a folded Pane, without bold', () => {
+    const failed = { activity: 'idle', couldNotStart: 'Codex is not signed in' } as const;
+    const notes = session({ own: failed, foldedPanes: failed });
+    expect(texts(notes)).toEqual([
+      'An agent in it isn’t running: Codex is not signed in.', 'An agent in one of its Panes isn’t running: Codex is not signed in.',
+    ]);
+    expect(notesAreBold(notes)).toBe(false);
+  });
+
+  it('promises that opening it starts it only while its own chat is paused', () => {
+    const paused = { at: new Date().toISOString(), by: 'manual' as const };
+    const note = (facts: Parameters<typeof session>[0]) => texts(session(facts))[0];
+    expect(note({ session: { paused, chatPaused: true } })).toContain('Open it to start it again');
+    // `sessions pause` leaves a chat tab running and pauses the terminals beside it: opening starts none of them.
+    expect(note({ session: { paused } })).not.toContain('Open it');
+    expect(note({ session: { paused, chatPaused: true }, opensResuming: false })).not.toContain('Open it');
+  });
+
   it('says where it is moving in place of being paused by the move', () => {
     const paused = { at: '2026-12-01T09:00:00Z', by: 'move' as const };
     const move = { state: 'arriving' as const, machine: 'build-box', moveId: 'm', at: '2026-12-01T09:00:00Z' };
@@ -48,7 +66,7 @@ describe('what a Session row says', () => {
   });
 
   it('tells a screen reader all of it, the offline computer first', () => {
-    const notes = session({ asks: true, waiting: 1, offline: 'build-box is offline since 11:40' });
+    const notes = session({ own: { activity: 'question' }, waiting: 1, offline: 'build-box is offline since 11:40' });
     expect(spokenRow('Session Launch on build-box', notes)).toBe('Session Launch on build-box. build-box is offline since 11:40. Its agent has stopped at a question. 1 approval waiting for you');
   });
 });
@@ -74,6 +92,12 @@ describe('what a Pane row says', () => {
 });
 
 describe('a Pane\'s tabs in one state', () => {
+  it('rolls several Panes up, a question and an agent that isn\'t running both', () => {
+    expect(panesRowState([{ activity: 'working' }, { activity: 'question' }, { activity: 'idle', couldNotStart: 'It quit.' }])).toEqual({ activity: 'question', couldNotStart: 'It quit.' });
+    expect(panesRowState([])).toEqual({ activity: 'idle' });
+  });
+
+
   it('keeps a tab that couldn\'t start apart from a question and from work', () => {
     const failed = { state: 'blocked', couldNotStart: 'Signed out.' } as const;
     expect(paneRowState([failed])).toEqual({ activity: 'idle', couldNotStart: 'Signed out.' });

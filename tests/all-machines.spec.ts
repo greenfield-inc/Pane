@@ -462,7 +462,7 @@ for (const scheme of ['light', 'dark'] as const) test(`a paused row looks like a
     ...reads,
     local: lists(
       [project(1, 'acme-web', [pane('a1', 'fix-checkout-race', 1, '2026-10-30T09:10:00Z'), { ...pane('a2', 'add-dark-mode', 1, '2026-10-30T09:00:00Z'), paused }])],
-      [session('s1', 'Spring sale launch', ['a1', 'a2']), { ...session('s2', 'Paused here', []), paused }],
+      [session('s1', 'Spring sale launch', ['a1', 'a2']), { ...session('s2', 'Paused here', []), paused, chatPaused: true }],
     ),
     build: lists(
       [project(2, 'infra', [pane('b2', 'terraform-upgrade', 2, '2026-10-30T08:40:00Z'), { ...pane('b3', 'rotate-keys', 2, '2026-10-30T08:35:00Z'), paused }])],
@@ -493,7 +493,10 @@ for (const scheme of ['light', 'dark'] as const) test(`a paused row looks like a
     expect({ here, online, runningOnline }).toEqual({ here: runningHere, online: runningHere, runningOnline: runningHere });
     expect(offline).toEqual(runningOffline);
     expect(offline.color).not.toBe(here.color);
-    for (const name of rows.paused) await expect(rows.row(name).getByRole('button', { name: /\. Paused .+\. Open it to start it again$/ })).toBeVisible();
+    // Only the shown computer's setting is known, so no other row promises that opening it starts it.
+    for (const [index, name] of rows.paused.entries()) {
+      await expect(rows.row(name).getByRole('button', { name: index === 0 ? /\. Paused .+\. Open it to start it again$/ : /\. Paused \d+ \w+ ago$/ })).toBeVisible();
+    }
   }
 
   // A project whose machines are all offline keeps its name's look; its marks are struck through.
@@ -610,6 +613,54 @@ for (const setting of [true, false]) test(`opening a paused row starts it on its
   await page.getByRole('button', { name: /^terraform-upgrade on build-box/ }).click();
   await expect.poll(() => asked('build')).toBe(1);
   await expect.poll(resumed).toEqual(setting ? [here, ['build', { type: 'resume', target: { kind: 'pane', id: 'b2' } }]] : []);
+});
+
+test('opening a Session starts its chat only when that is paused, never the paused tab beside it', async ({ page }) => {
+  // A `paused` Session whose chat isn't has only the tabs beside its chat, and its Panes, paused.
+  const paused = { at: '2026-10-30T08:50:00Z', by: 'manual' };
+  const affordances = { 'remote:pwa-affordances': { resumePausedOnOpen: true } };
+  const sessionsOf = (id: string, where: string) => [
+    { ...session(`${id}-run`, `Running ${where}`, []), paused },
+    { ...session(`${id}-stop`, `Stopped ${where}`, []), paused, chatPaused: true },
+  ];
+  await openAllMachines(page, 'light', { extra: { machineRunAnswers: { local: { resume: { ok: true } }, build: { resume: { ok: true } } }, machineConnections: { machines, reads: {
+    ...reads,
+    local: { ...reads.local, 'orchestration-sessions:list': { success: true, data: { sessions: sessionsOf('l', 'here') } }, ...affordances },
+    build: { ...reads.build, 'orchestration-sessions:list': { success: true, data: { sessions: sessionsOf('b', 'there') } }, ...affordances },
+  } } } });
+  const resumed = async () => (await mock(page)).evaluate(api => api.getMachineRuns().filter(({ command }) => command.type === 'resume').map(({ machineId, command }) => [machineId, command]));
+  const open = (name: string) => sessionRows(page).filter({ hasText: name }).getByRole('button', { name: new RegExp(`^(Open )?Session ${name} on `) }).click();
+  const expected: JsonValue[] = [];
+  for (const [machine, id, where] of [['local', 'l', 'here'], ['build', 'b', 'there']]) {
+    await open(`Running ${where}`);
+    await open(`Stopped ${where}`);
+    expected.push([machine, { type: 'resume', target: { kind: 'panel', id: `${id}-stop-c` } }]);
+    await expect.poll(resumed).toEqual(expected);
+  }
+});
+
+test('a Session says its own agent, or while folded one of its Panes\', isn\'t running: no mark, no bold', async ({ page }) => {
+  const stopped = (sessionId: string) => ({ sessionId, panelId: `${sessionId}-tab`, state: 'blocked', couldNotStart: 'Claude is signed out.' });
+  await openAllMachines(page, 'light', { extra: { machineConnections: { machines, reads: { ...reads, local: {
+    ...reads.local,
+    'orchestration-sessions:list': { success: true, data: { sessions: [session('s1', 'Own chat', []), session('s2', 'Folded', ['a1'])] } },
+    'panels:agent-statuses': { success: true, data: [stopped('s1-internal'), stopped('a1')] },
+  } } } } });
+  const row = (name: string) => sessionRows(page).filter({ hasText: name });
+  await expect(row('Own chat').getByRole('button', { name: /An agent in it isn’t running: Claude is signed out$/ })).toBeVisible();
+  const folded = row('Folded').getByRole('button', { name: /An agent in one of its Panes isn’t running: Claude is signed out$/ });
+  await expect(folded).toBeVisible();
+  for (const name of ['Own chat', 'Folded']) {
+    await expect(row(name).getByText(name, { exact: true })).not.toHaveCSS('font-weight', '600');
+    await expect(row(name).locator('[data-testid^="row-icon-"]')).toHaveCount(0);
+  }
+  await row('Folded').hover();
+  await expect(page.getByTestId('row-note-pane-not-running')).toBeVisible();
+  // The Pane says it itself: under its project, and in its Session once that is open.
+  await expect(page.getByTestId('row-icon-could-not-start')).toHaveCount(1);
+  await row('Folded').getByRole('button', { name: 'Expand Folded' }).click();
+  await expect(folded).toHaveCount(0);
+  await expect(page.getByTestId('row-icon-could-not-start')).toHaveCount(2);
 });
 
 test('a row on a read-only machine, which has no actions button, still names its machine and that it is offline on hover', async ({ page }) => {

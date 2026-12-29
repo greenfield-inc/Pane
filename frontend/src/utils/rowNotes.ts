@@ -12,7 +12,7 @@ import { moveMarkLabel } from './sessionMoveView';
  */
 export interface RowNote {
   key: 'offline' | 'question' | 'pane-question' | 'unread' | 'approvals' | 'with-agent' | 'ready-again' | 'working' | 'finished'
-    | 'could-not-start' | 'moving' | 'paused' | 'limit' | 'profile-gone' | 'profile-changed' | 'read-only'
+    | 'could-not-start' | 'not-running' | 'pane-not-running' | 'moving' | 'paused' | 'limit' | 'profile-gone' | 'profile-changed' | 'read-only'
     | 'needs-update' | 'not-shared' | 'unreachable';
   text: string;
   /** The row or a mark of its own shows it already, so only a screen reader hears it here. */
@@ -20,6 +20,12 @@ export interface RowNote {
 }
 
 const approvals = (count: number) => `${count} ${count === 1 ? 'approval' : 'approvals'}`;
+
+/** "An agent in it isn’t running: Codex is not signed in.": true whether it couldn't start, quit or was signed out. */
+function notRunning(who: string, reason: string): string {
+  const why = reason.trim();
+  return `${who} isn’t running${why ? `: ${/[.!?]$/.test(why) ? why : `${why}.`}` : '.'}`;
+}
 
 /** What a row's computer adds to it. */
 interface RowMachineNotes {
@@ -33,13 +39,13 @@ const offlineNote = ({ offline }: RowMachineNotes): RowNote[] => (offline ? [{ k
 const readOnlyNote = ({ readOnlyOn }: RowMachineNotes): RowNote[] => (readOnlyOn ? [{ key: 'read-only', text: `${readOnlyOn} is read only here` }] : []);
 
 export interface SessionRowFacts extends RowMachineNotes {
-  session: Pick<OrchestrationSessionSummary, 'readState' | 'move' | 'paused' | 'usageLimits' | 'agentProfileChanged' | 'agentProfileGone'>;
+  session: Pick<OrchestrationSessionSummary, 'readState' | 'move' | 'paused' | 'chatPaused' | 'usageLimits' | 'agentProfileChanged' | 'agentProfileGone'>;
   profiles: boolean;
-  /** Its own chat has stopped at a question. */
-  asks: boolean;
-  /** It is folded, and one of its Panes has stopped at a question. */
-  paneAsks: boolean;
-  /** Opening it starts a paused chat. */
+  /** What its own chat, and the tabs beside it, come to. */
+  own: PaneRowState;
+  /** What its Panes come to, while it is folded and their own rows are out of sight. */
+  foldedPanes?: PaneRowState;
+  /** Opening it starts its chat when that is paused. */
   opensResuming: boolean;
   /** Its approvals: waiting on the person, with the agent, and back ready again. */
   waiting: number;
@@ -49,15 +55,17 @@ export interface SessionRowFacts extends RowMachineNotes {
 
 /** What a Session row says, in the order its tooltip lists it. */
 export function sessionRowNotes(facts: SessionRowFacts): RowNote[] {
-  const { session, profiles, asks, paneAsks, opensResuming, waiting, withAgent, readyAgain } = facts;
+  const { session, profiles, own, foldedPanes, opensResuming, waiting, withAgent, readyAgain } = facts;
   const notes = offlineNote(facts);
-  if (asks) notes.push({ key: 'question', text: 'Its agent has stopped at a question' });
-  if (paneAsks) notes.push({ key: 'pane-question', text: 'One of its Panes has stopped at a question' });
+  if (own.activity === 'question') notes.push({ key: 'question', text: 'Its agent has stopped at a question' });
+  if (foldedPanes?.activity === 'question') notes.push({ key: 'pane-question', text: 'One of its Panes has stopped at a question' });
+  if (own.couldNotStart !== undefined) notes.push({ key: 'not-running', text: notRunning('An agent in it', own.couldNotStart) });
+  if (foldedPanes?.couldNotStart !== undefined) notes.push({ key: 'pane-not-running', text: notRunning('An agent in one of its Panes', foldedPanes.couldNotStart) });
   if (sessionIsUnread(session)) notes.push({ key: 'unread', text: 'Unread reply', spokenOnly: true });
   if (session.move && session.move.state !== 'moved') {
     notes.push({ key: 'moving', text: `${moveMarkLabel(session.move)}${session.move.state === 'arriving' ? '. It opens once it has arrived.' : ''}` });
   } else if (session.paused) {
-    notes.push({ key: 'paused', text: pausedNote(session.paused, opensResuming) });
+    notes.push({ key: 'paused', text: pausedNote(session.paused, opensResuming && session.chatPaused === true) });
   }
   const limits = profiles ? session.usageLimits?.filter(limit => !limit.resetAt || limit.resetAt > Date.now()) ?? [] : [];
   if (limits.length > 0) {
@@ -101,8 +109,7 @@ export function paneRowNotes(facts: PaneRowFacts): RowNote[] {
   if (state.activity === 'question') notes.push({ key: 'question', text: 'Its agent has stopped at a question' });
   if (waiting > 0) notes.push({ key: 'approvals', text: waiting === 1 ? 'An approval is waiting for you' : `${waiting} approvals are waiting for you` });
   if (state.couldNotStart !== undefined) {
-    const why = state.couldNotStart.trim();
-    notes.push({ key: 'could-not-start', text: `A tab couldn’t start${why ? `: ${/[.!?]$/.test(why) ? why : `${why}.`}` : '.'} Nothing to answer. Open the Pane to try again.` });
+    notes.push({ key: 'could-not-start', text: `${notRunning('An agent in it', state.couldNotStart)} Nothing to answer. Open the Pane to try again.` });
   }
   // What it was doing when its computer went away is not what it does now.
   if (state.activity === 'working' && !facts.offline) notes.push({ key: 'working', text: 'Working' });

@@ -1,7 +1,7 @@
 import { useShallow } from 'zustand/react/shallow';
 import { usePanelStore } from '../stores/panelStore';
 import type { PanelStore } from '../types/panelStore';
-import { paneRowState, type PaneRowState } from '../utils/paneRowState';
+import { paneRowState, panesRowState, type PaneRowState } from '../utils/paneRowState';
 import { rollupSessionAgentState, toAgentDisplayStatus } from '../../../shared/utils/agentStatus';
 import type { AgentDisplayStatus } from '../../../shared/types/agentStatus';
 
@@ -38,9 +38,9 @@ export function usePaneRowState(paneId: string): PaneRowState {
   return usePanelStore(useShallow(store => rowStateOf(store, paneId)));
 }
 
-/** Whether an agent in any of these Panes has stopped at a question. */
-export function usePanesAsk(paneIds: readonly string[]): boolean {
-  return usePanelStore(store => paneIds.some(paneId => rowStateOf(store, paneId).activity === 'question'));
+/** The same for several Panes together, as a folded Session's row says it. */
+export function usePanesRowState(paneIds: readonly string[]): PaneRowState {
+  return usePanelStore(useShallow(store => panesRowState(paneIds.map(paneId => rowStateOf(store, paneId)))));
 }
 
 /**

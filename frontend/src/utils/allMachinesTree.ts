@@ -95,8 +95,8 @@ export interface AllMachinesSession {
   session: OrchestrationSessionSummary;
   /** A question from the Session or one of its Panes is waiting on you. */
   waiting: boolean;
-  /** Its own chat has stopped at a question. */
-  asks: boolean;
+  /** What its own chat, and the tabs beside it, come to. */
+  own: PaneRowState;
   /** The Session's activity as its own machine decides it; idle while the machine is offline. */
   activity: SessionActivity['state'];
   /** Panes with a tab working, by the same machine's rule. */
@@ -246,7 +246,7 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
         outage,
         session,
         waiting: waitingSessions.has(session.id),
-        asks: stateOf(session.internalSessionId).activity === 'question',
+        own: stateOf(session.internalSessionId),
         activity: live?.state ?? 'idle',
         workingPanes: live?.workingPanes ?? 0,
         members: [],

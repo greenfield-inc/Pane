@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installElectronApiMock, gotoApp } from './electronApiMock';
+import { installSessionsFixture, sessionFixture } from './orchestrationSessionsFixture';
 import type { JsonObject, JsonValue } from '../shared/validation/boundaryDecoder';
 
 const iso = new Date(0).toISOString();
@@ -21,6 +22,22 @@ type InvokeCalls = { getInvokeCalls: (channel: string) => Array<{ args: JsonValu
 const RESUMED = JSON.stringify([['runpane:panes:resume', { paneId: 'p-paused' }]]);
 const PAUSED_ROW = /^fix-tailnet-banner\. Paused 2 days ago/;
 
+/** The host's pause and resume commands, recorded instead of run. */
+async function recordPauseCalls(page: Page) {
+  await page.addInitScript(() => {
+    const invoke = window.electronAPI.invoke;
+    const calls: JsonValue[] = [];
+    Object.assign(window.electronAPI, {
+      invoke: (channel: string, ...args: JsonValue[]) => {
+        if (!/^runpane:(panels|panes|sessions):(pause|resume)$/.test(channel)) return invoke(channel, ...args);
+        calls.push([channel, ...args]);
+        window.localStorage.setItem('pause-calls', JSON.stringify(calls));
+        return Promise.resolve({ ok: true, message: 'done' });
+      },
+    });
+  });
+}
+
 async function open(page: Page, initialConfig: JsonObject = {}) {
   await installElectronApiMock(page, {
     platform: 'darwin',
@@ -34,19 +51,7 @@ async function open(page: Page, initialConfig: JsonObject = {}) {
     activeProjectId: 1,
     initialUiState: { expandedProjects: [1] },
   });
-  // The host's pause and resume commands, recorded instead of run.
-  await page.addInitScript(() => {
-    const invoke = window.electronAPI.invoke;
-    const calls: JsonValue[] = [];
-    Object.assign(window.electronAPI, {
-      invoke: (channel: string, ...args: JsonValue[]) => {
-        if (!/^runpane:(panels|panes|sessions):(pause|resume)$/.test(channel)) return invoke(channel, ...args);
-        calls.push([channel, ...args]);
-        window.localStorage.setItem('pause-calls', JSON.stringify(calls));
-        return Promise.resolve({ ok: true, message: 'done' });
-      },
-    });
-  });
+  await recordPauseCalls(page);
   await gotoApp(page);
 }
 
@@ -125,4 +130,19 @@ test('a paused tab shows its last screen without starting, and Resume starts it 
   await expect(items).toHaveText(['Rename tab…', 'Resume tab', 'Close tab']);
   await page.getByRole('menuitem', { name: 'Resume tab' }).click();
   await expect.poll(() => pauseCalls(page)).toBe(JSON.stringify([['runpane:panels:resume', { panelId: 't-dev' }]]));
+});
+
+test('opening a Session starts its chat only when that is paused, never the paused tab beside it', async ({ page }) => {
+  const paused = { at: twoDaysAgo, by: 'manual' as const };
+  const session = (id: string, name: string) => sessionFixture(id, name, '', '', iso);
+  const sessions = [{ ...session('run', 'Running chat'), paused }, { ...session('stop', 'Paused chat'), paused, chatPaused: true as const }];
+  await installSessionsFixture(page, sessions, [], {
+    initialPanels: sessions.map(({ id, internalSessionId }) => ({ ...tab(`${id}-dev`, 'pnpm dev', 1, { initialCommand: 'pnpm dev', paused }), sessionId: internalSessionId })),
+  });
+  await recordPauseCalls(page);
+  await gotoApp(page);
+  for (const name of ['Running chat', 'Paused chat', 'Running chat']) await page.getByRole('button', { name: new RegExp(`^Open Session ${name}`) }).click();
+  await expect.poll(() => pauseCalls(page)).toBe(JSON.stringify([['runpane:panels:resume', { panelId: sessions[1].panelIds.claude }]]));
+  await expect(page.getByRole('button', { name: /^Open Session Running chat\. Paused 2 days ago$/ })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('button', { name: /^Open Session Paused chat\. Paused 2 days ago\. Open it to start it again$/ })).toBeVisible();
 });

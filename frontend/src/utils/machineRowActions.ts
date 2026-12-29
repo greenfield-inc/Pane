@@ -90,25 +90,24 @@ const resumedSchema = boundary.object({ ok: boundary.boolean, message: boundary.
 
 /**
  * Starts what a person's open of a paused Pane, or of a Session's chat, starts on its own machine, by that
- * machine's setting. Its Panes stay as they are, and so does anything a move stopped.
+ * machine's setting. A Session's Panes and the tabs beside its chat stay as they are, and so does anything a move stopped.
  */
 async function resumeOpened(machineId: string, target: MachineTarget): Promise<void> {
   const snapshot = useAllMachinesStore.getState().snapshots[machineId];
-  let paneId: string | undefined;
+  let paused: { kind: 'pane' | 'panel'; id: string } | undefined;
   if (target.kind === 'pane') {
     const mark = snapshot?.projects.flatMap(project => project.sessions).find(pane => pane.id === target.id)?.paused;
-    if (mark && pauseOffersResume(mark)) paneId = target.id;
+    if (mark && pauseOffersResume(mark)) paused = { kind: 'pane', id: target.id };
   } else if (target.kind === 'session') {
-    // A chat paused by itself doesn't show on its Session, and resuming one that runs changes nothing.
     const session = snapshot?.sessions.find(item => item.id === target.id);
-    if (session && (!session.move || session.move.state === 'moved')) paneId = session.internalSessionId;
+    if (session?.chatPaused) paused = { kind: 'panel', id: session.panelIds[session.agent] };
   }
-  if (paneId === undefined) return;
+  if (!paused) return;
   try {
     const { data } = await window.electronAPI.machines.read(machineId, 'remote:pwa-affordances');
     // An older Pane there leaves it out: opening starts nothing.
     if (decodeOptionalBoundary(data, opensResumingSchema)?.resumePausedOnOpen !== true) return;
-    const result = await answerFromMachine(machineId, { type: 'resume', target: { kind: 'pane', id: paneId } }, resumedSchema);
+    const result = await answerFromMachine(machineId, { type: 'resume', target: paused }, resumedSchema);
     if (!result.ok) throw new Error(result.message ?? 'Some tabs did not start.');
   } catch (error) {
     showActionError(`Could not resume ${target.name}`, error);

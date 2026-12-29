@@ -95,7 +95,11 @@ describe('opening something paused from its row in All machines', () => {
     const { useAllMachinesStore } = opened;
     const snapshot = {
       projects: [{ sessions: [{ id: 'cart', paused: mark }, { id: 'docs' }, { id: 'held', paused: { ...mark, by: 'move' } }] }],
-      sessions: [{ id: 'release', internalSessionId: 'release-chat', paused: mark }],
+      sessions: [
+        { id: 'release', internalSessionId: 'release-pane', agent: 'claude', panelIds: { claude: 'release-chat' }, paused: mark, chatPaused: true },
+        // Its chat runs beside a tab paused by hand; an older Pane doesn't say either way.
+        { id: 'running', internalSessionId: 'running-pane', agent: 'claude', panelIds: { claude: 'running-chat' }, paused: mark },
+      ],
     };
     useAllMachinesStore.setState(state => ({
       entries: state.entries.map(entry => ({ ...entry, active: entry.id === active })),
@@ -114,11 +118,11 @@ describe('opening something paused from its row in All machines', () => {
     expect(run).toHaveBeenCalledExactlyOnceWith('build', { type: 'resume', target: { kind: 'pane', id: 'cart' } });
   });
 
-  it('starts only the chat of a Session, never its Panes', async () => {
+  it('starts only the paused chat of a Session, never its Panes or the tabs beside the chat', async () => {
     const { openOnMachine, run } = await paused(true);
     await openOnMachine('build', { kind: 'session', id: 'release', name: 'Release' });
     await settled();
-    expect(run).toHaveBeenCalledExactlyOnceWith('build', { type: 'resume', target: { kind: 'pane', id: 'release-chat' } });
+    expect(run).toHaveBeenCalledExactlyOnceWith('build', { type: 'resume', target: { kind: 'panel', id: 'release-chat' } });
   });
 
   it('starts nothing where that machine\'s setting is off, or its Pane is too old to say', async () => {
@@ -130,11 +134,12 @@ describe('opening something paused from its row in All machines', () => {
     }
   });
 
-  it('starts nothing for a cursor resting on a row, a Pane that runs, or one a move stopped', async () => {
+  it('starts nothing for a cursor resting on a row, a Pane or a Session\'s chat that runs, or one a move stopped', async () => {
     const { openOnMachine, run } = await paused(true);
     await openOnMachine('build', { kind: 'session', id: 'release', name: 'Release' }, { quiet: true });
     await openOnMachine('build', pane('docs'));
     await openOnMachine('build', pane('held'));
+    await openOnMachine('build', { kind: 'session', id: 'running', name: 'Running' });
     await settled();
     expect(run).not.toHaveBeenCalled();
   });

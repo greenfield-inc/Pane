@@ -170,8 +170,9 @@ export type MachineCommand =
   | { type: 'pin'; target: MachineItemRef; pinned: boolean }
   /** `checked`: the person read what archiving this Pane would delete for good (`ARCHIVE_WOULD_LOSE_WORK`). */
   | { type: 'archive'; target: MachineItemRef; checked?: boolean }
-  /** Pause stops every tab of the Pane, or the Session's chat and Panes; resume restarts them. */
-  | { type: 'pause' | 'resume'; target: MachineItemRef }
+  /** Pause stops every tab of the Pane, or the Session's chat and Panes; resume restarts them, or one tab. */
+  | { type: 'pause'; target: MachineItemRef }
+  | { type: 'resume'; target: MachineItemRef | { kind: 'panel'; id: string } }
   | { type: 'rename'; target: MachineItemRef; name: string }
   /** `request` is the `CreateSessionRequest` that `sessions:create` takes. */
   | { type: 'create-pane'; request: object }

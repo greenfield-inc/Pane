@@ -10,12 +10,12 @@ import type { Session } from '../types/session';
 import { openResumes } from '../utils/pause';
 import { paneRowNotes, sessionRowNotes, type RowNote, type SessionRowFacts } from '../utils/rowNotes';
 
-/** Whether opening something paused on a computer starts it. Only the shown computer's setting is known here; the others start it unless theirs says otherwise. */
+/** Whether opening something paused on a computer is known to start it. Only the shown computer's setting is known here, so a row of another one doesn't promise it. */
 export function useOpensResuming(machineId?: string): boolean {
   const shown = useShownHostId();
   const resumes = useConfigStore(state => openResumes(state.config));
   const readOnly = useReadOnlyHost();
-  return machineId !== undefined && machineId !== shown ? true : resumes && !readOnly;
+  return (machineId === undefined || machineId === shown) && resumes && !readOnly;
 }
 
 /** A Session row's notes, with its approvals read from this computer or `machineId`. */

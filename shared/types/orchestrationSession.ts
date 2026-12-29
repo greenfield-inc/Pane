@@ -184,6 +184,11 @@ export interface OrchestrationSessionRecord {
   groupId?: string;
   /** Set while the Session's chat and every Pane in it are paused. Computed when read, never stored. */
   paused?: TerminalPausedMark;
+  /**
+   * True while the Session's own chat is paused and opening the Session may start it, whatever its Panes and
+   * the tabs beside it do. Computed when read, never stored. An older host leaves it out: opening starts nothing there.
+   */
+  chatPaused?: true;
   /** When someone last opened the Session, on the desktop or a phone (its chat Pane's last view). Computed when read, never stored. */
   openedAt?: string;
   /**

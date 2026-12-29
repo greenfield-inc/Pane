@@ -2415,11 +2415,14 @@ export class OrchestrationSessionManager extends EventEmitter {
     const launchCommandIgnored = named && effectiveProfile && named !== effectiveProfile.ref
       ? { ref: named, next: switchProfileCommand(record.id, named) } : undefined;
     const lead = panelManager.getPanel(record.panelIds[record.agent]);
+    const chatMark = lead && (pausedMarkOf(lead) ?? chatPausedMarkOf(lead));
+    // Only a move starts what it stopped again.
+    const chatPaused = chatMark && chatMark.by !== 'move' ? true as const : undefined;
     const refused = lead?.type === 'terminal' ? this.terminalProfileRefusal(record, lead) : undefined;
     const terminalLead = lead?.type === 'terminal' ? (refused ? { refused: `Its lead runs in a terminal and ${refused}.` } : {}) : undefined;
     const ownCheckBack = Object.values(record.panelIds).map(panelId => claudeCheckBacks.of(panelId)).filter(item => item !== undefined).sort((first, second) => first.at - second.at)[0];
     const checkBack = ownCheckBack ? { at: new Date(ownCheckBack.at).toISOString(), ...(ownCheckBack.reason && { reason: ownCheckBack.reason }) } : undefined;
-    const computed = { openedAt, agentProfileChanged, agentProfileGone, effectiveProfile, launchCommandIgnored, terminalLead, checkBack, ...(record.triggers && { triggers: record.triggers.map(trigger => computedTrigger(trigger, Date.now())) }) };
+    const computed = { openedAt, chatPaused, agentProfileChanged, agentProfileGone, effectiveProfile, launchCommandIgnored, terminalLead, checkBack, ...(record.triggers && { triggers: record.triggers.map(trigger => computedTrigger(trigger, Date.now())) }) };
     let latest: TerminalPausedMark | undefined;
     for (const paneId of this.pausablePaneIdsOf(record)) {
       const mark = paneId === record.internalSessionId ? this.ownPanePausedMark(record) : this.sessionManager.getSession(paneId)?.paused;

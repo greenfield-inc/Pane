@@ -44,7 +44,7 @@ import { PopoverButton, TerminalPopover } from './terminal/TerminalPopover';
 import { cn } from '../utils/cn';
 import { SessionName } from './SessionName';
 import { SessionActivityDot, SessionActivitySummary, SessionWorkingSpinner } from './SessionActivity';
-import { usePaneRowState, usePanesAsk } from '../hooks/useAgentStatus';
+import { usePaneRowState, usePanesRowState } from '../hooks/useAgentStatus';
 import { useOpensResuming, useSessionRowNotes } from '../hooks/useRowNotes';
 import { notesAreBold, spokenRow } from '../utils/rowNotes';
 import { RowNoteIcons, RowNoteLines, RowNotesTooltip } from './RowNotes';
@@ -61,8 +61,6 @@ import { useMoveToHostBlockedReason } from '../hooks/useMoveToHostBlockedReason'
 import { useOnlyChatTabs } from '../hooks/useOnlyChatTabs';
 import { showActionError } from '../stores/errorStore';
 import { resumeIfOpenResumes, runPauseAction, setPaused, type PauseTarget } from '../utils/pause';
-import { usePanelStore } from '../stores/panelStore';
-import { panePausedMark } from '../../../shared/types/panels';
 import { SessionProfileMenuItems } from './SessionProfileMenu';
 import type { ProfileSwitchChoice } from '../utils/sessionProfileSwitch';
 import { profileChangeBlockedReason, shownProfileHost, type SessionProfileHost } from '../utils/sessionProfileHost';
@@ -74,9 +72,9 @@ import { switchMark } from '../../../shared/switchMarks';
 
 /** What a Session of the computer this window shows says on its row, from this window's stores. */
 function useLocalSessionNotes(session: OrchestrationSessionSummary, paneIds: readonly string[], folded: boolean, profiles: boolean) {
-  const asks = usePaneRowState(session.internalSessionId).activity === 'question';
-  const paneAsks = usePanesAsk(paneIds) && folded;
-  return useSessionRowNotes({ session, profiles, asks, paneAsks, opensResuming: useOpensResuming() });
+  const own = usePaneRowState(session.internalSessionId);
+  const panes = usePanesRowState(paneIds);
+  return useSessionRowNotes({ session, profiles, own, foldedPanes: folded ? panes : undefined, opensResuming: useOpensResuming() });
 }
 
 /** A row's count, from this window's stores. */
@@ -445,14 +443,9 @@ export function OrchestrationSessionNav({
     return () => window.removeEventListener('orchestration-sessions-changed', handleSessionsChanged);
   }, [refresh]);
 
-  /** A person opened this Session: its chat starts, unless Settings says otherwise. Its Panes stay paused. */
+  /** A person opened this Session: its paused chat starts, unless Settings says otherwise. Its Panes and the tabs beside the chat stay paused. */
   const resumeChatOnOpen = useCallback((session: OrchestrationSessionSummary) => {
-    // Only the move starts a Session it stopped again.
-    if (session.move && session.move.state !== 'moved') return;
-    const chatPanels = usePanelStore.getState().getSessionPanels(session.internalSessionId);
-    // Unloaded chat tabs may be paused; resuming a chat that is running changes nothing.
-    const chatPaused = Boolean(session.paused) || chatPanels.length === 0 || panePausedMark(chatPanels) !== undefined;
-    resumeIfOpenResumes({ kind: 'pane', id: session.internalSessionId }, chatPaused);
+    resumeIfOpenResumes({ kind: 'panel', id: session.panelIds[session.agent] }, session.chatPaused);
   }, []);
 
   const openSession = useCallback(async (sessionId: string) => {

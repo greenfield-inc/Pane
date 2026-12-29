@@ -91,7 +91,7 @@ it('marks a tab that couldn\'t start in gray, and never in bold', async () => {
   act(() => usePanelStore.setState({ agentStatus: { tab: 'blocked' }, agentStatusSession: { tab: 'feature' }, couldNotStart: { tab: 'Claude isn\'t signed in.' } }));
   expect(featurePane()?.querySelector('.font-semibold')).toBeNull();
   expect(featurePane()?.querySelector('[data-testid="row-icon-could-not-start"]')).toBeTruthy();
-  expect(container.querySelector('[aria-label^="Feature. A tab couldn’t start: Claude isn\'t signed in."]')).toBeTruthy();
+  expect(container.querySelector('[aria-label^="Feature. An agent in it isn’t running: Claude isn\'t signed in."]')).toBeTruthy();
 });
 
 it('leaves a paused Pane\'s row as it is, and says so in its name', async () => {

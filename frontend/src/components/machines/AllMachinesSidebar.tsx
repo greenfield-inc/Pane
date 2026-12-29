@@ -65,6 +65,7 @@ import { DropLine, useRowReorder, type ReorderList, type RowReorder } from '../.
 import { cn } from '../../utils/cn';
 import { useOpensResuming, useSessionRowNotes } from '../../hooks/useRowNotes';
 import { memberNote, notesAreBold, paneRowNotes, spokenRow, type RowNote } from '../../utils/rowNotes';
+import { panesRowState } from '../../utils/paneRowState';
 import { RowNoteIcons, RowNotesTooltip } from '../RowNotes';
 import { paneWaitingCount, useNotifyStore } from '../../stores/notifyStore';
 import { usePanelStore } from '../../stores/panelStore';
@@ -521,8 +522,8 @@ function SessionRow({ row, group, active, expanded, onToggle, onMenu, renderPane
     session,
     machineId: machine.id,
     profiles,
-    asks: row.asks,
-    paneAsks: !expanded && row.members.some(member => member.row?.state.activity === 'question'),
+    own: row.own,
+    foldedPanes: expanded ? undefined : panesRowState(row.members.flatMap(member => member.row?.state ?? [])),
     opensResuming: useOpensResuming(machine.id) && !machine.readOnly,
     ...useMachineNotes(machine, row.outage),
   });

@@ -4189,6 +4189,14 @@ describe('OrchestrationSessionManager', () => {
       panelManager.commitChatTab(created.panel.id, { ...state, paused: mark });
       expect(find(await fixture.manager.list())?.paused).toEqual(mark);
 
+      expect(find(await fixture.manager.list())?.chatPaused).toBe(true);
+      // The chat alone, beside a running shell: the Session is awake, and opening it still starts the chat.
+      pane.paused = undefined;
+      expect(find(await fixture.manager.list())).toMatchObject({ paused: undefined, chatPaused: true });
+      panelManager.commitChatTab(created.panel.id, { ...state, paused: { ...mark, by: 'move' } });
+      expect(find(await fixture.manager.list())?.chatPaused).toBeUndefined();
+      pane.paused = mark;
+
       // A message woke the chat: its start cleared the chat's mark; the shell stays paused.
       panelManager.commitChatTab(created.panel.id, { ...state, paused: undefined, resumedAt: '2026-12-16T21:00:00.000Z' });
       expect(find(await fixture.manager.list())?.paused).toBeUndefined();
@@ -4196,7 +4204,7 @@ describe('OrchestrationSessionManager', () => {
       // Pausing the Session again afterwards reads as paused once more.
       const again = { at: '2026-12-16T22:00:00.000Z', by: 'manual' as const };
       pane.paused = again;
-      expect(find(await fixture.manager.list())?.paused).toEqual(again);
+      expect(find(await fixture.manager.list())).toMatchObject({ paused: again, chatPaused: undefined });
     } finally {
       Object.assign(fixture.configManager.getConfig(), { chatTabsEnabled: false });
     }

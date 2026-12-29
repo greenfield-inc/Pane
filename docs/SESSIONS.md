@@ -2434,7 +2434,8 @@ open wakes that chat, the Session reads as awake again, even while terminal
 tabs beside the chat stay paused. Resting the sidebar
 cursor on it shows it without resuming it; Enter or a click resumes it.
 Opening a paused Pane from its row starts its paused tabs, and opening a Session
-starts only its chat, unless Settings > Pause has that off.
+starts only its chat, when that is paused, never the tabs beside it, unless
+Settings > Pause has that off.
 A paused terminal tab stays stopped through clicks, app restarts and updates until
 `runpane panels resume --panel <panel-id>`, `runpane panes resume --pane
 <pane-id> --yes` or `runpane sessions resume --session <session-id>` restarts

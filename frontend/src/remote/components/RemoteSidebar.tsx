@@ -9,7 +9,7 @@ import { SessionActivityDot, SessionActivitySummary } from '../../components/Ses
 import { SessionApprovalsCount } from '../../components/approvals/ApprovalsCount';
 import { PaneRowMarks, RowNoteIcons } from '../../components/RowNotes';
 import { SessionName } from '../../components/SessionName';
-import { usePaneRowState, usePanesAsk } from '../../hooks/useAgentStatus';
+import { usePaneRowState, usePanesRowState } from '../../hooks/useAgentStatus';
 import { useLocalPaneNotes, useSessionRowNotes } from '../../hooks/useRowNotes';
 import { notesAreBold, spokenRow, type RowNote } from '../../utils/rowNotes';
 import { cn } from '../../utils/cn';
@@ -418,9 +418,9 @@ function SessionOpenButton({ session, name, paneIds, folded, opensResuming, onOp
   opensResuming: boolean;
   onOpen: () => void;
 }) {
-  const asks = usePaneRowState(session.internalSessionId).activity === 'question';
-  const paneAsks = usePanesAsk(paneIds) && folded;
-  const notes = useSessionRowNotes({ session, profiles: false, asks, paneAsks, opensResuming });
+  const own = usePaneRowState(session.internalSessionId);
+  const panes = usePanesRowState(paneIds);
+  const notes = useSessionRowNotes({ session, profiles: false, own, foldedPanes: folded ? panes : undefined, opensResuming });
   return (
     <button
       type="button"
