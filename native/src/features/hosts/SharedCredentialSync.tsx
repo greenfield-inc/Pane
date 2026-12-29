@@ -3,7 +3,7 @@ import { AppState } from 'react-native';
 
 import { syncSharedCredentials, type SharedCredentialHost, type SharedCredentials } from '@shared/types/sharedCredentials';
 
-import { isReadOnlyProfile } from '@/auth/access';
+import { isPersonalProfile, isReadOnlyProfile } from '@/auth/access';
 import { useHostsStore } from '@/auth/hostsStore';
 import { createDaemonClient } from '@/daemon/createClient';
 import { requestPushRegistration } from '@/features/notifications/usePushSetup';
@@ -17,9 +17,8 @@ let pending = false;
 const AFTER_RETURN_MS = 3_000;
 
 /**
- * Copies the newest integration keys between every host this phone has saved.
- * The phone relays keys and keeps no copy. Hosts too old to share keys, out of
- * reach, or owned by someone else are skipped until a later sync.
+ * Copies the newest integration keys between your full-access computers.
+ * The phone relays keys and keeps no copy. Offline hosts catch up on the next sync.
  */
 export function requestSharedCredentialSync(): void {
   if (timer) clearTimeout(timer);
@@ -38,7 +37,7 @@ async function run(): Promise<void> {
   try {
     // A computer reached over Tailscale shares keys only with its owner and refuses everyone else;
     // one this phone is paired Read only with neither gives nor takes any.
-    const profiles = useHostsStore.getState().profiles.filter(profile => !isReadOnlyProfile(profile));
+    const profiles = useHostsStore.getState().profiles.filter(profile => isPersonalProfile(profile) && !isReadOnlyProfile(profile));
     if (profiles.length < 2) return;
     const hosts = profiles.map((profile): SharedCredentialHost => {
       const client = createDaemonClient(profile);

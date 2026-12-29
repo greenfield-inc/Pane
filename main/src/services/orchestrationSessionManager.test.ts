@@ -387,7 +387,7 @@ describe('OrchestrationSessionManager', () => {
     };
     const terminal = testAccess<LaunchCommandAccess>(new TerminalPanelManager());
     expect(terminal.resolveCliLaunchCommand(reopened.panel.id, command ?? '', reopened.panel.state.customState ?? {}).commandToRun)
-      .toContain('codex --yolo -c agents.x=1 --model gpt-6-sol resume "saved-codex-thread"');
+      .toContain('codex -c project_doc_max_bytes=2147483647 --yolo -c agents.x=1 --model gpt-6-sol resume "saved-codex-thread"');
 
     // The person's own command wins: Pane adds nothing to it.
     for (const model of ['$(touch /tmp/x)', '`id`', 'opus"; id; "', 'opus\nid', 'a b', '%PATH%', '--help']) {

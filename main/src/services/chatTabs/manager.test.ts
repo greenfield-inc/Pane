@@ -13,6 +13,7 @@ import { boundary, decodeBoundary } from '../../../../shared/validation/boundary
 import type { PanelAgentStatusEvent } from '../../../../shared/types/agentStatus';
 import { ChatTabManager, type ChatTabLauncher, type ChatTabManagerOptions, type ChatTabStore } from './manager';
 import { ChatTabNotifyBridge } from './notifyBridge';
+import * as runtimeModule from './runtime';
 import { ChatTabRuntime } from './runtime';
 import { ChatTabViewer } from '../../../../shared/chatTabViewer';
 import { runpaneWaits } from '../agentStatus/midTurn';
@@ -477,6 +478,47 @@ describe('chat tab manager', () => {
     await expect.poll(() => after.manager.receipt('busy', 'c')?.state).toBe('completed');
     expect(store.state('busy')?.acpSessionId).toBe(busySession);
     expect(replyText(after.manager.view('busy'))).toContain('You said: next');
+  });
+
+  it('fails an interrupted delivery and drains the next message before the old prompt settles', async () => {
+    let finish!: () => void;
+    const exits = vi.spyOn(ChatTabRuntime.prototype, 'exitsWithin').mockImplementation(() =>
+      new Promise(resolve => { finish = () => resolve(true); }));
+    cleanup.push(() => { exits.mockRestore(); });
+    const { manager, store, directory } = harness();
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    manager.send('p1', { operationId: 'a', text: 'crash' });
+    manager.send('p1', { operationId: 'b', text: 'next' });
+    await expect.poll(() => manager.view('p1').status).toBe('stopped');
+    expect(manager.receipt('p1', 'a')?.state).toBe('failed');
+    await manager.restart('p1');
+    await expect.poll(() => manager.receipt('p1', 'b')?.state).toBe('completed');
+    finish();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(manager.view('p1').status).toBe('idle');
+    expect(replyText(manager.view('p1'))).toContain('You said: next');
+  });
+
+  it('ignores updates from a closed tab even when they would spill to disk', async () => {
+    const Runtime = ChatTabRuntime;
+    let update!: runtimeModule.ChatTabRuntimeOptions['onUpdate'];
+    const create = vi.spyOn(runtimeModule, 'ChatTabRuntime').mockImplementation(options => {
+      update = options.onUpdate;
+      return new Runtime(options);
+    });
+    cleanup.push(() => { create.mockRestore(); });
+    const { manager, store, directory } = harness(undefined, {}, undefined, { windowMessages: 1 });
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    const append = (messageId: string) => update({ sessionUpdate: 'user_message_chunk', messageId, content: { type: 'text', text: messageId } });
+    append('one');
+    append('two');
+    const files = () => readdirSync(path.join(directory, 'spool'), { recursive: true }).filter(file => String(file).endsWith('transcript.jsonl'));
+    expect(files()).toHaveLength(1);
+    await manager.close('p1', async () => store.remove('p1'));
+    append('late');
+    expect(files()).toEqual([]);
   });
 
   it('shows a stopped state with Restart when the agent dies, and Restart resumes the conversation', async () => {
@@ -1079,8 +1121,8 @@ describe('chat tab manager', () => {
   it('closes the tab\'s approval in Notify when the tab is closed (review F-29)', async () => {
     const settled: Array<[string, string]> = [];
     const bridge = new ChatTabNotifyBridge({
-      queue: { ask: () => new Promise(() => undefined), settle: (id, summary) => settled.push([id, summary]) },
-      enabled: () => true, source: () => ({ name: 'pane', agent: 'Claude' }), answerPermission: () => undefined, answerQuestion: () => undefined,
+      queue: { ask: () => new Promise(() => undefined), withdraw: () => undefined, settle: (id, summary) => settled.push([id, summary]) },
+      enabled: () => true, source: () => ({ name: 'pane', agent: 'Claude' }), sendMessage: () => undefined, answerPermission: () => undefined, answerQuestion: () => undefined,
     });
     const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, { onView: view => bridge.observe(view), onClosed: panelId => bridge.forget(panelId) });
     store.add('p1', newTab(directory));

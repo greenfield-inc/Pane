@@ -31,8 +31,12 @@ const attachmentsSchema = boundary.array(boundary.string);
 
 function pointerOf(row: MessageRow): MessagePointer | null {
   if (!row.prompt_file) return null;
-  const attachments = row.prompt_attachments ? decodeBoundary(JSON.parse(row.prompt_attachments), attachmentsSchema) : [];
-  return { promptFile: row.prompt_file, attachments };
+  try {
+    const attachments = row.prompt_attachments ? decodeBoundary(JSON.parse(row.prompt_attachments), attachmentsSchema) : [];
+    return { promptFile: row.prompt_file, attachments };
+  } catch {
+    return { promptFile: row.prompt_file, attachments: [] };
+  }
 }
 type MessageRow = ReturnType<typeof rowSchema.decode>;
 

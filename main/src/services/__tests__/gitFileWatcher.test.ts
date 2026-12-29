@@ -339,14 +339,61 @@ describe('GitFileWatcher pure logic', () => {
       expect(emits).toEqual([]);
     });
 
-    it('degrades to git status polling when the in-distro watcher dies', async () => {
+    it('keeps batches and failures with the child that produced them', async () => {
+      buildWsl();
+      const files = vi.fn();
+      const refresh = vi.fn();
+      watcher.on('files-changed', files);
+      watcher.on('needs-refresh', refresh);
+      await watcher.startWatching('s1', '/old');
+      child.stdout.emit('data', 'old.txt\n');
+      await vi.advanceTimersByTimeAsync(50);
+      const next = Object.assign(new EventEmitter(), { stdout: makeStream(), stderr: makeStream(), kill: vi.fn() });
+      spawnMock.mockReturnValueOnce(next);
+      await watcher.startWatching('s1', '/new');
+      child.emit('error', new Error('late'));
+      child.stdout.emit('data', 'late.txt\n');
+      next.stdout.emit('data', 'new.txt\n');
+      await vi.advanceTimersByTimeAsync(50);
+      expect(files).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(50);
+      expect(files).toHaveBeenCalledWith('s1', ['new.txt']);
+      expect(refresh).not.toHaveBeenCalled();
+    });
+
+    it('invalidates files on fallback even when the status stays unchanged', async () => {
+      buildWsl(() => ' M draft.txt\n');
+      const files = vi.fn();
+      watcher.on('files-changed', files);
+      await watcher.startWatching('s1', '/home/me/repo');
+      child.stdout.emit('data', 'draft.txt\n');
+      await vi.advanceTimersByTimeAsync(50);
+      child.emit('exit', 1, null);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(files).toHaveBeenCalledWith('s1', null);
+    });
+
+    it('refreshes during sustained WSL writes', async () => {
+      buildWsl();
+      const refresh = vi.fn();
+      watcher.on('needs-refresh', refresh);
+      await watcher.startWatching('s1', '/home/me/repo');
+      for (let i = 0; i < 5; i++) {
+        child.stdout.emit('data', 'busy.txt\n');
+        await vi.advanceTimersByTimeAsync(1000);
+      }
+      expect(refresh).toHaveBeenCalledOnce();
+    });
+
+    it.each(['exit', 'error'])('degrades to git status polling on child %s', async event => {
       let status = '';
       buildWsl((command) => (command.startsWith('git status') ? status : ''));
       const emits: string[] = [];
       watcher.on('needs-refresh', (sid: string) => emits.push(sid));
       await watcher.startWatching('s1', '/home/me/repo');
 
-      child.emit('exit', 1, null);
+      if (event === 'error') child.emit('error', new Error('spawn failed'));
+      else child.emit('exit', 1, null);
       await vi.advanceTimersByTimeAsync(0);
       expect(internals.watchedSessions.get('s1')?.mode).toBe('polling');
       expect(emits).toEqual(['s1']);

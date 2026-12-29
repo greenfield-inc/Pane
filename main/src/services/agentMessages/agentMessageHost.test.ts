@@ -18,6 +18,7 @@ function partial<Contract>(value: Partial<Contract>): Contract {
 type TerminalSnapshot = NonNullable<ReturnType<typeof terminalPanelManager.getTerminalSnapshot>>;
 
 let db: Database.Database;
+let host: ReturnType<typeof createAgentMessageHost>;
 let service: AgentMessageService;
 let typed: string[];
 let resumed: string[];
@@ -67,10 +68,29 @@ beforeEach(() => {
     sessionManager: partial<AppServices['sessionManager']>({ getSession: () => undefined }),
   });
   db = new Database(':memory:');
-  service = new AgentMessageService(new AgentMessageStore(db), createAgentMessageHost(services, commands));
+  host = createAgentMessageHost(services, commands);
+  service = new AgentMessageService(new AgentMessageStore(db), host);
   service.beginMessage({ callerPanelId: 'sender', receiverPanelId: 'worker', body: 'Is the API frozen?' });
 });
 afterEach(() => { vi.restoreAllMocks(); db.close(); });
+
+it('checks the destination again after reading the foreground agent', async () => {
+  let wanted = true;
+  vi.mocked(terminalPanelManager.readForegroundAgent).mockImplementationOnce(async () => {
+    wanted = false;
+    return true;
+  });
+  expect(await host.typeIntoTab('sender', 'reply', () => wanted, false)).toBe('busy');
+  expect(typed).toEqual([]);
+});
+
+it('keeps the prompt and the rest of the inbox readable with damaged attachment data', () => {
+  db.exec("UPDATE agent_messages SET prompt_file = 'work.md', prompt_attachments = '[' WHERE number = 1");
+  service.beginMessage({ callerPanelId: 'sender', receiverPanelId: 'worker', body: 'Follow up' });
+  expect(new AgentMessageStore(db).list()).toMatchObject([
+    { body: 'Follow up' }, { pointer: { promptFile: 'work.md', attachments: [] } },
+  ]);
+});
 
 const reply = () => service.reply({ to: 1, body: 'Yes', callerPanelId: 'worker' });
 

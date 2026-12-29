@@ -2,6 +2,12 @@ import { useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { isMac } from '../utils/platformUtils';
 import { clickSelection, type RowSelection } from '../utils/sessionReorder';
 
+const CLEAR_ROWS = 'pane:clear-row-selection';
+
+export function clearSidebarRowSelection(): void {
+  window.dispatchEvent(new Event(CLEAR_ROWS));
+}
+
 /**
  * Shift- and ⌘-click (Ctrl off a Mac) selection of sidebar rows, to drag several together. Esc, a
  * plain click or a finished drop clears it.
@@ -19,6 +25,12 @@ export function useRowSelection<List extends string>(firstList: List) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [hasSelection]);
+
+  useEffect(() => {
+    const reset = () => setSelection({ list: firstList, ids: [], anchor: null });
+    window.addEventListener(CLEAR_ROWS, reset);
+    return () => window.removeEventListener(CLEAR_ROWS, reset);
+  }, [firstList]);
 
   const isSelected = (list: List, id: string) => selection.list === list && selection.ids.includes(id);
 

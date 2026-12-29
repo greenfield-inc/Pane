@@ -55,7 +55,9 @@ export class FileSearch {
       const entries = await this.entries(root, folder, !wanted || options.fresh === true);
       if (stale()) return [];
       const candidates = wanted ? await ranked(entries, wanted, limit + SPARE, mode, stale) : topLevel(entries, limit + SPARE);
-      return candidates && !stale() ? await inside(root, candidates, limit) : [];
+      if (!candidates || stale()) return [];
+      const files = await inside(root, candidates, limit);
+      return stale() ? [] : files;
     } finally {
       if (!stale()) this.newest.delete(kind);
     }

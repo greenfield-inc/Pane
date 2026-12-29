@@ -3,6 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { databaseService } from '../database';
 import { panelManager } from '../panelManager';
 import type { ToolPanel } from '../../../../shared/types/panels';
 import { journalAgentReport, normalizeAgentReport } from '../agentReport';
@@ -188,6 +189,17 @@ describe("a blocked report's own buttons (--choices, --questions)", () => {
       expect(() => workerCard(withFiles(['pane://open?pane=worker&panel=closed-tab']), 'Q-4: Sign in to Stripe?')).toThrow('closed-tab is no longer a tab of Pane worker');
       // A Pane this computer doesn't hold: a tab on another machine, as --links takes it.
       expect(workerCard(withFiles(['pane://open?pane=remote&panel=remote-tab']), 'Q-4: Sign in to Stripe?').links).toEqual([{ label: 'Pane tab', panel: 'remote-tab', pane: 'remote', url: 'pane://open?pane=remote&panel=remote-tab' }]);
+    });
+
+    it('rejects and later omits a main action after the last tab closed', () => {
+      tabs();
+      vi.mocked(panelManager.getPanelsForSession).mockReturnValue([]);
+      vi.spyOn(databaseService, 'getSession').mockReturnValue({
+        id: 'worker', name: 'Worker', status: 'running', initial_prompt: '', worktree_name: '', worktree_path: '', created_at: '', updated_at: '',
+      });
+      const actIn = { pane: 'worker', panel: 'closed', label: 'Review' };
+      expect(() => workerCard(status, 'Ready?', { actIn })).toThrow('no longer a tab');
+      expect(mainTabLink(workerCard(status, 'Ready?', { actIn, quietly: true }).links)).toBeUndefined();
     });
 
     it('is refused when it names no tab, never read as a file', () => {

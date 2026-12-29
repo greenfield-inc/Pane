@@ -186,6 +186,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     store.clearActivationRequest(mainRepoSessionId);
     if (store.panels[mainRepoSessionId]?.some(p => p.id === activationRequest.panelId)) {
       setActivePanelInStore(mainRepoSessionId, activationRequest.panelId);
+      void panelApi.setActivePanel(mainRepoSessionId, activationRequest.panelId).catch(error => {
+        console.warn('[ProjectView] Failed to save the active tab:', error);
+      });
     }
   }, [activationRequest, mainRepoSessionId, restoredSessionId, setActivePanelInStore]);
   

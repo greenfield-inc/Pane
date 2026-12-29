@@ -36,6 +36,15 @@ describe('NotifyQueue moving a Session\'s approvals', () => {
     vi.useRealTimers();
   });
 
+  it('settles an already cancelled resume without dropping a held card', async () => {
+    const { queue, item } = machine('mini');
+    void queue.ask({ question: ask('Q-5: ship?'), source: orchestrator });
+    const [id] = queue.snapshot().queue;
+    queue.holdForMove('m1', [id], ['orch']);
+    expect(await queue.ask({ resume: id, source: orchestrator }, AbortSignal.abort())).toMatchObject({ waiting: true, id });
+    expect(item(id)?.state).toBe('waiting');
+  });
+
   it('a held card outlives its tab stopping, moves, and its answer on the other machine reaches the moved tab', async () => {
     const a = machine('mini');
     const b = machine('studio');

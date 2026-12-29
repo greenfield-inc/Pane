@@ -166,7 +166,7 @@ export async function scanStorage(deps: InventoryDeps): Promise<StorageInventory
         }
         if (isBusy) return;
         const gone = owner?.archived;
-        const idle = now - result.newestMs >= AGENT_TEMP_IDLE_MS;
+        const idle = result.complete && now - result.newestMs >= AGENT_TEMP_IDLE_MS;
         if (!gone && !idle) return;
         items.push({
           id: `agent-temp:${full}`, kind: 'agent-temp', tier: 2, path: full, sizeBytes: result.totalBytes, modifiedAt: result.newestMs,
@@ -221,7 +221,7 @@ export async function scanStorage(deps: InventoryDeps): Promise<StorageInventory
         if (unregistered && born <= archived.updatedAt && await hasNoGitEntry(full) && !await busy(full)) {
           size({ path: full }, result => {
             if (!result.exists || result.totalBytes === 0) return;
-            const idle = now - result.newestMs >= ORPHAN_IDLE_MS;
+            const idle = result.complete && now - result.newestMs >= ORPHAN_IDLE_MS;
             items.push(idle
               ? { id: `orphaned-worktree-folder:${full}`, kind: 'orphaned-worktree-folder', tier: 2, path: full, sizeBytes: result.totalBytes, modifiedAt: result.newestMs, sessionId: archived.id, projectPath: archived.projectPath,
                 reason: `Left behind when the worktree of ${archived.name}, which is archived, could not be fully removed. Git no longer lists it and it holds no checkout. Its branch stays.` }
@@ -310,6 +310,7 @@ export async function recheckItem(item: ReclaimItem, deps: RecheckDeps): Promise
   if (item.kind === 'agent-temp' && !item.sessionId) {
     const [result] = await (deps.measure ?? measureSizes)([{ path: item.path }]);
     if (!result?.exists) return 'It is already gone.';
+    if (!result.complete) return 'Pane could not check every file in the folder.';
     if (deps.now() - result.newestMs < AGENT_TEMP_IDLE_MS) return 'Something in it changed in the last 2 days.';
   } else if (!(await lstat(item.path).then(() => true, () => false))) {
     return 'It is already gone.';
@@ -353,6 +354,7 @@ export async function recheckItem(item: ReclaimItem, deps: RecheckDeps): Promise
       if (worktrees.some(entry => archivePathKey(entry.path) === key)) return 'Git shows it as a worktree now.';
       const [result] = await (deps.measure ?? measureSizes)([{ path: item.path }]);
       if (!result?.exists) return 'It is already gone.';
+      if (!result.complete) return 'Pane could not check every file in the folder.';
       return deps.now() - result.newestMs < ORPHAN_IDLE_MS ? 'Something in it changed in the last day.' : null;
     }
     default:

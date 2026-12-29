@@ -201,6 +201,7 @@ function SessionWorkspace() {
   const sessions = useOrchestrationSessionStore(state => state.sessions);
   const selectedSessionId = useOrchestrationSessionStore(state => state.selectedSessionId);
   const selectionRevision = useOrchestrationSessionStore(state => state.selectionRevision);
+  const hostRevision = useOrchestrationSessionStore(state => state.hostRevision);
   const select = useOrchestrationSessionStore(state => state.select);
   // The sidebar cursor's Session shows in the focused tile only, and is never saved into the layout (T-87).
   const cursorSessionId = useOrchestrationSessionStore(state => state.cursorSessionId);
@@ -226,9 +227,12 @@ function SessionWorkspace() {
   }, [select]);
   /** A select the layout makes on its own; it never replaces the Session a machine switch landed on. */
   const selectAutomatically = useCallback((sessionId: string) => {
-    if (sessionId === useOrchestrationSessionStore.getState().selectedSessionId) return;
+    // A create or click can land before React cleans up the previous layout read.
+    const current = useOrchestrationSessionStore.getState();
+    if (current.hostRevision !== hostRevision || current.selectionRevision !== selectionRevision) return;
+    if (sessionId === current.selectedSessionId) return;
     void select({ sessionId }, { automatic: true }).catch(() => undefined);
-  }, [select]);
+  }, [hostRevision, select, selectionRevision]);
 
   useReadWhileShown(sessions.find(session => session.id === selectedSessionId));
 

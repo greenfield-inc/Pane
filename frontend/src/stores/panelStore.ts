@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import { PanelStore } from '../types/panelStore';
 import { ToolPanel } from '../../../shared/types/panels';
-import { rollupSessionAgentState } from '../../../shared/utils/agentStatus';
+import { agentRollups, rollupSessionAgentState } from '../../../shared/utils/agentStatus';
 import { cancelPanelUploads } from '../hooks/useHostUploads';
 import { cancelChatCopies } from '../components/chatTab/chatAttachments';
 
@@ -256,3 +256,10 @@ export const usePanelStore = create<PanelStore>()(
     getFocusedGroupId: (sessionId) => get().focusedGroupIds[sessionId],
   }))
 );
+
+// Build once before row subscriptions run, including direct snapshot replacements on host switch.
+usePanelStore.subscribe((state, previous) => {
+  if (state.agentStatus !== previous.agentStatus || state.agentStatusSession !== previous.agentStatusSession) {
+    agentRollups(state.agentStatus, state.agentStatusSession);
+  }
+});

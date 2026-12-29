@@ -14,6 +14,20 @@ const item = (id: string, extra: Partial<NotifyItem> = {}): NotifyItem =>
   ({ id, ui: 'approve', title: id, source: { name: 'x', agent: 'Claude', session: launch }, state: 'waiting', createdAt: 1, ...extra });
 
 describe('Approvals counts', () => {
+  it('reads waiting items once across sidebar rows', () => {
+    const question = item('q', { source: { name: 'x', agent: 'Claude', session: launch, paneId: 'p' } });
+    const source = vi.fn(() => question.source);
+    const snapshot = withItems({ ...question, get source() { return source(); } });
+    expect(sessionWaitingCount(snapshot, launch.id)).toBe(1);
+    expect(paneWaitingCount(snapshot, 'p', 'local')).toBe(1);
+    source.mockClear();
+    for (let i = 0; i < 100; i++) {
+      expect(sessionWaitingCount(snapshot, String(i))).toBe(0);
+      expect(paneWaitingCount(snapshot, String(i), 'local')).toBe(0);
+    }
+    expect(source).not.toHaveBeenCalled();
+  });
+
   it("counts a Session's waiting items, its fallback items included, and not answers in their Undo hold", () => {
     const snapshot = withItems(
       item('orchestrator', { source: { name: 'Launch', agent: 'Claude', session: { ...launch, orchestrator: true } } }),
@@ -95,6 +109,7 @@ describe('Approvals counts', () => {
       item('elsewhere', { todo: { number: 15, title: 'Cadence' }, machineId: 'studio' }),
     );
     // Another machine's T-15 is its own to-do (T-51): it counts on that machine's scope only.
+    expect(sessionWaitingCount(snapshot, launch.id, scope)).toBe(4);
     expect(todosWaitingCount(snapshot, scope)).toBe(3);
     expect(todosWaitingCount(snapshot, { machineId: 'studio', sessionIds: new Set(), todoKeys: new Set([todoKey('studio', 15)]) })).toBe(1);
     expect(todosWaitingCount(snapshot, EMPTY_TODO_SCOPE)).toBe(0);

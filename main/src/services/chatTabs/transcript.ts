@@ -465,10 +465,25 @@ export class ChatTranscript {
     if (start >= end) return [];
     const first = this.offsets[start];
     const last = this.offsets[end - 1];
-    const buffer = Buffer.alloc(last.at + last.length - first.at);
-    const descriptor = openSync(this.options.spoolFile, 'r');
-    try { readSync(descriptor, buffer, 0, buffer.length, first.at); } finally { closeSync(descriptor); }
-    return buffer.toString('utf8').split('\n').filter(Boolean).map(line => decodeBoundary(JSON.parse(line), chatMessageSchema));
+    const messages: AgentChatMessage[] = [];
+    try {
+      const buffer = Buffer.alloc(last.at + last.length - first.at);
+      const descriptor = openSync(this.options.spoolFile, 'r');
+      let bytes: number;
+      try { bytes = readSync(descriptor, buffer, 0, buffer.length, first.at); }
+      finally { closeSync(descriptor); }
+      for (let index = start; index < end; index++) {
+        const { at, length } = this.offsets[index];
+        const from = at - first.at;
+        if (from + length > bytes) break;
+        try {
+          messages.push(decodeBoundary(JSON.parse(buffer.toString('utf8', from, from + length)), chatMessageSchema));
+        } catch { /* The next message has its own offset. */ }
+      }
+    } catch (error) {
+      console.warn(`[ChatTabs] Could not read older messages for ${this.panelId}: ${String(error)}`);
+    }
+    return messages;
   }
 
   /** Best-effort: a spool file left behind is only wasted space, and the next start replaces it, so it never stops a tab from closing. */

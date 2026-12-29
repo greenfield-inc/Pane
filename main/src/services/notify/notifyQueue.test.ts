@@ -655,10 +655,11 @@ describe('NotifyQueue across machines', () => {
       expect(host.snapshot().items[0]).toMatchObject({ state: 'sent', answeredOn: "Parsa's iPhone" });
     });
 
-    it('takes one that names no version, as a phone from before versions were sent gives it', () => {
+    it('requires a version after an update, including for a single approval', () => {
       const { host, id } = updatedOnce();
-      host.runRemote({ type: 'answer', id, answer: { approved: true } }, "Parsa's iPhone", null);
-      expect(host.snapshot().items[0].state).toBe('sent');
+      expect(() => host.runRemote({ type: 'answer', id, answer: { approved: true } }, 'phone', null))
+        .toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_CHANGED' }));
+      expect(host.snapshot().items[0].state).toBe('waiting');
     });
 
     it('counts an item never updated as version 1', () => {

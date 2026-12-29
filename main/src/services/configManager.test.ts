@@ -658,6 +658,7 @@ describe('ConfigManager analytics gate', () => {
   it('looks again by itself after a short read error, which no edit follows', async () => {
     await fs.writeFile(configPath, JSON.stringify({ theme: 'folio' }));
     const manager = await load();
+    await fs.appendFile(configPath, ' ');
     manager.startWatching();
     try {
       const locked = vi.spyOn(fs, 'readFile').mockRejectedValueOnce(Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }));

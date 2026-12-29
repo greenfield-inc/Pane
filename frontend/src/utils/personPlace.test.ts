@@ -80,12 +80,11 @@ describe('a Pane created here', () => {
     expect(app.opensWhenCreated(fourth)).toBe(false);
   });
 
-  it('made on another machine, opens through the switch there and then follows you like any other', async () => {
-    const request = app.startOwnPaneCreation({ elsewhere: true });
+  it('only opens late remote Panes after the switch lands and while the person stays there', async () => {
+    const request = crypto.randomUUID();
     app.sessions.getState().invalidateHost();
     app.navigation.getState().navigateToSessions();
-    expect(app.opensWhenCreated(request)).toBe(true);
-    // The window got there.
+    expect(app.opensWhenCreated(request)).toBe(false);
     app.watchOwnPaneCreation(request);
     expect(app.opensWhenCreated(request)).toBe(true);
     await app.panes.getState().setActiveSession('refunds');
