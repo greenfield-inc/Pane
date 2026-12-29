@@ -2,6 +2,7 @@ import { expect, test, type FrameLocator, type Page } from '@playwright/test';
 import type { NotifyItem, NotifySnapshot } from '../shared/types/notify';
 import { gotoApp, installElectronApiMock } from './electronApiMock';
 import { notifyFixture } from './fixtures/notifySnapshot';
+import { standInForWebviews, type WebPageStub } from './webviewStandIn';
 
 /**
  * Links in an approval's page, in the real renderer: Back and Forward, the bar, refusals and the kept
@@ -19,75 +20,10 @@ const BRIEF = `${STYLE}<h1>Checkout plan</h1><p>One page to pay instead of three
   <h2>Read more</h2><p><a id="next" href="details/payments.html#refunds">Payment steps and refunds</a></p><p><a id="outside" href="../private/budget.html">Team budget</a> · <a id="chat" href="slack://open">Chat</a></p><div style="height:700px"></div>`;
 const PAYMENTS = `${STYLE}<h1>Payment steps</h1><p>What happens after someone presses Pay.</p>${rows([['1', 'The card is checked'], ['2', 'The order is saved'], ['3', 'The receipt is sent']])}<div style="height:700px"></div>
   <h2 id="refunds">Refunds</h2><p>A refund goes back to the same card, usually within five days.</p>${rows([['Full refund', 'One press, same day'], ['Part refund', 'Pick the items'], ['After 90 days', 'By bank transfer']])}<p>The bank's own <a id="web" href="https://bank.example/rules">card rules</a> say when a refund can be turned down.</p><div style="height:700px"></div>`;
-interface WebPageStub { title: string; html: string }
-type LinkedAnswer = { kind: 'page'; path: string; html: string } | { kind: 'refused'; message: string };
-interface GuestEvent { channel?: string; args?: Array<{ kind: string; url?: string; href?: string; swap?: boolean }> }
 const WEB = {
   'https://bank.example/rules': { title: 'Card rules', html: `${STYLE}<h1>Card rules</h1><p>When a refund can be turned down, and how long people have to ask.</p><p><a id="more" href="https://bank.example/chargebacks">Chargebacks</a></p>` },
   'https://bank.example/chargebacks': { title: 'Chargebacks', html: `${STYLE}<h1>Chargebacks</h1><p>What to send when a payment is disputed.</p>` },
 } satisfies Record<string, WebPageStub>;
-
-/** An iframe in each <webview>, with the few Electron methods the page area uses. */
-function standInForWebviews({ web, answers, outdated }: { web: Record<string, WebPageStub>; answers: Record<string, LinkedAnswer>; outdated: boolean }): void {
-  const pages = new Map<string, string>();
-  window.electronAPI.approvalPages = {
-    register: async (html: string) => { const url = `pane-page://${pages.size}/`; pages.set(url, html); return url; },
-    release: async () => undefined,
-  };
-  const read = window.electronAPI.machines.read;
-  const linked = async (args: unknown[]) => {
-    if (outdated) throw new Error("Error invoking remote method 'machines:read': Error [ERR_HOST_OUTDATED]: studio runs an older Pane that does not have this command (notify:linked-page).");
-    // SAFETY: the renderer sends `[approval, page, { href }]`.
-    return { data: answers[(args[2] as { href: string }).href] };
-  };
-  // SAFETY: every other channel goes to the mock's own read with the caller's arguments unchanged.
-  window.electronAPI.machines.read = ((machine: string, channel: string, args: unknown[]) => (channel === 'notify:linked-page' ? linked(args) : read(machine as never, channel as never, args as never))) as typeof read;
-  const create = document.createElement.bind(document);
-  // SAFETY: returns what the real createElement returns, with a <webview>'s methods added.
-  document.createElement = ((tag: string, options?: ElementCreationOptions) => {
-    const element = create(tag, options);
-    if (tag !== 'webview') return element;
-    // SAFETY: createElement('iframe') is an iframe.
-    const frame = create('iframe') as HTMLIFrameElement;
-    frame.style.cssText = 'flex:1;width:100%;border:0';
-    element.append(frame);
-    const visited: string[] = [];
-    let at = -1;
-    const url = () => visited[at] ?? '';
-    const tell = (type: string, extra: GuestEvent = {}) => element.dispatchEvent(Object.assign(new Event(type), extra));
-    const load = () => {
-      const [address, part] = url().split('#');
-      frame.srcdoc = pages.get(address) ?? web[address]?.html ?? '';
-      frame.onload = () => {
-        const doc = frame.contentDocument!;
-        doc.documentElement.className = document.documentElement.classList.contains('dark') ? 'dark' : '';
-        if (part) doc.getElementById(part)?.scrollIntoView();
-        doc.addEventListener('click', (event) => {
-          // SAFETY: a click's target in these pages is an element.
-          const href = (event.target as Element).closest('a')?.getAttribute('href');
-          if (!href) return;
-          event.preventDefault();
-          if (!address.startsWith('pane-page:')) { visited.splice(at + 1, visited.length, href); at += 1; load(); return; }
-          tell('ipc-message', { channel: 'pane-approval-page', args: [/^[a-z]+:/.test(href) ? { kind: 'open-link', url: href, swap: event.metaKey || event.ctrlKey } : { kind: 'open-page', href }] });
-        });
-        tell('dom-ready');
-        tell('did-navigate');
-      };
-    };
-    const set = element.setAttribute.bind(element);
-    element.setAttribute = (name: string, value: string) => {
-      set(name, value);
-      if (name === 'src') { visited.push(value); at = visited.length - 1; load(); }
-    };
-    return Object.assign(element, {
-      getURL: url, getTitle: () => web[url()]?.title ?? '', getWebContentsId: () => 1, setAudioMuted: () => undefined,
-      canGoBack: () => at > 0, canGoForward: () => at < visited.length - 1,
-      goBack: () => { at -= 1; load(); }, goForward: () => { at += 1; load(); },
-      executeJavaScript: async () => undefined, insertCSS: async () => '', removeInsertedCSS: async () => undefined,
-      findInPage: () => 1, stopFindInPage: () => undefined,
-    });
-  }) as typeof document.createElement;
-}
 
 async function open(page: Page, { theme, machine, outdated = false }: { theme: string; machine?: string; outdated?: boolean }) {
   const fixture = notifyFixture();

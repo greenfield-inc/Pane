@@ -562,6 +562,14 @@ approval can read it, and only as a PNG, JPEG, GIF, WebP or SVG of at most 8 MiB
 or the phone or computer runs a Pane from before pictures, the option shows as it
 does without one. A worker's card on another machine leaves its pictures out.
 
+In the desktop app a card's web link (`url`) shows its page under a bar with Back,
+Forward and the page's title and host (a pull request's shows without the bar). The
+page stays open while the person is elsewhere, so a sign-in that lives in the open
+page lasts: one app-level layer holds it (`CardWebPageLayer`, on the pattern of
+`BrowserLayer`) and every place the card is open shows that same page. At most five
+are kept. One left hidden goes after 15 minutes, or once its card is answered, gone
+or links another address (`frontend/src/components/approvals/cardWebPages.ts`).
+
 An approval's HTML pages (its Explainer and each linked `.html`) are pages the
 asker wrote, so Pane runs them like a browser tab with walls (D-680). In the
 desktop app each page is served from memory at its own `pane-page://` address

@@ -11,6 +11,7 @@
  * work the same way.
  */
 import { create } from 'zustand';
+import { inLayout } from '../components/approvals/cardWebPages';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useProfilesStore } from '../stores/profilesStore';
 import { allowPageFocus } from './pageFocusGuard';
@@ -52,7 +53,7 @@ let returnTarget: HTMLElement | null = null;
 let lastStopElement: HTMLElement | null = null;
 
 function regionOf(element: Element | null): FocusRegion | null {
-  const value = element?.closest('[data-focus-region]')?.getAttribute('data-focus-region');
+  const value = element && inLayout(element).closest('[data-focus-region]')?.getAttribute('data-focus-region');
   // SAFETY: REGIONS holds exactly the FocusRegion values, checked just before.
   return value && REGIONS.has(value) ? (value as FocusRegion) : null;
 }
@@ -136,7 +137,8 @@ function coversRect(outer: FocusStop['rect'], inner: FocusStop['rect']): boolean
     && inner.top >= outer.top - slack && inner.bottom <= outer.bottom + slack;
 }
 
-function stopElementFor(element: Element): HTMLElement | null {
+function stopElementFor(target: Element): HTMLElement | null {
+  const element = inLayout(target);
   return element.closest<HTMLElement>('[data-panel-group-id]')
     ?? element.closest<HTMLElement>('[data-focus-region="right-panel"], [data-focus-region="terminal"], [data-focus-region="approvals"]')
     ?? element.closest<HTMLElement>('[data-focus-region="sidebar"]')
@@ -324,7 +326,7 @@ export function focusActiveTabSoon(): void {
 
 /** The approval column within `scope` that holds keyboard focus, if any. */
 export function focusedApprovalColumn(scope: Element | null): HTMLElement | null {
-  const column = document.activeElement?.closest<HTMLElement>('[data-focus-region="approvals"]') ?? null;
+  const column = document.activeElement && inLayout(document.activeElement).closest<HTMLElement>('[data-focus-region="approvals"]');
   return column && scope?.contains(column) ? column : null;
 }
 

@@ -58,7 +58,7 @@ function setInertUnder(id: string | null): void {
   if (page && slot) inertUnder = { id, undo: inertBackground(page, slot) };
 }
 /** A page in an approval card: over the card, which can lie over a split at z-30 (SplitApprovalOverlay). */
-const CARD_PAGE_Z_INDEX = 31;
+export const CARD_PAGE_Z_INDEX = 31;
 /** The tab this render draws expanded, if any. */
 interface DrawnExpanded { expanded: string | null }
 /** How long an expanded tab may take to come into view (its tab is selected first) before it collapses. */

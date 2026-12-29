@@ -9,6 +9,7 @@
  * - anything else: the surface's rendered page text, like a file preview.
  */
 import { useEffect, useState, type RefObject } from 'react';
+import { cardPageIn, useCardWebPages } from '../approvals/cardWebPages';
 import { createBrowserFindAdapter, type FindableWebview } from '../panels/browser/browserFind';
 import { closeFind, refreshFind, reportFindResult, useFindBarOpen, type FindAdapter, type FindMode } from './findController';
 import { createPageTextAdapter, watchFindMode } from './pageTextFinder';
@@ -66,8 +67,9 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
   const frame = createPageTextAdapter(findId, () => frameBody(getRoot()));
   const webviewOf = () => {
     const root = getRoot();
-    // Elements marked data-find-webview are Electron <webview> tags (WebPage).
-    return root ? shown<Electron.WebviewTag>(root, FIND_WEBVIEW_ATTRIBUTE) : null;
+    // Elements marked data-find-webview are Electron <webview> tags (WebPage). A card's web page is
+    // drawn over the root, not in it.
+    return root ? shown<Electron.WebviewTag>(root, FIND_WEBVIEW_ATTRIBUTE) ?? cardPageIn(useCardWebPages.getState().pages, root) : null;
   };
   const web = createBrowserFindAdapter({
     getWebview: (): FindableWebview | null => webviewOf(),
@@ -84,12 +86,12 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
     const root = getRoot();
     if (!root) return page;
     if (shown(root, FIND_FRAME_ATTRIBUTE)) return frame;
-    if (shown(root, FIND_WEBVIEW_ATTRIBUTE)) return web;
+    if (webviewOf()) return web;
     const scroller = shown(root, 'data-find-pdf');
     return (scroller && pdfFinders.get(scroller)) ?? page;
   };
   let active: FindAdapter | PdfFinder | null = null;
-  let listening: Element | null = null;
+  let listening: Electron.WebviewTag | null = null;
   let watcher: MutationObserver | null = null;
   let switchTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -112,9 +114,11 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
     if (marked !== null) window.addEventListener('browser-panel:find-escape', onEscape);
     else window.removeEventListener('browser-panel:find-escape', onEscape);
   };
-  const listenTo = (webview: Element | null) => {
+  const listenTo = (webview: Electron.WebviewTag | null) => {
     if (listening === webview) return;
     listening?.removeEventListener('found-in-page', onFound);
+    // A card's web page left mid-search stays open: it must not come back still marked.
+    if (guestId(listening) !== null) listening?.stopFindInPage('clearSelection');
     listening = webview;
     listening?.addEventListener('found-in-page', onFound);
   };
