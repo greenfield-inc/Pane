@@ -433,7 +433,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
       guest.reload();
       return;
     }
-    navigateTo(shown);
+    navigateTo(guest.getURL());
     setFileSession({ panelId: panel.id, partition });
   }, [panel.id, navigateTo]);
   useEffect(() => {

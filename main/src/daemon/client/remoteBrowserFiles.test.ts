@@ -120,7 +120,7 @@ describe('a host page in a connected computer\'s tab', () => {
     connect();
     await vi.waitFor(() => expect(status()).toBe('error'));
     const tab = openTab();
-    expect(await tab.load()).toBe(NOT_CONNECTED);
+    expect(await tab.load(`${pageUrl}#part`)).toBe(NOT_CONNECTED);
     expect(await tab.load()).toBe(NOT_CONNECTED);
     const logged = warn.mock.calls.map(args => args.join(' ')).filter(line => line.includes('browser tab'));
     expect(logged).toEqual(["[Pane remote daemon] A browser tab's file did not load: ERR_REMOTE_OFFLINE"]);
@@ -161,7 +161,7 @@ describe('a host page in a connected computer\'s tab', () => {
     const tab = openTab();
     const now = controller.getConnectionState();
     vi.spyOn(controller, 'getConnectionState').mockReturnValue({ ...now, activeBaseUrl: 'http://relay.example' });
-    expect(await tab.load()).toBe(NOT_CONNECTED);
+    expect(await tab.load(`${pageUrl}#part`)).toBe(NOT_CONNECTED);
     expect(reloads()).toEqual([{ panelId: 'tab', url: pageUrl }]);
     vi.mocked(controller.getConnectionState).mockReturnValue({ ...now, activeProfileId: 'laptop' });
     expect(await tab.load()).toBe('The connected host has changed');
@@ -183,7 +183,7 @@ describe('a host page in a connected computer\'s tab', () => {
     expect(await openTab().load()).toHaveLength(3 * 1024 * 1024);
   });
 
-  it('gives the host\'s own reason: tab closed there, file gone, too large, or an address that names no file', async () => {
+  it('gives the host\'s own reason: tab closed there, file gone, too large, a folder, or an address that names no file', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     connect();
     await vi.waitFor(() => expect(status()).toBe('connected'));
@@ -200,6 +200,8 @@ describe('a host page in a connected computer\'s tab', () => {
     expect(await tab.load()).toContain('larger than 16 MiB');
     await fs.rm(path.join(folder, 'page.html'));
     expect(await tab.load()).toContain("This file isn't there");
+    await fs.mkdir(path.join(folder, 'page.html'));
+    expect(await tab.load()).toContain('This address is a folder, not a file.');
     panels = new Map([['tab', { ...panel, state: { isActive: true, customState: { currentUrl: 'file:///%2Fpage.html' } } }]]);
     expect(await tab.load()).toContain("doesn't name a file");
     expect(reloads()).toEqual([]);

@@ -71,11 +71,13 @@ export function prepareRemoteBrowserFiles(panelId: string) {
   if (!browserSession.protocol.isProtocolHandled('file')) {
     browserSession.protocol.handle('file', async (request) => {
       if (request.method !== 'GET') return new Response('Method not allowed', { status: 405 });
-      const key = `${panelId}\n${request.url}`;
+      // The page's address without its #part, which the tab compares it with.
+      const url = request.url.split('#')[0];
+      const key = `${panelId}\n${url}`;
       const connectionsBefore = connections;
       try {
         if (!onSameHost()) throw new PaneError('ERR_BROWSER_FILE_HOST_CHANGED', 'The connected host has changed');
-        const file = await readHostBrowserFile(panelId, request.url);
+        const file = await readHostBrowserFile(panelId, url);
         if (!onSameHost()) throw new PaneError('ERR_BROWSER_FILE_HOST_CHANGED', 'The connected host has changed');
         waiting.delete(key);
         loggedCode = null;
@@ -94,8 +96,8 @@ export function prepareRemoteBrowserFiles(panelId: string) {
         if (sameComputer && CONNECTION_CODES.has(code)) {
           // The connection came back while this read ran, or only its address changed: nothing later would say so.
           const isBack = current.status === 'connected' && (code !== thrown || connections !== connectionsBefore);
-          if (isBack) sendToWindows('browser-panel:file-reconnected', { panelId, url: request.url });
-          else waiting.set(key, { panelId, url: request.url, profileId });
+          if (isBack) sendToWindows('browser-panel:file-reconnected', { panelId, url });
+          else waiting.set(key, { panelId, url, profileId });
         }
         // The tab shows this refusal too, since a refused stylesheet or script never appears in the page.
         if (refusal && code === 'ERR_BROWSER_FILE_OUTSIDE_FOLDER' && onSameHost()) {

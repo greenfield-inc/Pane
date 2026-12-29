@@ -34,6 +34,7 @@ const MAX_FILE_BYTES = 16 * 1024 * 1024;
 
 // The tab of a connected computer shows these as they are (remoteBrowserFiles.ts), so they name no path.
 const addressRefusal = () => new PaneError('ERR_BROWSER_FILE_ADDRESS', "This address doesn't name a file on the computer that has the page.", 'Use the full path of a file: file:///Users/you/page.html, or on Windows file:///C:/Users/you/page.html.');
+const folderRefusal = () => new PaneError('ERR_BROWSER_FILE_FOLDER', 'This address is a folder, not a file. A browser tab loads only files from a connected computer.', 'Open a file in that folder instead.');
 const missingRefusal = () => new PaneError('ERR_BROWSER_FILE_MISSING', "This file isn't there: it was moved, renamed or deleted, or the address is wrong.", 'Check the path on the computer that has the file.');
 const tooLargeRefusal = () => new PaneError('ERR_BROWSER_FILE_TOO_LARGE', 'This file is larger than 16 MiB, the most a browser tab loads from a connected computer.', 'Make the file smaller, or serve its folder over HTTP and open the localhost URL.');
 const unreadableRefusal = () => new PaneError('ERR_BROWSER_FILE_UNREADABLE', "Pane isn't allowed to read this file, or another program is using it.", 'Check the permissions of the file and its folder.');
@@ -46,15 +47,14 @@ function filePathOf(url: string | URL): string {
   }
 }
 
-/** Refuses, with the reason, a path that is not a regular file a browser tab can load. */
-async function assertLoadable(filePath: string): Promise<void> {
+/** What a path names, refusing with the reason one that is missing or can't be read. */
+async function readableStat(filePath: string) {
   try {
     const stat = await fs.stat(filePath);
-    if (!stat.isFile()) throw addressRefusal();
-    if (stat.size > MAX_FILE_BYTES) throw tooLargeRefusal();
-    await (await fs.open(filePath, 'r')).close();
+    if (stat.isFile()) await (await fs.open(filePath, 'r')).close();
+    else await fs.access(filePath, fs.constants.R_OK);
+    return stat;
   } catch (error) {
-    if (error instanceof PaneError) throw error;
     const code = error instanceof Error && 'code' in error ? error.code : undefined;
     throw code === 'ENOENT' || code === 'ENOTDIR' ? missingRefusal() : unreadableRefusal();
   }
@@ -69,11 +69,11 @@ export function gitBashFileUrl(url: URL): URL | null {
   return corrected;
 }
 
-/** The address to open for a file: URL, once it names a file a tab can load, on this computer or a connected one. */
+/** The address to open for a file: URL, once it names something on this computer that can be read. */
 export async function openableFileUrl(url: URL): Promise<URL> {
   const target = (process.platform === 'win32' && gitBashFileUrl(url)) || url;
   try {
-    await assertLoadable(filePathOf(target));
+    await readableStat(filePathOf(target));
     return target;
   } catch (error) {
     if (!(error instanceof PaneError)) throw error;
@@ -91,7 +91,7 @@ export async function readBrowserPanelFile(panel: ToolPanel | undefined, request
     throw new PaneError('ERR_BROWSER_FILE_TAB_CLOSED', 'This tab was closed on the computer that has the file, or shows another page there now.', 'Open the page again on that computer.');
   }
   const entryPath = filePathOf(entryUrl);
-  await assertLoadable(entryPath);
+  if (!(await readableStat(entryPath)).isFile()) throw folderRefusal();
   const root = await fs.realpath(path.dirname(entryPath));
   const requestedFilePath = filePathOf(requestedUrl);
   const found = await probe(requestedFilePath, root);
@@ -105,7 +105,7 @@ export async function readBrowserPanelFile(panel: ToolPanel | undefined, request
   const read = await readInside(found, root, MAX_FILE_BYTES);
   if ('refused' in read) {
     if (read.refused === 'too-large') throw tooLargeRefusal();
-    if (read.refused === 'not-file') throw addressRefusal();
+    if (read.refused === 'not-file') throw folderRefusal();
     if (read.refused === 'changed') throw new PaneError('ERR_BROWSER_FILE_CHANGED', 'This file changed while Pane was reading it.', 'Refresh the tab.');
     // A file that was there a moment ago and can't be opened is locked or not allowed.
     throw found.state === 'file' ? unreadableRefusal() : missingRefusal();

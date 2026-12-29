@@ -12693,17 +12693,23 @@ describe('runpane IPC handlers', () => {
     it('refuses a file address no tab could load, says why, and opens nothing', async () => {
       const registry = createRegistry(openServices({ ...session, worktreePath: worktree }));
       const address = (name: string) => pathToFileURL(path.join(worktree, name)).href;
-      fs.writeFileSync(path.join(worktree, 'large.html'), '');
-      fs.truncateSync(path.join(worktree, 'large.html'), 16 * 1024 * 1024 + 1);
       for (const [url, code] of [
         [address('missing.html'), 'ERR_BROWSER_FILE_MISSING'],
-        [address('src'), 'ERR_BROWSER_FILE_ADDRESS'],
-        [address('large.html'), 'ERR_BROWSER_FILE_TOO_LARGE'],
         ['file:///%2Fpage.html', 'ERR_BROWSER_FILE_ADDRESS'],
       ]) {
         await expect(registry.invoke('runpane:panels:open', [{ paneId: session.id, url }])).rejects.toMatchObject({ code, message: expect.stringContaining('Nothing was opened.'), next: expect.any(String) });
       }
       expect(panelManager.createPanel).not.toHaveBeenCalled();
+    });
+
+    it('opens a folder, and a file larger than a connected computer loads', async () => {
+      const registry = createRegistry(openServices({ ...session, worktreePath: worktree }));
+      fs.writeFileSync(path.join(worktree, 'recording.mp4'), '');
+      fs.truncateSync(path.join(worktree, 'recording.mp4'), 16 * 1024 * 1024 + 1);
+      for (const name of ['src', 'recording.mp4']) {
+        const url = pathToFileURL(path.join(worktree, name)).href;
+        expect(await registry.invoke('runpane:panels:open', [{ paneId: session.id, url }])).toMatchObject({ url });
+      }
     });
 
     it.skipIf(process.platform !== 'win32')('corrects a Git Bash address when that file exists, and names the address to use when it does not', async () => {
