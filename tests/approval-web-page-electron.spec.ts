@@ -46,13 +46,12 @@ test('a card\'s web page keeps its sign-in, history, text and scroll while the p
       ['notify', '--ui', 'approve', '--title', title, '--context', 'Is it ready?', ...extra, '--json'], { env: pane.env }));
     post(OTHER);
     post(CARD, ['--links', JSON.stringify([{ label: 'Shop', url: `http://${host}/` }])]);
-    const openCard = () => expect(async () => {
+    await expect(async () => {
       await dismissDialogs(page);
       if (await page.getByTestId('approvals-nav').getAttribute('aria-pressed') !== 'true') await page.getByTestId('approvals-nav').click({ timeout: 3_000 });
       await page.getByText(CARD).first().click({ timeout: 3_000 });
       await expect(page.getByTestId('approval-title')).toHaveText(CARD, { timeout: 3_000 });
     }).toPass({ timeout: 90_000 });
-    await openCard();
     await tab(page, /^Shop/).click();
 
     const guest = () => web(page).locator('webview').evaluate((element) => {
@@ -103,8 +102,8 @@ test('a card\'s web page keeps its sign-in, history, text and scroll while the p
     await page.getByTestId('approvals-nav').click();
     await expect(page.getByTestId('approval-column')).toHaveCount(0);
     await expect(web(page)).toHaveAttribute('data-shown', 'false');
-    await openCard();
-    await tab(page, /^Shop/).click();
+    // The card comes back on its web page.
+    await page.getByTestId('approvals-nav').click();
     await kept();
 
     await page.getByTestId('approval-tabs').getByTestId('expand-tab').click();
