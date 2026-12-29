@@ -401,6 +401,14 @@ for (const [where, width, height] of [['desktop', 1180, 900], ['narrow', 390, 84
       expect(drawn.shown, `${count} lines`).toBeCloseTo(Math.min(drawn.words, limit), -0.5);
       await expect(box(page)).toHaveValue(lines(count));
     }
+    // The same words as the note of a close, in the bar.
+    await page.getByTestId('approval-close-item').click();
+    const note = page.getByTestId('approval-reply').getByRole('textbox');
+    await expect(note).toHaveValue(lines(400));
+    expect(await note.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+      return element.scrollHeight - element.scrollTop - element.clientHeight;
+    })).toBeCloseTo(0, 0);
   });
 }
 
