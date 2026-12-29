@@ -137,7 +137,7 @@ describe('Session workspace instructions', () => {
     expect(agents).toContain('Revised profile.');
     expect(agents).not.toContain('Original profile.');
     expect(agents.match(/pane-session-context:start/g)).toHaveLength(1);
-    expect(agents).toContain('Opening it does not authorize work. Await user input.');
+    expect(agents).toContain('Opening or restoring it does not authorize work');
     expect(agents).toContain('PANE_ORCHESTRATION_SESSION_ID');
     const claude = await fs.readFile(claudePath, 'utf8');
     expect(claude).toContain('@AGENTS.md');
@@ -157,9 +157,10 @@ describe('Session workspace instructions', () => {
     const cwd = prepareSessionWorkspace('plans');
     const agents = (await fs.readFile(path.join(cwd, 'AGENTS.md'), 'utf8')).replace(/\s+/g, ' ');
     expect(agents).toContain('self-contained HTML file');
-    expect(agents).toContain('runpane panels open --file');
-    expect(agents).toContain('Link it from the Session\'s status document');
-    expect(agents).toContain('Open it beside the user only when they need to look at it now');
+    expect(agents).toContain('--file <path> for the editable source');
+    expect(agents).toContain('Keep one status page at session/index.html, from your first dispatch, and link everything from it.');
+    expect(agents).toContain('Open another page beside the person only when they need to look at it now: runpane panels open --url');
+    expect(agents).toContain('Publish one elsewhere, such as Grain, only when the person asks');
     expect(agents).not.toContain('Then show the rendered page with runpane panels open');
     expect(agents).not.toContain('progress.html');
   });
@@ -172,9 +173,9 @@ describe('Session workspace instructions', () => {
     expect(agents).toContain(`${renderer.command} <status.json> session/index.html`);
     expect(agents).toContain(`the file ${renderer.guide} lists`);
     expect(agents).not.toContain("the orchestrate-sessions skill's renderer");
-    expect(agents).toContain('never AskUserQuestion');
-    expect(agents).toContain('win over any profile or skill that says otherwise');
-    expect(agents).toContain('send an answer: or recorded: line of your own');
+    expect(agents).toContain('Never use AskUserQuestion');
+    expect(agents).toContain('these rules win over any profile or skill that says otherwise');
+    expect(agents).toContain('so never forward it unless the inbox lists it undelivered');
   });
 
   it('gives the renderer as one absolute shell word for a relative, spaced or WSL data root', async () => {
@@ -210,18 +211,15 @@ describe('Session workspace instructions', () => {
     const cwd = prepareSessionWorkspace('tidy');
     const agents = (await fs.readFile(path.join(cwd, 'AGENTS.md'), 'utf8')).replace(/\s+/g, ' ');
     expect(agents).toContain('## Keep the Session tidy');
-    expect(agents).toContain('Clean up as you go, without asking. In your next message, say in one line what you closed or archived.');
-    expect(agents).toContain('Keep one status document for this Session at `session/index.html` in the Session folder, and update it in place.');
-    expect(agents).toContain("Pane shows it in the Session's Overview, in the right sidebar, so never open it as a tab.");
-    expect(agents).toContain('Open a page beside the person only when they need to look at it now');
+    expect(agents).toContain('Clean up as you go, without asking: it is already authorized. Say in one line what you closed or archived.');
+    expect(agents).toContain('The Overview shows it, so never open it as a tab.');
     expect(agents).toContain('runpane panels close --panel <id> --yes --json');
-    expect(agents).toContain('A tab\'s age is a signal to close it; having been viewed recently is not a reason to keep it.');
-    expect(agents).toContain('Never close a tab the person opened, an agent in the middle of a turn, or a tab with text the person typed and didn\'t send.');
-    expect(agents).toContain('archive its Pane right after the merge, in the same turn');
+    expect(agents).toContain('The guide\'s "Keep the Session tidy" lists the signs.');
+    expect(agents).toContain('Never close a tab the person opened, an agent mid-turn or unsent text.');
+    expect(agents).toContain('including right after a merge the person asked for');
     expect(agents).toContain('runpane panes archive --pane <id> --dry-run --json');
-    expect(agents).toContain('Never pass `--force`.');
-    expect(agents).toContain('runpane panes archive --session tidy --merged --closed --dry-run --json');
-    expect(agents).toContain('Never touch Panes or tabs of another Session.');
+    expect(agents).toContain('Never pass --force to an archive.');
+    expect(agents).toContain("Never take over, reassign or touch another Session's Panes or tabs");
     expect(agents).toContain(`When the person types /wrap-up or asks to wrap up, follow ${path.join(cwd, '.claude', 'skills', 'wrap-up', 'SKILL.md')}`);
     expect(agents).not.toMatch(/archiv[^.]*approv|approv[^.]*archiv/i);
   });
@@ -372,34 +370,40 @@ describe('Session workspace instructions', () => {
   it('keeps what waits on the person posted to Approvals without blocking the orchestrator', async () => {
     const cwd = prepareSessionWorkspace('approvals');
     const agents = await fs.readFile(path.join(cwd, 'AGENTS.md'), 'utf8');
-    expect(agents).toContain('## What waits on the person (while Approvals is on)');
-    expect(agents).toContain("posted to Pane's Approvals, exactly once. Workers in this Session don't post; they report blocked to you.");
-    expect(agents).toContain('with runpane notify ... --json as a background command (in Claude Code, Bash with run_in_background), not the MCP notify tool or AskUserQuestion');
-    expect(agents).toContain('title it with its Q-n and pass the worker\'s files and PR as --links');
-    expect(agents).toContain('relay into it with runpane notify --relays <item>');
-    expect(agents).toContain('The answer goes straight to the worker\'s tab');
+    expect(agents).toContain('## Ask the person');
+    expect(agents).toContain('Workers report blocked to you');
+    expect(agents).toContain('Post one card per item with runpane notify ... --json as a background command. Never use AskUserQuestion or the MCP notify tool here.');
+    expect(agents).toContain('runpane notify --relays <item>');
+    expect(agents).toContain("Pane delivers the answer to the worker's tab");
     expect(agents).toContain('runpane inbox ack <item> --decision <D-n>');
-    expect(agents).toContain('correction: Q-n → <answer> (by you)');
-    expect(agents).toContain('reply: Q-n → "<their words>" (picked: <picks>) (by you)');
-    expect(agents).toContain('Pane records it as the answer once its reader gets it. If it answers, act on it. If it\'s a question, find out, then run runpane notify --update');
+    expect(agents).toContain('Answers come back as the call\'s result or as answer:, reply:, closed:, correction: or reopened: lines. Act on each once.');
+    expect(agents).toContain('run runpane notify --update <id|Q-n>; never post a second card');
+    expect(agents).toContain('Withdraw a stale card with runpane notify --close <id|Q-n>.');
+    expect(agents).toContain('If notify returns unavailable because Approvals is off, ask in this tab.');
     expect(agents).not.toContain('--took');
-    expect(agents).toContain('runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>"');
-    expect(agents).toContain('never post a second approval for it');
-    expect(agents).toContain('## Asking the person in Pane');
-    expect(agents).toContain('about 80 to 100 characters on one line');
-    expect(agents).toContain('Withdraw an item that went stale with runpane notify --close <id|Q-n>; stopping its background command no longer closes the card.');
-    expect(agents).toContain('Approvals survive a restart and their commands ending; an item closes by itself only when its asking tab, Pane or Session is gone.');
-    expect(agents).toContain("The card doesn't depend on that command staying alive");
-    expect(agents).toContain('never keep it alive with nohup');
     expect(agents).not.toContain('Pane keeps no approvals');
-    expect(agents).toContain('If notify returns unavailable because Approvals is off, ask in this tab as before.');
+    // How the lines read and why a card outlives its command are in the guide the file names.
+    const guide = (await fs.readFile(path.join(__dirname, 'paneChatBundle', 'skills', 'pane-orchestration', 'SKILL.md'), 'utf8')).replace(/\s+/g, ' ');
+    for (const moved of [
+      'exactly once',
+      'titled with its Q-n, with the files',
+      '`correction: Q-n → <answer> (by you)`',
+      '`reply: Q-n → "<their words>" (picked: <picks>) (by you)`',
+      'Pane records it as the answer once its reader gets it.',
+      '`runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>"`',
+      "The card doesn't depend on that command staying alive.",
+      'never keep it alive with `nohup`',
+      'Approvals survive a restart and their commands ending: an item closes by itself only when its asking tab, Pane or Session is gone',
+      'having been viewed recently is not a reason to keep it',
+      'runpane panes archive --session',
+    ]) expect(guide, moved).toContain(moved);
   });
 
   it('still brings decisions to the person, and says nothing of Autopilot (D-92, D-770)', async () => {
     const cwd = prepareSessionWorkspace('decisions-to-person');
     const agents = (await fs.readFile(path.join(cwd, 'AGENTS.md'), 'utf8')).replace(/\s+/g, ' ');
     expect(agents).not.toContain('Autopilot');
-    expect(agents).toContain('Decisions (plans, merges, anything the person must choose) still go to the person as approvals, whoever asked.');
+    expect(agents).toContain('Decisions (plans, merges, anything the person must choose) go to the person as approvals, whoever asked.');
   });
 
   it('removes the legacy progress switch but keeps user documents', async () => {
@@ -435,7 +439,7 @@ describe('A Session\'s Agent Farm profile in its folder (T-63)', () => {
     const agents = await fs.readFile(path.join(folder, 'AGENTS.md'), 'utf8');
     expect(agents).toContain('# Pane Session');
     expect(agents).toContain('My own note.');
-    expect(agents).toMatch(/<!-- pane-session-profile:start -->\n## Agent Farm profile\nThis Session runs the Agent Farm profile greenfield\/orchestrator\.[^\n]*\nStart a linked agent with the exact command its Launch links list[^\n]*--parent[^\n]*\n\nYou are the orchestrator\./);
+    expect(agents).toMatch(/<!-- pane-session-profile:start -->\n## Agent Farm profile\nThis Session runs the Agent Farm profile greenfield\/orchestrator\.[^\n]*\nStart a linked agent with the command its Launch links give[^\n]*--parent[^\n]*\n\nYou are the orchestrator\./);
     // A reload or switch rewrites both; the Pane section and the person's own lines stay.
     writeSessionProfile(folder, 'greenfield/planner', 'Marker: KUMQUAT');
     prepareSessionWorkspace('profiled');
