@@ -1,16 +1,18 @@
 import { Archive, ArchiveRestore, ChevronDown, ChevronRight, MessageSquare, Monitor, MoreHorizontal, Pause, Pin, PinOff, Play, Plus, RefreshCw, TerminalSquare, X } from 'lucide-react';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { OrchestrationSessionSummary } from '../../../../shared/types/orchestrationSession';
-import type { TerminalPausedMark } from '../../../../shared/types/panels';
 import type { RemoteProjectWithSessions } from '../runtime/remoteRuntimeAdapter';
 import type { Session } from '../../types/session';
 import { RemoteDesktopLink } from './RemoteDesktopLink';
 import { Dropdown } from '../../components/ui/Dropdown';
 import { SessionActivityDot, SessionActivitySummary } from '../../components/SessionActivity';
 import { SessionApprovalsCount } from '../../components/approvals/ApprovalsCount';
-import { SessionStatusBadge } from '../../components/SessionStatusBadge';
-import { PausedGlyph } from '../../components/ui/AgentStatusDot';
-import { pausedLabel, pausedReason } from '../../utils/pause';
+import { PaneRowMarks, RowNoteIcons } from '../../components/RowNotes';
+import { SessionName } from '../../components/SessionName';
+import { usePaneRowState, usePanesAsk } from '../../hooks/useAgentStatus';
+import { useLocalPaneNotes, useSessionRowNotes } from '../../hooks/useRowNotes';
+import { notesAreBold, spokenRow, type RowNote } from '../../utils/rowNotes';
+import { cn } from '../../utils/cn';
 import { createProjectById, getPinnedSessions } from '../../utils/sessionOrdering';
 import { useRemoteSessionStore } from '../stores/remoteSessionStore';
 import { useRemoteSidebarSectionsStore, type RemoteSidebarSection } from '../stores/remoteSidebarSectionsStore';
@@ -54,6 +56,8 @@ interface RemoteSidebarProps {
   actions: RemoteSidebarActions;
   /** The row scope of the last Pane tap; ignored once another Pane is selected. */
   selectedPane?: { paneId: string; scope: string } | null;
+  /** The host starts a paused Pane or Session chat when it is opened. */
+  opensResuming: boolean;
   onClose?: () => void;
   className?: string;
 }
@@ -67,6 +71,7 @@ export const RemoteSidebar = memo(function RemoteSidebar({
   actionId = null,
   actions,
   selectedPane = null,
+  opensResuming,
   onClose,
   todos,
   className = 'flex w-80 shrink-0',
@@ -146,6 +151,7 @@ export const RemoteSidebar = memo(function RemoteSidebar({
       detail={detail}
       selected={selectedPaneId === pane.id && selectedScope === scope}
       busy={actionId === pane.id}
+      opensResuming={opensResuming}
       actions={actions}
     />
   );
@@ -166,9 +172,7 @@ export const RemoteSidebar = memo(function RemoteSidebar({
         <div className={`flex w-full items-stretch gap-1 rounded-md pl-1 pr-3 text-sm transition-colors ${
           openSessionId === session.id
             ? 'bg-interactive-surface text-text-primary'
-            : paused
-              ? 'text-text-muted hover:bg-surface-hover hover:text-text-primary'
-              : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary'
+            : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary'
         }`}>
           {panes.length > 0 ? (
             <button
@@ -182,31 +186,14 @@ export const RemoteSidebar = memo(function RemoteSidebar({
               {nestedExpanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
             </button>
           ) : null}
-          <button
-            type="button"
-            onClick={() => actions.openSession(session.id)}
-            aria-label={`Open Session ${name}${paused ? ', paused' : ''}`}
-            title={paused ? pausedTitle(paused) : undefined}
-            className="flex min-h-8 min-w-0 flex-1 items-center gap-2 py-1.5 text-left md:py-2"
-          >
-            {/* Without Panes the icon sits inside the button, so tapping it opens the Session too. */}
-            {panes.length === 0 && (
-              <span className="-mr-1 inline-flex h-11 w-11 shrink-0 items-center justify-center text-text-tertiary md:h-8 md:w-8" aria-hidden="true">
-                <MessageSquare className="h-3.5 w-3.5" />
-              </span>
-            )}
-            {paused ? <PausedGlyph size="sm" className="shrink-0" /> : <SessionActivityDot session={session} paneIds={paneIds} />}
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className={`truncate ${paused ? 'font-normal' : 'font-medium'}`}>{name}</span>
-              {/* Phones have no hover, so the first blocker shows as text under the name. */}
-              {session.blockers.length > 0 && (
-                <span className="truncate text-[11px] text-status-error">
-                  {session.blockers.length === 1 ? `Blocked: ${session.blockers[0]}` : `${session.blockers.length} blockers: ${session.blockers[0]}`}
-                </span>
-              )}
-            </span>
-            <SessionApprovalsCount sessionId={session.id} otherwise={paused ? null : <SessionActivitySummary session={session} paneIds={paneIds} />} />
-          </button>
+          <SessionOpenButton
+            session={session}
+            name={name}
+            paneIds={paneIds}
+            folded={!nestedExpanded}
+            opensResuming={opensResuming}
+            onOpen={() => actions.openSession(session.id)}
+          />
           <span className="flex shrink-0 items-center gap-0.5 py-1.5 md:py-2">
             <button
               type="button"
@@ -422,6 +409,48 @@ export const RemoteSidebar = memo(function RemoteSidebar({
   );
 });
 
+/** A Session row's own button: its name, bold for a question or unread reply, then its marks. */
+function SessionOpenButton({ session, name, paneIds, folded, opensResuming, onOpen }: {
+  session: OrchestrationSessionSummary;
+  name: string;
+  paneIds: readonly string[];
+  folded: boolean;
+  opensResuming: boolean;
+  onOpen: () => void;
+}) {
+  const asks = usePaneRowState(session.internalSessionId).activity === 'question';
+  const paneAsks = usePanesAsk(paneIds) && folded;
+  const notes = useSessionRowNotes({ session, profiles: false, asks, paneAsks, opensResuming });
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label={spokenRow(`Open Session ${name}`, notes)}
+      title={rowTitle(notes)}
+      className="flex min-h-8 min-w-0 flex-1 items-center gap-2 py-1.5 text-left md:py-2"
+    >
+      {/* Without Panes the icon sits inside the button, so tapping it opens the Session too. */}
+      {paneIds.length === 0 && (
+        <span className="-mr-1 inline-flex h-11 w-11 shrink-0 items-center justify-center text-text-tertiary md:h-8 md:w-8" aria-hidden="true">
+          <MessageSquare className="h-3.5 w-3.5" />
+        </span>
+      )}
+      <SessionActivityDot session={session} paneIds={paneIds} />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <SessionName name={name} session={session} asks={notesAreBold(notes)} className="flex-none" />
+        {/* Phones have no hover, so the first blocker shows as text under the name. */}
+        {session.blockers.length > 0 && (
+          <span className="truncate text-[11px] text-status-error">
+            {session.blockers.length === 1 ? `Blocked: ${session.blockers[0]}` : `${session.blockers.length} blockers: ${session.blockers[0]}`}
+          </span>
+        )}
+      </span>
+      <RowNoteIcons notes={notes} />
+      <SessionApprovalsCount sessionId={session.id} otherwise={<SessionActivitySummary session={session} paneIds={paneIds} />} />
+    </button>
+  );
+}
+
 interface SidebarSectionProps {
   section: RemoteSidebarSection;
   label: string;
@@ -497,6 +526,7 @@ interface RemotePaneRowProps {
   detail?: string;
   selected: boolean;
   busy: boolean;
+  opensResuming: boolean;
   actions: RemoteSidebarActions;
 }
 
@@ -507,31 +537,32 @@ const RemotePaneRow = memo(function RemotePaneRow({
   detail,
   selected,
   busy,
+  opensResuming,
   actions,
 }: RemotePaneRowProps) {
   const paused = pane.paused;
+  const { notes, waiting } = useLocalPaneNotes(pane, selected, opensResuming);
   return (
     <div
       className={`group flex w-full items-stretch justify-between gap-2 rounded-md px-3 text-left text-sm transition-colors ${
         selected
           ? 'bg-interactive-surface text-text-primary'
-          : paused
-            ? 'text-text-muted hover:bg-surface-hover hover:text-text-primary'
-            : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary'
+          : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary'
       }`}
     >
       <button
         type="button"
         onClick={() => actions.selectPane(pane.id, scope)}
         aria-current={selected ? 'page' : undefined}
-        title={paused ? pausedTitle(paused) : undefined}
+        aria-label={spokenRow(detail ? `${label} ${detail}` : label, notes)}
+        title={rowTitle(notes)}
         className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-left md:py-2"
       >
-        {paused ? <PausedGlyph size="sm" className="shrink-0" /> : <SessionStatusBadge sessionId={pane.id} size="sm" />}
         <span className="min-w-0 flex-1 truncate">
-          <span className={paused ? 'font-normal' : 'font-medium'}>{label}</span>
+          <span className={cn('text-text-primary', notesAreBold(notes) && 'font-semibold')}>{label}</span>
           {detail && <span className="ml-2 text-xs text-text-muted">{detail}</span>}
         </span>
+        <PaneRowMarks notes={notes} waiting={waiting} />
       </button>
       <span className="flex shrink-0 items-center gap-0.5 py-1.5 md:py-2">
         <button
@@ -577,7 +608,7 @@ function PinIcon({ pinned }: { pinned: boolean }) {
     : <Pin className="h-3.5 w-3.5 rotate-45" aria-hidden="true" />;
 }
 
-/** The paused row's tooltip: "Paused 2 days ago", and why when it paused on its own. */
-function pausedTitle(mark: TerminalPausedMark): string {
-  return [pausedLabel(mark), pausedReason(mark)].filter(Boolean).join('\n');
+/** The row's tooltip: what its marks and bold name mean, a line each. */
+function rowTitle(notes: readonly RowNote[]): string | undefined {
+  return notes.filter(note => !note.spokenOnly).map(note => note.text).join('\n') || undefined;
 }

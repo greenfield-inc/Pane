@@ -408,7 +408,7 @@ describe('daemon registry IPC bindings', () => {
       sessionAgents: { agents: expect.arrayContaining(['claude', 'codex']), defaultAgent: 'codex' },
       chatTabsEnabled: false,
       os: expect.stringMatching(/^(macOS|Windows|Linux)$/),
-      resumePausedOnOpen: false,
+      resumePausedOnOpen: true,
       pinnedProfiles: [],
       defaultSessionPinned: false,
     });

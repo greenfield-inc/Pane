@@ -1,5 +1,4 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { agentLabel } from '../../../shared/agents';
 import { Check, ChevronRight, RotateCw } from 'lucide-react';
 import type { AgentFarmProfileList } from '../../../shared/types/agentFarmProfiles';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
@@ -115,7 +114,7 @@ export function SessionProfileMenuItems({ session, blocked = null, computer, rea
         <RotateCw className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span className="flex-1">Reload profile</span>
         {session?.agentProfileChanged
-          ? <span className="flex h-3 w-3 items-center justify-center" title="The profile changed since this Session took it"><span className="h-1.5 w-1.5 rounded-full bg-status-warning" /><span className="sr-only">changed</span></span>
+          ? <span className="text-[11px] text-status-warning" title="The profile changed since this Session took it" data-testid="session-reload-profile-changed">changed</span>
           : <span className="text-[11px] text-text-tertiary">{reloadNote}</span>}
       </span>
     </PopoverButton>
@@ -252,38 +251,5 @@ export function ProfileSwitchConfirm({ pending, onCancel, onConfirm }: {
         <Button type="button" autoFocus onClick={onConfirm}>Switch</Button>
       </ModalFooter>
     </Modal>
-  );
-}
-
-/**
- * The amber dot on a Session row whose profile changed since it took it: Reload profile takes the new
- * one. A profile Agent Farm no longer has gets a red dot that asks the person to pick one again (T-83 P3).
- */
-export function ProfileChangedDot({ session }: { session: Pick<OrchestrationSessionSummary, 'agentProfileChanged' | 'agentProfileGone' | 'usageLimits'> }) {
-  const limits = session.usageLimits?.filter(limit => !limit.resetAt || limit.resetAt > Date.now());
-  return <>
-    {limits?.length ? <span className="shrink-0 rounded bg-status-warning/10 px-1 text-xs text-status-warning" title={limits.map(limit =>
-      `${agentLabel(limit.agent)} usage limit${limit.resetAt ? `, resets ${new Date(limit.resetAt).toLocaleString()}` : ''}`).join('\n')}>
-      Limit
-    </span> : null}
-    <ProfileStatus session={session} />
-  </>;
-}
-
-function ProfileStatus({ session }: { session: Pick<OrchestrationSessionSummary, 'agentProfileChanged' | 'agentProfileGone'> }) {
-  if (session.agentProfileGone) {
-    return (
-      <span className="pointer-events-none flex h-3 w-3 flex-shrink-0 items-center justify-center" data-testid="session-profile-gone" title="Profile gone from Agent Farm: right-click › Switch profile to pick one again">
-        <span className="h-1.5 w-1.5 rounded-full bg-status-error" aria-hidden="true" />
-        <span className="sr-only">Profile gone: pick one again</span>
-      </span>
-    );
-  }
-  if (!session.agentProfileChanged) return null;
-  return (
-    <span className="pointer-events-none flex h-3 w-3 flex-shrink-0 items-center justify-center" data-testid="session-profile-changed" title="Profile changed: right-click › Reload profile">
-      <span className="h-1.5 w-1.5 rounded-full bg-status-warning" aria-hidden="true" />
-      <span className="sr-only">Profile changed</span>
-    </span>
   );
 }

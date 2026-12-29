@@ -8,6 +8,7 @@ import { DEFAULT_AUTO_PAUSE_HOURS } from '../../../shared/types/autoPause';
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { showActionError, useErrorStore } from '../stores/errorStore';
 import { useConfigStore } from '../stores/configStore';
+import type { AppConfig } from '../../../shared/types/config';
 import { formatDistanceToNow } from '../../../shared/utils/timestampUtils';
 
 /** What Pause and Resume act on: one tab, a Pane (its terminal tabs), or a Session (the terminal tabs of its chat and Panes). */
@@ -35,6 +36,12 @@ export function pausedReason(mark: TerminalPausedMark): string | null {
       : 'Stopped for the Session\u2019s move; it takes no messages until the move is done.';
   }
   return mark.by === 'auto' ? `Auto-paused after ${mark.idleHours ?? DEFAULT_AUTO_PAUSE_HOURS} h idle` : null;
+}
+
+/** "Paused 1 day ago. Open it to start it again.": a sidebar row's paused state; `opensResuming` when opening starts it. */
+export function pausedNote(mark: TerminalPausedMark, opensResuming: boolean): string {
+  const said = [pausedLabel(mark), pausedReason(mark), opensResuming && pauseOffersResume(mark) && 'Open it to start it again'];
+  return said.flatMap(line => (line ? [`${line.replace(/\.$/, '')}.`] : [])).join(' ');
 }
 
 const CHANNELS = {
@@ -98,11 +105,19 @@ export async function runPauseAction(target: PauseTarget, paused: boolean, confi
 }
 
 /**
- * A person selecting a paused Pane or Session chat resumes it when Settings asks for that
- * (`resumePausedOnOpen`, off by default). Call it only from a person's selection: background
- * mounts, retries and remote reads never count as opening.
+ * Whether opening something paused starts it on the computer this window shows (`resumePausedOnOpen`,
+ * on unless turned off in Settings). Until another computer's settings have arrived, it doesn't.
  */
-export function resumeIfOpenResumes(target: PauseTarget, paused: boolean): void {
-  if (!paused || isReadOnlyHost() || useConfigStore.getState().config?.resumePausedOnOpen !== true) return;
+export function openResumes(config: AppConfig | null): boolean {
+  return config !== null && config.hostSettingsError === undefined && config.resumePausedOnOpen !== false;
+}
+
+/**
+ * A person selecting a paused Pane or Session chat resumes it, unless Settings says otherwise. Call it
+ * only from a person's selection: background mounts, retries and remote reads never count as opening.
+ * `paused` is its mark, or whether it may be paused; one its Session's move stopped stays stopped.
+ */
+export function resumeIfOpenResumes(target: PauseTarget, paused: TerminalPausedMark | boolean | undefined): void {
+  if (!paused || (paused !== true && !pauseOffersResume(paused)) || isReadOnlyHost() || !openResumes(useConfigStore.getState().config)) return;
   void runPauseAction(target, false);
 }

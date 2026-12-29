@@ -73,7 +73,7 @@ const commands = (page: Page) => page.evaluate(() => (window as MockWindow).__pa
 const configUpdates = (page: Page) => page.evaluate(() => (window as MockWindow).__paneTestElectronMock.getConfigUpdates());
 
 test.describe('Approvals in the main window', () => {
-  test('the sidebar row counts what waits, Panes and Sessions say Waiting, and nothing covers the work', async ({ page }) => {
+  test('the sidebar row counts what waits, each Pane row its own, and nothing covers the work', async ({ page }) => {
     // Main says the strip would show inside Pane: Approvals draws no strip or docked card there.
     await boot(page, { ...notifyFixture(), stripSurface: 'pane' });
     const badge = page.getByTestId('approvals-nav');
@@ -86,9 +86,11 @@ test.describe('Approvals in the main window', () => {
     await expect(page.getByTestId('notify-dock')).toHaveCount(0);
 
     const row = (name: string) => page.locator('.group\\/session', { hasText: name });
-    await expect(row('auth-refactor')).toContainText('Waiting');
-    await expect(row('billing-migration')).toContainText('Waiting');
-    await expect(row('sms-retry')).not.toContainText('Waiting');
+    const count = (name: string) => row(name).getByTestId('pane-row-marks');
+    await expect(count('auth-refactor')).toHaveText('1');
+    await expect(count('billing-migration')).toHaveText('1');
+    await expect(count('sms-retry')).toHaveText('');
+    await expect(page.getByTestId('sidebar')).not.toContainText('Waiting');
   });
 
   test('Approvals groups by Session by default, opens the selected item in the column beside the list, and answers it', async ({ page }) => {

@@ -7,7 +7,6 @@ import { TriggerMark, TriggerMenuItem } from '../triggers/TriggerMark';
 import { runPauseAction } from '../../utils/pause';
 import { sessionTimerCall } from '../triggers/triggerView';
 import { useSnoozeBox } from '../sessionSnooze/SnoozeBox';
-import { PausedGlyph } from '../ui/AgentStatusDot';
 import { SessionActivityCount, SessionActivityIcon, WorkingPaneNames } from '../SessionActivity';
 import { ProfileAvatar } from '../profiles/ProfileAvatar';
 import { isProfilesEnabled, useConfigStore } from '../../stores/configStore';
@@ -17,7 +16,7 @@ import { machineProfileHost, profileChangeBlockedReason } from '../../utils/sess
 import { readProfiles } from '../../utils/newOnMachine';
 import { showActionError, useErrorStore } from '../../stores/errorStore';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
-import { LEGACY_ORCHESTRATION_SESSION_ID, remoteMemberStatus } from '../../../../shared/types/orchestrationSession';
+import { LEGACY_ORCHESTRATION_SESSION_ID } from '../../../../shared/types/orchestrationSession';
 import { SessionAccountMenuItem } from '../SessionAccountMenu';
 import { SessionName } from '../SessionName';
 import { Button } from '../ui/Button';
@@ -42,7 +41,7 @@ import { ProfilesNavRow } from '../profiles/ProfilesNavRow';
 import { SidebarSectionHeader } from '../SidebarSectionHeader';
 import { SIDEBAR_ROW } from '../sidebarRow';
 import { paneIconColor } from '../../utils/paneIconColor';
-import { IN_GROUPS_OPEN, offlineStart, useAllMachinesStore } from '../../stores/allMachinesStore';
+import { IN_GROUPS_OPEN, offlineStart, outageKey, useAllMachinesStore } from '../../stores/allMachinesStore';
 import { useAllMachinesTree } from '../../hooks/useAllMachinesTree';
 import { useLeaveMainAreaPage } from '../../hooks/useMainAreaPage';
 import { useNavigationStore } from '../../stores/navigationStore';
@@ -53,7 +52,6 @@ import { sessionCursorAttributes, useRowShowsInstantly, useWindowMachineId } fro
 import { engageRemoteSession, useRemoteEngage } from '../../services/remoteEngage';
 import { followMachineMirror } from '../../stores/machineMirrorStore';
 import { confirmMachineArchive } from '../archiveConfirm';
-import { ReadOnlyPill } from './ReadOnlyPill';
 import { foldAwayRows, savedOrderAfterMove, type AllMachinesPane, type AllMachinesSession, type MachineRef, type OutagePhase } from '../../utils/allMachinesTree';
 import { AllInGroupsNote, EmptyGroupNote } from '../sessionGroups/EmptyGroupNote';
 import { MoveToGroupItem, MoveToGroupList } from '../sessionGroups/MoveToGroup';
@@ -65,8 +63,15 @@ import { startMachineSessionDrag, type MachineSessionRef } from '../../utils/ses
 import { useRowSelection } from '../../hooks/useRowSelection';
 import { DropLine, useRowReorder, type ReorderList, type RowReorder } from '../../hooks/useRowReorder';
 import { cn } from '../../utils/cn';
-import { moveMarkLabel } from '../../utils/sessionMoveView';
+import { useOpensResuming, useSessionRowNotes } from '../../hooks/useRowNotes';
+import { memberNote, notesAreBold, paneRowNotes, spokenRow, type RowNote } from '../../utils/rowNotes';
+import { RowNoteIcons, RowNotesTooltip } from '../RowNotes';
+import { paneWaitingCount, useNotifyStore } from '../../stores/notifyStore';
+import { usePanelStore } from '../../stores/panelStore';
 import { formatClock, formatOfflineSince } from '../../utils/offlineSince';
+
+/** A row goes gray once its machine has been away for five minutes; until then only its mark pulses. */
+const isGray = (outage: OutagePhase | null) => outage === 'offline' || outage === 'away';
 
 /** What a row's mark says of its machine's outage: a machine away long enough to fold still reads offline. */
 const markOutage = (outage: OutagePhase | null): MarkOutage | null => (outage === 'away' ? 'offline' : outage);
@@ -112,15 +117,17 @@ export function AwayMachineLine({ machine, since, count, noun, project, expanded
           {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
         </span>
         <span className="min-w-0 flex-1 truncate text-[12px]">{machine.name} · {offlineSince} · {folds}</span>
-        <MachineMark letters={machine.letters} slot={machine.slot} size="row" presence="dimmed" />
+        <MachineMark letters={machine.letters} slot={machine.slot} size="row" presence="struck" />
       </button>
       {expanded && children}
     </div>
   );
 }
 
-/** A machine that stopped answering: its rows stay, their machine marks dimmed, and Retry reconnects it now. */
-export function MachineOfflineBanner({ machine, since, onRetry }: { machine: MachineRef; since: string | null; onRetry: () => void }) {
+const retryMachine = (machineId: string) => void window.electronAPI.machines.retry(machineId).catch(() => undefined);
+
+/** A machine that stopped answering: its rows stay, gray, and Retry reconnects it now. × hides the banner until it answers and drops again. */
+export function MachineOfflineBanner({ machine, since, onRetry, onDismiss }: { machine: MachineRef; since: string | null; onRetry: () => void; onDismiss: () => void }) {
   return (
     <div role="status" className="mx-2 mt-2 flex items-center gap-2.5 rounded-md border border-border-primary bg-surface-primary px-2.5 py-2">
       <MachineMark letters={machine.letters} slot={machine.slot} presence="dimmed" size="md" />
@@ -128,13 +135,25 @@ export function MachineOfflineBanner({ machine, since, onRetry }: { machine: Mac
         <p className="truncate text-[12px] font-semibold text-text-primary">{machine.name} went offline at {formatClock(since)}</p>
         <p className="truncate text-[11px] text-text-tertiary">Its rows are from then.</p>
       </div>
-      <button
-        type="button"
-        onClick={onRetry}
-        className="flex-shrink-0 rounded px-1.5 py-1 text-[12px] font-semibold text-status-error hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive"
-      >
-        Retry
-      </button>
+      <div className="flex flex-none flex-col items-end gap-0.5 self-stretch">
+        <Tooltip content="Dismiss" side="bottom" describe={false}>
+          <button
+            type="button"
+            aria-label={`Dismiss: ${machine.name} went offline`}
+            onClick={onDismiss}
+            className="-mr-1 -mt-1 flex h-[18px] w-[18px] items-center justify-center rounded text-text-tertiary hover:bg-surface-hover hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </Tooltip>
+        <button
+          type="button"
+          onClick={onRetry}
+          className="-mb-1 mt-auto rounded px-1.5 py-0.5 text-[12px] font-semibold text-status-error hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive"
+        >
+          Retry
+        </button>
+      </div>
     </div>
   );
 }
@@ -209,6 +228,14 @@ function RowActionsMenu({ menu, onClose: closeMenu, onRename, onMove, onReviewPe
           const error = await moveSessionsToGroup([{ machineId, sessionId: session.session.id, name: session.session.name }], groupId);
           if (error) useErrorStore.getState().showError({ title: 'Session not moved', error });
         })} /> : <>
+        {menu && isGray(menu.target.row.outage) && (
+          <>
+            <PopoverButton role="menuitem" onClick={() => { retryMachine(machineId); onClose(); }}>
+              <span className="flex items-center gap-2"><RefreshCw className="h-4 w-4" />Retry {menu.machine.name}</span>
+            </PopoverButton>
+            <div className="pane-glass-divider my-1 border-t border-border-primary" />
+          </>
+        )}
         {permission && (
           <>
             <PopoverButton role="menuitem" onClick={() => { if (menu) onReviewPermission(menu); onClose(); }}>
@@ -307,12 +334,11 @@ function PinnedMark() {
  * The row's actions button, shown over the row's right end while the row is hovered or the button
  * has keyboard focus (what sits under it fades out, index.css), so the row never changes width:
  * the bar on the row's edge names its machine (D-42, D-122), and the button's tooltip names the machine and its OS.
- * A read-only machine's row has no actions, only its pill, which names them.
+ * A read-only machine's row has no actions; the eye among its marks says why.
  */
 function RowActions({ machine, outage, label, onMenu }: { machine: MachineRef; outage: OutagePhase | null; label: string; onMenu: (x: number, y: number) => void }) {
+  if (machine.readOnly) return null;
   const title = machineMarkTitle(machine, markOutage(outage));
-  // No actions here, so the pill names the machine on hover.
-  if (machine.readOnly) return <Tooltip content={title} side="bottom"><span className="relative z-10 inline-flex"><ReadOnlyPill /></span></Tooltip>;
   return (
     <Tooltip content={title} side="bottom">
       <button
@@ -367,21 +393,39 @@ const barPresence = (outage: OutagePhase | null) => (outage === 'reconnecting' ?
  * (`MachineLabel`), as in build 19 (T-63, D-526).
  */
 function rowLook(profiles: boolean, active: boolean, machine: MachineRef, outage: OutagePhase | null, selected = false) {
+  const gray = isGray(outage) && 'pane-row-gray';
   const shade = selected ? 'bg-surface-navigation-selected' : active ? 'bg-surface-selected' : 'hover:bg-surface-hover';
   return profiles
-    ? { className: shade }
-    : { style: machineBarStyle(machine.slot), 'data-machine-presence': barPresence(outage), className: cn('pane-machine-bar', shade) };
+    ? { className: cn(gray, shade) }
+    : { style: machineBarStyle(machine.slot), 'data-machine-presence': barPresence(outage), className: cn('pane-machine-bar', gray, shade) };
 }
 
-/** ", reconnecting" or ", offline" after a row's spoken machine name, which its mark used to say. */
-const spokenOutage = (outage: OutagePhase | null) => { const said = markOutage(outage); return said ? `, ${said}` : ''; };
+/** ", reconnecting" after a row's spoken machine name, which its mark shows. A gray row says since when instead (`useMachineNotes`). */
+const spokenOutage = (outage: OutagePhase | null) => (outage === 'reconnecting' ? ', reconnecting' : '');
 
-function PaneRow({ row, active, nested, onMenu, reorder, memberStatus }: { row: AllMachinesPane; memberStatus?: string; active: boolean; nested: boolean; onMenu: (menu: RowMenu) => void; reorder?: RowReorder }) {
+/** What a row says of its machine: since when it is offline, and that this computer only watches it. */
+function useMachineNotes(machine: MachineRef, outage: OutagePhase | null) {
+  const since = useAllMachinesStore(state => offlineStart(state.machines.find(candidate => candidate.id === machine.id)));
+  return {
+    offline: isGray(outage) ? `${machine.name} is offline since ${formatOfflineSince(since)}` : undefined,
+    readOnlyOn: machine.readOnly ? machine.name : undefined,
+  };
+}
+
+function PaneRow({ row, active, nested, onMenu, reorder, member }: { row: AllMachinesPane; member?: RowNote; active: boolean; nested: boolean; onMenu: (menu: RowMenu) => void; reorder?: RowReorder }) {
   const { pane, machine } = row;
   const label = paneLabel(row);
   const openMenu = (x: number, y: number) => { if (!machine.readOnly) onMenu({ x, y, machine, target: { kind: 'pane', row } }); };
   const profiles = useConfigStore(state => isProfilesEnabled(state.config));
   const look = rowLook(profiles, active, machine, row.outage);
+  const machineNotes = useMachineNotes(machine, row.outage);
+  // A permission request can reach the row before its approval does.
+  const waiting = Math.max(useNotifyStore(state => paneWaitingCount(state.snapshot, pane.id, machine.id)), row.permission ? 1 : 0);
+  const onShownMachine = useAllMachinesStore(state => state.entries.some(entry => entry.active && entry.id === machine.id));
+  // Only the computer this window shows says what finished since the person looked.
+  const finished = usePanelStore(state => state.unviewedCompletedActivity[pane.id] !== undefined) && onShownMachine && !active && row.state.activity === 'idle';
+  const opensResuming = useOpensResuming(machine.id) && !machine.readOnly;
+  const notes = paneRowNotes({ state: row.state, waiting, finished, paused: pane.paused, opensResuming, member, ...machineNotes });
   return (
     <div
       data-testid="all-machines-pane-row"
@@ -398,17 +442,18 @@ function PaneRow({ row, active, nested, onMenu, reorder, memberStatus }: { row: 
       data-sidebar-selected={active || undefined}
     >
       <DropLine edge={reorder?.indicator ?? null} />
-      <button
-        type="button"
-        data-row-open
-        data-sidebar-item
-        data-sidebar-key={`machine-pane-${row.key}`}
-        onClick={() => void openOnMachine(machine.id, { kind: 'pane', id: pane.id, name: label })}
-        aria-current={active ? 'page' : undefined}
-        aria-label={`${label} on ${machine.name}${spokenOutage(row.outage)}`}
-        title={memberStatus}
-        className="absolute inset-0 z-0 rounded-md focus:outline-none focus:ring-2 focus:ring-inset focus:ring-interactive"
-      />
+      <RowNotesTooltip name={label} notes={notes}>
+        <button
+          type="button"
+          data-row-open
+          data-sidebar-item
+          data-sidebar-key={`machine-pane-${row.key}`}
+          onClick={() => void openOnMachine(machine.id, { kind: 'pane', id: pane.id, name: label })}
+          aria-current={active ? 'page' : undefined}
+          aria-label={spokenRow(`${label} on ${machine.name}${spokenOutage(row.outage)}`, notes)}
+          className="absolute inset-0 z-0 rounded-md focus:outline-none focus:ring-2 focus:ring-inset focus:ring-interactive"
+        />
+      </RowNotesTooltip>
       <div className="pane-row-fade-end pointer-events-none flex min-w-0 flex-1">
         <SessionRowContent
           session={pane}
@@ -418,15 +463,12 @@ function PaneRow({ row, active, nested, onMenu, reorder, memberStatus }: { row: 
           adds={0}
           dels={0}
           displayName={label}
-          showActivity={row.status === 'working'}
-          showUnviewedCompleted={false}
-          agentDisplayStatus={row.status}
+          notes={notes}
+          waiting={waiting}
           rowLayout="single"
-          notifyWaiting={row.waiting}
+          offline={isGray(row.outage)}
         />
       </div>
-      {memberStatus && <span className={cn('pointer-events-none max-w-[55%] shrink-0 truncate text-[11px] text-text-tertiary', !machine.readOnly && 'pane-row-trailing')}>{memberStatus}</span>}
-      {/* A read-only machine's pill sits left of the pin; a writable row's actions button overlays the row's end. */}
       <RowActions machine={machine} outage={row.outage} label={label} onMenu={openMenu} />
       {pane.isFavorite && <PinnedMark />}
       {profiles && <MachineLabel machine={machine} outage={row.outage} />}
@@ -456,14 +498,14 @@ function SessionRow({ row, group, active, expanded, onToggle, onMenu, renderPane
   onToggle: () => void;
   onMenu: (menu: RowMenu) => void;
   /** Draws a Pane row under it. */
-  renderPane: (row: AllMachinesPane, memberStatus?: string) => React.ReactNode;
+  renderPane: (row: AllMachinesPane, member?: RowNote) => React.ReactNode;
 }) {
   const { session, machine } = row;
   const openMenu = (x: number, y: number) => { if (!machine.readOnly) onMenu({ x, y, machine, target: { kind: 'session', row } }); };
-  // Moving and arriving Sessions say so in place of their counts; an arriving one opens once it has arrived.
-  const moveLabel = session.move && session.move.state !== 'moved' ? moveMarkLabel(session.move) : null;
+  const moving = session.move !== undefined && session.move.state !== 'moved';
+  // An arriving Session opens once it has arrived.
   const arriving = session.move?.state === 'arriving';
-  const dimmed = Boolean(session.paused || moveLabel);
+  const gray = isGray(row.outage);
   // The sidebar cursor shows this Session as it passes when it can show it here (T-116); other rows keep Enter.
   const instant = useRowShowsInstantly(machine.id) && !arriving;
   const windowMachine = useWindowMachineId();
@@ -475,18 +517,26 @@ function SessionRow({ row, group, active, expanded, onToggle, onMenu, renderPane
     else void openOnMachine(machine.id, { kind: 'session', id: session.id, name: session.name });
   };
   const profiles = useConfigStore(state => isProfilesEnabled(state.config));
-  const spinning = profiles && !dimmed && row.activity === 'working';
+  const notes = useSessionRowNotes({
+    session,
+    machineId: machine.id,
+    profiles,
+    asks: row.asks,
+    paneAsks: !expanded && row.members.some(member => member.row?.state.activity === 'question'),
+    opensResuming: useOpensResuming(machine.id) && !machine.readOnly,
+    ...useMachineNotes(machine, row.outage),
+  });
+  const spinning = profiles && row.activity === 'working';
   // A working spinner sits above the row's open button, so hovering it shows its count and Panes; a click still opens the row (T-163).
   const workingIconProps = row.activity === 'working'
     ? {
       working: row.workingPanes,
-      names: <WorkingPaneNames names={row.members.flatMap(({ row: pane }) => pane?.machine.id === machine.id && pane.status === 'working' ? [paneLabel(pane)] : [])} />,
+      names: <WorkingPaneNames names={row.members.flatMap(({ row: pane }) => pane?.machine.id === machine.id && pane.state.activity === 'working' ? [paneLabel(pane)] : [])} />,
       className: 'relative z-10',
       onClick: open,
     }
     : { className: 'pointer-events-none' };
   const look = rowLook(profiles, active, machine, row.outage, select?.selected);
-  const actions = <RowActions machine={machine} outage={row.outage} label={session.name} onMenu={openMenu} />;
   return (
     <div
       className="relative"
@@ -514,29 +564,30 @@ function SessionRow({ row, group, active, expanded, onToggle, onMenu, renderPane
           profiles ? 'pl-2' : 'pl-1',
         )}
       >
-        <button
-          type="button"
-          data-row-open
-          data-sidebar-item
-          data-sidebar-key={`machine-session-${row.key}`}
-          {...sessionCursorAttributes(machine.id, instant ? session.id : undefined)}
-          data-session-selected={select?.selected || undefined}
-          onClick={event => { if (!select?.click(event)) open(); }}
-          aria-current={active ? 'page' : undefined}
-          aria-disabled={arriving || undefined}
-          title={arriving ? `${moveLabel}: it opens once it has arrived` : undefined}
-          aria-label={`Session ${session.name} on ${machine.name}${spokenOutage(row.outage)}${moveLabel ? ` (${moveLabel})` : ''}`}
-          className="absolute inset-0 z-0 rounded-md focus:outline-none focus:ring-2 focus:ring-inset focus:ring-interactive"
-        />
+        <RowNotesTooltip name={session.name} notes={notes}>
+          <button
+            type="button"
+            data-row-open
+            data-sidebar-item
+            data-sidebar-key={`machine-session-${row.key}`}
+            {...sessionCursorAttributes(machine.id, instant ? session.id : undefined)}
+            data-session-selected={select?.selected || undefined}
+            onClick={event => { if (!select?.click(event)) open(); }}
+            aria-current={active ? 'page' : undefined}
+            aria-disabled={arriving || undefined}
+            aria-label={spokenRow(`Session ${session.name} on ${machine.name}${spokenOutage(row.outage)}`, notes)}
+            className="absolute inset-0 z-0 rounded-md focus:outline-none focus:ring-2 focus:ring-inset focus:ring-interactive"
+          />
+        </RowNotesTooltip>
         {profiles ? (
           <>
             {/* Profiles on (T-63): the row's first mark starts at its left padding, in one 16px box, and
                 a Session with Panes shows its expand chevron in that box on hover or keyboard focus. */}
             <span className={cn(
-              'pointer-events-none flex h-4 w-4 flex-shrink-0 items-center justify-center',
+              'pane-row-fades pointer-events-none flex h-4 w-4 flex-shrink-0 items-center justify-center',
               row.members.length > 0 && 'group-hover/row:invisible group-has-[[data-session-panes-toggle]:focus-visible]/row:invisible',
             )}>
-              {dimmed ? <PausedGlyph size="sm" /> : <ProfileAvatar profileRef={session.agentProfile?.ref} agent={session.agent} size={16} />}
+              <ProfileAvatar profileRef={session.agentProfile?.ref} agent={session.agent} size={16} />
             </span>
             {row.members.length > 0 && (
               <button
@@ -563,22 +614,16 @@ function SessionRow({ row, group, active, expanded, onToggle, onMenu, renderPane
             >
               {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
             </button>
-            {dimmed
-              ? <PausedGlyph size="sm" className="pointer-events-none flex-shrink-0" />
-              : <SessionActivityIcon state={row.activity} {...workingIconProps} />}
+            <SessionActivityIcon state={row.activity} {...workingIconProps} />
           </>
         )}
-        {dimmed
-          ? <span className="pane-row-fade-end pointer-events-none min-w-0 flex-1 truncate text-text-muted">{session.name}</span>
-          : <SessionName name={session.name} session={session} className="pane-row-fade-end pointer-events-none" />}
-        {/* Profiles on: the right side reads the read-only pill, spinner, bolt, changed-profile dot, the approvals badge (or Pane count), then the
-            machine mark, which the row's actions take the place of on hover, so they never cover the dot, the spinner or the badge (T-63, D-526). */}
-        {profiles && machine.readOnly && actions}
-        {spinning && <SessionActivityIcon state="working" neutral {...workingIconProps} />}
-        {(profiles || group) && !moveLabel && <TriggerMark session={session} machineId={machine.id} className="relative z-10" />}
-        {moveLabel ? (
-          <span data-testid="session-move-label" className="pane-row-trailing pointer-events-none max-w-[55%] flex-shrink-0 truncate text-[11px] text-text-tertiary">{moveLabel}</span>
-        ) : profiles ? (
+        <SessionName name={session.name} session={session} asks={notesAreBold(notes)} className={cn('pane-row-fade-end pointer-events-none', gray && 'text-text-muted')} />
+        {/* Profiles on: the right side reads the spinner, the notes' icons, bolt, the approvals badge (or Pane count), then the
+            machine mark, which the row's actions take the place of on hover, so they never cover the spinner or the badge (T-63, D-526). */}
+        {spinning && <SessionActivityIcon state="working" {...workingIconProps} />}
+        <RowNoteIcons notes={notes} />
+        {(profiles || group) && !moving && <TriggerMark session={session} machineId={machine.id} className="pane-row-fades relative z-10" />}
+        {profiles ? (
           <SessionRowCounts session={session} machineId={machine.id} working={row.workingPanes} panes={row.members.length} />
         ) : (
           <span className="pane-row-trailing flex flex-shrink-0 items-center">
@@ -586,23 +631,21 @@ function SessionRow({ row, group, active, expanded, onToggle, onMenu, renderPane
               sessionId={session.id}
               machineId={machine.id}
               // While Panes work the spinner alone says so, its count on hover (T-163); else the Session's Pane count.
-              otherwise={<SessionActivityCount blocked={0} working={row.workingPanes} panes={row.members.length} />}
+              otherwise={<SessionActivityCount working={row.workingPanes} panes={row.members.length} />}
             />
           </span>
         )}
-        {!(profiles && machine.readOnly) && actions}
-        {group && <GroupMark group={group} className={cn(!profiles && !machine.readOnly && ROW_END_GIVES_WAY)} />}
+        <RowActions machine={machine} outage={row.outage} label={session.name} onMenu={openMenu} />
+        {group && <GroupMark group={group} className={cn('pane-row-fades', !profiles && !machine.readOnly && ROW_END_GIVES_WAY)} />}
         {/* Profiles off, no machine mark ends the row, so the bolt does (or the group's icon), and the row's actions take its place. */}
-        {!profiles && !group && !moveLabel && <TriggerMark session={session} machineId={machine.id} className={cn('relative z-10 h-[18px] w-[18px]', !machine.readOnly && ROW_END_GIVES_WAY)} />}
+        {!profiles && !group && !moving && <TriggerMark session={session} machineId={machine.id} className={cn('pane-row-fades relative z-10 h-[18px] w-[18px]', !machine.readOnly && ROW_END_GIVES_WAY)} />}
         {profiles && <MachineLabel machine={machine} outage={row.outage} />}
       </div>
       {expanded && row.members.map(({ association, row: member }) => {
         const remote = association.machine;
         if (!remote) return member && renderPane(member);
-        if (member) {
-          const status = remote.state ? remoteMemberStatus(remote) : member.offline ? 'unreachable' : 'online';
-          return renderPane(member, machine.readOnly ? 'not shared with you' : status);
-        }
+        // A gray row says already that its machine is away.
+        if (member) return renderPane(member, machine.readOnly || (remote.state && !member.offline) ? memberNote(remote, machine.readOnly === true) : undefined);
         return (
           <div key={`${remote.id}:${association.paneId}`} className="ml-6">
             <RemoteMemberRow association={association} machine={remote} readOnly={machine.readOnly} />
@@ -621,7 +664,7 @@ function splitPinned<Row extends { key: string }>(rows: readonly Row[], isPinned
   return { pinned, rest };
 }
 
-/** One mark per machine the project is on: pulsing for a machine that is reconnecting, dimmed for one that is offline. */
+/** One mark per machine the project is on: pulsing for a machine that is reconnecting, struck through for one that is offline. */
 function ProjectMachineMarks({ entries }: { entries: ReadonlyArray<{ machine: MachineRef; outage: OutagePhase | null }> }) {
   const machines = [...new Map(entries.map((entry) => [entry.machine.id, entry])).values()];
   return (
@@ -632,7 +675,7 @@ function ProjectMachineMarks({ entries }: { entries: ReadonlyArray<{ machine: Ma
       className="flex flex-none items-center gap-1"
     >
       {machines.map(({ machine, outage }) => (
-        <MachineMark key={machine.id} letters={machine.letters} slot={machine.slot} size="logo" presence={outage === 'reconnecting' ? 'pulsing' : outage ? 'dimmed' : 'solid'} />
+        <MachineMark key={machine.id} letters={machine.letters} slot={machine.slot} size="logo" presence={outage === 'reconnecting' ? 'pulsing' : outage ? 'struck' : 'solid'} />
       ))}
     </span>
   );
@@ -681,8 +724,8 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
   };
 
   const isActivePane = (row: AllMachinesPane) => row.machine.id === activeMachineId && activeView === 'sessions' && row.pane.id === activeSessionId;
-  const renderPane = (row: AllMachinesPane, memberStatus?: string) => (
-    <PaneRow key={row.key} row={row} memberStatus={memberStatus} active={isActivePane(row)} nested onMenu={setMenu} />
+  const renderPane = (row: AllMachinesPane, member?: RowNote) => (
+    <PaneRow key={row.key} row={row} member={member} active={isActivePane(row)} nested onMenu={setMenu} />
   );
   // While an engage runs, its Session is the one shown as active (T-116 PR 7).
   const isActiveSession = (row: AllMachinesSession) => engaging
@@ -747,7 +790,10 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
 
   // The banner waits out the first minutes, when the machine is likely to be right back, and
   // gives way to the machine's own line once its Sessions have folded into it.
-  const offline = views.filter((view) => view.outage && view.outage.phase !== 'reconnecting' && !folded.has(view.machine.id));
+  const dismissedOutages = useAllMachinesStore((state) => state.dismissedOutages);
+  const offline = views.flatMap(({ machine, outage }) => (outage && isGray(outage.phase) && !folded.has(machine.id) && !dismissedOutages.includes(outageKey(machine.id, outage.since))
+    ? [{ machine, since: outage.since }]
+    : []));
   const loaded = views.some((view) => view.snapshot !== null);
   const empty = loaded && tree.panes.length === 0 && tree.sessions.length === 0;
   const renamingTarget = renaming?.target;
@@ -766,12 +812,13 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
       <TodosNavRow />
       <ProfilesNavRow />
 
-      {offline.map(({ machine }) => (
+      {offline.map(({ machine, since }) => (
         <MachineOfflineBanner
           key={machine.id}
           machine={machine}
-          since={offlineStart(machines.find((state) => state.id === machine.id))}
-          onRetry={() => void window.electronAPI.machines.retry(machine.id).catch(() => undefined)}
+          since={since}
+          onRetry={() => retryMachine(machine.id)}
+          onDismiss={() => useAllMachinesStore.setState({ dismissedOutages: [...dismissedOutages, outageKey(machine.id, since)] })}
         />
       ))}
 
@@ -910,7 +957,7 @@ export function MachineOfflineView({ onMachineDetails }: { onMachineDetails: () 
   const since = offlineStart(machines.find((state) => state.id === notice.machineId));
   return (
     <div className="flex h-full w-full flex-col items-center justify-center gap-4 bg-bg-primary px-8 text-center" data-testid="machine-offline-view">
-      <MachineMark letters={machine.letters} slot={machine.slot} presence="dimmed" size="lg" />
+      <MachineMark letters={machine.letters} slot={machine.slot} presence="struck" size="lg" />
       <h2 className="text-lg font-semibold text-text-primary">{machine.name} is offline</h2>
       <p className="max-w-md text-sm text-text-secondary">
         It stopped answering at {formatClock(since)}.
@@ -918,7 +965,7 @@ export function MachineOfflineView({ onMachineDetails }: { onMachineDetails: () 
       </p>
       <p className="max-w-md text-sm text-text-secondary">Pane keeps trying. Its agents keep running on {machine.name}.</p>
       <div className="flex items-center gap-3">
-        <Button variant="secondary" onClick={() => void window.electronAPI.machines.retry(machine.id).catch(() => undefined)}>
+        <Button variant="secondary" onClick={() => retryMachine(machine.id)}>
           <RefreshCw className="mr-1.5 h-4 w-4" />Retry now
         </Button>
         <Button variant="ghost" onClick={onMachineDetails}>Machine details</Button>

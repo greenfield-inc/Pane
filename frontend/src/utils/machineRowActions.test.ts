@@ -7,9 +7,9 @@ function deferred<T>() {
   return { resolve, promise };
 }
 
-async function setup(switchMachine: (machineId: string) => Promise<MachineSelectOutcome>) {
+async function setup(switchMachine: (machineId: string) => Promise<MachineSelectOutcome>, machines = {}) {
   vi.resetModules();
-  vi.stubGlobal('window', { electronAPI: { uiState: { saveNavigationMemory: vi.fn(async () => ({ success: true })) } } });
+  vi.stubGlobal('window', { dispatchEvent: () => true, electronAPI: { machines, uiState: { saveNavigationMemory: vi.fn(async () => ({ success: true })) } } });
   const { useAllMachinesStore } = await import('../stores/allMachinesStore');
   const { useOrchestrationSessionStore } = await import('../stores/orchestrationSessionStore');
   const { openOnMachine } = await import('./machineRowActions');
@@ -27,7 +27,7 @@ async function setup(switchMachine: (machineId: string) => Promise<MachineSelect
   });
   const landOn = vi.spyOn(useOrchestrationSessionStore.getState(), 'landOn');
   const shownError = () => useErrorStore.getState().currentError;
-  return { openOnMachine, landOn, shownError, machineSwitchInFlight };
+  return { openOnMachine, useAllMachinesStore, landOn, shownError, machineSwitchInFlight };
 }
 
 afterEach(() => {
@@ -83,5 +83,59 @@ describe('openOnMachine (T-128)', () => {
     switched.resolve({ ok: true });
     await opening;
     expect(machineSwitchInFlight()).toBeNull();
+  });
+});
+
+describe('opening something paused from its row in All machines', () => {
+  const mark = { at: '2026-12-01T09:00:00Z', by: 'manual' };
+  async function paused(resumePausedOnOpen: boolean | undefined, active = 'local') {
+    const read = vi.fn(async () => ({ machineId: 'build', data: { resumePausedOnOpen } }));
+    const run = vi.fn(async () => ({ machineId: 'build', data: { ok: true } }));
+    const opened = await setup(async () => ({ ok: true }), { read, run });
+    const { useAllMachinesStore } = opened;
+    const snapshot = {
+      projects: [{ sessions: [{ id: 'cart', paused: mark }, { id: 'docs' }, { id: 'held', paused: { ...mark, by: 'move' } }] }],
+      sessions: [{ id: 'release', internalSessionId: 'release-chat', paused: mark }],
+    };
+    useAllMachinesStore.setState(state => ({
+      entries: state.entries.map(entry => ({ ...entry, active: entry.id === active })),
+      // SAFETY: opening a row reads only these fields of the lists.
+      snapshots: { build: snapshot } as never,
+    }));
+    return { ...opened, read, run };
+  }
+  const pane = (id: string) => ({ kind: 'pane', id, name: id }) as const;
+  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+
+  it.each(['local', 'build'])('starts a paused Pane on its own machine, with the window on %s', async active => {
+    const { openOnMachine, run } = await paused(true, active);
+    await openOnMachine('build', pane('cart'));
+    await settled();
+    expect(run).toHaveBeenCalledExactlyOnceWith('build', { type: 'resume', target: { kind: 'pane', id: 'cart' } });
+  });
+
+  it('starts only the chat of a Session, never its Panes', async () => {
+    const { openOnMachine, run } = await paused(true);
+    await openOnMachine('build', { kind: 'session', id: 'release', name: 'Release' });
+    await settled();
+    expect(run).toHaveBeenCalledExactlyOnceWith('build', { type: 'resume', target: { kind: 'pane', id: 'release-chat' } });
+  });
+
+  it('starts nothing where that machine\'s setting is off, or its Pane is too old to say', async () => {
+    for (const setting of [false, undefined]) {
+      const { openOnMachine, run } = await paused(setting);
+      await openOnMachine('build', pane('cart'));
+      await settled();
+      expect(run).not.toHaveBeenCalled();
+    }
+  });
+
+  it('starts nothing for a cursor resting on a row, a Pane that runs, or one a move stopped', async () => {
+    const { openOnMachine, run } = await paused(true);
+    await openOnMachine('build', { kind: 'session', id: 'release', name: 'Release' }, { quiet: true });
+    await openOnMachine('build', pane('docs'));
+    await openOnMachine('build', pane('held'));
+    await settled();
+    expect(run).not.toHaveBeenCalled();
   });
 });

@@ -58,7 +58,7 @@ test.describe('compact sidebar', () => {
       });
       await gotoApp(page);
       await expect(page.locator('html')).toHaveClass(new RegExp(theme));
-      const pane = page.getByRole('button', { name: title, exact: true });
+      const pane = page.getByRole('button', { name: new RegExp(`^${title}(\\. |$)`) });
       const label = page.getByTestId('sidebar').getByText(title, { exact: true });
       await expect(pane).toBeVisible();
       await page.mouse.move(800, 500);
@@ -86,7 +86,8 @@ test.describe('compact sidebar', () => {
         mock.emitPanelAgentStatus('overlay-agent', 'overlay', 'working');
         mock.emitPanelAgentStatus('overlay-agent', 'overlay', 'idle', undefined, true);
       });
-      await expect(label).toHaveCSS('text-decoration-style', 'dashed');
+      await expect(label).toHaveCSS('font-weight', '600');
+      await expect(label).toHaveCSS('text-decoration-line', 'none');
       await page.screenshot({ path: `${evidence}-activity.png` });
       await pane.click();
       await expect(pane).toHaveAttribute('aria-current', 'page');

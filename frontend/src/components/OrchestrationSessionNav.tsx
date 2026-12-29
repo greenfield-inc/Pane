@@ -2,7 +2,7 @@ import { RemoteMemberRow } from './RemoteMemberRow';
 import { isReadOnlyHost, useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { CreateOrchestrationSessionDialog, type SessionCreateRequest } from './CreateOrchestrationSessionDialog';
 import { flushSync } from 'react-dom';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { shallow } from 'zustand/shallow';
 import { isProfilesEnabled, shownHostId, useConfigStore } from '../stores/configStore';
 import { Archive, ArrowRightLeft, ChevronDown, ChevronRight, Moon, MoreHorizontal, Pause, Pin, PinOff, Play, Plus, Pencil, RefreshCw, Sun, Terminal } from 'lucide-react';
@@ -44,7 +44,10 @@ import { PopoverButton, TerminalPopover } from './terminal/TerminalPopover';
 import { cn } from '../utils/cn';
 import { SessionName } from './SessionName';
 import { SessionActivityDot, SessionActivitySummary, SessionWorkingSpinner } from './SessionActivity';
-import { useSessionBlockedPaneCount } from '../hooks/useAgentStatus';
+import { usePaneRowState, usePanesAsk } from '../hooks/useAgentStatus';
+import { useOpensResuming, useSessionRowNotes } from '../hooks/useRowNotes';
+import { notesAreBold, spokenRow } from '../utils/rowNotes';
+import { RowNoteIcons, RowNoteLines, RowNotesTooltip } from './RowNotes';
 import { useSessionActivity } from '../services/sessionActivitySync';
 import { readDraggedSessionIds, showDragCount, startSessionDrag, useDraggedSessionId } from '../utils/sessionDrag';
 import { dropOrder, stepOrder, type SessionDropTarget } from '../utils/sessionReorder';
@@ -57,12 +60,9 @@ import { archiveOrchestrationSession, clearArchivedToast, restoreArchivedPanes, 
 import { useMoveToHostBlockedReason } from '../hooks/useMoveToHostBlockedReason';
 import { useOnlyChatTabs } from '../hooks/useOnlyChatTabs';
 import { showActionError } from '../stores/errorStore';
-import { PausedGlyph } from './ui/AgentStatusDot';
-import { PausedTooltipLines } from './SessionDetailTooltip';
 import { resumeIfOpenResumes, runPauseAction, setPaused, type PauseTarget } from '../utils/pause';
 import { usePanelStore } from '../stores/panelStore';
 import { panePausedMark } from '../../../shared/types/panels';
-import { moveMarkLabel } from '../utils/sessionMoveView';
 import { SessionProfileMenuItems } from './SessionProfileMenu';
 import type { ProfileSwitchChoice } from '../utils/sessionProfileSwitch';
 import { profileChangeBlockedReason, shownProfileHost, type SessionProfileHost } from '../utils/sessionProfileHost';
@@ -72,11 +72,17 @@ import { useSessionProfileChange } from '../hooks/useSessionProfileChange';
 import { cursorFollowEnabled, sessionCursorAttributes, settleOnSession, useRowShowsInstantly, useWindowMachineId } from '../services/sessionCursor';
 import { switchMark } from '../../../shared/switchMarks';
 
-/** A row's changed-profile dot and count, from this window's stores. */
+/** What a Session of the computer this window shows says on its row, from this window's stores. */
+function useLocalSessionNotes(session: OrchestrationSessionSummary, paneIds: readonly string[], folded: boolean, profiles: boolean) {
+  const asks = usePaneRowState(session.internalSessionId).activity === 'question';
+  const paneAsks = usePanesAsk(paneIds) && folded;
+  return useSessionRowNotes({ session, profiles, asks, paneAsks, opensResuming: useOpensResuming() });
+}
+
+/** A row's count, from this window's stores. */
 function LocalSessionRowCounts({ session, paneIds }: { session: OrchestrationSessionSummary; paneIds: readonly string[] }) {
-  const blocked = useSessionBlockedPaneCount(paneIds);
   const { workingPanes } = useSessionActivity(session.id);
-  return <SessionRowCounts session={session} opensApprovals blocked={blocked} working={workingPanes} panes={paneIds.length + session.associations.filter(member => member.machine).length} />;
+  return <SessionRowCounts session={session} opensApprovals working={workingPanes} panes={paneIds.length + session.associations.filter(member => member.machine).length} />;
 }
 
 interface OrchestrationSessionNavProps {
@@ -145,12 +151,6 @@ function dropEdge(event: { clientY: number; currentTarget: Element }): SessionDr
   return event.clientY < bounds.top + bounds.height / 2 ? 'before' : 'after';
 }
 
-function statusLabel(session: OrchestrationSessionSummary): string {
-  if (session.blockers.length > 0) return 'Blocked';
-  if (session.report) return 'Report available';
-  return 'No report yet';
-}
-
 function availabilityIsVisible(availability: OrchestrationSessionAvailability): boolean {
   return availability === 'ready' || availability === 'loading' || availability === 'error';
 }
@@ -196,12 +196,13 @@ const OrchestrationSessionRow = memo(function OrchestrationSessionRow({
   const isLegacy = session.id === LEGACY_ORCHESTRATION_SESSION_ID;
   const label = session.name || 'Pane Chat';
   const panesId = sessionPanesId(session, placement);
-  // Moving and arriving Sessions say so in place of their activity; an arriving one opens once it has arrived.
-  const moveLabel = session.move && session.move.state !== 'moved' ? moveMarkLabel(session.move) : null;
+  const notes = useLocalSessionNotes(session, paneIds, !expanded, profiles);
+  const moving = session.move !== undefined && session.move.state !== 'moved';
+  // An arriving Session opens once it has arrived.
   const arriving = session.move?.state === 'arriving';
   // A group's icon takes the row's end, so the bolt goes before the counts.
-  const inRowBolt = group && !moveLabel && <TriggerMark session={session} />;
-  // Profiles on (T-63): the row's first mark (avatar or paused glyph) starts at its left padding,
+  const inRowBolt = group && !moving && <TriggerMark session={session} />;
+  // Profiles on (T-63): the row's first mark (the avatar) starts at its left padding,
   // in one 16px box, and a Session with Panes shows its expand chevron there on hover or keyboard
   // focus. Off: the mark as it was, after the chevron's own column.
   const leading = (mark: ReactNode) => !profiles ? mark : (
@@ -219,9 +220,8 @@ const OrchestrationSessionRow = memo(function OrchestrationSessionRow({
       // The sidebar cursor shows this Session as it passes (T-87); an arriving one opens only once it has arrived.
       {...sessionCursorAttributes(cursorMachine, showsInstantly && !arriving ? session.id : undefined)}
       aria-current={isOpen ? 'page' : undefined}
-      aria-label={isLegacy ? label : `Open Session ${session.name}${moveLabel ? ` (${moveLabel})` : ''}`}
+      aria-label={spokenRow(isLegacy ? label : `Open Session ${session.name}`, notes)}
       aria-disabled={arriving || undefined}
-      title={arriving ? `${moveLabel}: it opens here once it has arrived` : undefined}
       // Dragging a row tiles the Session beside another, the same gesture
       // as dragging a tab, or reorders it within its own list. Repository
       // rows carry only text/plain, so the drags never answer each other.
@@ -234,31 +234,21 @@ const OrchestrationSessionRow = memo(function OrchestrationSessionRow({
       onKeyDown={event => actions.current.keyDown(event, session, placement)}
       className={cn('flex min-w-0 flex-1 items-center gap-1.5 rounded py-1 pr-1.5 text-left focus:outline-none', profiles ? 'pl-2' : 'pl-1.5')}
     >
-      {moveLabel ? (
-        <>
-          {leading(<PausedGlyph size="sm" className="flex-shrink-0" />)}
-          <span className="min-w-0 flex-1 truncate text-text-muted">{label}</span>
-          <span data-testid="session-move-label" className="max-w-[55%] flex-shrink-0 truncate text-[11px] text-text-tertiary">{moveLabel}</span>
-        </>
-      ) : session.paused ? (
-        <>
-          {leading(<PausedGlyph size="sm" className="flex-shrink-0" />)}
-          <span className="min-w-0 flex-1 truncate text-text-muted">{label}</span>
-          {inRowBolt}
-        </>
-      ) : profiles ? (
+      {profiles ? (
         <>
           {leading(<ProfileAvatar profileRef={session.agentProfile?.ref} agent={session.agent} size={16} />)}
-          <SessionName name={label} session={session} />
-          {/* The right side reads the spinner, changed-profile dot, then the approvals badge (or Pane count) (T-63). */}
+          <SessionName name={label} session={session} asks={notesAreBold(notes)} />
+          {/* The right side reads the spinner, the notes' icons, then the approvals badge (or Pane count) (T-63). */}
           <SessionWorkingSpinner session={session} paneIds={paneIds} />
+          <RowNoteIcons notes={notes} />
           {inRowBolt}
           <LocalSessionRowCounts session={session} paneIds={paneIds} />
         </>
       ) : (
         <>
           <SessionActivityDot session={session} paneIds={paneIds} />
-          <SessionName name={label} session={session} />
+          <SessionName name={label} session={session} asks={notesAreBold(notes)} />
+          <RowNoteIcons notes={notes} />
           {inRowBolt}
           <SessionApprovalsCount sessionId={session.id} opensApprovals otherwise={<SessionActivitySummary session={session} paneIds={paneIds} />} />
         </>
@@ -280,7 +270,7 @@ const OrchestrationSessionRow = memo(function OrchestrationSessionRow({
           {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
         </button>
       ) : <span className="ml-1 h-6 w-5 flex-shrink-0" aria-hidden="true" />)}
-      {session.paused && !moveLabel ? <Tooltip content={<PausedTooltipLines mark={session.paused} />} side="right">{rowButton}</Tooltip> : rowButton}
+      <RowNotesTooltip name={label} notes={notes}>{rowButton}</RowNotesTooltip>
       {profiles && hasPaneRows && (
         <button type="button" aria-label={`${expanded ? 'Collapse' : 'Expand'} ${label} Panes`}
           aria-expanded={expanded} aria-controls={panesId}
@@ -298,7 +288,7 @@ const OrchestrationSessionRow = memo(function OrchestrationSessionRow({
       <span className="relative mr-2 flex h-[18px] w-[18px] flex-shrink-0">
         {group
           ? <GroupMark group={group} className={cn(!readOnly && ROW_END_GIVES_WAY)} />
-          : !moveLabel && <TriggerMark session={session} className={cn('relative z-10 h-[18px] w-[18px]', !readOnly && ROW_END_GIVES_WAY)} />}
+          : !moving && <TriggerMark session={session} className={cn('relative z-10 h-[18px] w-[18px]', !readOnly && ROW_END_GIVES_WAY)} />}
         <button
           type="button"
           aria-label={`Actions for ${label}`}
@@ -322,6 +312,22 @@ const OrchestrationSessionRow = memo(function OrchestrationSessionRow({
   const { paneIds, ...rest } = next;
   return shallow(previousRest, rest) && shallow(previousPaneIds, paneIds);
 });
+
+/** A Session's letter in the collapsed sidebar says in its tooltip and accessible name what its row would. */
+function RailSessionTooltip({ session, paneIds, profiles, children }: {
+  session: OrchestrationSessionSummary;
+  paneIds: readonly string[];
+  profiles: boolean;
+  children: (spoken: string) => ReactElement;
+}) {
+  const notes = useLocalSessionNotes(session, paneIds, true, profiles);
+  const name = session.name || 'Pane Chat';
+  return (
+    <Tooltip side="right" describe={false} content={<span className="flex max-w-64 flex-col gap-0.5"><span className="truncate">{name}</span><RowNoteLines notes={notes} /></span>}>
+      {children(spokenRow(session.id === LEGACY_ORCHESTRATION_SESSION_ID ? name : `Open Session ${session.name}`, notes))}
+    </Tooltip>
+  );
+}
 
 export function OrchestrationSessionNav({
   compact = false,
@@ -439,8 +445,10 @@ export function OrchestrationSessionNav({
     return () => window.removeEventListener('orchestration-sessions-changed', handleSessionsChanged);
   }, [refresh]);
 
-  /** A person clicked this Session row: resume only its chat when Settings asks. */
+  /** A person opened this Session: its chat starts, unless Settings says otherwise. Its Panes stay paused. */
   const resumeChatOnOpen = useCallback((session: OrchestrationSessionSummary) => {
+    // Only the move starts a Session it stopped again.
+    if (session.move && session.move.state !== 'moved') return;
     const chatPanels = usePanelStore.getState().getSessionPanels(session.internalSessionId);
     // Unloaded chat tabs may be paused; resuming a chat that is running changes nothing.
     const chatPaused = Boolean(session.paused) || chatPanels.length === 0 || panePausedMark(chatPanels) !== undefined;
@@ -778,13 +786,12 @@ export function OrchestrationSessionNav({
           const drag = sessionDragProps(session, 'rail');
           const isSelected = selection.isSelected('rail', session.id);
           return (
-          <Tooltip key={session.id} content={session.move && session.move.state !== 'moved' ? `${session.name} · ${moveMarkLabel(session.move)}` : session.paused ? <><p>{session.name}</p><PausedTooltipLines mark={session.paused} /></> : `${session.name} · ${statusLabel(session)}`} side="right">
+          <RailSessionTooltip key={session.id} session={session} paneIds={session.associations.flatMap(association => association.machine ? [] : [association.paneId])} profiles={profiles}>{spoken => (
             <button
               type="button"
               data-testid={sessionTestId(session, 'rail')}
               data-compact-rail-item
-              aria-label={session.id === LEGACY_ORCHESTRATION_SESSION_ID ? session.name || 'Pane Chat' : `Open Session ${session.name}`}
-              title={session.name}
+              aria-label={spoken}
               {...drag.source}
               {...drag.target}
               aria-disabled={session.move?.state === 'arriving' || undefined}
@@ -795,7 +802,6 @@ export function OrchestrationSessionNav({
               className={cn(
                 'flex h-9 min-h-9 w-9 min-w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-interactive',
                 isSelected ? 'bg-surface-navigation-selected text-text-primary' : session.id === selectedSessionId ? 'bg-surface-selected text-text-primary' : 'text-text-tertiary hover:bg-surface-hover hover:text-text-primary',
-                (session.paused || session.move) && 'text-text-disabled',
                 // The drop line is drawn outside the item, so it takes no room and moves nothing.
                 drag.indicator && 'relative before:pointer-events-none before:absolute before:inset-x-1 before:h-0.5 before:rounded-full before:bg-interactive before:content-[""]',
                 drag.indicator === 'before' && 'before:-top-[3px]',
@@ -806,7 +812,7 @@ export function OrchestrationSessionNav({
                 {session.name.trim().charAt(0).toUpperCase() || <Terminal className="h-3.5 w-3.5" />}
               </span>
             </button>
-          </Tooltip>
+          )}</RailSessionTooltip>
           );
         })}
         {sessionError && (

@@ -96,7 +96,7 @@ test.describe('the live board in a Session Overview', () => {
       };
     });
     await page.getByRole('button', { name: 'Expand Release checks Panes' }).click();
-    const row = page.getByRole('button', { name: /Linux build.*build-box.*unreachable/ });
+    const row = page.getByRole('button', { name: /^Linux build on build-box\. .*can’t reach build-box/ });
     await expect(row).toBeVisible();
     await expect(row).toBeDisabled();
     await page.getByTestId(`orchestration-session-${SHOP}`).click();

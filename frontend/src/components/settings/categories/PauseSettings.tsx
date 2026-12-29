@@ -38,7 +38,7 @@ export function PauseSettings({ persistence }: { persistence: SettingsPersistenc
       >
         <ImmediateToggle
           label={RESUME_LABEL}
-          value={config.resumePausedOnOpen === true}
+          value={config.resumePausedOnOpen !== false}
           onSave={(value) => persistence.saveConfig('resume-paused-on-open', { resumePausedOnOpen: value })}
         />
       </SettingRow>

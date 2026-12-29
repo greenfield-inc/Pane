@@ -13,7 +13,10 @@ import { AddProjectDialog } from './AddProjectDialog';
 import ProjectSettings from './ProjectSettings';
 import { Dropdown } from './ui/Dropdown';
 import { Tooltip } from './ui/Tooltip';
-import { AgentActivityDot, AgentStatusDot, PausedGlyph } from './ui/AgentStatusDot';
+import { AgentStatusDot } from './ui/AgentStatusDot';
+import { PaneRowMarks, RowNotesTooltip } from './RowNotes';
+import { notesAreBold, spokenRow, type RowNote } from '../utils/rowNotes';
+import { useLocalPaneNotes } from '../hooks/useRowNotes';
 import { resumeIfOpenResumes } from '../utils/pause';
 import type { DropdownItem } from './ui/Dropdown';
 import { useSessionAgentDisplayStatus, useBlockedAgentCount } from '../hooks/useAgentStatus';
@@ -25,11 +28,9 @@ import { cn } from '../utils/cn';
 import { paneIconColor } from '../utils/paneIconColor';
 import type { Session } from '../types/session';
 import type { GitStatus } from '../../../shared/types/session';
-import type { AgentDisplayStatus } from '../../../shared/types/agentStatus';
 import type { Project } from '../types/project';
 import { usePanelStore } from '../stores/panelStore';
 import { useAttentionInboxStore } from '../stores/attentionInboxStore';
-import { paneHasWaitingQuestion, useNotifyStore } from '../stores/notifyStore';
 import { rollupSessionAgentState } from '../../../shared/utils/agentStatus';
 import { OrchestrationSessionNav } from './OrchestrationSessionNav';
 import { DELETE_PROJECT_EFFECT, confirmPaneArchive, deleteProject } from './archiveConfirm';
@@ -869,19 +870,6 @@ function AttentionInboxToggle({ sessions, members, showAll, onShowAllChange }: {
 
 // --- Session row button content ---
 
-/** Same footprint as AgentStatusDot, so the swap never shifts the row. */
-function NotifyWaitingDot({ className }: { className?: string }) {
-  return (
-    <span className={cn('inline-flex h-3 w-3 flex-shrink-0 items-center justify-center', className)} role="status" aria-label="Notify question waiting">
-      <span className="h-2 w-2 rounded-full bg-status-warning ring-status ring-status-warning/20" />
-    </span>
-  );
-}
-
-function NotifyWaitingLabel() {
-  return <span className="ml-auto shrink-0 pl-1 text-[11px] text-status-warning-on-tint">Waiting</span>;
-}
-
 export const SessionRowContent = memo(function SessionRowContent({
   session,
   gs,
@@ -891,11 +879,10 @@ export const SessionRowContent = memo(function SessionRowContent({
   dels,
   displayName,
   repositoryName,
-  showActivity,
-  showUnviewedCompleted,
-  agentDisplayStatus,
+  notes,
+  waiting,
   rowLayout,
-  notifyWaiting,
+  offline = false,
 }: {
   session: Session;
   gs: GitStatus | undefined;
@@ -905,27 +892,25 @@ export const SessionRowContent = memo(function SessionRowContent({
   dels: number;
   displayName?: string;
   repositoryName?: string;
-  showActivity: boolean;
-  showUnviewedCompleted: boolean;
-  agentDisplayStatus: AgentDisplayStatus;
+  /** What the row says: its marks, and a bold name for a question or work finished and not looked at. */
+  notes: readonly RowNote[];
+  /** Approvals waiting from this Pane. */
+  waiting: number;
   rowLayout: SidebarPaneRowLayout;
-  /** A Notify question from this Pane is waiting: an amber dot and "Waiting". */
-  notifyWaiting: boolean;
+  /** Its computer has been away for five minutes: the row is gray. */
+  offline?: boolean;
 }) {
   const title = displayName || gs?.prTitle || session.name || 'Untitled';
-  // A paused Pane is grayed out in place: muted name and icon, the pause glyph in the dot's box, no Waiting mark.
-  const paused = Boolean(session.paused);
-  const waiting = notifyWaiting && !paused;
-  const statusIndicator = (className?: string) => paused
-    ? <PausedGlyph size="sm" className={cn('flex-shrink-0', className)} />
-    : waiting
-      ? <NotifyWaitingDot className={className} />
-      : <AgentStatusDot status={agentDisplayStatus} size="sm" className={cn('flex-shrink-0', className)} />;
-  const titleTone = paused ? 'font-normal text-text-muted' : 'font-medium text-text-primary';
-  const branchIconColor = paused ? 'text-text-disabled' : iconColor;
+  const titleClass = cn(
+    'min-w-0 truncate text-[13px]',
+    notesAreBold(notes) ? 'font-semibold' : 'font-normal',
+    offline ? 'text-text-muted' : 'text-text-primary',
+    notes.some(note => note.key === 'working') && 'animate-sidebar-active-label',
+  );
+  const branchIconColor = cn('pane-row-fades', iconColor);
   const prNumber = gs?.prNumber;
   const PullRequestIcon = gs?.prIsDraft ? GitPullRequestDraft : GitPullRequest;
-  const trailingLabel = waiting && <NotifyWaitingLabel />;
+  const marks = <PaneRowMarks notes={notes} waiting={waiting} />;
   const showMetadata = Boolean(prNumber || hasDiff || session.worktreeOwnership === 'external');
   // The repository yields all its space before the Pane name gives up any.
   const repositoryLabel = repositoryName ? (
@@ -940,19 +925,13 @@ export const SessionRowContent = memo(function SessionRowContent({
         ) : (
           <GitBranch className={`w-3.5 h-3.5 flex-shrink-0 ${branchIconColor}`} />
         )}
-        {statusIndicator()}
         <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <span className={cn(
-            'min-w-0 truncate text-[13px] decoration-status-info decoration-2 underline-offset-4',
-            titleTone,
-            showActivity && !paused && 'animate-sidebar-active-label',
-            showUnviewedCompleted && 'underline decoration-dashed'
-          )}>
+          <span className={titleClass}>
             {title}
           </span>
           {repositoryLabel}
         </span>
-        {trailingLabel}
+        {marks}
       </div>
     );
   }
@@ -964,19 +943,13 @@ export const SessionRowContent = memo(function SessionRowContent({
       ) : (
         <GitBranch className={`mt-0.5 w-3.5 h-3.5 flex-shrink-0 ${branchIconColor}`} />
       )}
-      {statusIndicator('mt-0.5')}
       <div className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-baseline gap-1.5">
-          <span className={cn(
-            'min-w-0 truncate text-[13px] leading-5 decoration-status-info decoration-2 underline-offset-4',
-            titleTone,
-            showActivity && !paused && 'animate-sidebar-active-label',
-            showUnviewedCompleted && 'underline decoration-dashed'
-          )}>
+          <span className={cn(titleClass, 'leading-5')}>
             {title}
           </span>
           {repositoryLabel}
-          {trailingLabel}
+          {marks}
         </span>
         {showMetadata && (
           <span className="mt-1.5 flex min-w-0 items-center gap-1.5 text-[10px] font-semibold leading-3">
@@ -1005,28 +978,32 @@ export const SessionRowContent = memo(function SessionRowContent({
 type RowMenu = CompactSessionMenuState & { archive: () => void; togglePinned: () => void };
 
 function MainSessionRow({ project, sessionId }: { project: Project; sessionId: string }) {
-  const status = useSessionAgentDisplayStatus(sessionId);
   const selected = useNavigationStore(s => s.activeView === 'project' && s.activeProjectId === project.id);
+  const { notes, waiting } = useLocalPaneNotes({ id: sessionId }, selected);
+  const name = `${project.name} (Main)`;
   const navigateToProject = useNavigationStore(s => s.navigateToProject);
   return (
-    <button
-      type="button"
-      data-sidebar-item
-      data-sidebar-key={`main-${project.id}`}
-      data-sidebar-selected={selected || undefined}
-      aria-current={selected ? 'page' : undefined}
-      aria-label={`${project.name} (Main)`}
-      onClick={() => navigateToProject(project.id)}
-      className={cn(
-        SIDEBAR_ROW,
-        'gap-1.5 pl-6 pr-2 text-left font-medium text-text-primary',
-        selected ? 'bg-surface-selected' : 'hover:bg-surface-hover'
-      )}
-    >
-      <GitBranch className="h-3.5 w-3.5 shrink-0 text-text-tertiary" />
-      {status === 'unknown' ? <AgentActivityDot active={false} size="sm" /> : <AgentStatusDot status={status} size="sm" />}
-      <span className="truncate">{project.name} (Main)</span>
-    </button>
+    <RowNotesTooltip name={name} notes={notes}>
+      <button
+        type="button"
+        data-sidebar-item
+        data-sidebar-key={`main-${project.id}`}
+        data-sidebar-selected={selected || undefined}
+        aria-current={selected ? 'page' : undefined}
+        aria-label={spokenRow(name, notes)}
+        onClick={() => navigateToProject(project.id)}
+        className={cn(
+          SIDEBAR_ROW,
+          'gap-1.5 pl-6 pr-2 text-left text-text-primary',
+          notesAreBold(notes) && 'font-semibold',
+          selected ? 'bg-surface-selected' : 'hover:bg-surface-hover'
+        )}
+      >
+        <GitBranch className="h-3.5 w-3.5 shrink-0 text-text-tertiary" />
+        <span className="truncate">{name}</span>
+        <PaneRowMarks notes={notes} waiting={waiting} />
+      </button>
+    </RowNotesTooltip>
   );
 }
 
@@ -1060,9 +1037,7 @@ const SessionRow = memo(function SessionRow({
 }: SessionRowProps) {
   const initialGitStatusRequestRef = useRef<string | null>(null);
 
-  const hasUnviewedCompletedActivity = usePanelStore(s => Boolean(s.unviewedCompletedActivity[session.id]));
-  const agentDisplayStatus = useSessionAgentDisplayStatus(session.id);
-  const notifyWaiting = useNotifyStore(s => paneHasWaitingQuestion(s.snapshot, session.id));
+  const { notes, waiting } = useLocalPaneNotes(session, isActive);
 
   // Queue the initial refresh even when cached status is available, so cached
   // PR state is corrected by the background git/PR refresh path.
@@ -1096,7 +1071,6 @@ const SessionRow = memo(function SessionRow({
   const adds = (gs?.commitAdditions ?? 0) + (gs?.additions ?? 0);
   const dels = (gs?.commitDeletions ?? 0) + (gs?.deletions ?? 0);
   const hasDiff = adds > 0 || dels > 0;
-  const showActivity = agentDisplayStatus === 'working';
   const accessibleName = displayName || gs?.prTitle || session.name || 'Untitled';
   const openButtonRef = useRef<HTMLButtonElement>(null);
   // The dialog names the Pane as this row does, and focus comes back to the row when it closes.
@@ -1128,7 +1102,7 @@ const SessionRow = memo(function SessionRow({
     >
       {reorder && <DropLine edge={reorder.indicator} />}
       <Tooltip
-        content={<SessionDetailTooltip session={session} gitStatus={session.gitStatus} showName showDiffStats={false} globalIndex={globalIndex} />}
+        content={<SessionDetailTooltip session={session} gitStatus={session.gitStatus} notes={notes} showName showDiffStats={false} globalIndex={globalIndex} />}
         side="right"
         interactive
       >
@@ -1138,9 +1112,9 @@ const SessionRow = memo(function SessionRow({
           data-row-open
           data-sidebar-item
           data-sidebar-key={`pane-${session.id}`}
-          onClick={() => { resumeIfOpenResumes({ kind: 'pane', id: session.id }, Boolean(session.paused)); onClick(); }}
+          onClick={() => { resumeIfOpenResumes({ kind: 'pane', id: session.id }, session.paused); onClick(); }}
           aria-current={isActive ? 'page' : undefined}
-          aria-label={accessibleName}
+          aria-label={spokenRow(accessibleName, notes)}
           className="absolute inset-0 z-0 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-interactive"
         />
       </Tooltip>
@@ -1154,11 +1128,9 @@ const SessionRow = memo(function SessionRow({
           dels={dels}
           displayName={accessibleName}
           repositoryName={repositoryName}
-          showActivity={showActivity}
-          showUnviewedCompleted={hasUnviewedCompletedActivity && !isActive && !showActivity}
-          agentDisplayStatus={agentDisplayStatus}
+          notes={notes}
+          waiting={waiting}
           rowLayout={rowLayout}
-          notifyWaiting={notifyWaiting}
         />
       </div>
 

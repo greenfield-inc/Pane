@@ -1,4 +1,7 @@
+import { useShallow } from 'zustand/react/shallow';
 import { usePanelStore } from '../stores/panelStore';
+import type { PanelStore } from '../types/panelStore';
+import { paneRowState, type PaneRowState } from '../utils/paneRowState';
 import { rollupSessionAgentState, toAgentDisplayStatus } from '../../../shared/utils/agentStatus';
 import type { AgentDisplayStatus } from '../../../shared/types/agentStatus';
 
@@ -24,13 +27,20 @@ export function usePanelAgentDisplayStatus(panelId: string, sessionId: string): 
   return toAgentDisplayStatus(raw, unseen);
 }
 
-/**
- * How many of a Session's Panes wait on the user (a permission prompt or blocker), for the
- * Session row's "N need input". Whether the Session is working comes from the host instead
- * (sessionActivitySync.ts), which uses a stricter rule than these per-tab statuses.
- */
-export function useSessionBlockedPaneCount(paneIds: readonly string[]): number {
-  return usePanelStore((s) => paneIds.filter(sessionId => rollupSessionAgentState(s.agentStatus, s.agentStatusSession, sessionId) === 'blocked').length);
+function rowStateOf(store: PanelStore, paneId: string): PaneRowState {
+  return paneRowState(Object.keys(store.agentStatus)
+    .filter(panelId => store.agentStatusSession[panelId] === paneId)
+    .map(panelId => ({ state: store.agentStatus[panelId], couldNotStart: store.couldNotStart[panelId] })));
+}
+
+/** What a Pane's sidebar row shows, from the computer this window shows. */
+export function usePaneRowState(paneId: string): PaneRowState {
+  return usePanelStore(useShallow(store => rowStateOf(store, paneId)));
+}
+
+/** Whether an agent in any of these Panes has stopped at a question. */
+export function usePanesAsk(paneIds: readonly string[]): boolean {
+  return usePanelStore(store => paneIds.some(paneId => rowStateOf(store, paneId).activity === 'question'));
 }
 
 /**

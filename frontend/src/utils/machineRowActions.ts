@@ -8,6 +8,7 @@ import { clearSessionViewCache } from '../stores/sessionViewCache';
 import { cursorFollowEnabled, dropSessionCursor, settleOnSession } from '../services/sessionCursor';
 import { isMachineDimmed, useAllMachinesStore } from '../stores/allMachinesStore';
 import { LOCAL_MACHINE_ID, type MachineCommand } from '../../../shared/types/machineConnections';
+import { pauseOffersResume } from './pause';
 import type { HostNavigationMemory } from '../../../shared/types/hostNavigation';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 
@@ -84,6 +85,36 @@ export async function rememberOnMachine(machineId: string, target: MachineTarget
   if (!saved.success) throw new Error(saved.error ?? 'Pane could not remember the row to open.');
 }
 
+const opensResumingSchema = boundary.object({ resumePausedOnOpen: boundary.optional(boundary.boolean) });
+const resumedSchema = boundary.object({ ok: boundary.boolean, message: boundary.optional(boundary.string) });
+
+/**
+ * Starts what a person's open of a paused Pane, or of a Session's chat, starts on its own machine, by that
+ * machine's setting. Its Panes stay as they are, and so does anything a move stopped.
+ */
+async function resumeOpened(machineId: string, target: MachineTarget): Promise<void> {
+  const snapshot = useAllMachinesStore.getState().snapshots[machineId];
+  let paneId: string | undefined;
+  if (target.kind === 'pane') {
+    const mark = snapshot?.projects.flatMap(project => project.sessions).find(pane => pane.id === target.id)?.paused;
+    if (mark && pauseOffersResume(mark)) paneId = target.id;
+  } else if (target.kind === 'session') {
+    // A chat paused by itself doesn't show on its Session, and resuming one that runs changes nothing.
+    const session = snapshot?.sessions.find(item => item.id === target.id);
+    if (session && (!session.move || session.move.state === 'moved')) paneId = session.internalSessionId;
+  }
+  if (paneId === undefined) return;
+  try {
+    const { data } = await window.electronAPI.machines.read(machineId, 'remote:pwa-affordances');
+    // An older Pane there leaves it out: opening starts nothing.
+    if (decodeOptionalBoundary(data, opensResumingSchema)?.resumePausedOnOpen !== true) return;
+    const result = await answerFromMachine(machineId, { type: 'resume', target: { kind: 'pane', id: paneId } }, resumedSchema);
+    if (!result.ok) throw new Error(result.message ?? 'Some tabs did not start.');
+  } catch (error) {
+    showActionError(`Could not resume ${target.name}`, error);
+  }
+}
+
 /** How an open from a row ended, for a caller that shows it itself (engage, T-132). */
 export type MachineOpenOutcome =
   | { kind: 'here' }
@@ -107,6 +138,7 @@ export interface MachineOpenOptions {
  * Opens a row from any machine. On the machine the app is on it opens as a click does today.
  * On another machine it makes that machine the one the app is on, after leaving the row in
  * that machine's navigation memory, which the switch restores. An offline machine says so.
+ * Opening something paused starts it there, unless that machine's setting says otherwise.
  */
 export async function openOnMachine(machineId: string, target: MachineTarget, options: MachineOpenOptions = {}): Promise<MachineOpenOutcome> {
   // Latest wins (T-128, D-6): a newer press replaces this one's landing and silences its errors.
@@ -119,6 +151,7 @@ export async function openOnMachine(machineId: string, target: MachineTarget, op
     sessions.landOn(undefined);
     useAllMachinesStore.setState({ offlineNotice: null });
     openHere(target);
+    if (!options.quiet) void resumeOpened(machineId, target);
     return { kind: 'here' };
   }
   const name = entry?.name ?? machineId;
@@ -154,7 +187,9 @@ export async function openOnMachine(machineId: string, target: MachineTarget, op
       // A cancelled switch still needs to preserve anything typed during the attempt.
       return failed(outcome.error, outcome.cancelled);
     }
-    return press === openPresses ? { kind: 'opened' } : { kind: 'superseded' };
+    if (press !== openPresses) return { kind: 'superseded' };
+    if (!options.quiet) void resumeOpened(machineId, target);
+    return { kind: 'opened' };
   } catch (error) {
     return failed(ipcErrorMessage(error, 'Pane did not say why.'));
   } finally {

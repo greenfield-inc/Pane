@@ -1829,6 +1829,13 @@ html.window-hidden .skeleton-fade-out {
 
 .pane-machine-mark[data-presence='dimmed'] { opacity: 0.45; }
 
+/* A row whose machine is offline is gray: its marks fade and its name is muted. The machine's own
+   mark keeps its colour, struck through, so the row still says which machine it is on. */
+.pane-row-gray .pane-row-fades {
+  opacity: 0.45;
+  filter: grayscale(1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pane-machine-mark[data-presence='pulsing'] { opacity: 0.45; }
   .pane-machine-mark[data-presence='pulsing'] .pane-machine-letters { animation: none; }

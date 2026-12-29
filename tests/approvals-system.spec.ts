@@ -65,7 +65,7 @@ async function openChat(page: Page, items: NotifyItem[]): Promise<void> {
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoApp(page);
   await page.getByRole('button', { name: 'Expand project Approvals fixture', exact: true }).click();
-  await page.getByRole('button', { name: 'orgs-orchestrator', exact: true }).click();
+  await page.getByRole('button', { name: /^orgs-orchestrator\. / }).click();
   await expect(page.getByRole('textbox', { name: 'Message Claude' })).toBeVisible();
 }
 

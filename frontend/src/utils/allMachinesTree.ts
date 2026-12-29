@@ -1,7 +1,7 @@
-import { rollupAgentState, toAgentDisplayStatus } from '../../../shared/utils/agentStatus';
+import { paneRowState, type PaneRowState } from './paneRowState';
 import { moveWithinOwnPlaces } from '../../../shared/utils/sessionOrder';
 import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
-import type { AgentDisplayStatus, AgentState, PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
+import type { PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
 import type { NotifySharedState } from '../../../shared/types/notify';
 import type { OrchestrationAssociation, OrchestrationSessionSummary, SessionActivity } from '../../../shared/types/orchestrationSession';
 import type { PanePermissionRequest } from '../../../shared/types/permissions';
@@ -39,8 +39,8 @@ export interface MachineSnapshot {
 
 /**
  * How long a machine has been unreachable, counted from when it was last heard from. `reconnecting`
- * for the first 5 minutes: its rows look as they did and its mark pulses. Then `offline`: its mark
- * dims and a banner says since when. `away` from 15 minutes: its Sessions fold into one line, and
+ * for the first 5 minutes: its rows look as they did and its mark pulses. Then `offline`: its
+ * rows turn gray and a banner says since when. `away` from 15 minutes: its Sessions fold into one line, and
  * so do its Panes under each project.
  */
 export type OutagePhase = 'reconnecting' | 'offline' | 'away';
@@ -80,7 +80,7 @@ export interface AllMachinesPane {
   /** How long its machine has been unreachable; null while it answers. */
   outage: OutagePhase | null;
   pane: Session;
-  status: AgentDisplayStatus;
+  state: PaneRowState;
   /** A Notify question or a permission request from this Pane is waiting on you. */
   waiting: boolean;
   /** The oldest permission request waiting on this Pane. */
@@ -95,6 +95,8 @@ export interface AllMachinesSession {
   session: OrchestrationSessionSummary;
   /** A question from the Session or one of its Panes is waiting on you. */
   waiting: boolean;
+  /** Its own chat has stopped at a question. */
+  asks: boolean;
   /** The Session's activity as its own machine decides it; idle while the machine is offline. */
   activity: SessionActivity['state'];
   /** Panes with a tab working, by the same machine's rule. */
@@ -167,14 +169,14 @@ function arrange<Row>(rows: readonly Row[], saved: readonly string[] | null | un
   return [...ordered.filter(pinnedOf), ...ordered.filter(row => !pinnedOf(row))];
 }
 
-function statusesBySession(statuses: PanelAgentStatusEvent[]): Map<string, AgentState[]> {
-  const bySession = new Map<string, AgentState[]>();
+function statusesByPane(statuses: PanelAgentStatusEvent[]): Map<string, PanelAgentStatusEvent[]> {
+  const byPane = new Map<string, PanelAgentStatusEvent[]>();
   for (const status of statuses) {
-    const states = bySession.get(status.sessionId);
-    if (states) states.push(status.state);
-    else bySession.set(status.sessionId, [status.state]);
+    const tabs = byPane.get(status.sessionId);
+    if (tabs) tabs.push(status);
+    else byPane.set(status.sessionId, [status]);
   }
-  return bySession;
+  return byPane;
 }
 
 /**
@@ -194,8 +196,8 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
     if (!snapshot) continue;
     if (machine.installId) byInstall.set(machine.installId, machine.id);
     const outage = offline ? lasting?.phase ?? 'offline' : null;
-    const states = statusesBySession(snapshot.statuses);
-    const statusOf = (id: string) => toAgentDisplayStatus(rollupAgentState(states.get(id) ?? []), false);
+    const statuses = statusesByPane(snapshot.statuses);
+    const stateOf = (paneId: string) => paneRowState(statuses.get(paneId) ?? []);
     const waitingPanes = new Set<string>();
     const waitingSessions = new Set<string>();
     for (const item of snapshot.notify?.items ?? []) {
@@ -224,7 +226,7 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
           offline,
           outage,
           pane,
-          status: statusOf(pane.id),
+          state: stateOf(pane.id),
           waiting: waitingPanes.has(pane.id) || permission !== null,
           permission,
         };
@@ -244,6 +246,7 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
         outage,
         session,
         waiting: waitingSessions.has(session.id),
+        asks: stateOf(session.internalSessionId).activity === 'question',
         activity: live?.state ?? 'idle',
         workingPanes: live?.workingPanes ?? 0,
         members: [],

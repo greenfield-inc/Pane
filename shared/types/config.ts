@@ -142,7 +142,7 @@ export interface AppConfig {
   // these ports and ranges, e.g. "5173, 9000-9100" (parsePortRanges, shared/types/portProbes.ts)
   portProbesEnabled?: boolean;
   portProbeExcludedPorts?: string;
-  // Pause: selecting a paused Pane or Session chat resumes it (default off)
+  // Pause: selecting a paused Pane or Session chat resumes it (default on)
   resumePausedOnOpen?: boolean;
   // Machine health thresholds and switches (defaults in MACHINE_HEALTH_DEFAULTS, shared/types/machineHealth.ts)
   machineHealth?: MachineHealthSettings;

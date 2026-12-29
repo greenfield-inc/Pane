@@ -665,10 +665,13 @@ describe('chat tab manager', () => {
   });
 
   it('explains a signed-out agent and does not retry by itself', async () => {
-    const { manager, store, directory } = harness(new MemoryStore(), { SCRIPTED_AGENT_SIGNED_OUT: '1' });
+    const { manager, store, directory, sent } = harness(new MemoryStore(), { SCRIPTED_AGENT_SIGNED_OUT: '1' });
     store.add('p1', newTab(directory));
     await expect(manager.ensure('p1')).rejects.toBeDefined();
     const view = manager.view('p1');
+    // The sidebar tells this from a question by the reason, live and in the snapshot a new window reads.
+    expect(sent.filter(entry => entry.channel === 'panel:agentStatus').at(-1)?.payload).toMatchObject({ state: 'blocked', couldNotStart: view.problem?.message });
+    expect(manager.startProblem('p1')).toBe(view.problem?.message);
     expect(view.status).toBe('stopped');
     expect(view.problem).toMatchObject({ code: 'signed-out', action: 'sign-in' });
     expect(view.problem?.next).toMatch(/claude auth login/);

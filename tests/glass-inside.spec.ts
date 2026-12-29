@@ -230,7 +230,7 @@ for (const theme of THEMES) {
     await capture(page, testInfo, `${theme}-home.png`);
     expect(await dividers(page), 'home').toEqual([]);
 
-    await page.getByRole('button', { name: pane.name, exact: true }).first().click();
+    await page.getByRole('button', { name: new RegExp(`^${pane.name}`) }).first().click();
     await expect(page.getByRole('textbox', { name: 'Message Claude' })).toBeVisible();
     await capture(page, testInfo, `${theme}-chat.png`);
     // The details column is a tone step from the chat beside it, with no line between.

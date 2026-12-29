@@ -11,6 +11,9 @@ import { confirmPaneArchive } from './archiveConfirm';
 import { ArchiveButton } from './ArchiveButton';
 import { ArrowUpDown, BookOpen, ChevronDown, ChevronRight, Info, Key, Keyboard, LayoutGrid, FolderGit2, Home, Monitor, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Power, Settings as SettingsIcon, Plus, RefreshCw, MessageSquare, Search, Inbox, Server, SquareTerminal } from 'lucide-react';
 import { SessionDetailTooltip } from './SessionDetailTooltip';
+import { WorkingRing } from './ui/WorkingRing';
+import { useLocalPaneNotes } from '../hooks/useRowNotes';
+import { spokenRow, type RowNote } from '../utils/rowNotes';
 import { IconButton } from './ui/Button';
 import { PaneMarkButton } from './PaneMarkButton';
 import { Tooltip } from './ui/Tooltip';
@@ -23,7 +26,7 @@ import { Dropdown } from './ui/Dropdown';
 import type { DropdownItem } from './ui/Dropdown';
 import { useSessionStore } from '../stores/sessionStore';
 import { useNavigationStore } from '../stores/navigationStore';
-import { AgentActivityDot, AgentStatusDot, PausedGlyph } from './ui/AgentStatusDot';
+import { AgentStatusDot } from './ui/AgentStatusDot';
 import { resumeIfOpenResumes } from '../utils/pause';
 import { cn } from '../utils/cn';
 import { isMac } from '../utils/platformUtils';
@@ -50,7 +53,7 @@ import { usePaneSort } from '../hooks/usePaneSort';
 import { isAllMachinesOn, startAllMachinesFeed, useAllMachinesStore } from '../stores/allMachinesStore';
 import { isMissionControlEnabled, isProfilesEnabled, isSessionGroupsEnabled, isTodosEnabled, useConfigStore } from '../stores/configStore';
 import { usePanelStore } from '../stores/panelStore';
-import { rollupAgentDisplayStatus, rollupSessionAgentState, toAgentDisplayStatus } from '../../../shared/utils/agentStatus';
+import { rollupSessionAgentState } from '../../../shared/utils/agentStatus';
 import { createProjectById, getPinnedSessions, groupSessionsByProject } from '../utils/sessionOrdering';
 import { DiscordIcon } from './DiscordIcon';
 import { requestOpenSettings } from '../utils/openSettings';
@@ -74,34 +77,66 @@ import { RESTART_PILL_LABELS, restartPillDescription, restartPillLabel } from '.
 
 // --- Collapsed sidebar tooltip content ---
 
-function ProjectAgentStatus({ sessions }: { sessions: readonly Session[] }) {
-  // Only this badge needs the aggregate. Subscribing the sidebar to the maps
-  // rerenders every row on background status changes, even when expanded.
-  const status = usePanelStore(state => rollupAgentDisplayStatus(
-    sessions.map(session => toAgentDisplayStatus(
-      rollupSessionAgentState(state.agentStatus, state.agentStatusSession, session.id),
-      Boolean(state.unviewedCompletedActivity[session.id]),
-    )),
-  ));
-  return status === 'unknown'
-    ? <AgentActivityDot active={false} size="sm" className="absolute bottom-0 right-0" />
-    : <AgentStatusDot status={status} size="sm" className="absolute bottom-0 right-0" />;
-}
+const RAIL_RING = 'absolute -bottom-0.5 -right-0.5';
 
-// The rail draws every Pane with the Pane icon; agent status sits on its corner.
-function CompactPaneIcon({ sessionId, paused, testId }: { sessionId: string; paused: boolean; testId: string }) {
-  const status = useSessionAgentDisplayStatus(sessionId);
+/** A project's button in the rail: a ring while one of its Panes works, which its tooltip and name say too. */
+function CompactProjectButton({ project, sessions, active, onOpen }: { project: Project; sessions: readonly Session[]; active: boolean; onOpen: () => void }) {
+  // Only this button needs the aggregate. Subscribing the sidebar to the maps
+  // rerenders every row on background status changes, even when expanded.
+  const working = usePanelStore(state => sessions.filter(session =>
+    rollupSessionAgentState(state.agentStatus, state.agentStatusSession, session.id) === 'working').length);
+  const status = working > 0 ? `${working} ${working === 1 ? 'Pane' : 'Panes'} working` : undefined;
   return (
-    <>
-      <SquareTerminal data-testid={testId} aria-hidden="true" className={cn('h-4 w-4', paused && 'text-text-disabled')} />
-      {paused
-        ? <PausedGlyph size="sm" className="absolute bottom-0 right-0" />
-        : <AgentStatusDot status={status} size="sm" className="absolute bottom-0 right-0" />}
-    </>
+    <Tooltip content={<CollapsedProjectTooltip project={project} sessionCount={sessions.length} status={status} />} side="right">
+      <button
+        type="button"
+        data-testid={`compact-repository-${project.id}`}
+        data-sidebar-destination
+        data-compact-rail-item
+        onClick={onOpen}
+        aria-label={`Open main workspace for ${project.name}${status ? `. ${status}` : ''}`}
+        className={`${COMPACT_RAIL_BUTTON} text-xs font-semibold ${active ? COMPACT_RAIL_ACTIVE : COMPACT_RAIL_IDLE}`}
+      >
+        <span className="flex h-6 w-6 items-center justify-center rounded-md border border-border-primary">{project.name.charAt(0).toUpperCase()}</span>
+        {status && <WorkingRing className={RAIL_RING} />}
+      </button>
+    </Tooltip>
   );
 }
 
-function CollapsedProjectTooltip({ project, sessionCount }: { project: Project; sessionCount: number }) {
+/** A Pane's button in the rail: the Pane icon, with a ring while it works. Its tooltip and name say the rest of what its row would. */
+function CompactPaneButton({ session, label, name, testId, iconTestId, active, onOpen, onContextMenu }: {
+  session: Session;
+  label: string;
+  /** What the button is called: "Open pane Shop/checkout". */
+  name: string;
+  testId: string;
+  iconTestId: string;
+  active: boolean;
+  onOpen: () => void;
+  onContextMenu: (event: React.MouseEvent) => void;
+}) {
+  const { notes } = useLocalPaneNotes(session, active);
+  return (
+    <Tooltip content={<CompactSessionTooltip session={session} label={label} notes={notes} />} side="right" interactive>
+      <button
+        type="button"
+        data-testid={testId}
+        data-sidebar-destination
+        data-compact-rail-item
+        onClick={onOpen}
+        onContextMenu={onContextMenu}
+        aria-label={spokenRow(name, notes)}
+        className={`${COMPACT_RAIL_BUTTON} ${active ? COMPACT_RAIL_ACTIVE : COMPACT_RAIL_IDLE}`}
+      >
+        <SquareTerminal data-testid={iconTestId} aria-hidden="true" className="h-4 w-4" />
+        {notes.some(note => note.key === 'working') && <WorkingRing className={RAIL_RING} />}
+      </button>
+    </Tooltip>
+  );
+}
+
+function CollapsedProjectTooltip({ project, sessionCount, status }: { project: Project; sessionCount: number; status?: string }) {
   return (
     <div className="max-w-xs space-y-1">
       <p className="text-[11px] text-text-primary font-medium">{project.name}</p>
@@ -109,6 +144,7 @@ function CollapsedProjectTooltip({ project, sessionCount }: { project: Project; 
       <p className="text-[10px] text-text-tertiary">
         {sessionCount} {sessionCount === 1 ? 'workspace' : 'workspaces'}
       </p>
+      {status && <p className="text-xs text-text-secondary">{status}</p>}
     </div>
   );
 }
@@ -116,9 +152,11 @@ function CollapsedProjectTooltip({ project, sessionCount }: { project: Project; 
 function CompactSessionTooltip({
   session,
   label,
+  notes,
 }: {
   session: Session;
   label: string;
+  notes: readonly RowNote[];
 }) {
   return (
     <div className="max-w-xs space-y-1.5">
@@ -126,7 +164,7 @@ function CompactSessionTooltip({
         {label}
       </p>
       <div className="border-t border-border-primary" />
-      <SessionDetailTooltip session={session} showName={false} />
+      <SessionDetailTooltip session={session} notes={notes} showName={false} />
     </div>
   );
 }
@@ -528,7 +566,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
   const openCompactSession = useCallback((session: Session, scope: 'pinned' | 'repositories') => {
     setCompactSessionMenu(null);
     setSidebarNavigationScope(scope);
-    resumeIfOpenResumes({ kind: 'pane', id: session.id }, Boolean(session.paused));
+    resumeIfOpenResumes({ kind: 'pane', id: session.id }, session.paused);
     void setActiveSession(session.id);
     navigateToSessions();
   }, [navigateToSessions, setActiveSession, setSidebarNavigationScope]);
@@ -901,25 +939,17 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
                 </Tooltip>
 
                 {sidebarSectionExpansion.pinned && pinnedSessions.map(({ session, label }) => (
-                  <Tooltip
+                  <CompactPaneButton
                     key={`compact-pinned-${session.id}`}
-                    content={<CompactSessionTooltip session={session} label={label} />}
-                    side="right"
-                    interactive
-                  >
-                    <button
-                      type="button"
-                      data-testid={`compact-pinned-pane-${session.id}`}
-                      data-sidebar-destination
-                      data-compact-rail-item
-                      onClick={() => openCompactSession(session, 'pinned')}
-                      onContextMenu={(event) => openCompactSessionMenu(event, session)}
-                      aria-label={`Open pinned pane ${label}`}
-                      className={`${COMPACT_RAIL_BUTTON} ${session.id === activeSessionId && activeView === 'sessions' ? COMPACT_RAIL_ACTIVE : COMPACT_RAIL_IDLE}`}
-                    >
-                      <CompactPaneIcon sessionId={session.id} paused={Boolean(session.paused)} testId={`compact-pinned-pane-placeholder-${session.id}`} />
-                    </button>
-                  </Tooltip>
+                    session={session}
+                    label={label}
+                    name={`Open pinned pane ${label}`}
+                    testId={`compact-pinned-pane-${session.id}`}
+                    iconTestId={`compact-pinned-pane-placeholder-${session.id}`}
+                    active={session.id === activeSessionId && activeView === 'sessions'}
+                    onOpen={() => openCompactSession(session, 'pinned')}
+                    onContextMenu={(event) => openCompactSessionMenu(event, session)}
+                  />
                 ))}
               </div>
             )}
@@ -946,46 +976,24 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
 
               {sidebarSectionExpansion.repositories && projects.map((project) => {
                 const isActiveProject = project.id === activeProject?.id && activeView === 'project';
-                const initial = project.name.charAt(0).toUpperCase();
                 const projectSessions = sessionsByProject.get(project.id) ?? [];
 
                 return (
                   <div key={project.id} className="flex w-full shrink-0 flex-col items-center gap-0.5">
-                    <Tooltip content={<CollapsedProjectTooltip project={project} sessionCount={projectSessions.length} />} side="right">
-                      <button
-                        type="button"
-                        data-testid={`compact-repository-${project.id}`}
-                        data-sidebar-destination
-                        data-compact-rail-item
-                        onClick={() => navigateToProject(project.id)}
-                        aria-label={`Open main workspace for ${project.name}`}
-                        className={`${COMPACT_RAIL_BUTTON} text-xs font-semibold ${isActiveProject ? COMPACT_RAIL_ACTIVE : COMPACT_RAIL_IDLE}`}
-                      >
-                        <span className="flex h-6 w-6 items-center justify-center rounded-md border border-border-primary">{initial}</span>
-                        <ProjectAgentStatus sessions={projectSessions} />
-                      </button>
-                    </Tooltip>
+                    <CompactProjectButton project={project} sessions={projectSessions} active={isActiveProject} onOpen={() => navigateToProject(project.id)} />
 
                     {expandedProjects.has(project.id) && projectSessions.map((session) => (
-                      <Tooltip
+                      <CompactPaneButton
                         key={session.id}
-                        content={<CompactSessionTooltip session={session} label={session.name || 'Untitled'} />}
-                        side="right"
-                        interactive
-                      >
-                        <button
-                          type="button"
-                          data-testid={`compact-repository-pane-${session.id}`}
-                          data-sidebar-destination
-                          data-compact-rail-item
-                          onClick={() => openCompactSession(session, 'repositories')}
-                          onContextMenu={(event) => openCompactSessionMenu(event, session)}
-                          aria-label={`Open pane ${project.name}/${session.name || 'Untitled'}`}
-                          className={`${COMPACT_RAIL_BUTTON} ${session.id === activeSessionId && activeView === 'sessions' ? COMPACT_RAIL_ACTIVE : COMPACT_RAIL_IDLE}`}
-                        >
-                          <CompactPaneIcon sessionId={session.id} paused={Boolean(session.paused)} testId={`compact-repository-pane-placeholder-${session.id}`} />
-                        </button>
-                      </Tooltip>
+                        session={session}
+                        label={session.name || 'Untitled'}
+                        name={`Open pane ${project.name}/${session.name || 'Untitled'}`}
+                        testId={`compact-repository-pane-${session.id}`}
+                        iconTestId={`compact-repository-pane-placeholder-${session.id}`}
+                        active={session.id === activeSessionId && activeView === 'sessions'}
+                        onOpen={() => openCompactSession(session, 'repositories')}
+                        onContextMenu={(event) => openCompactSessionMenu(event, session)}
+                      />
                     ))}
                   </div>
                 );

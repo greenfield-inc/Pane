@@ -5,43 +5,36 @@ import { readyCount } from './approvalCard';
 import { useSessionApprovals } from './useSessionApprovals';
 import { useSessionTodoScope } from '../../stores/todosStore';
 import { SessionActivityCount } from '../SessionActivity';
-import { ProfileChangedDot } from '../SessionProfileMenu';
+import { AmberCount } from './AmberCount';
 
+/** A Session's count of approvals waiting on the person, and what its label adds for those back ready again. */
 function useWaitingCounts(sessionId: string, machineId?: string) {
   // Its to-dos' approvals (their own hidden Sessions' too) count on its row, each once (T-22).
   const todos = useSessionTodoScope(sessionId, machineId);
   const count = useNotifyStore((state) => sessionWaitingCount(state.snapshot, sessionId, todos));
-  return { count, ready: readyCount(useSessionApprovals(sessionId, machineId)) };
+  const ready = readyCount(useSessionApprovals(sessionId, machineId));
+  return { count, readyLabel: ready > 0 ? `, ${ready} ready again` : '' };
 }
 
-function ReadyDot({ ready }: { ready: number }) {
+function ApprovalsBadge({ sessionId, count, readyLabel, opensApprovals }: { sessionId: string; count: number; readyLabel: string; opensApprovals: boolean }) {
   return (
-    <span className="pointer-events-none flex h-2 w-2 shrink-0 items-center justify-center" aria-label={`${ready} ready again`} data-testid="session-approvals-ready-dot">
-      <span className="h-1.5 w-1.5 rounded-full bg-status-info" />
-    </span>
-  );
-}
-
-function ApprovalsBadge({ sessionId, count, opensApprovals }: { sessionId: string; count: number; opensApprovals: boolean }) {
-  return (
-    <span
-      className={`${opensApprovals ? 'pointer-events-auto cursor-pointer' : ''} inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-status-warning px-[5px] text-[11px] font-semibold tabular-nums text-text-on-status-warning`}
-      aria-label={`${count} ${count === 1 ? 'approval' : 'approvals'} waiting`}
+    <AmberCount
+      count={count}
+      className={opensApprovals ? 'pointer-events-auto cursor-pointer' : undefined}
+      aria-label={`${count} ${count === 1 ? 'approval' : 'approvals'} waiting${readyLabel}`}
       data-testid="session-approvals-count"
       // Inside the row's button: the row's click opens the Session, and on the count, its approvals too.
       data-opens-approvals={opensApprovals ? sessionId : undefined}
-    >
-      {count}
-    </span>
+    />
   );
 }
 
 /**
  * A Session row's indicator (D-38): the amber count of approvals waiting from it, or, at zero,
  * whatever the row shows otherwise. Both sit in one fixed-height box, so the row never shifts.
- * A blue dot says one came back ready again. With `opensApprovals`, a click on the count also
- * opens the Session's newest ready-again approval, or its first waiting one (J15); the row's own
- * click opens the Session.
+ * One that came back ready again is said in the row's tooltip and in this count's label. With
+ * `opensApprovals`, a click on the count also opens the Session's newest ready-again approval, or its
+ * first waiting one (J15); the row's own click opens the Session.
  */
 export function SessionApprovalsCount({ sessionId, machineId, otherwise, opensApprovals = false }: {
   sessionId: string;
@@ -49,38 +42,32 @@ export function SessionApprovalsCount({ sessionId, machineId, otherwise, opensAp
   otherwise: ReactNode;
   opensApprovals?: boolean;
 }) {
-  const { count, ready } = useWaitingCounts(sessionId, machineId);
+  const { count, readyLabel } = useWaitingCounts(sessionId, machineId);
   return (
-    <span className="pointer-events-none ml-auto inline-flex h-[18px] shrink-0 items-center justify-end gap-1.5" data-testid="session-approvals-slot">
-      {count > 0 && ready > 0 && <ReadyDot ready={ready} />}
-      {count > 0 ? <ApprovalsBadge sessionId={sessionId} count={count} opensApprovals={opensApprovals} /> : otherwise}
+    <span className="pointer-events-none ml-auto inline-flex h-[18px] shrink-0 items-center justify-end" data-testid="session-approvals-slot">
+      {count > 0 ? <ApprovalsBadge sessionId={sessionId} count={count} readyLabel={readyLabel} opensApprovals={opensApprovals} /> : otherwise}
     </span>
   );
 }
 
 /**
- * Profiles on: the end of a Session row's marks, the same in every list. A mark that shows nothing takes
- * no space, so what a row does show sits together at its end. A count that shows keeps one column, as wide
- * as a one-digit badge (a wider one overflows it evenly), so badges and the marks beside them line up from row to row.
+ * Profiles on: a Session row's count, the same in every list. One that shows nothing takes no space, so
+ * what a row does show sits together at its end. A count that shows keeps one column, as wide as a
+ * one-digit badge (a wider one overflows it evenly), so badges and the marks beside them line up from row to row.
  */
-export function SessionRowCounts({ session, machineId, opensApprovals = false, blocked = 0, working, panes }: {
+export function SessionRowCounts({ session, machineId, opensApprovals = false, working, panes }: {
   session: OrchestrationSessionSummary;
   machineId?: string;
   opensApprovals?: boolean;
-  blocked?: number;
   working: number;
   panes: number;
 }) {
-  const { count, ready } = useWaitingCounts(session.id, machineId);
-  const needsInput = count === 0 && blocked > 0;
-  return (<>
-    {count > 0 && ready > 0 && <ReadyDot ready={ready} />}
-    {needsInput && <span className="min-w-0 truncate"><SessionActivityCount blocked={blocked} working={working} panes={panes} /></span>}
-    {!session.paused && <ProfileChangedDot session={session} />}
+  const { count, readyLabel } = useWaitingCounts(session.id, machineId);
+  return (
     <span className="pointer-events-none flex h-[18px] w-[18px] shrink-0 items-center justify-center empty:hidden" data-testid="session-approvals-slot">
       {count > 0
-        ? <ApprovalsBadge sessionId={session.id} count={count} opensApprovals={opensApprovals} />
-        : !needsInput && <SessionActivityCount blocked={0} working={working} panes={panes} />}
+        ? <ApprovalsBadge sessionId={session.id} count={count} readyLabel={readyLabel} opensApprovals={opensApprovals} />
+        : <SessionActivityCount working={working} panes={panes} />}
     </span>
-  </>);
+  );
 }

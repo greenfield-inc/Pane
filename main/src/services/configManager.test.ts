@@ -102,6 +102,21 @@ describe('ConfigManager appearance persistence', () => {
     expect(profilesEnabled(restarted.getConfig())).toBe(false);
   });
 
+  it.each([
+    ['a fresh install', undefined],
+    ['a config holding the old saved default', { theme: 'folio', resumePausedOnOpen: false }],
+  ])('starts a paused Pane when it is opened, once for %s, and a later off sticks', async (_name, saved) => {
+    if (saved) await fs.writeFile(configPath, JSON.stringify(saved));
+    const first = new ConfigManager();
+    await first.initialize();
+    expect(first.getConfig().resumePausedOnOpen).toBe(true);
+
+    await first.updateConfig({ resumePausedOnOpen: false });
+    const restarted = new ConfigManager();
+    await restarted.initialize();
+    expect(restarted.getConfig().resumePausedOnOpen).toBe(false);
+  });
+
   it('keeps Profiles off when config.json says on but cannot be read at launch (T-63 flag-off audit)', async () => {
     // Only Agent Farm telemetry treats an unreadable config.json as Profiles on, to hold it off
     // (bundledAgentFarm.ts telemetryHeldOff, review F-7). Everything else reads the live config,

@@ -20,6 +20,7 @@ export const usePanelStore = create<PanelStore>()(
     agentStatus: {},
     agentStatusSession: {},
     agentStatusReason: {},
+    couldNotStart: {},
     agentStatusSnapshotVersion: 0,
     lastFinish: null,
     lastActivityAt: {},
@@ -121,11 +122,13 @@ export const usePanelStore = create<PanelStore>()(
       });
     },
 
-    setAgentStatus: (panelId, sessionId, agentState, reason = null) => {
+    setAgentStatus: (panelId, sessionId, agentState, reason = null, couldNotStart) => {
       set((state) => {
         state.agentStatus[panelId] = agentState;
         state.agentStatusSession[panelId] = sessionId;
         state.agentStatusReason[panelId] = reason;
+        if (couldNotStart === undefined) delete state.couldNotStart[panelId];
+        else state.couldNotStart[panelId] = couldNotStart;
         // At work again: it hasn't finished.
         if (agentState === 'working') delete state.finishedWhileBusy[panelId];
       });

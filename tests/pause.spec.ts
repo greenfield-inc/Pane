@@ -18,9 +18,13 @@ const tab = (id: string, title: string, position: number, customState: JsonObjec
 
 type InvokeCalls = { getInvokeCalls: (channel: string) => Array<{ args: JsonValue[] }> };
 
-async function open(page: Page) {
+const RESUMED = JSON.stringify([['runpane:panes:resume', { paneId: 'p-paused' }]]);
+const PAUSED_ROW = /^fix-tailnet-banner\. Paused 2 days ago/;
+
+async function open(page: Page, initialConfig: JsonObject = {}) {
   await installElectronApiMock(page, {
     platform: 'darwin',
+    initialConfig,
     initialProjects: [project],
     initialSessions: [pane('p-run', 'pause-sessions'), pane('p-paused', 'fix-tailnet-banner', { paused: { at: twoDaysAgo, by: 'auto', idleHours: 48 } })],
     initialPanels: [
@@ -63,9 +67,44 @@ test('a Pane row offers Pause under Pin, and Resume once it is paused', async ({
   await running.nth(1).click();
   await expect.poll(() => pauseCalls(page)).toBe(JSON.stringify([['runpane:panes:pause', { paneId: 'p-run' }]]));
 
-  await page.getByRole('button', { name: 'fix-tailnet-banner', exact: true }).click({ button: 'right' });
+  await page.getByRole('button', { name: PAUSED_ROW }).click({ button: 'right' });
   const paused = page.getByRole('menu', { name: 'Pane actions for fix-tailnet-banner' }).getByRole('menuitem');
   await expect(paused.nth(1)).toHaveText('Resume');
+});
+
+test('a paused Pane looks like any other, and a click on it starts it', async ({ page }) => {
+  await open(page);
+  const row = page.getByRole('button', { name: PAUSED_ROW });
+  await expect(row).toHaveAccessibleName('fix-tailnet-banner. Paused 2 days ago. Auto-paused after 48 h idle. Open it to start it again');
+  await row.hover();
+  await expect(page.getByTestId('row-note-paused')).toContainText('Open it to start it again.');
+  expect(await pauseCalls(page)).toBe('[]');
+  await row.click();
+  await expect.poll(() => pauseCalls(page)).toBe(RESUMED);
+});
+
+test('moving onto a paused Pane with the keyboard leaves it paused, and Enter starts it', async ({ page }) => {
+  await open(page);
+  await page.getByRole('button', { name: 'pause-sessions', exact: true }).click();
+  const row = page.getByRole('button', { name: PAUSED_ROW });
+  await page.keyboard.press('ControlOrMeta+0');
+  await expect(page.getByRole('button', { name: 'pause-sessions', exact: true })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(row).toBeFocused();
+  // Longer than the second a cursor rests before a row it stops on counts as chosen (#1777).
+  await page.waitForTimeout(1300);
+  expect(await pauseCalls(page)).toBe('[]');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => pauseCalls(page)).toBe(RESUMED);
+});
+
+test('someone who turned the setting off opens a paused Pane without starting it', async ({ page }) => {
+  await open(page, { resumePausedOnOpen: false });
+  const row = page.getByRole('button', { name: PAUSED_ROW });
+  await expect(row).toHaveAccessibleName('fix-tailnet-banner. Paused 2 days ago. Auto-paused after 48 h idle');
+  await row.click();
+  await expect(row).toHaveAttribute('aria-current', 'page');
+  expect(await pauseCalls(page)).toBe('[]');
 });
 
 test('a paused tab shows its last screen without starting, and Resume starts it through the host', async ({ page }) => {

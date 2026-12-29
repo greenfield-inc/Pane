@@ -583,6 +583,15 @@ export async function installSessionsFixture(
         record.updatedAt = new Date().toISOString();
         window.dispatchEvent(new CustomEvent('orchestration-sessions-changed', { detail: { sessionId, kind: 'updated' } }));
       },
+      // Stands in for the host's profile check: the Session's profile changed since it took it, or a Reload cleared that.
+      setOrchestrationProfileChanged: (sessionId: string, value: boolean) => {
+        const record = find({ sessionId });
+        if (value) record.agentProfileChanged = true;
+        else delete record.agentProfileChanged;
+        record.revision += 1;
+        persistState();
+        window.dispatchEvent(new CustomEvent('orchestration-sessions-changed', { detail: { sessionId, kind: 'updated' } }));
+      },
       emitOrchestrationChanged: (kind = 'updated') => window.dispatchEvent(new CustomEvent('orchestration-sessions-changed', { detail: { sessionId: selectedSessionId, kind } })),
       getOrchestrationSelectedSessionId: () => selectedSessionId,
       getOrchestrationRecord: (sessionId: string) => clone(sessions.find(session => session.id === sessionId) ?? null),
@@ -628,27 +637,19 @@ export async function sessionRowParts(row: Locator): Promise<Record<string, Json
       row: [{ x: element.getBoundingClientRect().x, width: element.getBoundingClientRect().width }],
       name: boxes('span.truncate'),
       spinner: boxes('[data-testid="session-activity-icon"]'),
-      changed: boxes('[data-testid="session-profile-changed"]'),
       count: boxes('[data-testid="session-approvals-slot"]'),
     };
   });
 }
 
-/** Where each Session row's changed-profile dot (beside a count, or on a row without one) and count sit: their centres, measured from the first row's left edge. */
-export async function rowMarkColumns(rows: Locator): Promise<{ dots: number[]; dotsAlone: number[]; counts: number[] }> {
+/** Where each Session row's count sits: its centre, measured from the first row's left edge. */
+export async function countColumns(rows: Locator): Promise<number[]> {
   return rows.evaluateAll(elements => {
     const left = elements[0].getBoundingClientRect().x;
-    const centres = (selector: string, within = elements) => within.flatMap(row => [...row.querySelectorAll(selector)]).map(mark => {
-      const { x, width } = mark.getBoundingClientRect();
+    return elements.flatMap(row => [...row.querySelectorAll('[data-testid="session-approvals-slot"] > *')]).map(count => {
+      const { x, width } = count.getBoundingClientRect();
       return Math.round((x + width / 2 - left) * 10) / 10;
     });
-    const count = '[data-testid="session-approvals-slot"] > *';
-    const dot = '[data-testid="session-profile-changed"]';
-    return {
-      dots: centres(dot, elements.filter(row => row.querySelector(count))),
-      dotsAlone: centres(dot, elements.filter(row => !row.querySelector(count))),
-      counts: centres(count),
-    };
   });
 }
 

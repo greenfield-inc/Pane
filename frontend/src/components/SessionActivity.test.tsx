@@ -60,7 +60,7 @@ describe('Session row spinner (T-63)', () => {
   });
 
   it('spins in grey, never in a status colour, in the same 12 px box', () => {
-    const html = renderToStaticMarkup(<SessionActivityIcon state="working" neutral />);
+    const html = renderToStaticMarkup(<SessionActivityIcon state="working" />);
     expect(html).toContain('animate-spin');
     expect(html).toContain('border-t-text-secondary');
     expect(html).not.toContain('status-');
@@ -70,15 +70,11 @@ describe('Session row spinner (T-63)', () => {
 
 describe('Session activity label', () => {
   it('shows nothing while Panes work: the spinner alone says so (T-163)', () => {
-    expect(renderToStaticMarkup(<SessionActivityCount blocked={0} working={2} panes={3} />)).toBe('');
-  });
-
-  it('puts "need input" first', () => {
-    expect(text(renderToStaticMarkup(<SessionActivityCount blocked={1} working={2} panes={3} />))).toBe('1 needs input');
+    expect(renderToStaticMarkup(<SessionActivityCount working={2} panes={3} />)).toBe('');
   });
 
   it('shows the plain Pane count when nothing is working, and nothing with no Panes', () => {
-    expect(text(renderToStaticMarkup(<SessionActivityCount blocked={0} working={0} panes={2} />))).toBe('2');
-    expect(renderToStaticMarkup(<SessionActivityCount blocked={0} working={0} panes={0} />)).toBe('');
+    expect(text(renderToStaticMarkup(<SessionActivityCount working={0} panes={2} />))).toBe('2');
+    expect(renderToStaticMarkup(<SessionActivityCount working={0} panes={0} />)).toBe('');
   });
 });

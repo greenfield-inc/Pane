@@ -50,6 +50,16 @@ describe('panel status synchronization', () => {
     expect(usePanelStore.getState().agentStatusSnapshotVersion).toBe(2);
   });
 
+  it('keeps why a tab couldn\'t start only while that is what stops it', async () => {
+    replies[0]({ success: true, data: [{ sessionId: 's', panelId: 'p', state: 'blocked', couldNotStart: 'Signed out.' }] });
+    await flush();
+    expect(usePanelStore.getState().couldNotStart).toEqual({ p: 'Signed out.' });
+    status(event('blocked'));
+    expect(usePanelStore.getState().couldNotStart).toEqual({});
+    status({ ...event('blocked'), couldNotStart: 'Not installed.' });
+    expect(usePanelStore.getState().couldNotStart).toEqual({ p: 'Not installed.' });
+  });
+
   it('keeps newer events over an older snapshot, including repeated same-state events', async () => {
     status(event('working'));
     replies[0](snapshot('idle'));

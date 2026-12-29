@@ -1393,6 +1393,7 @@ export function RemotePwaApp() {
                 actions={sidebarActions}
                 selectedPane={selectedPaneScope}
                 todos={sidebarTodos}
+                opensResuming={resumeOnOpen}
                 onClose={closeSidebar}
                 className="flex h-full w-full shadow-2xl"
               />
@@ -1413,6 +1414,7 @@ export function RemotePwaApp() {
           actions={sidebarActions}
           selectedPane={selectedPaneScope}
           todos={sidebarTodos}
+          opensResuming={resumeOnOpen}
           className="hidden w-80 shrink-0 md:flex"
         />
       )}

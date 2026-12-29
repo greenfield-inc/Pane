@@ -685,7 +685,8 @@ export function registerPanelHandlers(
     for (const sessionId of sessionIds) {
       for (const panel of panelManager.getPanelsForSession(sessionId)) {
         if (panel.type === 'chat') {
-          statuses.push({ panelId: panel.id, sessionId, state: getChatTabManager().agentState(panel.id), reason: null });
+          const couldNotStart = getChatTabManager().startProblem(panel.id);
+          statuses.push({ panelId: panel.id, sessionId, state: getChatTabManager().agentState(panel.id), reason: null, ...(couldNotStart !== undefined && { couldNotStart }) });
           continue;
         }
         if (panel.type !== 'terminal') continue;

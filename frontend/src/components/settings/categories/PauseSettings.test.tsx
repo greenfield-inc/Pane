@@ -51,9 +51,9 @@ describe('chat tab threshold field', () => {
 });
 
 describe('PauseSettings', () => {
-  it('starts with resume-on-open off and auto-pause on at 48 hours on a fresh profile', () => {
+  it('starts with resume-on-open on and auto-pause on at 48 hours on a fresh profile', () => {
     const markup = render({});
-    expect(markup).toMatch(/aria-checked="false"[^>]*aria-label="Resume a paused Pane when you open it"|aria-label="Resume a paused Pane when you open it"[^>]*aria-checked="false"/);
+    expect(markup).toMatch(/aria-checked="true"[^>]*aria-label="Resume a paused Pane when you open it"|aria-label="Resume a paused Pane when you open it"[^>]*aria-checked="true"/);
     expect(markup).toMatch(/aria-checked="true"[^>]*aria-label="Pause idle Panes"|aria-label="Pause idle Panes"[^>]*aria-checked="true"/);
     expect(markup).toContain('value="48"');
     expect(markup).toContain('value="30"');
