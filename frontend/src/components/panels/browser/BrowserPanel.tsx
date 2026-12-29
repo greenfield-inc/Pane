@@ -414,6 +414,40 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     }
   }, [reopenedAt]);
 
+  // Host files that failed while disconnected, now that the same computer is back (main says so once
+  // per connection). Only the page this tab still shows loads again; one still loading is checked when it stops.
+  const reconnectedFilesRef = useRef(new Set<string>());
+  const reloadReconnected = useCallback(async () => {
+    const guest = webviewRef.current;
+    const files = reconnectedFilesRef.current;
+    if (!guest || !webviewReadyRef.current || files.size === 0 || guest.isLoading()) return;
+    const shown = guest.getURL().split('#')[0];
+    const failed = files.has(shown);
+    files.clear();
+    if (!failed) return;
+    // A connection over another address needs a new session: the old one refuses every load.
+    const { partition }: { partition: string | null } = await window.electronAPI.invoke('browser-panel:prepare-file', panel.id);
+    // No partition: the window left that computer, and this one's disk must not answer for it.
+    if (partition === null || webviewRef.current !== guest || guest.getURL().split('#')[0] !== shown) return;
+    if (partition === guest.partition) {
+      guest.reload();
+      return;
+    }
+    navigateTo(shown);
+    setFileSession({ panelId: panel.id, partition });
+  }, [panel.id, navigateTo]);
+  useEffect(() => {
+    const handler = (event: Event) => {
+      // SAFETY: The preload bridge is the only sender of this event.
+      const { panelId, url: file } = (event as CustomEvent<{ panelId: string; url: string }>).detail;
+      if (panelId !== panel.id) return;
+      reconnectedFilesRef.current.add(file);
+      void reloadReconnected();
+    };
+    window.addEventListener('browser-panel:file-reconnected', handler);
+    return () => window.removeEventListener('browser-panel:file-reconnected', handler);
+  }, [panel.id, reloadReconnected]);
+
   const handleBack = () => {
     webviewRef.current?.goBack();
   };
@@ -616,6 +650,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
       setIsLoading(false);
       setCanGoBack(webview.canGoBack());
       setCanGoForward(webview.canGoForward());
+      void reloadReconnected();
     };
 
     webview.addEventListener('did-attach', register);
@@ -644,7 +679,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
       webview.removeEventListener('did-fail-load', onDidFailLoad);
       webview.removeEventListener('did-stop-loading', onDidStopLoading);
     };
-  }, [webview, panel.id, panel.sessionId, findAdapter, persistState, rerunOpenFind, syncFindActive]);
+  }, [webview, panel.id, panel.sessionId, findAdapter, persistState, reloadReconnected, rerunOpenFind, syncFindActive]);
 
   // Listen for popup-requested events from the main process.
   // Uses stopImmediatePropagation so only the originating browser panel handles the event,

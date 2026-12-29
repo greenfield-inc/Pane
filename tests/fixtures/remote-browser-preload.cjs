@@ -17,4 +17,5 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 });
 ipcRenderer.on('browser-panel:file-refused', (_event, detail) => window.dispatchEvent(new CustomEvent('browser-panel:file-refused', { detail })));
+ipcRenderer.on('browser-panel:file-reconnected', (_event, detail) => window.dispatchEvent(new CustomEvent('browser-panel:file-reconnected', { detail })));
 contextBridge.exposeInMainWorld('electron', { invoke: (channel, ...args) => ipcRenderer.invoke(channel, ...args) });

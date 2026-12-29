@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import type { ToolPanel } from '../../../shared/types/panels';
-import { assertHostBrowserFileNavigation, readBrowserPanelFile } from './browserPanelFiles';
+import { assertHostBrowserFileNavigation, gitBashFileUrl, readBrowserPanelFile } from './browserPanelFiles';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { PaneError } from '../../../shared/paneError';
 
@@ -83,8 +83,8 @@ describe('browser panel file reads', () => {
       state: { isActive: true, hasBeenViewed: true, customState: { currentUrl: url } },
       metadata: { createdAt: '', lastActiveAt: '', position: 0 },
     };
-    await expect(readBrowserPanelFile(undefined, url)).rejects.toThrow('No host file');
-    await expect(readBrowserPanelFile({ ...panel, type: 'editor' }, url)).rejects.toThrow('No host file');
+    await expect(readBrowserPanelFile(undefined, url)).rejects.toMatchObject({ code: 'ERR_BROWSER_FILE_TAB_CLOSED' });
+    await expect(readBrowserPanelFile({ ...panel, type: 'editor' }, url)).rejects.toMatchObject({ code: 'ERR_BROWSER_FILE_TAB_CLOSED' });
     for (const relative of ['../private/secret.txt', '%2e%2e/private/secret.txt', 'escape/secret.txt', './']) {
       await expect(readBrowserPanelFile(panel, new URL(relative, url).href)).rejects.toThrow('outside');
     }
@@ -102,5 +102,11 @@ describe('browser panel file reads', () => {
     await large.truncate(16 * 1024 * 1024 + 1);
     await large.close();
     await expect(readBrowserPanelFile(panel, new URL('large.bin', url).href)).rejects.toThrow('16 MiB');
+  });
+
+  it('corrects only an address Git Bash writes, and keeps its query and anchor', () => {
+    const corrected = (url: string) => gitBashFileUrl(new URL(url))?.href;
+    expect(corrected('file:///c/Users/you/a%20b.html?view=1#top')).toBe('file:///C:/Users/you/a%20b.html?view=1#top');
+    for (const url of ['file:///C:/Users/you/page.html', 'file:///Users/you/page.html', 'file://wsl.localhost/c/page.html']) expect(corrected(url)).toBeUndefined();
   });
 });
