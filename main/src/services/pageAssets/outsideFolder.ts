@@ -2,6 +2,7 @@ import fsp from 'fs/promises';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { cssReferences } from './css';
+import { inside, probe, readInside } from './safeRead';
 import { htmlParts, MAX_HTML_TAGS, srcsetCandidates } from '../../../../shared/utils/html';
 import type { RunpanePanelOpenWarning } from '../../../../shared/types/runpaneOrchestration';
 
@@ -18,6 +19,9 @@ const PAGE_READ_LIMIT_BYTES = 16 * 1024 * 1024;
 const SHEET_READ_LIMIT_BYTES = 4 * 1024 * 1024;
 const MAX_SHEETS = 50;
 const MAX_FILES = 50;
+const MAX_REFERENCES = 5_000;
+const MAX_PROBES = 1_000;
+const MAX_CSS_TOKENS = 1_000_000;
 
 /** Attributes whose value is one URL. */
 const URL_ATTRIBUTES = new Set(['src', 'href', 'poster', 'xlink:href']);
@@ -28,13 +32,15 @@ export function localReference(rawRef: string, base: string): string | undefined
   if (!ref || ref.startsWith('#')) return undefined;
   let url: URL;
   try {
-    url = new URL(ref, base);
+    // As in the approval inliner, a Windows drive letter names a file, not a URL scheme.
+    const driveLetter = process.platform === 'win32' && /^[a-z]:[\\/]/i.test(ref);
+    url = driveLetter ? new URL('file:///' + ref.replace(/\\/g, '/')) : new URL(ref, base);
   } catch {
     return undefined;
   }
   // http(s), data:, blob:, mailto:, javascript: and the rest load nothing from the host's disk.
   if (url.protocol !== 'file:') return undefined;
-  if (url.host && url.host !== 'localhost') return undefined;
+  if (url.host && url.host !== new URL(base).host) return undefined;
   url.hash = '';
   url.search = '';
   try {
@@ -44,32 +50,19 @@ export function localReference(rawRef: string, base: string): string | undefined
   }
 }
 
-function lexicallyInside(root: string, target: string): boolean {
-  const relative = path.relative(root, target);
-  return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
-}
-
-/** Whether `target` is in `root` or a folder inside it, also once symlinks are followed (as the host checks). */
-async function insideFolder(root: string, realRoot: string, target: string): Promise<boolean> {
-  if (!lexicallyInside(root, target)) return false;
-  const real = await fsp.realpath(target).catch(() => undefined);
-  return real === undefined || lexicallyInside(realRoot, real);
-}
-
-async function readText(filePath: string, limit: number): Promise<string | undefined> {
-  try {
-    const stat = await fsp.stat(filePath);
-    if (!stat.isFile() || stat.size > limit) return undefined;
-    return await fsp.readFile(filePath, 'utf8');
-  } catch {
-    return undefined;
-  }
-}
-
-/** The page's local references, as files, with the stylesheets it links to read one level deep. */
-async function pageLocalReferences(html: string, pagePath: string): Promise<string[]> {
-  const found: string[] = [];
-  const sheets: string[] = [];
+/** Inspect a page and one level of linked stylesheets using the host's file boundary. */
+export async function filesOutsidePageFolder(pagePath: string): Promise<string[]> {
+  if (!/\.html?$/i.test(pagePath)) return [];
+  const folder = path.dirname(path.resolve(pagePath));
+  const root = await fsp.realpath(folder).catch(() => undefined);
+  if (!root) return [];
+  const page = await readInside(await probe(pagePath, root), root, PAGE_READ_LIMIT_BYTES);
+  if ('refused' in page) return [];
+  const html = page.bytes.toString('utf8');
+  const found = new Set<string>();
+  const sheets = new Set<string>();
+  let references = 0;
+  let cssTokens = 0;
   let base = pathToFileURL(path.resolve(pagePath)).href;
   const { parts } = htmlParts(html, MAX_HTML_TAGS);
   // A <base href> changes what every relative reference means.
@@ -82,14 +75,19 @@ async function pageLocalReferences(html: string, pagePath: string): Promise<stri
     }
   }
   const add = (ref: string, against = base) => {
+    if (references >= MAX_REFERENCES) return undefined;
+    references++;
     const file = localReference(ref, against);
-    if (file) found.push(file);
+    if (file) found.add(file);
     return file;
   };
   const addCss = (source: string, against: string) => {
-    for (const reference of cssReferences(source).references) add(reference.value, against);
+    const scan = cssReferences(source, MAX_CSS_TOKENS - cssTokens);
+    cssTokens += scan.tokens;
+    for (const reference of scan.references) add(reference.value, against);
   };
   for (const part of parts) {
+    if (references >= MAX_REFERENCES) break;
     if (part.kind === 'style') {
       addCss(html.slice(part.bodyStart, part.bodyEnd), base);
       continue;
@@ -98,38 +96,42 @@ async function pageLocalReferences(html: string, pagePath: string): Promise<stri
     const rel = (part.attributes.find(entry => entry.name === 'rel')?.value ?? '').toLowerCase().split(/\s+/);
     for (const entry of part.attributes) {
       if (entry.value === undefined) continue;
+      if ((part.name === 'a' || part.name === 'area') && (entry.name === 'href' || entry.name === 'xlink:href')) continue;
       if (URL_ATTRIBUTES.has(entry.name)) {
         const file = add(entry.value);
-        if (file && part.name === 'link' && entry.name === 'href' && rel.includes('stylesheet')) sheets.push(file);
+        if (file && part.name === 'link' && entry.name === 'href' && rel.includes('stylesheet')) sheets.add(file);
       } else if (entry.name === 'srcset') {
-        for (const candidate of srcsetCandidates(entry.value)) add(candidate.url);
+        for (const candidate of srcsetCandidates(entry.value, MAX_REFERENCES - references)) add(candidate.url);
       } else if (entry.name === 'style') {
         addCss(entry.value, base);
       }
     }
   }
-  // Linked stylesheets, one level deep: their url()s and @imports resolve against the sheet itself.
-  for (const sheet of [...new Set(sheets)].slice(0, MAX_SHEETS)) {
-    const source = await readText(sheet, SHEET_READ_LIMIT_BYTES);
-    if (source !== undefined) addCss(source, pathToFileURL(sheet).href);
-  }
-  return [...new Set(found)];
-}
-
-/**
- * The local files a host HTML page references outside its own folder, at most MAX_FILES of them.
- * A page that isn't HTML, or can't be read, has none.
- */
-export async function filesOutsidePageFolder(pagePath: string): Promise<string[]> {
-  if (!/\.html?$/i.test(pagePath)) return [];
-  const html = await readText(pagePath, PAGE_READ_LIMIT_BYTES);
-  if (html === undefined) return [];
-  const root = path.dirname(path.resolve(pagePath));
-  const realRoot = await fsp.realpath(root).catch(() => root);
+  // The set also visits URLs added by linked sheets. Only HTML links enter sheets.
   const outside: string[] = [];
-  for (const file of await pageLocalReferences(html, pagePath)) {
-    if (!await insideFolder(root, realRoot, file)) outside.push(file);
+  let probes = 0;
+  let sheetCount = 0;
+  let sheetBytesLeft = PAGE_READ_LIMIT_BYTES;
+  for (const file of found) {
     if (outside.length >= MAX_FILES) break;
+    if (!inside(folder, file) && !inside(root, file)) {
+      outside.push(file);
+      continue;
+    }
+    if (probes >= MAX_PROBES) continue;
+    probes++;
+    const asset = await probe(file, root);
+    if (asset.state === 'outside') {
+      outside.push(file);
+      continue;
+    }
+    if (!sheets.has(file) || sheetCount >= MAX_SHEETS || sheetBytesLeft <= 0 || cssTokens >= MAX_CSS_TOKENS) continue;
+    sheetCount++;
+    const sheet = await readInside(asset, root, Math.min(SHEET_READ_LIMIT_BYTES, sheetBytesLeft));
+    if ('bytes' in sheet) {
+      sheetBytesLeft -= sheet.bytes.length;
+      addCss(sheet.bytes.toString('utf8'), pathToFileURL(file).href);
+    }
   }
   return outside;
 }

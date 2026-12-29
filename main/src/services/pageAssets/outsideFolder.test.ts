@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { pathToFileURL } from 'url';
 import { filesOutsidePageFolder, localReference, outsidePageFolderWarning, OUTSIDE_PAGE_FOLDER_FIX } from './outsideFolder';
 
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pane-outside-folder-')));
@@ -44,12 +45,13 @@ describe('filesOutsidePageFolder', () => {
     const { page: pagePath, work } = page(`
       <script src="../shared/app.js"></script>
       <img src="../shared/a.png" srcset="assets/ok.png 1x, ../shared/b.png 2x">
-      <a href="../../notes.html">notes</a>
-      <div style="background: url('../shared/bg.png')"></div>
+      <a href="../../notes.html" style="background: url('../shared/bg.png')"><img src="../shared/icon.png"></a>
+      <svg><image href="../shared/art.svg"/></svg>
       <style>body { background: url("../shared/c.png") }</style>`);
     const shared = (name: string) => path.join(work, 'shared', name);
     expect((await filesOutsidePageFolder(pagePath)).sort()).toEqual([
-      path.join(path.dirname(work), 'notes.html'),
+      shared('art.svg'),
+      shared('icon.png'),
       shared('a.png'),
       shared('app.js'),
       shared('b.png'),
@@ -61,6 +63,27 @@ describe('filesOutsidePageFolder', () => {
       files: expect.arrayContaining([shared('app.js')]),
       fix: OUTSIDE_PAGE_FOLDER_FIX,
     });
+  });
+
+  it('ignores destinations that load only when the person follows a link', async () => {
+    const { page: pagePath } = page('<a href="../index.html">Home</a><map><area href="../detail.html"></map>');
+    expect(await outsidePageFolderWarning(pagePath)).toBeUndefined();
+  });
+
+  it('checks absolute file URLs without their query or fragment', async () => {
+    const { page: pagePath, work } = page('');
+    const inside = pathToFileURL(path.join(work, 'page', 'assets', 'a.png'));
+    const outside = path.join(work, 'shared', 'a b.svg');
+    fs.writeFileSync(pagePath, `<img src="${inside}?v=1"><img src="${pathToFileURL(outside)}?v=2#logo">`);
+    expect(await filesOutsidePageFolder(pagePath)).toEqual([outside]);
+  });
+
+  it.runIf(process.platform === 'win32')('recognizes drive paths with either separator', async () => {
+    const { page: pagePath, work } = page('');
+    const a = path.join(work, 'shared', 'a.png');
+    const b = path.join(work, 'shared', 'b.png');
+    fs.writeFileSync(pagePath, `<img src="${a}"><img src="${b.replaceAll('\\', '/')}?v=1#x"><img src="${path.join(work, 'page', 'ok.png')}">`);
+    expect(await filesOutsidePageFolder(pagePath)).toEqual([a, b]);
   });
 
   it('skips remote URLs and anchors', async () => {
@@ -90,11 +113,7 @@ describe('filesOutsidePageFolder', () => {
     const { page: pagePath, work } = page('<link rel="stylesheet" href="../shared/style.css">', {
       'shared/style.css': 'h1 { background: url(other.png) }',
     });
-    // The sheet itself is outside; what it names is reported one level deep as well.
-    expect(await filesOutsidePageFolder(pagePath)).toEqual([
-      path.join(work, 'shared', 'style.css'),
-      path.join(work, 'shared', 'other.png'),
-    ]);
+    expect(await filesOutsidePageFolder(pagePath)).toEqual([path.join(work, 'shared', 'style.css')]);
   });
 
   it('follows <base href>', async () => {
@@ -102,10 +121,12 @@ describe('filesOutsidePageFolder', () => {
     expect(await filesOutsidePageFolder(pagePath)).toEqual([path.join(work, 'shared', 'a.png')]);
   });
 
-  it.skipIf(process.platform === 'win32')('treats a symlink inside the folder that leads outside it as outside', async () => {
-    const { page: pagePath, work } = page('<img src="link/a.png">', { 'shared/a.png': 'x' });
-    fs.symlinkSync(path.join(work, 'shared'), path.join(work, 'page', 'link'));
-    expect(await filesOutsidePageFolder(pagePath)).toEqual([path.join(work, 'page', 'link', 'a.png')]);
+  it('reports a stylesheet behind an escaping directory link without scanning it', async () => {
+    const { page: pagePath, work } = page('<link rel="stylesheet" href="link/style.css">', {
+      'shared/style.css': 'body { background: url(../../other.png) }',
+    });
+    fs.symlinkSync(path.join(work, 'shared'), path.join(work, 'page', 'link'), 'junction');
+    expect(await filesOutsidePageFolder(pagePath)).toEqual([path.join(work, 'page', 'link', 'style.css')]);
   });
 
   it('checks only HTML pages, and a missing page has nothing', async () => {

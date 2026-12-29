@@ -84,6 +84,7 @@ import { summaryFiles } from '../services/notify/notifyService';
 import { approvalScopes, workerReportItem } from '../services/pageAssets/scopes';
 import { cardPageWarnings } from '../services/pageAssets/warnings';
 import { outsidePageFolderWarning } from '../services/pageAssets/outsideFolder';
+import { toLocalPagePath } from '../utils/externalUrl';
 import { checkNotifyOptions } from './notify';
 import { agentReportOptionFields } from '../services/workspaceJournalSchema';
 import { isCliAgentType, resolveAgentTypeFromCommand } from '../services/agents/agentIdentity';
@@ -6457,7 +6458,7 @@ async function resolvePanelOpenUrl(rawUrl: string, services: AppServices, pane: 
 
 function fileUrlHostPath(url: URL): string | undefined {
   try {
-    return fileURLToPath(url);
+    return toLocalPagePath(url.href);
   } catch {
     return undefined;
   }
