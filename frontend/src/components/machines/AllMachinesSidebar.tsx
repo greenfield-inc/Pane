@@ -647,7 +647,7 @@ function SessionRow({ row, group, active, expanded, onToggle, onMenu, renderPane
         // A gray row says already that its machine is away.
         if (member) return renderPane(member, machine.readOnly || (remote.state && !member.offline) ? memberNote(remote, machine.readOnly === true) : undefined);
         return (
-          <div key={`${remote.id}:${association.paneId}`} className="ml-6">
+          <div key={`${remote.id}:${association.paneId}`} className="ml-4">
             <RemoteMemberRow association={association} machine={remote} readOnly={machine.readOnly} />
           </div>
         );

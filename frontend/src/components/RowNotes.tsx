@@ -1,5 +1,5 @@
 import { useState, type ReactElement } from 'react';
-import { ArrowRightLeft, Ban, CircleArrowUp, Eye, Gauge, Lock, type LucideIcon } from 'lucide-react';
+import { ArrowRightLeft, CircleArrowUp, CircleSlash, Eye, Gauge, Lock, type LucideIcon } from 'lucide-react';
 import { cn } from '../utils/cn';
 import type { RowNote } from '../utils/rowNotes';
 import { AmberCount } from './approvals/AmberCount';
@@ -40,7 +40,7 @@ export function RowNotesTooltip({ name, notes, children }: { name: string; notes
 }
 
 const NOTE_ICONS = new Map<RowNote['key'], LucideIcon>([
-  ['could-not-start', Ban],
+  ['could-not-start', CircleSlash],
   ['limit', Gauge],
   ['moving', ArrowRightLeft],
   ['needs-update', CircleArrowUp],

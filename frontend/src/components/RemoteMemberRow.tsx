@@ -21,9 +21,9 @@ export function RemoteMemberRow({ association, machine, readOnly = false }: {
   return (
     <RowNotesTooltip name={title} notes={notes}>
       <button type="button" disabled aria-label={spokenRow(`${title} on ${machine.label}`, notes)}
-        className="mx-2 flex w-[calc(100%-1rem)] items-center gap-1.5 rounded-md px-2 py-1 text-left text-text-secondary">
+        className="mx-2 flex w-[calc(100%-1rem)] items-center gap-1.5 rounded-md px-2 py-1 text-left">
         <Monitor className="h-3.5 w-3.5 shrink-0 text-text-tertiary" aria-hidden="true" />
-        <span className={cn('min-w-0 flex-1 truncate text-[13px]', unreachable && 'text-text-muted')}>{title}</span>
+        <span className={cn('min-w-0 flex-1 truncate text-[13px]', unreachable ? 'text-text-muted' : 'text-text-primary')}>{title}</span>
         <RowNoteIcons notes={notes} />
         <MachineMark letters={machineLetter(machine.label)} slot={slot} size="row" presence={unreachable ? 'struck' : 'solid'} />
       </button>
