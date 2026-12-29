@@ -41,7 +41,7 @@ function sendButton(markup: string): string {
 }
 
 function text(markup: string): string {
-  return markup.replace(/<[^>]+>/g, ' ').replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+  return markup.replace(/<button[^>]* hidden=""[^>]*>[^<]*<\/button>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 }
 
 describe('ApprovalColumn', () => {

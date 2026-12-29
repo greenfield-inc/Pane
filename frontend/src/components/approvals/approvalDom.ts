@@ -15,6 +15,8 @@ const byTestId = (id: string) => `[data-testid="${id}"]`;
 /** An approval's column, wherever it is shown (a Session, a to-do, the Approvals screen). */
 export const APPROVAL_COLUMN = byTestId(APPROVAL_COLUMN_ID);
 export const APPROVAL_REPLY_BOX = byTestId(APPROVAL_REPLY_BOX_ID);
+/** What scrolls in a column: the approval and the talk under it. */
+export const APPROVAL_SCROLLER = byTestId('approval-qa');
 /** A row of the Approvals screen's list. */
 export const APPROVALS_ROW = byTestId(APPROVALS_ROW_ID);
 /** The Approvals screen's column, beside its list. */

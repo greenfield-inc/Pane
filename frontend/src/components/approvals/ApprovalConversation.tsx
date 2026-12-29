@@ -1,9 +1,9 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronsUpDown, CircleAlert, Clock, LoaderCircle, MessageSquare, Pencil, Plus, User } from 'lucide-react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { NotifyItem, NotifyTalkEntry } from '../../../../shared/types/notify';
-import { answerMarkdown, approvalTimeline, foldedTalk, submittedNote, type ApprovalRound, type VersionChange } from '../../../../shared/approvalConversation';
+import { answerMarkdown, approvalTimeline, foldedTalk, newestReply, submittedNote, type ApprovalRound, type VersionChange } from '../../../../shared/approvalConversation';
 import { askingAgent, isSubmission, speakerName, speakerProfile, talkLine, type TalkLine } from '../../../../shared/approvalTalk';
 import { splitAttached } from '../../../../shared/attachedFiles';
 import { cn } from '../../utils/cn';
@@ -15,8 +15,10 @@ import { relativeAge } from '../notify/notifyFormat';
 import { ProfileAvatar } from '../profiles/ProfileAvatar';
 import { getCliBrandIcon } from '../ui/brandIconRegistry';
 import { linkPane } from './ApprovalPageFrame';
+import { APPROVAL_SCROLLER } from './approvalDom';
 import { CommentFiles, type OpenCommentImages } from './CommentFiles';
 import { openImageViewer } from './imageViewer/imageViewerStore';
+import { LongWords } from './LongWords';
 import '../agentChat/agentChat.css';
 import './approvalTalk.css';
 
@@ -31,19 +33,29 @@ export function ApprovalConversation({ item, now, saying, add }: { item: NotifyI
   // New words keep the end of the talk in view: always one's own, an agent's only when it was in view.
   const end = useRef<HTMLSpanElement>(null);
   const height = useRef(0);
-  useEffect(() => {
-    const scroller = end.current?.closest('[data-testid="approval-qa"]');
+  useLayoutEffect(() => {
+    const scroller = end.current?.closest(APPROVAL_SCROLLER);
     if (!scroller) return;
     const wasAtEnd = height.current > 0 && scroller.scrollTop + scroller.clientHeight >= height.current - 40;
     if (saying || wasAtEnd) scroller.scrollTop = scroller.scrollHeight;
     height.current = scroller.scrollHeight;
   });
+  // Opening or folding a message is no new words.
+  const talks = timeline.length > 0;
+  useLayoutEffect(() => {
+    const scroller = end.current?.closest(APPROVAL_SCROLLER);
+    if (!scroller || !end.current?.parentElement) return;
+    const observer = new ResizeObserver(() => { height.current = scroller.scrollHeight; });
+    observer.observe(end.current.parentElement);
+    return () => observer.disconnect();
+  }, [talks]);
   // What an older screen sent as a reply, until the version that answers it.
   const pending = item.state === 'waiting' && !isSubmission(item) ? item.reply : undefined;
   const status = saying ? { text: `Sending to ${askingAgent(item)}`, moving: true, tone: 'muted' as const } : talkLine(item, now);
   if (timeline.length === 0 && !pending?.text && !saying && !add) return null;
   const fold = foldedTalk(timeline);
   const hidden = showAll ? 0 : fold.from;
+  const newest = newestReply(timeline) - hidden;
   return (
     <section aria-label="Conversation" className={cn(item.ui === 'ask' && 'mt-3')} data-testid="approval-conversation">
       {hidden > 0 && (
@@ -53,9 +65,9 @@ export function ApprovalConversation({ item, now, saying, add }: { item: NotifyI
           </button>
         </TalkRow>
       )}
-      {timeline.slice(hidden).map((entry) => ('round' in entry
-        ? <Round key={`v${entry.round.version}`} round={entry.round} item={item} now={now} />
-        : <Said key={entry.said.id} said={entry.said} item={item} now={now} />))}
+      {timeline.slice(hidden).map((entry, at) => ('round' in entry
+        ? <Round key={`${item.id}:v${entry.round.version}`} round={entry.round} item={item} now={now} newest={at === newest} />
+        : <Said key={`${item.id}:${entry.said.id}`} said={entry.said} item={item} now={now} newest={at === newest} />))}
       {pending?.text && <You item={item} at={relativeAge(pending.at, now)} text={pending.text} />}
       {saying && <You item={item} text={saying} />}
       {status && <TalkStatus line={status} item={item} />}
@@ -110,7 +122,7 @@ function You({ item, at, text, note }: { item: NotifyItem; at?: string; text: st
     <TalkRow mark={<PersonBadge />} testId="approval-said">
       <div className="talk-box rounded-xl border border-border-primary bg-surface-secondary px-3.5 py-2">
         <Words name="You" at={at}>
-          {words && <p className="whitespace-pre-wrap">{words}</p>}
+          {words && <LongWords><p className="whitespace-pre-wrap">{words}</p></LongWords>}
           <CommentFiles item={item} files={files} onOpen={openCommentImages} />
           {note && <p className="text-[13px] text-text-secondary">{note}</p>}
         </Words>
@@ -119,9 +131,9 @@ function You({ item, at, text, note }: { item: NotifyItem; at?: string; text: st
   );
 }
 
-function Said({ said, item, now }: { said: NotifyTalkEntry; item: NotifyItem; now: number }) {
+function Said({ said, item, now, newest }: { said: NotifyTalkEntry; item: NotifyItem; now: number; newest: boolean }) {
   const at = relativeAge(said.at, now);
-  if (said.by) return <Answer item={item} by={said.by} at={at}><AgentWords item={item} text={said.text} /></Answer>;
+  if (said.by) return <Answer item={item} by={said.by} at={at}><AgentWords item={item} text={said.text} newest={newest} /></Answer>;
   return <You item={item} at={at} note={submittedNote(said)} text={said.text} />;
 }
 
@@ -149,7 +161,7 @@ function TalkStatus({ line, item }: { line: TalkLine; item: NotifyItem }) {
   );
 }
 
-function Round({ round, item, now }: { round: ApprovalRound; item: NotifyItem; now: number }) {
+function Round({ round, item, now, newest }: { round: ApprovalRound; item: NotifyItem; now: number; newest: boolean }) {
   const [open, setOpen] = useState(false);
   const { said, putAs, lines, changes, summary } = round;
   const at = relativeAge(round.at, now);
@@ -158,7 +170,7 @@ function Round({ round, item, now }: { round: ApprovalRound; item: NotifyItem; n
       {said && <You item={item} text={said} />}
       <Answer item={item} by={round.by} at={at}>
         {putAs && <p className="text-[13px] text-text-secondary" data-testid="approval-put-as">On your question, as the agent put it: {putAs}</p>}
-        <AgentWords item={item} text={lines.join('\n')} />
+        <AgentWords item={item} text={lines.join('\n')} newest={newest} />
       </Answer>
       {summary && (
         <TalkRow small mark={<Pencil className="h-4 w-4" />} testId="approval-changes">
@@ -200,11 +212,13 @@ const COMPONENTS: Components = {
 };
 
 /** An agent's words, drawn as a chat draws them. The person's own are never Markdown. */
-function AgentWords({ item, text }: { item: NotifyItem; text: string }) {
+function AgentWords({ item, text, newest }: { item: NotifyItem; text: string; newest: boolean }) {
   return (
-    <div className="chat-markdown" data-link-pane={linkPane(item) ?? ''}>
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={COMPONENTS}>{answerMarkdown(text)}</ReactMarkdown>
-    </div>
+    <LongWords whole={newest}>
+      <div className="chat-markdown" data-link-pane={linkPane(item) ?? ''}>
+        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={COMPONENTS}>{answerMarkdown(text)}</ReactMarkdown>
+      </div>
+    </LongWords>
   );
 }
 

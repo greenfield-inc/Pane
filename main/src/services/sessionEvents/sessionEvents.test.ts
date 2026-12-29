@@ -373,6 +373,41 @@ describe('SessionEvents', () => {
     expect(seen).toEqual(Array.from({ length: 30 }, (_, index) => `M-${index + 1}`));
   });
 
+  const NEXT = '[not an answer; reply: runpane notify --update Q-20 --what-changed "…" (keep it short; Markdown bold and bullets work)] (by you)';
+
+  it.each([
+    ['comment', (words: string) => `comment: Q-20 → "${words}" ${NEXT}`],
+    ['reply with a pick', (words: string) => `reply: Q-20 → "${words}" (picked: Grid · —) [id n-1] ${NEXT}`],
+    ['closing note', (words: string) => `closed: Q-20 (by you): ${words}`],
+  ])('hands over the person\'s %s of 20,000 characters whole, and the reports behind it after', async (_name, line) => {
+    const body = line('word '.repeat(4_000));
+    report('search', 'word '.repeat(1_000));
+    events.recordCardLine('boss', 'card-1', body);
+    const read = await events.next(SHOP, 0);
+    expect(read.events.map(({ text }) => text)).toContain(body);
+    expect(printed(read)).toBeLessThan(MAX_BYTES + 100);
+    events.confirm(SHOP, read.events.map(({ id }) => Number(id.slice(2))));
+    expect((await texts()).length).toBe(read.waiting);
+  });
+
+  it.each([['plain', 'word '], ['wide', '漢字仮名'], ['quotes', '"[a] (by you)" ']])('cuts a longer comment to one print that still ends with what to do and whose it is: %s', async (_name, piece) => {
+    const end = `" (picked: Grid) ${NEXT}`;
+    events.recordCardLine('boss', 'card-1', `reply: Q-20 → "${piece.repeat(20_000)}${end}`);
+    const read = await events.next(SHOP, 0);
+    expect(printed(read)).toBeLessThan(MAX_BYTES + 100);
+    expect(printed(read)).toBeGreaterThan(MAX_BYTES * 0.8);
+    expect(read.events[0].text.endsWith(`… (cut; all of it: runpane messages show M-1 --json)${end}`)).toBe(true);
+    expect(store.queued()[0].body).toHaveLength(`reply: Q-20 → "`.length + piece.length * 20_000 + end.length);
+  });
+
+  it('cuts a longer closing note, and what Autopilot answered, with whose it is', async () => {
+    events.recordCardLine('boss', 'card-1', `closed: Q-20 (by you): ${'word '.repeat(20_000)}`);
+    expect((await texts())[0]).toMatch(/^closed: Q-20 \(by you\): word .*\(cut; all of it: runpane messages show M-1 --json\) \(by you\)$/u);
+    events.confirm(SHOP, [1]);
+    events.recordCardLine('boss', 'card-2', `answer: Q-21 → ${'word '.repeat(1_000)} (by Autopilot)`);
+    expect((await texts())[0].length).toBeLessThan(2_100);
+  });
+
   it('has the person\'s answer in the first print, behind however many long reports, and types the line again for the rest', async () => {
     for (let index = 0; index < 20; index += 1) report('search', `${index} ${'word '.repeat(3_000)}`);
     events.recordCardLine('boss', 'card-1', 'answer: Q-4 → "Search" (by you)');

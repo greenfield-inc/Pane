@@ -382,3 +382,129 @@ test('after a restart the wait goes on; an agent nobody can see gives the approv
   await page.evaluate(() => window.approvalTalkTest.change('looks', { talk: [{ id: 't0', text: 'Why?', at: Date.now(), state: 'delivered' }], unreachable: true }));
   await expect(shelf(page)).toHaveCount(0);
 });
+
+const lines = (count: number) => Array.from({ length: count }, (_, at) => `Line ${at + 1}`).join('\n');
+
+for (const [where, width, height] of [['desktop', 1180, 900], ['narrow', 390, 844], ['short', 1180, 480]] as const) {
+  test(`every line of a pasted comment can be reached: ${where}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page, /Two looks/);
+    const limit = Math.max(192, 0.4 * await page.getByTestId('approval-column').evaluate((column) => column.clientHeight));
+    for (const count of [7, 8, 9, 10, 12, 14, 15, 50, 400]) {
+      await box(page).fill(lines(count));
+      const drawn = await box(page).evaluate((element) => {
+        element.scrollTop = element.scrollHeight;
+        return { shown: element.clientHeight, words: element.scrollHeight, reached: element.scrollTop + element.clientHeight, overflow: getComputedStyle(element).overflowY };
+      });
+      expect(drawn.overflow, `${count} lines`).not.toBe('hidden');
+      expect(drawn.reached, `${count} lines`).toBeCloseTo(drawn.words, 0);
+      expect(drawn.shown, `${count} lines`).toBeCloseTo(Math.min(drawn.words, limit), -0.5);
+      await expect(box(page)).toHaveValue(lines(count));
+    }
+  });
+}
+
+const fold = (page: Page) => page.getByTestId('approval-long-words');
+const said = (page: Page) => page.getByTestId('approval-said').locator('p.whitespace-pre-wrap');
+/** How many of the message's own lines are in sight, whatever the window. */
+const shownLines = (page: Page) => said(page).evaluate((words) => words.parentElement!.clientHeight / 22);
+
+test('a comment of more than eight lines shows six and opens; one slightly shorter is whole', async ({ page }) => {
+  await open(page, /Two looks/);
+  await commented(page, lines(8));
+  await expect(said(page)).toBeVisible();
+  await expect(fold(page)).toBeHidden();
+  await open(page, /Two looks/);
+  await commented(page, `${lines(9)}\n/home/mara/.pane/files/pane-1_1766850000000_ab12cd/brief.pdf`);
+  await expect(fold(page)).toHaveText('Show all');
+  await expect(fold(page)).toHaveAttribute('aria-expanded', 'false');
+  expect(await shownLines(page)).toBeCloseTo(6, 0);
+  // Everything is on the page either way, and what was sent along shows.
+  await expect(said(page)).toHaveText(lines(9), { useInnerText: true });
+  await expect(page.getByTestId('comment-file')).toBeVisible();
+  await fold(page).focus();
+  await page.keyboard.press('Enter');
+  await expect(fold(page)).toHaveText('Show less');
+  await expect(fold(page)).toHaveAttribute('aria-expanded', 'true');
+  await expect(fold(page)).toBeFocused();
+  expect(await shownLines(page)).toBeCloseTo(9, 0);
+  await page.keyboard.press('Space');
+  await expect(fold(page)).toHaveText('Show all');
+});
+
+test('one long paragraph folds by its lines as drawn, again when the window changes', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, /Two looks/);
+  await commented(page, 'Keep the plain color first for people on small phones. '.repeat(10).trim());
+  await expect(fold(page)).toBeVisible();
+  expect(await shownLines(page)).toBeCloseTo(6, 0);
+  await page.setViewportSize({ width: 1400, height: 844 });
+  await expect(fold(page)).toBeHidden();
+});
+
+test('older replies fold, the newest stays open', async ({ page }) => {
+  await open(page, /Two looks/);
+  const long = `**Two ways**\n\n${Array.from({ length: 12 }, (_, at) => `- Step ${at + 1} with \`code\` in it`).join('\n')}`;
+  await page.evaluate((words) => {
+    const by = 'the Checkout redesign orchestrator';
+    window.approvalTalkTest.change('looks', { talk: [{ id: 't0', text: words, by, at: Date.now() - 9_000 }, { id: 't1', text: 'And two across?', at: Date.now() - 6_000, state: 'delivered', ended: 'answered' }, { id: 't2', text: words, by, at: Date.now() - 3_000 }] });
+  }, long);
+  const replies = page.getByTestId('approval-answered');
+  await expect(replies.nth(0).getByTestId('approval-long-words')).toHaveText('Show all');
+  await expect(replies.nth(1).getByTestId('approval-long-words')).toBeHidden();
+  // The cut falls between two lines.
+  const [cut, fifth, sixth] = await replies.nth(0).evaluate((reply) => {
+    const markdown = reply.querySelector('.chat-markdown')!;
+    const items = markdown.querySelectorAll('li');
+    return [markdown.parentElement!.getBoundingClientRect().bottom, items[4].getBoundingClientRect().bottom, items[5].getBoundingClientRect().top];
+  });
+  expect(cut).toBeGreaterThan(fifth - 1);
+  expect(cut).toBeLessThanOrEqual(sixth + 1);
+  // One that was the newest stays open under its reader when the next comes.
+  await page.evaluate(() => window.approvalTalkTest.say('looks', { text: 'Done.', by: 'the Checkout redesign orchestrator' }));
+  await expect(replies.nth(1).getByTestId('approval-long-words')).toHaveText('Show less');
+});
+
+test('opening keeps the words in place, folding keeps the button in place, and the talk still ends in view', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 640 });
+  await open(page, /Two looks/);
+  await commented(page, lines(400));
+  await expect(status(page)).toBeInViewport({ ratio: 1 });
+  const top = (of: ReturnType<typeof said>) => of.evaluate((element) => element.getBoundingClientRect().top);
+  await fold(page).scrollIntoViewIfNeeded();
+  const words = await top(said(page));
+  await fold(page).click();
+  expect(await top(said(page))).toBeCloseTo(words, 0);
+  await fold(page).scrollIntoViewIfNeeded();
+  const button = await top(fold(page));
+  await fold(page).click();
+  await expect(fold(page)).toHaveText('Show all');
+  await expect(fold(page)).toBeInViewport({ ratio: 1 });
+  // The page may be too short below to keep the button exactly there.
+  expect(await top(fold(page))).toBeGreaterThanOrEqual(button - 1);
+  await page.evaluate(() => window.approvalTalkTest.say('looks', { text: 'Read it all.', by: 'the Checkout redesign orchestrator' }, { talkStatus: undefined }));
+  await expect(page.getByText('Read it all.')).toBeInViewport();
+});
+
+test('a new reply leaves someone reading an opened comment where they are', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 640 });
+  await open(page, /Two looks/);
+  await commented(page, lines(60));
+  await fold(page).click();
+  await page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
+  const scroller = page.getByTestId('approval-qa');
+  const before = await scroller.evaluate((element) => element.scrollTop);
+  await page.evaluate(() => window.approvalTalkTest.say('looks', { text: 'Read it all.', by: 'the Checkout redesign orchestrator' }, { talkStatus: undefined }));
+  await expect(page.getByText('Read it all.')).toBeAttached();
+  expect(await scroller.evaluate((element) => element.scrollTop)).toBeCloseTo(before, 0);
+});
+
+test('one click opens a comment while the comment box has the focus', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 640 });
+  await open(page, /Two looks/);
+  await commented(page, lines(20));
+  await box(page).click();
+  await page.getByTestId('approval-qa').evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await fold(page).click();
+  await expect(fold(page)).toHaveText('Show less');
+});

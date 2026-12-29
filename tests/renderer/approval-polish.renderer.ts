@@ -18,6 +18,14 @@ const paste = (page: Page, name: string) => box(page).evaluate((element, fileNam
   element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
 }, name);
 
+/** What a paste of text does, with the files the clipboard also held; whether the browser still puts the text in. */
+const pasteWith = (page: Page, text: string, files: Array<{ name: string; type: string }>) => box(page).evaluate((element, [words, held]) => {
+  const data = new DataTransfer();
+  if (words) data.setData('text/plain', words);
+  for (const { name, type } of held) data.items.add(new File(['bytes'], name, { type }));
+  return element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+}, [text, files] as const);
+
 test.describe('the approval reply box is the chat composer (T-152)', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/renderer-tests/approval-polish.html');
@@ -102,6 +110,18 @@ test.describe('the approval reply box is the chat composer (T-152)', () => {
     const chooser = page.waitForEvent('filechooser');
     await page.getByTestId('approval-attach').click();
     expect((await chooser).isMultiple()).toBe(true);
+  });
+
+  test('a paste of text with a picture of it keeps the text; a screenshot or a copied file attaches', async ({ page }) => {
+    const attached = page.getByTestId('approval-attachment');
+    expect(await pasteWith(page, 'Price\tStock\n12\t4', [{ name: 'image.png', type: 'image/png' }])).toBe(true);
+    await expect(attached).toHaveCount(0);
+    expect(await pasteWith(page, '', [{ name: 'image.png', type: 'image/png' }])).toBe(false);
+    await expect(attached).toHaveCount(1);
+    expect(await pasteWith(page, 'gift card.png', [{ name: 'gift card.png', type: 'image/png' }])).toBe(false);
+    await expect(attached).toHaveCount(2);
+    expect(await pasteWith(page, 'plan.pdf', [{ name: 'plan.pdf', type: 'application/pdf' }])).toBe(false);
+    await expect(attached).toHaveCount(3);
   });
 
   test('a removed attachment does not go with the reply', async ({ page }) => {

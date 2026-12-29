@@ -122,6 +122,14 @@ export function foldedTalk(timeline: ReturnType<typeof approvalTimeline>) {
   return { from, earlier: messages(timeline.slice(0, from)) };
 }
 
+/** A message of more than `over` lines, as drawn, shows its first `shown` until the person opens it. */
+export const LONG_MESSAGE = { over: 8, shown: 6 };
+
+/** Where the agent's newest reply is, which never folds; -1 without one. */
+export function newestReply(timeline: ReturnType<typeof approvalTimeline>): number {
+  return timeline.map(entry => 'round' in entry || entry.said.by !== undefined).lastIndexOf(true);
+}
+
 /** Beside a submission's words: what went with them. */
 export function submittedNote(said: NotifyTalkEntry): string | undefined {
   const picks = said.picks?.filter(Boolean) ?? [];

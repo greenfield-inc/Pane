@@ -51,7 +51,7 @@ export interface ReplyBoxProps {
   sendTestId?: string;
 }
 
-/** The box grows with what's typed up to 40% of the column (at least 192px), then scrolls. */
+/** The box grows with what's typed up to 40% of the column (at least 192px), then scrolls. This is its only limit (replyBox.css). */
 function useGrowingBox(ref: RefObject<HTMLTextAreaElement | null>, value: string): void {
   useEffect(() => {
     const box = ref.current;
@@ -60,8 +60,14 @@ function useGrowingBox(ref: RefObject<HTMLTextAreaElement | null>, value: string
     const limit = Math.max(192, (column?.clientHeight ?? 480) * 0.4);
     box.style.height = 'auto';
     box.style.height = `${Math.min(box.scrollHeight, limit)}px`;
-    box.style.overflowY = box.scrollHeight > limit ? 'auto' : 'hidden';
   }, [ref, value]);
+}
+
+/** Word, Excel and others copy text with a picture of it: the text is what was meant. A copied file comes with its name as text. */
+function pastesText(clipboard: DataTransfer, files: File[]): boolean {
+  if (!files.every((file) => file.type.startsWith('image/'))) return false;
+  const text = clipboard.getData('text/plain').trim();
+  return text !== '' && !text.split(/\r?\n/u).every((line) => files.some((file) => line.endsWith(file.name)));
 }
 
 /**
@@ -174,7 +180,7 @@ export function ReplyBox({ card, box, label, placeholder, onSend, canSend, sendT
               }}
               onPaste={(event) => {
                 const files = [...event.clipboardData.files];
-                if (files.length === 0 || !attach) return;
+                if (files.length === 0 || !attach || pastesText(event.clipboardData, files)) return;
                 event.preventDefault();
                 attach.add(files);
               }}

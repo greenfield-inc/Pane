@@ -16,11 +16,11 @@ export const HANDED_MS = 10_000;
  * marker that says nothing about it. This fits any tab, and is known again after a failed Enter.
  */
 export const NOTICE = EVENTS_NOTICE;
-/** One event's text, as `next` prints it. */
+/** The text of an event from a worker or another agent, as `next` prints it. The person's words get a whole print instead. */
 const MAX_TEXT = 2_000;
 /**
  * What one `next` prints at most, in bytes. Claude Code 2.1 shows a command's output whole up to about
- * 30,000 bytes, and of a longer one only the first 2,000 or so. The largest event is about half of this.
+ * 30,000 bytes, and of a longer one only the first 2,000 or so. No event is larger than this.
  */
 export const MAX_BYTES = 24_000;
 const MAX_TRIES = 3;
@@ -33,6 +33,8 @@ export const TAKEN_MS = 5 * 60_000;
 /** A report with the words of a reply this recent repeats it. */
 const REPEAT_MS = 10 * 60_000;
 const PREFIX = 'event:';
+/** How a line with the person's words ends (shared/notifyTabLines.ts): their picks, the card's id, what to do with the words, and whose they are. */
+const PERSON_END = /"?(?: \(picked: [^"]*\))?(?: \[id [^\]]*\])?(?: \[[^\]]*\])? \(by you\)$/u;
 const PERSON: AgentMessageParty = { panelId: null, paneId: null, sessionId: null, name: 'the person', orchestrator: false };
 
 export interface SessionEventsHost extends Pick<SessionWakerHost, 'orchestratorPanel' | 'isPanelDown' | 'resumePanel' | 'promptShows' | 'typeIntoTab' | 'log'>, Pick<PromptTyping, 'atRest'> {
@@ -324,11 +326,11 @@ export class SessionEvents {
   private async describe(message: StoredMessage): Promise<SessionEvent> {
     const kind = message.kind === 'reply' ? 'reply' : kindOf(message);
     const worker = message.sender.paneId === null || !message.receiver.sessionId ? undefined : await this.host.workerName(message.receiver.sessionId, message.sender);
-    const event: SessionEvent = { id: messageRef(message.number), kind, at: new Date(message.createdAt).toISOString(), text: shortened(message) };
+    const event: SessionEvent = { id: messageRef(message.number), kind, at: new Date(message.createdAt).toISOString(), text: message.body };
     const from = worker ?? (kind === 'answer' ? undefined : message.sender.name);
     if (from) event.from = from;
     if (message.replyTo !== null) event.replyTo = messageRef(message.replyTo);
-    return event;
+    return shortened(event);
   }
 
   private settle(messages: readonly StoredMessage[]): void {
@@ -347,8 +349,15 @@ function movedBackError(): PaneError {
 }
 
 /** With `--json`, since `messages show` otherwise prints a message's first line only. */
-function shortened({ number, body }: StoredMessage): string {
-  return body.length > MAX_TEXT ? `${body.slice(0, MAX_TEXT)}… (cut; all of it: runpane messages show ${messageRef(number)} --json)` : body;
+function shortened(event: SessionEvent): SessionEvent {
+  const { id, kind, text } = event;
+  const cut = (words: string, end = '') => ({ ...event, text: `${words}… (cut; all of it: runpane messages show ${id} --json)${end}` });
+  // A close has `(by you)` before its reason.
+  const end = kind !== 'answer' ? undefined : text.startsWith('closed: ') ? ' (by you)' : PERSON_END.exec(text)?.[0];
+  if (end === undefined) return text.length > MAX_TEXT ? cut(text.slice(0, MAX_TEXT)) : event;
+  let fitted = event;
+  for (let keep = text.length - end.length; printedBytes(fitted) > MAX_BYTES; keep = Math.floor(keep * 0.9)) fitted = cut(text.slice(0, keep), end);
+  return fitted;
 }
 
 /** At least what an event takes as text, where each line break becomes five bytes, and as `--json`, where it becomes two. */
