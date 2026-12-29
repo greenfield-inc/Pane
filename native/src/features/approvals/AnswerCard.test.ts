@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 import type { NotifyItem } from '@shared/types/notify';
 
-import { draw, textOf } from '@/testing/miniReact';
+import { draw, miniReact, textOf } from '@/testing/miniReact';
 
 const phone = vi.hoisted(() => ({ undoing: false, live: true, copying: [] as string[], target: null as unknown, opened: [] as unknown[], sent: [] as unknown[], said: [] as string[], wanted: null as unknown, offers: [] as unknown[], answers: {} as Record<string, unknown>, links: null as unknown }));
 
@@ -42,6 +42,7 @@ vi.mock('./SessionApprovalsPill', () => ({ openSessionApproval: (...opened: unkn
 vi.mock('./useSendAnswer', () => ({ useSendAnswer: (_item: NotifyItem, reply: { read: () => { answer: unknown } }) => ({ sending: phone.undoing, busy: phone.undoing, undoing: phone.undoing, send: () => void phone.sent.push(reply.read().answer), sendPicks: (picks: string[]) => void phone.sent.push({ picks }), undo: () => undefined }) }));
 
 const { AnswerCard } = await import('./AnswerCard');
+const { LongWords } = await import('./ApprovalConversation');
 const { SessionWaitingLine } = await import('./SessionWaitingLine');
 const { TapGuard } = await import('./tapGuard');
 const { setBoxText } = await import('@/features/notify/replyDrafts');
@@ -229,6 +230,39 @@ it('shows the talk on one line, with older comments folded and where the last on
   expect(card().some(element => element.type === 'ProfileAvatar')).toBe(false);
   expect(card().some(element => element.type === 'WorkingRing')).toBe(true);
   expect(find(`answer-send-${item.id}`)?.props.accessibilityLabel).toMatch(/^Submit/);
+});
+
+it('folds the person’s long comments and an older long reply to six lines, and never the newest reply', () => {
+  const long = Array.from({ length: 9 }, (_, at) => `- Line ${at + 1}`).join('\n');
+  item = { ...item, talk: [{ id: 'a', text: long, at: 1, by: 'lead' }, { id: 'b', text: long, at: 2 }, { id: 'c', text: long, at: 3, by: 'lead' }, { id: 'd', text: long.split('\n').slice(1).join('\n'), at: 4 }] };
+  const shown = (testID: string) => card().filter(element => element.props.testID === testID);
+  expect(shown('approval-said').map(element => element.props.numberOfLines)).toEqual([6, undefined]);
+  expect(shown('approval-answered').map(element => element.props.numberOfLines)).toEqual([6, undefined]);
+  // All of the words are there, for a screen reader too; an older reply shows without its Markdown marks.
+  expect(shown('approval-said').map(element => textOf(element))[0]).toBe(long);
+  expect(textOf(shown('approval-answered')[0])).toBe(long.replaceAll('- ', '• '));
+  expect(shown('approval-long-words').map(element => [textOf(element), element.props.accessibilityState])).toEqual([['Show all', { expanded: false }], ['Show all', { expanded: false }]]);
+});
+
+it('folds by the lines as drawn, and opens and folds again', () => {
+  const box = miniReact.create();
+  const shown = () => {
+    let lines: number | undefined;
+    const drawn = draw(miniReact.render(box, () => LongWords({ text: 'One long paragraph', children: count => { lines = count; return null; } })));
+    const button = drawn.find(element => element.props.testID === 'approval-long-words');
+    // SAFETY: the unseen text counts its lines, and the button's onPress takes nothing.
+    return { lines, button, count: (total: number) => (drawn.find(element => element.props.onTextLayout)!.props.onTextLayout as (event: object) => void)({ nativeEvent: { lines: Array(total).fill({}) } }), press: () => (button!.props.onPress as () => void)() };
+  };
+  expect(shown()).toMatchObject({ lines: undefined, button: undefined });
+  shown().count(8);
+  expect(shown()).toMatchObject({ lines: undefined, button: undefined });
+  shown().count(9);
+  expect(shown().lines).toBe(6);
+  shown().press();
+  expect(shown().lines).toBeUndefined();
+  expect(textOf(shown().button)).toBe('Show less');
+  shown().press();
+  expect(shown().lines).toBe(6);
 });
 
 const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000;

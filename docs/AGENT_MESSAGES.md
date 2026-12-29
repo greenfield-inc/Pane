@@ -251,8 +251,11 @@ An event is a message (`M-n`) queued for the orchestrator:
 
 An event is read once `next` has printed it: a `next` that is killed first leaves it
 unread. One call prints at most 24,000 bytes, since Claude Code shows an agent only the
-start of an output over about 30,000. An event's text is cut at 2,000 characters, with
-the command that prints all of it. What doesn't fit stays unread, and the last line (or
+start of an output over about 30,000. A worker's or another agent's text is cut at 2,000
+characters, with the command that prints all of it. The person's comment, answer or
+closing note comes whole when it fits in one print (over 20,000 characters of English;
+fewer in a script that takes more bytes). A longer one is cut to fit, and still ends with
+what to do with it and `(by you)`. What doesn't fit stays unread, and the last line (or
 `waiting` with `--json`) says how many. The person's answers get their room first, so
 one is never left behind long reports; what is printed stays in order. The place is in
 the database, so it outlives a Pane restart and follows the Session to a new

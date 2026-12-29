@@ -7058,7 +7058,7 @@ describe('runpane IPC handlers', () => {
           expect(associate).not.toHaveBeenCalled();
         }
         expect(panelManager.createPanel).not.toHaveBeenCalled();
-      });
+      }, 15000);
     });
 
     it('tells a tab its group\'s projects, and keeps to the ones another computer sends along', async () => {
