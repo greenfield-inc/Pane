@@ -1017,8 +1017,8 @@ export function SessionWorkspacePanels({
         {!controlsSlot && settingsControls}
       </div>}
       {error && <p role="alert" className="px-3 py-1 text-xs text-status-error">{error}</p>}
-      <div className="relative flex min-h-0 flex-1 overflow-hidden" data-expand-stage>
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden" inert={asideMaximized ? true : undefined}>
+      <div className="relative flex min-h-0 flex-1 overflow-hidden" data-expand-stage data-covered={hidden || undefined}>
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden" inert={asideMaximized ? true : undefined} data-covered={asideMaximized || undefined}>
           <div ref={stageRef} data-focus-region="main" className="relative min-h-0 flex-1">
             {stageUnderlay && <div className="absolute inset-0 flex">
               <SessionStageSkeleton layout={shownLayout} panels={panels} agentPanelId={agentPanelId} chain={sessionId} />
@@ -1055,7 +1055,7 @@ export function SessionWorkspacePanels({
           </div>
         </div>
         {approval && placement === 'split' && (
-          <div className="flex min-h-0 flex-shrink-0 flex-col border-l border-[var(--separator-border)]" data-testid="session-approval-split"
+          <div className="flex min-h-0 flex-shrink-0 flex-col border-l border-[var(--separator-border)]" data-testid="session-approval-split" data-covered={asideMaximized || undefined}
             // Half of what the sidebar leaves, so the chat keeps the other half.
             style={{ width: `calc((100% - ${filesResize.renderedPx}px) / 2)`, minWidth: APPROVAL_SPLIT_MIN_PX }} data-focus-region="approvals" onKeyDown={event => escapeApprovalColumn(event)}>
             {approval.render('Close split', approval.onClose, approvalFocused)}

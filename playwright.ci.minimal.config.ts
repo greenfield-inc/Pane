@@ -26,6 +26,7 @@ const BROWSER_SPECS = [
   'approval-explainer-update.spec.ts',
   'approval-page-links-browser.spec.ts',
   'approval-tab-link.spec.ts',
+  'approval-web-page.spec.ts',
   'approvals-system.spec.ts',
   'archive-cleanup.spec.ts',
   'browser-saved-logins.spec.ts',

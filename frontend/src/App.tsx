@@ -4,6 +4,7 @@ import { TriggerSheet } from './components/triggers/TriggerSheet';
 import { chatTabCreated, chatTabDeleted } from './components/chatTab/useKeptDraft';
 import { HealthCardPopups } from './components/machineHealth/HealthCardPopups';
 import { BrowserLayer } from './components/panels/browser/BrowserLayer';
+import { CardWebPageLayer } from './components/approvals/CardWebPage';
 import { SmallScreens } from './components/panels/computer/SmallScreens';
 import { askAgentAbout, isHealthCard } from './components/machineHealth/healthCardActions';
 import { RemoteConnectionBanner } from './components/RemoteConnectionBanner';
@@ -1180,6 +1181,7 @@ function App() {
           onClose={() => setIsSupportPaneOpen(false)}
         />
         <BrowserLayer />
+        <CardWebPageLayer />
         <SmallScreens />
         <Welcome isOpen={isWelcomeOpen} onClose={() => setIsWelcomeOpen(false)} />
         <AboutDialog isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} onUpdate={handleUpdateRequest} />

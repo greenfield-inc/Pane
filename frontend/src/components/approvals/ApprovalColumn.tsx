@@ -17,7 +17,9 @@ import { isLightTheme, useTheme } from '../../contexts/ThemeContext';
 import { readSummaryPage, type SummaryRead } from './summaryPage';
 import { MachineDocument } from './MachineContext';
 import { ApprovalPageArea } from './ApprovalPageArea';
-import { ApprovalPageFrame } from './ApprovalPageFrame';
+import { ApprovalPageFrame, walledOffHere } from './ApprovalPageFrame';
+import { CardWebPage } from './CardWebPage';
+import { restartCardPage } from './cardWebPages';
 import { ApprovalImageViewer } from './imageViewer/ApprovalImageViewer';
 import { noteSentFiles } from './commentImages';
 import { openImageViewer } from './imageViewer/imageViewerStore';
@@ -194,13 +196,13 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, closeLabel, o
   };
   const menuFor = (candidate: CardTab): DropdownItem[] => {
     if (!item || candidate.kind !== 'link') return [];
-    const key = candidate.key;
-    return approvalTabMenu(candidate.link, {
+    const { key, link } = candidate;
+    return approvalTabMenu(link, {
       paneId: item.source.paneId,
       fileHere: linkedFileReadsHere(item, activeMachineId),
       machine: otherMachine(item),
       revealLabel: REVEAL_LABEL,
-      refresh: 'url' in candidate.link && !isTabLink(candidate.link) ? () => setReloads((current) => ({ ...current, [key]: (current[key] ?? 0) + 1 })) : undefined,
+      refresh: 'url' in link && !isTabLink(link) ? () => { restartCardPage(item.id, link.url); setReloads((current) => ({ ...current, [key]: (current[key] ?? 0) + 1 })); } : undefined,
     }, tabActions(item.source.paneId));
   };
   const pager = order.includes(itemId) ? order : [...order, itemId];
@@ -972,6 +974,8 @@ export function LinkTab({ item, link, target, onOpenApproval }: { item: NotifyIt
     );
   }
   if (isTabLink(link)) return <ApprovalTabLink item={item} link={link} />;
+  // The web app has no <webview> to keep.
+  if ('url' in link && walledOffHere()) return <CardWebPage key={link.url} item={item} url={link.url} label={link.label} />;
   if ('url' in link) return <div className="absolute inset-0 flex flex-col"><WebPage key={link.url} src={link.url} title={link.label} /></div>;
   const tabKey = linkTabKey(link.path);
   const page = { item, tabKey, tabLabel: link.label, source: { kind: 'link', path: link.path } } as const;
