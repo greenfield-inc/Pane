@@ -144,7 +144,7 @@ describe('Pane Chat skill bundle', () => {
       // Private Session traces have their own rule, which the person kept.
       if (path.relative(root, file).startsWith('session-trace')) continue;
       const text = (await fs.readFile(file, 'utf8')).replace(/\s+/g, ' ');
-      expect(text, file).not.toMatch(/(publish|published|publish them) to the (workspace's )?document destination|Grain when/i);
+      expect(text, file).not.toMatch(/(publish|published|publish them) to the (workspace's )?document destination|Grain when|destination, publish there/i);
     }
     const bundles = (await fs.readFile(path.join(root, 'page', 'references', 'bundle.md'), 'utf8')).replace(/\s+/g, ' ');
     expect(bundles).toContain('Publish a page elsewhere only when the person asks to keep or share it. An earlier request, or a destination they gave, counts as asking.');

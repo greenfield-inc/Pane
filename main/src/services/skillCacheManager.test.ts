@@ -584,7 +584,7 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
       }
       await expect(fs.access(guideOf(manager))).rejects.toThrow();
       const text = await fs.readFile(manager.paneChatOrchestratorSkillPath, 'utf8');
-      expect(headings(text)).toEqual(expect.arrayContaining(['Asking the person in Pane', 'Keep the Session tidy']));
+      expect(headings(text)).toEqual(expect.arrayContaining(['Asking the person in Pane', 'What waits on the person: Approvals', 'Keep the Session tidy']));
       expect(text).toContain('Never close a tab the person opened');
       expect(text).toContain('Never pass `--force`.');
     });

@@ -328,7 +328,7 @@ merge.
 
 | JSON `kind` | Means |
 | --- | --- |
-| `pr.checks` | checks passed or failed. A failure arrives while other checks still run; success needs every required check on the watched head |
+| `pr.checks` | checks passed or failed. A failure arrives while other checks still run; success needs a complete, nonempty set of required checks, all passed, on the watched head |
 | `pr.conflicted` | it conflicts with its base |
 | `pr.head` | someone pushed a new head |
 | `pr.review`, `pr.comment` | a review or a comment arrived |
@@ -380,7 +380,8 @@ runpane watch --session <S> --follow --json
 - Wait for `WATCH OK` (`_ok`) once before you rely on it.
 - It has one cadence: READY after 3 quiet minutes, which hides the status flips
   of an agent waiting on its own subagents; BLOCKED after 30 seconds; REPORT,
-  conflicts, base changes and failed checks at once; everything else in one
+  failed checks, conflicts, a new head, base changes, a closed pull request, a
+  stopped pull request watch and GitHub outages at once; everything else in one
   batch at most every 10 minutes. So a READY can come about 13 minutes after the turn
   ended. Flags change it, for example
   `--ready-settle 1m --blocked-settle 15s --min-interval 2m`.
@@ -575,9 +576,11 @@ approval, a PR ready to merge, and a next step only they can take.
   answer goes straight to the worker's tab (`answer: Q-n → <answer> (by you)`),
   whether or not your call is still open, so don't forward it or send an
   `answer:` or `recorded:` line of your own, whatever your protocol says. When `runpane
-  inbox` lists that answer with `undelivered`, read why: if Pane can't see
-  what runs in the tab, pass it on yourself with `runpane panels submit`; if
-  its tab closed, there is no worker left to tell, so don't resubmit it.
+  inbox` lists that answer with `undelivered`, read why. If its
+  tab closed, there is no worker left to tell, so don't resubmit it. For any
+  other reason, pass it on yourself with `runpane panels submit`; when Pane
+  lost confirmation, check the worker's tab first, because the answer may
+  already be there.
   Record the decision either way. If the worker takes a typed reply as a
   question, you get `reopened: Q-n → … (by <worker>)`: the answer your relay
   returned doesn't stand, and the answer to the new version comes as

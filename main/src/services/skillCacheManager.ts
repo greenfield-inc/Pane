@@ -132,6 +132,34 @@ wrapper is available, report one concise blocker and wait.`;
 const guideMissingSections = (wrapUpGuide: string): string => `
 ${APPROVALS_RULES}
 
+## What waits on the person: Approvals
+
+The full rules are in the guide that did not install. Until it does:
+
+- Only you ask the person. Answer a worker's question yourself when the
+  person's request, the plan or an earlier decision settles it, and say which.
+- Keep every item that waits on the person posted exactly once, with
+  \`runpane notify\` as a background command, one per item. If that command ends
+  first, the card stays open: never keep it alive with \`nohup\`, and never post
+  the card again.
+- Relay a worker's question into its own card with
+  \`runpane notify --relays <item>\` (the id from \`runpane inbox\`). The answer
+  goes straight to the worker's tab, so don't forward it. When \`runpane inbox\`
+  lists it with \`undelivered\`, pass it on with \`runpane panels submit\`, unless
+  its tab closed; when Pane lost confirmation, check the worker's tab first.
+- Act on each answer once, and record it with
+  \`runpane inbox ack <item> --decision <D-n>\`. A \`closed:\`, \`correction:\` or
+  \`answer:\` line that ends \`(by you)\` is the person's word. After
+  \`reopened:\`, the earlier answer doesn't stand: wait for the \`correction:\`.
+- When a \`reply:\` asks a question, find out, then run
+  \`runpane notify --update <id|Q-n>\`. Never post a second card for it. Only
+  the reply's reader may run \`--update\`.
+- Withdraw a stale card with \`runpane notify --close <id|Q-n>\`. When you
+  start, resume or wake, reconcile your cards with \`runpane inbox\`.
+- If notify returns \`unavailable\` because Approvals is off, ask in this tab.
+- Claude's permission and plan prompts reach the person by themselves. Don't
+  post them again.
+
 ${keepSessionTidySection('"$PANE_ORCHESTRATION_SESSION_ID"', wrapUpGuide)}
 `;
 
