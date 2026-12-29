@@ -2,7 +2,9 @@ import { getRunpaneShimState, withRunpaneBinOnPath, withRunpaneOnPath } from './
 import { sessionRuntimePath, sessionWSLContext } from './sessionRuntime';
 import { escapeForBash, windowsPathToWSLMount } from '../utils/wslUtils';
 import { validateCustomCommandResume, customResumeAgentType, effectiveCustomResume, reportedSessionIdLinePattern, AGENT_FARM_HOST_ENV } from '../../../shared/types/customCommandResume';
-import { prepareSessionWorkspace, sessionGitCeiling } from './sessionWorkspace';
+import { prepareSessionWorkspace, sessionGitCeiling, sessionWorkspacePath } from './sessionWorkspace';
+import { withWholeSessionInstructions } from './agents/codexInstructionLimit';
+import { agentFarmLaunchHarness } from './chatTabs/launch';
 import { readSessionForLaunch } from './orchestrationSessionStore';
 import { terminalSnapshot, withSnapshotEnv } from './agentFarm/sessionSnapshot';
 import { profilesOn } from './agentFarm/profilesFeature';
@@ -841,6 +843,8 @@ export class TerminalPanelManager extends EventEmitter {
     customState: TerminalPanelState,
     shellType?: string,
     isWSL = false,
+    /** Where the tab starts; its saved state has no folder yet on a first launch. */
+    cwd = customState.cwd,
   ): CliLaunchResolution {
     const resolution = this.resolveSavedCliLaunchCommand(panelId, initialCommand, customState, shellType, isWSL);
     // From here until it settles, this launch is the relaunch's: a new request waits for it (review #1886).
@@ -879,6 +883,18 @@ export class TerminalPanelManager extends EventEmitter {
     }
     // Only a tab that holds a live token gets the flag: a relaunch in a shell spawned without one stays on stdio.
     if (direct) resolution.commandToRun = withPaneMcpConfig(panelId, state.agentType, resolution.commandToRun, shellType);
+    // Every tab of a Session starts in its folder, and only the Session's own agent has orchestrationSessionId.
+    const inSession = state.orchestrationSessionId || isOrchestrationInternalSessionId(panelManager.getPanel(panelId)?.sessionId ?? '');
+    if (inSession && !state.sshHost) {
+      resolution.commandToRun = withWholeSessionInstructions({
+        saved: initialCommand,
+        command: resolution.commandToRun,
+        // Agent Farm resumes the agent its record names, whatever the tab last saved.
+        agent: (effectiveCustomResume({ initialCommand, customResume: state.customResume }) && agentFarmLaunchHarness(state.agentSessionId)) || state.agentType,
+        platform: isWSL ? 'linux' : process.platform,
+        folder: state.orchestrationSessionId ? sessionWorkspacePath(state.orchestrationSessionId) : cwd,
+      });
+    }
     return resolution;
   }
 
@@ -3100,7 +3116,7 @@ export class TerminalPanelManager extends EventEmitter {
               : 'Started a new conversation. Pane could not find an available conversation here. Type /resume to pick one.';
           }
         }
-        launchResolution = this.resolveCliLaunchCommand(panel.id, initialCommand, existingState, shellType, terminalProcess.isWSL);
+        launchResolution = this.resolveCliLaunchCommand(panel.id, initialCommand, existingState, shellType, terminalProcess.isWSL, cwd);
       } catch (error) {
         // Leave the shell usable and say why the command did not start.
         const reason = error instanceof Error ? error.message : String(error);

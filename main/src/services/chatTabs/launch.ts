@@ -21,6 +21,8 @@ import { agentConfig, agentLabel, type AgentConfig, type AgentChatConfig } from 
 import { panePortFor } from '../panePort';
 import type { ChatTabLauncher, ResolvedLaunch } from './manager';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
+import { raiseSessionInstructionLimit } from '../agents/codexInstructionLimit';
+import { isOrchestrationInternalSessionId } from '../../../../shared/types/orchestrationSession';
 import { claudeSessionFolderSettings, isSessionFolderSettings } from '../agents/sessionFolderAccess';
 import type { ResolvedProjectEnv } from '../projectEnvVars';
 import { clearSessionProfile, prepareSessionWorkspace, sessionGitCeiling } from '../sessionWorkspace';
@@ -151,6 +153,7 @@ export class AgentChatLauncher implements ChatTabLauncher {
     if (state.launch.kind === 'profile') {
       if (!this.options.profiles) throw new PaneError('CHAT_PROFILE_UNSUPPORTED', 'This Pane cannot start Agent Farm profiles in chat tabs yet.', 'Start the profile in a terminal tab.');
       const launch = await this.options.profiles.resolve(panel, state, env);
+      wholeSessionInstructions(panel, state, launch);
       // Only here is it known where this profile keeps its conversations.
       if (state.acpSessionId) await bringConversation(state.agent, state.acpSessionId, state.cwd, launch.command.env).catch(error => console.warn(`[ChatTabs] ${panel.id}'s conversation wasn't brought to its profile's store:`, error));
       return launch;
@@ -171,6 +174,7 @@ export class AgentChatLauncher implements ChatTabLauncher {
     Object.assign(launch, fullAccessLaunch(chat, state.launch));
     const meta = withPaneMcpPluginDenied(sessionFolderMeta(state), paneMcp ? chat.adapter?.sessionFolderSettingsMeta : undefined);
     if (meta) launch.meta = meta;
+    wholeSessionInstructions(panel, state, launch);
     return launch;
   }
 
@@ -183,6 +187,11 @@ export class AgentChatLauncher implements ChatTabLauncher {
     Object.assign(launch, fullAccessLaunch(undefined, state.launch));
     return launch;
   }
+}
+
+/** Has a Codex chat in a Session's folder read its whole AGENTS.md, on a new conversation and a reopened one. */
+function wholeSessionInstructions(panel: ToolPanel, state: ChatPanelState, launch: ResolvedLaunch): void {
+  if (state.orchestrationSessionId || isOrchestrationInternalSessionId(panel.sessionId)) raiseSessionInstructionLimit(state.agent, launch.command.env, launch.command.cwd);
 }
 
 /** The agent process: Pane's bundled adapter run by Electron as Node, or the agent's own CLI in ACP mode. */
@@ -264,7 +273,7 @@ export function agentFarmRunProfile(command: string | undefined): string | undef
   return named ? tokens[2] : undefined;
 }
 
-const launchRecordSchema = boundary.object({ profile: boundary.optional(boundary.nonEmptyString) });
+const launchRecordSchema = boundary.object({ profile: boundary.optional(boundary.nonEmptyString), harness: boundary.optional(boundary.nonEmptyString) });
 
 /**
  * The profile Agent Farm recorded for a launch (`~/.local/state/agent-farm/launches/<id>.json`): what a
@@ -272,10 +281,19 @@ const launchRecordSchema = boundary.object({ profile: boundary.optional(boundary
  * there is no readable record.
  */
 export function agentFarmLaunchProfile(launchId: string | undefined): string | undefined {
+  return agentFarmLaunchRecord(launchId)?.profile;
+}
+
+/** The agent Agent Farm recorded for a launch, which a resume runs again; undefined when there is no readable record. */
+export function agentFarmLaunchHarness(launchId: string | undefined): string | undefined {
+  return agentFarmLaunchRecord(launchId)?.harness;
+}
+
+function agentFarmLaunchRecord(launchId: string | undefined) {
   if (!launchId || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(launchId)) return undefined;
   try {
     const record: unknown = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.local', 'state', 'agent-farm', 'launches', `${launchId}.json`), 'utf8'));
-    return decodeBoundary(record, launchRecordSchema).profile;
+    return decodeBoundary(record, launchRecordSchema);
   } catch {
     return undefined;
   }

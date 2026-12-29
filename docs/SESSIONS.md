@@ -49,7 +49,12 @@ instructions go into the Session folder as `PROFILE.md` and a section of its
 and its ref (`Orchestrator (greenfield/orchestrator)`) and telling the agent to
 start linked agents with the exact command its Launch links list; a `PROFILE.md`
 Pane didn't write (it marks its own on the first line) is left alone, and the
-`AGENTS.md` section alone carries the profile. Sessions created before this, Sessions that
+`AGENTS.md` section alone carries the profile. Codex reads only the first 32 KiB of
+`AGENTS.md` by default, so Pane starts every Codex in a Session's folder with
+`project_doc_max_bytes` raised. That replaces the value in Codex's `config.toml`, lower
+or higher; a value in the tab's own command or the chat's `CODEX_CONFIG` wins. This makes
+Codex run without its shared background server. When Pane can't raise it and the file
+is longer, Pane logs a warning. Sessions created before this, Sessions that
 keep a terminal, and Cursor, OpenCode and Pi Sessions have no `agentProfile` and
 start their agent directly, as before; so does a new Session when Pane's own
 plugin isn't installed yet. Changing a Session's agent or launch command keeps it

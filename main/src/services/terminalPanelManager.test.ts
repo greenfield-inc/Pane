@@ -2101,9 +2101,50 @@ describe('TerminalPanelManager hidden output delivery', () => {
     const manager = testAccess<LaunchCommandAccess>(new TerminalPanelManager());
     const state: TerminalPanelState = { agentType: 'codex', orchestrationSessionId: 'session', orchestrationWorkspace: '/tmp/new session', agentSessionId: 'saved-thread' };
     expect(manager.resolveCliLaunchCommand('panel', 'codex --yolo', state).commandToRun)
-      .toBe(`codex --yolo resume "saved-thread" --cd '/tmp/new session'`);
+      .toBe(`codex -c project_doc_max_bytes=2147483647 --yolo resume "saved-thread" --cd '/tmp/new session'`);
     expect(manager.resolveCliLaunchCommand('panel', 'codex --cd /custom', state).commandToRun)
-      .toBe('codex --cd /custom resume "saved-thread"');
+      .toBe('codex -c project_doc_max_bytes=2147483647 --cd /custom resume "saved-thread"');
+  });
+
+  describe('has Codex read a Session\'s whole AGENTS.md, past its 32 KiB default', () => {
+    const limit = '-c project_doc_max_bytes=2147483647';
+    const lead: TerminalPanelState = { agentType: 'codex', orchestrationSessionId: 'session' };
+    const launch = (state: TerminalPanelState, command = 'codex --yolo', shell: string | undefined = undefined, isWSL = false) =>
+      testAccess<LaunchCommandAccess>(new TerminalPanelManager()).resolveCliLaunchCommand('panel', command, state, shell, isWSL).commandToRun;
+
+    it.each([['PowerShell', 'powershell', false], ['Git Bash', 'gitbash', false], ['WSL', 'bash', true]])('on a start and a resume (%s)', (_label, shell, isWSL) => {
+      expect(launch(lead, 'codex --yolo', shell, isWSL)).toBe(`codex ${limit} --yolo`);
+      expect(launch({ ...lead, agentSessionId: 'saved-thread' }, 'codex --yolo', shell, isWSL)).toBe(`codex ${limit} --yolo resume "saved-thread"`);
+    });
+
+    it('in a tab opened beside the Session\'s own agent, which names no Session itself', () => {
+      vi.mocked(panelManager.getPanel).mockReturnValue(testAccess<ToolPanel>({ id: 'panel', sessionId: '__orchestration_session_1___terminal__' }));
+      expect(launch({ agentType: 'codex' })).toBe(`codex ${limit} --yolo`);
+    });
+
+    it('through Agent Farm, by the agent its launch record names', () => {
+      const home = path.join(os.tmpdir(), `pane-launch-record-${process.pid}`);
+      // os.homedir() reads HOME on macOS and Linux and USERPROFILE on Windows.
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('USERPROFILE', home);
+      const records = path.join(home, '.local', 'state', 'agent-farm', 'launches');
+      mkdirSync(records, { recursive: true });
+      try {
+        const run = 'agent-farm run greenfield/orchestrator';
+        const resume = (harness: string) => {
+          writeFileSync(path.join(records, 'launch-1.json'), JSON.stringify({ profile: 'greenfield/orchestrator', harness }));
+          return launch({ ...lead, agentSessionId: 'launch-1', customResumeStarted: true, preserveLaunchCommand: true }, run);
+        };
+        expect(resume('codex')).toBe(`${run} --native-arg=--config --native-arg=project_doc_max_bytes=2147483647 --resume "launch-1"`);
+        // The saved agent is stale: this conversation runs Claude, which would refuse Codex's flag.
+        expect(resume('claude')).toBe(`${run} --resume "launch-1"`);
+      } finally { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); }
+    });
+
+    it('and leaves a Codex tab in an ordinary Pane alone', () => {
+      vi.mocked(panelManager.getPanel).mockReturnValue(testAccess<ToolPanel>({ id: 'panel', sessionId: 'pane-1' }));
+      expect(launch({ agentType: 'codex' })).toBe('codex --yolo');
+    });
   });
 
   describe('quotes the resumed Codex folder for the terminal\'s own shell', () => {
