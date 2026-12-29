@@ -8,7 +8,7 @@ import type { AppConfig } from '../types/config';
 import type { Project } from '../database/models';
 import { syncPaneHomeSkill } from './paneHomeSkill';
 import { keepSessionTidySection, todosSection } from './sessionTidyRules';
-import { TODOS_TEXT_END, TODOS_TEXT_START, withTodosText } from '../../../shared/todosText';
+import { withTodosText } from '../../../shared/todosText';
 import { todosOn } from './todos/todosFeature';
 import { autoContinueOn } from './autoContinue/autoContinueFeature';
 import { withAutoContinueText } from '../../../shared/autoContinueText';

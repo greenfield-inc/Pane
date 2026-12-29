@@ -110,10 +110,10 @@ runpane panels create --pane <feature pane id> --title <role> \
   start each worker with the command they give as the `--tool-command`, with
   every flag, adding launch arguments after it:
   `"<that command> --arg parent=<absolute status file> --arg source=<absolute source>"`.
-  Some lists give one whole command per worker: use it unchanged. Others give
-  one command for all with `NAME` in it, then the names: change only `NAME`, to
-  a listed name such as `greenfield/reviewer` or `greenfield/reviewer:codex`.
-  The command names Pane's `agent-farm` and carries
+  Some lists give one whole command per worker. Others give one command for all
+  with `NAME` in it, then the names: replace `NAME` with a listed name such as
+  `greenfield/reviewer` or `greenfield/reviewer:codex`.
+  The command runs Pane's own `agent-farm` and includes
   `--parent <your token>`, so Agent Farm checks the link and records you as
   the worker's parent; it refuses a name your links don't list. A name with no
   variant runs the profile's default variant without asking (append
@@ -248,6 +248,8 @@ runpane watch --session <session id or name> --as <your-name> --until-event --js
 
 - **When:** arm it when you first send work, keep exactly one while workers
   run, and arm it again after each event. A Session that only talks needs none.
+  A new `--as` name starts from now, so read the inbox once after you first arm
+  it.
 - In a Session, run the whole command your AGENTS.md prints. Its `--as` name is
   `session-<uuid>`, the UUID inside the Session ID, and stays the same across
   restarts.
@@ -287,7 +289,7 @@ These lines come only when `--kinds` lists them, or on the [live feed](#the-live
 
 | Line (JSON `kind`) | Means | Do |
 | --- | --- | --- |
-| `PROGRESS` (`agent.progress`) | a worker ran `runpane report --state working --summary "<line>"`. Even the live feed gets it only when `--kinds` lists it | keep waiting for the result; `agents status` and `sessions overview` show the latest line |
+| `PROGRESS` (`agent.progress`) | a worker ran `runpane report --state working --summary "<line>"`. The wait and the live feed both leave it out unless `--kinds` lists it | keep waiting for the result; `agents status` and `sessions overview` show the latest line |
 | `IDLE` (`agent.idle`) | nothing is dispatched to a ready worker. Repeats after 10 minutes, 30 minutes, 1 hour, 3 hours, then daily, until any activity | nothing, unless you meant to give it work |
 | `STUCK` (in JSON, an entry with `heldInputPresent: true`) | real unsent text sits in an input box; Claude's grey suggestion doesn't count | check with `runpane panels screen`, then resubmit it (`panels submit-composer`) |
 | `UNPAUSED` (`panel.unpaused`) | a paused worker was resumed | nothing; `READY` follows as usual |
@@ -335,8 +337,9 @@ merge.
 | `github.unavailable`, `github.recovered` | GitHub couldn't be reached, or can be again. Rate limits wait for their reset |
 | `pr.stopped` (`PR … WATCH STOPPED`) | Pane stopped watching after eight other failures or ten comment-only updates. Read the reason, fix access or review the discussion, then register again |
 
-A Pane outside a Session registers its pull request with
-`runpane pr watch --url <PR URL> --head <full-sha> --json`, then waits with
+A Pane outside a Session registers its pull request and waits on it apart from
+its worker watch. Register with
+`runpane pr watch --url <PR URL> --head <full-sha> --json`, then wait with
 `runpane watch --until-event --since <generation> --epoch <epoch> --kinds <PR kinds> --json`.
 Start with the pair the registration returned, and after each event save its
 `gen` and `epoch` for the next wait. On `_reset` or `_dropped`, read GitHub
@@ -346,13 +349,15 @@ combine `--as` with `--since` or `--epoch`.
 
 ### When the watch fails
 
-A wait that got its event exits 0. A non-zero exit (2), or a `WATCH ERROR` line
-that no `WATCH RECONNECTED` follows, means the watch died. Silence doesn't.
+The watch died if it exits non-zero (2), or prints `WATCH ERROR` with no
+`WATCH RECONNECTED` after it. An exit of 0 means it got its event, and no output
+is normal.
 
 1. If the error says "Workspace watch superseded by a new request for this
    cursor", another watch took over: keep that one and don't re-arm. A watch's
    own retries never cause this.
-2. Otherwise read the inbox, then wait again once.
+2. Otherwise read the inbox (outside a Session, each worker's status), then wait
+   again once.
 3. If it fails again, save its last 20 lines to a file, run
    `runpane doctor --report --title "runpane watch failed" --body-file <file> --json`,
    and tell the person.
