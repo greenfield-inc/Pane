@@ -434,37 +434,12 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
       expect(variant).toContain('A non-zero exit or WATCH ERROR means the watch failed');
       expect(variant).not.toContain('the watcher also emits a BUSY');
       expect(variant).not.toContain('no line for 120s');
-      expect(variant).toContain("STUCK lines (held input) go through the Liveness Contract's resubmit rule");
+      expect(variant).toContain('STUCK lines (held input) follow the STUCK row in `pane-orchestration`');
       expect(variant).toContain('Re-run `runpane watch --self-test`');
       expect(variant).toContain('## Hard stops');
-      expect(variant).toContain('## Approvals: what waits on the person (while Approvals is on)');
-      expect(variant).toContain("Keep every item that waits on the person posted to Pane's Approvals, exactly once.");
-      expect(variant).toContain('You are in orchestrator mode');
-      expect(variant).toContain('Be proactive.');
-      expect(variant).toContain('either have an approval waiting for the person');
-      expect(variant).toContain('titled with its Q-n, with the files it is about');
-      expect(variant).toContain('Post with the CLI as a background command, one per item, so you stay free to talk: in Claude Code, Bash with `run_in_background`');
-      expect(variant).toContain("--links '[{\"label\":\"Plan\",\"path\":\"<absolute file>\"}");
-      expect(variant).toContain('`runpane notify --relays <item> ...`');
-      expect(variant).toContain('`reply: Q-n → "<their words>" (picked: <picks>) (by you)`');
-      expect(variant).not.toContain('--took');
-      expect(variant).toContain('never post a second approval for it');
-      expect(variant).toContain('about 80 to 100 characters on one line');
-      expect(variant).toContain('`runpane inbox ack <item> --decision <D-n>`');
-      expect(variant).toContain('`runpane notify --close <id|Q-n>`: stopping its background command no longer closes the card.');
-      expect(variant).not.toContain('TaskStop');
-      expect(variant).toContain('When you start, resume or wake, reconcile your posted items');
-      expect(variant).toContain('Approvals survive a restart and their commands ending.');
-      // A card outlives the command waiting on it, so nothing tells an orchestrator to keep one alive.
-      expect(variant).toContain('never keep it alive with `nohup`');
-      expect(variant).not.toContain('Pane keeps no approvals');
-      expect(variant).toContain('If notify returns `unavailable` because Approvals is off ("Approvals are off in Pane."), ask in this tab as before.');
     }
 
-    // The shared contract is present in every generated form and the startup
-    // question cannot be restored by a stale generated file.
-    expect(canonicalSkill.replace(/\s+/g, ' ')).toContain('When the Session has associated Panes, arm liveness');
-    expect(canonicalSkill).toContain('## Liveness Contract');
+    // The startup question cannot be restored by a stale generated file.
     for (const variant of [guide, ...variants]) {
       expect(variant).not.toContain('startup question resolved to yes');
     }
@@ -539,34 +514,80 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
     }
   });
 
-  it('tells every generated variant to keep the Session tidy and where /wrap-up lives', async () => {
-    const manager = new SkillCacheManager();
+  describe('leaves the card, tidy and wait rules to the pane-orchestration guide', () => {
+    const entryCopies = (manager: SkillCacheManager) => Promise.all([
+      manager.paneChatOrchestratorSkillPath,
+      manager.codexPaneOrchestratorSkillPath,
+      manager.claudePaneOrchestratorSkillPath,
+      manager.cursorPaneOrchestratorRulePath,
+    ].map(file => fs.readFile(file, 'utf8')));
+    const headings = (text: string) => [...text.matchAll(/^#{2,3} (.+)$/gm)].map(match => match[1]);
+    const guideOf = (manager: SkillCacheManager) => path.join(manager.paneChatSkillsRoot, 'pane-orchestration', 'SKILL.md');
+    const sections = ['Asking the person in Pane', 'What waits on the person: Approvals', 'Keep the Session tidy', 'Wait: the one wait primitive'];
 
-    await manager.ensurePaneChatGuide();
+    it('names each section, which only the guide holds', async () => {
+      const manager = new SkillCacheManager();
+      await manager.ensurePaneChatGuide();
+      const guide = headings(await fs.readFile(guideOf(manager), 'utf8'));
+      for (const section of sections) expect(guide.filter(heading => heading === section), section).toHaveLength(1);
+      for (const text of await entryCopies(manager)) {
+        expect(text).toContain(guideOf(manager));
+        for (const section of sections) {
+          expect(text.replace(/\s+/g, ' '), section).toContain(`"${section}"`);
+          expect(headings(text), section).not.toContain(section);
+        }
+      }
+    });
 
-    const wrapUp = path.join(manager.paneChatSkillsRoot, 'wrap-up', 'SKILL.md');
-    await expect(fs.access(wrapUp)).resolves.toBeUndefined();
-    const variants = await Promise.all([
-      fs.readFile(manager.paneChatOrchestratorSkillPath, 'utf8'),
-      fs.readFile(manager.codexPaneOrchestratorSkillPath, 'utf8'),
-      fs.readFile(manager.claudePaneOrchestratorSkillPath, 'utf8'),
-      fs.readFile(manager.cursorPaneOrchestratorRulePath, 'utf8'),
-    ]);
-    for (const rawVariant of variants) {
-      const variant = rawVariant.replace(/\s+/g, ' ');
-      expect(variant).toContain('## Keep the Session tidy');
-      expect(variant).toContain('Clean up as you go, without asking.');
-      expect(variant).toContain('Keep one status document for this Session at `session/index.html` in the Session folder, and update it in place.');
-    expect(variant).toContain("Pane shows it in the Session's Overview, in the right sidebar, so never open it as a tab.");
-    expect(variant).toContain('untracked file elsewhere in the worktree keeps its Pane from archiving');
-      expect(variant).toContain('runpane panels close --panel <id> --yes --json');
-      expect(variant).toContain('runpane panes archive --pane <id> --dry-run --json');
-      expect(variant).toContain('runpane panes archive --session "$PANE_ORCHESTRATION_SESSION_ID" --merged --closed --dry-run --json');
-      expect(variant).toContain('Never pass `--force`.');
-      expect(variant).toContain(`When the person types /wrap-up or asks to wrap up, follow ${wrapUp}`);
-      expect(variant).not.toContain('#654');
-      expect(variant).not.toMatch(/archiv[^.]*approv|approv[^.]*archiv/i);
-    }
+    it('teaches one default way to wait, and explains each event once', async () => {
+      const manager = new SkillCacheManager();
+      await manager.ensurePaneChatGuide();
+      const guide = await fs.readFile(guideOf(manager), 'utf8');
+      const feed = guide.slice(guide.indexOf('### The live feed'), guide.indexOf("## A worker's report"));
+      expect(guide.match(/runpane watch --session .*--until-event/g)).toHaveLength(1);
+      expect(feed).toContain('runpane watch --session <S> --follow --json');
+      expect(guide.replace(feed, '')).not.toContain('--follow');
+      const [entry] = await entryCopies(manager);
+      expect(entry).not.toMatch(/runpane watch --session|--follow|--until-event/);
+
+      const explained = guide.split('\n').filter(line => line.startsWith('| `')).map(line => line.split(' | ')[0]);
+      // What the watch can send, from the contract's list of --kinds and its opt-in, PR and control lines.
+      for (const kind of [
+        'agent.ready', 'agent.busy', 'agent.blocked', 'agent.unknown', 'agent.idle', 'agent.report', 'agent.report.missing', 'agent.progress',
+        'pane.created', 'pane.gone', 'pane.associated', 'pane.detached', 'panel.exited', 'panel.stopped', 'panel.paused', 'panel.unpaused',
+        'pr.checks', 'pr.conflicted', 'pr.head', 'pr.review', 'pr.comment', 'pr.base_changed', 'pr.base_deleted', 'pr.merged', 'pr.closed', 'pr.stopped',
+        'github.unavailable', 'github.recovered', '_reset', '_dropped', '_error', '_reconnected',
+      ]) {
+        expect(explained.filter(cell => cell.includes(`\`${kind}\``)), kind).toHaveLength(1);
+        expect(entry, kind).not.toContain(`\`${kind}\``);
+      }
+    });
+
+    it('sends a Session without a profile to its workflow', async () => {
+      const manager = new SkillCacheManager();
+      await manager.ensurePaneChatGuide();
+      const agents = await fs.readFile(path.join(prepareSessionWorkspace('no-profile'), 'AGENTS.md'), 'utf8');
+      const entry = /When no profile sets your workflow .*?, also read (.+?SKILL\.md)\./.exec(agents)?.[1] ?? '';
+      const workflow = await fs.readFile(entry, 'utf8');
+      expect(headings(workflow)).toEqual(expect.arrayContaining(['Session-owned workflow (authoritative)', 'Which skill', 'The Onboarding Session', 'Hard stops']));
+    });
+
+    it('carries the card and tidy rules itself when the guide failed to install', async () => {
+      const manager = new SkillCacheManager();
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const readdir = vi.spyOn(fs, 'readdir').mockRejectedValueOnce(new Error('EACCES: the bundle can not be read'));
+      try {
+        await manager.ensurePaneChatGuide();
+      } finally {
+        readdir.mockRestore();
+        vi.mocked(console.warn).mockRestore();
+      }
+      await expect(fs.access(guideOf(manager))).rejects.toThrow();
+      const text = await fs.readFile(manager.paneChatOrchestratorSkillPath, 'utf8');
+      expect(headings(text)).toEqual(expect.arrayContaining(['Asking the person in Pane', 'Keep the Session tidy']));
+      expect(text).toContain('Never close a tab the person opened');
+      expect(text).toContain('Never pass `--force`.');
+    });
   });
 
   it('tells agents about Auto-continue only while it is on, and only where Pane can type', async () => {
@@ -782,9 +803,6 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
     expect(installed).toContain("don't forward it or send an `answer:` or `recorded:` line of your own");
     expect(installed).toContain('This watch is your watcher: never add a scheduled prompt, timer, `sleep` loop, status-file or disk poll');
     expect(installed).toContain('**In a Session, never AskUserQuestion**');
-    const orchestrator = (await fs.readFile(manager.paneChatOrchestratorSkillPath, 'utf8')).replace(/\s+/g, ' ');
-    expect(orchestrator).toContain('Never write or run an ad-hoc watcher (a scheduled prompt, timer, `sleep` loop, or file or disk poll), even when a profile describes one');
-    expect(orchestrator).toContain("so don't forward it or send an `answer:` or `recorded:` line of your own");
   });
 
   it('leaves an unchanged install alone on the next launch', async () => {

@@ -1,6 +1,6 @@
 ---
 name: create-ticket
-description: Capture work and evolving intent during discussion as one or more GitHub tickets, published briefs, or both. Use for ticket or issue creation, follow-ups, backlog capture, delegation, and revisions as decisions change. Preserve the what, why, outcome, scope, and acceptance criteria.
+description: Capture work and evolving intent during discussion as one or more GitHub tickets, briefs, or both. Use for ticket or issue creation, follow-ups, backlog capture, delegation, and revisions as decisions change. Preserve the what, why, outcome, scope, and acceptance criteria.
 ---
 
 # Create ticket
@@ -19,7 +19,7 @@ You are the keeper of intent at delegation. Help the next person understand what
 
 ## Shape the delegation
 
-- Choose the requested handoff: one or more tickets, published briefs, or both. Keep a coherent outcome together; split independent outcomes, owners, or release timing, and link shared context and dependencies.
+- Choose the requested handoff: one or more tickets, briefs, or both. Keep a coherent outcome together; split independent outcomes, owners, or release timing, and link shared context and dependencies.
 - Resolve the repository for GitHub work and inspect related issues or briefs. Reuse the matching artifact for an authorized revision; create follow-ups for distinct work.
 - Use a readable, action-oriented title following repository conventions, such as `fix: make refund exports reconcilable`.
 - Apply this skill during discussion when concrete work or changing intent needs capture. Draft within exploratory discussion; save or publish when the request or active workflow authorizes that destination. Use requested or unambiguous assignees, labels, and milestones.
@@ -35,13 +35,13 @@ You are the keeper of intent at delegation. Help the next person understand what
 
 ## Keep a living brief
 
-- When saving intent, publish to the document destination your workspace instructions name to create or update the relevant briefs; otherwise keep it in the work's page bundle (see [page](../page/SKILL.md)). Honor brief-only, GitHub-only, combined, and draft-only requests; for ticket work, prefer a linked brief alongside the issue.
-- Reuse the linked page. New work goes to the folder your workspace instructions name; explicit destinations win. Clarify ambiguous names.
+- When saving intent, create or update the relevant briefs in the Session folder when you are its orchestrator, otherwise in the work's page bundle (see [page](../page/SKILL.md)). Publish a brief elsewhere only when the person asks to keep or share it; an earlier request or a destination they gave counts, and a brief that is already published is updated there. Honor brief-only, GitHub-only, combined, and draft-only requests; for ticket work, prefer a linked brief alongside the issue.
+- When you publish, reuse the linked page. A new page goes to the folder your workspace instructions name; explicit destinations win. Clarify ambiguous names.
 - Name the workspace for the task and retain its ID. Verify organization, folder, and audience; return its location with the link.
 - Use [explain-visually](../explain-visually/SKILL.md) when a visual would clarify the intent; contribute to this same brief.
 - Cross-link tickets and their briefs.
 - On an authorized revision, reconcile the latest discussion and linked artifacts before updating them. Preserve accurate human contributions and surface conflicting decisions for resolution.
-- If no document destination is named, keep the full brief in GitHub when ticket publication is authorized; otherwise return a copyable draft in the requested available destination. Report failed connected saves and the status of each artifact independently.
+- When the brief isn't published, keep the full brief in GitHub too when ticket publication is authorized; otherwise return a copyable draft in the requested available destination. Report failed connected saves and the status of each artifact independently.
 - Match artifact access to the intended audience. Keep sensitive material in approved private destinations and create public shares when the user has authorized that audience. Pass the workspace ID and storage rule to helpers.
 
 ## Verify and return

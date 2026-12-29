@@ -48,8 +48,10 @@ Work out the destination once, in this order, and record it in `bundle.json`:
 
 1. What the person says in this conversation
 2. A destination named in the task or launch context
-3. A standing preference in the workspace instructions or the target repository's own conventions
+3. In a Pane Session, the Session folder: its orchestrator saves pages there, for example `plans/<topic>.html`. A worker can't write there, so it uses `local` and reports the path
 4. Otherwise `local`
+
+Publish a page elsewhere only when the person asks to keep or share it. An earlier request, or a destination they gave, counts as asking. A document destination that workspace or repository instructions name says where the copy goes then; it is not a request to publish. [`session-trace`](../../session-trace/SKILL.md) has its own rule for traces.
 
 `local` means `<root>` is `tmp/pages/` in the project you were started in. Check that `tmp/` is git-ignored, and never commit a bundle unless the person asks for it to live in the repository. If the destination is a path, that path is `<root>`.
 

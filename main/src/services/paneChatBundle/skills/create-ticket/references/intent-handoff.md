@@ -43,7 +43,7 @@ Fictional source D-19: “I changed one sentence, clicked Save, and saw the whol
 
 ## One or several outcomes
 
-For “capture this discussion as a brief,” save the brief in the document destination. For “give support the copy change and engineering the export fix,” create separate delegation artifacts with their own outcomes and link the shared rationale. Choose ticket-only, brief-only, or combined delivery from the request.
+For “capture this discussion as a brief,” save the brief as a page in the Session folder when you are its orchestrator, otherwise in the work's page bundle. For “give support the copy change and engineering the export fix,” create separate delegation artifacts with their own outcomes and link the shared rationale. Choose ticket-only, brief-only, or combined delivery from the request.
 
 ## Refine with the human
 

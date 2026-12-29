@@ -453,8 +453,9 @@ function essentials(sessionId: string, profile: string, record: OrchestrationSes
 
 /**
  * Standard: the core rules, plus the short form of what the pane-orchestration guide explains in full.
- * Codex reads at most 32 KB of instruction files, and a profile and WSL routing share that, so detail
- * belongs in the guide, never here (sessionInstructions.test.ts).
+ * Every agent reads this file in full at each start, so detail belongs in the guide, never here
+ * (sessionInstructions.test.ts). Codex on its own stops after 32 KiB, so Pane raises that limit for
+ * the Codex it starts (agents/codexInstructionLimit.ts); where it can't, a longer file is cut.
  */
 function standardRules(sessionId: string, profile: string, record: OrchestrationSessionRecord | undefined): string[] {
   const paneContinues = record !== undefined && paneContinuesTurns(record);

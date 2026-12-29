@@ -65,13 +65,14 @@ The note goes with every handoff: context for a carried session, and everything 
 
 ## Save one authoritative brief
 
-- Honor an explicit destination. Otherwise publish to the document destination your workspace instructions name: update the existing task page there, or create a clearly named one. Retain its ID for subsequent updates.
+- Honor an explicit destination. Otherwise save the handoff as a page in the Session folder when you are its orchestrator, otherwise in the work's page bundle (see [page](../page/SKILL.md)), and open it for the person with `runpane panels open --file <path> --source agent --yes`.
+- Publish it elsewhere only when the person asks to keep or share it; an earlier request counts. Then update the existing task page at the document destination your workspace instructions name, or create a clearly named one. Retain its ID for subsequent updates.
 - When the handoff lands in a published page and the `session-trace` skill is installed, attach this session's trace to it.
 - Make essential text directly readable to both humans and agents. Link existing artifacts and retain one authoritative brief.
-- For cross-device delivery, prefer a public-safe share from that destination when public sharing is authorized by the request or an established user preference. Otherwise use an appropriately restricted destination or ask before publishing.
+- When you publish for cross-device delivery, prefer a public-safe share from that destination when public sharing is authorized by the request or an established user preference. Otherwise use an appropriately restricted destination or ask before publishing.
 - Inspect the full shared content for its intended audience. Use access-controlled GitHub when the brief requires private source or sensitive context. Return the verified share URL supplied by the service.
-- If no destination is named or it is unsuitable, save the handoff as a page in the work's page bundle (see [page](../page/SKILL.md)) and open it for the person with `runpane panels open --file <path> --source agent --yes`. With a posting grant, also update a clearly labeled handoff/status section on the existing PR, or the issue if there is no PR. Preserve the original intent, acceptance criteria, and other contributors' content; use a timestamped comment when editing the body would be disruptive.
-- If both destinations are unavailable, return a self-contained, copyable brief in chat with its save status. Create a new issue or PR when the user requests one.
+- With a posting grant, also update a clearly labeled handoff/status section on the existing PR, or the issue if there is no PR. Preserve the original intent, acceptance criteria, and other contributors' content; use a timestamped comment when editing the body would be disruptive.
+- If you can neither save nor publish the page, return a self-contained, copyable brief in chat with its save status. Create a new issue or PR when the user requests one.
 - Keep necessary local working files and verify that required material also has a remotely accessible copy. Report connected save failures and the outcome of any fallback.
 
 ## Verify and deliver

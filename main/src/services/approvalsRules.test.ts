@@ -39,13 +39,14 @@ describe('Pane approvals rules: one text everywhere an agent learns to ask (D-34
     await fs.rm(root, { recursive: true, force: true });
   });
 
-  it('carries the whole section in the generated pane-orchestrator skill, all four copies', async () => {
+  it('points every copy of the generated pane-orchestrator skill at the section', async () => {
     const manager = new SkillCacheManager();
     await manager.ensurePaneChatGuide();
     for (const file of [manager.paneChatOrchestratorSkillPath, manager.codexPaneOrchestratorSkillPath, manager.claudePaneOrchestratorSkillPath, manager.cursorPaneOrchestratorRulePath]) {
       const text = await read(file);
-      expect(text, file).toContain(APPROVALS_RULES);
-      expectNoAskUserQuestionInstruction(text.replace(APPROVALS_RULES, ''), file);
+      expect(text, file).toContain('"Asking the person in Pane"');
+      expect(text, file).not.toContain(APPROVALS_RULES);
+      expectNoAskUserQuestionInstruction(text, file);
     }
   });
 
@@ -119,13 +120,8 @@ describe('Pane approvals rules: one text everywhere an agent learns to ask (D-34
   });
 
   it('tells the orchestrator to give a relayed worker question a headline', async () => {
-    const manager = new SkillCacheManager();
-    await manager.ensurePaneChatGuide();
     const guide = await read(path.join(bundle, 'pane-orchestration', 'SKILL.md'));
-    const generated = await read(manager.claudePaneOrchestratorSkillPath);
-    for (const [where, text] of [['pane-orchestration/SKILL.md', guide], ['pane-orchestrator skill', generated]] as const) {
-      expect(text.replace(/\s+/g, ' '), where).toContain('A relayed question gets a headline');
-    }
+    expect(guide.replace(/\s+/g, ' ')).toContain('A relayed question gets a headline');
   });
 
   it('catches a text that tells an agent to use AskUserQuestion', () => {
