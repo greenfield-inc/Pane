@@ -527,7 +527,7 @@ export class GitDiffManager {
    */
   async getCommitDiff(worktreePath: string, commitHash: string, commandRunner: CommandRunner): Promise<GitDiffResult> {
     try {
-      const diff = (await commandRunner.execAsync(`git show --format= ${commitHash}`, worktreePath)).stdout;
+      const diff = (await commandRunner.execFile('git', ['show', '--format=', '--end-of-options', commitHash], worktreePath)).stdout;
 
       const stats = await this.getCommitStats(worktreePath, commitHash, commandRunner);
       const changedFiles = await this.getCommitChangedFiles(worktreePath, commitHash, commandRunner);
@@ -554,7 +554,7 @@ export class GitDiffManager {
    */
   private async getCommitStats(worktreePath: string, commitHash: string, commandRunner: CommandRunner): Promise<GitDiffStats> {
     try {
-      const fullOutput = (await commandRunner.execAsync(`git show --stat --format= ${commitHash}`, worktreePath)).stdout;
+      const fullOutput = (await commandRunner.execFile('git', ['show', '--stat', '--format=', '--end-of-options', commitHash], worktreePath)).stdout;
       // Get the last line manually instead of using tail
       const lines = fullOutput.trim().split('\n');
       const statsOutput = lines[lines.length - 1];
@@ -569,7 +569,7 @@ export class GitDiffManager {
    */
   private async getCommitChangedFiles(worktreePath: string, commitHash: string, commandRunner: CommandRunner): Promise<string[]> {
     try {
-      const output = (await commandRunner.execAsync(`git show --name-only --format= ${commitHash}`, worktreePath)).stdout;
+      const output = (await commandRunner.execFile('git', ['show', '--name-only', '--format=', '--end-of-options', commitHash], worktreePath)).stdout;
       return output.trim().split('\n').filter(Boolean);
     } catch {
       return [];
@@ -639,7 +639,7 @@ export class GitDiffManager {
 
   private async getGitCommitDiff(worktreePath: string, fromCommit: string, toCommit: string, commandRunner: CommandRunner): Promise<string> {
     try {
-      return (await commandRunner.execAsync(`git diff ${fromCommit}..${toCommit}`, worktreePath)).stdout;
+      return (await commandRunner.execFile('git', ['diff', '--end-of-options', `${fromCommit}..${toCommit}`], worktreePath)).stdout;
     } catch {
       this.logger?.warn(`Could not get git commit diff in ${worktreePath}`);
       return '';
@@ -662,7 +662,7 @@ export class GitDiffManager {
 
   private async getChangedFilesBetweenCommits(worktreePath: string, fromCommit: string, toCommit: string, commandRunner: CommandRunner): Promise<string[]> {
     try {
-      const output = (await commandRunner.execAsync(`git diff --name-only ${fromCommit}..${toCommit}`, worktreePath)).stdout;
+      const output = (await commandRunner.execFile('git', ['diff', '--name-only', '--end-of-options', `${fromCommit}..${toCommit}`], worktreePath)).stdout;
       return output.trim().split('\n').filter((f: string) => f.length > 0);
     } catch {
       this.logger?.warn(`Could not get changed files between commits in ${worktreePath}`);
@@ -710,7 +710,7 @@ export class GitDiffManager {
 
   private async getCommitDiffStats(worktreePath: string, fromCommit: string, toCommit: string, commandRunner: CommandRunner): Promise<GitDiffStats> {
     try {
-      const output = (await commandRunner.execAsync(`git diff --stat ${fromCommit}..${toCommit}`, worktreePath)).stdout;
+      const output = (await commandRunner.execFile('git', ['diff', '--stat', '--end-of-options', `${fromCommit}..${toCommit}`], worktreePath)).stdout;
       
       return this.parseDiffStats(output);
     } catch {

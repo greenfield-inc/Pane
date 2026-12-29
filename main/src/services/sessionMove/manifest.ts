@@ -163,20 +163,28 @@ const tabSchema = boundary.object({
   })),
   buffers: boundary.optional(boundary.nonEmptyString),
 });
+/** A path the target joins onto one of its own folders: the other machine may not climb out of it. */
+const pathInsideSchema = boundary.refine(boundary.string, isSafePackagePath, 'expected a relative path that stays inside its folder');
 const repoSchema = boundary.object({
   remote: boundary.nullable(boundary.string),
   identity: boundary.nullable(boundary.string),
   root: boundary.nonEmptyString,
-  relativeToHome: boundary.nullable(boundary.string),
-  name: boundary.string,
+  relativeToHome: boundary.nullable(pathInsideSchema),
+  name: pathInsideSchema,
 });
-const paneSchema = boundary.object({
-  id: boundary.nonEmptyString,
+/** Where a move keeps a Pane's uncommitted work, in the source's repository and then in the target's. */
+export function moveSnapshotRef(paneId: string): string {
+  return `refs/pane/move/${paneId}`;
+}
+const paneSchema = boundary.refine(boundary.object({
+  // It names refs and folders on the target.
+  id: boundary.refine(boundary.string, value => /^[\w-]{1,128}$/.test(value), 'expected a Pane id'),
   name: boundary.string,
   role: boundary.enumeration('owner', 'member'),
   repo: boundary.nullable(repoSchema),
   worktreePath: boundary.nonEmptyString,
-  worktreeName: boundary.string,
+  // Empty when the Pane has none; the folder's own name is used then.
+  worktreeName: boundary.union(boundary.literal(''), pathInsideSchema),
   branch: boundary.nullable(boundary.string),
   head: boundary.nullable(boundary.string),
   baseBranch: boundary.nullable(boundary.string),
@@ -188,7 +196,7 @@ const paneSchema = boundary.object({
   tabs: boundary.array(tabSchema),
   ignored: boundary.array(boundary.string),
   fileVersions: boundary.optional(boundary.nonEmptyString),
-});
+}), pane => pane.snapshot === null || pane.snapshot.ref === moveSnapshotRef(pane.id), "expected the snapshot under the Pane's own move ref");
 const nullableStringRecord = boundary.record(boundary.nullable(boundary.string));
 
 export const moveManifestSchema = boundary.object({

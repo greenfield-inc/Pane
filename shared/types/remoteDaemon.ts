@@ -130,6 +130,8 @@ export interface RemotePaneConnectionProfile {
   tailnetDomain?: string;
   /** A computer reached through a relay (QR pairing): its id and key fingerprint. */
   relay?: RemoteRelayProfile;
+  /** The phone's pairing choice. Existing profiles share keys by default. */
+  isPersonal?: boolean;
 }
 
 export interface RemoteRelayProfile {
@@ -673,6 +675,7 @@ const remoteProfileFieldsSchema: BoundarySchema<RemotePaneConnectionProfile> = b
   tunnel: boundary.optional(remoteTunnelSchema),
   tailnetMachine: boundary.optional(boundary.nonEmptyString),
   tailnetDomain: boundary.optional(boundary.nonEmptyString),
+  isPersonal: boundary.optional(boundary.boolean),
   relay: boundary.optional(boundary.object({
     computerId: boundary.nonEmptyString,
     fingerprint: boundary.nonEmptyString,

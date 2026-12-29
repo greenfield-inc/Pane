@@ -10,6 +10,7 @@ import type { OrchestrationSessionRecord } from '../../../../shared/types/orches
 import type { TerminalPausedMark, ToolPanel, ToolPanelType } from '../../../../shared/types/panels';
 import { configuredAgent, isConfiguredAgent } from '../../../../shared/agents';
 import { teammatePaneCaller, type PaneCommandRegistry } from '../../daemon/commandRegistry';
+import type { Project } from '../../database/models';
 import type { AppServices } from '../../ipc/types';
 import { getAppDirectory } from '../../utils/appDirectory';
 import { getShellPath } from '../../utils/shellPath';
@@ -28,7 +29,7 @@ import { IGNORED_DIRS } from '../gitFileWatcher';
 import { bringBackIgnoredFiles, sameTree } from './ignoredFiles';
 import { addWorktree, applySnapshot, deleteRefs, importBundle, MoveGitError, placeBranch, snapshotMatches } from './gitSnapshot';
 import { FileVersions } from '../../database/fileVersions';
-import { assertTyped, moveManifestSchema, movedApprovals, movedFileVersionsSchema, panelBuffersSchema, readTabFields, sessionMoveFixSchema, toJsonObject, type MoveManifest, type MovePane, type MoveRepo, type MoveTab } from './manifest';
+import { assertTyped, isSafePackagePath, moveManifestSchema, movedApprovals, movedFileVersionsSchema, panelBuffersSchema, readTabFields, sessionMoveFixSchema, toJsonObject, type MoveManifest, type MovePane, type MoveRepo, type MoveTab } from './manifest';
 import { buildPathMap, mapPath, rewriteJson, rewriteJsonText, rewriteLaunchCommand, rewriteText, type PathMap } from './pathMap';
 import { arrivingPreview, previewSourcePath, relativeInside, type MovedRoot } from './filePreviews';
 import { bindMovedApprovals } from './approvals';
@@ -149,6 +150,9 @@ const UNDO_RETRY_MS = 5 * 60_000;
 
 /** How long a move may sit half-received with no new chunk before the target drops it. */
 const RECEIVE_IDLE_MS = 10 * 60_000;
+
+/** The largest file a move brings, unpacked: far above a repository's bundle, and far below what would fill the disk from one small package. */
+const MAX_MOVED_FILE_BYTES = 8 * 1024 ** 3;
 
 /** What failed and the next step, for the source's dialog. */
 interface MoveFailure {
@@ -313,7 +317,7 @@ export class MoveImporter {
     private readonly root = path.join(getAppDirectory(), 'moves'),
     private readonly tabs: ImporterTabs = liveTabs,
   ) {
-    this.receiver = new MoveReceiver(root);
+    this.receiver = new MoveReceiver(root, { maxFileBytes: MAX_MOVED_FILE_BYTES });
     this.ledger = new MoveLedger(path.join(path.dirname(root), 'move-ledger'));
     // Staging left by a move that was under way when Pane quit can't be finished: it goes. A move
     // that was built keeps its ledger entry, which is all its start needs.
@@ -360,6 +364,31 @@ export class MoveImporter {
 
   // ── Preflight ──────────────────────────────────────────────────────────
 
+  /** Preflight checks the same destinations the build will use, reusing its repository matches. */
+  private async movePaths(manifest: MoveManifest, sessionId: string, checked?: ReadonlyMap<string, { project?: Project }>) {
+    // The path map: each worktree and repository, the Pane folder, then home.
+    const entries: Array<{ from: string; to: string }> = [{ from: manifest.source.paneDir, to: getAppDirectory() }];
+    const placements = new Map<string, { projectId: number; projectPath: string; worktreePath: string }>();
+    for (const pane of manifest.panes) {
+      if (pane.role !== 'member' || !pane.repo) continue;
+      const project = checked ? checked.get(pane.repo.identity ?? pane.repo.root)?.project : await this.findProject(pane.repo);
+      if (checked && !project) continue; // Preflight already lists the missing repository.
+      if (!project) throw new PaneError('ERR_MOVE_REPO_MISSING', `${pane.repo.identity ?? pane.repo.name} isn't on this machine.`, 'Clone it from the Move dialog, then move again.');
+      const ctx = this.services.sessionManager.getProjectContextByProjectId(project.id);
+      if (!ctx) throw new PaneError('ERR_MOVE_REPO_CONTEXT', `Pane can't open project ${project.name} here.`, 'Open the project in Pane once, then move again.');
+      const folder = pane.worktreeName || path.basename(pane.worktreePath);
+      if (!isSafePackagePath(folder)) throw new PaneError('ERR_MOVE_WORKTREE_NAME', `Pane “${pane.name}” has no folder name this machine can use (${pane.worktreePath}).`, 'Nothing was set up here. Start the move again; if it repeats, report it.');
+      const worktreePath = this.services.worktreeManager.getWorktreePath(project.path, folder, project.worktree_folder || undefined, ctx.pathResolver);
+      placements.set(pane.id, { projectId: project.id, projectPath: project.path, worktreePath });
+      entries.push({ from: pane.worktreePath, to: worktreePath }, { from: pane.repo.root, to: project.path });
+    }
+    const sourceFolder = manifest.sessionFolder.root;
+    const targetFolder = sessionWorkspacePath(sessionId);
+    entries.push({ from: sourceFolder, to: targetFolder });
+    const map = buildPathMap({ sourceHome: manifest.source.home, targetHome: os.homedir(), entries });
+    return { map, placements, sourceFolder, targetFolder };
+  }
+
   async preflight(manifest: MoveManifest): Promise<TargetPreflight> {
     this.refuseTeammate();
     const machine = thisMachineName();
@@ -376,13 +405,13 @@ export class MoveImporter {
     }
 
     // Repositories: matched by remote, else offered a clone to the same place under home.
-    const repos = new Map<string, { pane: MovePane; found: boolean; path?: string }>();
+    const repos = new Map<string, { pane: MovePane; project?: Project }>();
     for (const pane of manifest.panes.filter(item => item.role === 'member' && item.repo)) {
       const repo = pane.repo!;
       const key = repo.identity ?? repo.root;
       if (repos.has(key)) continue;
       const project = await this.findProject(repo);
-      repos.set(key, { pane, found: !!project, path: project?.path });
+      repos.set(key, { pane, project });
       if (!project) {
         const suggested = path.join(home, repo.relativeToHome ?? path.join('repos', repo.name));
         if (repo.remote) {
@@ -397,17 +426,31 @@ export class MoveImporter {
     // Branches and worktree folders for each member Pane in a found repository.
     for (const pane of manifest.panes.filter(item => item.role === 'member' && item.repo)) {
       const found = repos.get(pane.repo!.identity ?? pane.repo!.root);
-      if (!found?.found || !found.path) continue;
+      if (!found?.project) continue;
       if (pane.branch) {
-        const tip = await tryGit(found.path, ['rev-parse', '--verify', '--quiet', `refs/heads/${pane.branch}`]);
+        const tip = await tryGit(found.project.path, ['rev-parse', '--verify', '--quiet', `refs/heads/${pane.branch}`]);
         if (tip) branchTips[pane.id] = tip;
-        const list = await tryGit(found.path, ['worktree', 'list', '--porcelain']) ?? '';
+        const list = await tryGit(found.project.path, ['worktree', 'list', '--porcelain']) ?? '';
         const checkedOut = list.split('\n\n').find(block => block.includes(`branch refs/heads/${pane.branch}\n`) || block.endsWith(`branch refs/heads/${pane.branch}`));
         if (checkedOut) {
           const at = /^worktree (.+)$/m.exec(checkedOut)?.[1] ?? 'another folder';
           checks.push({ id: `branch:${pane.id}`, level: 'block', title: `Branch ${pane.branch} is checked out on ${machine}`, detail: `It is checked out at ${at} there, so Pane “${pane.name}” can't get its own worktree. Switch that folder to another branch, then check again.` });
         }
       }
+    }
+
+    const { map } = await this.movePaths(manifest, sessionId, repos);
+    for (const tab of manifest.panes.flatMap(pane => pane.tabs)) {
+      if (tab.type !== 'terminal') continue;
+      let unmoved = false;
+      for (const key of ['launchCommand', 'initialCommand'] as const) {
+        const command = decodeOptionalBoundary(tab.state[key], boundary.string);
+        if (command) rewriteLaunchCommand(map, command, () => { unmoved = true; });
+      }
+      if (unmoved) checks.push({
+        id: `command:${tab.id}`, level: 'warning', title: `A path in "${tab.title}" will still point to ${manifest.source.machine}`,
+        detail: `The new path needs quotes that would change how the shell reads the command. Check the launch command on ${machine} before using this tab.`,
+      });
     }
 
     // Agents and Agent Farm profiles.
@@ -436,11 +479,11 @@ export class MoveImporter {
       installed.push(...profileResult.installed);
       // Agent Farm stops untrusted workspaces: each repository its tabs use must be trusted here.
       for (const found of repos.values()) {
-        if (!found.found || !found.path) continue;
+        if (!found.project) continue;
         if (!found.pane.tabs.some(tab => agentFarmProfileOf(tabCommand(tab), profilesOn()))) continue;
-        const trust = await this.agentFarmTrust(found.path);
+        const trust = await this.agentFarmTrust(found.project.path);
         if (trust === 'untrusted') {
-          checks.push({ id: `trust:${found.path}`, level: 'block', title: `Agent Farm doesn't trust ${path.basename(found.path)} there`, detail: `Agent Farm stops untrusted workspaces. Trusting runs agent-farm workspace trust on ${machine}.`, fix: { kind: 'trust', label: 'Trust', path: found.path } });
+          checks.push({ id: `trust:${found.project.path}`, level: 'block', title: `Agent Farm doesn't trust ${path.basename(found.project.path)} there`, detail: `Agent Farm stops untrusted workspaces. Trusting runs agent-farm workspace trust on ${machine}.`, fix: { kind: 'trust', label: 'Trust', path: found.project.path } });
         }
       }
     }
@@ -449,9 +492,8 @@ export class MoveImporter {
     // Env var names set on the source that this machine's matching projects lack (values never travel).
     const missing = new Set<string>();
     for (const found of repos.values()) {
-      if (!found.found || !found.path) continue;
-      const project = this.projects().find(item => item.path === found.path);
-      const here = new Set(project ? this.services.databaseService.getProjectEnvVars(project.id).map(variable => variable.key) : []);
+      if (!found.project) continue;
+      const here = new Set(this.services.databaseService.getProjectEnvVars(found.project.id).map(variable => variable.key));
       for (const name of manifest.source.envNames) if (!here.has(name)) missing.add(name);
     }
     if (missing.size) {
@@ -470,9 +512,13 @@ export class MoveImporter {
     }
   }
 
+  /** Runs a fix `preflight` offered. The other machine sends it back, so its folder is checked again here. */
   async fix(fix: SessionMoveFix): Promise<FixResult> {
     this.refuseTeammate();
     if (fix.kind === 'trust') {
+      if (!this.projects().some(project => project.path === fix.path)) {
+        throw new PaneError('ERR_MOVE_FIX_PATH', `${fix.path} isn't a repository in Pane on ${thisMachineName()}, so Agent Farm wasn't told to trust it.`, 'Check again in the Move dialog, then use the fix it offers.');
+      }
       try {
         await runAgentFarm(['workspace', 'trust'], { cwd: fix.path, timeout: 60_000 });
       } catch (error) {
@@ -480,7 +526,10 @@ export class MoveImporter {
       }
       return { ok: true, message: `Trusted ${fix.path}.` };
     }
-    const parent = path.dirname(fix.path);
+    if (relativeInside(os.homedir(), path.resolve(fix.path)) === null) {
+      throw new PaneError('ERR_MOVE_FIX_PATH', `${fix.path} isn't inside the home folder on ${thisMachineName()}, so nothing was cloned there.`, `Clone ${fix.remote} by hand where you want it, add it to Pane, then check again.`);
+    }
+    const parent = path.dirname(path.resolve(fix.path));
     await fs.promises.mkdir(parent, { recursive: true });
     const cloned = decodeBoundary(await this.registry.invoke('git:clone-repo', [fix.remote, parent]), boundary.object({ success: boundary.boolean, data: boundary.optional(boundary.object({ clonedPath: boundary.string })), error: boundary.optional(boundary.string) }));
     if (!cloned.success || !cloned.data) {
@@ -612,23 +661,7 @@ export class MoveImporter {
     const record = manifest.session;
     const sessionId = decodeBoundary(record.id, boundary.nonEmptyString);
 
-    // The path map: each worktree and repository, the Pane folder, then home.
-    const entries: Array<{ from: string; to: string }> = [{ from: manifest.source.paneDir, to: getAppDirectory() }];
-    const placements = new Map<string, { projectId: number; projectPath: string; worktreePath: string }>();
-    for (const pane of members) {
-      if (!pane.repo) continue;
-      const project = await this.findProject(pane.repo);
-      if (!project) throw new PaneError('ERR_MOVE_REPO_MISSING', `${pane.repo.identity ?? pane.repo.name} isn't on this machine.`, 'Clone it from the Move dialog, then move again.');
-      const ctx = this.services.sessionManager.getProjectContextByProjectId(project.id);
-      if (!ctx) throw new PaneError('ERR_MOVE_REPO_CONTEXT', `Pane can't open project ${project.name} here.`, 'Open the project in Pane once, then move again.');
-      const worktreePath = this.services.worktreeManager.getWorktreePath(project.path, pane.worktreeName || path.basename(pane.worktreePath), project.worktree_folder || undefined, ctx.pathResolver);
-      placements.set(pane.id, { projectId: project.id, projectPath: project.path, worktreePath });
-      entries.push({ from: pane.worktreePath, to: worktreePath }, { from: pane.repo.root, to: project.path });
-    }
-    const sourceFolder = manifest.sessionFolder.root;
-    const targetFolder = sessionWorkspacePath(sessionId);
-    entries.push({ from: sourceFolder, to: targetFolder });
-    const map = buildPathMap({ sourceHome: manifest.source.home, targetHome: os.homedir(), entries });
+    const { map, placements, sourceFolder, targetFolder } = await this.movePaths(manifest, sessionId);
     job.map = map;
 
     // Panes: worktree on the same branch, uncommitted work reapplied and checked, then setup.

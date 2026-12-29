@@ -4,6 +4,8 @@ import path from 'path';
 import type { RemoteScreenPermissions } from '../../../../shared/types/remoteScreen';
 import type { RemoteScreenNoticeAction, RemoteScreenNoticeState } from '../../../../shared/types/remoteScreenNotice';
 import { getViteDevPort } from '../../utils/env';
+import { openExternalUrl } from '../../utils/openExternalUrl';
+import { keepOwnPage, OWN_WINDOW_PREFERENCES } from '../ownWindow';
 import type { ScreenNotice } from './remoteScreenHost';
 
 const SIZES = { setup: { width: 440, height: 300 }, viewing: { width: 380, height: 96 } } as const;
@@ -54,12 +56,14 @@ export function screenNoticeWindow(rendererArguments: () => string[]): ScreenNot
       alwaysOnTop: true,
       type: 'panel',
       webPreferences: {
+        ...OWN_WINDOW_PREFERENCES,
         preload: path.join(__dirname, '../../preload.js'),
         contextIsolation: true,
         nodeIntegration: false,
         additionalArguments: rendererArguments(),
       },
     });
+    keepOwnPage(created.webContents, openExternalUrl);
     created.setAlwaysOnTop(true, 'screen-saver');
     created.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     created.on('closed', () => { window = null; });
