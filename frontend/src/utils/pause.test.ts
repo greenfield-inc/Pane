@@ -4,7 +4,8 @@ import type { ToolPanel } from '../../../shared/types/panels';
 import { notifyFixture } from '../../../tests/fixtures/notifySnapshot';
 import { useNotifyStore } from '../stores/notifyStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
-import { runPauseAction, usePauseConfirmStore } from './pause';
+import { useConfigStore } from '../stores/configStore';
+import { pausedNote, resumeIfOpenResumes, runPauseAction, usePauseConfirmStore } from './pause';
 
 const session = { id: 'release', name: 'Release', paneId: 'release-pane' };
 const tab = (id: string, type: ToolPanel['type']): ToolPanel => ({ id, sessionId: session.paneId, type, title: id, state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } });
@@ -65,5 +66,46 @@ describe('pausing a Session with a question waiting in Approvals', () => {
     await pauseSession();
     expect(invoke).toHaveBeenCalledTimes(2);
     expect(usePauseConfirmStore.getState().request).toBeNull();
+  });
+});
+
+describe('opening something paused', () => {
+  const pane = { kind: 'pane', id: 'p' } as const;
+  const paused = { at: new Date(Date.now() - 86_400_000).toISOString(), by: 'manual' } as const;
+  // SAFETY: opening reads only this setting and whether the host's settings have arrived.
+  const settings = (config: { resumePausedOnOpen?: boolean; hostSettingsError?: string }) => useConfigStore.setState({ config: config as never });
+
+  beforeEach(() => {
+    invoke.mockReset().mockResolvedValue({ ok: true });
+    vi.stubGlobal('window', { electronAPI: { invoke } });
+  });
+  afterEach(() => {
+    useConfigStore.setState({ config: null });
+    vi.unstubAllGlobals();
+  });
+
+  it('starts it unless the person turned that off', () => {
+    settings({});
+    resumeIfOpenResumes(pane, paused);
+    expect(invoke).toHaveBeenCalledWith('runpane:panes:resume', { paneId: 'p' });
+
+    invoke.mockClear();
+    settings({ resumePausedOnOpen: false });
+    resumeIfOpenResumes(pane, paused);
+    // Another computer's settings that have not arrived may say no.
+    settings({ hostSettingsError: 'Waiting for host settings.' });
+    resumeIfOpenResumes(pane, paused);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('leaves alone what a move stopped, which only the move starts', () => {
+    settings({});
+    resumeIfOpenResumes(pane, { ...paused, by: 'move', machine: 'build-box' });
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('says so on the row, but not where opening starts nothing', () => {
+    expect(pausedNote(paused, true)).toBe('Paused 1 day ago. Open it to start it again.');
+    expect(pausedNote(paused, false)).toBe('Paused 1 day ago.');
   });
 });

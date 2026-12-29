@@ -394,8 +394,8 @@ asker stopped waiting").
   clicking it, or pressing ⌃⇧Space while Pane is in front, opens the Approvals
   screen in the main area, and clicking the row again returns you to the view
   you left. The sidebar keeps the Sessions list,
-  Panes with a waiting item show an amber "Waiting", and each Session row
-  shows an amber count of the approvals waiting from it. The row's count is the sum of every Session's count plus items not in a
+  and each Session and Pane row shows an amber count of the approvals waiting
+  from it. The row's count is the sum of every Session's count plus items not in a
   Session, across saved machines; in the one-machine sidebar its tooltip says
   how many of them wait on other machines. Beside
   it, the queue has **Waiting** and **Done today** tabs and a **Group by** menu,
@@ -1172,7 +1172,7 @@ Pane still works: its card shows the folder name and hides Open in Pane.
 
 macOS, Windows and Linux on X11 show the round over other apps. In a Wayland
 session Pane runs as a native Wayland app and can't place a window over other
-apps. Questions show in Approvals inside Pane, with its sidebar count, Waiting dots,
+apps. Questions show in Approvals inside Pane, with its sidebar counts,
 the chime and, in the background, the system notification. The tray icon and its dot work; GNOME needs the AppIndicator
 extension, which Ubuntu turns on by default. On GNOME 46 (Ubuntu 24.04), which
 has no global-shortcut portal, ⌃⇧Space doesn't reach Pane from other apps;

@@ -154,8 +154,8 @@ A profile's SVG photo replaces the initials: yours, set in the Profiles tab
 (kept by Agent Farm in `<PANE_DIR>/agent-farm/profile-overrides/`), else the
 one its plugin ships. A Session with Panes shows its expand chevron in the avatar's place on hover or
 keyboard focus. The approvals count (or Pane count) sits on the right, in one
-column from row to row, with the changed-profile dot just before it; while
-the Session works, a grey spinner sits to their left. A mark that shows nothing takes no space. In All machines, Session and Pane rows
+column from row to row; while the Session works, a grey spinner sits to its left.
+A mark that shows nothing takes no space. In All machines, Session and Pane rows
 have no bar of their machine's colour: each ends with the machine's mark, and
 the row's actions take the mark's place on hover.
 With Profiles off, New, the `+` and the rows are as described below.
@@ -329,15 +329,15 @@ device with full access can already run commands on the computer
   plugins until you reload the profile. If the Session has no profile to
   reload, start a new Session to get a snapshot. Sessions from before
   snapshots have none.
-- When a profile's plugin changes after a Session took it, the row shows an amber
-  dot and Reload profile is marked. For a Session with a snapshot, the dot means
+- When a profile's plugin changes after a Session took it, the row's tooltip
+  says so and Reload profile reads *changed*. For a Session with a snapshot, that means
   that some plugin in the snapshot differs from the installed copy (a worker may
   run any plugin), not only the profile's own. Only the files a
   snapshot copies count: an edit in place, or a file added to the plugin's
   profiles, agents, skills, instructions or references, marks a Session; a cache,
   `.venv` or `.DS_Store` never does. Pane
   re-checks the plugins every 10 seconds, whether or not anything lists Sessions.
-  The dot shows only where Reload can act on it: on a Session with a snapshot, or
+  It shows only where Reload can act on it: on a Session with a snapshot, or
   on a chat lead's profile. A Session from before profiles refuses Reload and says
   why.
 - When Agent Farm refuses the Session's snapshot because it was deleted, a file
@@ -351,13 +351,13 @@ device with full access can already run commands on the computer
 - When this computer's Agent Farm no longer lists a Session's profile (greenfield
   0.1.0 removed most of them), neither as a profile nor as an agent a profile
   links to (a Session started from a launch link's command runs one), or its
-  profile no longer has the Session's saved variant, the row shows a red dot, Reload profile reads
+  profile no longer has the Session's saved variant, the row's tooltip says so, Reload profile reads
   *profile gone* and refuses (`SESSION_PROFILE_GONE`), and Switch profile reads
   *pick again*: the person picks a profile again. A list Pane can't read, or one with
   nothing from the profile's plugin yet (Pane's first start), marks nothing.
 
 With Profiles off, the menu has neither item, `orchestration-sessions:switch-profile`
-and `:reload-profile` refuse (`SESSION_PROFILE_UNSUPPORTED`), Pane reads no plugin for the changed mark, and rows show no amber dot.
+and `:reload-profile` refuse (`SESSION_PROFILE_UNSUPPORTED`), Pane reads no plugin for the changed mark, and rows say nothing of it.
 A Session tab whose profile Pane chose (its creation or a Switch, saved with
 `fromSession`) starts its agent on its own, as main does; a launch command's own
 Agent Farm profile still runs. A Reload or Switch still waiting for a reply is
@@ -649,8 +649,8 @@ saved, without starting its agent. The cursor *settles* when it rests on a row
 for a second, or you press **Enter** (which also moves focus into the message
 box), **Space**, start typing, or click into the Session: only then is the
 Session selected and its agent started. Passing over a Session never starts its
-agent or resumes a paused one; Enter or a click resumes it when **Resume a
-paused Pane when you open it** is on. In the **All machines** view this
+agent or resumes a paused one; Enter or a click resumes it unless **Resume a
+paused Pane when you open it** is off. In the **All machines** view this
 computer's Session rows work the same way. The rows of your other machines
 (those this computer mirrors: see the desktop mirror below) show their Session
 at once too, read-only and without switching the window: the header says
@@ -717,8 +717,12 @@ Session. That counts whatever started the turn (you, a worker's report, a
 `[From Pane …]` or watcher line). A turn that ends with no message
 (tool calls only, progress text followed by a tool call, or an empty reply to a
 watcher wake) does not bold it. Pane lines (status, approvals,
-`[From Pane …]` messages), worker tabs and your own messages never bold it by
-themselves.
+`[From Pane …]` messages) and your own messages never bold it by themselves.
+
+The name is also bold while the Session's own chat has stopped at a question,
+until that is answered, and, while the Session is folded, when one of its Panes
+has. A Pane's name is bold when its agent has stopped at a question, or finished
+since you last looked. The row's tooltip and its accessible name say which.
 
 Opening the Session clears the bold, and so does reading it beside its approval
 in Approvals, or coming back to the window while it is on screen. A reply that
@@ -819,8 +823,8 @@ chosen }`).
 ### The Session row's icon
 
 A Session row's icon spins only while the Session really works, and is an empty
-grey ring otherwise; it is never red (the amber approvals count and the expanded
-Pane rows show what needs you). It spins once the orchestrator's agent tab, or
+grey ring otherwise; it is never red (its bold name and the amber approvals count
+show what needs you). It spins once the orchestrator's agent tab, or
 an agent tab in one of the Session's Panes (not archived), has been mid-turn
 without a break for 10 s, and stops 10 s after the last one ends, so a short
 wake-up never shows. Mid-turn is stricter than a Pane's own status dot:
@@ -1140,8 +1144,9 @@ Pane then packs, sends and rebuilds the Session:
   check holds the move for an answer still in its few-second Undo hold, and for
   a secret, lease or permission prompt, which can't move.
 
-Until it starts, the Session shows as "Arriving from <machine>" there. Once
-this machine has frozen its copy (shown as "Moving to <machine>"), the other
+Until it starts, the Session's row there shows two arrows, with "Arriving from
+<machine>" in its tooltip. Once this machine has frozen its copy (the same arrows,
+"Moving to <machine>"), the other
 machine starts each tab that was running on its conversation. The orchestrator
 and each agent that was working get one line saying the Session moved, the
 path map, and to restart their servers and watches. A tab that can't resume
@@ -2422,12 +2427,15 @@ Session** in the Session's menu is off while the Session has only chat tabs. Aut
 `chatIdleReleaseMinutes` (30 by default), outside the Pane on screen and never
 while it works, holds a queued message or waits on the person. Opening the tab
 or sending it a message resumes it in its conversation, and it reports no
-`panel.paused`. A Session whose chat auto-pause paused reads as paused (its row
-shows the pause mark) once every Pane in it is paused too, and `runpane
+`panel.paused`. A Session whose chat auto-pause paused reads as paused (its row's
+tooltip says so) once every Pane in it is paused too, and `runpane
 sessions resume` or **Resume** starts its chat again. Once a message or an
 open wakes that chat, the Session reads as awake again, even while terminal
 tabs beside the chat stay paused. Resting the sidebar
 cursor on it shows it without resuming it; Enter or a click resumes it.
+Opening a paused Pane from its row starts its paused tabs, and opening a Session
+starts only its chat, when that is paused, never the tabs beside it, unless
+Settings > Pause has that off.
 A paused terminal tab stays stopped through clicks, app restarts and updates until
 `runpane panels resume --panel <panel-id>`, `runpane panes resume --pane
 <pane-id> --yes` or `runpane sessions resume --session <session-id>` restarts
@@ -2439,7 +2447,7 @@ the Session is restored here. The watch reports each paused tab once as
 `panel.paused` (`PAUSED <pane-name> pane <pane-id> panel <panel-id>`) and each
 resumed one as `panel.unpaused` (`UNPAUSED ...`), followed by its usual ready
 signal. An orchestrator leaves paused workers paused unless the person asks.
-Any other start of a paused terminal tab (opening it, a retry, another machine)
+Any other start of a paused terminal tab (selecting it, a retry, another machine)
 fails with `ERR_PANEL_PAUSED` and starts nothing.
 A tab opened by `runpane run` is different: pausing it stops its command for
 good, so it gets no pause mark, and resuming its Pane or Session leaves it

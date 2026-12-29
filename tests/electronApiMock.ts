@@ -368,8 +368,8 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     const configState: JsonObject = {
       remoteDaemon: clone(remoteDaemonConfig),
       defaultOrchestratorAgent: 'claude',
-      // Pause defaults, as configManager seeds them: resume-on-open off, auto-pause on at 48 hours.
-      resumePausedOnOpen: false,
+      // Pause defaults, as configManager seeds them: resume-on-open and auto-pause on at 48 hours.
+      resumePausedOnOpen: true,
       autoPauseEnabled: true,
       autoPauseAfterHours: 48,
       ...clone(mockOptions.appearance.defaults),

@@ -42,6 +42,8 @@ export interface AppConfig extends SharedAppConfig {
   retention?: Partial<SessionRetention>;
   // Set by the start that turned Profiles on for this install (D-718), so it happens once.
   profilesTurnedOnOnce?: boolean;
+  // Set by the start that turned on resuming a paused Pane when it is opened, so it happens once.
+  resumeOnOpenTurnedOnOnce?: boolean;
   // Set once Notify has shown the one-time note about Claude prompts.
   claudePromptsNoteShown?: boolean;
   // Codeless remote access over Tailscale (runpane workspace and desktop remote mode)

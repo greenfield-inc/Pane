@@ -132,7 +132,7 @@ export function registerConfigHandlers(
         sessionAgents: buildRemotePwaSessionAgents(config.defaultOrchestratorAgent),
         chatTabsEnabled: config.chatTabsEnabled === true,
         os: machineOs(process.platform),
-        resumePausedOnOpen: config.resumePausedOnOpen === true,
+        resumePausedOnOpen: config.resumePausedOnOpen !== false,
         ...(!glassesPaneCaller() && {
           pinnedProfiles: config.pinnedProfiles ?? [],
           defaultSessionPinned: config.defaultSessionPinned === true,

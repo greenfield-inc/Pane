@@ -17,10 +17,13 @@ describe('MachineMark', () => {
     expect(markup).toContain('data-presence="solid"');
   });
 
-  it('dims the row mark of a machine that stopped answering, and says offline in its label and title', () => {
+  it('strikes through the row mark of a machine that stopped answering, and says offline in its label and title', () => {
     const markup = renderToStaticMarkup(<MachineRowMark machine={{ name: 'travel-laptop', letters: 'T', slot: 0 }} outage="offline" />);
     expect(markup).toMatch(/role="img" aria-label="on travel-laptop, offline"/);
-    expect(markup).toContain('data-presence="dimmed"');
+    expect(markup).toContain('data-presence="struck"');
+    // The line is drawn before the letters, so it runs behind them.
+    expect(markup.indexOf('machine-mark-line')).toBeLessThan(markup.indexOf('>T</span>'));
+    expect(markup.indexOf('machine-mark-line')).toBeGreaterThan(0);
     expect(machineMarkTitle({ name: 'travel-laptop', os: 'macOS' }, 'offline')).toBe('travel-laptop · macOS · offline');
     expect(machineMarkTitle({ name: 'cloud-vm', os: null }, 'offline')).toBe('cloud-vm · offline');
   });

@@ -147,7 +147,7 @@ const commandSchemas = {
   pin: boundary.object({ target: itemSchema, pinned: boundary.boolean }),
   archive: boundary.object({ target: itemSchema, checked: boundary.optional(boundary.boolean) }),
   pause: boundary.object({ target: itemSchema }),
-  resume: boundary.object({ target: itemSchema }),
+  resume: boundary.object({ target: boundary.object({ kind: boundary.enumeration('pane', 'session', 'panel'), id: boundary.nonEmptyString }) }),
   rename: boundary.object({ target: itemSchema, name: boundary.nonEmptyString }),
   'create-pane': boundary.object({ request: boundary.jsonObject }),
   'create-session': boundary.object({ input: boundary.jsonObject }),
@@ -748,6 +748,7 @@ function toInvocation(command: PaneCommandValue): Invocation {
       case 'pause':
       case 'resume': {
         const { target } = decodeBoundary(command, commandSchemas[type]);
+        if (target.kind === 'panel') return { channel: 'runpane:panels:resume', args: [{ panelId: target.id }] };
         return target.kind === 'pane'
           ? { channel: `runpane:panes:${type}`, args: [{ paneId: target.id }] }
           : { channel: `runpane:sessions:${type}`, args: [{ sessionId: target.id }] };

@@ -14,12 +14,14 @@ describe('MachineOfflineBanner', () => {
     const { MachineOfflineBanner } = await import('./AllMachinesSidebar');
     const markup = renderToStaticMarkup(
       // No zone suffix: parsed as local time, so it reads 9:14 in any time zone.
-      <MachineOfflineBanner machine={{ id: 'build', name: 'build-box', os: 'Linux', slot: 1, letters: 'B' }} since="2026-10-30T09:14:00" onRetry={() => undefined} />,
+      <MachineOfflineBanner machine={{ id: 'build', name: 'build-box', os: 'Linux', slot: 1, letters: 'B' }} since="2026-10-30T09:14:00" onRetry={() => undefined} onDismiss={() => undefined} />,
     );
 
     // The machine's letter mark leads, hidden from screen readers.
     expect(markup).toMatch(/<span aria-hidden="true"[^>]*data-testid="machine-mark"[^>]*><span[^>]*>B<\/span><\/span>/);
     expect(text(markup)).toMatch(/^Bbuild-box went offline at 9:14\b.*Its rows are from then\.Retry$/);
+    // The × has no text, so it says what it closes.
+    expect(markup).toContain('aria-label="Dismiss: build-box went offline"');
   // The first import of the sidebar loads its whole store graph: 2-3 s when the full suite runs in parallel.
   }, 15_000);
 });
@@ -45,7 +47,7 @@ describe('AwayMachineLine', () => {
     const closed = renderToStaticMarkup(<AwayMachineLine machine={machine} since={since} count={12} noun="Session" expanded={false} onToggle={() => undefined}><p>its rows</p></AwayMachineLine>);
     expect(text(closed)).toBe(`MacBook · offline since ${formatOfflineSince(since)} · 12 SessionsM`);
     expect(closed).toContain('aria-expanded="false"');
-    expect(closed).toContain('data-presence="dimmed"');
+    expect(closed).toContain('data-presence="struck"');
 
     const open = renderToStaticMarkup(<AwayMachineLine machine={machine} since={since} count={1} noun="Session" expanded onToggle={() => undefined}><p>its rows</p></AwayMachineLine>);
     expect(text(open)).toBe(`MacBook · offline since ${formatOfflineSince(since)} · 1 SessionMits rows`);

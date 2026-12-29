@@ -5,7 +5,7 @@ import type { TailnetMachineList } from '../shared/types/workspaceAccess';
 import type { ProfilesOverview } from '../shared/types/profileEditor';
 import type { JsonObject, JsonValue } from '../shared/validation/boundaryDecoder';
 import { notifyFixture } from './fixtures/notifySnapshot';
-import { expectEvenRows, layoutBox, ROW_MARK_VIEWS, rowMarkColumns, sessionRowParts, triggerFixture, waitingApprovals } from './orchestrationSessionsFixture';
+import { expectEvenRows, layoutBox, ROW_MARK_VIEWS, countColumns, sessionRowParts, triggerFixture, waitingApprovals } from './orchestrationSessionsFixture';
 
 /** Profiles on (T-63): avatar rows. */
 const PROFILES_ON = { appearanceMode: 'system', sessionProfilesEnabled: true };
@@ -159,9 +159,9 @@ for (const profiles of [false, true]) test(`All machines shows and counts remote
   await openAllMachines(page, 'light', { open: false, extra: { machineConnections: { machines, reads: { ...reads, build } }, ...(profiles && { initialConfig: PROFILES_ON }) } });
   await expect(sessionRows(page).filter({ hasText: 'Release checks' }).getByTestId('session-approvals-slot')).toHaveText('3');
   await page.getByRole('button', { name: 'Expand Release checks' }).click();
-  await expect(page.getByRole('button', { name: /Build on linux-vm.*online/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Build on linux-vm on linux-vm', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /Build on staging.*needs a Pane update/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Build on test-vm.*unreachable/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Build on test-vm on test-vm. The Session’s computer can’t reach test-vm', exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('all-remote-members.png') });
 });
 
@@ -260,7 +260,7 @@ for (const scheme of ['light', 'dark'] as const) test(`a machine offline briefly
   await page.setViewportSize({ width: 1280, height: 900 });
   const shot = (name: string) => page.screenshot({ path: testInfo.outputPath(`offline-${name}-${scheme}.png`), clip: { x: 0, y: 0, width: 420, height: 900 } });
   // Which Sessions are listed where, whatever their machine's outage adds to the label.
-  const names = () => sessionRows(page).evaluateAll(rows => rows.map(row => row.querySelector('button')?.getAttribute('aria-label')?.replace(/, (reconnecting|offline)$/, '')));
+  const names = () => sessionRows(page).evaluateAll(rows => rows.map(row => row.querySelector('button')?.getAttribute('aria-label')?.replace(/, reconnecting$|\. .*$/, '')));
   const everySession = ['Session Spring sale launch on studio-mac', 'Session Backup rotation on build-box', 'Session Key rotation on build-box', 'Session Nightly builds on build-box'];
   await expect.poll(names).toEqual(everySession);
   const buildOffline = async (minutes: number) => {
@@ -291,7 +291,7 @@ for (const scheme of ['light', 'dark'] as const) test(`a machine offline briefly
 
   // Past five minutes it reads offline, with the banner that says since when.
   await buildOffline(6);
-  await expect(row('Backup rotation').getByRole('button', { name: 'Session Backup rotation on build-box, offline', exact: true })).toBeVisible();
+  await expect(row('Backup rotation').getByRole('button', { name: /^Session Backup rotation on build-box\. build-box is offline since .+/ })).toBeVisible();
   await expect(banner).toBeVisible();
   expect(await names()).toEqual(everySession);
 
@@ -384,7 +384,7 @@ for (const scheme of ['light', 'dark'] as const) test(`a machine offline for 15 
   await page.setViewportSize({ width: 1280, height: 900 });
   const shot = (name: string) => page.screenshot({ path: testInfo.outputPath(`offline-panes-${name}-${scheme}.png`), clip: { x: 0, y: 0, width: 420, height: 900 } });
   // Which Panes are listed where, whatever their machine's outage adds to the label.
-  const names = (projectName: string) => projectRows(page, projectName).evaluateAll(rows => rows.map(row => row.querySelector('button')?.getAttribute('aria-label')?.replace(/, (reconnecting|offline)$/, '')));
+  const names = (projectName: string) => projectRows(page, projectName).evaluateAll(rows => rows.map(row => row.querySelector('button')?.getAttribute('aria-label')?.replace(/, reconnecting$|\. .*$/, '')));
   const everyPane = {
     'acme-web': ['fix-checkout-race on studio-mac', 'add-dark-mode on studio-mac', 'load-test-checkout on build-box', 'perf-baseline on build-box'],
     infra: ['terraform-upgrade on build-box', 'rotate-keys on build-box'],
@@ -407,7 +407,7 @@ for (const scheme of ['light', 'dark'] as const) test(`a machine offline for 15 
 
   // Offline for under fifteen minutes: every Pane where it was, and no line.
   await buildOffline(6);
-  await expect(projectRows(page, 'acme-web').filter({ hasText: 'load-test-checkout' }).getByRole('button', { name: 'load-test-checkout on build-box, offline', exact: true })).toBeVisible();
+  await expect(projectRows(page, 'acme-web').filter({ hasText: 'load-test-checkout' }).getByRole('button', { name: /^load-test-checkout on build-box\. build-box is offline since .+/ })).toBeVisible();
   await inPlace();
   await expect(lines).toHaveCount(0);
 
@@ -453,7 +453,7 @@ const ink = (name: Locator) => name.evaluate((element) => {
   return { color: style.color, weight: style.fontWeight, opacity };
 });
 
-for (const scheme of ['light', 'dark'] as const) test(`a paused row is greyed the same on every machine, and an offline machine dims its edge bar, not its rows (${scheme})`, async ({ page }, testInfo) => {
+for (const scheme of ['light', 'dark'] as const) test(`a paused row looks like a running one, and an offline machine's rows are gray (${scheme})`, async ({ page }, testInfo) => {
   const paused = { at: '2026-10-30T08:50:00Z', by: 'manual' };
   // A running and a paused Session and Pane on this computer, on build-box (online) and on travel-laptop
   // (offline for ten minutes: past reconnecting, and not yet long enough for its Sessions to fold).
@@ -462,7 +462,7 @@ for (const scheme of ['light', 'dark'] as const) test(`a paused row is greyed th
     ...reads,
     local: lists(
       [project(1, 'acme-web', [pane('a1', 'fix-checkout-race', 1, '2026-10-30T09:10:00Z'), { ...pane('a2', 'add-dark-mode', 1, '2026-10-30T09:00:00Z'), paused }])],
-      [session('s1', 'Spring sale launch', ['a1', 'a2']), { ...session('s2', 'Paused here', []), paused }],
+      [session('s1', 'Spring sale launch', ['a1', 'a2']), { ...session('s2', 'Paused here', []), paused, chatPaused: true }],
     ),
     build: lists(
       [project(2, 'infra', [pane('b2', 'terraform-upgrade', 2, '2026-10-30T08:40:00Z'), { ...pane('b3', 'rotate-keys', 2, '2026-10-30T08:35:00Z'), paused }])],
@@ -489,26 +489,27 @@ for (const scheme of ['light', 'dark'] as const) test(`a paused row is greyed th
     const drawn = (names: string[]) => Promise.all(names.map(name => ink(rows.row(name).getByText(name, { exact: true }))));
     const [here, online, offline] = await drawn(rows.paused);
     const [runningHere, runningOnline, runningOffline] = await drawn(rows.running);
-    // One look for paused and one for running, whichever machine the row is on and whether it answers.
-    expect({ online, offline }).toEqual({ online: here, offline: here });
-    expect({ online: runningOnline, offline: runningOffline }).toEqual({ online: runningHere, offline: runningHere });
-    expect(runningHere.opacity).toBe(1);
-    expect(here.color).not.toBe(runningHere.color);
-    for (const name of rows.paused) await expect(rows.row(name).getByRole('img', { name: 'Paused' })).toBeVisible();
-    for (const name of rows.running) await expect(rows.row(name).getByRole('img', { name: 'Paused' })).toHaveCount(0);
+    // One look whether paused or running, on every machine that answers; another on one that doesn't.
+    expect({ here, online, runningOnline }).toEqual({ here: runningHere, online: runningHere, runningOnline: runningHere });
+    expect(offline).toEqual(runningOffline);
+    expect(offline.color).not.toBe(here.color);
+    // Only the shown computer's setting is known, so no other row promises that opening it starts it.
+    for (const [index, name] of rows.paused.entries()) {
+      await expect(rows.row(name).getByRole('button', { name: index === 0 ? /\. Paused .+\. Open it to start it again$/ : /\. Paused \d+ \w+ ago$/ })).toBeVisible();
+    }
   }
 
-  // A project whose machines are all offline keeps its name's look too; its marks dim.
+  // A project whose machines are all offline keeps its name's look; its marks are struck through.
   const projectName = (name: string) => ink(page.getByRole('button', { name: `Collapse project ${name}` }).getByText(name, { exact: true }));
   expect(await projectName('blog')).toEqual(await projectName('infra'));
-  await expect(page.getByRole('button', { name: 'Collapse project blog' }).getByTestId('machine-mark')).toHaveAttribute('data-presence', 'dimmed');
+  await expect(page.getByRole('button', { name: 'Collapse project blog' }).getByTestId('machine-mark')).toHaveAttribute('data-presence', 'struck');
 
-  // Offline is said by the machine's edge bar: dimmed, and named so in the row's label and tooltip.
+  // The machine's edge bar dims too, and the row's label and tooltip say since when.
   for (const row of [sessionRow('Trip planning'), sessionRow('Paused on travel'), paneRow('trip-notes'), paneRow('old-drafts')]) {
     await expect(row).toHaveAttribute('data-machine-presence', 'dimmed');
     // A solid neutral bar, not the faint machine colour dimmed further.
     expect(await barLook(row)).toEqual({ alpha: 1, animation: 'none' });
-    await expect(row.getByRole('button', { name: /on travel-laptop, offline/ }).first()).toBeVisible();
+    await expect(row.getByRole('button', { name: /on travel-laptop\. travel-laptop is offline since/ }).first()).toBeVisible();
   }
   for (const row of [sessionRow('Backup rotation'), sessionRow('Paused on build'), sessionRow('Paused here'), paneRow('rotate-keys')]) {
     await expect(row).not.toHaveAttribute('data-machine-presence');
@@ -518,13 +519,159 @@ for (const scheme of ['light', 'dark'] as const) test(`a paused row is greyed th
   await expect(page.getByRole('tooltip')).toHaveText('travel-laptop · macOS · offline');
 });
 
+/** build-box, away for `minutes`; its stream was called dead 12 s after it was last heard. */
+const buildAway = (minutes: number): MachineState[] => {
+  const heard = Date.now() - minutes * 60_000;
+  return machines.map(machine => (machine.id === 'build'
+    ? { ...machine, status: 'offline' as const, offlineSince: new Date(heard + 12_000).toISOString(), lastHeardAt: new Date(heard).toISOString() }
+    : machine.id === 'travel' ? { ...machine, status: 'online' as const, offlineSince: null } : machine));
+};
+const allOnline = machines.map(machine => ({ ...machine, status: 'online' as const, offlineSince: null }));
+const setMachines = async (page: Page, list: MachineState[]) => (await mock(page)).evaluate((api, next) => api.emitMachineEvent({ type: 'machines', machines: next }), list);
+
+test('a dismissed offline banner returns only once its computer has come back and dropped again', async ({ page }) => {
+  await openAllMachines(page, 'light', { extra: { machineConnections: { machines: buildAway(9), reads } } });
+  const banner = page.getByRole('status').filter({ hasText: 'build-box went offline' });
+  await expect(banner).toBeVisible();
+  await banner.getByRole('button', { name: 'Dismiss: build-box went offline' }).click();
+  await expect(banner).toHaveCount(0);
+
+  // The same outage, told again, and a visit to one computer's own sidebar don't bring it back.
+  const [{ offlineSince, lastHeardAt }] = await page.evaluate(async () => (await window.electronAPI.machines.list()).filter(machine => machine.id === 'build'));
+  const sameOutage = buildAway(9).map(machine => (machine.id === 'build' ? { ...machine, offlineSince, lastHeardAt } : machine));
+  await setMachines(page, sameOutage.map(machine => (machine.id === 'build' ? { ...machine, status: 'connecting' as const } : machine)));
+  await setMachines(page, sameOutage);
+  await expect(sessionRows(page).filter({ hasText: 'Backup rotation' }).getByRole('button', { name: /build-box is offline since/ })).toBeVisible();
+  await expect(banner).toHaveCount(0);
+
+  await setMachines(page, allOnline);
+  await expect(page.getByRole('button', { name: 'Session Backup rotation on build-box', exact: true })).toBeVisible();
+  await setMachines(page, buildAway(6));
+  await expect(banner).toBeVisible();
+});
+
+test('an offline row is gray with its mark struck through, has no ring, keeps its bold, and offers Retry', async ({ page }) => {
+  await page.addInitScript(() => addEventListener('DOMContentLoaded', () => {
+    const retried: string[] = [];
+    Object.assign(window, { __retried: retried });
+    window.electronAPI.machines.retry = async (machineId) => { retried.push(machineId); };
+  }));
+  const build = {
+    ...lists(
+      [project(2, 'infra', [pane('b2', 'terraform-upgrade', 2, '2026-10-30T08:40:00Z'), pane('b3', 'rotate-keys', 2, '2026-10-30T08:35:00Z')])],
+      [session('s1', 'Backup rotation', []), session('s2', 'Key rotation', [])],
+      [
+        { sessionId: 'b2', panelId: 'b2-tab', state: 'working' },
+        { sessionId: 'b3', panelId: 'b3-tab', state: 'blocked' },
+        { sessionId: 's2-internal', panelId: 's2-c', state: 'blocked' },
+      ],
+    ),
+    'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's1', state: 'working', workingPanes: 0 }] },
+  };
+  await openAllMachines(page, 'light', { extra: { machineConnections: { machines: allOnline, reads: { ...reads, build } }, initialConfig: PROFILES_ON } });
+  const row = (name: string) => page.locator('[data-testid="all-machines-session-row"], [data-testid="all-machines-pane-row"]').filter({ hasText: name });
+  const ring = (name: string) => row(name).getByTestId('working-ring');
+  const weight = (name: string) => row(name).getByText(name, { exact: true });
+  for (const name of ['Backup rotation', 'terraform-upgrade']) await expect(ring(name)).toHaveCount(1);
+  for (const name of ['Key rotation', 'rotate-keys']) await expect(weight(name)).toHaveCSS('font-weight', '600');
+
+  await setMachines(page, buildAway(9));
+  for (const name of ['Backup rotation', 'terraform-upgrade', 'Key rotation', 'rotate-keys']) {
+    await expect(row(name)).toHaveClass(/pane-row-gray/);
+    await expect(row(name).getByTestId('machine-mark-line')).toHaveCount(1);
+  }
+  for (const name of ['Backup rotation', 'terraform-upgrade']) await expect(ring(name)).toHaveCount(0);
+  for (const name of ['Key rotation', 'rotate-keys']) await expect(weight(name)).toHaveCSS('font-weight', '600');
+
+  await row('rotate-keys').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Retry build-box' }).click();
+  await expect.poll(() => page.evaluate(() => {
+    // SAFETY: the test's own counter, set above before the app loads.
+    return (window as typeof window & { __retried?: string[] }).__retried;
+  })).toEqual(['build']);
+  // A computer that answers has nothing to retry.
+  await setMachines(page, allOnline);
+  await row('rotate-keys').click({ button: 'right' });
+  await expect(page.getByRole('menuitem').first()).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /^Retry/ })).toHaveCount(0);
+});
+
+for (const setting of [true, false]) test(`opening a paused row starts it on its own computer ${setting ? 'by default' : 'unless that computer has it off'}`, async ({ page }) => {
+  const paused = { at: '2026-10-30T08:50:00Z', by: 'manual' };
+  const affordances = { 'remote:pwa-affordances': { resumePausedOnOpen: setting } };
+  await openAllMachines(page, 'light', { extra: { machineRunAnswers: { local: { resume: { ok: true } }, build: { resume: { ok: true } } }, machineConnections: { machines, reads: {
+    ...reads,
+    local: { ...lists([project(1, 'acme-web', [{ ...pane('a1', 'fix-checkout-race', 1, '2026-10-30T09:10:00Z'), paused }])], [session('s1', 'Spring sale launch', ['a1'])]), ...affordances },
+    build: { ...lists([project(2, 'infra', [{ ...pane('b2', 'terraform-upgrade', 2, '2026-10-30T08:40:00Z'), paused }, pane('b3', 'rotate-keys', 2, '2026-10-30T08:35:00Z')])]), ...affordances },
+  } } } });
+  const resumed = async () => (await mock(page)).evaluate(api => api.getMachineRuns().filter(({ command }) => command.type === 'resume').map(({ machineId, command }) => [machineId, command]));
+  const asked = async (machineId: string) => (await mock(page)).evaluate((api, id) => api.getMachineReads().filter(read => read.machineId === id && read.channel === 'remote:pwa-affordances').length, machineId);
+  await page.getByRole('button', { name: /^fix-checkout-race on studio-mac/ }).click();
+  await expect.poll(() => asked('local')).toBe(1);
+  const here = ['local', { type: 'resume', target: { kind: 'pane', id: 'a1' } }];
+  await expect.poll(resumed).toEqual(setting ? [here] : []);
+  await page.getByRole('button', { name: /^terraform-upgrade on build-box/ }).click();
+  await expect.poll(() => asked('build')).toBe(1);
+  await expect.poll(resumed).toEqual(setting ? [here, ['build', { type: 'resume', target: { kind: 'pane', id: 'b2' } }]] : []);
+});
+
+test('opening a Session starts its chat only when that is paused, never the paused tab beside it', async ({ page }) => {
+  // A `paused` Session whose chat isn't has only the tabs beside its chat, and its Panes, paused.
+  const paused = { at: '2026-10-30T08:50:00Z', by: 'manual' };
+  const affordances = { 'remote:pwa-affordances': { resumePausedOnOpen: true } };
+  const sessionsOf = (id: string, where: string) => [
+    { ...session(`${id}-run`, `Running ${where}`, []), paused },
+    { ...session(`${id}-stop`, `Stopped ${where}`, []), paused, chatPaused: true },
+  ];
+  await openAllMachines(page, 'light', { extra: { machineRunAnswers: { local: { resume: { ok: true } }, build: { resume: { ok: true } } }, machineConnections: { machines, reads: {
+    ...reads,
+    local: { ...reads.local, 'orchestration-sessions:list': { success: true, data: { sessions: sessionsOf('l', 'here') } }, ...affordances },
+    build: { ...reads.build, 'orchestration-sessions:list': { success: true, data: { sessions: sessionsOf('b', 'there') } }, ...affordances },
+  } } } });
+  const resumed = async () => (await mock(page)).evaluate(api => api.getMachineRuns().filter(({ command }) => command.type === 'resume').map(({ machineId, command }) => [machineId, command]));
+  const open = (name: string) => sessionRows(page).filter({ hasText: name }).getByRole('button', { name: new RegExp(`^(Open )?Session ${name} on `) }).click();
+  const expected: JsonValue[] = [];
+  for (const [machine, id, where] of [['local', 'l', 'here'], ['build', 'b', 'there']]) {
+    await open(`Running ${where}`);
+    await open(`Stopped ${where}`);
+    expected.push([machine, { type: 'resume', target: { kind: 'panel', id: `${id}-stop-c` } }]);
+    await expect.poll(resumed).toEqual(expected);
+  }
+});
+
+test('a Session says its own agent, or while folded one of its Panes\', isn\'t running: no mark, no bold', async ({ page }) => {
+  const stopped = (sessionId: string) => ({ sessionId, panelId: `${sessionId}-tab`, state: 'blocked', couldNotStart: 'Claude is signed out.' });
+  await openAllMachines(page, 'light', { extra: { machineConnections: { machines, reads: { ...reads, local: {
+    ...reads.local,
+    'orchestration-sessions:list': { success: true, data: { sessions: [session('s1', 'Own chat', []), session('s2', 'Folded', ['a1'])] } },
+    'panels:agent-statuses': { success: true, data: [stopped('s1-internal'), stopped('a1')] },
+  } } } } });
+  const row = (name: string) => sessionRows(page).filter({ hasText: name });
+  await expect(row('Own chat').getByRole('button', { name: /An agent in it isn’t running: Claude is signed out$/ })).toBeVisible();
+  const folded = row('Folded').getByRole('button', { name: /An agent in one of its Panes isn’t running: Claude is signed out$/ });
+  await expect(folded).toBeVisible();
+  for (const name of ['Own chat', 'Folded']) {
+    await expect(row(name).getByText(name, { exact: true })).not.toHaveCSS('font-weight', '600');
+    await expect(row(name).locator('[data-testid^="row-icon-"]')).toHaveCount(0);
+  }
+  await row('Folded').hover();
+  await expect(page.getByTestId('row-note-pane-not-running')).toBeVisible();
+  // The Pane says it itself: under its project, and in its Session once that is open.
+  await expect(page.getByTestId('row-icon-could-not-start')).toHaveCount(1);
+  await row('Folded').getByRole('button', { name: 'Expand Folded' }).click();
+  await expect(folded).toHaveCount(0);
+  await expect(page.getByTestId('row-icon-could-not-start')).toHaveCount(2);
+});
+
 test('a row on a read-only machine, which has no actions button, still names its machine and that it is offline on hover', async ({ page }) => {
   const watched = machines.map(machine => machine.kind === 'remote' ? { ...machine, access: 'read' as const } : machine);
   await openAllMachines(page, 'light', { extra: { machineConnections: { machines: watched, reads } } });
   const row = page.getByTestId('all-machines-pane-row').filter({ hasText: 'trip-notes' });
-  await expect(row).toContainText('Read only');
-  await row.getByText('Read only').hover();
-  await expect(page.getByRole('tooltip')).toHaveText('travel-laptop · macOS · offline');
+  await expect(row).not.toContainText('Read only');
+  await expect(row.getByTestId('row-icon-read-only')).toBeVisible();
+  await row.hover();
+  await expect(page.getByTestId('row-note-offline')).toHaveText(/^travel-laptop is offline since .+/);
+  await expect(page.getByTestId('row-note-read-only')).toHaveText('travel-laptop is read only here');
 });
 
 test('with Profiles off, a Session row keeps its activity icon after the chevron, and no avatar (T-63)', async ({ page }) => {
@@ -742,24 +889,20 @@ test('a read-only linked computer\'s triggers can be read, and Enter sends nothi
   })).toEqual([]);
 });
 
-test('on hover, a row\'s actions button sits after its changed-profile dot, never over it (T-63)', async ({ page }) => {
+test('a changed profile shows no dot, and the row\'s tooltip and label say it (T-63)', async ({ page }) => {
   const changed = { ...reads, build: { ...reads.build, 'orchestration-sessions:list': { success: true, data: { sessions: [
     { ...session('s1', 'Backup rotation', ['b2']), agentProfile: { ref: 'greenfield/orchestrator', hash: 'h' }, agentProfileChanged: true },
   ] } } } };
   await openAllMachines(page, 'light', { extra: { machineConnections: { machines, reads: changed }, initialConfig: PROFILES_ON } });
   const row = sessionRows(page).filter({ hasText: 'Backup rotation' });
-  const dot = row.getByTestId('session-profile-changed');
-  await expect(dot).toBeVisible();
-  const actions = row.getByTestId('all-machines-row-actions');
+  await expect(row.getByRole('button', { name: 'Session Backup rotation on build-box. Profile changed since this Session took it: right-click › Reload profile', exact: true })).toBeVisible();
+  await expect(row.locator('.rounded-full.bg-status-warning')).toHaveCount(0);
   await row.hover();
-  await expect(actions).toHaveCSS('opacity', '1');
-  const dotBox = await layoutBox(dot);
-  const actionsBox = await layoutBox(actions);
-  expect(dotBox.x + dotBox.width).toBeLessThanOrEqual(actionsBox.x);
+  await expect(page.getByTestId('row-note-profile-changed')).toBeVisible();
 });
 
 for (const { zoom, sidebar } of ROW_MARK_VIEWS) {
-  test(`Session rows' changed-profile dots and counts line up, and a row without a count keeps no space for one (zoom ${zoom}, sidebar ${sidebar})`, async ({ browser }, testInfo) => {
+  test(`Session rows' counts line up (zoom ${zoom}, sidebar ${sidebar})`, async ({ browser }, testInfo) => {
     const page = await browser.newPage({ viewport: { width: Math.round(1280 / zoom), height: Math.round(1000 / zoom) }, deviceScaleFactor: 2 * zoom });
     await page.addInitScript(width => localStorage.setItem('pane-sidebar-width', String(width)), sidebar);
     const triggers = [triggerFixture('t1', 'weekly-notes')];
@@ -779,24 +922,19 @@ for (const { zoom, sidebar } of ROW_MARK_VIEWS) {
     const notifySnapshot = { settings: notifyFixture().settings, history: [], items: [
       ...waitingApprovals({ id: 'm4', name: 'Invoice export' }, 1), ...waitingApprovals({ id: 'm5', name: 'Price import' }, 12), ...waitingApprovals({ id: 'm6', name: 'Login page' }, 2, true),
     ] };
-    // build-box is read-only here, so its row also has the pill that says so.
+    // build-box is read-only here, so its row also has the eye that says so.
     const watched = machines.map(machine => machine.id === 'build' ? { ...machine, access: 'read' as const } : machine);
     await openAllMachines(page, 'light', { open: false, extra: { machineConnections: { machines: watched, reads: { ...reads, local, build } }, notifySnapshot, initialConfig: PROFILES_ON } });
     const rows = sessionRows(page);
     await expect(rows).toHaveCount(8);
     await expect(rows.getByTestId('session-approvals-count')).toHaveText(['1', '12', '2']);
-    await expect(rows.getByTestId('session-approvals-ready-dot')).toHaveCount(1);
+    await expect(rows.getByRole('button', { name: /1 approval updated and ready again/ })).toHaveCount(1);
     await expect(rows.locator('[data-testid="session-activity-icon"][data-state="working"]')).toHaveCount(2);
     await expect(rows.getByTestId('session-trigger')).toHaveCount(3);
     await page.locator('.pane-sidebar-list').evaluate((el) => { el.scrollTop = 0; });
     await page.mouse.move(900, 600);
     await page.screenshot({ path: testInfo.outputPath('row-marks.png'), clip: { x: 0, y: 0, width: sidebar + 8, height: 800 } });
-    const { dots, dotsAlone, counts } = await rowMarkColumns(rows);
-    expect(dots).toHaveLength(6);
-    expect(new Set(dots), `dots at ${dots.join(', ')}`).toHaveProperty('size', 1);
-    // With no count, the dot takes the count's place at the end: no empty 18 px column and its 6 px gap.
-    expect(dotsAlone).toHaveLength(2);
-    for (const dot of dotsAlone) expect(dot - dots[0]).toBeCloseTo(18 + 6, 0);
+    const counts = await countColumns(rows);
     expect(counts).toHaveLength(6);
     expect(new Set(counts), `counts at ${counts.join(', ')}`).toHaveProperty('size', 1);
     await page.close();
@@ -1094,7 +1232,7 @@ for (const scheme of ['light', 'dark'] as const) test(`one project row per repos
   await expect(projects.getByTestId('all-machines-project-machines').nth(2)).toHaveAccessibleName('On parsa-devbox');
 
   await projects.nth(0).getByRole('button', { name: 'Expand project acme-web' }).click();
-  expect(await projects.nth(0).getByTestId('all-machines-pane-row').locator('[data-row-open]').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')?.replace(/, (reconnecting|offline)$/, ''))))
+  expect(await projects.nth(0).getByTestId('all-machines-pane-row').locator('[data-row-open]').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')?.replace(/, reconnecting$|\. .*$/, ''))))
     .toEqual(['fix-checkout-race on studio-mac', 'load-test-checkout on build-box']);
   await page.screenshot({ path: testInfo.outputPath(`all-machines-repositories-${scheme}.png`) });
 });
@@ -1559,7 +1697,6 @@ test('expanding a Session shows and opens its remote Pane on the member machine'
   await expect(members.first().getByRole('button', { name: 'add-dark-mode on studio-mac' })).toBeVisible();
   const remote = members.last().getByRole('button', { name: 'load-test-checkout on build-box' });
   await expect(remote).toBeVisible();
-  await expect(remote).toHaveAccessibleDescription('online');
   const tint = (row: Locator) => row.evaluate(el => getComputedStyle(el, '::after').backgroundColor);
   expect(await tint(members.last())).toBe(await tint(sessionRows(page).filter({ hasText: 'Backup rotation' })));
   expect(await tint(members.last())).not.toBe(await tint(parent));
@@ -1648,7 +1785,7 @@ for (const scheme of ['light', 'dark'] as const) test(`each row shows its machin
 
   // Focusing the actions button (Tab from the row) names the machine and its OS.
   await page.mouse.move(600, 650);
-  await page.getByRole('button', { name: 'trip-notes on travel-laptop, offline' }).focus();
+  await page.getByRole('button', { name: /^trip-notes on travel-laptop\. travel-laptop is offline since/ }).focus();
   await page.keyboard.press('Tab');
   await expect(actions).toBeFocused();
   await expect(page.getByRole('tooltip')).toHaveText('travel-laptop · macOS · offline');

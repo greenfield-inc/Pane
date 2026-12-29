@@ -13,6 +13,8 @@ export interface TooltipProps extends Omit<React.HTMLAttributes<HTMLElement>, 'c
   interactive?: boolean;
   /** Briefly explain a touch control without delaying its action. */
   showOnTap?: boolean;
+  /** False when the trigger's own accessible name already says it all, so a screen reader doesn't hear it twice. */
+  describe?: boolean;
   /** Delay in ms before showing the tooltip (default: 400) */
   delay?: number;
 }
@@ -51,6 +53,7 @@ export const Tooltip = React.forwardRef<HTMLElement, TooltipProps>(({
   className,
   interactive = false,
   showOnTap = false,
+  describe = true,
   delay = 400,
   onMouseEnter,
   onMouseLeave,
@@ -179,7 +182,7 @@ export const Tooltip = React.forwardRef<HTMLElement, TooltipProps>(({
   // SAFETY: The surrounding typed producer establishes the narrower value shape consumed here.
   const existingDescription = (children.props as { 'aria-describedby'?: string })['aria-describedby'];
   // A description supplied on Tooltip itself already covers the tip, even before hover.
-  const describedBy = triggerProps['aria-describedby'] || [existingDescription, isOpen ? tooltipId : undefined]
+  const describedBy = triggerProps['aria-describedby'] || [existingDescription, isOpen && describe && content != null ? tooltipId : undefined]
     .filter(Boolean)
     .join(' ') || undefined;
 
@@ -259,6 +262,7 @@ export const Tooltip = React.forwardRef<HTMLElement, TooltipProps>(({
           )}
           style={position ? { top: position.top, left: position.left } : { visibility: 'hidden' }}
           role="tooltip"
+          aria-hidden={!describe || undefined}
           onMouseEnter={interactive ? cancelHide : undefined}
           onMouseLeave={interactive ? hide : undefined}
         >

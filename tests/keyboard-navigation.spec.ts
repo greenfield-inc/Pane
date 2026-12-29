@@ -53,7 +53,7 @@ async function openFixture(page: Page, { approvals = false, initialConfig, mock 
   await page.addInitScript(() => localStorage.setItem('pane-detail-panel-visible', 'true'));
   await gotoApp(page);
   await page.getByRole('button', { name: 'Expand project Nav fixture', exact: true }).click();
-  await page.getByRole('button', { name: 'auth-refactor', exact: true }).click();
+  await page.getByRole('button', { name: /^auth-refactor(\.|$)/ }).click();
   await expect(page.locator('[data-panel-group-id="g-right"]')).toBeVisible();
   // A terminal that finishes opening focuses itself; let them all settle first.
   const inSplits = (options.initialPanels ?? []).filter(({ id }) => id !== 'dock');
@@ -138,12 +138,12 @@ test('Space opens a Pane and keeps the cursor; Enter opens it and moves into its
   await page.keyboard.press('ControlOrMeta+0');
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('Space');
-  await expect(page.getByRole('button', { name: 'billing-migration', exact: true })).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('button', { name: 'billing-migration', exact: true })).toBeFocused();
+  await expect(page.getByRole('button', { name: /^billing-migration(\.|$)/ })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('button', { name: /^billing-migration(\.|$)/ })).toBeFocused();
 
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('button', { name: 'auth-refactor', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('button', { name: /^auth-refactor(\.|$)/ })).toHaveAttribute('aria-current', 'page');
   await expect.poll(() => focusPlace(page)).toMatchObject({ region: 'main' });
   // The reopened Pane's terminals focus themselves when they finish opening; let them settle first.
   await expect(page.locator('[data-panel-group-id] .xterm-helper-textarea')).toHaveCount(2);
@@ -338,7 +338,7 @@ test('the Approvals key goes to Approvals and returns to the same split and tab'
 
   await pressApprovalsKey(page);
   await expect(page.getByTestId('approvals-queue')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'auth-refactor', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('button', { name: /^auth-refactor(\.|$)/ })).toHaveAttribute('aria-current', 'page');
   await expect.poll(() => focusPlace(page)).toMatchObject({ group: 'g-right' });
   await expect(page.locator('[data-panel-group-id="g-right"]').getByRole('tab', { name: 'Beta', exact: true })).toHaveAttribute('aria-selected', 'true');
 });
@@ -614,7 +614,7 @@ test('the tab keys move focus into the tab they show', async ({ page }) => {
   });
   await gotoApp(page);
   await page.getByRole('button', { name: 'Expand project Nav fixture', exact: true }).click();
-  await page.getByRole('button', { name: 'auth-refactor', exact: true }).click();
+  await page.getByRole('button', { name: /^auth-refactor(\.|$)/ }).click();
   await expect(page.getByRole('status', { name: 'Loading terminal' })).toHaveCount(0);
   await page.locator('[data-panel-group-id="g-left"] [role="tabpanel"]:not([aria-hidden="true"]) .xterm-helper-textarea').focus();
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+BracketRight' : 'Control+PageDown');

@@ -312,6 +312,17 @@ describe('MachineConnections', () => {
     expect(client('build-box').invoke.mock.calls).toEqual([['runpane:panes:pin', [{ paneId: 'pane-1', pinned: true }]]]);
   });
 
+  it('resumes one tab, as opening a Session does, and pauses no single tab', async () => {
+    const { machines, client, connect } = setup(['build-box']);
+    connect('build-box');
+
+    await machines.run('build-box', { type: 'resume', target: { kind: 'panel', id: 'chat-1' } });
+    // SAFETY: a command the type refuses, as a window could still send it.
+    await expect(machines.run('build-box', { type: 'pause', target: { kind: 'panel', id: 'chat-1' } } as never)).rejects.toThrow();
+
+    expect(client('build-box').invoke.mock.calls).toEqual([['runpane:panels:resume', [{ panelId: 'chat-1' }]]]);
+  });
+
   it('drops the pending retry once the machine is back', async () => {
     const { client, connect } = setup(['build-box']);
     client('build-box').options.onConnectionStateChange?.('error');

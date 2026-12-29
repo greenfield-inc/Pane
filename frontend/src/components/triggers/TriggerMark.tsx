@@ -47,6 +47,7 @@ function Bolt({ session, machineId, className, triggers }: TriggerMarkProps & { 
         role="button"
         tabIndex={0}
         data-testid="session-trigger"
+        data-own-tip
         data-state={failed ? 'failed' : unseen ? 'new' : 'waiting'}
         data-paused={paused || undefined}
         aria-label={label}

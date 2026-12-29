@@ -79,9 +79,10 @@ test('sidebar and tabs reconcile status without announcing snapshot completions'
     };
   });
   await gotoApp(page);
-  const sidebarPane = page.getByRole('button', { name: 'Agent pane', exact: true });
+  // Its label also says what its agent is doing.
+  const sidebarPane = page.getByTestId('sidebar').getByRole('button', { name: /^Agent pane/ });
   await expect(sidebarPane).toBeVisible();
-  await expect(sidebarPane.locator('..').locator('[aria-label="Agent working"]')).toBeVisible();
+  await expect(sidebarPane).toHaveAccessibleName('Agent pane. Working');
   await sidebarPane.click();
   // The tab's draggable box holds its status; the tab button itself sits inside a right-click menu wrapper.
   const tab = page.locator('[draggable]').filter({ has: page.getByRole('tab', { name: 'Codex', exact: true }) });
@@ -90,14 +91,14 @@ test('sidebar and tabs reconcile status without announcing snapshot completions'
   // The compact project's aggregate has its own subscription; it must stay
   // current across status changes and sidebar unmount/remount.
   await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
-  const projectBadge = page.getByRole('button', { name: 'Open main workspace for Status fixture', exact: true });
-  await expect(projectBadge.locator('[aria-label="Agent working"]')).toBeVisible();
+  const projectBadge = page.getByRole('button', { name: /^Open main workspace for Status fixture/ });
+  await expect(projectBadge.getByTestId('working-ring')).toBeVisible();
   await page.evaluate(() => window.__statusFixture.emit('idle', 'exit'));
-  await expect(projectBadge.locator('[aria-label="Agent idle"]')).toBeVisible();
+  await expect(projectBadge.getByTestId('working-ring')).toHaveCount(0);
   await page.evaluate(() => window.__statusFixture.emit('working'));
-  await expect(projectBadge.locator('[aria-label="Agent working"]')).toBeVisible();
+  await expect(projectBadge.getByTestId('working-ring')).toBeVisible();
   await page.getByRole('button', { name: 'Expand sidebar', exact: true }).click();
-  await expect(sidebarPane.locator('..').locator('[aria-label="Agent working"]')).toBeVisible();
+  await expect(sidebarPane).toHaveAccessibleName('Agent pane. Working');
 
   await page.evaluate(() => { window.__statusFixture.setSnapshot('idle'); window.__statusFixture.reconnect(); });
   await expect(tab.locator('[aria-label="Agent idle"]')).toBeVisible();
@@ -106,16 +107,16 @@ test('sidebar and tabs reconcile status without announcing snapshot completions'
   await page.getByRole('button', { name: 'Other pane', exact: true }).click();
   for (const reason of ['exit', 'destroyed']) {
     await page.evaluate(reason => { window.__statusFixture.emit('working'); window.__statusFixture.emit('idle', reason); }, reason);
-    await expect(sidebarPane.locator('..').locator('[aria-label="Agent idle"]')).toBeVisible();
+    await expect(sidebarPane).toHaveAccessibleName('Agent pane');
     await expect.poll(() => page.evaluate(() => window.__statusFixture.notifications)).toEqual([]);
   }
   // Output alone, as from a plain command or a redraw, is no finish (#1028).
   await page.evaluate(() => { window.__statusFixture.emit('working'); window.__statusFixture.emit('idle', 'fixture', false); });
-  await expect(sidebarPane.locator('..').locator('[aria-label="Agent idle"]')).toBeVisible();
+  await expect(sidebarPane).toHaveAccessibleName('Agent pane');
   await expect.poll(() => page.evaluate(() => window.__statusFixture.notifications)).toEqual([]);
   await page.evaluate(() => { window.__statusFixture.emit('working'); window.__statusFixture.emit('idle'); });
-  await expect(sidebarPane.locator('..').locator('[aria-label="Agent done"]')).toBeVisible();
+  await expect(sidebarPane).toHaveAccessibleName('Agent pane. Finished since you last looked');
   await expect.poll(() => page.evaluate(() => window.__statusFixture.notifications)).toEqual(['Codex finished']);
   await page.evaluate(() => { window.__statusFixture.emit('working'); window.__statusFixture.remove(); });
-  await expect(sidebarPane.locator('..').locator('[aria-label="Agent working"]')).toHaveCount(0);
+  await expect(sidebarPane).not.toHaveAccessibleName(/Working/);
 });

@@ -244,6 +244,7 @@ export function waitingElsewhere(snapshot: NotifySnapshot | null, activeMachineI
   return snapshot?.items.filter((item) => waitsOnYou(item) && (item.machineId ?? 'local') !== activeMachineId).length ?? 0;
 }
 
-export function paneHasWaitingQuestion(snapshot: NotifySnapshot | null, paneId: string): boolean {
-  return snapshot?.items.some((item) => waitsOnYou(item) && item.source.paneId === paneId) ?? false;
+/** How many approvals asked from this Pane, on this machine, wait on you: the count its row shows, by the rule of `sessionWaitingCount`. */
+export function paneWaitingCount(snapshot: NotifySnapshot | null, paneId: string, machineId: string): number {
+  return snapshot?.items.filter((item) => waitsOnYou(item) && isOpenForSession(item) && machineOfItem(item) === machineId && item.source.paneId === paneId).length ?? 0;
 }

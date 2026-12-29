@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NotifyItem, NotifySnapshot } from '../../../shared/types/notify';
 import { notifyFixture } from '../../../tests/fixtures/notifySnapshot';
-import { archiveApprovals, paneHasWaitingQuestion, selectNotifyItems, sendArchived, sessionWaitingCount, subscribeNotify, todosWaitingCount, undoArchive, useNotifyStore, waitingCount, waitingElsewhere } from './notifyStore';
+import { archiveApprovals, paneWaitingCount, selectNotifyItems, sendArchived, sessionWaitingCount, subscribeNotify, todosWaitingCount, undoArchive, useNotifyStore, waitingCount, waitingElsewhere } from './notifyStore';
 import { EMPTY_TODO_SCOPE, emptyTodoScope } from '../../../shared/sessionTodos';
 import { todoKey } from '../../../shared/todoKey';
 
@@ -41,7 +41,14 @@ describe('Approvals counts', () => {
     expect(waitingCount(snapshot)).toBe(1);
     expect(sessionWaitingCount(snapshot, 'session-launch')).toBe(1);
     expect(waitingElsewhere(snapshot, 'local')).toBe(0);
-    expect(paneHasWaitingQuestion(withItems(item('stale', { staleSince: 5, source: { name: 'x', agent: 'Claude', paneId: 'p' } })), 'p')).toBe(false);
+  });
+
+  it("counts a Pane's own approvals, on its own machine only", () => {
+    const source = { name: 'x', agent: 'Claude' as const, paneId: 'p' };
+    const snapshot = withItems(item('a', { source }), item('b', { source }), item('other', { source: { ...source, paneId: 'q' } }),
+      item('away', { source, machineId: 'studio' }), item('stale', { source, staleSince: 5 }), item('dismissed', { source, dismissedAt: 5 }));
+    expect(paneWaitingCount(snapshot, 'p', 'local')).toBe(2);
+    expect(paneWaitingCount(snapshot, 'p', 'studio')).toBe(1);
   });
 
   it("leaves dismissed items out of their Session's row count, which still counts a genuinely open one", () => {

@@ -19,7 +19,7 @@ const RESUME_LABEL = 'Resume a paused Pane when you open it';
 const AUTO_PAUSE_LABEL = 'Pause idle Panes';
 
 /**
- * Resume-on-open (off by default) and auto-pause (on by default), with its two idle thresholds
+ * Resume-on-open and auto-pause (both on by default), with its two idle thresholds
  * under it: Panes in hours, chat tabs in minutes. Turning auto-pause off disables both fields but keeps their values.
  */
 export function PauseSettings({ persistence }: { persistence: SettingsPersistence }) {
@@ -38,7 +38,7 @@ export function PauseSettings({ persistence }: { persistence: SettingsPersistenc
       >
         <ImmediateToggle
           label={RESUME_LABEL}
-          value={config.resumePausedOnOpen === true}
+          value={config.resumePausedOnOpen !== false}
           onSave={(value) => persistence.saveConfig('resume-paused-on-open', { resumePausedOnOpen: value })}
         />
       </SettingRow>

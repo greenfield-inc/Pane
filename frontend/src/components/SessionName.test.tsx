@@ -26,6 +26,12 @@ describe('SessionName', () => {
     expect(html).toContain('Unread work');
   });
 
+  it('is bold while an agent there has stopped at a question, without reading as unread', () => {
+    const span = spanOf(renderToStaticMarkup(<SessionName name="Asks" session={{}} asks />));
+    expect(span).toContain('font-semibold');
+    expect(span).not.toContain('data-unread');
+  });
+
   it('is regular weight once read, and for a Session whose agent never replied', () => {
     for (const session of [{ readState: { clock: 2, viewed: 2, replied: 1 } }, {}]) {
       const span = spanOf(renderToStaticMarkup(<SessionName name="Read work" session={session} />));

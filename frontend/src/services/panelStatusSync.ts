@@ -10,6 +10,7 @@ export const panelStatusesSchema = boundary.array(boundary.object({
   sessionId: boundary.string,
   panelId: boundary.string,
   state: boundary.enumeration('blocked', 'working', 'idle', 'unknown'),
+  couldNotStart: boundary.optional(boundary.string),
 }));
 const statusSnapshotSchema = boundary.object({ success: boundary.literal(true), data: panelStatusesSchema });
 type PanelStatuses = ReturnType<typeof panelStatusesSchema.decode>;
@@ -74,7 +75,7 @@ export function subscribePanelStatus(source: PanelStatusSource = desktopStatusSo
     }
     const store = usePanelStore.getState();
     const prevState = store.agentStatus[data.panelId];
-    store.setAgentStatus(data.panelId, data.sessionId, data.state, data.reason);
+    store.setAgentStatus(data.panelId, data.sessionId, data.state, data.reason, data.couldNotStart);
     // Visible work before idle is a real turn. Startup, stray output and a plain command are not,
     // though they read as working while they print (#1028).
     if (data.state === 'idle' && data.workedVisibly) {
@@ -113,6 +114,7 @@ export function subscribePanelStatus(source: PanelStatusSource = desktopStatusSo
         // The snapshot carries no reason; keep only reasons from events seen during the read.
         const agentStatusReason = { ...state.agentStatusReason };
         const activityStatus = { ...state.activityStatus };
+        const couldNotStart = Object.fromEntries(Object.entries(state.couldNotStart).filter(([panelId]) => changedDuringRead.has(panelId)));
         for (const panelId of Object.keys(agentStatus)) {
           if (!changedDuringRead.has(panelId)) {
             delete agentStatus[panelId];
@@ -126,9 +128,10 @@ export function subscribePanelStatus(source: PanelStatusSource = desktopStatusSo
           deleted.delete(panel.panelId);
           agentStatus[panel.panelId] = panel.state;
           agentStatusSession[panel.panelId] = panel.sessionId;
+          if (panel.couldNotStart !== undefined) couldNotStart[panel.panelId] = panel.couldNotStart;
           activityStatus[panel.panelId] = panel.state === 'working' || panel.state === 'blocked' ? 'active' : 'idle';
         }
-        return { agentStatus, agentStatusSession, agentStatusReason, activityStatus, agentStatusSnapshotVersion: state.agentStatusSnapshotVersion + 1 };
+        return { agentStatus, agentStatusSession, agentStatusReason, couldNotStart, activityStatus, agentStatusSnapshotVersion: state.agentStatusSnapshotVersion + 1 };
       });
       for (const sessionId of new Set(Object.values(usePanelStore.getState().finishedWhileBusy))) markIfSettled(sessionId);
     } catch (error) {

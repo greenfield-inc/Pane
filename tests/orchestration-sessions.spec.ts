@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { installElectronApiMock, gotoApp } from './electronApiMock';
 import { holdTerminalLoading } from './heldTerminal';
-import { dismissStartupDialogs, dragSessionOntoTile, expectEvenRows, installSessionsFixture, layoutBox, paneFixture, ROW_MARK_VIEWS, rowMarkColumns, sessionFixture, sessionRowParts, triggerFixture, waitingApprovals, type UiPaneOverviewFixture, type UiSessionFixture } from './orchestrationSessionsFixture';
+import { dismissStartupDialogs, dragSessionOntoTile, expectEvenRows, installSessionsFixture, layoutBox, paneFixture, ROW_MARK_VIEWS, countColumns, sessionFixture, sessionRowParts, triggerFixture, waitingApprovals, type UiPaneOverviewFixture, type UiSessionFixture } from './orchestrationSessionsFixture';
 import type { JsonObject, JsonValue } from '../shared/validation/boundaryDecoder';
 import type { PanelActivationRequest, PanelLayoutNode, SessionPanelLayout, ToolPanel } from '../shared/types/panels';
 import type { TailnetMachine } from '../shared/types/workspaceAccess';
@@ -3962,7 +3962,7 @@ test('the compact rail reorders Sessions by drag, and the tree shows the same or
     await page.screenshot({ path: 'tmp/verify/session-reorder/03-rail-drop.png' });
   });
 
-  const railOrder = () => page.locator('[data-testid^="compact-orchestration-session-"]').evaluateAll(nodes => nodes.map(node => node.getAttribute('title')));
+  const railOrder = () => page.locator('[data-testid^="compact-orchestration-session-"]').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')?.replace('Open Session ', '')));
   await expect.poll(railOrder).toEqual(['Charlie', 'Alpha', 'Bravo', 'Delta']);
   await page.getByRole('button', { name: 'Expand sidebar', exact: true }).click();
   await expect.poll(() => listedSessions(page, 'orchestration-sessions-list')).toEqual(['Charlie', 'Alpha', 'Bravo', 'Delta']);
@@ -4003,7 +4003,7 @@ test('Alt+Up and Alt+Down move a focused Session one place and say where it went
   await railAlpha.focus();
   await page.keyboard.press('Alt+ArrowDown');
   await expect(railAlpha).toBeFocused();
-  await expect.poll(() => page.locator('[data-testid^="compact-orchestration-session-"]').evaluateAll(nodes => nodes.map(node => node.getAttribute('title'))))
+  await expect.poll(() => page.locator('[data-testid^="compact-orchestration-session-"]').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')?.replace('Open Session ', ''))))
     .toEqual(['Charlie', 'Delta', 'Bravo', 'Alpha']);
 });
 
@@ -4084,7 +4084,7 @@ test('a real mouse drag reorders, in the tree and in the rail', async ({ page })
 
   await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
   await page.getByTestId('compact-orchestration-session-c').dragTo(page.getByTestId('compact-orchestration-session-a'), { targetPosition: { x: 18, y: 2 } });
-  await expect.poll(() => page.locator('[data-testid^="compact-orchestration-session-"]').evaluateAll(nodes => nodes.map(node => node.getAttribute('title'))))
+  await expect.poll(() => page.locator('[data-testid^="compact-orchestration-session-"]').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')?.replace('Open Session ', ''))))
     .toEqual(['Charlie', 'Alpha', 'Delta', 'Bravo']);
 });
 
@@ -4228,7 +4228,7 @@ for (const profilesOn of [false, true]) {
       expect(await layoutBox(actions)).toEqual(slot);
       if (id === 'plans') expect(await layoutBox(row.getByTestId('session-approvals-count-button'))).toEqual(await layoutBox(row.getByTestId('session-approvals-count')));
       // Nothing sits under the … either: the name, spinner and count all end before it.
-      for (const part of [...parts.name, ...parts.spinner, ...parts.changed, ...parts.count]) {
+      for (const part of [...parts.name, ...parts.spinner, ...parts.count]) {
         expect(Number(part.x) + Number(part.width)).toBeLessThanOrEqual(slot.x);
       }
     }
@@ -4250,7 +4250,7 @@ for (const profilesOn of [false, true]) {
 }
 
 for (const { zoom, sidebar } of ROW_MARK_VIEWS) {
-  test(`one computer's Session rows line up their changed-profile dots and counts, and a row without a count keeps no space for one (zoom ${zoom}, sidebar ${sidebar})`, async ({ browser }, testInfo) => {
+  test(`one computer's Session rows line up their counts (zoom ${zoom}, sidebar ${sidebar})`, async ({ browser }, testInfo) => {
     const page = await browser.newPage({ viewport: { width: Math.round(1280 / zoom), height: Math.round(1000 / zoom) }, deviceScaleFactor: 2 * zoom });
     await page.addInitScript(width => localStorage.setItem('pane-sidebar-width', String(width)), sidebar);
     const at = '2026-09-16T12:00:00.000Z';
@@ -4281,25 +4281,21 @@ for (const { zoom, sidebar } of ROW_MARK_VIEWS) {
       const mockWindow = window as typeof window & { __paneTestElectronMock: { emitPanelAgentStatus: (panelId: string, sessionId: string, state: string, reason: string) => void } };
       mockWindow.__paneTestElectronMock.emitPanelAgentStatus('agent', 'p20', 'blocked', 'live_selection_menu');
     });
-    const rows = page.locator('[data-sidebar-row]').filter({ has: page.getByTestId('session-profile-changed') });
+    const rows = page.locator('[data-sidebar-row]').filter({ has: page.getByRole('button', { name: /Profile changed since this Session took it/ }) });
     await expect(rows).toHaveCount(7);
-    await expect(rows.filter({ hasText: 'Release notes' })).toContainText('1 needs input');
+    await expect(rows.filter({ hasText: 'Release notes' })).not.toContainText('input');
+    await expect(rows.filter({ hasText: 'Release notes' }).getByRole('button', { name: /One of its Panes has stopped at a question/ })).toBeVisible();
     await expect(rows.getByTestId('session-approvals-count')).toHaveText(['1', '12', '2']);
-    await expect(rows.getByTestId('session-approvals-ready-dot')).toHaveCount(1);
+    await expect(rows.getByRole('button', { name: /1 approval updated and ready again/ })).toHaveCount(1);
     await page.mouse.move(900, 600);
     await page.screenshot({ path: testInfo.outputPath('row-marks.png'), clip: { x: 0, y: 0, width: sidebar + 8, height: 800 } });
-    const { dots, dotsAlone, counts } = await rowMarkColumns(rows);
-    expect(dots).toHaveLength(5);
-    expect(new Set(dots), `dots at ${dots.join(', ')}`).toHaveProperty('size', 1);
-    // With no count, the dot takes the count's place at the end: no empty 18 px column and its 6 px gap.
-    expect(dotsAlone).toHaveLength(2);
-    for (const dot of dotsAlone) expect(dot - dots[0]).toBeCloseTo(18 + 6, 0);
-    expect(counts).toHaveLength(5);
+    const counts = await countColumns(rows);
+    expect(counts).toHaveLength(6);
     expect(new Set(counts), `counts at ${counts.join(', ')}`).toHaveProperty('size', 1);
-    // Hovering a row, which swaps its bolt for the …, moves no dot.
+    // Hovering a row, which swaps its bolt for the …, moves no count.
     for (const hovered of await rows.all()) {
       await hovered.hover({ position: { x: 60, y: 10 } });
-      expect(await rowMarkColumns(rows)).toEqual({ dots, dotsAlone, counts });
+      expect(await countColumns(rows)).toEqual(counts);
     }
     // On hover the badge becomes a button, in the same place.
     const wide = rows.filter({ hasText: 'Price import' });
@@ -5716,7 +5712,7 @@ for (const keys of JOURNEY_KEYS) {
     await expect(column).toBeVisible();
     const chatBox = page.getByRole('textbox', { name: 'Message Claude' });
     const columnTab = column.getByTestId('approval-tab').and(page.locator('[aria-selected="true"]'));
-    const row = (name: string) => page.getByRole('button', { name: `Open Session ${name}`, exact: true });
+    const row = (name: string) => page.getByRole('button', { name: new RegExp(`^Open Session ${name}`) });
 
     /**
      * Which regions carry a focus mark, read from what is drawn, not from class names: the sidebar
@@ -5955,7 +5951,7 @@ const profileCalls = (page: Page) => page.evaluate(() => {
 });
 
 for (const theme of ['light', 'night-owl']) {
-  test(`Switch profile switches at once with Undo, asks first across agents, and Reload clears the changed dot (T-63, J7, J8, ${theme})`, async ({ page }, testInfo) => {
+  test(`Switch profile switches at once with Undo, asks first across agents, and Reload clears its changed note (T-63, J7, J8, ${theme})`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1400, height: 900 });
     const profile = (ref: string, harness: string, hidden = false) => ({ ref, plugin: ref.split('/')[0], version: '1.0.0', harness, hidden });
     await installSessionsFixture(page, [
@@ -5975,8 +5971,8 @@ for (const theme of ['light', 'night-owl']) {
     const row = page.getByTestId('orchestration-session-plan');
     const shot = (name: string) => page.screenshot({ path: testInfo.outputPath(`${name}-${theme}.png`) });
 
-    // A changed profile shows the amber dot on the row and in the menu.
-    await expect(row.getByTestId('session-profile-changed')).toBeVisible();
+    // A changed profile is said by the row's label and in the menu.
+    await expect(row).toHaveAccessibleName(/Profile changed since this Session took it/);
     await row.click({ button: 'right' });
     const reload = page.getByTestId('session-reload-profile');
     await expect(reload).toContainText('Reload profile');
@@ -6038,7 +6034,7 @@ for (const theme of ['light', 'night-owl']) {
     await expect(page.getByRole('button', { name: 'Undo' })).toHaveCount(0);
 
     // Reload clears the changed mark; a Session with nothing new says "up to date".
-    await expect(row.getByTestId('session-profile-changed')).toHaveCount(0);
+    await expect(row).not.toHaveAccessibleName(/Profile changed/);
     const blog = page.getByTestId('orchestration-session-blog');
     await blog.click({ button: 'right' });
     await expect(page.getByTestId('session-reload-profile')).toContainText('up to date');
@@ -6107,6 +6103,51 @@ test('Switch and Reload profile work on the owner\'s other computer while the wi
   expect(await profileCalls(page)).toEqual([]);
 });
 
+// A note appearing or clearing must not remount the row's button, or keyboard focus drops to <body>.
+// The notes are in the row's name, so the tooltip doesn't describe the row too (read once, not twice).
+test('a Session row keeps keyboard focus when its profile note appears and clears, and says the note once', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await installSessionsFixture(page, [
+    { ...sessionFixture('plan', 'Session profiles plan', '', '', '2026-09-16T12:00:00.000Z'), agentProfile: { ref: 'greenfield/orchestrator', hash: 'h' } },
+  ], [], {
+    initialConfig: { chatTabsEnabled: true, sessionProfilesEnabled: true },
+    agentFarmProfiles: { profiles: [{ ref: 'greenfield/orchestrator', plugin: 'greenfield', version: '1.0.0', harness: 'claude', hidden: false }] },
+  });
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  const row = page.getByTestId('orchestration-session-plan');
+  const setChanged = (value: boolean) => page.evaluate((changed) => {
+    // SAFETY: installSessionsFixture adds this control before the app loads.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { setOrchestrationProfileChanged: (sessionId: string, value: boolean) => void } };
+    mockWindow.__paneTestElectronMock.setOrchestrationProfileChanged('plan', changed);
+  }, value);
+
+  await expect(row).toHaveAccessibleName('Open Session Session profiles plan');
+  await row.focus();
+  await expect(row).toBeFocused();
+  // Tags this button, so a remounted one (which wouldn't carry the tag) fails the checks below.
+  await row.evaluate(node => { node.dataset.sameNode = 'yes'; });
+
+  await setChanged(true);
+  await expect(row).toHaveAccessibleName(/Profile changed since this Session took it/);
+  await expect(row).toBeFocused();
+  await expect(row).toHaveAttribute('data-same-node', 'yes');
+
+  // Keyboard focus opens the tooltip; the note is in the name, so the tooltip isn't also the description.
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(row).toBeFocused();
+  await expect(page.getByTestId('row-note-profile-changed')).toBeVisible();
+  await expect(row).not.toHaveAttribute('aria-describedby', /.+/);
+  await expect(row).toHaveAccessibleDescription('');
+
+  await setChanged(false);
+  await expect(row).toHaveAccessibleName('Open Session Session profiles plan');
+  await expect(row).toBeFocused();
+  await expect(row).toHaveAttribute('data-same-node', 'yes');
+  await expect(page.getByTestId('row-note-profile-changed')).toHaveCount(0);
+});
+
 // Review F-10: another window turns Profiles off while a confirmation or an Undo waits.
 test('a waiting Switch confirmation and Undo go away when Profiles turns off (T-63 PR 4)', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
@@ -6162,7 +6203,7 @@ for (const theme of ['light', 'night-owl']) {
     await gotoApp(page);
     await dismissStartupDialogs(page);
     const row = page.getByTestId('orchestration-session-plan');
-    await expect(row.getByTestId('session-profile-changed')).toHaveCount(0);
+    await expect(row).not.toHaveAccessibleName(/Profile changed/);
     await row.click({ button: 'right' });
     const menu = page.getByRole('menu', { name: 'Session actions for Session profiles plan' });
     // Switch to chat carries a note under it (here, that the mock can't preview); only the item's start matters.
@@ -6176,7 +6217,7 @@ for (const theme of ['light', 'night-owl']) {
   });
 
   // T-83 P3: greenfield 0.1.0 removed most profiles; a Session that ran one asks the person to pick again.
-  test(`A Session whose profile is gone shows a red dot, can't Reload, and asks to pick a profile again (T-83 P3, ${theme})`, async ({ page }, testInfo) => {
+  test(`A Session whose profile is gone says so, can't Reload, and asks to pick a profile again (T-83 P3, ${theme})`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1400, height: 900 });
     await installSessionsFixture(page, [
       { ...sessionFixture('old', 'Ran a removed profile', '', '', '2026-09-16T12:00:00.000Z'), agentProfile: { ref: 'greenfield/implementer', hash: 'h' }, agentProfileGone: true },
@@ -6187,8 +6228,7 @@ for (const theme of ['light', 'night-owl']) {
     await gotoApp(page);
     await dismissStartupDialogs(page);
     const row = page.getByTestId('orchestration-session-old');
-    await expect(row.getByTestId('session-profile-gone')).toHaveAttribute('title', /Switch profile to pick one again/);
-    await expect(row.getByTestId('session-profile-changed')).toHaveCount(0);
+    await expect(row).toHaveAccessibleName(/Profile gone from Agent Farm: .*Switch profile to pick one again/);
     await row.screenshot({ path: testInfo.outputPath(`row-profile-gone-${theme}.png`) });
     await row.click({ button: 'right' });
     await expect(page.getByTestId('session-switch-profile-pick-again')).toHaveText('pick again');
@@ -6199,6 +6239,32 @@ for (const theme of ['light', 'night-owl']) {
     // aria-disabled keeps it focusable; a click does nothing.
     await reload.dispatchEvent('click');
     expect(await profileCalls(page)).toEqual([]);
+  });
+}
+
+// An approval that came back updated ("ready again") used to put a blue dot beside the count. The row's
+// tooltip and accessible name say it now, and the count's name counts it.
+for (const profilesOn of [false, true]) {
+  test(`an approval ready again shows no dot on its Session row; the tooltip says it, Profiles ${profilesOn ? 'on' : 'off'}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await installSessionsFixture(page, [
+      sessionFixture('reset', 'Company Reset', '', '', '2026-09-16T12:00:00.000Z'),
+    ], [], {
+      initialConfig: { chatTabsEnabled: true, sessionProfilesEnabled: profilesOn },
+      notifySnapshot: { settings: { ...DEFAULT_NOTIFY_SETTINGS }, history: [], items: [
+        { id: 'q-ready', ui: 'approve', title: 'Apply migration?', source: { name: 'checkout', agent: 'Claude', session: { id: 'reset', name: 'Company Reset' } }, state: 'waiting', createdAt: Date.now(), readyAgain: Date.now() },
+      ] },
+    });
+    await gotoApp(page);
+    await dismissStartupDialogs(page);
+    const row = page.getByTestId('orchestration-session-reset');
+    await expect(row.getByTestId('session-approvals-count')).toHaveText('1');
+    await expect(row.getByTestId('session-approvals-count')).toHaveAccessibleName('1 approval waiting, 1 ready again');
+    await expect(row.locator('.bg-status-info')).toHaveCount(0);
+    await expect(row).toHaveAccessibleName('Open Session Company Reset. 1 approval waiting for you. 1 approval updated and ready again');
+    await row.getByText('Company Reset').hover();
+    await expect(page.getByTestId('row-note-ready-again')).toHaveText('1 approval updated and ready again');
+    await page.screenshot({ path: testInfo.outputPath(`row-ready-again-${profilesOn ? 'profiles-on' : 'profiles-off'}.png`) });
   });
 }
 

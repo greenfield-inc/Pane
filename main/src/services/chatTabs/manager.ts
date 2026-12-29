@@ -145,6 +145,8 @@ interface Tab {
   /** The notice that stays up when the turn of the opening message ends. */
   noticeAfterOpening?: string;
   published?: AgentState;
+  /** Why the agent couldn't start, as last sent with `published`. */
+  publishedProblem?: string;
   /** A turn ran since the tab last read idle. Starting the agent reads as working too, and is not one. */
   worked?: boolean;
   launch?: ResolvedLaunch;
@@ -323,6 +325,12 @@ export class ChatTabManager {
     if (!state || this.isClosing(panelId)) return 'unknown';
     const tab = this.tab(panelId);
     return publishedState(this.snapshot(panelId, state, tab, 0), tab);
+  }
+
+  /** Why the tab's agent couldn't start, when that is what it is stopped on. */
+  startProblem(panelId: string): string | undefined {
+    const state = this.options.store.state(panelId);
+    return state && !this.isClosing(panelId) ? startProblemOf(this.snapshot(panelId, state, this.tab(panelId), 0)) : undefined;
   }
 
   /** What the tab's agent is doing, for `runpane workers`, without starting it. */
@@ -1886,9 +1894,11 @@ export class ChatTabManager {
     this.options.onView?.(view, answeredPermission);
     const agentState = publishedState(view, tab);
     if (view.status === 'working') tab.worked = true;
-    if (tab.published === agentState) return;
+    const couldNotStart = startProblemOf(view);
+    if (tab.published === agentState && tab.publishedProblem === couldNotStart) return;
     const previous = tab.published;
     tab.published = agentState;
+    tab.publishedProblem = couldNotStart;
     if (agentState === 'idle') this.saveRecentSoon(panelId, tab);
     const panel = this.options.store.panel(panelId);
     if (!panel) return;
@@ -1896,6 +1906,7 @@ export class ChatTabManager {
       panelId, sessionId: panel.sessionId, agentType: state.agent, state: agentState,
       reason: agentState === 'blocked' ? view.problem?.message ?? (view.questions.length ? 'Agent asked a question' : 'Agent asked for approval') : null,
       workedVisibly: agentState === 'idle' ? previous === 'working' && tab.worked === true : undefined,
+      ...(couldNotStart !== undefined && { couldNotStart }),
     };
     if (agentState === 'idle') tab.worked = false;
     // A turn that ended: whether it ended with text the person can read (unread Sessions, T-117).
@@ -1905,6 +1916,8 @@ export class ChatTabManager {
     const turnError = agentState === 'idle' ? tab.turnError : undefined;
     if (agentState === 'idle') tab.turnText = tab.turnError = tab.turnCutOff = undefined;
     this.options.send('panel:agentStatus', event);
+    // Still blocked, for another reason: only the sidebar tells the two apart.
+    if (previous === agentState) return;
     // The text itself stays on the host: viewers have it from the transcript.
     const quota = turnError instanceof ChatQuotaError ? { resetsAt: turnError.resetsAt } : undefined;
     this.announce({ ...event, turnText, turnCutOff, turnError: turnError?.message, quota });
@@ -1953,8 +1966,12 @@ export class ChatTabManager {
   }
 }
 
+function startProblemOf(view: ChatTabView): string | undefined {
+  return view.status === 'stopped' ? view.problem?.message : undefined;
+}
+
 function toAgentState(view: ChatTabView): AgentState {
-  if (view.status === 'blocked' || (view.status === 'stopped' && view.problem)) return 'blocked';
+  if (view.status === 'blocked' || startProblemOf(view) !== undefined) return 'blocked';
   if (view.status === 'working' || view.status === 'starting') return 'working';
   return view.status === 'idle' ? 'idle' : 'unknown';
 }
