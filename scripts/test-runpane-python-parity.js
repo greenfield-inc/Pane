@@ -285,7 +285,7 @@ sys.exit(main(${JSON.stringify(argv)}))
     `], options);
     for (const cli of [py, node]) {
       assert.equal(cli.status, 0, cli.stderr);
-      assert.equal(cli.stderr.trim(), json ? '' : warning);
+      assert.equal(cli.stderr.trim(), warning);
       if (json) assert.deepEqual(JSON.parse(cli.stdout), result);
       else assert.equal(cli.stdout.trim(), 'Opened browser panel t1 in pane p1 (split): file:///work/page/index.html');
     }

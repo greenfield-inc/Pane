@@ -3646,8 +3646,8 @@ export async function runPanelsOpen(parsed: ParsedArgs): Promise<number> {
   } else {
     const target = result.url ?? result.filePath ?? result.title;
     console.log(`${result.reused ? 'Reused' : 'Opened'} ${result.type} panel ${result.panelId} in pane ${result.paneId} (${result.placement}): ${target}`);
-    for (const line of panelOpenWarningLines(result.warnings)) console.error(line);
   }
+  for (const line of panelOpenWarningLines(result.warnings)) console.error(line);
 
   return 0;
 }

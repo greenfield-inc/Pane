@@ -2,7 +2,8 @@ import fsp from 'fs/promises';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { cssReferences } from './css';
-import { inside, probe, readInside } from './safeRead';
+import { probe, readInside } from './safeRead';
+import { withTimeoutFallback } from '../../utils/withTimeout';
 import { htmlParts, MAX_HTML_TAGS, srcsetCandidates } from '../../../../shared/utils/html';
 import type { RunpanePanelOpenWarning } from '../../../../shared/types/runpaneOrchestration';
 
@@ -22,9 +23,11 @@ const MAX_FILES = 50;
 const MAX_REFERENCES = 5_000;
 const MAX_PROBES = 1_000;
 const MAX_CSS_TOKENS = 1_000_000;
+const SCAN_MS = 500;
 
 /** Attributes whose value is one URL. */
 const URL_ATTRIBUTES = new Set(['src', 'href', 'poster', 'xlink:href']);
+const RESOURCE_RELS = new Set(['stylesheet', 'icon', 'apple-touch-icon', 'apple-touch-icon-precomposed', 'mask-icon', 'preload', 'modulepreload', 'prefetch', 'manifest']);
 
 /** A reference as a browser reads it against `base`: the local file it names, or undefined (remote, an anchor, unreadable). */
 export function localReference(rawRef: string, base: string): string | undefined {
@@ -53,11 +56,24 @@ export function localReference(rawRef: string, base: string): string | undefined
 /** Inspect a page and one level of linked stylesheets using the host's file boundary. */
 export async function filesOutsidePageFolder(pagePath: string): Promise<string[]> {
   if (!/\.html?$/i.test(pagePath)) return [];
+  const outside: string[] = [];
+  const controller = new AbortController();
+  try {
+    await withTimeoutFallback(scanPage(pagePath, outside, controller.signal), SCAN_MS, undefined);
+  } finally {
+    // A stalled filesystem call can finish later. Stop the scan before handing back its findings.
+    controller.abort();
+  }
+  return outside;
+}
+
+async function scanPage(pagePath: string, outside: string[], signal: AbortSignal): Promise<void> {
+  const deadline = performance.now() + SCAN_MS;
   const folder = path.dirname(path.resolve(pagePath));
   const root = await fsp.realpath(folder).catch(() => undefined);
-  if (!root) return [];
-  const page = await readInside(await probe(pagePath, root), root, PAGE_READ_LIMIT_BYTES);
-  if ('refused' in page) return [];
+  if (!root || signal.aborted) return;
+  const page = await readInside(await probe(pagePath, root, signal), root, PAGE_READ_LIMIT_BYTES, { signal });
+  if ('refused' in page || signal.aborted) return;
   const html = page.bytes.toString('utf8');
   const found = new Set<string>();
   const sheets = new Set<string>();
@@ -87,17 +103,18 @@ export async function filesOutsidePageFolder(pagePath: string): Promise<string[]
     for (const reference of scan.references) add(reference.value, against);
   };
   for (const part of parts) {
-    if (references >= MAX_REFERENCES) break;
+    if (references >= MAX_REFERENCES || performance.now() >= deadline) break;
     if (part.kind === 'style') {
       addCss(html.slice(part.bodyStart, part.bodyEnd), base);
       continue;
     }
     if (part.name === 'base') continue;
     const rel = (part.attributes.find(entry => entry.name === 'rel')?.value ?? '').toLowerCase().split(/\s+/);
+    if (part.name === 'link' && !rel.some(value => RESOURCE_RELS.has(value))) continue;
     for (const entry of part.attributes) {
       if (entry.value === undefined) continue;
       if ((part.name === 'a' || part.name === 'area') && (entry.name === 'href' || entry.name === 'xlink:href')) continue;
-      if (URL_ATTRIBUTES.has(entry.name)) {
+      if (URL_ATTRIBUTES.has(entry.name) || (part.name === 'object' && entry.name === 'data')) {
         const file = add(entry.value);
         if (file && part.name === 'link' && entry.name === 'href' && rel.includes('stylesheet')) sheets.add(file);
       } else if (entry.name === 'srcset') {
@@ -108,32 +125,27 @@ export async function filesOutsidePageFolder(pagePath: string): Promise<string[]
     }
   }
   // The set also visits URLs added by linked sheets. Only HTML links enter sheets.
-  const outside: string[] = [];
   let probes = 0;
   let sheetCount = 0;
   let sheetBytesLeft = PAGE_READ_LIMIT_BYTES;
   for (const file of found) {
-    if (outside.length >= MAX_FILES) break;
-    if (!inside(folder, file) && !inside(root, file)) {
-      outside.push(file);
-      continue;
-    }
-    if (probes >= MAX_PROBES) continue;
+    if (outside.length >= MAX_FILES || probes >= MAX_PROBES || performance.now() >= deadline) break;
     probes++;
-    const asset = await probe(file, root);
+    const asset = await probe(file, root, signal);
+    if (signal.aborted) return;
     if (asset.state === 'outside') {
       outside.push(file);
       continue;
     }
     if (!sheets.has(file) || sheetCount >= MAX_SHEETS || sheetBytesLeft <= 0 || cssTokens >= MAX_CSS_TOKENS) continue;
     sheetCount++;
-    const sheet = await readInside(asset, root, Math.min(SHEET_READ_LIMIT_BYTES, sheetBytesLeft));
+    const sheet = await readInside(asset, root, Math.min(SHEET_READ_LIMIT_BYTES, sheetBytesLeft), { signal });
+    if (signal.aborted) return;
     if ('bytes' in sheet) {
       sheetBytesLeft -= sheet.bytes.length;
       addCss(sheet.bytes.toString('utf8'), pathToFileURL(file).href);
     }
   }
-  return outside;
 }
 
 /** The `panels open` warning for a page, or undefined when everything it names is inside its folder. */

@@ -1,5 +1,6 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import fs from 'fs';
+import fsp from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { pathToFileURL } from 'url';
@@ -47,10 +48,14 @@ describe('filesOutsidePageFolder', () => {
       <img src="../shared/a.png" srcset="assets/ok.png 1x, ../shared/b.png 2x">
       <a href="../../notes.html" style="background: url('../shared/bg.png')"><img src="../shared/icon.png"></a>
       <svg><image href="../shared/art.svg"/></svg>
+      <object data="../shared/diagram.svg"></object>
+      <embed src="../shared/file.pdf">
       <style>body { background: url("../shared/c.png") }</style>`);
     const shared = (name: string) => path.join(work, 'shared', name);
     expect((await filesOutsidePageFolder(pagePath)).sort()).toEqual([
       shared('art.svg'),
+      shared('diagram.svg'),
+      shared('file.pdf'),
       shared('icon.png'),
       shared('a.png'),
       shared('app.js'),
@@ -66,8 +71,50 @@ describe('filesOutsidePageFolder', () => {
   });
 
   it('ignores destinations that load only when the person follows a link', async () => {
-    const { page: pagePath } = page('<a href="../index.html">Home</a><map><area href="../detail.html"></map>');
+    const { page: pagePath } = page(`
+      <a href="../index.html">Home</a><map><area href="../detail.html"></map>
+      <link rel="canonical" href="../index.html">
+      <link rel="alternate" href="../feed.xml">
+      <link rel="next" href="../next.html">`);
     expect(await outsidePageFolderWarning(pagePath)).toBeUndefined();
+  });
+
+  it('skips nested template content and keeps resource links after the template', async () => {
+    const { page: pagePath, work } = page(`
+      <template><base href="../"><img src="../unused.png">
+        <template><style>p { background: url(../ignored.png) }</style></template>
+        <script>const text = "</template>"</script><img src="../still-unused.png">
+      </TEMPLATE>
+      <link rel="shortcut ICON" href="../logo.ico">
+      <link rel="preload" as="image" href="../cover.png">
+      <img src="inside.png">`);
+    expect(await filesOutsidePageFolder(pagePath)).toEqual([path.join(work, 'logo.ico'), path.join(work, 'cover.png')]);
+  });
+
+  it('keeps earlier warnings when a later file check stalls', async () => {
+    const { page: pagePath, work } = page('<img src="../first.png"><img src="slow.png"><img src="../last.png">');
+    const realpath = fsp.realpath;
+    const started = Promise.withResolvers<void>();
+    const slow = Promise.withResolvers<string>();
+    const lookup = vi.spyOn(fsp, 'realpath').mockImplementation(async file => {
+      if (file === path.join(work, 'page', 'slow.png')) {
+        started.resolve();
+        return slow.promise;
+      }
+      return realpath(file);
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    try {
+      const warning = outsidePageFolderWarning(pagePath);
+      await started.promise;
+      await vi.advanceTimersByTimeAsync(500);
+      expect((await warning)?.files).toEqual([path.join(work, 'first.png')]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      slow.resolve(path.join(work, 'page', 'slow.png'));
+      lookup.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it('checks absolute file URLs without their query or fragment', async () => {
@@ -127,6 +174,12 @@ describe('filesOutsidePageFolder', () => {
     });
     fs.symlinkSync(path.join(work, 'shared'), path.join(work, 'page', 'link'), 'junction');
     expect(await filesOutsidePageFolder(pagePath)).toEqual([path.join(work, 'page', 'link', 'style.css')]);
+  });
+
+  it('allows a sibling directory link that resolves back inside the page folder', async () => {
+    const { page: pagePath, work } = page('<img src="../alias/logo.png">', { 'page/logo.png': 'x' });
+    fs.symlinkSync(path.join(work, 'page'), path.join(work, 'alias'), 'junction');
+    expect(await outsidePageFolderWarning(pagePath)).toBeUndefined();
   });
 
   it('checks only HTML pages, and a missing page has nothing', async () => {

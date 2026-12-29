@@ -93,6 +93,7 @@ export interface HtmlScan {
 export function htmlParts(html: string, tagLimit = Number.POSITIVE_INFINITY): HtmlScan {
   const parts: HtmlPart[] = [];
   let tags = 0;
+  let templateDepth = 0;
   let index = html.indexOf('<');
   while (index >= 0 && index < html.length) {
     let next = index + 1;
@@ -103,21 +104,28 @@ export function htmlParts(html: string, tagLimit = Number.POSITIVE_INFINITY): Ht
       // A doctype, CDATA or processing instruction: a bogus comment to the next ">".
       const close = html.indexOf('>', index + 2);
       next = close < 0 ? html.length : close + 1;
+    } else if (templateDepth && html[index + 1] === '/') {
+      const closing = startTag(html, index + 1);
+      if (!closing) break;
+      if (closing.name === 'template') templateDepth--;
+      next = closing.end;
     } else if (isLetter(html[index + 1])) {
       if (++tags > tagLimit) return { parts, truncated: true };
       const tag = startTag(html, index);
       if (!tag) break;
       next = tag.end;
+      if (tag.name === 'template') templateDepth++;
+      // Still consume raw text inside templates so a script string cannot end the template.
       if (tag.name === 'style' || RAW_TEXT.has(tag.name)) {
         const close = new RegExp(`</${tag.name}[\\s/>]`, 'ig');
         close.lastIndex = tag.end;
         const found = close.exec(html);
         const bodyEnd = found ? found.index : html.length;
         next = found ? html.indexOf('>', found.index) + 1 || html.length : html.length;
-        if (tag.name === 'style') parts.push({ kind: 'style', start: index, end: next, bodyStart: tag.end, bodyEnd, attributes: tag.attributes });
-        // A <script src> or <iframe src> names a file in its start tag; its body is never read.
-        else if (tag.attributes.some(attribute => REFERENCE_ATTRIBUTES.has(attribute.name))) parts.push({ kind: 'tag', name: tag.name, start: index, end: tag.end, attributes: tag.attributes });
-      } else if (tag.attributes.some(attribute => REFERENCE_ATTRIBUTES.has(attribute.name))) {
+        if (!templateDepth && tag.name === 'style') parts.push({ kind: 'style', start: index, end: next, bodyStart: tag.end, bodyEnd, attributes: tag.attributes });
+      }
+      if (!templateDepth && tag.name !== 'style' && tag.attributes.some(attribute =>
+        REFERENCE_ATTRIBUTES.has(attribute.name) || (tag.name === 'object' && attribute.name === 'data'))) {
         parts.push({ kind: 'tag', name: tag.name, start: index, end: tag.end, attributes: tag.attributes });
       }
     }

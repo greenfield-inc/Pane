@@ -1299,8 +1299,8 @@ def run_panels_open(parsed: Any) -> int:
         target = result.get("url") or result.get("filePath") or result.get("title")
         action = "Reused" if result.get("reused") else "Opened"
         print(f"{action} {result.get('type')} panel {result.get('panelId')} in pane {result.get('paneId')} ({result.get('placement')}): {target}")
-        for line in panel_open_warning_lines(result.get("warnings")):
-            print(line, file=sys.stderr)
+    for line in panel_open_warning_lines(result.get("warnings")):
+        print(line, file=sys.stderr)
     return 0
 
 
