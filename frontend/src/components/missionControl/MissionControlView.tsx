@@ -3,6 +3,10 @@ import {
   ArrowRight, CheckSquare, ChevronDown, ChevronRight, LayoutGrid,
   RefreshCw, Settings2, Square, X,
 } from 'lucide-react';
+import { useAttentionInboxStore } from '../../stores/attentionInboxStore';
+import { sessionWaitingCount, useNotifyStore } from '../../stores/notifyStore';
+import { buildBoardCards, groupBoardCards, type MissionControlBoardCardModel } from '../../utils/missionControlBoard';
+import { MissionControlBoard } from './MissionControlBoard';
 import { API } from '../../utils/api';
 import { panelApi } from '../../services/panelApi';
 import { usePanelStore } from '../../stores/panelStore';
@@ -29,6 +33,7 @@ import type {
   MissionControlAgentPanel,
   MissionControlDensity,
   MissionControlGrouping,
+  MissionControlLayout,
   MissionControlSnapshot,
   MissionControlTileModel,
 } from '../../../../shared/types/missionControl';
@@ -56,6 +61,16 @@ const GROUPING_LABELS = {
 
 const GROUPING_VALUES: readonly MissionControlGrouping[] = ['project', 'status', 'agent', 'none'];
 
+const LAYOUT_LABELS = {
+  grid: 'Grid',
+  board: 'Board',
+} satisfies Record<MissionControlLayout, string>;
+
+const LAYOUT_VALUES: readonly MissionControlLayout[] = ['grid', 'board'];
+
+/** Pane Chat is listed among the agents but is not a feature Pane with work to track. */
+const BOARD_EXCLUDED_SESSION_IDS: ReadonlySet<string> = new Set([PANE_CHAT_SESSION_ID]);
+
 /**
  * Above this many tiles, "all live" is refused: each live tile is a real xterm
  * instance with its own output subscription, and the DOM renderer's cost grows
@@ -77,9 +92,12 @@ const COLLAPSED_GROUPS_KEY = 'pane.missionControl.collapsedGroups';
 const SEND_ESCAPE_KEY = 'pane.missionControl.sendEscape';
 const GROUPING_KEY = 'pane.missionControl.grouping';
 const DENSITY_KEY = 'pane.missionControl.density';
+const LAYOUT_KEY = 'pane.missionControl.layout';
 
 const groupingSchema = boundary.enumeration('project', 'status', 'agent', 'none');
 const densitySchema = boundary.enumeration(1, 2, 3, 4);
+const layoutSchema = boundary.enumeration('grid', 'board');
+const projectNamesSchema = boundary.array(boundary.object({ id: boundary.number, name: boundary.string }));
 const collapsedGroupsSchema = boundary.array(boundary.string);
 
 /**
@@ -256,6 +274,12 @@ export function MissionControlView() {
   const [error, setError] = useState<string | null>(null);
   const [grouping, setGrouping] = usePersistedOption(GROUPING_KEY, 'project', groupingSchema);
   const [density, setDensity] = usePersistedOption(DENSITY_KEY, 3, densitySchema);
+  const [layout, setLayout] = usePersistedOption<MissionControlLayout>(LAYOUT_KEY, 'grid', layoutSchema);
+  const isBoard = layout === 'board';
+  /** The board card whose agent screen is showing (hovered or keyboard-focused). */
+  const [previewSessionId, setPreviewSessionId] = useState<string | null>(null);
+  /** Project names for the board's cards; agents carry their own, Panes without one do not. */
+  const [projectNames, setProjectNames] = useState<ReadonlyMap<number, string>>(new Map());
   const [liveTileId, setLiveTileId] = useState<string | null>(null);
   const [liveAll, setLiveAll] = useState(false);
   /** Panel currently open in the full-size interactive view, if any. */
@@ -298,6 +322,10 @@ export function MissionControlView() {
   const [gridHeight, setGridHeight] = useState(0);
 
   const agentStatus = usePanelStore(state => state.agentStatus);
+  const agentStatusSession = usePanelStore(state => state.agentStatusSession);
+  const sessions = useSessionStore(state => state.sessions);
+  const inboxMembers = useAttentionInboxStore(state => state.members);
+  const notifySnapshot = useNotifyStore(state => state.snapshot);
   const setActiveSession = useSessionStore(state => state.setActiveSession);
   const setActivePanelInStore = usePanelStore(state => state.setActivePanel);
   const removePanel = usePanelStore(state => state.removePanel);
@@ -427,7 +455,8 @@ export function MissionControlView() {
   );
 
   const canLiveAll = agents.length <= MAX_LIVE_ALL_TILES;
-  const liveAllActive = liveAll && canLiveAll;
+  // The board shows one terminal at most, on hover.
+  const liveAllActive = liveAll && canLiveAll && !isBoard;
 
   /**
    * Tile models, reusing the previous object wherever nothing on a tile moved.
@@ -445,6 +474,33 @@ export function MissionControlView() {
   useLayoutEffect(() => { tilesRef.current = tiles; }, [tiles]);
 
   const groups = useMemo(() => groupMissionControlTiles(tiles, grouping), [tiles, grouping]);
+
+  useEffect(() => {
+    if (!isBoard) return;
+    let cancelled = false;
+    API.projects.getAll()
+      .then(response => {
+        if (cancelled || !response.success || !response.data) return;
+        const projects = decodeBoundary(response.data, projectNamesSchema);
+        setProjectNames(new Map(projects.map(project => [project.id, project.name])));
+      })
+      .catch(() => {
+        // Cards still render without a project name.
+      });
+    return () => { cancelled = true; };
+  }, [isBoard]);
+
+  const boardCards = useMemo(() => (isBoard ? buildBoardCards({
+    sessions,
+    tiles,
+    agentStatus,
+    agentStatusSession,
+    inboxMembers,
+    waitingApprovals: sessionId => sessionWaitingCount(notifySnapshot, sessionId),
+    projectNames,
+    excludedSessionIds: BOARD_EXCLUDED_SESSION_IDS,
+  }) : []), [isBoard, sessions, tiles, agentStatus, agentStatusSession, inboxMembers, notifySnapshot, projectNames]);
+  const boardColumns = useMemo(() => groupBoardCards(boardCards), [boardCards]);
 
   const collapsedGroups = useMemo(() => new Set(collapsedGroupKeys), [collapsedGroupKeys]);
 
@@ -484,18 +540,31 @@ export function MissionControlView() {
     return tilesInOrder;
   }, [displayedGroups, collapsedGroups]);
 
+  /**
+   * The tiles whose snapshots are worth polling. On the board that is each
+   * card's preview agent, in board order, so a hover shows the screen at once.
+   */
+  const polledTiles = useMemo(() => {
+    if (!isBoard) return visibleTiles;
+    const previews: MissionControlTileModel[] = [];
+    for (const card of Object.values(boardColumns).flat()) {
+      if (card.previewTile) previews.push(card.previewTile);
+    }
+    return previews;
+  }, [isBoard, visibleTiles, boardColumns]);
+
   const panelIds = useMemo(() => {
     const ids: string[] = [];
     // The tile being typed into always makes the batch: it needs the PTY
     // dimensions that ride with a snapshot, and losing them would unmount its
     // terminal mid-keystroke once the grid grows past the cap.
     if (focusedPanelId) ids.push(focusedPanelId);
-    for (const tile of visibleTiles) {
+    for (const tile of polledTiles) {
       if (ids.length >= MAX_MISSION_CONTROL_SNAPSHOT_PANELS) break;
       if (tile.panelId !== focusedPanelId) ids.push(tile.panelId);
     }
     return ids;
-  }, [visibleTiles, focusedPanelId]);
+  }, [polledTiles, focusedPanelId]);
   // Sorted: the set is what the poll depends on, but `groups` reorders on any
   // status change, and an order-sensitive key restarted the interval on
   // ordinary churn.
@@ -694,6 +763,38 @@ export function MissionControlView() {
     void handleOpen(tile);
   }, [handleOpen]);
 
+  // --- Board ---
+
+  // The board has no keyboard focus into a terminal; leaving the grid gives
+  // the keyboard back.
+  useEffect(() => {
+    if (!isBoard) setPreviewSessionId(null);
+    else setFocusedPanelId(null);
+  }, [isBoard]);
+
+  const handleBoardHoverStart = useCallback((card: MissionControlBoardCardModel) => {
+    setPreviewSessionId(card.sessionId);
+    window.clearTimeout(promoteTimerRef.current);
+    const panelId = card.previewTile?.panelId;
+    if (panelId) promoteTimerRef.current = window.setTimeout(() => setLiveTileId(panelId), PROMOTE_DELAY_MS);
+  }, []);
+
+  const handleBoardHoverEnd = useCallback((card: MissionControlBoardCardModel) => {
+    window.clearTimeout(promoteTimerRef.current);
+    setPreviewSessionId(current => (current === card.sessionId ? null : current));
+    setLiveTileId(current => (current === card.previewTile?.panelId ? null : current));
+  }, []);
+
+  /** Open the Pane: on its most urgent agent when it has one, else wherever it was left. */
+  const handleBoardOpen = useCallback((card: MissionControlBoardCardModel) => {
+    if (card.previewTile) {
+      void handleOpen(card.previewTile);
+      return;
+    }
+    setLiveTileId(null);
+    void setActiveSession(card.sessionId).then(() => navigateToSessions());
+  }, [handleOpen, setActiveSession, navigateToSessions]);
+
   // --- Keyboard navigation ---
 
   const registerTileElement = useCallback((panelId: string, element: HTMLElement | null) => {
@@ -739,7 +840,8 @@ export function MissionControlView() {
     if (activeView !== 'mission-control') return;
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (focusedPanelId || pendingClose) return;
+      // The board's cards are buttons: Tab and Enter already reach them.
+      if (isBoard || focusedPanelId || pendingClose) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
 
       // SAFETY: The registered DOM-event source establishes this target shape.
@@ -783,7 +885,7 @@ export function MissionControlView() {
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [
-    activeView, focusedPanelId, pendingClose, visibleTiles, selectedPanelId,
+    activeView, isBoard, focusedPanelId, pendingClose, visibleTiles, selectedPanelId,
     columns, selectTile, handleFocusAgent, jumpToNextBlocked,
   ]);
 
@@ -855,7 +957,9 @@ export function MissionControlView() {
           <LayoutGrid className="h-4 w-4 flex-shrink-0 text-text-tertiary" aria-hidden="true" />
           <h1 className="truncate text-sm font-medium text-text-primary">Mission Control</h1>
           <span className="text-[11px] text-text-tertiary">
-            {tiles.length} {tiles.length === 1 ? 'agent' : 'agents'}
+            {isBoard
+              ? `${boardCards.length} ${boardCards.length === 1 ? 'Pane' : 'Panes'}`
+              : `${tiles.length} ${tiles.length === 1 ? 'agent' : 'agents'}`}
           </span>
 
           {/*
@@ -887,23 +991,36 @@ export function MissionControlView() {
 
         <div className="ml-auto flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
           <SegmentedControl
-            legend="Group agents by"
-            label="Group"
-            options={GROUPING_VALUES}
-            value={grouping}
-            onChange={setGrouping}
-            render={value => GROUPING_LABELS[value]}
+            legend="Layout"
+            label="Layout"
+            options={LAYOUT_VALUES}
+            value={layout}
+            onChange={setLayout}
+            render={value => LAYOUT_LABELS[value]}
           />
 
-          <SegmentedControl
-            legend="Tiles per row"
-            label="Columns"
-            options={DENSITY_OPTIONS}
-            value={density}
-            onChange={setDensity}
-            render={option => `${option}×`}
-            optionLabel={option => `${option} tiles per row`}
-          />
+          {!isBoard && (
+            <>
+              <SegmentedControl
+                legend="Group agents by"
+                label="Group"
+                options={GROUPING_VALUES}
+                value={grouping}
+                onChange={setGrouping}
+                render={value => GROUPING_LABELS[value]}
+              />
+
+              <SegmentedControl
+                legend="Tiles per row"
+                label="Columns"
+                options={DENSITY_OPTIONS}
+                value={density}
+                onChange={setDensity}
+                render={option => `${option}×`}
+                optionLabel={option => `${option} tiles per row`}
+              />
+            </>
+          )}
 
           {/*
             Group and Columns are changed constantly and stay on the bar; these
@@ -944,7 +1061,16 @@ export function MissionControlView() {
           </div>
         ) : <SkeletonSwap loading={loading} skeleton={
           <MissionControlSkeleton columns={fitColumns(density, gridWidth, tileWidth, density)} fontFamily={terminalFontFamily} grouped={grouping !== 'none'} />
-        }>{tiles.length === 0 ? (
+        }>{isBoard ? (
+          <MissionControlBoard
+            columns={boardColumns}
+            previewSessionId={previewSessionId}
+            livePanelId={liveTileId}
+            onHoverStart={handleBoardHoverStart}
+            onHoverEnd={handleBoardHoverEnd}
+            onOpen={handleBoardOpen}
+          />
+        ) : tiles.length === 0 ? (
           <div className="flex h-full items-center justify-center px-6 text-center text-sm text-text-secondary">
             No agent panes yet. Start Claude or Codex in a session and it will appear here.
           </div>
