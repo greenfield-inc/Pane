@@ -49,7 +49,7 @@ export function usePairing(onPaired?: () => void) {
       const late = fullAccessRefusal('phone', [link.computerId, ...(preview?.group.map(member => member.id) ?? [])], tokenAccess(computer.token), before);
       if (late) throw late;
       onPaired?.();
-      await addHosts(linked, computer);
+      await addHosts(linked, computer, preview?.group.map(member => member.id));
       if (isPersonal) void linkWithSavedComputers(computer, linked, mine).catch((error: unknown) => console.info('[relay] linking failed', error));
       return computer;
     },

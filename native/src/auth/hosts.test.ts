@@ -47,8 +47,8 @@ describe('saved hosts', () => {
   it('replaces the old pairing when the same host is paired again', () => {
     const repaired = profile('Office', 'https://office.tail1234.ts.net', 'token-office-cccccccc');
     const hosts = addHost(addHost(EMPTY_HOSTS, office), repaired);
-    expect(hosts.profiles).toEqual([repaired]);
-    expect(hosts.activeId).toBe(repaired.id);
+    expect(hosts.profiles).toEqual([{ ...repaired, id: office.id }]);
+    expect(hosts.activeId).toBe(office.id);
   });
 
   it('adds the computers a pairing brings along without replacing ones the phone already saved', () => {

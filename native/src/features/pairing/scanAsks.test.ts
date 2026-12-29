@@ -72,6 +72,24 @@ it('asks before a scanned code links this phoneâ€™s computers with someone elseâ
   expect(phone.paired).toEqual([]);
 });
 
+it('ignores the next frames after Cancel, then accepts the same code on the same camera', async () => {
+  const { camera, prompt } = await scan(LINK);
+  const now = vi.spyOn(Date, 'now').mockReturnValue(10_000);
+  try {
+    (button(prompt!(), 'relay-pair-cancel')?.props.onPress as () => void)();
+    const view = camera().find(element => element.type === 'CameraView' as never);
+    const read = view?.props.onBarcodeScanned as (result: { data: string }) => void;
+    read({ data: LINK });
+    expect(camera().some(element => element.type === 'CameraView' as never)).toBe(true);
+    now.mockReturnValue(13_000);
+    read({ data: LINK });
+    expect(camera().find(element => element.type === RelayPairPrompt as never)?.props.code).toBe(LINK);
+    expect(phone.paired).toEqual([]);
+  } finally {
+    now.mockRestore();
+  }
+});
+
 it('asks before a scanned code connects through another relay', async () => {
   const { prompt } = await scan(LINK.replace('runpane.net', 'relay.test'));
   expect(textOf(button(prompt!(), 'relay-pair-domain'))).toContain('relay.test');

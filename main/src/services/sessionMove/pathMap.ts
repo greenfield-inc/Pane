@@ -129,7 +129,12 @@ function readShellWord(text: string, from: number): ShellWord | undefined {
       let close = index + 1;
       let quoted = '';
       while (close < text.length && text[close] !== '"') {
-        if (text[close] === '\\' && close + 1 < text.length) { quoted += text[close + 1]; close += 2; } else {
+        // Inside double quotes a backslash is literal except before these five characters.
+        const next = text[close + 1];
+        if (text[close] === '\\' && next && /["\\$`\n]/.test(next)) {
+          if (next !== '\n') quoted += next;
+          close += 2;
+        } else {
           expands ||= /[$`!]/.test(text[close]);
           quoted += text[close];
           close += 1;
@@ -160,11 +165,13 @@ const BARE_WORD = /^[\w./:@%+=,-]+$/;
  * only paths that need no quotes and otherwise stays as it was. Moves run between macOS and Linux, so
  * the quoting is POSIX.
  */
-export function rewriteLaunchCommand(map: PathMap, command: string): string {
+export function rewriteLaunchCommand(map: PathMap, command: string, onUnmovedPath?: () => void): string {
   const bareMap: PathMap = { entries: map.entries.filter(entry => BARE_WORD.test(entry.to)) };
   const unquoted = (text: string) => {
     const moved = rewriteText(map, text);
-    return moved === rewriteText(bareMap, text) ? moved : text;
+    if (moved === rewriteText(bareMap, text)) return moved;
+    onUnmovedPath?.();
+    return text;
   };
   let moved = '';
   let at = 0;

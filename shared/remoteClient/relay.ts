@@ -234,6 +234,7 @@ export function withNewProfiles<T extends RemotePaneConnectionProfile>(saved: re
   for (const profile of added) {
     const at = profiles.findIndex(known => known.id === profile.id || known.baseUrl === profile.baseUrl);
     if (at < 0) profiles.push(profile);
+    else if (profile.isPersonal === false) profiles[at] = { ...profiles[at], isPersonal: false };
     else if (tokenAccess(profiles[at]?.token ?? '') === 'read' && (tokenAccess(profile.token) !== 'read' || profiles[at]?.relay?.sharedBy === profile.relay?.sharedBy)) profiles[at] = profile;
   }
   return profiles;

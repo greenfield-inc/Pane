@@ -795,6 +795,19 @@ describe('MoveImporter after a restart (F-10, J9)', () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
+  it('warns once before moving a tab whose glob must keep the source path', async () => {
+    process.env.PANE_DIR = path.join(root, 'pane dir');
+    const owner = ownerWithAgent();
+    const move = manifest(newMoveId(), [owner]);
+    const command = `ls ${move.sessionFolder.root}/*.md`;
+    owner.tabs[0].state = { launchCommand: command, initialCommand: command };
+    const importer = targetMachine(path.join(root, 'target')).restart();
+    const { checks } = await importer.preflight(move);
+    expect(checks.filter(check => check.level === 'warning')).toMatchObject([
+      { title: 'A path in "Orchestrator" will still point to A' },
+    ]);
+  });
+
   // T-110 review F-11: a restore replays the stored command with --resume, and its --snapshot wins over Agent Farm's record.
   // A Session moves only between macOS and Linux (the target's preflight refuses Windows), so this test's POSIX paths aren't run there.
   it.skipIf(process.platform === 'win32')('points a link-line tab\'s stored --snapshot at the moved Session folder, so its restore there reads the moved snapshot', async () => {

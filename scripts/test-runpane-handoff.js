@@ -1154,7 +1154,7 @@ test('a session file\'s name is only ever a name to look for on the other machin
   const f = fixture(t); fs.writeFileSync(path.join(f.root, 'note.md'), filled());
   receiver(f, { sender: { agentType: 'codex', resumeId: SENDER, resumeSource: 'agent' } });
   claudeSession(f);
-  const name = `rollout-Sam's notes [draft]-${SENDER}.jsonl`;
+  const name = `rollout-Sam's notes (draft) & QA-${SENDER}.jsonl`;
   const sessions = path.join(f.env.HOME, '.codex', 'sessions', '2026');
   f.env.CODEX_HOME = path.join(f.env.HOME, '.codex');
   const remote = remoteMachine(f, { agent: 'codex' });

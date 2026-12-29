@@ -111,6 +111,11 @@ describe('rewriteLaunchCommand', () => {
     }
   });
 
+  it('preserves literal backslashes in double quotes and removes escaped line breaks', () => {
+    expect(rewriteLaunchCommand(map, 'cat "/Users/a/Project\\notes"')).toBe("cat '/Users/Jo B/Project\\notes'");
+    expect(rewriteLaunchCommand(map, 'cat "/Users/a/Pro\\\nject/\\$5"')).toBe("cat '/Users/Jo B/Project/$5'");
+  });
+
   it('leaves a word the shell expands as it was when the moved path would need quotes', () => {
     const unsafe = buildPathMap({ sourceHome: '/a', targetHome: '/home/b', entries: [{ from: '/a/p1', to: '/home/b/Jo B' }] });
     for (const word of ['$X:/a/p1', '"$X /a/p1"', '/a/p1/*', "'/a/p1 never closed"]) {

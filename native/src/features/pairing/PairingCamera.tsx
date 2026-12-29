@@ -15,7 +15,7 @@ export function PairingCamera({ caption, actions, onPaired }: { caption: string;
   const theme = useTheme();
   // Opening the scanner asks iOS or Android directly; the system dialog shows the camera purpose string.
   const [permission, , getPermission] = useCameraPermissions({ request: true });
-  const lastCode = useRef<string | null>(null);
+  const cancelled = useRef<{ code: string; until: number } | null>(null);
   const [scanned, setScanned] = useState<{ code: string; link: RelayPairingLink | null } | null>(null);
 
   // Pick up a change made in Settings when the person comes back to the app.
@@ -49,7 +49,7 @@ export function PairingCamera({ caption, actions, onPaired }: { caption: string;
   }
 
   const scanAgain = () => {
-    lastCode.current = null;
+    cancelled.current = null;
     setScanned(null);
   };
 
@@ -57,8 +57,11 @@ export function PairingCamera({ caption, actions, onPaired }: { caption: string;
     return (
       <SafeAreaView style={[styles.fill, { backgroundColor: theme.colors.background }]}>
         <Screen scroll>
-          {/* Cancelling goes back to the camera, which passes over the same code if it still sees it. */}
-          <RelayPairPrompt code={scanned.code} link={scanned.link} onPaired={onPaired} onCancel={() => setScanned(null)} onScanAgain={scanAgain} />
+          <RelayPairPrompt code={scanned.code} link={scanned.link} onPaired={onPaired} onCancel={() => {
+            // Give the person time to move the camera away before accepting the same code again.
+            cancelled.current = { code: scanned.code, until: Date.now() + 2_000 };
+            setScanned(null);
+          }} onScanAgain={scanAgain} />
         </Screen>
       </SafeAreaView>
     );
@@ -70,10 +73,9 @@ export function PairingCamera({ caption, actions, onPaired }: { caption: string;
         style={StyleSheet.absoluteFill}
         barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
         onBarcodeScanned={({ data }) => {
-          if (data === lastCode.current) return;
+          if (data === cancelled.current?.code && Date.now() < cancelled.current.until) return;
           const link = parseRelayPairingLink(data);
           if (!link && !data.startsWith('pane-remote://')) return;
-          lastCode.current = data;
           setScanned({ code: data, link });
         }}
       />
