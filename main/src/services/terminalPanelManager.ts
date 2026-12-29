@@ -40,7 +40,7 @@ import { paneScratchDirectory } from './paneScratch';
 import { ProjectEnvService, type ResolvedProjectEnv } from './projectEnvVars';
 import { ShellDetector } from '../utils/shellDetector';
 import type { AnalyticsManager } from './analyticsManager';
-import { getWSLShellSpawn, buildWSLENV, validateWSLAvailable, WSLContext } from '../utils/wslUtils';
+import { getWSLShellSpawn, buildWSLENV, listWSLDistributions, WSLContext } from '../utils/wslUtils';
 import { getGitAttributionEnv } from '../utils/attribution';
 import { interactiveTerminalEnv } from '../utils/inheritedProcessEnv';
 import { createShellStartupPromptWatcher } from './shellStartupPrompts';
@@ -250,6 +250,27 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3
 
 function isValidUuid(value: string | undefined): value is string {
   return value !== undefined && UUID_PATTERN.test(value);
+}
+
+async function checkWSLTerminal(distribution: string): Promise<void> {
+  const next = 'Run `wsl.exe --list --quiet` in PowerShell and check that WSL and the selected distribution are installed.';
+  if (!distribution.trim()) {
+    throw new PaneError('ERR_WSL_UNAVAILABLE', 'The repository has no WSL distribution configured.', next);
+  }
+  let installed: string[];
+  try {
+    installed = await listWSLDistributions();
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      throw new PaneError('ERR_WSL_UNAVAILABLE', `Could not find wsl.exe (${reasonOf(error)}).`, next);
+    }
+    // A cold WSL start can outlast the listing timeout even when the terminal can open.
+    console.warn(`[TerminalPanelManager] Could not list WSL distributions. Trying ${distribution} anyway:`, error);
+    return;
+  }
+  if (!installed.some(name => name.toLowerCase() === distribution.toLowerCase())) {
+    throw new PaneError('ERR_WSL_UNAVAILABLE', `WSL distribution '${distribution}' is not installed. Available: ${installed.join(', ') || 'none'}`, next);
+  }
 }
 
 // A Session can save the default "CLI reports its ID" template even for plain
@@ -2725,11 +2746,16 @@ export class TerminalPanelManager extends EventEmitter {
     let shellType: string;
     let spawnCwd: string | undefined = cwd;
 
-    if (wslContext && process.platform === 'win32') {
-      const problem = await validateWSLAvailable(wslContext.distribution);
-      if (problem) {
-        throw new PaneError('ERR_WSL_UNAVAILABLE', problem, 'Run `wsl.exe --list --quiet` in PowerShell and check that WSL and the selected distribution are installed.');
+    // A WSL repo with a missing saved distribution has a Linux cwd but no CommandRunner context.
+    if (process.platform === 'win32' && !wslContext && cwd.startsWith('/')) {
+      const projectId = databaseService.getSession(panel.sessionId)?.project_id;
+      const project = projectId ? databaseService.getProject(projectId) : undefined;
+      if (project?.wsl_enabled) {
+        wslContext = { enabled: true, distribution: project.wsl_distribution ?? '', linuxPath: project.path };
       }
+    }
+    if (wslContext && process.platform === 'win32') {
+      await checkWSLTerminal(wslContext.distribution);
       if (!cwd) {
         throw new PaneError('ERR_WSL_CWD', 'The WSL terminal has no working directory.', 'Check the Pane’s worktree path and reopen the tab.');
       }

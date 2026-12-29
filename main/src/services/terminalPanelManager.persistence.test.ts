@@ -1327,7 +1327,7 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
 
   function saveWslSession(panel: ToolPanel, agent: 'codex' | 'claude') {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
-    vi.spyOn(wslUtils, 'validateWSLAvailable').mockResolvedValue(null);
+    vi.spyOn(wslUtils, 'listWSLDistributions').mockResolvedValue(['Ubuntu']);
     const store = new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json'));
     store.write({ version: 1, sessions: [{
       id: agent === 'claude' ? reportedClaude.orchestrationSessionId : 'wsl-session', name: 'WSL Session', runtime: 'wsl', wslDistribution: 'Ubuntu', agent,

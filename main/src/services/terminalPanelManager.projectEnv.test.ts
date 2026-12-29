@@ -67,7 +67,7 @@ describe('terminal panels and project environment variables', () => {
   let projectEnv: ProjectEnvService;
 
   beforeEach(async () => {
-    vi.spyOn(wslUtils, 'validateWSLAvailable').mockResolvedValue(null);
+    vi.spyOn(wslUtils, 'listWSLDistributions').mockResolvedValue(['Ubuntu']);
     // The fake PTY pid may belong to a real process here: never snapshot or reap it when a terminal closes.
     vi.spyOn(ArchiveProcessTracker.prototype, 'capture').mockResolvedValue();
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-terminal-project-env-'));
@@ -124,13 +124,13 @@ describe('terminal panels and project environment variables', () => {
     };
   }
 
-  async function start(panel: ToolPanel, wslContext?: { enabled: boolean; distribution: string; linuxPath: string }): Promise<PtyHostSpawnOpts> {
+  async function start(panel: ToolPanel, wslContext?: wslUtils.WSLContext | null, cwd = wslContext?.linuxPath ?? tempDir): Promise<PtyHostSpawnOpts> {
     const manager = new TerminalPanelManager(inProcessEmulatorHost, undefined, undefined, projectEnv);
     managers.push(manager);
     lastManager = manager;
     panelManagerMock.getPanel.mockReturnValue(panel);
     databaseService.createPanel({ id: panel.id, sessionId: panel.sessionId, type: 'terminal', title: panel.title, state: panel.state });
-    await manager.initializeTerminal(panel, tempDir, wslContext);
+    await manager.initializeTerminal(panel, cwd, wslContext);
     const spawned = ptyHost.spawnOptions.at(-1);
     if (!spawned) throw new Error('no PTY was spawned');
     return spawned;
@@ -214,13 +214,42 @@ describe('terminal panels and project environment variables', () => {
     });
   });
 
-  it('explains a missing WSL distribution before starting a PTY', async () => {
+  it('keeps a WSL repo with no saved distribution out of the Windows shell', async () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
-    vi.mocked(wslUtils.validateWSLAvailable).mockResolvedValue("WSL distribution 'Ubuntu' is not installed. Available: Debian");
-    await expect(start(panelIn('cura', 'agent', { initialCommand: 'claude' }), {
+    databaseService.updateProject(curaId, { path: '/repos/unconfigured', wsl_enabled: true, wsl_distribution: null });
+    const panel = panelIn('cura', 'agent', { initialCommand: 'claude' });
+    const context = new SessionManager(databaseService).getProjectContext(panel.sessionId);
+    await expect(start(panel, context?.commandRunner.wslContext, '/repos/unconfigured/worktrees/fix')).rejects.toMatchObject({
+      code: 'ERR_WSL_UNAVAILABLE', message: expect.stringContaining('no WSL distribution configured'),
+    });
+    expect(ptyHost.spawnOptions).toHaveLength(0);
+  });
+
+  it.each(['ETIMEDOUT', 'EIO'])('still starts the WSL agent when listing distributions fails with %s', async code => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    const error = Object.assign(new Error('listing failed'), { code });
+    vi.mocked(wslUtils.listWSLDistributions).mockRejectedValue(error);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const spawned = await start(panelIn('cura', 'agent', { initialCommand: 'claude' }), {
       enabled: true, distribution: 'Ubuntu', linuxPath: '/repos/cura',
+    });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Ubuntu'), error);
+    expect(spawned.args).toEqual(['-d', 'Ubuntu', '--exec', 'bash', '-c', expect.stringContaining("cd '/repos/cura' &&")]);
+  });
+
+  it.each([
+    { distribution: 'Ubuntu', launcherMissing: true, message: 'wsl.exe' },
+    { distribution: '', launcherMissing: false, message: 'no WSL distribution configured' },
+    { distribution: 'Debian', launcherMissing: false, message: "'Debian' is not installed" },
+  ])('explains $message before starting a PTY', async ({ distribution, launcherMissing, message }) => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    if (launcherMissing) {
+      vi.mocked(wslUtils.listWSLDistributions).mockRejectedValue(Object.assign(new Error('spawn failed'), { code: 'ENOENT' }));
+    }
+    await expect(start(panelIn('cura', 'agent', { initialCommand: 'claude' }), {
+      enabled: true, distribution, linuxPath: '/repos/cura',
     })).rejects.toMatchObject({
-      code: 'ERR_WSL_UNAVAILABLE', message: expect.stringContaining('Ubuntu'), next: expect.stringContaining('wsl.exe --list'),
+      code: 'ERR_WSL_UNAVAILABLE', message: expect.stringContaining(message), next: expect.stringContaining('wsl.exe --list'),
     });
     expect(ptyHost.spawnOptions).toHaveLength(0);
   });
