@@ -1,8 +1,8 @@
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { mkdir, rename, writeFile } from 'fs/promises';
 import path from 'path';
-import type { ContentBlock, InitializeResponse, McpServer, NewSessionRequest, SessionInfo, SessionUpdate } from '@agentclientprotocol/sdk';
+import type { ContentBlock, InitializeResponse, McpServer, NewSessionRequest, SessionInfo, SessionUpdate } from '@agentclientprotocol/sdk/unstable';
 import type { AgentState, PanelAgentStatusEvent } from '../../../../shared/types/agentStatus';
 import type { AgentChatMessage, AgentChatReceipt } from '../../../../shared/types/agentChat';
 import type { TerminalPausedMark, ToolPanel } from '../../../../shared/types/panels';
@@ -11,8 +11,10 @@ import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } fro
 import { readOnlyPaneCaller } from '../../daemon/commandRegistry';
 import { withTimeoutFallback } from '../../utils/withTimeout';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
+import { imageOf } from '../../../../shared/chatTabPresentation';
+import { REMOVED_FROM_QUEUE } from '../../../../shared/chatTabQueue';
 import type { AgentCommand } from './agentProcess';
-import { ChatTabRuntime, chatFailure, isAuthRequired, type RuntimeExit } from './runtime';
+import { ChatQuotaError, ChatTabRuntime, chatFailure, isAuthRequired, type RuntimeExit } from './runtime';
 import { ChatTranscript, type TurnMarker } from './transcript';
 import type { PauseOutcome } from '../terminalPanelManager';
 import { QueuedBodies } from './queuedBodies';
@@ -25,9 +27,12 @@ import { dividerProfiles, launchProfileRef } from '../../../../shared/agentProfi
 import { chatPausedViewSchema, type ChatPausedView } from '../../../../shared/types/chatTabDecoders';
 import type { AgentChatConfigOption } from '../../../../shared/types/agentChat';
 import { sessionMovingError } from '../../../../shared/types/sessionMove';
-import { promptForAgent } from '../../../../shared/types/paneChat';
+import { NEW_SESSION_FIRST_MESSAGE_OPENING, promptForAgent } from '../../../../shared/types/paneChat';
 import { CHAT_STALL_MS, chatMidTurn, isRunpaneWait } from '../agentStatus/midTurn';
 import { transcriptMarkdown, transcriptPrompt, writeTranscriptFile } from './transcriptFile';
+import type { AvailableDirectories } from '../projectDirectories';
+import { claudeFolderSettings } from '../agents/sessionFolderAccess';
+import { mergeClaudeSettings } from '../claudePrompts/claudeLaunchSettings';
 import { profilesOn } from '../agentFarm/profilesFeature';
 
 /** Everything the agent process needs, rebuilt at every start. Never saved. */
@@ -69,20 +74,22 @@ export interface ChatTabStore {
 }
 
 /** A status as the host's listeners get it: with the text of the turn it ended. */
-type HostStatusEvent = PanelAgentStatusEvent & { turnText?: string; turnCutOff?: boolean };
+type HostStatusEvent = PanelAgentStatusEvent & { turnText?: string; turnCutOff?: boolean; turnError?: string; quota?: { resetsAt?: string } };
 
 export interface ChatTabManagerOptions {
   store: ChatTabStore;
   launcher: ChatTabLauncher;
+  initialSnapshot?: (sessionId: string) => Promise<string>;
   send: (channel: ChatTabChannel, payload: ChatTabEvent | ChatTabView | PanelAgentStatusEvent) => void;
   spoolDirectory: string;
   onStatus?: (event: HostStatusEvent) => void;
   /** The tab moved to another conversation (/clear, /resume, a profile that starts a new one): what it last said is gone from it. */
   onConversationChanged?: (panelId: string) => void;
   /** Every view the host publishes (approvals and questions for Notify). */
-  onView?: (view: ChatTabView) => void;
+  onView?: (view: ChatTabView, answeredPrompt?: string) => void;
   /** The tab was closed; nothing about it is published again (its Notify cards close). */
   onClosed?: (panelId: string) => void;
+  projectFolders?: (paneId: string, state: ChatPanelState) => Promise<AvailableDirectories>;
   /** Whether a Pane is archived: its tabs keep their records for Restore, but take no message and start no agent. */
   paneArchived?: (paneId: string) => boolean;
   /** A tab's paused mark was set or cleared (a pause, a move, a resume): its Pane and Session may read as paused or not. */
@@ -104,9 +111,11 @@ export interface ChatTabManagerOptions {
 }
 
 interface Tab {
+  handoff?: boolean;
   /** The public generation: viewers drop any state older than the newest they saw, so it only grows. */
   generation: number;
   /** The text the last turn that ended ended with, if any; goes with the next idle status, then forgotten. */
+  turnError?: PaneError;
   turnText?: string;
   /** That turn was stopped or failed partway, so its text is not a finished message. */
   turnCutOff?: boolean;
@@ -122,10 +131,15 @@ interface Tab {
   /** When the agent began a turn of its own. */
   ownTurnStartedAt?: string;
   notice?: string;
+  /** The notice that stays up when the turn of the opening message ends. */
+  noticeAfterOpening?: string;
   published?: AgentState;
+  /** A turn ran since the tab last read idle. Starting the agent reads as working too, and is not one. */
+  worked?: boolean;
   launch?: ResolvedLaunch;
   /** /clear is replacing the agent with a fresh conversation; it has not stopped. */
   clearing?: boolean;
+  editing?: boolean;
   /** Full access through Pane is on: each approval is answered with allow once. */
   approveOnce?: boolean;
   /** The terminal sign-in the agent last advertised, kept after it stops signed out. */
@@ -240,7 +254,7 @@ export class ChatTabManager {
   view(panelId: string, limit = DEFAULT_VIEW_LIMIT, start = true): ChatTabView {
     const state = this.required(panelId);
     const tab = this.tab(panelId);
-    if (start && !readOnlyPaneCaller() && !tab.runtime && !tab.starting && state.status !== 'stopped') void this.ensure(panelId).catch(() => undefined);
+    if (start && !readOnlyPaneCaller() && !tab.editing && !tab.runtime && !tab.starting && state.status !== 'stopped') void this.ensure(panelId).catch(() => undefined);
     // A tab whose agent is not running shows the newest messages it saved (F-lite), without starting it.
     if (!tab.transcript && !tab.held) this.loadRecent(panelId, tab);
     return this.snapshot(panelId, state, tab, limit);
@@ -364,7 +378,7 @@ export class ChatTabManager {
     const tab = this.tabs.get(panelId);
     if (!state || !tab) return false;
     const runtime = tab.runtime;
-    return !!state.turn || !!state.queue?.length || !!tab.starting || tab.delivering || tab.clearing === true
+    return !!tab.editing || !!state.turn || !!state.queue?.length || !!tab.starting || tab.delivering || tab.clearing === true
       || !!runtime && (runtime.isRunning() || runtime.isWorkingAlone() || runtime.permissions().length > 0 || runtime.questions().length > 0 || runtime.tasks().length > 0);
   }
 
@@ -536,6 +550,22 @@ export class ChatTabManager {
     return !!this.options.store.state(panelId)?.relaunch || this.tabs.get(panelId)?.relaunching === true;
   }
 
+  /** A profile switch holds delivery from transcript export through the Session save. */
+  holdForHandoff(panelId: string): () => void {
+    const tab = this.tab(panelId);
+    tab.handoff = true;
+    return () => {
+      tab.handoff = false;
+      if (this.options.store.state(panelId)?.queue?.length) this.drain(panelId);
+    };
+  }
+
+  private refuseHandoff(panelId: string): void {
+    if (this.tabs.get(panelId)?.handoff) {
+      throw new PaneError('CHAT_SWITCHING_PROFILE', 'Pane is switching profiles. Your message was not sent.', 'Send it again when the switch finishes.');
+    }
+  }
+
   /**
    * Saves the whole conversation as Markdown in its Session folder (`transcripts/<conversation>.md`)
    * for a new conversation to read. `transcript` is absent when nothing was said yet. Throws when only
@@ -675,6 +705,8 @@ export class ChatTabManager {
       if (previous.fingerprint !== fingerprint) throw new PaneError('CHAT_OPERATION_CONFLICT', 'This send was already used for a different message. Nothing new was sent.', 'Send the new message again; Pane gives it its own ID.');
       return structuredClone(previous);
     }
+    this.refuseHandoff(panelId);
+    if (tab.editing) throw new PaneError('CHAT_EDIT_BUSY', 'Pane is opening the edited conversation.', 'Wait for it to open, then send again.');
     if (!request.operationId || request.operationId.length > 128) throw new PaneError('CHAT_PROMPT_INVALID', 'The message has no valid send ID. Nothing was sent.', 'Send it again.');
     if (!request.text.trim() && !request.images?.length) throw new PaneError('CHAT_PROMPT_EMPTY', 'The message is empty. Nothing was sent.', 'Type a message or attach an image.');
     if (promptSize(request) > PROMPT_BYTES_LIMIT) {
@@ -706,6 +738,7 @@ export class ChatTabManager {
 
   /** Moves a queued message to the front and sends it now (see sendFirstNow). */
   sendNow(panelId: string, operationId: string): void {
+    this.refuseHandoff(panelId);
     const item = this.queued(panelId, operationId);
     this.update(panelId, current => ({ ...current, queue: [item, ...(current.queue ?? []).filter(entry => entry.operationId !== operationId)] }));
     this.publish(panelId);
@@ -714,6 +747,7 @@ export class ChatTabManager {
 
   /** Replaces a queued message's text and keeps its images. Its receipt is unchanged, so a retried send of the original still finds it. */
   editQueued(panelId: string, operationId: string, text: string): void {
+    this.refuseDelivering(panelId, operationId);
     const item = this.queued(panelId, operationId);
     const body = item.stored ? this.bodies.read(panelId, operationId) : { text: item.text, images: item.images };
     if (!body) throw new PaneError('CHAT_QUEUED_COPY_MISSING', 'The saved copy of this queued message is missing, so it was not changed.', 'Remove it from the queue and send it again.');
@@ -759,7 +793,7 @@ export class ChatTabManager {
       tab.notice = undefined;
       tab.ownTurnStartedAt = undefined;
       this.update(panelId, current => ({
-        ...current, acpSessionId: undefined, turn: undefined, clearedAt: new Date().toISOString(), status: 'starting', problem: undefined, notice: undefined, open: undefined, banner: undefined,
+        ...current, acpSessionId: undefined, editSource: undefined, turn: undefined, clearedAt: new Date().toISOString(), status: 'starting', problem: undefined, notice: undefined, open: undefined, banner: undefined,
         receipts: current.receipts?.map(receipt => receipt.operationId === interrupted?.operationId && receipt.state === 'accepted' ? { ...receipt, state: 'failed', error: 'Cleared before the turn finished.' } : receipt),
       }));
       await releasing;
@@ -773,15 +807,21 @@ export class ChatTabManager {
   }
 
   unqueue(panelId: string, operationId: string): void {
-    const state = this.required(panelId);
-    if (!state.queue?.some(item => item.operationId === operationId)) throw new PaneError('CHAT_NOT_QUEUED', 'That message is no longer waiting; it was already sent or removed.', 'Look at the conversation for it.');
+    this.refuseDelivering(panelId, operationId);
+    this.queued(panelId, operationId);
     this.update(panelId, current => ({
       ...current,
       queue: current.queue?.filter(item => item.operationId !== operationId),
-      receipts: current.receipts?.map(receipt => receipt.operationId === operationId ? { ...receipt, state: 'failed', error: 'Removed from the queue before it was sent.' } : receipt),
+      receipts: current.receipts?.map(receipt => receipt.operationId === operationId ? { ...receipt, state: 'failed', error: REMOVED_FROM_QUEUE } : receipt),
     }));
     this.bodies.remove(panelId, operationId);
     this.publish(panelId);
+  }
+
+  /** Send now leaves a message in the queue until the agent answers: by then it may have it, so it can't be taken back or changed. */
+  private refuseDelivering(panelId: string, operationId: string): void {
+    if (this.tabs.get(panelId)?.steering !== operationId) return;
+    throw new PaneError('CHAT_NOT_QUEUED', 'That message is no longer waiting; it is being sent to the agent now.', 'Look at the conversation for it. If it is still in the queue, try again.');
   }
 
   private queued(panelId: string, operationId: string): ChatTabQueuedPrompt {
@@ -860,7 +900,10 @@ export class ChatTabManager {
     const parts = contentTexts(sent);
     // A typed `/name` goes as it is, but is kept too, so its history entry is never taken for a split message's.
     const last = agentConfig(agent)?.chat?.skills === 'meta' ? parts.at(-1) : undefined;
-    if (text && acpSessionId && last?.startsWith('/')) this.sentMessages.add(acpSessionId, { text, parts });
+    if (text && acpSessionId && last?.startsWith('/')) {
+      this.sentMessages.add(acpSessionId, { text, parts });
+      this.tabs.get(panelId)?.transcript?.rememberTyped();
+    }
   }
 
   async cancel(panelId: string): Promise<void> {
@@ -905,13 +948,77 @@ export class ChatTabManager {
     this.publish(panelId);
   }
 
+  /** Fork before switching. An adapter refusal leaves the original runtime, history and draft alone. */
+  async editMessage(panelId: string, generation: number, messageId: string, text: string): Promise<void> {
+    const tab = this.tab(panelId);
+    const runtime = this.liveRuntime(panelId);
+    const source = runtime.session;
+    if (!source) throw new PaneError('CHAT_NOT_READY', 'The conversation has not started yet.', 'Wait for the tab to finish starting.');
+    const check = () => {
+      this.refuseClosed(panelId);
+      this.refuseHandoff(panelId);
+      const state = this.required(panelId);
+      if (tab.runtime !== runtime || tab.generation !== generation || state.acpSessionId !== source || !runtime.isAlive()) {
+        throw new PaneError('CHAT_EDIT_STALE', 'The conversation changed. Nothing was sent.', 'Select the message again.');
+      }
+      if (this.status(state, tab) !== 'idle' || state.turn || state.queue?.length || state.relaunch || tab.clearing || tab.pausing || runtime.tasks().length) {
+        throw new PaneError('CHAT_EDIT_BUSY', 'The agent still has work in this conversation.', 'Wait for the agent and queued messages to finish, then try again.');
+      }
+    };
+    check();
+    if (tab.editing) throw new PaneError('CHAT_EDIT_BUSY', 'Another edit is in progress.', 'Wait for that edit to finish.');
+    const point = tab.transcript?.editPoint(messageId);
+    if (!point) throw new PaneError('CHAT_EDIT_UNAVAILABLE', 'This message can no longer be edited.', 'Select another message.');
+    const images = point.message.parts.flatMap(part => part.type === 'content' ? imageOf(part.content) ?? [] : []);
+    if (!text.trim() || promptSize({ text, images }) > PROMPT_BYTES_LIMIT) {
+      throw new PaneError('CHAT_PROMPT_INVALID', 'The edited message is empty or larger than 8 MiB.', 'Enter a message of up to 8 MiB including images.');
+    }
+    tab.editing = true;
+    this.publish(panelId);
+    try {
+      const fork = await runtime.fork(point.cursorId);
+      check();
+      this.sentMessages.fork(source, fork, point.omittedSkills);
+      try {
+        await this.resume(panelId, fork, source);
+        // Another opener can start the process before restart finishes releasing the source.
+        // Its session ID is assigned before replay. Only a completed load can take the edit.
+        await tab.starting;
+      } catch (error) {
+        // A rejected load never sends the edit. Return to the source unless someone else switched.
+        const state = this.options.store.state(panelId);
+        if (state?.acpSessionId === fork && state.status === 'stopped' && !this.refusal(panelId)) {
+          await this.resume(panelId, source);
+        }
+        throw error;
+      }
+      if (tab.runtime?.session !== fork || this.required(panelId).acpSessionId !== fork || !tab.runtime.isAlive() || tab.loading) {
+        throw new PaneError('CHAT_EDIT_STALE', 'The edited conversation could not be opened. Nothing was sent.', 'Open the original with /resume and try again.');
+      }
+    } finally {
+      tab.editing = false;
+      if (this.tabs.get(panelId) === tab) this.publish(panelId);
+    }
+    this.send(panelId, { operationId: randomUUID(), text, images });
+  }
+
   /** The folder's past conversations for the picker, newest first, with this tab's and other tabs' marked. */
   async conversations(panelId: string): Promise<ChatTabConversation[]> {
     const state = this.required(panelId);
     const runtime = await this.wokenRuntime(panelId);
     const elsewhere = this.options.openConversations?.(panelId) ?? new Map();
-    const { sessions } = await runtime.list(state.cwd);
-    return newestFirst(sessions).map(session => {
+    const source = state.editSource;
+    const { sessions } = await runtime.list(state.cwd).catch(error => {
+      if (!source) throw error;
+      return { sessions: [] };
+    });
+    const rows = newestFirst(sessions);
+    if (source) {
+      const at = rows.findIndex(row => row.sessionId === source);
+      const [original] = at < 0 ? [] : rows.splice(at, 1);
+      rows.unshift({ ...original, sessionId: source, cwd: state.cwd, title: original?.title ? 'Original before edit: ' + original.title : 'Original before edit' });
+    }
+    return rows.map(session => {
       const entry: ChatTabConversation = { sessionId: session.sessionId };
       if (session.title) entry.title = session.title;
       if (session.updatedAt) entry.updatedAt = session.updatedAt;
@@ -928,7 +1035,7 @@ export class ChatTabManager {
    * Reloads the tab on another conversation of its folder (/resume, "Pick another"). Refused while the
    * agent works, and for a conversation another Pane tab has open: two processes never write one.
    */
-  async resume(panelId: string, sessionId: string): Promise<void> {
+  async resume(panelId: string, sessionId: string, editSource?: string): Promise<void> {
     const state = this.required(panelId);
     const tab = this.tab(panelId);
     if (state.turn || tab.delivering || tab.runtime?.isRunning() || tab.runtime?.isWorkingAlone()) {
@@ -942,7 +1049,7 @@ export class ChatTabManager {
     const open = this.options.openConversations?.(panelId).get(sessionId);
     if (open) throw new PaneError('CHAT_RESUME_OPEN_ELSEWHERE', `That conversation is open in tab "${open.title}", so it was not opened here.`, 'Switch to that tab, or close it first and pick again.');
     console.log(`[ChatTabs] ${panelId} continues conversation ${sessionId}${state.acpSessionId ? ` instead of ${state.acpSessionId}` : ''}.`);
-    this.update(panelId, current => ({ ...current, acpSessionId: sessionId, open: undefined, banner: undefined, clearedAt: undefined, turn: undefined }));
+    this.update(panelId, current => ({ ...current, acpSessionId: sessionId, editSource, open: undefined, banner: undefined, clearedAt: undefined, turn: undefined }));
     this.leaveConversation(panelId, this.tab(panelId));
     await this.restart(panelId);
   }
@@ -1006,9 +1113,13 @@ export class ChatTabManager {
       if (tab.generation !== generation) return;
       this.stopWith(panelId, { code: 'exited', message: reason.message, next: reason.next });
     })();
+    this.trackStop(tab, stopping);
+    await stopping;
+  }
+
+  private trackStop(tab: Tab, stopping: Promise<void>): void {
     const settled: Promise<void> = stopping.catch(() => undefined).finally(() => { if (tab.stopping === settled) tab.stopping = undefined; });
     tab.stopping = settled;
-    await stopping;
   }
 
   /** Pane is quitting: end every agent. Saved state is left as it was, so each tab comes back on the next launch. */
@@ -1101,23 +1212,41 @@ export class ChatTabManager {
     tab.transcript?.dispose();
     tab.transcript = undefined;
     tab.notice = undefined;
+    tab.noticeAfterOpening = undefined;
     // A new agent process runs none of the old one's tool calls (one that died mid-call never ended them).
     tab.toolsRunning = undefined;
+    // The turn a dead agent left is not finished by the next one's start.
+    tab.worked = undefined;
     const generation = tab.generation;
     // A resume from pause reads as idle while it starts; a crash Restart does not (watch must not see READY early).
     tab.resuming = !!this.required(panelId).paused;
     this.update(panelId, state => ({ ...state, status: 'starting', problem: undefined, paused: undefined, resumedAt: state.paused ? new Date().toISOString() : state.resumedAt }));
     this.publish(panelId);
+    let directories: AvailableDirectories | undefined;
     let launch: ResolvedLaunch;
     let transcript: ChatTranscript;
     try {
       // Inside the try: a chat-tabs folder that cannot be written leaves the tab stopped with Restart, not starting.
+      const waiting = this.required(panelId).pendingSnapshotSessionId;
+      if (waiting) {
+        if (!this.options.initialSnapshot) throw new PaneError('ERR_SESSION_UNAVAILABLE', 'Pane cannot save the Session profile files yet.', 'Restart Pane and try again.');
+        const snapshot = await this.options.initialSnapshot(waiting);
+        if (tab.run !== generation) return;
+        this.update(panelId, state => ({
+          ...state, pendingSnapshotSessionId: undefined, agentFarmSnapshot: snapshot,
+          launch: state.launch.kind === 'profile' && !state.launch.snapshot ? { ...state.launch, snapshot } : state.launch,
+        }));
+      }
       const saved = this.required(panelId);
       const turnTimes = saved.turnTimes && saved.turnTimes.sessionId === saved.acpSessionId ? saved.turnTimes.turns : undefined;
       const dividers = saved.dividers?.filter(divider => divider.sessionId === saved.acpSessionId);
       transcript = tab.transcript = new ChatTranscript(panelId, tab.generation, { spoolFile: path.join(this.options.spoolDirectory, safeName(panelId), 'transcript.jsonl'), windowMessages: this.options.windowMessages, turnTimes, dividers, sentMessages: this.sentMessages.of(saved.acpSessionId) });
       launch = await this.options.launcher.resolve(panel, this.required(panelId));
+      if (!saved.orchestrationSessionId) directories = await this.options.projectFolders?.(panel.sessionId, saved);
+      delete launch.command.env.PANE_EXTRA_DIRECTORIES;
+      if (directories?.folders.length) launch.command.env.PANE_EXTRA_DIRECTORIES = JSON.stringify(directories.folders);
     } catch (error) {
+      if (tab.run !== generation) return;
       const failure = chatFailure(error, { code: 'CHAT_LAUNCH_FAILED', next: 'Press Restart.' });
       this.stopWith(panelId, problemFrom(failure, this.required(panelId), this.name));
       throw failure;
@@ -1135,6 +1264,7 @@ export class ChatTabManager {
       promptSuggestions,
       generation,
       onUpdate: update => {
+        if (tab.run !== generation) return;
         this.lastUpdateAt = tab.activeAt = Date.now();
         // A replayed call is history: one it left open (Pane quit mid-call) runs in no turn now.
         if (!tab.loading) trackToolCall(tab, update);
@@ -1148,13 +1278,13 @@ export class ChatTabManager {
         }
         if (event && !tab.loading && tab.run === generation) this.options.send('chat-tab:event', event);
       },
-      onState: () => { if (tab.run === generation && !tab.loading) this.publish(panelId); },
+      onState: answered => { if (tab.run === generation && !tab.loading) this.publish(panelId, answered); },
       onOwnTurn: outcome => { if (tab.run === generation) this.ownTurn(panelId, tab, outcome); },
       onExit: exit => this.exited(panelId, generation, exit),
       approveOnce: () => tab.approveOnce === true,
-      onApprovedOnce: request => {
+      onApproved: (request, actor) => {
         if (tab.run !== generation) return;
-        const event = transcript.approvedByPane(request.toolCall.toolCallId, request.toolCall.title ?? 'Tool');
+        const event = transcript.approved(request.toolCall.toolCallId, request.toolCall.title ?? 'Tool', actor);
         if (event && !tab.loading) this.options.send('chat-tab:event', event);
       },
       terminalAuth: launch.ownCli === true,
@@ -1177,6 +1307,24 @@ export class ChatTabManager {
       const state = this.required(panelId);
       const request: NewSessionRequest = { cwd: state.cwd, mcpServers: launch.mcpServers ?? [] };
       if (launch.meta) request._meta = launch.meta;
+      if (directories?.folders.length) {
+        const namespace = agentConfig(state.agent)?.chat?.adapter?.sessionFolderSettingsMeta;
+        if (namespace) {
+          const settings = claudeFolderSettings(directories.folders);
+          request._meta = mergeClaudeSettings(launch.meta ?? {}, { [namespace]: { options: { settings } } });
+        } else {
+          // ACP additionalDirectories may grant writes. Read-only paths stay available by @ and environment.
+          const editable = directories.folders.filter(folder => folder.editable).map(folder => folder.path);
+          if (!initialized.agentCapabilities?.sessionCapabilities?.additionalDirectories) {
+            directories.warnings.push(this.name(state.agent) + ' receives only folder paths in this chat and controls access. Use @ to reference files.');
+          } else {
+            if (editable.length) request.additionalDirectories = editable;
+            if (editable.length < directories.folders.length) {
+              directories.warnings.push('Pane can only share paths for read-only folders in this chat. The agent controls access.');
+            }
+          }
+        }
+      }
       const create = async () => {
         const created = await runtime.create(request);
         // A new conversation's dividers (a switch that started it) belong to it from now on.
@@ -1190,14 +1338,14 @@ export class ChatTabManager {
         if (!state.acpSessionId) { await create(); return; }
         tab.loading = true;
         let failure: unknown;
-        try { await runtime.load({ ...request, sessionId: state.acpSessionId }); }
+        try { await runtime.load({ ...request, sessionId: state.acpSessionId }, tab.editing); }
         catch (error) { failure = error; }
         finally { tab.loading = false; }
         if (failure === undefined) { transcript.replayed(); return; }
         // An agent saves a conversation with its first message, so one that never had a turn can't be
         // reopened: it starts again. A conversation that had turns and is gone says so.
         const hadTurns = state.turnTimes?.sessionId === state.acpSessionId;
-        if (!hadTurns && failure instanceof PaneError && failure.code === 'CHAT_CONVERSATION_NOT_FOUND') {
+        if (!tab.editing && !hadTurns && failure instanceof PaneError && failure.code === 'CHAT_CONVERSATION_NOT_FOUND') {
           console.log(`[ChatTabs] ${panelId} starts a new conversation: ${state.acpSessionId} had no message, so the agent never saved it.`);
           await create();
           return;
@@ -1229,9 +1377,25 @@ export class ChatTabManager {
         this.queueTranscript(panelId, handed, `${this.name(state.agent)} couldn't continue this Session's conversation after its profile changed, so Pane started a new one.`);
       };
       await open();
-      if (launch.mode) await runtime.setMode(launch.mode);
+      if (tab.run !== generation) return;
+      let withoutFullAccess = false;
+      if (launch.mode) {
+        await runtime.setMode(launch.mode).catch(error => {
+          // The person's or their company's agent settings can forbid full access (#1658). The chat goes on
+          // with the agent asking first. Any other mode may be the stricter one, so without it the tab stops.
+          const forbidden = error instanceof PaneError && error.code === 'CHAT_MODE_UNAVAILABLE' && launch.mode === agentConfig(state.agent)?.chat?.fullAccess?.mode;
+          if (!forbidden) throw error;
+          console.log(`[ChatTabs] ${panelId} starts without full access: ${reasonOf(error)}`);
+          withoutFullAccess = true;
+        });
+      }
+      const { initialChoices, settings } = this.required(panelId);
+      const ask = agentConfig(state.agent)?.chat?.askMode;
       await this.applySettings(panelId, runtime);
       await this.applyInitialChoices(panelId, runtime);
+      if (ask && (initialChoices?.mode ?? settings?.mode) === ask.mode && arrangeComposerControls(runtime.controls()).mode?.currentValue !== ask.mode) {
+        throw new PaneError('CHAT_MODE_REFUSED', `${this.name(state.agent)} did not confirm "${ask.mode}". The tab stopped before sending a message.`, 'Check the permission settings and restart the tab.');
+      }
       const interrupted = this.required(panelId).turn;
       if (interrupted) {
         // The turn's own row reads "Stopped when Pane closed."
@@ -1245,6 +1409,18 @@ export class ChatTabManager {
       if (tab.run !== generation) return;
       const { notice } = this.required(panelId);
       if (notice) tab.notice = notice;
+      else if (withoutFullAccess) {
+        const mode = arrangeComposerControls(runtime.controls()).mode;
+        const shown = mode?.options.find(option => option.value === mode.currentValue)?.name;
+        tab.notice = `${this.name(state.agent)} doesn't allow full access on this computer, so this chat started ${shown ? `in its "${shown}" mode` : 'without it'}.`;
+        // An opening message's turn starts by itself, so its end must not take the notice away unseen.
+        const { initialInput, initialInputSentAt } = this.required(panelId);
+        if (initialInput && !initialInputSentAt) tab.noticeAfterOpening = tab.notice;
+      }
+      if (directories?.warnings.length) {
+        tab.notice = [tab.notice, ...directories.warnings].filter(Boolean).join(' ');
+        if (state.initialInput && !state.initialInputSentAt) tab.noticeAfterOpening = tab.notice;
+      }
       tab.held = undefined;
       tab.activeAt = Date.now();
       this.update(panelId, current => ({ ...current, status: 'idle', notice: undefined }));
@@ -1332,7 +1508,7 @@ export class ChatTabManager {
     const operationId = `initial:${panelId}`;
     // Marked only once the prompt is accepted. A start that dies in between sends it
     // again with the same ID, which returns the first receipt instead of a second prompt.
-    try { this.send(panelId, { operationId, text: promptForAgent(state.initialInput) }); }
+    try { this.send(panelId, { operationId, text: promptForAgent(state.initialInput), now: true }); }
     catch (error) {
       console.warn(`[ChatTabs] The first message for ${panelId} was not sent: ${reasonOf(error)}.`);
       this.tab(panelId).notice = `The opening message was not sent: ${error instanceof PaneError ? `${error.message} ${error.next ?? ''}`.trim() : reasonOf(error)} Press Restart to try it again.`;
@@ -1347,6 +1523,7 @@ export class ChatTabManager {
     const tab = this.tab(panelId);
     const runtime = tab.runtime;
     const state = this.required(panelId);
+    if (tab.handoff) return;
     // A Reload or Switch goes before the next queued message, which then reaches the new profile.
     if (state.relaunch) { this.relaunchWhenFree(panelId); return; }
     if (!runtime?.isAlive() || runtime.isRunning() || runtime.isWorkingAlone() || tab.delivering || tab.steering || tab.loading || state.status === 'starting' || state.status === 'stopped') return;
@@ -1382,7 +1559,9 @@ export class ChatTabManager {
       if (!this.options.store.state(panelId)) return;
       const marker = this.endTurn(panelId, tab, { type: 'pane_turn', stopReason, startedAt, endedAt: new Date().toISOString() });
       if (marker) this.options.send('chat-tab:event', marker);
-      tab.notice = stopReason === 'refusal' ? 'The agent declined this request.' : stopReason === 'max_tokens' ? 'The reply hit the length limit.' : stopReason === 'max_turn_requests' ? 'The turn hit its step limit.' : undefined;
+      tab.turnError = error;
+      tab.notice = stopReason === 'refusal' ? 'The agent declined this request.' : stopReason === 'max_tokens' ? 'The reply hit the length limit.' : stopReason === 'max_turn_requests' ? 'The turn hit its step limit.' : tab.noticeAfterOpening;
+      tab.noticeAfterOpening = undefined;
       this.update(panelId, current => ({
         ...current, turn: undefined, status: current.status === 'stopped' ? 'stopped' : 'idle',
         receipts: current.receipts?.map(receipt => receipt.operationId === next.operationId ? { ...receipt, state: outcome, error: error?.message } : receipt),
@@ -1531,7 +1710,21 @@ export class ChatTabManager {
   private exited(panelId: string, generation: number, exit: RuntimeExit): void {
     const tab = this.tabs.get(panelId);
     if (!tab || tab.run !== generation || exit.expected) return;
-    tab.runtime = undefined;
+    if (tab.runtime?.isAlive()) {
+      // The adapter outlived the agent. Detach it before publishing the stop so even
+      // an immediate Restart waits for teardown. Its late prompt result is ignored.
+      console.warn(`[ChatTabs] ${panelId}: ${exit.message} Stopping adapter ${tab.runtime.pid}.`);
+    }
+    this.trackStop(tab, this.release(tab));
+    const turn = this.options.store.state(panelId)?.turn;
+    if (turn) {
+      const marker = this.endTurn(panelId, tab, { type: 'pane_turn', stopReason: 'exited', startedAt: turn.startedAt, endedAt: new Date().toISOString() });
+      if (marker) this.options.send('chat-tab:event', marker);
+      this.update(panelId, state => ({
+        ...state, turn: undefined,
+        receipts: state.receipts?.map(receipt => receipt.operationId === turn.operationId ? { ...receipt, state: 'failed', error: exit.message } : receipt),
+      }));
+    }
     if (!this.options.store.state(panelId)) return;
     const detail = exit.stderr.split('\n').filter(Boolean).at(-1);
     this.stopWith(panelId, { code: 'exited', message: `${exit.message}${detail ? ` Last output: ${detail}` : ''}`, next: 'Press Restart to start it again. The conversation is kept.', action: 'restart' });
@@ -1614,10 +1807,14 @@ export class ChatTabManager {
       messageCount: ready || !shownHeld ? tab.transcript?.count() ?? 0 : shownHeld.start + shownHeld.messages.length,
       ...extras(state, runtime),
     };
+    if (!state.initialInputSentAt && state.initialInput?.startsWith(NEW_SESSION_FIRST_MESSAGE_OPENING)) {
+      view.openingMessage = promptForAgent(state.initialInput);
+    }
     const suggestion = runtime?.promptSuggestion();
     if (suggestion && this.promptSuggestionsEnabled && view.status === 'idle' && !view.queue.length && !state.paused && !tab.clearing) {
       view.promptSuggestion = suggestion;
     }
+    if (runtime?.canFork() && !tab.editing && !tab.pausing) view.canEditMessages = true;
     if (state.banner) view.banner = state.banner;
     view.mentions = { files: true };
     if (agentConfig(state.agent)?.chat?.skills) view.mentions.skills = true;
@@ -1631,15 +1828,16 @@ export class ChatTabManager {
     return tab.runtime.isRunning() || tab.runtime.isWorkingAlone() || tab.delivering ? 'working' : 'idle';
   }
 
-  private publish(panelId: string): void {
+  private publish(panelId: string, answeredPrompt?: string): void {
     const state = this.options.store.state(panelId);
     if (!state) return;
     const tab = this.tab(panelId);
     const view = this.snapshot(panelId, state, tab, 0);
     this.options.send('chat-tab:view', view);
     if (agentConfig(view.agent)?.chat?.legacyClients) this.options.send('chat-tab:state', view);
-    this.options.onView?.(view);
+    this.options.onView?.(view, answeredPrompt);
     const agentState = publishedState(view, tab);
+    if (view.status === 'working') tab.worked = true;
     if (tab.published === agentState) return;
     const previous = tab.published;
     tab.published = agentState;
@@ -1649,16 +1847,19 @@ export class ChatTabManager {
     const event: PanelAgentStatusEvent = {
       panelId, sessionId: panel.sessionId, agentType: state.agent, state: agentState,
       reason: agentState === 'blocked' ? view.problem?.message ?? (view.questions.length ? 'Agent asked a question' : 'Agent asked for approval') : null,
-      workedVisibly: agentState === 'idle' ? previous === 'working' : undefined,
+      workedVisibly: agentState === 'idle' ? previous === 'working' && tab.worked === true : undefined,
     };
+    if (agentState === 'idle') tab.worked = false;
     // A turn that ended: whether it ended with text the person can read (unread Sessions, T-117).
     if (agentState === 'idle' && previous === 'working') event.turnEndedWithText = tab.turnText !== undefined;
     const turnText = event.turnEndedWithText ? tab.turnText : undefined;
     const turnCutOff = event.turnEndedWithText ? tab.turnCutOff : undefined;
-    if (agentState === 'idle') tab.turnText = tab.turnCutOff = undefined;
+    const turnError = agentState === 'idle' ? tab.turnError : undefined;
+    if (agentState === 'idle') tab.turnText = tab.turnError = tab.turnCutOff = undefined;
     this.options.send('panel:agentStatus', event);
     // The text itself stays on the host: viewers have it from the transcript.
-    this.announce({ ...event, turnText, turnCutOff });
+    const quota = turnError instanceof ChatQuotaError ? { resetsAt: turnError.resetsAt } : undefined;
+    this.announce({ ...event, turnText, turnCutOff, turnError: turnError?.message, quota });
   }
 
   /**

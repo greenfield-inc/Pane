@@ -33,7 +33,7 @@ function drawn(node: ReactNode): Element[] {
   if (node.type instanceof Function) return drawn(Reflect.apply(node.type, undefined, [node.props]));
   return [node, ...drawn(node.props.children)];
 }
-const row = (value: ChatRow, actions?: Partial<ChatRowActions>) => drawn(createElement(ChatRowView, { row: value, actions: { onToggleTurn: () => undefined, onSelectText: () => undefined, onOpenPicture: () => undefined, ...actions } }));
+const row = (value: ChatRow, actions?: Partial<ChatRowActions>) => drawn(createElement(ChatRowView, { row: value, actions: { onToggle: () => undefined, onSelectText: () => undefined, onOpenPicture: () => undefined, ...actions } }));
 
 beforeEach(() => { library.styles = {}; });
 
@@ -56,4 +56,13 @@ it.each([1, 2, 5])('shows %i pictures in their order, each opening the viewer at
   expect(elements.filter(element => element.type === 'Image').map(element => element.props.source?.uri)).toEqual(data.map(item => `data:image/png;base64,${item}`));
   for (const element of elements) if (element.props.testID?.startsWith('chat-picture-')) element.props.onPress?.();
   expect(opened).toEqual(data.map((_, index) => [data, index]));
+});
+
+it('opens the approval a line is about, and shows its words whole', () => {
+  const opened: string[] = [];
+  const said = { lead: 'You commented on', title: 'Order the chairs?', words: 'One\n\nTwo', itemId: 'n1' };
+  const elements = row({ key: 'p', kind: 'pane', text: 'comment: …', said }, { onOpenApproval: id => opened.push(id) });
+  elements.find(element => element.props.testID === 'chat-approval-said')?.props.onPress?.();
+  expect(opened).toEqual(['n1']);
+  expect(elements.map(element => element.props.children)).toContain('One\n\nTwo');
 });

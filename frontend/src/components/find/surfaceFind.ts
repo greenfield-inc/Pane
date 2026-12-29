@@ -5,12 +5,14 @@
  * - an Explainer frame (`data-find-frame`): the page text inside the frame,
  *   highlighted with the frame's own highlight registry;
  * - a web or HTML reference (`data-find-webview`): the page's find-in-page;
+ * - a PDF: its own text, including pages outside the viewport;
  * - anything else: the surface's rendered page text, like a file preview.
  */
 import { useEffect, useState, type RefObject } from 'react';
 import { createBrowserFindAdapter, type FindableWebview } from '../panels/browser/browserFind';
 import { closeFind, refreshFind, reportFindResult, useFindBarOpen, type FindAdapter, type FindMode } from './findController';
 import { createPageTextAdapter, watchFindMode } from './pageTextFinder';
+import { pdfFinders, type PdfFinder } from '../documents/pdfFind';
 import { usePanelFind } from './usePanelFind';
 
 export const FIND_FRAME_ATTRIBUTE = 'data-find-frame';
@@ -19,8 +21,6 @@ const FRAME_STYLE_ATTRIBUTE = 'data-pane-find-style';
 /** Re-check what the surface shows this long after it stops changing. */
 const SWITCH_DELAY_MS = 150;
 
-type SourceKind = 'page' | 'frame' | 'web';
-
 interface FoundInPageEvent extends Event {
   result: { requestId: number; activeMatchOrdinal: number; matches: number; finalUpdate: boolean };
 }
@@ -28,13 +28,6 @@ interface FoundInPageEvent extends Event {
 function shown<E extends Element = HTMLElement>(root: Element, attribute: string): E | null {
   const element = root.querySelector<E>(`[${attribute}]`);
   return element && element.getClientRects().length > 0 ? element : null;
-}
-
-function sourceOf(root: Element | null): SourceKind {
-  if (!root) return 'page';
-  if (shown(root, FIND_FRAME_ATTRIBUTE)) return 'frame';
-  if (shown(root, FIND_WEBVIEW_ATTRIBUTE)) return 'web';
-  return 'page';
 }
 
 /** The Explainer frame's body, or null while it has none Pane may read. */
@@ -85,9 +78,15 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
     findInputHasFocus: () => document.activeElement instanceof HTMLElement && document.activeElement.dataset.findInput === findId,
     focusFindInput: () => document.querySelector<HTMLInputElement>(`[data-find-input="${CSS.escape(findId)}"]`)?.focus(),
   });
-  const adapters = { page, frame, web } satisfies Record<SourceKind, FindAdapter>;
-
-  let active: SourceKind | null = null;
+  const source = (): FindAdapter | PdfFinder => {
+    const root = getRoot();
+    if (!root) return page;
+    if (shown(root, FIND_FRAME_ATTRIBUTE)) return frame;
+    if (shown(root, FIND_WEBVIEW_ATTRIBUTE)) return web;
+    const scroller = shown(root, 'data-find-pdf');
+    return (scroller && pdfFinders.get(scroller)) ?? page;
+  };
+  let active: FindAdapter | PdfFinder | null = null;
   let listening: Element | null = null;
   let watcher: MutationObserver | null = null;
   let switchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -132,7 +131,7 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
       if (switchTimer) clearTimeout(switchTimer);
       switchTimer = setTimeout(() => {
         switchTimer = null;
-        if (sourceOf(getRoot()) !== active) refreshFind(findId);
+        if (source() !== active) refreshFind(findId);
       }, SWITCH_DELAY_MS);
     });
     watcher.observe(root, { childList: true, subtree: true });
@@ -141,35 +140,32 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
   const clear = () => {
     stopWatching();
     listenTo(null);
-    for (const adapter of Object.values(adapters)) adapter.clear();
+    active?.clear();
     active = null;
   };
 
   return {
     mode(): FindMode {
-      const root = getRoot();
-      const kind = sourceOf(root);
-      if (kind === 'frame') return frameBody(root) ? 'text' : 'none';
-      if (kind === 'web') return 'text';
-      return page.mode();
+      const adapter = source();
+      if (adapter === frame && !frameBody(getRoot())) return 'none';
+      return adapter.mode();
     },
     search(query) {
       const root = getRoot();
-      const kind = sourceOf(root);
-      if (active && active !== kind) adapters[active].clear();
-      active = kind;
-      if (kind === 'web') listenTo(webviewOf());
-      else listenTo(null);
+      const adapter = source();
+      if (adapter !== active) active?.clear();
+      active = adapter;
+      listenTo(adapter === web ? webviewOf() : null);
       ownEscape(true);
       if (root) watch(root);
-      return adapters[kind].search(query);
+      return adapter.search(query, findId);
     },
     step(direction) {
-      return adapters[active ?? sourceOf(getRoot())].step(direction);
+      return (active ?? source()).step(direction);
     },
     clear,
     selectedText() {
-      return adapters[sourceOf(getRoot())].selectedText?.() ?? '';
+      return source().selectedText?.() ?? '';
     },
     restoreFocus() {
       getRoot()?.focus({ preventScroll: true });
@@ -189,7 +185,7 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
  */
 export function useSurfaceFind(findId: string, rootRef: RefObject<HTMLElement | null>, enabled = true, searchRef: RefObject<HTMLElement | null> = rootRef): void {
   const [adapter] = useState(() => createSurfaceFindAdapter(findId, () => searchRef.current));
-  useEffect(() => () => adapter.dispose(), [adapter]);
+  useEffect(() => enabled ? adapter.dispose : undefined, [adapter, enabled]);
   usePanelFind(findId, rootRef, enabled ? adapter : null);
 
   const open = useFindBarOpen(findId);

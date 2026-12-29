@@ -9,13 +9,14 @@ import type { DeviceDriver } from '../../../shared/types/devices';
 import { DEFAULT_BROWSER_SETTINGS, type BrowserLoginUse, type BrowserSettings, type StoppedSignIn } from '../../../shared/types/browser';
 import { agentLabel } from '../../../shared/agents';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../../shared/validation/boundaryDecoder';
-import { isRemotePaneCommand, paneCommandCaller, paneCommandSignal, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
+import { isRemotePaneCommand, ownerDevicePaneCaller, paneCommandCaller, paneCommandSignal, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import { DeviceDriverGate } from '../services/devices/deviceDriverGate';
 import { teammateSecretRefusal, paneSecretKey, type PaneLoginUse } from '../../../shared/types/paneSecrets';
 import { loginUseLog, paneSecretStore, type FillSites } from '../services/paneSecrets';
 import { PageDriver, WAIT_DEFAULT_MS, WAIT_MAX_MS, type BrowserPageContents, type FileChooser, type LoginToFill, type PendingDialog, type ScreencastSettings } from '../services/browser/pageDriver';
 import type { BrowserFrame, BrowserFrameAnswer, BrowserInput, BrowserTabView } from '../../../shared/types/browserStream';
 import { READ_VERBS, runVerb, type VerbOutcome, type VerbRequest } from '../services/browser/pageVerbs';
+import { browserSignIn, type BrowserCookies } from '../services/browser/browserSignIn';
 import { BrowserHolds, type ViewerKind, type WatchLimits } from '../services/browser/browserHolds';
 
 /**
@@ -130,7 +131,12 @@ interface ToolResult { ok: true; tab: string; url?: string; title?: string; dial
 
 /** What the browser tools read from the app: the caller's Pane and Settings > Browser. */
 export interface BrowserServices {
-  sessionManager: { getSession(paneId: string): { name: string; worktreePath?: string; archived?: boolean } | undefined };
+  sessionManager: {
+    getSession(paneId: string): { name: string; worktreePath?: string; archived?: boolean } | undefined;
+    getAllSessions(): { id: string; name: string }[];
+  };
+  databaseService: { getActivePanels(type: 'browser'): ToolPanel[] };
+  cookies: BrowserCookies;
   configManager: { getConfig(): { browser?: Partial<BrowserSettings> } };
 }
 
@@ -418,6 +424,25 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     }).catch(error => console.error('[browser] Could not keep an agent\'s download:', error));
   });
 
+  function requireTools(): void {
+    if (!settings().agentTools) {
+      throw new PaneError('ERR_BROWSER_TOOLS_OFF', 'Agent browser tools are turned off in Settings > Browser. Nothing ran.', 'Use another browser tool, or ask the person to turn on Settings > Browser > Agent browser tools.');
+    }
+  }
+
+  const signIn = browserSignIn(services.cookies);
+  commandRegistry.register('runpane:browser:signed-in', async (raw: PaneCommandValue) => {
+    const panel = paneCommandCaller()?.panelId;
+    if (isRemotePaneCommand() ? !ownerDevicePaneCaller() : panel && host.tab(panel)?.metadata.teammate) {
+      throw new PaneError('ERR_BROWSER_OWNER_REQUIRED', 'Only the owner can check browser sign-ins. Nothing was read.', 'Ask the owner to check on their computer.');
+    }
+    requireTools();
+    const { site } = decode('signed-in', raw, boundary.object({ site: boundary.nonEmptyString }));
+    return signIn.check(site, () => services.databaseService.getActivePanels('browser').map(tab => ({
+      id: tab.id, url: host.page(tab.id)?.getURL() || tabState(tab).currentUrl,
+    })));
+  });
+
   function callerOf(): BrowserCaller {
     if (isRemotePaneCommand()) {
       throw new PaneError('ERR_BROWSER_LOCAL_ONLY', 'Browser tools answer only agents running on this computer, and this call came from another one. Nothing ran.', 'Run the agent in a Pane on the computer that owns the tab\'s Pane.');
@@ -425,11 +450,16 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     const caller = paneCommandCaller();
     const session = caller?.paneId ? services.sessionManager.getSession(caller.paneId) : undefined;
     if (!caller?.paneId || !session) {
-      throw new PaneError('ERR_BROWSER_NO_PANE', 'Browser tools work only for agents running in a Pane tab, and this call came from outside one. Nothing ran.', 'Run the command from a terminal or agent tab inside a Pane.');
+      const panes = services.sessionManager.getAllSessions();
+      const available = panes.length ? panes.map(pane => `${pane.name} (${pane.id})`).join(', ') : 'none';
+      const where = panes.length
+        ? `Choose from ${available}. Open a tab with runpane panels create --pane <id> --agent codex --no-focus --yes --json or start the task with runpane agents start --pane <id> --agent codex --prompt "<browser task>" --yes --json.`
+        : `There are no Panes on ${os.hostname()}. Pick a repository with runpane repos list --json and start one with runpane agents start --repo <repo> --name <name> --agent codex --prompt "<browser task>" --yes --json.`;
+      throw new PaneError('ERR_BROWSER_NO_PANE',
+        `Browser actions run in a Pane tab on ${os.hostname()}. This command ran outside a Pane. Nothing ran.`,
+        `${where} Tabs on this screen may be copies of another computer's tabs. Sign-ins stay on the computer where you used the copy. Check with runpane browser signed-in --site <domain> --all-machines --json.`);
     }
-    if (!settings().agentTools) {
-      throw new PaneError('ERR_BROWSER_TOOLS_OFF', 'Agent browser tools are turned off in Settings > Browser. Nothing ran.', 'Use another browser tool, or ask the person to turn on Settings > Browser > Agent browser tools.');
-    }
+    requireTools();
     const result: BrowserCaller = { paneId: caller.paneId };
     if (caller.panelId) result.panelId = caller.panelId;
     if (session.worktreePath) result.worktree = session.worktreePath;
@@ -960,7 +990,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     const { tab, ref, project, name, confirmSite } = decode('fill', raw, schemas.fill);
     // The record names the agent, so the call must come from its tab; a teammate's tab carries their tag.
     const callerTab = caller.panelId ? host.tab(caller.panelId) : undefined;
-    if (!callerTab) throw new PaneError('ERR_BROWSER_NO_PANE', 'Secrets are filled only for an agent in a Pane tab, and this call named none. Nothing was filled.', 'Run the command from the agent\'s own tab.');
+    if (!callerTab) throw new PaneError('ERR_BROWSER_NO_PANE', 'Secrets are filled only for an agent in a Pane tab, and this call named none. Nothing was filled.', `Start an agent with runpane agents start --pane ${caller.paneId} --agent codex --prompt "<browser task>" --yes --json. Check for sign-ins with runpane browser signed-in --site <domain> --all-machines --json.`);
     if (callerTab.metadata.teammate) throw teammateSecretRefusal(callerTab.metadata.teammate, 'fill a secret');
     const picked = pickTab(caller, tab, true);
     // A popup shares scripts with the page that opened it, which an agent may have scripted.
@@ -1409,6 +1439,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     clearInterval(sweeper);
     for (const timer of resizeTimers.values()) clearTimeout(timer);
     for (const timer of activeTimers.values()) clearTimeout(timer);
+    signIn.dispose();
   };
 }
 

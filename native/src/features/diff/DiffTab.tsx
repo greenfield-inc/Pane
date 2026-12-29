@@ -1,4 +1,3 @@
-import { LegendList } from '@legendapp/list/react-native';
 import { useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
@@ -10,9 +9,27 @@ import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { EmptyState, ErrorState, Icon, Skeleton, SkeletonSwap, Text } from '@/ui';
 
 import { shareText } from '../share/share';
+import { KeptList, type ListPlace } from '../tabs/KeptList';
 import { TabFooter } from '../tabs/TabFooter';
 import { changeBadge, DiffError, inlinePatch, parsePatch, versusLabel, type PatchRow } from './diff';
 import { BRANCH_SCOPE, useChanges, useFileDiff, useFollowChanges, useRefreshChanges } from './useDiff';
+
+// Switching tabs unmounts Diff; this keeps how each tab was left until the app closes.
+const places = new Map<string, Place>();
+interface Place {
+  open: ReadonlySet<string>;
+  /** A patch too long to draw inside the list, open whole in its own scrolling view. */
+  full: string | null;
+  /** Where the files stand, and the patch that fills the tab. */
+  files?: ListPlace;
+  patch?: ListPlace;
+}
+const placeOf = (panelId: string): Place => places.get(panelId) ?? { open: new Set(), full: null };
+const keep = (panelId: string, change: Partial<Place>): Place => {
+  const next = { ...placeOf(panelId), ...change };
+  places.set(panelId, next);
+  return next;
+};
 
 /** The branch's changes, read-only: each file with its counts, tapped open to its patch. */
 export function DiffTab({ panel }: { panel: ToolPanel }) {
@@ -21,15 +38,13 @@ export function DiffTab({ panel }: { panel: ToolPanel }) {
   const { profile } = useDaemon();
   const changes = useChanges(panel.sessionId);
   const refresh = useRefreshChanges(panel.sessionId);
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
-  const toggle = (path: string) => setOpen(current => {
-    const next = new Set(current);
-    if (next.has(path)) next.delete(path);
-    else next.add(path);
-    return next;
-  });
-  // A patch too long to draw inside the list, open whole in its own scrolling view.
-  const [fullPath, setFullPath] = useState<string | null>(null);
+  const [{ open, full: fullPath, files, patch }, setPlace] = useState(() => placeOf(panel.id));
+  const toggle = (path: string) => {
+    const next = new Set(placeOf(panel.id).open);
+    if (!next.delete(path)) next.add(path);
+    setPlace(keep(panel.id, { open: next }));
+  };
+  const setFullPath = (path: string | null) => setPlace(keep(panel.id, { full: path, patch: undefined }));
   const full = fullPath === null ? undefined : changes.data?.files.find(file => file.path === fullPath);
 
   let body: ReactNode = null;
@@ -48,7 +63,7 @@ export function DiffTab({ panel }: { panel: ToolPanel }) {
           <FilePath path={full.path} />
           <Counts additions={full.additions} deletions={full.deletions} />
         </Pressable>
-        <FilePatch sessionId={panel.sessionId} scope={BRANCH_SCOPE} file={full} fill />
+        <FilePatch sessionId={panel.sessionId} scope={BRANCH_SCOPE} file={full} fill={{ place: patch, onPlace: at => keep(panel.id, { patch: at }) }} />
       </>
     );
   } else if (changes.isPending) {
@@ -64,8 +79,10 @@ export function DiffTab({ panel }: { panel: ToolPanel }) {
           <Counts additions={stats.additions} deletions={stats.deletions} />
           <Text variant="subhead" tone="muted" style={styles.versus}>{versusLabel(changes.data.resolvedBase)}</Text>
         </View>
-        <LegendList
+        <KeptList
           testID="diff-list"
+          place={files}
+          onPlace={at => keep(panel.id, { files: at })}
           data={changes.data.files}
           keyExtractor={file => file.path}
           estimatedItemSize={48}
@@ -143,35 +160,38 @@ export function DiffEditorTab({ panel }: { panel: ToolPanel }) {
   const { profile } = useDaemon();
   const state = panel.state.customState as EditorPanelState;
   const scope: DiffScope = state.diff?.scope ?? BRANCH_SCOPE;
+  const [{ patch }] = useState(() => placeOf(panel.id));
   useFollowChanges(panel.sessionId);
   return (
     <View testID="diff-editor-tab" style={[styles.fill, { backgroundColor: colors.background }]}>
       <View style={styles.fill}>
-        <FilePatch sessionId={panel.sessionId} scope={scope} file={{ path: state.filePath, previousPath: state.diff?.previousPath }} fill />
+        <FilePatch sessionId={panel.sessionId} scope={scope} file={{ path: state.filePath, previousPath: state.diff?.previousPath }} fill={{ place: patch, onPlace: at => keep(panel.id, { patch: at }) }} />
       </View>
       <TabFooter left="Read-only on the phone" right={`Commit and revert on ${profile.label}`} />
     </View>
   );
 }
 
+interface PatchFill { place: ListPlace | undefined; onPlace: (place: ListPlace) => void }
+
 function FilePatch({ sessionId, scope, file, fill, onShowAll }: {
   sessionId: string;
   scope: DiffScope;
   file: Pick<ChangedFileSummary, 'path' | 'previousPath'>;
-  /** Fills the tab and scrolls on its own, instead of sitting inside the file list. */
-  fill?: boolean;
+  /** Fills the tab and scrolls on its own from its place, instead of sitting inside the file list. */
+  fill?: PatchFill;
   /** Inside the file list: opens a patch too long to draw there in its own view. */
   onShowAll?: () => void;
 }) {
   const diff = useFileDiff(sessionId, scope, file.previousPath ? { path: file.path, previousPath: file.previousPath } : { path: file.path });
   return (
-    <SkeletonSwap loading={diff.isPending} skeleton={<PatchSkeleton fill={fill} />} style={fill ? styles.fill : undefined}>
+    <SkeletonSwap loading={diff.isPending} skeleton={<PatchSkeleton fill={fill !== undefined} />} style={fill ? styles.fill : undefined}>
       {diff.isPending ? null : <PatchBody path={file.path} diff={diff} fill={fill} onShowAll={onShowAll} />}
     </SkeletonSwap>
   );
 }
 
-function PatchBody({ path, diff, fill, onShowAll }: { path: string; diff: Exclude<ReturnType<typeof useFileDiff>, { isPending: true }>; fill?: boolean; onShowAll?: () => void }) {
+function PatchBody({ path, diff, fill, onShowAll }: { path: string; diff: Exclude<ReturnType<typeof useFileDiff>, { isPending: true }>; fill?: PatchFill; onShowAll?: () => void }) {
   const { colors } = useTheme();
   if (diff.isError) {
     const tooLarge = diff.error instanceof DiffError && diff.error.code === 'diff-too-large';
@@ -206,10 +226,13 @@ function PatchBody({ path, diff, fill, onShowAll }: { path: string; diff: Exclud
   );
   if (fill) {
     return (
-      <LegendList
+      <KeptList
         testID="diff-patch"
+        place={fill.place}
+        onPlace={fill.onPlace}
         data={rows}
-        keyExtractor={(_row, index) => String(index)}
+        // By file too: an Editor tab can show another one, whose place this is not.
+        keyExtractor={(_row, index) => `${path}:${index}`}
         estimatedItemSize={20}
         recycleItems
         renderItem={({ item }) => <PatchLine row={item} />}

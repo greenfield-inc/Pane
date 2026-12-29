@@ -281,13 +281,12 @@ export function sessionWhenShort(instant: number, now: number, zone?: string): s
   return `${MONTH_SHORT[day.month - 1]} ${day.day}`;
 }
 
-/** "in 17 h", "in 45 min", "in 3 d": how far off, for hover cards. */
+/** "in 17 h", "in 45 min", "in 3 d", or "2 min ago" once it has passed: how far off, for hover cards. */
 export function sessionWhenIn(instant: number, now: number): string {
-  const minutes = Math.max(1, Math.round((instant - now) / MINUTE));
-  if (minutes < 60) return `in ${minutes} min`;
+  const minutes = Math.max(1, Math.round(Math.abs(instant - now) / MINUTE));
   const hours = Math.round(minutes / 60);
-  if (hours < 48) return `in ${hours} h`;
-  return `in ${Math.round(hours / 24)} d`;
+  const far = minutes < 60 ? `${minutes} min` : hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} d`;
+  return instant < now ? `${far} ago` : `in ${far}`;
 }
 
 /** The first reading, or null: what Enter (or `runpane --until`) takes. */

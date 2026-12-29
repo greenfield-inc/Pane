@@ -1,5 +1,5 @@
 import { Archive, ArchiveRestore, ChevronDown, ChevronRight, MessageSquare, Monitor, MoreHorizontal, Pause, Pin, PinOff, Play, Plus, RefreshCw, TerminalSquare, X } from 'lucide-react';
-import { memo, useEffect, useMemo, type ReactNode } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { OrchestrationSessionSummary } from '../../../../shared/types/orchestrationSession';
 import type { TerminalPausedMark } from '../../../../shared/types/panels';
 import type { RemoteProjectWithSessions } from '../runtime/remoteRuntimeAdapter';
@@ -7,6 +7,7 @@ import type { Session } from '../../types/session';
 import { RemoteDesktopLink } from './RemoteDesktopLink';
 import { Dropdown } from '../../components/ui/Dropdown';
 import { SessionActivityDot, SessionActivitySummary } from '../../components/SessionActivity';
+import { SessionApprovalsCount } from '../../components/approvals/ApprovalsCount';
 import { SessionStatusBadge } from '../../components/SessionStatusBadge';
 import { PausedGlyph } from '../../components/ui/AgentStatusDot';
 import { pausedLabel, pausedReason } from '../../utils/pause';
@@ -16,6 +17,7 @@ import { useRemoteSidebarSectionsStore, type RemoteSidebarSection } from '../sto
 import { Bone, LoadingStatus, Skeleton, SkeletonSwap } from '../../components/ui/Skeleton';
 import { useRemoteExpandedSessionsStore } from '../stores/remoteExpandedSessionsStore';
 import { RemoteTodosEntry } from './RemoteTodos';
+import { recalledScroll, rememberScroll } from '../../components/todos/phone/phoneParts';
 
 /** Sidebar actions. Panes are the PWA's "sessions"; Sessions are orchestration Sessions. */
 export interface RemoteSidebarActions {
@@ -103,6 +105,12 @@ export const RemoteSidebar = memo(function RemoteSidebar({
   useEffect(() => {
     loadExpandedSessions(hostId);
   }, [hostId, loadExpandedSessions]);
+  // On a phone the list is a drawer, gone whenever it closes: it opens where it was scrolled to.
+  const list = useRef<HTMLDivElement>(null);
+  const scrollKey = `remote-sidebar:${hostId}`;
+  useLayoutEffect(() => {
+    if (list.current) list.current.scrollTop = recalledScroll(scrollKey);
+  }, [scrollKey]);
 
   // Loaded up front so the collapsed Archived header can show its count.
   useEffect(() => {
@@ -197,7 +205,7 @@ export const RemoteSidebar = memo(function RemoteSidebar({
                 </span>
               )}
             </span>
-            {paused ? null : <SessionActivitySummary session={session} paneIds={paneIds} />}
+            <SessionApprovalsCount sessionId={session.id} collapseWhenEmpty otherwise={paused ? null : <SessionActivitySummary session={session} paneIds={paneIds} />} />
           </button>
           <span className="flex shrink-0 items-center gap-0.5 py-1.5 md:py-2">
             <button
@@ -284,7 +292,7 @@ export const RemoteSidebar = memo(function RemoteSidebar({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+      <div ref={list} onScroll={event => rememberScroll(scrollKey, event.currentTarget.scrollTop)} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
         {todos && <RemoteTodosEntry open={todos.open} onOpen={todos.onOpen} />}
         {hasPinned && (
           <SidebarSection section="pinned" label="Pinned" expanded={expanded.pinned} onToggle={toggleSection}>

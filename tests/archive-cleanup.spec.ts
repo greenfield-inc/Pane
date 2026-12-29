@@ -213,3 +213,38 @@ test('the popover holds the archived list with its actions, by keyboard', async 
   await expect(popover).toHaveCount(0);
   await expect(archiveButton(page)).toBeFocused();
 });
+
+test('deleting all archived Panes counts them again first and deletes only the ones confirmed', async ({ page }) => {
+  await installElectronApiMock(page, { archivedProjects });
+  await gotoApp(page);
+  await archiveButton(page).click();
+  const archived = archivePopover(page).getByTestId('archived-list');
+  await archived.getByRole('button', { name: /Repository 2/ }).click();
+
+  await page.evaluate((project) => {
+    const pane = (id: string, name: string) => ({ ...project.sessions[0], id, name });
+    // Another window archived this Pane after the list on screen loaded.
+    let panes = [...project.sessions, pane('late', 'late feature')];
+    // SAFETY: the mock serves the same plain rows through this channel.
+    window.electronAPI.sessions.getArchivedWithProjects = async () => ({ success: true, data: [{ ...project, sessions: panes }] as never });
+    window.electronAPI.sessions.permanentDelete = async (id) => {
+      panes = panes.filter(item => item.id !== id);
+      // It was restored meanwhile, so it leaves the archive and the host refuses to delete it.
+      return id === 'old-1' ? { success: false, error: 'Session must be archived before permanent deletion' } : { success: true };
+    };
+    window.confirm = (message) => {
+      document.body.dataset.confirmed = message;
+      panes = [...panes, pane('newest', 'newest feature')];
+      return true;
+    };
+  }, archivedProjects[0]);
+
+  await archived.getByRole('button', { name: 'Permanently delete all archived panes' }).click();
+  await expect(page.locator('body')).toHaveAttribute('data-confirmed', /^Permanently delete all 3 archived panes\?/);
+  await expect(page.getByText('Could not delete every archived Pane')).toBeVisible();
+  await expect(page.getByText('Session must be archived before permanent deletion')).toBeVisible();
+  // The error covers the popover, which hides it from roles.
+  const left = (name: string | RegExp) => page.getByTestId('archived-list').getByRole('button', { name, includeHidden: true });
+  await expect(left(/^Open archived pane/)).toHaveCount(1);
+  await expect(left('Open archived pane newest feature')).toBeVisible();
+});

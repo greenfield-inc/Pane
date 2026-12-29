@@ -2,6 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  dropAppImageLaunchEnv,
   getAppExecutablePath,
   getClaudeConfigDir,
   getCodexHomeDir,
@@ -12,6 +13,7 @@ import {
   isTailscaleDisabled,
   isTestUpdatesEnabled,
   resolvePaneDirEnv,
+  withoutAppImageRuntimeEnv,
 } from './env';
 
 describe('resolvePaneDirEnv', () => {
@@ -106,5 +108,45 @@ describe('getViteDevPort', () => {
     expect(getViteDevPort({ VITE_PORT: '5001', PORT: '5002' })).toBe('5001');
     expect(getViteDevPort({ VITE_PORT: '', PORT: '5002' })).toBe('5002');
     expect(getViteDevPort({})).toBe('4521');
+  });
+});
+
+const APPIMAGE_LAUNCH = {
+  APPIMAGE: '/home/me/Pane.AppImage',
+  APPDIR: '/tmp/.mount_PaneAb12',
+  ARGV0: '/home/me/Pane.AppImage',
+  OWD: '/home/me/code',
+  PATH: '/usr/bin',
+};
+
+describe('withoutAppImageRuntimeEnv', () => {
+  it('drops the AppImage runtime variables when Pane runs as an AppImage', () => {
+    expect(withoutAppImageRuntimeEnv(APPIMAGE_LAUNCH)).toEqual({ PATH: '/usr/bin' });
+  });
+
+  it('keeps variables with those names when Pane is not an AppImage', () => {
+    const env = { APPDIR: '/srv/app', ARGV0: 'mytool', OWD: '/home/me', PATH: '/usr/bin' };
+    expect(withoutAppImageRuntimeEnv(env)).toEqual(env);
+    expect(withoutAppImageRuntimeEnv({ ...env, APPIMAGE: '' })).toEqual({ ...env, APPIMAGE: '' });
+  });
+
+  it('returns a copy and leaves its input alone', () => {
+    const env = { ...APPIMAGE_LAUNCH };
+    expect(withoutAppImageRuntimeEnv(env)).not.toBe(env);
+    expect(env).toEqual(APPIMAGE_LAUNCH);
+  });
+});
+
+describe('dropAppImageLaunchEnv', () => {
+  it('removes ARGV0, APPDIR and OWD in place but keeps APPIMAGE for the updater', () => {
+    const env: NodeJS.ProcessEnv = { ...APPIMAGE_LAUNCH };
+    dropAppImageLaunchEnv(env);
+    expect(env).toEqual({ APPIMAGE: '/home/me/Pane.AppImage', PATH: '/usr/bin' });
+  });
+
+  it('changes nothing when Pane is not an AppImage', () => {
+    const env: NodeJS.ProcessEnv = { APPDIR: '/srv/app', ARGV0: 'mytool', OWD: '/home/me' };
+    dropAppImageLaunchEnv(env);
+    expect(env).toEqual({ APPDIR: '/srv/app', ARGV0: 'mytool', OWD: '/home/me' });
   });
 });

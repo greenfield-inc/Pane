@@ -8,7 +8,7 @@ import { TextFiles } from '../main/src/services/textFiles/textFiles';
 import type { TextWriteRequest } from '../shared/types/textFile';
 import type { JsonValue } from '../shared/validation/boundaryDecoder';
 import { bundleFixture } from './fixtures/bundle';
-import { emitRemoteHostEvent, openConnectedRemotePwa } from './remotePwaMock';
+import { emitRemoteHostEvent, openConnectedRemotePwa, reloadRemotePwa } from './remotePwaMock';
 import { expectNoAxeViolations } from './axeTest';
 
 // The real editor tab and the real saver, on a real file that a script also writes.
@@ -70,12 +70,17 @@ const script = async (from: string, to: string) => fs.writeFile(file, (await onD
 
 test.afterEach(async () => { await fs.rm(folder, { recursive: true, force: true }); });
 
-/** Replaces one line in the editor, the way typing on it does. */
-async function typeOnLine(page: Page, line: number, text: string) {
-  const editor = page.getByRole('textbox', { name: 'Editor content' });
-  const lines = (await editor.inputValue()).split('\n');
-  lines[line - 1] = text;
-  await editor.fill(lines.join('\n'));
+/**
+ * Replaces one line in the box, the way typing on it does. It happens in one step inside the page:
+ * reading the box and then filling it would put old text back over a change that arrived in between.
+ */
+async function typeOnLine(page: Page, line: number, text: string, box = 'Editor content') {
+  await page.getByRole('textbox', { name: box }).evaluate((node: HTMLTextAreaElement, typed) => {
+    const lines = node.value.split('\n');
+    const start = lines.slice(0, typed.line - 1).reduce((length, before) => length + before.length + 1, 0);
+    node.setRangeText(typed.text, start, start + lines[typed.line - 1].length, 'end');
+    node.dispatchEvent(new Event('input', { bubbles: true }));
+  }, { line, text });
 }
 
 test('an edit elsewhere in the open file survives the tab saving', async ({ page }) => {
@@ -175,7 +180,7 @@ test('the phone saves unsaved text over a new connection to the same computer', 
   await page.getByRole('button', { name: 'app.ts' }).click();
   const box = page.getByRole('textbox', { name: 'app.ts' });
   await expect(box).toHaveValue(/const line60 = 60;/u);
-  await box.fill((await box.inputValue()).replace('const line2 = 2;', 'const line2 = "typed on the phone";'));
+  await typeOnLine(page, 2, 'const line2 = "typed on the phone";', 'app.ts');
 
   await page.getByRole('button', { name: 'Disconnect' }).click();
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
@@ -184,6 +189,22 @@ test('the phone saves unsaved text over a new connection to the same computer', 
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect.poll(onDisk).toContain('typed on the phone');
   await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+});
+
+test('text the phone did not save is gone once the page it disconnected on is loaded again', async ({ page }) => {
+  await openConnectedRemotePwa(page, { files: { 'app.ts': '' }, fileCommands: host });
+  await page.getByRole('tab', { name: 'Explorer' }).click();
+  await page.getByRole('button', { name: 'app.ts' }).click();
+  const box = page.getByRole('textbox', { name: 'app.ts' });
+  await expect(box).toHaveValue(/const line60 = 60;/u);
+  await typeOnLine(page, 2, 'const line2 = "typed on the phone";', 'app.ts');
+
+  await page.getByRole('button', { name: 'Disconnect' }).click();
+  await reloadRemotePwa(page);
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await page.getByRole('tab', { name: 'Explorer' }).click();
+  await page.getByRole('button', { name: 'app.ts' }).click();
+  await expect(box).toHaveValue(await onDisk());
 });
 
 test('the phone takes in a change to a nested file on a Windows computer, which names it with backslashes', async ({ page }) => {
@@ -211,7 +232,7 @@ test('the phone\'s text box saves the same way', async ({ page }) => {
   await expect(box).toHaveValue(/const line60 = 60;/u);
 
   await script('const line40 = 40;', 'const line40 = "from the script";');
-  await box.fill((await box.inputValue()).replace('const line2 = 2;', 'const line2 = "typed on the phone";'));
+  await typeOnLine(page, 2, 'const line2 = "typed on the phone";', 'app.ts');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect.poll(onDisk).toContain('typed on the phone');
   expect(await onDisk()).toContain('const line40 = "from the script";');
@@ -227,7 +248,8 @@ test('the phone\'s text box saves the same way', async ({ page }) => {
   await expect(box).toHaveValue(/\nHERE const line5 = 5;/u);
 
   await script('const line3 = 3;', 'const line3 = "theirs";');
-  await box.fill((await box.inputValue()).replace('const line3 = 3;', 'const line3 = "mine";'));
+  // Line 4 since the line was added above.
+  await typeOnLine(page, 4, 'const line3 = "mine";', 'app.ts');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByRole('button', { name: 'See theirs' }).click();
   await expect(page.getByRole('region', { name: 'The other version' })).toContainText('const line3 = "theirs";');

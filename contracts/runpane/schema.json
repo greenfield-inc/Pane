@@ -150,7 +150,8 @@
                 "kinds": {
                   "type": "array",
                   "items": {
-                    "type": "string"
+                    "type": "string",
+                    "not": { "const": "agent.progress" }
                   }
                 },
                 "readySettle": {
@@ -201,7 +202,8 @@
                 "kinds": {
                   "type": "array",
                   "items": {
-                    "type": "string"
+                    "type": "string",
+                    "not": { "const": "agent.progress" }
                   }
                 }
               },
@@ -622,6 +624,9 @@
             }
           }
         },
+        "naming": {
+          "$ref": "#/$defs/agentNaming"
+        },
         "ask": {
           "description": "One read-only headless turn for runpane ask: the executable, these args, the model flag, then the prompt as the last argument. An agent without it is not offered by ask.",
           "type": "object",
@@ -715,6 +720,10 @@
               "description": "The environment variable that adds config for one launch, whose `pane` MCP server reads the tab's own Pane endpoint from {env:PANE_MCP_URL} and {env:PANE_MCP_TOKEN}. Terminal tabs Pane starts then reach Pane's tools over its loopback HTTP endpoint.",
               "type": "string",
               "pattern": "^[A-Z][A-Z0-9_]*$"
+            },
+            "editableDirectoryFlag": {
+              "type": "string",
+              "description": "Repeatable flag granting access to one editable project folder."
             },
             "paneMcpConfigFlag": {
               "description": "The flag that takes an MCP config file for one launch (written as <flag>=<file>), whose `pane` server replaces the user-level one. Terminal tabs Pane starts then reach Pane's tools over its loopback HTTP endpoint.",
@@ -859,7 +868,8 @@
           }
         },
         "onboarding": {
-          "description": "Offered on the first-run screen.",
+          "description": "Offer this agent on the first-run screen on supported platforms.",
+          "default": true,
           "type": "boolean"
         },
         "onboardingPanelId": {
@@ -870,6 +880,19 @@
         "chat": {
           "$ref": "#/$defs/agentChat"
         }
+      }
+    },
+    "agentNaming": {
+      "description": "One headless turn that names a new worktree from its prompt, on stdin. The model flag comes from models.flag; if the model is unavailable, the turn runs again on the CLI's default.",
+      "type": "object",
+      "required": ["model", "args", "output"],
+      "additionalProperties": false,
+      "properties": {
+        "model": { "description": "A small model. Prefer an alias that follows the newest one.", "type": "string" },
+        "args": { "description": "Flags that run one turn headless with no tools or writes.", "type": "array", "items": { "type": "string" } },
+        "output": { "description": "result-json: JSON on stdout with the reply in result. last-message-file: the reply is written to the file named after --output-last-message.", "enum": ["result-json", "last-message-file"] },
+        "settings": { "description": "Settings written to a file and passed with the flag.", "type": "object", "required": ["flag", "value"], "additionalProperties": false, "properties": { "flag": { "type": "string" }, "value": { "type": "object" } } },
+        "mcpList": { "description": "Args that list MCP servers as JSON, so each enabled one can be turned off.", "type": "array", "items": { "type": "string" } }
       }
     },
     "agentChat": {
@@ -928,6 +951,16 @@
           "items": {
             "type": "string",
             "minLength": 1
+          }
+        },
+        "askMode": {
+          "description": "The session mode that sends permission requests to the person and the adapter variable that selects it at launch.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "env"],
+          "properties": {
+            "mode": { "type": "string", "minLength": 1 },
+            "env": { "type": "string", "minLength": 1 }
           }
         },
         "fullAccess": {
@@ -1053,6 +1086,7 @@
         "devices free",
         "browser",
         "browser open",
+        "browser signed-in",
         "browser tabs",
         "browser close",
         "browser snapshot",
@@ -1167,6 +1201,9 @@
         "lock acquire",
         "lock release",
         "lock list",
+        "machines",
+        "machines save",
+        "machines forget",
         "machine",
         "machine health",
         "machine cleanup",
@@ -1298,6 +1335,9 @@
           "$ref": "#/$defs/helpLines"
         },
         "browser open": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "browser signed-in": {
           "$ref": "#/$defs/helpLines"
         },
         "browser tabs": {
@@ -1625,6 +1665,15 @@
           "$ref": "#/$defs/helpLines"
         },
         "lock list": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "machines": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "machines save": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "machines forget": {
           "$ref": "#/$defs/helpLines"
         },
         "machine": {

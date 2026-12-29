@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +14,36 @@ function spool(): string {
 }
 
 describe('chat tab transcript', () => {
+  it('keeps intact records and recent messages readable after spool damage', () => {
+    const file = spool();
+    const transcript = new ChatTranscript('panel', 1, { spoolFile: file, windowMessages: 1 });
+    for (const id of ['first', 'second', 'third', 'recent']) transcript.userMessage(id, [{ type: 'text', text: id }]);
+    const data = readFileSync(file);
+    data[0] = 0;
+    writeFileSync(file, data.subarray(0, -5));
+    expect(transcript.history(4, 4).map(message => message.id)).toEqual(['user:second', 'user:recent']);
+    expect([...transcript.all()].map(message => message.id)).toEqual(['user:second', 'user:recent']);
+    rmSync(file);
+    expect(transcript.history(4, 4).map(message => message.id)).toEqual(['user:recent']);
+  });
+
+  it('keeps end cursors off the prompt and respects revoked forks in older history', () => {
+    const transcript = new ChatTranscript('panel', 1, { spoolFile: spool(), windowMessages: 1 });
+    transcript.userMessage('ask', [{ type: 'text', text: 'First' }]);
+    transcript.accept({ sessionUpdate: 'agent_message_chunk', messageId: 'a', content: { type: 'text', text: 'Answer' } });
+    transcript.accept({ sessionUpdate: 'cursor_update', cursorId: 'end', anchor: { type: 'agent_message', messageId: 'a', position: 'after' }, capabilities: { fork: {} } });
+    expect(transcript.editPoint('user:ask')).toBeUndefined();
+    transcript.endTurn();
+    transcript.accept({ sessionUpdate: 'user_message_chunk', messageId: 'b', content: { type: 'text', text: 'Next' } });
+    transcript.accept({ sessionUpdate: 'agent_message_chunk', messageId: 'c', content: { type: 'text', text: 'Done' } });
+    transcript.accept({ sessionUpdate: 'cursor_update', cursorId: 'previous', anchor: { type: 'user_message', messageId: 'b', position: 'before' }, capabilities: { fork: {} } });
+    expect(transcript.history(3, 1)[0].editable).toBe(true);
+    expect(transcript.editPoint('b')?.cursorId).toBe('previous');
+    transcript.accept({ sessionUpdate: 'cursor_update', cursorId: 'previous', capabilities: null });
+    expect(transcript.editPoint('b')).toBeUndefined();
+    expect(transcript.history(3, 1)[0].editable).toBeUndefined();
+  });
+
   it('joins streamed chunks into one reply and gives viewers the same result from events', () => {
     const transcript = new ChatTranscript('panel', 1, { spoolFile: spool() });
     const viewer = transcript.snapshot(50);

@@ -602,6 +602,21 @@ describe('Notify question alerts', () => {
     expect(requests[0]?.payload.aps).toMatchObject({ alert: expect.not.objectContaining({ body: expect.anything() }) });
   });
 
+  it('signs one APNs token for alerts close together, and a new one within the hour Apple accepts it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { sender, requests } = await iosSender();
+    const minutes = (count: number) => vi.setSystemTime(Date.now() + count * 60_000);
+    await sender.observeQuestion({ item: question({ id: 'question-1' }), open: true });
+    minutes(19);
+    await sender.observeQuestion({ item: question({ id: 'question-2' }), open: true });
+    minutes(40);
+    await sender.observeQuestion({ item: question({ id: 'question-3' }), open: true });
+
+    const [first, second, third] = requests.map(request => request.jwt);
+    expect(second).toBe(first);
+    expect(third).not.toBe(first);
+  });
+
   it('says which version of the question each alert was raised for, at the end of its event id', async () => {
     const { sender, requests } = await iosSender();
     await sender.observeQuestion({ item: question(), open: true });

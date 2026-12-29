@@ -87,6 +87,7 @@ export class MachineHealthService extends EventEmitter {
   private inventory: StorageInventory | null = null;
   private inventoryInFlight: Promise<StorageInventory> | null = null;
   private inventoryTimer: NodeJS.Timeout | null = null;
+  private cycleInFlight: Promise<void> | null = null;
   private scheduledCleanup: (() => Promise<void>) | null = null;
 
   constructor(private readonly deps: MachineHealthDeps) {
@@ -161,7 +162,12 @@ export class MachineHealthService extends EventEmitter {
     return this.inventoryInFlight;
   }
 
-  private async scanSafely(): Promise<void> {
+  private scanSafely(): Promise<void> {
+    this.cycleInFlight ??= this.scanAndClean().finally(() => { this.cycleInFlight = null; });
+    return this.cycleInFlight;
+  }
+
+  private async scanAndClean(): Promise<void> {
     try {
       await this.scanInventory();
       if (this.scheduledCleanup) {
@@ -221,7 +227,8 @@ export class MachineHealthService extends EventEmitter {
       sampledAt: now,
       platform: process.platform,
       hostname: os.hostname(),
-      disk: { level: worstLevel(volumes.map(volume => volume.level)), volumes },
+      disk: volumes.length ? { level: worstLevel(volumes.map(volume => volume.level)), volumes }
+        : this.latest?.disk ?? { level: 'unavailable', volumes },
       memory: { level: settleLevel(this.memoryHistory), source: memoryReading.source, detail: memoryReading.detail, ...memory, swapUsedBytes },
       cpuPercent,
       // A failed process read is not an empty table: keep the last figures, leak history and ignores.
@@ -234,16 +241,12 @@ export class MachineHealthService extends EventEmitter {
 
     const previous = this.latest;
     this.latest = snapshot;
-    if (previous) {
-      for (const kind of ['disk', 'memory'] as const) {
-        if (previous[kind].level !== snapshot[kind].level) {
-          this.emit('level-changed', { kind, level: snapshot[kind].level, previous: previous[kind].level } satisfies LevelChange);
-        }
-      }
-    } else {
-      for (const kind of ['disk', 'memory'] as const) {
-        if (snapshot[kind].level !== 'ok') this.emit('level-changed', { kind, level: snapshot[kind].level, previous: 'ok' } satisfies LevelChange);
-      }
+    for (const kind of ['disk', 'memory'] as const) {
+      const level = snapshot[kind].level;
+      if (level === 'unavailable') continue;
+      const last = previous?.[kind].level;
+      const baseline = !last || last === 'unavailable' ? 'ok' : last;
+      if (level !== baseline) this.emit('level-changed', { kind, level, previous: baseline } satisfies LevelChange);
     }
     this.emit('snapshot', snapshot);
     return snapshot;

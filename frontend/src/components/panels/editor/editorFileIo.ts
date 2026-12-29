@@ -3,6 +3,7 @@
  */
 import { OpenTextFile } from '../../../services/openTextFile';
 import { useConfigStore } from '../../../stores/configStore';
+import { subscribeToSessionGitChanges } from '../../../utils/session-git-events';
 import { getActiveRemoteHostId } from '../../../../../shared/types/remoteDaemon';
 import { filePreviewKind, type FilePreviewKind } from '../../../../../shared/utils/filePreview';
 
@@ -20,6 +21,21 @@ export type EditorFileContent =
   | { kind: 'unsupported' }
   | { kind: 'preview'; previewKind: FilePreviewKind }
   | { kind: 'error'; message: string };
+
+/** Calls `refresh` whenever the file may have changed on disk: its watcher says so, git moved, or this window is in front again. */
+export function subscribeToFileChanges(sessionId: string, filePath: string | null, refresh: () => void): () => void {
+  const watched = filePath?.replace(/\\/gu, '/');
+  const stopFiles = window.electronAPI.events?.onSessionFilesChanged?.(change => {
+    if (change.sessionId === sessionId && (!change.paths || (watched && change.paths.includes(watched)))) refresh();
+  });
+  const stopGit = subscribeToSessionGitChanges(sessionId, refresh);
+  window.addEventListener('focus', refresh);
+  return () => {
+    stopFiles?.();
+    stopGit();
+    window.removeEventListener('focus', refresh);
+  };
+}
 
 /** After this long without typing, the text is saved. */
 const AUTOSAVE_MS = 1000;

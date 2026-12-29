@@ -1,7 +1,9 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Alert } from 'react-native';
 
+import { ARCHIVE_WOULD_LOSE_WORK } from '@shared/constants/archiveCheck';
 import type { NotifySharedState } from '@shared/types/notify';
+import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSession';
 import type { TodosSnapshot } from '@shared/types/todos';
 
 import { useDaemon } from '@/daemon';
@@ -59,16 +61,25 @@ export function usePaneActions() {
       toggleFavorite(paneId).catch(fail('Couldn’t update pinned panes'));
     },
     archivePane(pane: { id: string; name: string }) {
-      Alert.alert(`Archive “${pane.name}”?`, 'Its agents stop and its worktree is removed. You can still find it under Archived.', [
+      const run = (checked: boolean) => archive(pane.id, checked ? { checked } : undefined).catch((error: Error) => {
+        if (checked || !('code' in error) || error.code !== ARCHIVE_WOULD_LOSE_WORK) return fail('Couldn’t archive the pane')(error);
+        Alert.alert(`Archive “${pane.name}” anyway?`, error.message, [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Archive anyway', style: 'destructive', onPress: () => void run(true) },
+        ]);
+      });
+      Alert.alert(`Archive “${pane.name}”?`, 'Its agents stop and its worktree is removed. Any uncommitted changes in it will be lost, and so will files git ignores, such as .env. You can still find the pane under Archived.', [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Archive', style: 'destructive', onPress: () => archive(pane.id).catch(fail('Couldn’t archive the pane')) },
+        { text: 'Archive', style: 'destructive', onPress: () => void run(false) },
       ]);
     },
     setPanePaused(paneId: string, paused: boolean) {
       setPanePaused(paneId, paused).then(showPauseNote).catch(fail(paused ? 'Couldn’t pause the pane' : 'Couldn’t resume the pane'));
     },
     restorePane(paneId: string) {
-      restorePane(paneId).catch(fail('Couldn’t restore the pane'));
+      restorePane(paneId)
+        .then(result => { if (result?.note) Alert.alert('The pane is back, but check its branch', result.note); })
+        .catch(fail('Couldn’t restore the pane'));
     },
     deletePane(pane: { id: string; label: string }) {
       Alert.alert(`Delete “${pane.label}”?`, 'This removes the pane and its history from the host for good.', [
@@ -79,9 +90,11 @@ export function usePaneActions() {
     toggleSessionPinned(sessionId: string, isPinned: boolean) {
       updateSession(sessionId, { isPinned }).catch(fail('Couldn’t update the Session pin'));
     },
-    // Desktop archives Sessions without asking; Restore brings them back.
-    archiveSession(sessionId: string) {
-      updateSession(sessionId, { archived: true }).catch(fail('Couldn’t archive the Session'));
+    archiveSession(session: Pick<OrchestrationSessionRecord, 'id' | 'name' | 'triggers'>) {
+      Alert.alert(`Archive “${session.name || 'Untitled'}”?`, archiveSessionSays(session.triggers), [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Archive', style: 'destructive', onPress: () => updateSession(session.id, { archived: true }).catch(fail('Couldn’t archive the Session')) },
+      ]);
     },
     restoreSession(sessionId: string) {
       updateSession(sessionId, { archived: false }).catch(fail('Couldn’t restore the Session'));
@@ -90,6 +103,13 @@ export function usePaneActions() {
       setSessionPaused(sessionId, paused).then(showPauseNote).catch(fail(paused ? 'Couldn’t pause the Session' : 'Couldn’t resume the Session'));
     },
   };
+}
+
+/** What archiving a Session does, for its question: restoring it later brings back neither its Panes nor its triggers. */
+function archiveSessionSays(triggers: OrchestrationSessionRecord['triggers']): string {
+  const on = (triggers ?? []).filter(trigger => trigger.enabled && (trigger.nextRunAt || trigger.waiting)).length;
+  const pauses = on === 0 ? '' : on === 1 ? ' Its trigger pauses, and stays paused when you restore it.' : ` Its ${on} triggers pause, and stay paused when you restore it.`;
+  return `Its agent stops, and its Panes are archived too, except ones with work in progress.${pauses} You can still find it under Archived.`;
 }
 
 export type PaneActions = ReturnType<typeof usePaneActions>;

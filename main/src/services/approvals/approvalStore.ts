@@ -173,9 +173,9 @@ export class ApprovalStore {
     return this.db.prepare('DELETE FROM approvals WHERE ended_at IS NOT NULL AND ended_at < ?').run(now - APPROVAL_RETENTION_MS).changes;
   }
 
-  /** Runs several writes as one. */
+  /** Runs several writes as one. It takes the write lock first, so another Pane process can't write between a read here and the write that follows. */
   transaction(writes: () => void): void {
-    this.db.transaction(writes)();
+    this.db.transaction(writes).immediate();
   }
 
   /** Every row, for the import's counts and checks. */

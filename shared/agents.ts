@@ -16,6 +16,7 @@ export interface AgentChatConfig {
   adapter?: { package: string; executableEnv: string; npmShimScript?: string; sessionFolderSettingsMeta?: string };
   minimumVersion: string;
   apiKeyEnv?: readonly string[];
+  askMode?: { mode: string; env: string };
   fullAccess?: { mode?: string; args?: true };
   riskyModes?: readonly string[];
   terminalConversationsLoad: boolean;
@@ -49,7 +50,18 @@ export interface AgentSessionConfig {
   selectors?: readonly string[];
 }
 
+/** One headless turn that names a new worktree (schema.json). */
+export interface AgentNamingConfig {
+  model: string;
+  args: readonly string[];
+  output: 'result-json' | 'last-message-file';
+  settings?: { flag: string; value: object };
+  mcpList?: readonly string[];
+}
+
 interface AgentConfigBase {
+  naming?: AgentNamingConfig;
+  models?: { flag: string };
   title: string;
   label: string;
   icon: string;
@@ -63,6 +75,7 @@ interface AgentConfigBase {
     /** Set to one launch's config whose `pane` MCP server reads the tab's Pane endpoint from its environment (OpenCode). */
     paneMcpConfigEnv?: string;
     paneMcpConfigFlag?: string;
+    editableDirectoryFlag?: string;
     platforms?: readonly string[];
     /** Takes the starting message as an argument; otherwise Pane types it once the agent's input box is idle. */
     promptArgument?: boolean;

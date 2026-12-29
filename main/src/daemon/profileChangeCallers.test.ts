@@ -72,6 +72,7 @@ async function host(listener: 'workspace' | 'paired', computers: RemoteComputer[
       config = { ...config, ...update(config as AppConfig) };
       return config;
     },
+    assertConfigRead: () => undefined,
   };
   registerComputerCommands(registry, store, { relay: () => undefined, tailnet: () => null });
   const glasses = new GlassesAccess(store, { env: { PANE_GLASSES_ORIGINS: EVEN }, log: () => undefined });

@@ -1,3 +1,4 @@
+import type { PermissionMode } from '../../../shared/types/config';
 import { getPaneEventSink, getRuntimeConfigManager } from '../core/runtime';
 import { SimpleQueue, type Job } from './simpleTaskQueue';
 import type { Session } from '../types/session';
@@ -47,7 +48,7 @@ interface CreateSessionJob {
   prompt: string;
   worktreeTemplate: string;
   index?: number;
-  permissionMode?: 'approve' | 'ignore';
+  permissionMode?: PermissionMode;
   projectId?: number;
   folderId?: string;
   isMainRepo?: boolean;
@@ -767,17 +768,28 @@ export class TaskQueue {
 
   async createSessionAndWait(
     data: CreateSessionJob,
-    options: { timeoutMs?: number; onSessionCreated?: (sessionId: string) => void } = {},
+    options: {
+      timeoutMs?: number;
+      onSessionCreated?: (sessionId: string) => void;
+      /** Called when the wait ends first, with the creation that goes on; onSessionCreated is still called for it. */
+      onTimeout?: (creation: Promise<CreateSessionQueueResult>) => void;
+    } = {},
   ): Promise<CreateSessionQueueResult> {
     const job = await this.createSession(data);
     const jobId = String(job.id);
     if (options.onSessionCreated) {
       this.sessionCreatedListeners.set(jobId, options.onSessionCreated);
     }
+    const creation = this.sessionCreationFinished(job).finally(() => this.sessionCreatedListeners.delete(jobId));
     try {
-      return await this.waitForSessionCreationJob(job, options.timeoutMs ?? 120_000);
-    } finally {
-      this.sessionCreatedListeners.delete(jobId);
+      return await this.withTimeout(creation, options.timeoutMs ?? 120_000, `Timed out waiting for session creation job ${job.id}`);
+    } catch (error) {
+      if (error instanceof PaneError && error.code === 'ERR_PANE_CREATE_TIMEOUT') {
+        // Whoever takes the creation over handles its failure too; without anyone, the queue has logged it.
+        creation.catch(() => undefined);
+        options.onTimeout?.(creation);
+      }
+      throw error;
     }
   }
 
@@ -793,10 +805,7 @@ export class TaskQueue {
     });
   }
 
-  private async waitForSessionCreationJob(
-    job: SessionCreationJob,
-    timeoutMs = 120_000,
-  ): Promise<CreateSessionQueueResult> {
+  private async sessionCreationFinished(job: SessionCreationJob): Promise<CreateSessionQueueResult> {
     const simpleJob = job;
     if (simpleJob.status === 'completed') {
       return this.parseSessionCreationResult(simpleJob.result, simpleJob.id);
@@ -805,8 +814,7 @@ export class TaskQueue {
       throw simpleJob.error ?? new Error(`Session creation job ${simpleJob.id} failed`);
     }
 
-    let cleanup: () => void = () => {};
-    return this.withTimeout(new Promise<CreateSessionQueueResult>((resolve, reject) => {
+    return new Promise<CreateSessionQueueResult>((resolve, reject) => {
       const handleCompleted = (completedJob: SessionCreationJob, result: CreateSessionQueueResult) => {
         const completedJobId = this.getQueueJobId(completedJob);
         if (completedJobId !== String(simpleJob.id)) {
@@ -829,14 +837,14 @@ export class TaskQueue {
         reject(error instanceof Error ? error : new Error(String(error)));
       };
 
-      cleanup = () => {
+      const cleanup = () => {
         this.sessionQueue.removeListener('completed', handleCompleted);
         this.sessionQueue.removeListener('failed', handleFailed);
       };
 
       this.sessionQueue.on('completed', handleCompleted);
       this.sessionQueue.on('failed', handleFailed);
-    }), timeoutMs, `Timed out waiting for session creation job ${simpleJob.id}`, cleanup);
+    });
   }
 
   private parseSessionCreationResult(result: CreateSessionQueueResult | undefined, jobId: string | number): CreateSessionQueueResult {
@@ -851,12 +859,10 @@ export class TaskQueue {
     promise: Promise<T>,
     timeoutMs: number,
     message: string,
-    onTimeout?: () => void,
   ): Promise<T> {
     let timeout: ReturnType<typeof setTimeout> | null = null;
     const timeoutPromise = new Promise<never>((_resolve, reject) => {
       timeout = setTimeout(() => {
-        onTimeout?.();
         // The job keeps running; only this wait ends.
         reject(new PaneError('ERR_PANE_CREATE_TIMEOUT', message));
       }, timeoutMs);
@@ -877,7 +883,7 @@ export class TaskQueue {
     prompt: string,
     worktreeTemplate: string,
     count: number,
-    permissionMode?: 'approve' | 'ignore',
+    permissionMode?: PermissionMode,
     projectId?: number,
     baseBranch?: string,
     toolType?: 'claude' | 'none',

@@ -36,7 +36,7 @@ pass. If it fails, stop and say what failed; don't fall back to raw
 
 ## The loop
 
-1. Write the worker's starting message (its brief) to a file.
+1. Write the [worker brief](#worker-brief) to a file.
 2. Launch the worker in the feature's Pane, delivering that file.
 3. Wait with the one wait primitive. It exits when something happens.
 4. On wake, read the worker's report and its status file, then act: answer
@@ -46,6 +46,22 @@ pass. If it fails, stop and say what failed; don't fall back to raw
    [`orchestrate-sessions`](../orchestrate-sessions/SKILL.md)' status-board
    reference says.
 5. Wait again.
+
+## Worker brief
+
+Check the target repository's instructions before dispatch. Pass along any
+local restrictions missing from the worker's worktree. Put this rule in
+every brief, even when sent inline or written from a custom template.
+
+```text
+Before any Git or GitHub action, check CLAUDE.local.md, CLAUDE.md and
+AGENTS.md where present. Repository and local rules take precedence over
+this brief and its skills, including for branches, commits, pushes and
+pull requests. Follow required workflows such as /commit.
+Leave human-only actions to the person. If you need human approval, run
+runpane report --state blocked --question "<what needs approval?>"
+and wait for the person's explicit approval for that action.
+```
 
 ## One Pane per feature
 
@@ -180,6 +196,8 @@ this order:
 | `initialInput.blocked.kind` `submission_unverified`, or state `unknown` | Pane could not prove delivery | don't resend: read `panels screen` once, then run `nextCommand` if it fits |
 | `setupQueue` and no `panelId` | the Pane waits behind other setups (at most 2 run at once) | find the panel later with `runpane panels list --pane <id> --json` |
 | `setupPending` and no `panelId` | setup (a slow dependency install, a build script) outlasted the create timeout; the agent and its brief start when it finishes | don't retry; find the panel later with `runpane panels list --pane <id> --json` |
+| `agentTab` `pending`, here or in `panels list` | the agent's tab opens by itself | wait while it says `pending`; if that is gone and there is no agent tab, Pane restarted: start the agent with `agents start --pane <id>` |
+| `ERR_PANE_CREATE_TIMEOUT` | the Pane is still being created, and its agent starts by itself | look in `panes list --json`: `lateCreations` says `pending` or `failed`; create it again only after `failed`, or when it is in neither list |
 
 When the panel was blocked at a prompt, Pane holds the brief and sends it by
 itself once the prompt is answered and the input box is ready. Don't submit

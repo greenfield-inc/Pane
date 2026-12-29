@@ -53,6 +53,30 @@ describe('panels:open-html-file', () => {
     await fs.rm(directory, { recursive: true, force: true });
   });
 
+  it('downloads saved bytes from the owning worktree locally and remotely', async () => {
+    const request = [{ sessionId, filePath: 'sheet.xlsx' }];
+    await fs.writeFile(path.join(directory, 'sheet.xlsx'), Buffer.from([0, 255, 1]));
+    expect(await registry.invoke('file:download', request)).toEqual({ data: 'AP8B' });
+    expect(await registry.invokeRemote('file:download', request)).toEqual({ data: 'AP8B' });
+    await fs.truncate(path.join(directory, 'sheet.xlsx'), 0);
+    expect(await registry.invokeRemote('file:download', request)).toEqual({ data: '' });
+    await fs.truncate(path.join(directory, 'sheet.xlsx'), 8 * 1024 * 1024 + 1);
+    expect(await registry.invokeRemote('file:download', request)).toEqual({ tooLarge: true });
+  });
+
+  it('rejects missing files, directories and paths leaving the worktree', async () => {
+    const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-outside-'));
+    try {
+      await fs.writeFile(path.join(outside, 'notes.md'), 'Private');
+      await fs.symlink(outside, path.join(directory, 'outside'), 'junction');
+      for (const filePath of ['missing', 'site', path.relative(directory, path.join(outside, 'notes.md')), path.join(directory, 'notes.md'), 'outside/notes.md']) {
+        await expect(registry.invokeRemote('file:download', [{ sessionId, filePath }])).rejects.toThrow('could not read');
+      }
+    } finally {
+      await fs.rm(outside, { recursive: true, force: true });
+    }
+  });
+
   it('refuses paths outside the worktree', async () => {
     const outside = path.join(path.dirname(directory), 'outside.html');
     for (const filePath of ['../outside.html', outside]) {
@@ -79,6 +103,10 @@ describe('panels:open-html-file', () => {
     // SAFETY: The assertion above established the success shape.
     const panel = (result as { data: { id: string; metadata: { openPlacement?: string } } }).data;
     expect(panel.metadata.openPlacement).toBeUndefined();
+    const args = [panel.id, currentUrl + '?rev=2#page'];
+    expect(await registry.invoke('panels:read-browser-file', args)).toMatchObject({ data: 'PGgxPlByZXZpZXc8L2gxPg==' });
+    expect(await registry.invokeRemote('panels:read-browser-file', args)).toMatchObject({ data: 'PGgxPlByZXZpZXc8L2gxPg==' });
+    await expect(registry.invokeRemote('panels:read-browser-file', [panel.id, new URL('../notes.md', currentUrl).href])).rejects.toThrow('outside');
     expect(send).toHaveBeenCalledWith('panel:created', expect.objectContaining({ id: panel.id }));
 
   });

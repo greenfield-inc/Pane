@@ -4,7 +4,7 @@ import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
 
 import { approvalStatus } from '@shared/approvalStatus';
 
-import { inTerminalMessage, isReply, leaseLengthText, replyStateLine, replyStatus, revisionNote, waitingQuestions } from './notifyQuestions';
+import { inTerminalMessage, isReply, leaseLengthText, replyStateLine, replyStatus, waitingQuestions } from './notifyQuestions';
 
 const question: NotifyItem = {
   id: 'q1', ui: 'approve', title: 'Run the migration?', source: { paneId: 's1', name: 'api-fix', agent: 'Claude' }, state: 'waiting', createdAt: 2_000,
@@ -73,12 +73,6 @@ describe('the reply states (P7, J19)', () => {
       { ...options, state: 'answered', reply: reply({ state: 'answer', picks: ['Yes, turn it on'] }) },
     ];
     for (const item of items) expect(replyStateLine(item)?.text).toBe(approvalStatus(item)?.text);
-  });
-
-  it('gives the detail screen What changed: the question asked and the asker’s lines', () => {
-    expect(revisionNote(options)).toBeNull();
-    const revised: NotifyItem = { ...options, version: 2, revision: { asked: 'Can it be undone?', whatChanged: ['Added an undo step', ''], by: 'doozy-overhaul', at: 9_000 } };
-    expect(revisionNote(revised)).toEqual({ version: 2, asked: 'Can it be undone?', by: 'doozy-overhaul', whatChanged: ['Added an undo step'] });
   });
 });
 

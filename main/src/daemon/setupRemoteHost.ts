@@ -390,7 +390,8 @@ function buildNextRemoteDaemonConfig(
 
 async function readConfigFile(configPath: string): Promise<JsonObject> {
   try {
-    const raw = await fs.readFile(configPath, 'utf8');
+    // Windows PowerShell saves a file with a byte order mark.
+    const raw = (await fs.readFile(configPath, 'utf8')).replace(/^\uFEFF/u, '');
     const parsed = decodeBoundary(JSON.parse(raw), boundary.json);
     return isRecord(parsed) ? parsed : {};
   } catch (error) {

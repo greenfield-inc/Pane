@@ -1603,6 +1603,15 @@ export class RemotePaneClientController extends EventEmitter {
     return { ...this.state, check: this.check, versionNotice };
   }
 
+  /** A late click on an old card must leave a retry, even to the same computer, alone. */
+  dismissCheck(id: number): void {
+    if (this.check?.id !== id || this.check.outcome === 'passed') return;
+    const { profileId } = this.check;
+    this.check = null;
+    this.cancelActivation(profileId);
+    this.publishState();
+  }
+
   /** Lets a switch skip the checklist for a machine its own connection heard from recently. */
   setRecentAnswers(recentAnswers: RecentAnswers | null): void {
     this.recentAnswers = recentAnswers;
@@ -1699,7 +1708,7 @@ export class RemotePaneClientController extends EventEmitter {
     }
     let result: JsonValue | ListeningPortsSnapshot | undefined;
     if (channel === PORTS_LIST_CHANNEL) {
-      result = await this.listTunnelledPorts(client);
+      result = await this.listTunnelledPorts(client, args);
     } else {
       try {
         result = await client.invoke(channel, args);
@@ -1970,6 +1979,7 @@ export class RemotePaneClientController extends EventEmitter {
 
   /** `park` (a switch the person made) keeps the host's connection a while for a switch back (D-658). */
   async switchToLocalMode(options: { park?: boolean } = {}): Promise<RemotePaneConnectionState> {
+    if (this.cancelPending) this.cancelActivation(this.cancelPending.profileId);
     this.check = null;
     this.connectionGeneration += 1;
     await this.disconnectActiveClient(options.park === true);
@@ -1983,6 +1993,11 @@ export class RemotePaneClientController extends EventEmitter {
     }
 
     const remoteConfig = normalizeRemoteDaemonConfig(this.configManager.getConfig().remoteDaemon);
+    // Forgetting an inactive computer (including removing its last route) needs no runtime switch.
+    const check = this.check;
+    if (check?.outcome === 'failed' && !remoteConfig.client.computers.some(computer => computer.id === check.profileId)) {
+      this.check = null;
+    }
     const activeProfileId = remoteConfig.client.activeProfileId;
     if (remoteConfig.client.mode !== 'remote' || !activeProfileId) {
       await this.disconnectActiveClient();
@@ -2420,12 +2435,12 @@ export class RemotePaneClientController extends EventEmitter {
    * marked `unsupportedHost`, so its tabs load as before. When a current host fails to read its
    * ports, tabs keep the last list, or an empty one until a retry succeeds; the tunnel is untouched.
    */
-  private async listTunnelledPorts(client: RemotePaneClient): Promise<JsonValue | ListeningPortsSnapshot | undefined> {
+  private async listTunnelledPorts(client: RemotePaneClient, args: Parameters<RemotePaneClient['invoke']>[1] = []): Promise<JsonValue | ListeningPortsSnapshot | undefined> {
     // A read-only host lists no ports and forwards none.
     if (this.state.access === 'read') return { host: client.profile.label, ports: [] };
     let listed: JsonValue | undefined;
     try {
-      listed = await client.invoke(PORTS_LIST_CHANNEL, []);
+      listed = await client.invoke(PORTS_LIST_CHANNEL, args);
     } catch (error) {
       if (error instanceof Error && error.message.includes(UNKNOWN_COMMAND_MESSAGE)) {
         const unsupported: ListeningPortsSnapshot = { host: client.profile.label, ports: [], unsupportedHost: true };
@@ -2510,6 +2525,7 @@ export class RemotePaneClientController extends EventEmitter {
       this.portTunnel = createPortTunnel(port => client.openPortStream(port));
       this.tunnelledSnapshot = null;
       if (this.cancelPending?.profileId === profileId) this.cancelPending = null;
+      this.check = null;
       this.setConnectionState({ ...parked.state, status: 'connected', lastError: null });
       await tunnel?.close();
       if (previous) this.park(previous, previousState);
@@ -3093,7 +3109,7 @@ function retriesRequest(channel: string): boolean {
 const RECENT_COMMIT_MS = 10_000;
 
 function switchCancelled(profile: RemotePaneConnectionProfile): PaneError {
-  return new PaneError('ERR_REMOTE_SWITCH_CANCELLED', `The switch to ${profile.label} was cancelled by a newer one.`, 'Nothing to do: the window stays on the machine it shows, and the newer switch runs.');
+  return new PaneError('ERR_REMOTE_SWITCH_CANCELLED', `The switch to ${profile.label} was cancelled.`, 'Choose the computer again to retry.');
 }
 
 /** `routes` with the route named `routeId` moved to the front, when it is one of them. */

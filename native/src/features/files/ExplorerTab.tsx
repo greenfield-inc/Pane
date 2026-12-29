@@ -1,4 +1,3 @@
-import { LegendList } from '@legendapp/list/react-native';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
@@ -10,6 +9,7 @@ import { EmptyState, ErrorState, Icon, Skeleton, SkeletonSwap, Text } from '@/ui
 
 import { ChangeBadge } from '../diff/DiffTab';
 import { useChanges } from '../diff/useDiff';
+import { KeptList, type ListPlace } from '../tabs/KeptList';
 import { FileViewer } from './FileViewer';
 import { folderRows, formatSize, parentOf, pathCrumbs, type FileEntry, type FolderRow } from './files';
 import { useFileSearch, useFolder } from './useFiles';
@@ -17,23 +17,30 @@ import { useFileSearch, useFolder } from './useFiles';
 /** How long typing pauses before Explorer searches the worktree. */
 const SEARCH_DELAY_MS = 250;
 
-// Switching tabs unmounts Explorer; this keeps each tab's folder and open file until the app closes.
+// Switching tabs unmounts Explorer; this keeps each tab's folder, search and open file until the app closes.
 const places = new Map<string, Place>();
 interface Place {
   folder: string;
   file: FileEntry | null;
+  /** What the search box holds. */
+  query: string;
+  /** Where the folder or the search's results stand. */
+  list?: ListPlace;
 }
+const placeOf = (panelId: string): Place => places.get(panelId) ?? { folder: '', file: null, query: '' };
 
 /**
  * The worktree, one folder at a time: a path bar back up, a search box, then folders and files.
- * A file opens in the read-only viewer, with a row back to its folder.
+ * A file opens in the read-only viewer, with a row back to its folder, or to the search it came from.
  */
 export function ExplorerTab({ panel, rootName }: { panel: ToolPanel; rootName: string }) {
-  const [place, setPlace] = useState<Place>(() => places.get(panel.id) ?? { folder: '', file: null });
-  const go = (next: Place) => {
+  const [place, setPlace] = useState(() => placeOf(panel.id));
+  const go = (change: Partial<Place>) => {
+    const next = { ...placeOf(panel.id), ...change };
     places.set(panel.id, next);
     setPlace(next);
   };
+  const searching = place.query.trim().length > 0;
   if (place.file) {
     const folderName = place.folder.split('/').pop() || rootName;
     return (
@@ -42,7 +49,7 @@ export function ExplorerTab({ panel, rootName }: { panel: ToolPanel; rootName: s
         sessionId={panel.sessionId}
         path={place.file.path}
         size={place.file.size}
-        back={{ label: folderName, onPress: () => go({ ...place, file: null }) }}
+        back={{ label: searching ? 'Search results' : folderName, onPress: () => go({ file: null }) }}
       />
     );
   }
@@ -50,24 +57,28 @@ export function ExplorerTab({ panel, rootName }: { panel: ToolPanel; rootName: s
     <FolderView
       sessionId={panel.sessionId}
       rootName={rootName}
-      folder={place.folder}
-      onOpenFolder={folder => go({ folder, file: null })}
-      onOpenFile={file => go({ folder: parentOf(file.path), file })}
+      place={place}
+      onSearch={query => go({ query, list: undefined })}
+      onScroll={list => places.set(panel.id, { ...placeOf(panel.id), list })}
+      onOpenFolder={folder => go({ folder, list: undefined })}
+      // Back from a search's result is the search. A changed file listed at the top has a folder of its own to go back to.
+      onOpenFile={file => go(searching || parentOf(file.path) === place.folder ? { file } : { file, folder: parentOf(file.path), list: undefined })}
     />
   );
 }
 
-function FolderView({ sessionId, rootName, folder, onOpenFolder, onOpenFile }: {
+function FolderView({ sessionId, rootName, place: { folder, query, list: left }, onSearch, onScroll, onOpenFolder, onOpenFile }: {
   sessionId: string;
   rootName: string;
-  folder: string;
+  place: Place;
+  onSearch: (query: string) => void;
+  onScroll: (list: ListPlace) => void;
   onOpenFolder: (path: string) => void;
   onOpenFile: (file: FileEntry) => void;
 }) {
   const theme = useTheme();
   const { colors } = theme;
-  const [query, setQuery] = useState('');
-  const [pattern, setPattern] = useState('');
+  const [pattern, setPattern] = useState(() => query.trim());
   useEffect(() => {
     const timer = setTimeout(() => setPattern(query.trim()), SEARCH_DELAY_MS);
     return () => clearTimeout(timer);
@@ -81,14 +92,16 @@ function FolderView({ sessionId, rootName, folder, onOpenFolder, onOpenFile }: {
   const search = useFileSearch(sessionId, pattern);
   const searching = pattern.length > 0;
   const list = searching ? search : entries;
+  // The changes stand above the folder's rows, so a list that opens at a place in them waits until they are read.
+  const loading = list.isPending || (left !== undefined && changes.isLoading);
   const rows = list.data ? folderRows(list.data, changedFiles, { atTop: folder === '', searching }) : [];
   const crumbs = pathCrumbs(rootName, folder);
 
   const open = (entry: FileEntry) => {
-    setQuery('');
+    if (!entry.isDirectory) return onOpenFile(entry);
+    onSearch('');
     setPattern('');
-    if (entry.isDirectory) onOpenFolder(entry.path);
-    else onOpenFile(entry);
+    onOpenFolder(entry.path);
   };
 
   return (
@@ -121,7 +134,7 @@ function FolderView({ sessionId, rootName, folder, onOpenFolder, onOpenFile }: {
           placeholder="Search files"
           placeholderTextColor={colors.textMuted}
           value={query}
-          onChangeText={setQuery}
+          onChangeText={onSearch}
           autoCapitalize="none"
           autoCorrect={false}
           returnKeyType="search"
@@ -129,14 +142,18 @@ function FolderView({ sessionId, rootName, folder, onOpenFolder, onOpenFile }: {
           style={[theme.typography.body, styles.searchInput, { color: colors.text }]}
         />
       </View>
-      <SkeletonSwap loading={list.isPending} skeleton={<FolderSkeleton />} style={styles.fill}>
-        {list.isPending ? null : list.isError ? (
+      <SkeletonSwap loading={loading} skeleton={<FolderSkeleton />} style={styles.fill}>
+        {loading || list.isPending ? null : list.isError ? (
           <ErrorState title={searching ? 'Search didn’t finish' : 'Couldn’t open this folder'} error={list.error} onRetry={() => void list.refetch()} testID="explorer-error" />
         ) : rows.length === 0 ? (
           <EmptyState testID="explorer-empty" title={searching ? 'No matches' : 'Empty folder'} message={searching ? `No file name in ${rootName} contains “${pattern}”.` : undefined} />
         ) : (
-          <LegendList
+          <KeptList
+            // Another folder or search is another list, and opens at its top.
+            key={`${folder}\n${pattern}`}
             testID="explorer-list"
+            place={left}
+            onPlace={onScroll}
             data={rows}
             keyExtractor={rowKey}
             getItemType={row => row.kind}

@@ -16,13 +16,15 @@ import type { PickerSheetProps } from './PickerSheet';
 type Call = { channel: string; args: unknown[]; /** Sent so it can be found again (`useRepeatableCommand`), under this request id. */ repeatable?: string; answer: (value: unknown) => void };
 /** The phone around New: what it read, what it sent, and where it went. */
 const phone = vi.hoisted(() => ({
-  reads: {} as Record<string, unknown>, calls: [] as Call[], went: [] as string[], kind: 'session', groupId: undefined as string | undefined,
+  reads: {} as Record<string, unknown>, calls: [] as Call[], went: [] as string[], /** No other screen is over New. */ inFront: true, kind: 'session', groupId: undefined as string | undefined,
   composer: undefined as unknown, inputs: {} as Record<string, TextInputProps>, rows: {} as Record<string, ListRowProps>,
   machine: {} as Partial<Machine>, notice: null as ConnectionNotice | null, retries: 0,
   /** The text size, who redraws for it, and how often and where New drew its machine mark and its message box. */
   fontScale: 1, resized: new Set<() => void>(), marks: 0, boxes: 0, markScrolls: false, ends: 0, grew: undefined as (() => void) | undefined, sheets: {} as Record<string, unknown>, backs: [] as (() => boolean)[],
   /** The system's bars around the window, and the style of New's whole screen. */
   insets: {} as object, screen: {} as ViewStyle,
+  /** The words of an unsent Session in the phone's file. */
+  kept: '',
   /** A sheet's list: its height, and what scrolls at its end. */
   list: {} as { height?: number; below?: ViewProps },
   /** Every line of text New drew, and the style each was last drawn with. */
@@ -46,9 +48,11 @@ vi.mock('react-native', async () => ({
 }));
 vi.mock('expo-haptics', () => ({ notificationAsync: () => undefined, selectionAsync: () => undefined, NotificationFeedbackType: {} }));
 vi.mock('expo-file-system', () => ({}));
+vi.mock('../composer/composerDrafts', () => ({ composerDraftStore: { read: () => ({ text: phone.kept }), update: (_key: string, text: string) => { phone.kept = text; } } }));
+vi.mock('@/auth/hostsStore', () => ({ useHostsStore: { getState: () => ({ demo: false, profiles: [{ id: 'mac', label: 'MacBook' }, { id: 'mini', label: 'Mini' }] }) } }));
 vi.mock('expo-router', () => ({
   router: { back: () => void phone.went.push('back'), push: () => void phone.went.push('push'), replace: () => void phone.went.push('replace') },
-  Stack: { Screen: () => null }, useLocalSearchParams: () => ({ kind: phone.kind, groupId: phone.groupId }), useNavigation: () => ({ isFocused: () => true }),
+  Stack: { Screen: () => null }, useLocalSearchParams: () => ({ kind: phone.kind, groupId: phone.groupId }), useNavigation: () => ({ isFocused: () => phone.inFront }),
 }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => phone.insets }));
 vi.mock('@legendapp/list/react-native', () => ({
@@ -147,13 +151,13 @@ beforeEach(() => {
   vi.useFakeTimers();
   client = new QueryClient();
   Object.assign(phone, {
-    calls: [], groupId: undefined, said: [], list: {}, others: [], went: [], sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, fontScale: 1, ends: 0, composer: undefined,
+    calls: [], groupId: undefined, said: [], list: {}, others: [], went: [], inFront: true, sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, fontScale: 1, ends: 0, composer: undefined,
     reads: {
       'sessions:get-all-with-projects': projects(1), 'projects:list-branches': [{ name: 'main', isCurrent: true, hasWorktree: false, isRemote: false }],
       'orchestration-sessions:list': { sessions: [] }, 'chat-tab:profiles': { profiles: [] }, 'orchestration-sessions:runtimes': { distributions: [], chatTabs: true }, 'remote:pwa-affordances': {},
     },
   });
-  useNewDrafts.setState({ session: newSessionDraft(), machineKey: null, news: [], sendAsked: null, sending: false, problem: null, mayLeave: false });
+  useNewDrafts.setState({ session: newSessionDraft(), restored: true, machineKey: null, shownKey: null, news: [], sendAsked: null, closing: null, sending: false, problem: null, mayLeave: false });
 });
 afterEach(async () => {
   // New runs one create at a time, so each test's has to end before the next.
@@ -194,6 +198,27 @@ it.each([
   await settle();
   useMachinePrefs.setState({ lastNew: null });
   expect(['MacBook', 'Mini'].filter(name => phone.said.includes(name))).toEqual([on]);
+});
+
+it('comes back after a restart on the computer the message was for, with the warning about it', async () => {
+  Object.assign(phone, { others: [{ key: 'mini', name: 'Mini', profile: { id: 'mini', label: 'Mini' }, state: 'solid', current: false, readOnly: false }] });
+  open('session');
+  await settle();
+  composer().onText('Fix the cart');
+  sheet('new-machine-sheet').onPick('mini');
+  await settle();
+  drafts().failed({ machineKey: 'mini', draft: drafts().session, message: 'no answer', unconfirmed: true });
+  // The app ends and starts again: only its file is left.
+  const { kept } = phone;
+  close();
+  await settle();
+  useNewDrafts.setState({ session: newSessionDraft(), restored: false, machineKey: null, shownKey: null, problem: null });
+  Object.assign(phone, { kept, said: [] });
+  open('session');
+  await settle();
+  expect(composer().text).toBe('Fix the cart');
+  expect(['MacBook', 'Mini'].filter(name => phone.said.includes(name))).toEqual(['Mini']);
+  expect(shownProblem(drafts(), 'mini')).toContain('may already be on Mini');
 });
 
 describe('New, on Pane', () => {
@@ -662,6 +687,64 @@ describe('New, on Session', () => {
     await settle();
     expect(sent('orchestration-sessions:create')).toHaveLength(1);
     expect(drafts().session.text).toBe('fix it now');
+  });
+});
+
+describe('closing New while a dictation runs', () => {
+  const dictate = async () => {
+    open('session');
+    composer().onText('fix');
+    composer().onDictating(true);
+    await settle();
+  };
+
+  it.each([['Close', () => finger('new-cancel', tap)], ['Android\'s Back', () => void backHeld()]])('%s waits for its words, keeps them and sends nothing', async (_, leave) => {
+    await dictate();
+    const { finishing, onDictated } = composer();
+    expect(finishing).toBe(false);
+    leave();
+    await settle();
+    expect(composer().finishing).toBe(true);
+    expect(phone.went).toEqual([]);
+    // "Send when I stop" is on, and the words were already being read when New was asked to close.
+    onDictated(text => `${text} the login`, true);
+    composer().onDictating(false);
+    composer().onFinished(false);
+    await settle();
+    expect(phone.went).toEqual(['back']);
+    expect(drafts().session.text).toBe('fix the login');
+    expect(phone.calls).toEqual([]);
+  });
+
+  it('leaves a screen opened over it meanwhile alone, and its Back too', async () => {
+    await dictate();
+    finger('new-cancel', tap);
+    await settle();
+    phone.inFront = false;
+    expect(backHeld()).toBe(false);
+    composer().onDictating(false);
+    composer().onFinished(false);
+    await settle();
+    expect(phone.went).toEqual([]);
+    expect(composer().finishing).toBe(false);
+  });
+
+  it('stays when the dictation left a message, and closes at once on a second Close', async () => {
+    await dictate();
+    finger('new-cancel', tap);
+    await settle();
+    composer().onDictating(false);
+    composer().onFinished(true);
+    await settle();
+    expect(phone.went).toEqual([]);
+    expect(composer().finishing).toBe(false);
+
+    composer().onDictating(true);
+    await settle();
+    finger('new-cancel', tap);
+    await settle();
+    finger('new-cancel', tap);
+    expect(phone.went).toEqual(['back']);
   });
 });
 

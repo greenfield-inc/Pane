@@ -19,6 +19,17 @@ describe('Pane\'s approval lines in a chat (T-133)', () => {
     expect(paneApprovalLine(`${text}\n`, 'orch', [asked])).toEqual({ kind: 'answer', refs: ['Q-4'] });
   });
 
+  it('reads a late answer, which names the question it belongs to', () => {
+    const late = item({ askedEarlier: true });
+    const text = answerLine(late);
+    expect(text).toBe('answer: earlier question "Q-4: Create bots by default?" → Yes: create by default (by you)');
+    expect(paneApprovalLine(text, 'orch', [late])).toEqual({ kind: 'answer', refs: ['earlier question "Q-4: Create bots by default?"'] });
+    // One typed before its question ended still counts.
+    expect(paneApprovalLine(answerLine(item()), 'orch', [late])).toEqual({ kind: 'answer', refs: ['Q-4'] });
+    // The question asked now under the same number doesn't vouch for it.
+    expect(paneApprovalLine(text, 'orch', [item({ title: 'Q-4: Create teams by default?' })])).toBeUndefined();
+  });
+
   it('leaves a line no record vouches for as the person\'s own', () => {
     const asked = item();
     // No approval at all, another tab's approval, or the person's own words in the same shape.

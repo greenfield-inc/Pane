@@ -313,19 +313,20 @@ export function linkHref(link: IncomingLink): string | null {
 /** Where `/open` goes once it is on the target's host. */
 export type OpenRoute =
   | { pathname: '/approval/[notifyId]'; params: { notifyId: string; paneId?: string } }
-  | { pathname: '/session/[sessionId]'; params: { sessionId: string } }
+  | { pathname: '/session/[sessionId]'; params: { sessionId: string; panelId?: string } }
   | { pathname: '/pane/[paneId]'; params: { paneId: string; panelId?: string } };
 
 /**
  * A Notify alert opens its approval screen, with the Pane the alert names (its Session's
- * workspace for a worker, else its own) as the fallback under the card; then a Session, then a Pane.
+ * workspace for a worker, else its own) as the fallback under the card; then a Session, then a Pane,
+ * each on the tab the target names.
  */
 export function openRoute(target: Omit<OpenTarget, 'host'>): OpenRoute | null {
   if (target.notifyId) {
     const paneId = target.sessionPaneId ?? target.paneId;
     return { pathname: '/approval/[notifyId]', params: { notifyId: target.notifyId, ...(paneId ? { paneId } : {}), ...(target.list ? { list: target.list } : {}) } };
   }
-  if (target.sessionId) return { pathname: '/session/[sessionId]', params: { sessionId: target.sessionId } };
+  if (target.sessionId) return { pathname: '/session/[sessionId]', params: target.panelId ? { sessionId: target.sessionId, panelId: target.panelId } : { sessionId: target.sessionId } };
   if (target.paneId) return { pathname: '/pane/[paneId]', params: target.panelId ? { paneId: target.paneId, panelId: target.panelId } : { paneId: target.paneId } };
   return null;
 }

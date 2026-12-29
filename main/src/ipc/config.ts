@@ -3,18 +3,21 @@ import { execFile } from 'child_process';
 import type { AppServices } from './types';
 import type { AppConfig } from '../types/config';
 import type { UpdateConfigRequest } from '../../../shared/types/config';
-import { glassesPaneCaller, readOnlyPaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
+import { remotePaneClientController as remote } from '../daemon/client/remotePaneClient';
+import { desktopSettings, hostFields, hostSettings } from './hostSettings';
+import { glassesPaneCaller, isRemotePaneCommand, ownerDevicePaneCaller, ownerLoginOffPaneCaller, paneCommandCaller, readOnlyPaneCaller, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { RemotePwaAffordances, RemotePwaSessionAgents, RemoteSettingsPatch } from '../../../shared/types/remoteDaemon';
-import { SHORTCUT_LETTER, sharedShortcutLetter } from '../../../shared/utils/terminalShortcuts';
+import { sharedShortcutLetter } from '../../../shared/utils/terminalShortcuts';
 import type { VoiceTranscriptionMode } from '../../../shared/types/voiceTranscription';
 import { ShellDetector } from '../utils/shellDetector';
 import { machineOs } from '../services/workspaceMachine';
-import { analyticsDisabledByEnvironment, type ConfigManager } from '../services/configManager';
+import type { ConfigManager } from '../services/configManager';
+import { askEnvironmentOptOut, environmentOptOut } from '../utils/environmentOptOut';
 import { syncAutoStartOnBoot } from '../utils/autoStart';
 import { applyManagedAgentsMdSetting } from '../services/agentContextManager';
 import { syncPaneMcpForApp } from '../services/paneMcpRegistration';
 import { isPaneHomeSkillEnabled, syncPaneHomeSkill } from '../services/paneHomeSkill';
-import { boundary, decodeBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { AppearanceValidationError } from '../../../shared/types/appearance';
 import { agentPresetsForPlatform } from '../../../shared/constants/agentLaunchPresets';
 import { normalizePaneChatAgent, type PaneChatAgent } from '../../../shared/types/paneChat';
@@ -24,11 +27,17 @@ import { PaneError, paneErrorText } from '../../../shared/paneError';
 import { VOICE_KEY_FIELDS, voiceKeyProblem, type VoiceKeyField } from '../../../shared/voice/voiceKeys';
 import { isConfiguredAgent } from '../../../shared/agents';
 
-/** The config the renderer sees: analytics off whenever main has it off (the environment, an unread config.json), so it sends nothing. */
-function rendererConfig(config: AppConfig, configManager: ConfigManager): AppConfig {
-  const disabledByEnvironment = analyticsDisabledByEnvironment();
-  if (configManager.isAnalyticsEnabled() || (!disabledByEnvironment && config.analytics?.enabled === false)) return config;
-  return { ...config, analytics: { ...config.analytics, enabled: false, ...(disabledByEnvironment && { disabledByEnvironment: true }) } };
+/**
+ * The config the renderer sees: why config.json can't be read, if it can't, and analytics off whenever
+ * main has it off (the environment, an unread config.json), so it sends nothing.
+ */
+function rendererConfig(saved: AppConfig, configManager: ConfigManager): AppConfig {
+  const settingsFileProblem = configManager.getFileProblem();
+  const config = settingsFileProblem ? { ...saved, settingsFileProblem } : saved;
+  const environment = environmentOptOut();
+  if (environment !== 'allowed') return { ...config, analytics: { ...config.analytics, enabled: false, disabledByEnvironment: environment } };
+  if (configManager.isAnalyticsEnabled() || config.analytics?.enabled === false) return config;
+  return { ...config, analytics: { ...config.analytics, enabled: false } };
 }
 
 /**
@@ -43,11 +52,53 @@ export function registerConfigHandlers(
   { app, configManager, claudeCodeManager, databaseService, getMainWindow, sessionManager }: AppServices,
   commandRegistry?: PaneCommandRegistry,
 ): void {
+  // A local config:updated event (theme change, route edit, etc.) must keep the current
+  // host's values. Never reuse them across clients, even for a reconnect to the same id.
+  let lastHost: { client: ReturnType<typeof remote.getActiveRemoteClient>; settings: UpdateConfigRequest } | undefined;
+  let hostError: { id: string | null; message: string } | undefined;
+  const view = (saved: AppConfig): AppConfig => {
+    const config = rendererConfig(saved, configManager);
+    if (saved.remoteDaemon?.client.mode !== 'remote') {
+      lastHost = undefined;
+      return config;
+    }
+    const client = remote.getActiveRemoteClient();
+    const local = desktopSettings(config);
+    const state = remote.getConnectionState();
+    if (state.access === 'read') return { ...local, hostSettingsError: 'This connection is read only.' };
+    if (client && client === lastHost?.client && client.profile.id === saved.remoteDaemon.client.activeProfileId &&
+        (state.status === 'connected' || state.status === 'restoring')) {
+      return { ...local, ...lastHost.settings };
+    }
+    return { ...local, hostSettingsError: hostError?.id === saved.remoteDaemon.client.activeProfileId ? hostError.message : 'Waiting for host settings.' };
+  };
+
+  const changedHost = () => new PaneError('ERR_SETTINGS_HOST_CHANGED', 'The active computer changed.', 'Reopen Settings on the computer you want to change.');
+  const requestHost = async (id: string | null, patch?: UpdateConfigRequest) => {
+    const state = remote.getConnectionState();
+    const client = remote.getActiveRemoteClient();
+    if (state.access === 'read') throw new PaneError('ERR_SETTINGS_READ_ONLY', 'This connection is read only.', 'Use a full-access connection to change host settings.');
+    if (!id || !client || client.profile.id !== id || state.activeProfileId !== id ||
+      (state.status !== 'connected' && (patch || state.status !== 'restoring'))) {
+      throw new PaneError('ERR_REMOTE_OFFLINE', 'Host settings are unavailable.', 'Reconnect to the computer and try again.');
+    }
+    const result = await remote.invoke(patch ? 'remote:host-settings:update' : 'remote:host-settings:get',
+      patch ? [patch] : [], async () => { throw changedHost(); });
+    if (remote.getActiveRemoteClient() !== client || configManager.getConfig().remoteDaemon?.client.activeProfileId !== id) throw changedHost();
+    const settings = hostSettings(result);
+    lastHost = { client, settings };
+    hostError = undefined;
+    return settings;
+  };
+
   // The renderer follows config edits made outside it (keyboard overrides from a
   // hand-edited config.json, a second window), not only its own updates.
-  configManager.on('config-updated', (config: AppConfig) => {
-    getMainWindow()?.webContents.send('config:updated', rendererConfig(config, configManager));
-  });
+  const sendConfig = (config: AppConfig) => {
+    getMainWindow()?.webContents.send('config:updated', view(config));
+  };
+  configManager.on('config-updated', sendConfig);
+  // The window can open before the login shell has said whether analytics may be sent.
+  if (environmentOptOut() === 'asking') void askEnvironmentOptOut().then(() => sendConfig(configManager.getConfig()));
 
   if (commandRegistry) {
     const buildAffordances = (): HostAffordances => {
@@ -106,6 +157,32 @@ export function registerConfigHandlers(
     });
     commandRegistry.bindChannel(ipcMain, 'remote:settings:update');
 
+    // A paired full-access client or the workspace owner. An open loopback listener
+    // admits unpaired browsers too, so there we require affirmative proof of ownership.
+    const requireAccess = () => {
+      const daemon = configManager.getConfig().remoteDaemon;
+      const needsPairing = daemon?.host.config.pairingRequired || daemon?.relay?.enabled;
+      if (!isRemotePaneCommand() || paneCommandCaller() || teammatePaneCaller() || readOnlyPaneCaller() ||
+        glassesPaneCaller() || ownerLoginOffPaneCaller() || (!ownerDevicePaneCaller() && !needsPairing)) {
+        throw new PaneError('ERR_HOST_SETTINGS_ACCESS', 'This connection cannot manage host settings.', 'Use the owner login or pair a full-access device.');
+      }
+    };
+    commandRegistry.register('remote:host-settings:get', async () => {
+      requireAccess();
+      const config = await configManager.reloadFromDisk();
+      if (configManager.getFileProblem()) throw new PaneError('CONFIG_INVALID', 'Pane cannot read the host settings.', 'Repair config.json on the host and retry.');
+      return hostSettings(config);
+    });
+    commandRegistry.register('remote:host-settings:update', async (patch: PaneCommandValue) => {
+      requireAccess();
+      const updates = hostSettings(patch, true);
+      if (sharedShortcutLetter(updates.terminalShortcuts ?? [])) {
+        throw new PaneError('ERR_SHORTCUT_CONFLICT', 'Two shortcuts use the same letter.', 'Choose a different letter for one shortcut.');
+      }
+      return hostSettings(await applyConfig(updates, true));
+    });
+    commandRegistry.bindChannels(ipcMain, ['remote:host-settings:get', 'remote:host-settings:update']);
+
     // Terminals spawn on the active host, so a remote client reads and sets the host's shell.
     commandRegistry.register('terminal:get-shell-settings', () => ({
       shells: ShellDetector.getAvailableShells(),
@@ -121,95 +198,129 @@ export function registerConfigHandlers(
 
   ipcMain.handle('config:get', async (): Promise<{ success: boolean; data?: AppConfig; error?: string }> => {
     try {
-      // Always reload from disk to pick up external changes (e.g., from setup scripts)
+      // Check for external changes, including edits made by setup scripts.
       const config = await configManager.reloadFromDisk();
-      return { success: true, data: rendererConfig(config, configManager) };
+      if (config.remoteDaemon?.client.mode === 'remote') {
+        const id = config.remoteDaemon.client.activeProfileId;
+        try {
+          await requestHost(id);
+        } catch (error) {
+          if (configManager.getConfig().remoteDaemon?.client.activeProfileId === id) {
+            lastHost = undefined;
+            const message = error instanceof PaneError ? paneErrorText(error) : error instanceof Error ? error.message : 'Could not load host settings.';
+            hostError = { id, message };
+          }
+        }
+        return { success: true, data: view(configManager.getConfig()) };
+      }
+      return { success: true, data: view(config) };
     } catch (error) {
       console.error('Failed to get config:', error);
       return { success: false, error: 'Failed to get config' };
     }
   });
 
-  ipcMain.handle('config:update', async (_event, updates: UpdateConfigRequest) => {
+  async function applyConfig(updates: UpdateConfigRequest, durable = false) {
+    // Check if Claude path is being updated
+    const oldConfig = configManager.getConfig();
+    const claudePathChanged = updates.claudeExecutablePath !== undefined &&
+                             updates.claudeExecutablePath !== oldConfig.claudeExecutablePath;
+    const managedAgentsMdChanged = updates.agentContext?.managedAgentsMd !== undefined
+      && updates.agentContext.managedAgentsMd !== oldConfig.agentContext?.managedAgentsMd;
+    const registerMcpChanged = (updates.agentContext?.registerMcp !== undefined
+      && updates.agentContext.registerMcp !== (oldConfig.agentContext?.registerMcp !== false))
+      || (updates.agentContext?.mcpToolsets !== undefined
+        && updates.agentContext.mcpToolsets.join(',') !== (oldConfig.agentContext?.mcpToolsets ?? []).join(','));
+    const homeSkillChanged = updates.agentContext?.homeSkill !== undefined
+      && updates.agentContext.homeSkill !== isPaneHomeSkillEnabled(oldConfig);
+    assertVoiceKeys(updates);
+
+    let updatedConfig = await configManager.updateConfig(
+      managedAgentsMdChanged && updates.agentContext?.managedAgentsMd === false
+        ? { ...updates, agentContext: { ...updates.agentContext, cleanupPending: true } }
+        : updates,
+      { durable },
+    );
+
+    if (updates.autoStartOnBoot !== undefined) {
+      syncAutoStartOnBoot(app, updates.autoStartOnBoot !== false);
+    }
+
+    // Clear Claude availability cache if the path changed
+    if (claudePathChanged) {
+      claudeCodeManager.clearAvailabilityCache();
+      console.log('[Config] Claude executable path changed, cleared availability cache');
+    }
+
+    if (managedAgentsMdChanged) {
+      const cleanupSucceeded = await applyManagedAgentsMdSetting(configManager.getConfig(), {
+        all: () => databaseService.getAllProjects(),
+        active: () => sessionManager.getActiveProject(),
+      });
+      if (updates.agentContext?.managedAgentsMd === false && cleanupSucceeded) {
+        updatedConfig = await configManager.updateConfig({ agentContext: { cleanupPending: false } });
+      }
+    }
+
+    if (homeSkillChanged) {
+      const distros = databaseService.getAllProjects()
+        .flatMap(project => project.wsl_enabled && project.wsl_distribution ? [project.wsl_distribution] : []);
+      await syncPaneHomeSkill(configManager.getConfig(), undefined, distros)
+        .catch(error => console.warn('[Config] Failed to update the Pane home skill after setting change:', error));
+    }
+
+    if (registerMcpChanged) {
+      syncPaneMcpForApp({
+        isPackaged: app.isPackaged,
+        config: configManager.getConfig(),
+        getProjects: () => databaseService.getAllProjects(),
+      });
+    }
+
+    // Apply UI scale live
+    if (updates.uiScale !== undefined) {
+      const mainWindow = getMainWindow();
+      console.log('[Config] UI scale update requested:', updates.uiScale, 'mainWindow:', !!mainWindow);
+      if (mainWindow) {
+        mainWindow.webContents.setZoomFactor(updates.uiScale);
+      }
+    }
+
+    // Send terminal font update to renderer for live preview
+    if (updates.terminalFontFamily !== undefined || updates.terminalFontSize !== undefined) {
+      const mainWindow = getMainWindow();
+      if (mainWindow) {
+        const config = configManager.getConfig();
+        mainWindow.webContents.send('config:terminal-font-updated', {
+          terminalFontFamily: config.terminalFontFamily,
+          terminalFontSize: config.terminalFontSize,
+        });
+      }
+    }
+
+    notifySettingsChanged();
+    return updatedConfig;
+  }
+
+  const save = async (updates: UpdateConfigRequest, expectedHost?: string | null) => {
+    const client = configManager.getConfig().remoteDaemon?.client;
+    const id = client?.mode === 'remote' ? client.activeProfileId : null;
+    if (Object.keys(updates).some(key => Object.hasOwn(hostFields, key))) {
+      if (expectedHost !== undefined && expectedHost !== id) throw changedHost();
+      if (client?.mode === 'remote') {
+        // Apply both in Shortcuts saves host snippets and desktop key bindings together.
+        // Send only the projected patch, and leave the desktop untouched on host failure.
+        await requestHost(id, hostSettings(updates));
+        updates = desktopSettings(updates);
+        if (!Object.keys(updates).length) return view(configManager.getConfig());
+      } else if (remote.isRemoteModeActive()) throw changedHost();
+    }
+    return view(await applyConfig(updates));
+  };
+
+  ipcMain.handle('config:update', async (_event, updates: UpdateConfigRequest, expectedHost?: string | null) => {
     try {
-      // Check if Claude path is being updated
-      const oldConfig = configManager.getConfig();
-      const claudePathChanged = updates.claudeExecutablePath !== undefined &&
-                               updates.claudeExecutablePath !== oldConfig.claudeExecutablePath;
-      const managedAgentsMdChanged = updates.agentContext?.managedAgentsMd !== undefined
-        && updates.agentContext.managedAgentsMd !== oldConfig.agentContext?.managedAgentsMd;
-      const registerMcpChanged = (updates.agentContext?.registerMcp !== undefined
-        && updates.agentContext.registerMcp !== (oldConfig.agentContext?.registerMcp !== false))
-        || (updates.agentContext?.mcpToolsets !== undefined
-          && updates.agentContext.mcpToolsets.join(',') !== (oldConfig.agentContext?.mcpToolsets ?? []).join(','));
-      const homeSkillChanged = updates.agentContext?.homeSkill !== undefined
-        && updates.agentContext.homeSkill !== isPaneHomeSkillEnabled(oldConfig);
-      assertVoiceKeys(updates);
-
-      let updatedConfig = await configManager.updateConfig(
-        managedAgentsMdChanged && updates.agentContext?.managedAgentsMd === false
-          ? { ...updates, agentContext: { ...updates.agentContext, cleanupPending: true } }
-          : updates,
-      );
-
-      if (updates.autoStartOnBoot !== undefined) {
-        syncAutoStartOnBoot(app, updates.autoStartOnBoot !== false);
-      }
-      
-      // Clear Claude availability cache if the path changed
-      if (claudePathChanged) {
-        claudeCodeManager.clearAvailabilityCache();
-        console.log('[Config] Claude executable path changed, cleared availability cache');
-      }
-
-      if (managedAgentsMdChanged) {
-        const cleanupSucceeded = await applyManagedAgentsMdSetting(configManager.getConfig(), {
-          all: () => databaseService.getAllProjects(),
-          active: () => sessionManager.getActiveProject(),
-        });
-        if (updates.agentContext?.managedAgentsMd === false && cleanupSucceeded) {
-          updatedConfig = await configManager.updateConfig({ agentContext: { cleanupPending: false } });
-        }
-      }
-
-      if (homeSkillChanged) {
-        const distros = databaseService.getAllProjects()
-          .flatMap(project => project.wsl_enabled && project.wsl_distribution ? [project.wsl_distribution] : []);
-        await syncPaneHomeSkill(configManager.getConfig(), undefined, distros)
-          .catch(error => console.warn('[Config] Failed to update the Pane home skill after setting change:', error));
-      }
-
-      if (registerMcpChanged) {
-        syncPaneMcpForApp({
-          isPackaged: app.isPackaged,
-          config: configManager.getConfig(),
-          getProjects: () => databaseService.getAllProjects(),
-        });
-      }
-
-      // Apply UI scale live
-      if (updates.uiScale !== undefined) {
-        const mainWindow = getMainWindow();
-        console.log('[Config] UI scale update requested:', updates.uiScale, 'mainWindow:', !!mainWindow);
-        if (mainWindow) {
-          mainWindow.webContents.setZoomFactor(updates.uiScale);
-        }
-      }
-
-      // Send terminal font update to renderer for live preview
-      if (updates.terminalFontFamily !== undefined || updates.terminalFontSize !== undefined) {
-        const mainWindow = getMainWindow();
-        if (mainWindow) {
-          const config = configManager.getConfig();
-          mainWindow.webContents.send('config:terminal-font-updated', {
-            terminalFontFamily: config.terminalFontFamily,
-            terminalFontSize: config.terminalFontSize,
-          });
-        }
-      }
-
-      notifySettingsChanged();
-      return { success: true, data: rendererConfig(updatedConfig, configManager) };
+      return { success: true, data: await save(updates, expectedHost) };
     } catch (error) {
       console.error('Failed to update config:', error);
       if (error instanceof AppearanceValidationError) {
@@ -227,7 +338,10 @@ export function registerConfigHandlers(
 
   ipcMain.handle('config:get-session-preferences', async () => {
     try {
-      const preferences = configManager.getSessionCreationPreferences();
+      const client = configManager.getConfig().remoteDaemon?.client;
+      const preferences = client?.mode === 'remote'
+        ? (await requestHost(client.activeProfileId)).sessionCreationPreferences ?? {}
+        : configManager.getSessionCreationPreferences();
       return { success: true, data: preferences };
     } catch (error) {
       console.error('Failed to get session creation preferences:', error);
@@ -235,9 +349,9 @@ export function registerConfigHandlers(
     }
   });
 
-  ipcMain.handle('config:update-session-preferences', async (_event, preferences: NonNullable<import('../types/config').AppConfig['sessionCreationPreferences']>) => {
+  ipcMain.handle('config:update-session-preferences', async (_event, preferences: NonNullable<AppConfig['sessionCreationPreferences']>, expectedHost?: string | null) => {
     try {
-      await configManager.updateConfig({ sessionCreationPreferences: preferences });
+      await save({ sessionCreationPreferences: preferences }, expectedHost);
       return { success: true };
     } catch (error) {
       console.error('Failed to update session creation preferences:', error);
@@ -359,21 +473,8 @@ function notifySettingsChanged(): void {
   getPaneEventSink().send('remote:settings-changed');
 }
 
-const shortcutLetter: BoundarySchema<string> = {
-  decode(current) {
-    const value = boundary.string.decode(current);
-    return SHORTCUT_LETTER.test(value) ? value : current.fail('expected one letter from a to z');
-  },
-};
-
 const remoteSettingsFields = {
-  terminalShortcuts: boundary.optional(boundary.array(boundary.object({
-    id: boundary.nonEmptyString,
-    label: boundary.string,
-    key: shortcutLetter,
-    text: boundary.string,
-    enabled: boundary.boolean,
-  }))),
+  terminalShortcuts: hostFields.terminalShortcuts,
   deepgramApiKey: boundary.optional(boundary.nonEmptyString),
   openRouterApiKey: boundary.optional(boundary.nonEmptyString),
   falApiKey: boundary.optional(boundary.nonEmptyString),

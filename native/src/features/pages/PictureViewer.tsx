@@ -4,6 +4,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useModalOpen } from '@/features/app/openModals';
 import { isImageDataUrl, PAGE_IMAGE_CHANNEL, type PageImageRead, type PageImageSource } from '@shared/types/approvalPage';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
@@ -36,6 +37,7 @@ interface PictureViewerProps {
  * a swipe down or the X closes. What is underneath stays as it was, its scroll position included.
  */
 export function PictureViewer({ pictures, open, source, onClose }: PictureViewerProps) {
+  useModalOpen(open !== null);
   return (
     <Modal visible={open !== null} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose} supportedOrientations={['portrait', 'landscape']}>
       {open === null ? null : <Pictures pictures={pictures} open={open} source={source} onClose={onClose} />}

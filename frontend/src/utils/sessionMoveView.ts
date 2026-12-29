@@ -159,7 +159,7 @@ export function doneView(summary: SessionMoveSummary | undefined, target: string
     lines.push({ level: 'warning', title: `${plural(count, 'file preview tab')} ${count === 1 ? 'wasn’t' : 'weren’t'} carried`, detail: `${summary.previewsNotCarried.join('; ')}. Open the file again on ${target} if you still need it.` });
   }
   if (summary.stayedHere?.length) {
-    lines.push({ level: 'warning', title: `${plural(summary.stayedHere.length, 'Pane')} stayed here, paused`, detail: summary.stayedHere.join(' ') });
+    lines.push({ level: 'warning', title: `${plural(summary.stayedHere.length, 'Pane')} stayed here`, detail: summary.stayedHere.join(' ') });
   }
   if (summary.missingEnv.length > 0) {
     lines.push({ level: 'warning', title: `${plural(summary.missingEnv.length, 'env var')} ${summary.missingEnv.length === 1 ? 'isn’t' : 'aren’t'} set on ${target}`, detail: `${summary.missingEnv.join(', ')}. Tabs that need them will see them missing.` });

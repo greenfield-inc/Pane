@@ -181,6 +181,13 @@ test('a Session from another machine dropped on a tile joins the group there', a
   })).toContainEqual({ machineId: 'travel', command: { type: 'group-session', sessionId: 't1', groupId: 'support' } });
 });
 
+test('a tile dragged to the right takes the place of the tile it is dropped on', async ({ page }) => {
+  await openGroups(page, ['alpha', 'beta', 'gamma'].map((id, index) => group(id, id, index, {})));
+  const order = () => page.locator('[data-testid^="session-group-tile-"]').evaluateAll(tiles => tiles.map(tile => tile.getAttribute('data-testid')?.replace('session-group-tile-', '')));
+  await page.getByTestId('session-group-tile-alpha').dragTo(page.getByTestId('session-group-tile-beta'));
+  await expect.poll(order).toEqual(['beta', 'alpha', 'gamma']);
+});
+
 test('typing in a paragraph changes nothing else in the file', async ({ page }) => {
   const samples = [
     'See [`deploy.md`](https://docs.example.com/deploy) first.',

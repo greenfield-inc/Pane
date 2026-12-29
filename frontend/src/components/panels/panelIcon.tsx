@@ -1,6 +1,6 @@
 import type React from 'react';
 import { Terminal, GitBranch, FileCode, FileDiff, FileText, FolderTree, BarChart3, Globe, Smartphone } from 'lucide-react';
-import type { EditorPanelState, ToolPanel, ToolPanelType } from '../../../../shared/types/panels';
+import type { EditorPanelState, TerminalPanelState, ToolPanel, ToolPanelType } from '../../../../shared/types/panels';
 import { agentIdIcon, getCliBrandIcon } from '../ui/brandIconRegistry';
 import type { ChatPanelState } from '../../../../shared/types/chatTab';
 
@@ -8,6 +8,9 @@ import type { ChatPanelState } from '../../../../shared/types/chatTab';
 export function getPanelIcon(type: ToolPanelType, panel?: Pick<ToolPanel, 'title'> & Partial<Pick<ToolPanel, 'state'>>, iconClass = 'w-4 h-4'): React.ReactNode {
   switch (type) {
     case 'terminal': {
+      // SAFETY: Terminal panels store their agent identity in TerminalPanelState.
+      const agent = (panel?.state?.customState as TerminalPanelState | undefined)?.agentType;
+      if (agent) return agentIdIcon(agent, iconClass);
       if (panel?.title) {
         const brandIcon = getCliBrandIcon(panel.title, iconClass);
         if (brandIcon) return brandIcon;

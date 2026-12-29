@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RemoteDaemonClient, type RemoteDaemonClientEvent } from '@shared/remoteClient';
 import type { AgentFarmProfileList } from '@shared/types/agentFarmProfiles';
+import type { PanelAgentStatusEvent } from '@shared/types/agentStatus';
 import { newSessionFirstMessagePrompt } from '@shared/types/paneChat';
 import type { SessionFilesResult } from '@shared/types/sessionFiles';
 import type { LinkedDocument } from '@shared/types/linkedDocument';
@@ -15,6 +16,7 @@ import type { RunpanePaneCreateResult } from '@shared/types/runpaneOrchestration
 
 import { decodeMachineList } from '@/auth/computers';
 import { invokeChannel } from '@/daemon/invoke';
+import { applyAgentStatusEvent, emptyAgentStatus, paneDisplayStatus } from '@/features/panes/agentStatus';
 import type { ProjectWithPanes } from '@/features/panes/paneList';
 
 import type { CreatedSession } from '../newSession/createSession';
@@ -158,6 +160,19 @@ describe('demo host', () => {
     expect(state.scrollbackBuffer).toContain('Check the cart page');
     client.disconnect();
   });
+
+  it('shows a Pane as Ready once its agent finishes', async () => {
+    const { client, events } = connectDemo();
+    await connected(client);
+    const [agent] = await invokeChannel<ToolPanel[]>(client, 'panels:list', ['demo-copy-review']);
+    await client.invoke('terminal:input', [agent.id, 'check the cart page\r']);
+    // SAFETY: the demo sends panel:agentStatus with one PanelAgentStatusEvent.
+    const reported = () => channelEvents(events, 'panel:agentStatus').map(([event]) => event as unknown as PanelAgentStatusEvent).filter(event => event.panelId === agent.id);
+    const shown = () => paneDisplayStatus(reported().reduce((status, event) => applyAgentStatusEvent(status, event), emptyAgentStatus), 'demo-copy-review');
+    expect(shown()).toBe('working');
+    await vi.waitFor(() => expect(shown()).toBe('done'), { timeout: 12_000 });
+    client.disconnect();
+  }, 15_000);
 
   it('echoes what you type into a terminal and the agent answers', async () => {
     const { client, events } = connectDemo();

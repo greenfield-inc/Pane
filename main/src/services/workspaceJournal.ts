@@ -3,7 +3,7 @@ import { blockedPromptKey } from './agentStatus/manifestEngine';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PaneError } from '../../../shared/paneError';
-import { workspaceEntrySchema } from './workspaceJournalSchema';
+import { workspaceEntrySchema, type JournalEntry } from './workspaceJournalSchema';
 import type { PaneEventArgument, PaneEventSink } from '../core/eventSink';
 import type { AgentState } from '../../../shared/types/agentStatus';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from '../../../shared/validation/boundaryDecoder';
@@ -135,6 +135,7 @@ const sessionMembershipEventSchema = boundary.object({
 });
 /** Kinds only a consumer that lists them in `kinds` receives; a Session scope alone does not. */
 const EXPLICIT_ONLY_KINDS: readonly RunpaneWorkspaceEntryKind[] = [
+  'agent.progress',
   'agent.report.missing',
 ];
 /** Kinds an older build wrote and this one no longer emits; a saved journal skips them instead of failing to load. */
@@ -193,10 +194,11 @@ export class WorkspaceJournal implements PaneEventSink {
   epoch: string = randomUUID();
   githubState: JsonObject = {};
   private readonly filePath?: string;
-  private readonly ring: RunpaneWorkspaceEntry[] = [];
+  private readonly ring: JournalEntry[] = [];
   private readonly paneById = new Map<string, WorkspacePaneMetadata>();
   private readonly stateByPanel = new Map<string, AgentState>();
   private readonly readySinceByPanel = new Map<string, number>();
+  private readonly reportedTurn = new Set<string>();
   private readonly exitedPanels = new Set<string>();
   private readonly waiters = new Set<WorkspaceWaiter>();
   private readonly listeners = new Set<WorkspaceJournalListener>();
@@ -406,6 +408,11 @@ export class WorkspaceJournal implements PaneEventSink {
     });
   }
 
+  /** A follow-up can reach a working tab before it ever shows idle. */
+  inputSubmitted(panelId: string): void {
+    this.reportedTurn.delete(panelId);
+  }
+
   send(channel: string, ...args: PaneEventArgument[]): void {
     if (channel === 'session:created' || channel === 'session:updated') {
       const payload = decodeOptionalBoundary(args[0], sessionEventSchema);
@@ -474,6 +481,7 @@ export class WorkspaceJournal implements PaneEventSink {
       }
       if (!payload || payload.type !== 'terminal:exit') return;
       const { panelId, sessionId: paneId } = payload.source;
+      this.reportedTurn.delete(panelId);
       if (this.exitedPanels.has(panelId)) return;
       const pane = this.lookupPane(paneId);
       if (!pane) return;
@@ -520,6 +528,7 @@ export class WorkspaceJournal implements PaneEventSink {
       this.pendingBlocked.delete(panelId);
     }
     if (payload.reason === 'terminal_start') {
+      this.reportedTurn.delete(panelId);
       this.exitedPanels.delete(panelId);
       this.stateByPanel.delete(panelId);
       this.readySinceByPanel.delete(panelId);
@@ -529,6 +538,7 @@ export class WorkspaceJournal implements PaneEventSink {
     // Ending the process is not a completed agent turn. terminal:exit records
     // the lifecycle event separately, including user destruction and archive.
     if (payload.reason === 'exit' || payload.reason === 'destroyed') {
+      this.reportedTurn.delete(panelId);
       this.stateByPanel.delete(panelId);
       this.readySinceByPanel.delete(panelId);
       this.blockedPromptByPanel.delete(panelId);
@@ -568,6 +578,7 @@ export class WorkspaceJournal implements PaneEventSink {
     if (previous === state && !newPrompt) return;
 
     const kind = agentEntryKind(state, previous);
+    const reported = this.reportedTurn.delete(panelId);
     if (!kind) { this.rememberState(payload); return; }
     const pane = this.lookupPane(paneId);
     if (!pane) return;
@@ -577,7 +588,7 @@ export class WorkspaceJournal implements PaneEventSink {
       ? Math.max(0, now - lastActivityMs)
       : undefined;
     const heldInput = kind === 'agent.ready' ? extractWorkspaceHeldInput(panel.agentType, panel.screen) : undefined;
-    const entry: Omit<RunpaneWorkspaceEntry, 'gen' | 'at'> = {
+    const entry: Omit<JournalEntry, 'gen' | 'at'> = {
       ...pane,
       kind,
       panelId,
@@ -591,6 +602,7 @@ export class WorkspaceJournal implements PaneEventSink {
     };
     if (heldInput) entry.heldInput = heldInput;
     if (kind === 'agent.blocked' && payload.screenLines?.length) entry.screenLines = payload.screenLines;
+    if (kind === 'agent.ready' && reported && !heldInput) entry.reportedTurn = true;
     this.append(entry);
     this.exitedPanels.delete(panelId);
     this.rememberState(payload);
@@ -623,6 +635,10 @@ export class WorkspaceJournal implements PaneEventSink {
     this.nextGeneration = full.gen;
     this.ring.push(full);
     if (this.ring.length > this.capacity) this.ring.shift();
+    if (full.kind === 'agent.report' && full.panelId && !full.machine) {
+      const state = this.stateByPanel.get(full.panelId);
+      if (state === 'working' || state === 'blocked') this.reportedTurn.add(full.panelId);
+    }
     this.notify([full]);
     return { entry: full, liveWatchers: this.resolveWaiters(full.gen) };
   }
@@ -688,13 +704,15 @@ export function workspaceFilterKey(filter: WorkspaceJournalFilter): string {
 }
 
 function matchesFilter(
-  entry: RunpaneWorkspaceEntry,
+  entry: JournalEntry,
   filter: WorkspaceJournalFilter,
   membership?: WorkspaceSessionMembership,
 ): boolean {
   if (filter.kinds && !filter.kinds.includes(entry.kind)) return false;
   if (!filter.kinds && EXPLICIT_ONLY_KINDS.includes(entry.kind)) return false;
   if (!filter.kinds && filter.sessionId === undefined && entry.kind === 'agent.report') return false;
+  // A ready-only watch still needs completion. Report subscribers already got this turn.
+  if (entry.reportedTurn && (filter.kinds?.includes('agent.report') ?? filter.sessionId !== undefined)) return false;
   if (!filter.kinds && filter.sessionId === undefined && OPT_IN_KINDS.includes(entry.kind)) return false;
   if (filter.sessionId !== undefined && !matchesSession(entry, filter.sessionId, membership)) return false;
   if (filter.paneIds && !filter.paneIds.includes(entry.paneId)) return false;
@@ -739,10 +757,11 @@ export function presentStoppedPanel(
 }
 
 export function projectWorkspaceEntry(
-  entry: RunpaneWorkspaceEntry,
+  entry: JournalEntry,
   filter: WorkspaceJournalFilter,
 ): RunpaneWorkspaceEntry {
   const projected = { ...entry };
+  delete projected.reportedTurn;
   if (!filter.includeHeldInput) delete projected.heldInput;
   if (filter.includeHeldInputPresence && (entry.heldInputPresent || entry.heldInput !== undefined)) {
     projected.heldInputPresent = true;

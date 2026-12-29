@@ -116,6 +116,9 @@ vi.mock('@/features/sessionFiles/SessionFilesTab', async () => {
   const View = await Shown();
   return { SessionFilesTab: () => react.createElement(View, { testID: 'session-files' }) };
 });
+// What the phone keeps about each Session, in memory.
+vi.mock('@/daemon/savedStateFiles', () => ({ lastTabsFiles: { read: () => null, write: () => undefined, remove: () => undefined, list: () => [] } }));
+vi.mock('@/features/demo/demoHost', () => ({ DEMO_PROFILE: { id: 'pane-demo' } }));
 vi.mock('./useReadAhead', () => ({ useReadOnOpen: () => undefined }));
 vi.mock('./hooks', () => ({ useSessionView: () => phone.session, useSessions: () => ({ data: { sessions: [{ id: 's1', name: 'Launch', agent: 'claude' }] } }), useSessionActivity: () => ({}) }));
 // The opened Session shows the tab its route names, by the rule the real screen uses.
@@ -132,6 +135,7 @@ vi.mock('@/features/terminal/TerminalScreen', async () => {
   };
 });
 const { SessionScreen } = await import('./SessionScreen');
+const { useLastTabs } = await import('@/features/terminal/useLastTabs');
 
 const chat: ToolPanel = { id: 'c1', sessionId: 'p1', type: 'chat', title: 'Claude', state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } };
 const opened = { data: { session: { id: 's1', panelIds: { claude: 'c1' } }, panel: chat, internalSession: { id: 'p1' } } };
@@ -151,6 +155,7 @@ const answer = async (read: Partial<Pick<typeof phone, 'session' | 'approvals'>>
 beforeEach(() => {
   vi.useFakeTimers();
   phone.shown.clear();
+  useLastTabs.getState().forget('host-1');
   Object.assign(phone, { session: {}, approvals: { isPending: true }, files: true, folded: false, params: { sessionId: 's1' } });
 });
 afterEach(() => vi.useRealTimers());
@@ -251,6 +256,16 @@ describe('a pick in a Session’s switch before the Session is read', () => {
     await openSession();
     await press('approvals');
     expect(drawn('session-chat-skeleton')).toBe(false);
+    await press('chat');
+    expect(drawn('session-chat-skeleton')).toBe(true);
+    await answer({ session: opened });
+    expect(drawn('opened on chat')).toBe(true);
+  });
+
+  it('starts on Files where the Session was left on it, and still goes to the chat', async () => {
+    useLastTabs.getState().record('host-1', 's1', { left: 'session-files:s1', right: null, focus: 'left' });
+    await openSession();
+    expect(drawn('session-files')).toBe(true);
     await press('chat');
     expect(drawn('session-chat-skeleton')).toBe(true);
     await answer({ session: opened });

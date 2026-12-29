@@ -257,7 +257,7 @@ See [Workspaces setup, trust, and troubleshooting](docs/RUNPANE_WORKSPACES.md) f
 
 ### Workers on your other machines
 
-A Session on this computer can run workers anywhere in your workspace. From the Session's agent, `runpane workspace devbox panes create --repo "Pane (win)" --tool-command "codex -m <model>" --prompt "..."` starts a worker on that machine (pick a saved WSL repository to run it in WSL), and it joins the Session: its reports, blocked questions and exits reach this computer's `runpane watch`, Approvals and phone, and your answers go back to its tab. The machine must be saved on this computer. See [Workers on another machine](docs/RUNPANE_WORKSPACES.md#workers-on-another-machine-join-your-session).
+A Session on this computer can run workers anywhere in your workspace. From the Session's agent, `runpane workspace devbox panes create --repo "Pane (win)" --name <name> --tool-command "codex -m <model>" --prompt "..." --yes` starts a worker on that machine (pick a saved WSL repository to run it in WSL), and it joins the Session: its reports, blocked questions and exits reach this computer's `runpane watch`, Approvals and phone, and your answers go back to its tab. The machine must be saved on this computer. See [Workers on another machine](docs/RUNPANE_WORKSPACES.md#workers-on-another-machine-join-your-session).
 
 ### Ask another model
 
@@ -265,7 +265,7 @@ A Session on this computer can run workers anywhere in your workspace. From the 
 
 ### Hand off a task
 
-“Continue this on my Windows machine with Codex.” `runpane handoff` starts the agent in a new Pane on the other machine (or a new tab in your Pane on this one), using your pushed branch and a note about the task. When the sending tab runs Claude, Codex, Cursor or OpenCode and the receiver is the same agent, it carries the agent's own session: another machine gets a copy of the session's files and resumes it, and this machine resumes a fork of it. The CLI then checks that the receiver continued the conversation, and reports `continued`, `inconclusive` (with a question to ask the receiver), or `not-continued` (the receiver is kept, never replaced). With `--note-only`, a different agent, or no session to carry, a fresh agent starts with the note instead, and the output says so. The note carries the goal, decisions, verified state, and next steps either way. Live processes stay on the original machine.
+“Continue this on my Windows machine with Codex.” `runpane handoff` starts the agent in a new Pane on the other machine (or a new tab in your Pane on this one), using your pushed branch and a note about the task. When the sending tab runs Claude, Codex, Cursor or OpenCode and the receiver is the same agent, it carries the agent's own session: another machine gets a copy of the session's files and resumes it, and this machine resumes a fork of it. The CLI then checks that the receiver continued the conversation, and reports `continued`, `inconclusive` (with a question to ask the receiver), or `not-continued` (the receiver is kept, never replaced). With `--note-only`, a different agent, or no session to carry, a fresh agent starts with the note instead, and the output says so. OpenCode receives a handoff only to continue an OpenCode session. The note carries the goal, decisions, verified state, and next steps either way. Live processes stay on the original machine.
 
 To move a whole Session instead, right-click it and choose **Move to machine…**. Pane carries every Pane with its worktree and uncommitted work, every tab and its conversation, and the Session folder to another of your machines, starts the agents there, and archives the Session here as "Moved to <machine>" (**Restore here** brings it back). **Hand off with a note…** in the same dialog keeps the agent handoff above, for a single task, another agent or a teammate's machine. See [Move a Session to another machine](docs/SESSIONS.md#move-a-session-to-another-machine).
 
@@ -281,7 +281,7 @@ runpane handoff "codex on devbox" --note-file ~/handoff.md --dry-run
 runpane handoff "codex on devbox" --note-file ~/handoff.md
 ```
 
-You can choose Claude, Codex, or Cursor, with a model and, for Claude or Codex, an effort level. Optional `--push` commits remaining changes except the note as WIP and pushes without forcing, so review your working tree first.
+You can choose Claude, Codex, Cursor, OpenCode, Pi or Antigravity (`agy`), with a model and, for Claude, Codex or Antigravity, an effort level. Optional `--push` commits remaining changes except the note as WIP and pushes without forcing, so review your working tree first.
 
 The receiver gets instructions to verify the starting commit, continue the note's next steps, push to your original branch, and report back to your sending panel with `runpane workspace <sender> panels submit`. Stop editing that branch after handing it off; when the session continues on the receiver, the sending agent ends its turn and you can close its tab. Carrying a Cursor chat to another machine is best effort, since Cursor's store is undocumented (on the same machine it isn't carried: a copied Cursor chat still writes to the original), and the destination's agent store is assumed at its default location (`~/.claude`, `~/.codex`, `~/.cursor`). If you sent from outside a Pane panel, the instructions use a PR comment or commit message instead.
 
@@ -468,6 +468,7 @@ runpane setup
 
 ### Requirements
 
+- On Linux, glibc 2.35 or newer (Ubuntu 22.04, Debian 12 or later)
 - **Git** installed and available in PATH
 - At least one [agent](#agents) installed and signed in
 

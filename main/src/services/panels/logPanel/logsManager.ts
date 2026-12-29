@@ -151,27 +151,19 @@ export class LogsManager {
 
     let childProcess: ChildProcess;
 
+    const env = {
+      ...process.env,
+      ...projectEnv.env,
+      PATH: shellPath,
+      PANE_PORT: panePort,
+      PANE_WORKSPACE_PATH: cwd
+    };
     if (wslContext) {
-      // Env vars set on the wsl.exe Windows process do not cross into the distro shell;
-      // WSLENV tells WSL to copy the listed vars into the Linux env (see buildWSLENV docs)
-      childProcess = this.spawnProcess('wsl.exe', ['-d', wslContext.distribution, '--', 'bash', '-c', `cd ${escapeForBash(cwd)} && ${command}`], {
-        env: {
-          ...process.env,
-          ...projectEnv.env,
-          PATH: shellPath,
-          PANE_PORT: panePort,
-          PANE_WORKSPACE_PATH: cwd,
-          WSLENV: buildWSLENV(['PANE_PORT', 'PANE_WORKSPACE_PATH', ...Object.keys(projectEnv.env)])
-        }
+      const WSLENV = buildWSLENV(['PANE_PORT', 'PANE_WORKSPACE_PATH', ...Object.keys(projectEnv.env)], env);
+      childProcess = this.spawnProcess('wsl.exe', ['-d', wslContext.distribution, '--exec', 'bash', '-c', `cd ${escapeForBash(cwd)} && ${command}`], {
+        env: { ...env, WSLENV }
       });
     } else {
-      const env = {
-        ...process.env,
-        ...projectEnv.env,
-        PATH: shellPath,
-        PANE_PORT: panePort,
-        PANE_WORKSPACE_PATH: cwd
-      };
       // On Windows the script's programs come from the PATH, not the project (a script of the
       // project's own, like build.cmd, still runs), and cmd.exe is named by full path.
       const line = process.platform === 'win32'

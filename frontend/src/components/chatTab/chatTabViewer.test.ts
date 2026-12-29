@@ -336,6 +336,21 @@ describe('chat tab viewer whole conversation', () => {
     expect((await viewer.allMessages()).map(entry => entry.id)).toEqual([...everyId, 'm1234']);
   });
 
+  it('advances past unreadable source rows when copying and paging back', async () => {
+    const fake = host(1200);
+    const history = fake.client.history;
+    // The host skips a damaged record inside the oldest page.
+    fake.client.history = async (...args) => (await history(...args)).filter(row => row.id !== 'm1');
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    viewer.subscribe(() => undefined);
+    await settle();
+    const ids = (await viewer.allMessages()).map(message => message.id);
+    expect(ids.slice(0, 3)).toEqual(['m0', 'm2', 'm3']);
+    expect(ids).toHaveLength(1199);
+    for (let i = 0; i < 12; i++) await viewer.loadEarlier();
+    expect(viewer.snapshot().transcript?.messages.slice(0, 2).map(message => message.id)).toEqual(['m0', 'm2']);
+  });
+
   it('rejects instead of returning part of the chat when a page fails', async () => {
     const fake = host(1234);
     const viewer = new ChatTabViewer(fake.client, 'p');
@@ -509,6 +524,22 @@ describe('chat tab viewer reopen', () => {
     expect(scrolled.snapshot().hasNewer).toBe(true);
     closeScrolled();
     expect(ids(scrolled)).toEqual([]);
+  });
+
+  it('keeps the messages of a reader further up than those, also once it is read again', async () => {
+    const fake = host(1000);
+    const viewer = new ChatTabViewer(fake.client, 'p');
+    const close = viewer.subscribe(() => undefined);
+    await settle();
+    await viewer.loadEarlier();
+    viewer.readingUp = true;
+    close();
+    expect(ids(viewer).at(0)).toBe('m700');
+    const again = viewer.subscribe(() => undefined);
+    await settle();
+    expect(ids(viewer).at(0)).toBe('m700');
+    expect(ids(viewer).at(-1)).toBe('m999');
+    again();
   });
 });
 

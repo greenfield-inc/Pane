@@ -1,4 +1,4 @@
-import { createElement } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 
 import type { NotifyItem } from '@shared/types/notify';
@@ -8,6 +8,7 @@ import { draw } from '@/testing/miniReact';
 const phone = vi.hoisted(() => ({ undoing: false, undone: 0, offers: [] as unknown[], sent: [] as unknown[] }));
 
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 vi.mock('react-native', () => ({ AccessibilityInfo: { isScreenReaderEnabled: () => Promise.resolve(false), addEventListener: () => ({ remove: () => undefined }) }, ActivityIndicator: 'ActivityIndicator', Pressable: 'Pressable', RefreshControl: 'RefreshControl', ScrollView: 'ScrollView', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }), StyleSheet: { create: <T>(styles: T) => styles, absoluteFill: {}, hairlineWidth: 1 } }));
 vi.mock('expo-haptics', () => ({}));
 vi.mock('expo-router', () => ({ router: {} }));
@@ -20,6 +21,7 @@ vi.mock('@/features/controller/FocusScope', () => ({ ACTIVATE_GUARD_MS: 0 }));
 vi.mock('@/features/controller/useControllerActions', () => ({ useControllerActions: () => undefined }));
 vi.mock('@/features/home/HomeNotes', () => ({ useClock: () => 1 }));
 vi.mock('@/features/home/homeSessions', () => ({ rowTime: () => 'now' }));
+vi.mock('@/features/links/LinkPane', () => ({ LinkPane: ({ children }: { children: ReactNode }) => children }));
 vi.mock('@/features/machines/useMachines', () => ({ useMachines: () => [] }));
 vi.mock('@/features/notify/hooks', () => ({ useNotifyCommand: () => ({ isPending: false, isError: false, mutateAsync: ([command]: [unknown]) => { phone.sent.push(command); return Promise.resolve(); } }) }));
 vi.mock('@/features/notify/QuestionForm', () => ({ accepted: () => Promise.resolve(true), QuestionForm: 'QuestionForm' }));
@@ -32,6 +34,7 @@ vi.mock('./ApprovalNav', () => ({ CornerClose: () => null }));
 vi.mock('./approvalLinks', () => ({}));
 vi.mock('./AnswerComposer', () => ({}));
 vi.mock('./Answering', () => ({ useAnswering: () => null, useAnsweringState: () => ({ setTarget: () => undefined }), useRetitled: () => undefined }));
+vi.mock('./commentsGoing', () => ({ useCommentGoing: () => undefined }));
 vi.mock('./FilesPart', () => ({}));
 vi.mock('./QuestionsPart', () => ({ dictatesReply: () => false, pageQuestions: () => ({ names: ['Ship it?'], placed: [] }) }));
 vi.mock('./ReplyUploads', () => ({ useReplyUploads: () => ({ copying: [] }) }));

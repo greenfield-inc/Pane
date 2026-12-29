@@ -108,12 +108,11 @@ export function compactWarnings(card: CompactCard, options: { asks?: boolean } =
   return warnings;
 }
 
-/**
- * An --update that changes the title and keeps the headline (S-9): the headline stays, and the
- * asker is told, since a stale headline would mislead on the phone.
- */
-export function staleHeadlineWarning(before: CompactCard, after: CompactCard, givenHeadline: boolean): string[] {
-  const kept = before.compact?.headline?.trim();
-  if (!kept || givenHeadline || before.title === after.title) return [];
-  return [`The title changed but the headline did not: phones still show "${kept}". Pass --headline with the new version if it no longer fits.`];
+/** Both --check and the posted card let compactText derive a fresh headline after a rename. */
+export function updatedCompact(before: CompactCard, update: Partial<CompactCard>): CompactCard['compact'] {
+  if (!before.compact && !update.compact) return undefined;
+  const compact = { ...before.compact, ...update.compact };
+  const title = update.title?.trim();
+  if (title && title !== before.title && update.compact?.headline === undefined) delete compact.headline;
+  return compact;
 }

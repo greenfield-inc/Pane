@@ -34,9 +34,10 @@ export type TerminalStatus = 'loading' | 'ready' | 'error' | 'stopped';
 
 /**
  * Connects one terminal panel to the xterm WebView. Render the WebView with
- * `key={panelId}` so switching tabs starts a fresh terminal.
+ * `key={panelId}` so switching tabs starts a fresh terminal. `onHostLink` gets the address of a
+ * page on the computer the person tapped.
  */
-export function useTerminal(panelId: string, sessionId: string) {
+export function useTerminal(panelId: string, sessionId: string, onHostLink: (url: string) => void) {
   const { client, connection, profile } = useDaemon();
   const readOnly = useReadOnlyHost();
   // The rows this terminal showed last time it was open, painted until its screen is read again.
@@ -331,6 +332,9 @@ export function useTerminal(panelId: string, sessionId: string) {
         setScreenText(message.text);
         keepScreen(profile.id, panelId, scrolledBack.current ? null : message.text);
         break;
+      case 'link':
+        onHostLink(message.url);
+        break;
     }
   };
 
@@ -381,6 +385,8 @@ export function useTerminal(panelId: string, sessionId: string) {
       await invokeChannel(client, 'terminal:clearScrollback', [panelId]);
       if (size) await session.restore(size);
     },
+    /** Opens the page on the computer whose address is at this point of the terminal, if one is. */
+    tap: (x: number, y: number) => send({ type: 'tap', x, y }),
     scrollLines: (lines: number) => send({ type: 'scroll', lines }),
     /** A native notice covers `bottom` points of the terminal's foot; another screen's grid pans past it. */
     setBottomInset: (bottom: number) => {

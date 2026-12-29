@@ -11,7 +11,7 @@
  * - Typing wins (D-236): in a text field, plain letters, arrows, Space, Enter
  *   and Esc belong to the field; chords with Cmd/Ctrl and function keys still
  *   reach Pane, except the field's own editing keys (select all, undo, redo,
- *   copy, cut, paste).
+ *   copy, cut, paste, and Cmd/Ctrl+Up and Down while it holds text).
  * - A chord bound to two enabled commands runs neither (and warns).
  * - Two-step keys (D-250): the first step arms a pending state, shown by the
  *   key hint; the second step runs the command, and anything else or a short
@@ -194,6 +194,11 @@ export function coverWorkspace(): () => void {
   };
 }
 
+/** Whether such a page is open now. */
+export function workspaceCovered(): boolean {
+  return workspaceCovers > 0;
+}
+
 /** Acts on the shown Pane or its tabs, so not while the workspace is covered. */
 function actsOnWorkspace(id: HotkeyId): boolean {
   const entry = getCatalogEntry(id);
@@ -353,6 +358,17 @@ function isTextField(target: HTMLElement | null): boolean {
 const FIELD_EDITING_CHORDS = new Set([
   'mod+a', 'mod+d', 'mod+z', 'mod+shift+z', 'mod+c', 'mod+x', 'mod+v',
 ]);
+/** They move the caret to the start or end of the text, so an empty field leaves them to Pane. */
+const FIELD_CARET_CHORDS = new Set(['mod+ArrowUp', 'mod+ArrowDown']);
+
+/** Inputs with a `value` and no caret. */
+const CARETLESS_TYPES = new Set<unknown>(['checkbox', 'radio', 'range']);
+
+function fieldKeeps(target: HTMLElement, pressed: string): boolean {
+  if (FIELD_EDITING_CHORDS.has(pressed)) return true;
+  if (!FIELD_CARET_CHORDS.has(pressed) || ('type' in target && CARETLESS_TYPES.has(target.type))) return false;
+  return Boolean('value' in target ? target.value : target.textContent);
+}
 
 function passesFocusRules(
   event: KeyboardEvent,
@@ -365,7 +381,7 @@ function passesFocusRules(
   if (target.closest('[aria-modal="true"]') !== null && !definition.allowInModal) return false;
   if (!isTextField(target)) return true;
   const xterm = isXtermHelperTarget(target);
-  if (!xterm && FIELD_EDITING_CHORDS.has(pressed) && !secondStep) return false;
+  if (!xterm && !secondStep && fieldKeeps(target, pressed)) return false;
   const hasCommandModifier = /(^|\+)(mod|ctrl)\+/.test(pressed);
   const isFunctionKey = /(^|\+)F\d{1,2}$/.test(pressed);
   if (hasCommandModifier || isFunctionKey) return true;

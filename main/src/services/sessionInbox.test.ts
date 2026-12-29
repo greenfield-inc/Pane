@@ -47,6 +47,19 @@ describe('SessionInbox', () => {
     expect(reopened.list('session-b')).toEqual([]);
   });
 
+  it.each([
+    { when: 'while the inbox was closed', replaced: false },
+    { when: 'in a new journal that replaced the old one', replaced: true },
+  ])('picks up a report written $when', ({ replaced }) => {
+    const report = (paneId: string) => entry('agent.report', paneId, { report: { state: 'ready', reportedAt: '2026-10-15T10:00:00.000Z' } });
+    const inbox = open();
+    journal.append(report('pane-1'));
+    inbox.dispose();
+    if (replaced) journal = new WorkspaceJournal();
+    journal.append(report('pane-2'));
+    expect(open().list('session-a').map(item => item.paneId)).toEqual(['pane-1', 'pane-2']);
+  });
+
   it('keeps when an update was told across a restart, without announcing a change', () => {
     const inbox = open();
     journal.append(entry('agent.report', 'pane-1', { report: { state: 'ready', reportedAt: '2026-10-15T10:00:00.000Z' } }));

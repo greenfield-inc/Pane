@@ -8,6 +8,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { ScreenFocus } from '@/daemon';
 import { closedAny } from '@/features/app/reopenScreen';
 import { ArchiveHoldProvider } from '@/features/approvals/ArchiveUndo';
+import { usePageFull } from '@/features/browser/pageFull';
 import { DUO_LEFT, DUO_SIDE, isDuoLandscape } from '@/features/duo/duoLayout';
 import { DuoLayer, duoTiming } from '@/features/duo/DuoLayer';
 import { DuoSidebar } from '@/features/duo/DuoSidebar';
@@ -87,6 +88,9 @@ export function WideFrame({ children }: { children: ReactNode }) {
   }, []);
   const duoSide = useDuo(state => sideShown(state));
   const duoBeside = useDuo(state => state.item !== null);
+  // A page that fills the window: the open screen covers the sidebar, the thumb buttons and the side padding.
+  const pageFull = usePageFull(state => state.panelId !== null);
+  const over = wide && pageFull;
   const target = duo ? (duoSide ? DUO_SIDE : 0) : wide ? (rail ? RAIL_WIDTH : column) : 0;
   const edge = useSharedValue(target);
   const reduced = useReducedMotion();
@@ -152,14 +156,14 @@ export function WideFrame({ children }: { children: ReactNode }) {
   // Always attached: Reanimated leaves the last transform on a view whose animated style is removed,
   // so a fold to the phone layout would keep the screen pushed right by the old column.
   // Left and transform change in one update, so a flight's start and end never count the offset twice.
-  const stackStyle = useAnimatedStyle(() => (wide
+  const stackStyle = useAnimatedStyle(() => (wide && !over
     ? { left: left + (flying.value ? basisLeft.value : edge.value), opacity: fade.value, transform: [{ translateX: flying.value ? edge.value - basisLeft.value : 0 }] }
     : { left: 0, opacity: 1, transform: [{ translateX: 0 }] }));
 
   // On the folded iPhone Duo the right inset is the status column alone: each screen leaves it clear
   // itself (`useSidebarInset`), so its own background runs on under it.
   const beside = columnWidth(insets, wide);
-  const sides = beside > 0 ? null : { paddingLeft: insets.left, paddingRight: insets.right };
+  const sides = beside > 0 || pageFull ? null : { paddingLeft: insets.left, paddingRight: insets.right };
   const frameWidth = beside > 0 ? width : width - insets.left - insets.right;
   // Unfolded, the Duo keeps its status column and the window's sides are padded: the open screen's
   // Back and symbol buttons go in that padding, under the column, instead of leaving it empty.
@@ -172,7 +176,7 @@ export function WideFrame({ children }: { children: ReactNode }) {
       <View style={[styles.row, sides, pageStyle(theme.colors, true)]} onLayout={({ nativeEvent: { layout } }) => measured({ width: layout.width, height: layout.height })}>
         <StripHost enabled={stripInPadding}>
         {wide ? (
-          <View key="home" testID="home-column" style={[styles.column, { width: columnBox }]}>
+          <View key="home" testID="home-column" accessibilityElementsHidden={over} importantForAccessibility={over ? 'no-hide-descendants' : 'auto'} style={[styles.column, { width: columnBox, opacity: over ? 0 : 1 }]}>
             <AnimatedRestingBox resting={{ transform: [{ translateX: duo ? rest - DUO_SIDE : Math.min(0, rest - target) }] }} style={[{ width: duo ? DUO_SIDE : target, flex: 1 }, contentStyle]}>
               <InColumn value>
                 <ScreenFocus value>
@@ -185,15 +189,17 @@ export function WideFrame({ children }: { children: ReactNode }) {
         ) : null}
         <AnimatedRestingBox
           key="stack"
-          resting={{ left: wide ? left + rest : 0 }}
-          style={wide
+          resting={{ left: wide && !over ? left + rest : 0 }}
+          style={over
+            ? [styles.stack, { width, backgroundColor: theme.colors.grouped }, stackStyle]
+            : wide
             ? [styles.stack, { width: duo && duoBeside ? DUO_LEFT : Math.max(0, frameWidth - basis), borderTopLeftRadius: corner, borderBottomLeftRadius: corner, backgroundColor: theme.colors.grouped, shadowColor: theme.colors.shadow }, ...(duo && theme.scheme === 'dark' && corner > 0 ? [styles.duoDark, { borderColor: withAlpha(theme.colors.text, 0.06) }] : []), stackStyle]
             : [styles.fill, stackStyle]}
         >
           <LandingWidth value={wide ? (duo && duoBeside ? DUO_LEFT : Math.max(0, frameWidth - target)) : null}>{children}</LandingWidth>
         </AnimatedRestingBox>
-        {duo ? <DuoLayer key="duo" width={frameWidth} left={left} inset={insets.right} /> : null}
-        {wide && !rail && !duo ? (
+        {duo ? <View key="duo" pointerEvents="box-none" style={over ? styles.hidden : styles.layer}><DuoLayer width={frameWidth} left={left} inset={insets.right} /></View> : null}
+        {wide && !rail && !duo && !over ? (
           <ColumnHandle
             inset={insets.left}
             edge={edge}
@@ -231,5 +237,7 @@ const styles = StyleSheet.create({
     elevation: 10, shadowOpacity: 0.18, shadowRadius: 14, shadowOffset: { width: -2, height: 0 },
   },
   fill: { flex: 1, overflow: 'hidden' },
+  layer: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 },
+  hidden: { display: 'none' },
   duoDark: { borderLeftWidth: StyleSheet.hairlineWidth * 2, shadowOpacity: 0.28, shadowRadius: 6, shadowOffset: { width: -2, height: 0 } },
 });

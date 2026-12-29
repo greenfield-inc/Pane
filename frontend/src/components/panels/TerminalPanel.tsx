@@ -14,7 +14,7 @@ import { isAltGrAtSign } from '../../../../shared/terminal/terminalKeyPolicy';
 import { applyPaneTerminalKeyboard, createPaneTerminal } from '../../utils/paneTerminal';
 import { desktopTerminalHost, useDesktopTerminalKeyboard } from '../../utils/paneTerminalDesktop';
 import {
-  appPasteRequest, clipboardContentFromEvent, pasteFromApp, pasteIntoTerminal, pasteTextIntoTerminal, type TerminalPasteTarget,
+  appPasteRequest, bindTerminalPaste, pasteFromApp, pasteTextIntoTerminal, type TerminalPasteTarget,
 } from '../../utils/terminalPaste';
 import { copyTerminalText, decodeOsc52Write } from '../../utils/terminalClipboard';
 import { sendTerminalInput } from '../../utils/terminalInput';
@@ -44,15 +44,16 @@ import { loadTerminalCapabilities, type LoadedTerminalCapabilities } from '../..
 import {
   createTerminalOutputAcknowledger, selectTerminalBracketedPasteMode, selectTerminalRestoreContent,
 } from '../../utils/terminalRestore';
+import { subscribeToTerminalOutput } from '../../services/terminalOutputBus';
 import { TerminalInterceptor } from '../../services/terminalInterceptor/TerminalInterceptor';
 import { createAtTerminalHandler } from '../../services/terminalInterceptor/handlers/atTerminalHandler';
 import { InterceptorDropdown } from '../terminal/InterceptorDropdown';
 import { InterceptorToast } from '../terminal/InterceptorToast';
 import { HostUploadList } from '../terminal/HostUploadList';
 import { TerminalDictationLine, TerminalDictationMic, usePanelDictation } from '../dictation/DictationMic';
-import { attachTerminalPaste, uploadToTerminal, useHostUploads } from '../../hooks/useHostUploads';
+import { uploadToTerminal, useHostUploads } from '../../hooks/useHostUploads';
 import { usePanelStore } from '../../stores/panelStore';
-import { areKeyboardShortcutsEnabled, isProfilesEnabled, useConfigStore } from '../../stores/configStore';
+import { areKeyboardShortcutsEnabled, useConfigStore } from '../../stores/configStore';
 import { keepsFocusOnActivation } from './terminalActivationFocus';
 import type { InterceptorState, TerminalSuggestion } from '../../services/terminalInterceptor/types';
 import { markPaneTerminalShown, markPanelOutput, startSendPrompt } from '../../utils/journeyTimings';
@@ -61,6 +62,7 @@ import { TerminalSizeOwnerLine } from '../terminal/TerminalSizeOwnerLine';
 import { onTerminalReflow } from '../../utils/terminalReflow';
 import { createMaskOwnership } from '../../utils/maskOwnership';
 import { markTerminalRevealed, wasTerminalRevealed } from '../../utils/revealedTerminals';
+import { forgetTerminalPlace, keepTerminalPlace, lineOfPlace, placeOf, terminalPlace } from '../../utils/terminalPlaces';
 import { TerminalSkeleton } from './TerminalSkeleton';
 import { noteTerminalCell } from '../../utils/terminalCellSize';
 import { REVEAL_MS, useSkeletonHold } from '../ui/Skeleton';
@@ -231,6 +233,9 @@ function waitForNextPaint(): Promise<void> {
  * UNMOUNT (session switch / panel close): serialize a final snapshot, then
  * dispose WebGL, addons, and the xterm instance. Remounts restore from
  * `terminal:getState` (capped payload) and replay once into a fresh xterm.
+ * One left scrolled up is put back on the rows it showed as that replay ends,
+ * under the same mask, and each later replay keeps the rows on screen
+ * (terminalPlaces.ts).
  * This differs intentionally from terminal clients that retain every renderer
  * and its DOM node for every session: Pane bounds renderer memory, listeners,
  * WebGL resources, and duplicate output parsing to the mounted top-level Pane
@@ -357,24 +362,34 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   const isCliPanelRef = useRef(isCliPanel);
   // The toolbar's mic; its words show on the bottom line, then are pasted at the prompt (the controller target below).
   const dictation = usePanelDictation(panel.id, false);
+  /** Input that Pane sends itself, past the terminal's own: the @ picker still has to know what is on the line. */
+  const sendOwnInput = useCallback((data: string) => {
+    interceptorRef.current?.noteSentByPane(data);
+    sendTerminalInput(panel.id, data);
+  }, [panel.id]);
   // Dictation, Send (Y), a game controller's key pad and jump to bottom (frontend/src/controller).
   useControllerTarget(terminalRef, {
     panelId: panel.id,
     kind: 'terminal',
     insertText: text => {
+      // Its Pane has left the screen, and this screen's terminal with it: the words go to the agent's input line all the same.
+      if (!pasteTextRef.current) {
+        sendTerminalInput(panel.id, text);
+        return;
+      }
       claimTerminalSize();
-      pasteTextRef.current?.(text);
+      pasteTextRef.current(text);
     },
     send: () => {
       claimTerminalSize();
-      sendTerminalInput(panel.id, '\r');
+      sendOwnInput('\r');
       noteSendConfirmed(panel.id);
     },
     sendsOnStop: () => isCliPanel,
     jumpToBottom: () => xtermRef.current?.scrollToBottom(),
     pressKey: key => {
       claimTerminalSize();
-      sendTerminalInput(panel.id, terminalKeyBytes(key, xtermRef.current?.modes.applicationCursorKeysMode ?? false));
+      sendOwnInput(terminalKeyBytes(key, xtermRef.current?.modes.applicationCursorKeysMode ?? false));
     },
   });
 
@@ -962,7 +977,17 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           wasNearBottom: isNearBottomRef.current || distanceFromBottom <= NEAR_BOTTOM_THRESHOLD_ROWS,
         };
       })();
+      // Where it was left, for the first replay after it was taken away; else the rows on screen now.
+      // Lines that come in while this replay runs move its end, and not these rows.
+      const left = terminalPlace(panel.id) ?? (scrollSnapshot.wasNearBottom ? undefined : placeOf(terminal));
       const restoreScrollPosition = () => {
+        forgetTerminalPlace(panel.id);
+        if (left && terminal.buffer.active.type === 'normal') {
+          terminal.scrollToLine(lineOfPlace(terminal, left));
+          isNearBottomRef.current = false;
+          setShowScrollDown(true);
+          return;
+        }
         if (scrollSnapshot.wasNearBottom) {
           terminal.scrollToBottom();
           isNearBottomRef.current = true;
@@ -1283,6 +1308,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     let terminal: Terminal | null = null;
     let fitAddon: FitAddon | null = null;
     let disposed = false;
+    const pasteListeners = new AbortController();
     let resizeObserver: ResizeObserver | null = null;
     let toastClearTimer: ReturnType<typeof setTimeout> | null = null;
     const scheduleToastClear = (delayMs: number) => {
@@ -1370,7 +1396,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
         // Pasting, from the paste key and from a browser paste event alike (terminalPaste.ts).
         const pasteTarget: TerminalPasteTarget = {
           paste: text => terminal?.paste(text),
-          sendInput: data => sendTerminalInput(panel.id, data),
+          sendInput: sendOwnInput,
           pasteFiles: files => pasteFilesRef.current?.(files),
           saveClipboardImage: async () => decodeOptionalBoundary(await window.electronAPI.invoke(
             'terminal:clipboard-paste-image',
@@ -1444,7 +1470,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
                 console.warn('[TerminalPanel] Failed to persist scrollback clear:', error);
               });
           },
-          sendInput: data => sendTerminalInput(panel.id, data),
+          sendInput: sendOwnInput,
           onDecision: (event, decision) => {
             // AltGr typing "@" (German AltGr+Q) is text: the @ picker skips this keystroke.
             if (event.type === 'keydown' && decision.owner === 'program' && isAltGrAtSign(event)) skipNextInterceptRef.current = true;
@@ -1645,35 +1671,6 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
             }
           }
 
-          // A browser paste event: the paste key (which asks the main process to paste;
-          // see the host's `paste` above), right-click and Edit menu Paste, voice typing,
-          // text another app injects. Attached on the container in CAPTURE phase so it
-          // runs BEFORE xterm's textarea handler: a copied screenshot carries a
-          // text/plain "[Image]" beside the bitmap, and xterm would paste that text.
-          const handlePaste = (e: ClipboardEvent) => {
-            // Read the content now: it is gone once the event has been handled.
-            const content = clipboardContentFromEvent(e);
-            e.stopPropagation();
-            e.preventDefault();
-            void pasteIntoTerminal(content, pasteTarget);
-          };
-          // Attach on the container in CAPTURE phase — fires before xterm's textarea
-          // listener so we control whether an image or text is pasted.
-          terminalRef.current.addEventListener('paste', handlePaste, { capture: true });
-
-          // Handle drag-and-drop of files onto the terminal.
-          //
-          // Quirk: the old code only preventDefault'd when dataTransfer.types
-          // contained exactly 'Files'. Chromium restricts access to types during
-          // dragover on some platforms/versions, so that check could silently fail
-          // mid-drag and the subsequent drop event would never reach us. We always
-          // preventDefault on dragover now — harmless if the drop isn't a file,
-          // and critical for letting the drop event fire when it is.
-          const handleDragOver = (e: DragEvent) => {
-            if (!e.dataTransfer) return;
-            e.preventDefault();
-            e.dataTransfer.dropEffect = isReadOnlyHost() ? 'none' : 'copy';
-          };
           // Save files on the terminal's host and paste each resolved path. Shared by
           // drag-and-drop, image paste and the upload button's file picker. The copies run
           // in resumable chunks with progress over the terminal, and keep going while
@@ -1685,17 +1682,9 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
               sessionId: terminalRuntimeRef.current.sessionId || terminalRuntimeRef.current.panelSessionId,
             });
           };
-          const detachUploadPaste = attachTerminalPaste(panel.id, text => {
-            if (!disposed && terminal) pasteTextIntoTerminal(text, pasteTarget);
-          });
           pasteFilesRef.current = pasteFiles;
           pasteTextRef.current = text => pasteTextIntoTerminal(text, pasteTarget);
-          const handleDrop = (e: DragEvent) => {
-            e.preventDefault();
-            pasteFiles(Array.from(e.dataTransfer?.files ?? []));
-          };
-          terminalRef.current.addEventListener('dragover', handleDragOver);
-          terminalRef.current.addEventListener('drop', handleDrop);
+          bindTerminalPaste(terminalRef.current, panel.id, pasteTarget, pasteListeners.signal);
 
           // Let the WebGL renderer finish painting before removing the loader overlay.
           // Without this, the loader disappears and the user briefly sees stale/blank
@@ -1738,16 +1727,10 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
             });
           };
 
-          // `terminal:output` is the single byte source for every panel,
-          // ptyHost or not.
-          const outputHandler = (data: import('../../../../shared/types/panels').TerminalOutputEvent) => {
-            if ('panelId' in data && data.panelId === panel.id) {
-              outputSeenRef.current += 1;
-              writeAndAck(data.output);
-            }
-            // Ignore session terminal output, which has no panelId.
-          };
-          const unsubscribeOutput = window.electronAPI.events.onTerminalOutput(outputHandler);
+          const unsubscribeOutput = subscribeToTerminalOutput(panel.id, output => {
+            outputSeenRef.current += 1;
+            writeAndAck(output);
+          });
           devLog.debug('[TerminalPanel] Subscribed to terminal output events for panel:', panel.id);
 
           // Detect full-screen TUI apps (vim, htop, etc.) via alternate screen buffer.
@@ -1816,6 +1799,11 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           const interceptor = new TerminalInterceptor({
             onStateChange: (state) => setInterceptorState(state.active ? state : null),
             onFlush: (data) => sendTerminalInput(panel.id, data),
+            characterBeforeCursor: () => {
+              const buffer = terminal?.buffer.active;
+              const line = buffer?.getLine(buffer.baseY + buffer.cursorY)?.translateToString(false, 0, buffer.cursorX);
+              return line?.at(-1) ?? '';
+            },
           });
           interceptorRef.current = interceptor;
 
@@ -1933,8 +1921,6 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
 
           resizeObserver.observe(terminalRef.current);
 
-          // FIX: Return comprehensive cleanup function
-          const terminalElement = terminalRef.current;
           return () => {
             disposed = true;
             interceptor.dispose();
@@ -1950,14 +1936,6 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
             inputDisposable.dispose();
             timingRenderDisposable?.dispose();
             scrollDisposable.dispose();
-            terminalElement?.removeEventListener('paste', handlePaste, { capture: true });
-            terminalElement?.removeEventListener('dragover', handleDragOver);
-            terminalElement?.removeEventListener('drop', handleDrop);
-            if (pasteFilesRef.current === pasteFiles) {
-              pasteFilesRef.current = null;
-              pasteTextRef.current = null;
-            }
-            detachUploadPaste();
           };
         }
       } catch (error) {
@@ -1974,6 +1952,10 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     // Not when just switching tabs
     return () => {
       disposed = true;
+      // Initialization can still be waiting for the first paint.
+      pasteListeners.abort();
+      pasteFilesRef.current = null;
+      pasteTextRef.current = null;
       if (toastClearTimer) clearTimeout(toastClearTimer);
       resizeObserver?.disconnect();
       resizeObserver = null;
@@ -2004,6 +1986,9 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
         try { paneLinksAddonRef.current.dispose(); } catch { /* ignore */ }
         paneLinksAddonRef.current = null;
       }
+
+      // A few rows short of the end is at the end, here as everywhere else.
+      if (xtermRef.current && !isNearBottomRef.current) keepTerminalPlace(panel.id, xtermRef.current);
 
       // Save serialized terminal snapshot before disposing
       if (serializeAddonRef.current && xtermRef.current && !isReadOnlyHost()) {
@@ -2115,7 +2100,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     const focusAfterActivation = () => {
       if (!autoFocus || findBarHasFocus(panel.id)) return;
       const active = document.activeElement;
-      if (keepsFocusOnActivation(active, isProfilesEnabled(useConfigStore.getState().config), active !== focusWhenShownRef.current)) return;
+      if (keepsFocusOnActivation(active, active !== focusWhenShownRef.current)) return;
       xtermRef.current?.focus();
     };
 
@@ -2418,7 +2403,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
         <InterceptorDropdown
           visible={interceptorState.active}
           terminals={interceptorState.handlerState?.terminals ?? []}
-          selectedIndex={interceptorState.handlerState?.selectedIndex ?? 0}
+          selectedIndex={interceptorState.handlerState?.selectedIndex ?? -1}
           lineCountPresetIndex={interceptorState.handlerState?.lineCountPresetIndex ?? 0}
           pasteMode={interceptorState.handlerState?.pasteMode ?? 'raw'}
           filterText={interceptorState.buffer}

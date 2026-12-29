@@ -378,7 +378,7 @@ export class DemoWorkspace {
     const panel = this.panes.find(pane => pane.id === paneId)?.panels.find(candidate => candidate.id === panelId);
     if (!panel || panel.state === state) return;
     panel.state = state;
-    this.emit('panel:agentStatus', { panelId, sessionId: paneId, state, reason: 'demo', ...(panel.agentType ? { agentType: panel.agentType } : {}) });
+    this.emit('panel:agentStatus', { panelId, sessionId: paneId, state, reason: 'demo', workedVisibly: state === 'idle', ...(panel.agentType ? { agentType: panel.agentType } : {}) });
   }
 
   // Terminals

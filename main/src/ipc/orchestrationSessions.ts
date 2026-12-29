@@ -130,6 +130,11 @@ const triggerIdSchema = boundary.object({ id: boundary.nonEmptyString });
 const reorderSchema = boundary.object({
   sessionIds: boundary.array(boundary.nonEmptyString),
 });
+const detachTargetSchema = boundary.union(boundary.nonEmptyString, boundary.object({
+  paneId: boundary.nonEmptyString,
+  machineId: boundary.nonEmptyString,
+  attachedAt: boundary.nonEmptyString,
+}));
 const detachSchema = boundary.object({
   ...selectorSchemaFields(),
   paneId: boundary.optional(boundary.nonEmptyString),
@@ -191,7 +196,7 @@ export function registerOrchestrationSessionHandlers(
     return invokeSafely(() => requireManager().create(
       decodeOrchestrationSessionPayload(value, createSchema, 'create'),
       undefined,
-      { terminal: agent => !clientShowsChatTab(options, agent) },
+      { terminal: agent => !clientShowsChatTab(options, agent), backgroundSnapshot: true },
     ));
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:create');
@@ -242,8 +247,7 @@ export function registerOrchestrationSessionHandlers(
     return invokeSafely(async () => {
       const selector = decodeSelector(value);
       const { select, resume } = decodeBoundary(openOptions ?? {}, openOptionsSchema);
-      if (select === true) await requireManager().select(selector);
-      const view = await requireManager().getView(selector);
+      const view = await requireManager().getView(selector, select);
       const start = openStartsAgent(resume, view.panel.type, () => getChatTabManager().isPaused(view.panel.id));
       const result = openResult(view, options, start);
       // What main decided, for a client that settled by itself and keeps the chat quiet until it knows (#1777 review F-5).
@@ -376,7 +380,7 @@ export function registerOrchestrationSessionHandlers(
   commandRegistry.register('orchestration-sessions:detach', async (value: PaneCommandValue, paneId?: PaneCommandValue) => {
     const decoded = paneId === undefined
       ? decodeBoundary(value, detachSchema)
-      : { ...decodeSelector(value), paneId: decodeBoundary(paneId, boundary.optional(boundary.nonEmptyString)) };
+      : { ...decodeSelector(value), paneId: decodeBoundary(paneId, detachTargetSchema) };
     return invokeSafely(() => requireManager().detach(
       { sessionId: decoded.sessionId, name: decoded.name },
       decoded.paneId,

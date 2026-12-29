@@ -27,6 +27,12 @@ To turn this off, open **Settings → AI & Agents** and switch off **Register Pa
 
 Restart a running `claude` or `codex` session to pick up a new registration. In Cursor, start a new chat or use **Developer: Reload Window**. Check with `claude mcp list`, `codex mcp list`, or `agent mcp list`. Cursor CLI may require `agent mcp enable pane` to add the server to its local approved list; Pane leaves that trust decision to you.
 
+## Claude terminal permissions
+
+In **Settings > AI & Agents > Claude CLI**, choose **Auto** under **Claude permissions** to launch built-in Claude terminal tabs with `--permission-mode auto`. Claude Code assesses each action. Pane keeps its MCP configuration, tab settings and conversation ID. Local launches also keep Pane's prompt hooks. **Bypass** (the default) skips permission checks. **Approve** uses Claude Code's default permission prompts in the terminal.
+
+To override the app setting for a repository, open **Project Settings > Claude Code**. To override it for one Pane, choose **Claude permissions** under **More options** in Create New or **Advanced** in the classic New Pane dialog. Choose **Repo default** to follow the repository, or **App default** in Project Settings to follow the app. Changes apply the next time Claude launches. Custom commands and chat tabs have their own permission settings.
+
 ## Claude tabs Pane starts: one HTTP server
 
 Claude Code and Claude chat tabs that Pane starts reach the same tools over HTTP, served by the running Pane app, instead of each starting its own `runpane mcp` process:
@@ -71,7 +77,7 @@ A server that offers dozens of tools makes models, especially smaller ones, wors
 | `plugin` | `core` without the four `workspace` tools: what the [Claude plugin](#claude-plugin) serves |
 | `all` / `read` | every tool / every read-only tool |
 
-Choose with `runpane mcp --toolsets core,git` (comma-separated). `--read-only` keeps only read-only tools from whatever is selected. The Pane app registers `core` by default; **Settings → AI & Agents → Pane tools to register** switches it to `all`. Each command's toolsets live in the contract's `toolsets` field. A command's `cliOnlyFlags` stay out of its tool: over MCP, `doctor` diagnoses only, and `--fix` and `--report` run from the CLI.
+Choose with `runpane mcp --toolsets core,git` (comma-separated). `--read-only` keeps only read-only tools from whatever is selected. The Pane app registers `core` by default; **Settings → AI & Agents → Pane tools to register** switches it to `all`. A toolset Pane no longer has (`loops`, `profiles`, `autopilot`) is skipped with a note on stderr, and the others still load; any other unknown name stops the server. Each command's toolsets live in the contract's `toolsets` field. A command's `cliOnlyFlags` stay out of its tool: over MCP, `doctor` diagnoses only, and `--fix` and `--report` run from the CLI.
 
 ## The three agent jobs
 

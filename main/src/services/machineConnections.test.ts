@@ -108,6 +108,24 @@ describe('MachineConnections', () => {
     expect(machines.machineState('studio-mac')).toBeDefined();
   });
 
+  it('waits up to 2 seconds for a command on its way before it closes the connections', async () => {
+    for (const answers of [true, false]) {
+      const { machines, client, connect } = setup(['build-box']);
+      connect('build-box');
+      let answer = () => {};
+      client('build-box').invoke.mockReturnValue(new Promise(resolve => { answer = () => resolve({ success: true }); }));
+      void machines.run('build-box', { type: 'notify', command: { type: 'close', id: 'q1' } });
+      void machines.stop();
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(client('build-box').disconnect).not.toHaveBeenCalled();
+
+      if (answers) answer();
+      await vi.advanceTimersByTimeAsync(answers ? 0 : 1);
+      expect(client('build-box').disconnect).toHaveBeenCalledOnce();
+      answer();
+    }
+  });
+
   it('never forwards terminal output', () => {
     const { events, client } = setup(['build-box']);
     events.length = 0;
@@ -390,20 +408,25 @@ describe('MachineConnections', () => {
     expect(client('tyler').invoke).not.toHaveBeenCalled();
   });
 
-  it('retries its offline machines at once when another Pane starts reading this computer, as a computer back from sleep does', () => {
-    const { client, connect } = setup(['devbox', 'mini']);
-    connect('mini');
-    client('devbox').options.onConnectionStateChange?.('reconnecting');
-
-    // A stream left half-open from before the devbox slept is still counted when its new one opens.
-    readingMachines.add('devbox-install');
+  it('wakes only the returning install and limits repeated arrivals during the same outage', () => {
+    const { client } = setup(['devbox', 'mini']);
+    for (const id of ['devbox', 'mini']) {
+      client(id).options.onConnectionStateChange?.('connected', undefined, { hostMachineId: `${id}-install` });
+      client(id).options.onConnectionStateChange?.('reconnecting');
+    }
+    const arrive = (id: string) => {
+      readingMachines.add(id);
+      readingMachines.remove(id);
+    };
+    arrive('devbox-install');
+    arrive('devbox-install');
     expect(client('devbox').retryNow).toHaveBeenCalledTimes(1);
-    readingMachines.add('devbox-install');
-    readingMachines.remove('devbox-install');
-    readingMachines.remove('devbox-install');
-
-    expect(client('devbox').retryNow).toHaveBeenCalledTimes(2);
     expect(client('mini').retryNow).not.toHaveBeenCalled();
+    arrive('mini-install');
+    expect(client('mini').retryNow).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(60_000);
+    arrive('devbox-install');
+    expect(client('devbox').retryNow).toHaveBeenCalledTimes(2);
   });
 
   it('retries an offline machine at once when the window connects to it, and leaves a connected or unknown one alone', () => {

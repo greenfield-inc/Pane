@@ -8,6 +8,7 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "paths": { "@shared/*": ["../../shared/*"] },
     "noEmit": true,
     "skipLibCheck": true
   },

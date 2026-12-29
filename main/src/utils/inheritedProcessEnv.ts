@@ -1,4 +1,5 @@
 import type { PtyHostSpawnOpts } from '../ptyHost/types';
+import { withoutAppImageRuntimeEnv } from './env';
 
 /**
  * Variables a running Claude Code session sets for its own child processes.
@@ -22,11 +23,12 @@ const PARENT_AGENT_SESSION_KEYS = new Set([
 
 /**
  * Pane's process environment as a string map for spawned shells and commands:
- * undefined values dropped, parent agent-session markers removed.
+ * undefined values dropped, parent agent-session markers and the AppImage
+ * runtime's variables (ARGV0, APPDIR, APPIMAGE, OWD) removed.
  */
 export function inheritedProcessEnv(env: NodeJS.ProcessEnv = process.env): PtyHostSpawnOpts['env'] {
   const result: PtyHostSpawnOpts['env'] = {};
-  for (const [key, value] of Object.entries(env)) {
+  for (const [key, value] of Object.entries(withoutAppImageRuntimeEnv(env))) {
     if (value === undefined || PARENT_AGENT_SESSION_KEYS.has(key)) continue;
     result[key] = value;
   }

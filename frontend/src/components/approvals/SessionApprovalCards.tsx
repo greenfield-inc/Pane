@@ -161,12 +161,12 @@ const LINE_TONE = {
  */
 function ReplyStatusLine({ sessionId }: { sessionId: string }) {
   const items = useNotifyStore(selectNotifyItems);
-  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
+  const dismissed = useApprovalColumnStore((state) => state.statusDismissed[sessionId]);
   const item = useMemo(() => latestReplied(items, sessionId, dismissed), [items, sessionId, dismissed]);
   const status = item ? approvalStatus(item, true) : null;
   if (!item || !status) return null;
   const Icon = status.kind === 'reading' ? Loader2 : status.kind === 'taken' || status.kind === 'sent' ? Check : status.kind === 'ready-again' ? Sparkles : CircleAlert;
-  const dismiss = () => setDismissed((current) => new Set([...current, statusKey(item)]));
+  const dismiss = () => useApprovalColumnStore.getState().dismissStatus(sessionId, item.id, statusKey(item));
   return (
     <div className={cn('flex items-center gap-2 rounded-xl px-3.5 py-2 text-[13.5px]', LINE_TONE[status.tone])} role="status" data-testid="session-approval-status" data-kind={status.kind} data-item-id={item.id}>
       <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center" aria-hidden="true">

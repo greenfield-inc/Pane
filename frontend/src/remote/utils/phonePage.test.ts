@@ -56,6 +56,11 @@ describe('phonePage', () => {
       reason: 'localhost:5432 does not answer HTTP, so it opens only on desktops.',
       cause: 'not-web',
     });
+    // Not checked yet: opening it has the computer check it.
+    expect(phonePage('http://localhost:9000/', { ...ports, ports: [{ port: 9000, pid: 4, process: 'docker', group: 'other', kind: 'tcp', unasked: true }] }, 'panel-1')).toMatchObject({
+      cause: 'starting',
+      request: 9000,
+    });
     expect(phonePage('http://localhost:8080/', ports, 'panel-1')).toMatchObject({
       reason: 'Nothing on parsas-macbook-pro listens on port 8080.',
       cause: 'refused',

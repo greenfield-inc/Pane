@@ -40,6 +40,11 @@ export function queuedLabel(item: Pick<ChatTabQueuedPrompt, 'text' | 'images' | 
   return count > 1 ? `${count} images` : 'Image';
 }
 
+/** What Send now does while a turn runs (ChatTabView.sendNowSteers), in the desktop's words (its chatKeys.ts). */
+export function sendNowEffect(steers: boolean | undefined): string {
+  return steers ? 'gives your message to the agent now; its work and subagents keep running' : 'stops this turn, then sends your message';
+}
+
 /** The queue without what the conversation already shows: a message is in both for a moment as the host sends it. */
 export function stillQueued(queue: readonly ChatTabQueuedPrompt[], messages: readonly Pick<AgentChatMessage, 'id'>[]): ChatTabQueuedPrompt[] {
   return queue.filter(item => !messages.some(message => message.id === `user:${item.operationId}`));

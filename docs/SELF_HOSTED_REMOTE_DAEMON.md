@@ -12,6 +12,14 @@ The intended flow is:
 
 Pane saves the connection and attempts to connect immediately. Local desktop mode is unchanged until a saved connection is imported and activated.
 
+## Which computer does Settings change?
+
+After you connect, open **Settings** and look for the computer name under a setting. For example, **Shortcuts > Terminal snippets** changes the snippets available in terminals on that host. Application key bindings, appearance and saved connections stay on your desktop.
+
+The host also stores Git attribution, the commit footer, worktree file sync, agent and Session defaults, and keep-awake settings. To edit these on the desktop, switch to **This computer** first.
+
+Use a full-access pairing or the workspace owner's login to manage host settings. If the host is offline or runs a version without these controls, reconnect or update Pane on the host, then select **Retry**. Desktop settings remain available.
+
 ## Workspaces or pairing codes?
 
 To let machines on your tailnet reach each other from the runpane CLI, you do not need this guide or a code. [Workspaces](RUNPANE_WORKSPACES.md) put each desktop Pane on your tailnet automatically (port 8443) and trust your Tailscale login, plus everyone on the tailnet when a machine's owner allows it, so `runpane workspace <machine> read|write|exec|<command>` works between your Macs, Windows PCs, and Linux machines, and the desktop app's remote mode connects to them from the sidebar's machine menu or Settings › Remote Access › Computers. Use the remote daemon and pairing codes in this guide for browsers and phones, and for devices outside your tailnet. The remote daemon keeps port 443, and the two run side by side.
@@ -401,6 +409,13 @@ the workspace dims and the host dot pulses while Pane reconnects. A computer
 with more than one route moves to the next route before the banner, so the
 banner means every route failed. See [Routes](QR_PAIRING.md#routes).
 
+Press **Esc** or choose **Close** to leave a failed checklist. **Cancel**
+stops a pending switch. Once Pane switches computers, **Close** hides the
+checklist while the workspace loads. Opening a Pane or Session in the
+sidebar also closes the checklist. **Retry** starts a fresh check.
+If the current computer is offline, choose **Use this computer** on the
+checklist or the connection banner to work locally.
+
 The host's 5-second heartbeat decides whether a connection is alive: 12 seconds
 without one reconnects. One failed request fails only itself; three requests in
 a row that get no answer reconnect. Reconnects wait 250 ms, 750 ms and 2 s, then
@@ -494,6 +509,8 @@ Notify answers) carries an ID. An action issued while the connection is
 reconnecting waits for it; one whose answer is lost is resent with the same ID
 until the host answers or five minutes pass since it was issued. Terminal
 input keeps its order per terminal. Typing into a dimmed terminal is not queued.
+Keys, answers and words spoken to a terminal or a card on the glasses carry no ID: they are sent once, and refused while the connection is away.
+A new Session started from the glasses waits for the connection like other writes.
 
 Delivery is unknown only when no answer arrives in that time: inspect the
 current panes or terminal before submitting it again. An action that was never

@@ -11,7 +11,7 @@ This is Expo SDK 57. Check APIs against https://docs.expo.dev/versions/v57.0.0/ 
 - Routes live in `src/app/`. Keep components, hooks and logic in `src/features/<area>/`.
 - Business logic goes in plain TS modules with no React Native imports, tested with Vitest (`src/**/*.test.ts`). Components stay thin.
 - React Compiler is on. Do not add `useMemo`, `useCallback` or `React.memo` by hand. Derive values during render; use effects only to sync with outside systems.
-- Every scrolling list uses Legend List (`@legendapp/list/react-native`), not `FlatList` or `ScrollView` over data.
+- Every scrolling list uses Legend List, not `FlatList` or `ScrollView` over data. Beside the iPhone Duo's status column, take `LegendList` and `ScrollView` from `@/features/layout/scrollBar`, which keeps the scroll bar at its edge.
 - Animations and gestures use Reanimated and Gesture Handler on the UI thread, never React state.
 - Use `@/ui` components and `useTheme()` tokens. No hard-coded colors outside `src/theme/`. Support light and dark.
 - Daemon calls go through `useInvokeQuery` / `useInvokeMutation` / `invokeChannel`, which unwrap the desktop IPC `{ success, data }` envelope. Query keys start with the host's profile ID (`useDaemonQueryKey`).

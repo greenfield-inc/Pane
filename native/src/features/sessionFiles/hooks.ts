@@ -19,7 +19,7 @@ const argsOf = (sessionId: string | undefined) => [{ sessionId: sessionId ?? '' 
 
 /**
  * What Pane recorded for a Session, newest first in each section. `hidden`: there is no Files tab, since this
- * phone has no list yet, or the computer is too old for one or lets this phone only watch.
+ * phone has no list yet, or the computer is too old for one or lets this phone only watch. `unread`: the list is on its way.
  */
 export function useSessionFiles(sessionId: string | undefined) {
   const readOnly = useReadOnlyHost();
@@ -38,7 +38,7 @@ export function useSessionFiles(sessionId: string | undefined) {
       throw error;
     }),
   });
-  return { ...list, files: shownFiles(list.data?.files ?? []), hidden: sessionId === undefined || readOnly || !list.data };
+  return { ...list, files: shownFiles(list.data?.files ?? []), hidden: sessionId === undefined || readOnly || !list.data, unread: sessionId !== undefined && !readOnly && list.isPending };
 }
 
 /** The lists being read now, by query key: one read of each at a time, whichever screens ask. */

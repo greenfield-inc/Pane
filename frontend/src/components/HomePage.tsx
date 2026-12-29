@@ -21,6 +21,7 @@ import { useHostShellSettings } from '../hooks/useHostShellSettings';
 import { capture } from '../services/posthog';
 import { DISCORD_INVITE_URL, DiscordIcon } from './DiscordIcon';
 import { HomeUsageCard } from './HomeUsageCard';
+import { useNow } from './notify/useNow';
 import { PairPhoneDialog } from './PairPhoneDialog';
 import { requestOpenNewDialog } from '../utils/openNewDialog';
 import { requestOpenFirstRun } from '../utils/openFirstRun';
@@ -237,6 +238,8 @@ function PairDeviceCard() {
 }
 
 export function HomePage() {
+  // Keeps each Pane's "5 minutes ago" current.
+  useNow(60_000);
   const { theme, themeChoice, customTheme, setTheme } = useTheme();
   const { config, updateConfig } = useConfigStore();
   const sessions = useSessionStore(state => state.sessions);

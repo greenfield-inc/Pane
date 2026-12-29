@@ -528,11 +528,11 @@ export function useWordsFirst(): ReplyVoice['wordsFirst'] {
   return use(Context)?.wordsFirst ?? ((_card, then) => { then('', 'reply'); return () => undefined; });
 }
 
-/** A one-tap answer on `card`: a recording into it ends first, and the reply its words went into goes with the picks. */
+/** A one-tap answer on `card`: a recording into it ends first, and what its reply box holds goes with the picks. */
 export function usePicksWithWords(card: string, sendPicks: (picks: string[], text: string) => void): (picks: string[]) => void {
   const wordsFirst = useWordsFirst();
   // Words dictated into another box (a close's message) go with the reply, since sending clears the whole draft.
-  return picks => void wordsFirst(card, (words, box) => sendPicks(picks, !words ? '' : box === 'reply' ? draftOf(card).text : [draftOf(card).text.trim(), words].filter(Boolean).join(' ')));
+  return picks => void wordsFirst(card, (words, box) => sendPicks(picks, !words || box === 'reply' ? draftOf(card).text : [draftOf(card).text.trim(), words].filter(Boolean).join(' ')));
 }
 
 /** The box this card is being dictated into now, or null when it isn't. */

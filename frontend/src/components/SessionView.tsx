@@ -1,3 +1,4 @@
+import { panelCloseSuccessor } from '../utils/panel-close-successor';
 import { isReadOnlyHost, useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { ResourcesView } from './machineHealth/ResourcesView';
 import { useRef, useEffect, useState, memo, useMemo, useCallback } from 'react';
@@ -13,6 +14,7 @@ import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
 import { HomePage } from './HomePage';
 import { PaneChatView } from './PaneChatView';
 import { SshView } from './SshView';
+import { SetTrackingBranchDialog } from './session/SetTrackingBranchDialog';
 import { LiveRegion } from './ui/LiveRegion';
 import '@xterm/xterm/css/xterm.css';
 import { useSessionView } from '../hooks/useSessionView';
@@ -32,7 +34,8 @@ import { OUTER_PANEL_CONFIGS } from '../utils/outerPanelSizing';
 import { OuterResizeSeparator } from './ui/OuterResizeSeparator';
 import { usePanelStore } from '../stores/panelStore';
 import { useProjectViewActionsStore } from '../stores/projectViewActionsStore';
-import { panelApi } from '../services/panelApi';
+import { panelApi, toolPanelRequest } from '../services/panelApi';
+import { confirmTerminalClose } from './terminalClose';
 import { requestBrowserNavigation } from './panels/browser/browserNavigation';
 import { setPendingViewCommit, type ViewCommitEventDetail, type ViewCommitRequest } from './panels/diff/pendingViewCommit';
 import { PanelTabBar } from './panels/PanelTabBar';
@@ -42,7 +45,7 @@ import { PanelContainer } from './panels/PanelContainer';
 import { getDockTerminalPanel } from '../../../shared/utils/terminalDock';
 import { SplitLayout } from './panels/SplitLayout';
 import { SessionProvider } from '../contexts/SessionContext';
-import { ToolPanel, ToolPanelType, PANEL_CAPABILITIES, SessionPanelLayout, PanelGroupNode, type PanelActivationRequest, type TerminalPanelState } from '../../../shared/types/panels';
+import { ToolPanel, ToolPanelType, PANEL_CAPABILITIES, SessionPanelLayout, PanelGroupNode, type PanelActivationRequest } from '../../../shared/types/panels';
 import { PanelCreateOptions, type PanelTabPresentationResolver } from '../types/panelComponents';
 import {
   createSingleGroupLayout,
@@ -50,10 +53,9 @@ import {
   splitGroup,
   movePanel as movePanelInLayout,
   removePanelFromLayout,
-  addPanelToGroup,
   applyPanelReplacements,
   placeCreatedPanel,
-  showPanelInSplit,
+  activateRequestedPanel,
   findGroup,
   primaryGroup,
   allGroups,
@@ -302,6 +304,18 @@ export const SessionView = memo(() => {
     }
   }, [setLayoutInStore, setFocusedGroupInStore, debouncedPersist, setActivePanelInStore]);
 
+  const activeSessionIdRef = useCommittedRef(activeSession?.id);
+  // A null entry records a deletion even when the tab was absent from the local list.
+  const loadingPanels = useRef<Map<string, ToolPanel | null> | null>(null);
+  const tabSelections = useRef(new Map<string, number>());
+  const pendingCreates = useRef(new Set<{ sid: string; deleted: Set<string> }>());
+  const notePanelDeletion = useCallback((sid: string, panelId: string) => {
+    if (activeSessionIdRef.current === sid) loadingPanels.current?.set(panelId, null);
+    for (const pending of pendingCreates.current) {
+      if (pending.sid === sid) pending.deleted.add(panelId);
+    }
+  }, [activeSessionIdRef]);
+
   // Load panels AND layout when session changes
   useEffect(() => {
     let cancelled = false;
@@ -314,39 +328,39 @@ export const SessionView = memo(() => {
       flushLayoutPersist();
       layoutHostRef.current = hostId;
 
-      // Snapshot the ids present BEFORE the async load: a panel:created event
-      // landing during the load adds its panel to the store, and a plain
-      // setPanels(loadedPanels) overwrite would erase it again. Panels that
-      // appeared mid-flight (in the store now, absent from both the snapshot
-      // and the response) are merged back in.
-      const preLoadIds = new Set(
-        (usePanelStore.getState().panels[sid] || []).map(p => p.id)
-      );
-
-      // Always reload panels from database when switching sessions
-      panelApi.loadPanelsForSession(sid).then(async loadedPanels => {
+      const changes = new Map<string, ToolPanel | null>();
+      loadingPanels.current = changes;
+      const preLoadIds = new Set(usePanelStore.getState().panels[sid]?.map(p => p.id));
+      const panelsReady = panelApi.loadPanelsForSession(sid).then(loadedPanels => {
         if (cancelled) return;
-        devLog.debug('[SessionView] Loaded panels:', loadedPanels);
-        const sessionState = useSessionStore.getState();
-        const loadedSession = sessionState.sessions.find(session => session.id === sid);
-        const hasReviewPr = !!loadedSession?.gitStatus?.prUrl;
-        const inFlight = (usePanelStore.getState().panels[sid] || []).filter(
-          p => !preLoadIds.has(p.id) && !loadedPanels.some(lp => lp.id === p.id)
-        );
-        setPanels(sid, inFlight.length > 0 ? [...loadedPanels, ...inFlight] : loadedPanels);
+        const latest = new Map(loadedPanels.map(panel => [panel.id, panel]));
+        // Include local creations whose IPC response beat the creation event.
+        for (const panel of usePanelStore.getState().panels[sid] ?? []) {
+          if (!preLoadIds.has(panel.id)) latest.set(panel.id, panel);
+        }
+        for (const [id, panel] of changes) {
+          if (panel) latest.set(id, panel);
+          else latest.delete(id);
+        }
+        setPanels(sid, [...latest.values()]);
+      }).finally(() => {
+        if (loadingPanels.current === changes) loadingPanels.current = null;
+      });
+      Promise.all([panelsReady, readPaneLayout(hostId, sid)]).then(async ([, remembered]) => {
+        if (cancelled) return;
+        const stored = remembered ?? await panelApi.getLayout(sid);
+        if (cancelled) return;
+        const currentPanels = usePanelStore.getState().panels[sid] || [];
 
         // This desktop's own split and tabs win; the host's last-used layout
         // and tab are only the starting point for a Pane it has not shown.
-        const remembered = await readPaneLayout(hostId, sid);
-        if (cancelled) return;
-
         let fallbackActiveId: string | null = null;
         if (!remembered) {
           // Preserve the existing startup preference without blocking Review.
-          const fallback = pickDefaultPanel(loadedPanels, hasReviewPr);
+          const session = useSessionStore.getState().sessions.find(session => session.id === sid);
+          const fallback = pickDefaultPanel(currentPanels, !!session?.gitStatus?.prUrl);
 
-          const activePanelResult = await panelApi.getActivePanel(sid);
-          if (cancelled) return;
+          const activePanelResult = currentPanels.find(panel => panel.state.isActive);
           const effectiveActivePanel = activePanelResult ?? fallback;
           fallbackActiveId = effectiveActivePanel?.id ?? null;
 
@@ -359,8 +373,8 @@ export const SessionView = memo(() => {
         // The pinned terminal (first terminal) is excluded from the layout tree
         // and so are the inspector panels (Explorer / Review), which never
         // sit on the stage — otherwise a close could hand the group to one.
-        const pinned = getDockTerminalPanel(loadedPanels);
-        const livePanels = loadedPanels.filter(p => p.id !== pinned?.id && !isInspectorPanelType(p.type));
+        const pinned = getDockTerminalPanel(currentPanels);
+        const livePanels = currentPanels.filter(p => p.id !== pinned?.id && !isInspectorPanelType(p.type));
 
         // Sort for initial layout creation (explorer first, diff second, then position)
         const typeOrder = (type: string) => {
@@ -374,21 +388,8 @@ export const SessionView = memo(() => {
           return (a.metadata?.position ?? 0) - (b.metadata?.position ?? 0);
         });
 
-        const stored = remembered ?? await panelApi.getLayout(sid);
-        if (cancelled) return;
-        // Recompute live ids from the store at set time: panel:created
-        // events that landed while this load was in flight are in the store
-        // but not in the loadedPanels snapshot. Reconciling against the
-        // current store adopts them as orphans instead of dropping them.
-        const nowPanels = usePanelStore.getState().panels[sid] || [];
-        const pinnedNow = getDockTerminalPanel(nowPanels);
-        const liveIdsNow: string[] = [];
-        const splitIdsNow = new Set<string>();
-        for (const p of nowPanels) {
-          if (p.id === pinnedNow?.id || isInspectorPanelType(p.type)) continue;
-          liveIdsNow.push(p.id);
-          if (p.metadata?.openPlacement === 'split') splitIdsNow.add(p.id);
-        }
+        const liveIdsNow = livePanels.map(panel => panel.id);
+        const splitIdsNow = new Set(livePanels.filter(panel => panel.metadata?.openPlacement === 'split').map(panel => panel.id));
         // Treat unknown future layout versions as no stored layout rather
         // than reconciling a shape this build doesn't understand.
         const versionOk = stored?.version === 1;
@@ -422,56 +423,49 @@ export const SessionView = memo(() => {
     // Flush layout on cleanup (session switch or unmount)
     return () => {
       cancelled = true;
+      loadingPanels.current = null;
       flushLayoutPersist();
     };
   }, [activeSession?.id, projectViewShown, selectionRevision, hostId, panelRetry, setPanels, setActivePanelInStore, setLayoutInStore, setFocusedGroupInStore, flushLayoutPersist]);
+
+  // Both IPC paths can arrive first. Only a still-current local create takes focus.
+  const placePanel = useCallback((panel: ToolPanel, activate: boolean, initialGroupId?: string) => {
+    const sid = panel.sessionId;
+    addPanel(panel);
+    const store = usePanelStore.getState();
+    const current = store.layouts[sid];
+    if (!current || getDockTerminalPanel(store.panels[sid])?.id === panel.id || isInspectorPanelType(panel.type)) {
+      if (activate) setActivePanelInStore(sid, panel.id);
+      return;
+    }
+    const initial = initialGroupId && findGroup(current.root, initialGroupId);
+    const focused = store.focusedGroupIds[sid];
+    const group = initial || (focused && findGroup(current.root, focused)) || primaryGroup(current.root);
+    // The event may have placed the new tab in a split focused after the request.
+    const misplaced = initial && !initial.panelIds.includes(panel.id) && findGroupContainingPanel(current.root, panel.id);
+    const base = misplaced ? removePanelFromLayout(current.root, panel.id) ?? current.root : current.root;
+    const root = placeCreatedPanel(base, group.id, panel);
+    if (activate) applyLayout(sid, activatePanelInLayout({ ...current, root }, panel.id));
+    else if (root !== current.root) applyLayout(sid, { ...current, root });
+  }, [addPanel, applyLayout, setActivePanelInStore]);
 
   // Listen for panel updates from the backend
   useEffect(() => {
     if (!activeSession?.id) return;
     const sid = activeSession.id;
 
-    // Handle panel creation events (for logs panel auto-creation)
     const handlePanelCreated = (panel: ToolPanel) => {
-      // Only add if it's for the current session
-      if (panel.sessionId === sid) {
-        const existingPanels = panels[sid] || [];
-        const panelExists = existingPanels.some(p => p.id === panel.id);
-
-        if (!panelExists) {
-          addPanel(panel);
-
-          // The pinned terminal (first terminal in the session) never enters
-          // the layout tree
-          const sessionPanelsList = usePanelStore.getState().panels[sid] || [];
-          const pinnedTerminal = getDockTerminalPanel(sessionPanelsList);
-          if (pinnedTerminal && panel.id === pinnedTerminal.id) {
-            return;
-          }
-          if (isInspectorPanelType(panel.type)) return;
-
-          // Add the new panel to the layout (into the focused group, falling
-          // back to the primary group if focus is stale), without showing it:
-          // another client's new tab never moves this one. Our own creations
-          // and activation requests activate it. addPanelToGroup is idempotent,
-          // so racing with handlePanelCreate cannot double-insert.
-          const currentLayout = usePanelStore.getState().layouts[sid];
-          if (currentLayout) {
-            const focusedGid = usePanelStore.getState().focusedGroupIds[sid];
-            const group = (focusedGid && findGroup(currentLayout.root, focusedGid))
-              || primaryGroup(currentLayout.root);
-            // Agents open pages and files beside their conversation.
-            const nextRoot = placeCreatedPanel(currentLayout.root, group.id, panel);
-            if (nextRoot !== currentLayout.root) {
-              applyLayout(sid, { ...currentLayout, root: nextRoot });
-            }
-          }
-        }
-      }
+      if (panel.sessionId !== sid) return;
+      const changes = loadingPanels.current;
+      if (changes && !changes.get(panel.id)) changes.set(panel.id, panel);
+      placePanel(panel, false);
     };
 
     const handlePanelUpdated = (updatedPanel: ToolPanel) => {
       if (updatedPanel.sessionId === sid) {
+        const changes = loadingPanels.current;
+        if (changes?.get(updatedPanel.id) === null) return;
+        changes?.set(updatedPanel.id, updatedPanel);
         updatePanelState(updatedPanel);
       }
     };
@@ -483,6 +477,7 @@ export const SessionView = memo(() => {
 
     // Handle panel deletion events (for backend-initiated deletes)
     const handlePanelDeleted = (data: { panelId: string; sessionId: string }) => {
+      notePanelDeletion(data.sessionId, data.panelId);
       if (data.sessionId === sid) {
         removePanel(sid, data.panelId);
         // Reconcile layout. A null result means the tree collapsed entirely;
@@ -511,7 +506,7 @@ export const SessionView = memo(() => {
       unsubscribeDeleted?.();
       unsubscribeActivation?.();
     };
-  }, [activeSession?.id, addPanel, updatePanelState, removePanel, panels, applyLayout]);
+  }, [activeSession?.id, placePanel, updatePanelState, removePanel, applyLayout, notePanelDeletion]);
 
   // Terminal collapse state with localStorage persistence (collapsed by default)
   const [isTerminalCollapsed, setIsTerminalCollapsed] = useState(() => {
@@ -543,13 +538,7 @@ export const SessionView = memo(() => {
       return;
     }
     if (isInspectorPanelType(panel.type)) return;
-    const focusedGid = store.focusedGroupIds[sid];
-    const group = (focusedGid && findGroup(current.root, focusedGid)) || primaryGroup(current.root);
-    // A split request also moves a tab out of the primary group.
-    const root = activationRequest.placement === 'split'
-      ? showPanelInSplit(current.root, panel.id)
-      : addPanelToGroup(current.root, group.id, panel.id);
-    applyLayout(sid, activatePanelInLayout({ ...current, root }, panel.id));
+    applyLayout(sid, activateRequestedPanel(current, activationRequest));
   }, [activationRequest, panelLoadReady, applyLayout]);
 
   // Get panels for current session with memoization
@@ -705,28 +694,28 @@ export const SessionView = memo(() => {
   renderLog('[SessionView] Current active panel:', currentActivePanel);
 
   // --- Layout-aware panel select ---
+  const noteTabSelection = useCallback((sid: string) => {
+    tabSelections.current.set(sid, (tabSelections.current.get(sid) ?? 0) + 1);
+  }, []);
   const handleGroupPanelSelect = useCallback(
     (groupId: string, panel: ToolPanel) => {
       if (!activeSession) return;
       const sid = activeSession.id;
+      noteTabSelection(sid);
       const currentLayout = usePanelStore.getState().layouts[sid];
       if (!currentLayout) return;
 
       const next = activatePanelInLayout(currentLayout, panel.id);
       applyLayout(sid, next);
       setFocusedGroupInStore(sid, next.focusedGroupId ?? groupId);
-      addToHistory(sid, panel.id);
     },
-    [activeSession, applyLayout, setFocusedGroupInStore, addToHistory]
+    [activeSession, applyLayout, setFocusedGroupInStore, noteTabSelection]
   );
 
   // FIX: Memoize all callbacks to prevent re-renders
   const handlePanelSelect = useCallback(
     async (panel: ToolPanel) => {
       if (!activeSession) return;
-
-      // Add to history when panel is selected
-      addToHistory(activeSession.id, panel.id);
 
       // If layout exists, find which group contains this panel and update it
       const currentLayout = usePanelStore.getState().layouts[activeSession.id];
@@ -738,10 +727,11 @@ export const SessionView = memo(() => {
         }
       }
 
+      noteTabSelection(activeSession.id);
       setActivePanelInStore(activeSession.id, panel.id);
       await panelApi.setActivePanel(activeSession.id, panel.id);
     },
-    [activeSession, setActivePanelInStore, addToHistory, handleGroupPanelSelect]
+    [activeSession, setActivePanelInStore, handleGroupPanelSelect, noteTabSelection]
   );
 
   // --- Inspector (right rail: Details / Files / Changes) ---
@@ -1019,8 +1009,11 @@ export const SessionView = memo(() => {
   const handlePanelClose = useCallback(
     async (panel: ToolPanel) => {
       if (!activeSession || isReadOnlyHost()) return;
+      if (panel.type === 'terminal' && !await confirmTerminalClose(panel)) return;
       const sid = activeSession.id;
+      const { activePanels, panels } = usePanelStore.getState();
 
+      notePanelDeletion(sid, panel.id);
       // Remove from store first for immediate UI update
       removePanel(sid, panel.id);
 
@@ -1038,9 +1031,7 @@ export const SessionView = memo(() => {
           // active tab; closing a background tab keeps the current one
           // (matching VS Code).
           if (group && group.activePanelId === panel.id) {
-            const remainingInGroup = group.panelIds.filter(id => id !== panel.id);
-            const panelIndex = group.panelIds.indexOf(panel.id);
-            const nextInGroup = remainingInGroup[Math.min(panelIndex, remainingInGroup.length - 1)];
+            const nextInGroup = panelCloseSuccessor(group.panelIds, group.activePanelId, panel.id);
             if (nextInGroup) {
               // Update the group's activePanelId
               function fixActive(node: SessionPanelLayout['root']): SessionPanelLayout['root'] {
@@ -1061,66 +1052,45 @@ export const SessionView = memo(() => {
         }
       } else {
         // Fallback: no layout, use old logic
-        const panelIndex = sessionPanels.findIndex(p => p.id === panel.id);
-        const nextPanel = sessionPanels[panelIndex + 1] || sessionPanels[panelIndex - 1];
-        if (nextPanel) {
-          setActivePanelInStore(sid, nextPanel.id);
-          await panelApi.setActivePanel(sid, nextPanel.id);
+        const activeId = activePanels[sid];
+        const dock = getDockTerminalPanel(panels[sid]);
+        const tabs = panels[sid].filter(p => !isInspectorPanel(p) && p.id !== dock?.id);
+        const nextId = panelCloseSuccessor(tabs.map(p => p.id), activeId, panel.id);
+        if (nextId && nextId !== activeId) {
+          setActivePanelInStore(sid, nextId);
+          await panelApi.setActivePanel(sid, nextId);
         }
       }
 
       // Delete on backend
       await panelApi.deletePanel(panel.id);
     },
-    [activeSession, sessionPanels, removePanel, setActivePanelInStore, applyLayout]
+    [activeSession, notePanelDeletion, isInspectorPanel, removePanel, setActivePanelInStore, applyLayout]
   );
 
   const handlePanelCreate = useCallback(
     async (type: ToolPanelType, options?: PanelCreateOptions) => {
       if (!activeSession || isReadOnlyHost()) return;
+      if (activeSession.archived) {
+        showActionError('No tab was opened', 'This Pane is archived. Restore it from the archive icon at the bottom of the sidebar first.');
+        return;
+      }
       const sid = activeSession.id;
 
-      // For terminal panels with initialCommand (e.g., Terminal (Claude))
-      let initialState = options?.initialState;
-      if (type === 'terminal' && options?.initialCommand) {
-        const customState: Pick<TerminalPanelState, 'initialCommand' | 'customResume'> = {
-          initialCommand: options.initialCommand,
-        };
-        if (options.customResume !== undefined) customState.customResume = options.customResume;
-        initialState = { customState };
+      const selection = tabSelections.current.get(sid);
+      const groupId = usePanelStore.getState().focusedGroupIds[sid];
+      const pending = { sid, deleted: new Set<string>() };
+      pendingCreates.current.add(pending);
+      try {
+        const newPanel = await panelApi.createPanel(toolPanelRequest(sid, type, options));
+        if (pending.deleted.has(newPanel.id)) return;
+        placePanel(newPanel, selection === tabSelections.current.get(sid), groupId);
+        return newPanel;
+      } finally {
+        pendingCreates.current.delete(pending);
       }
-
-      const newPanel = await panelApi.createPanel({
-        sessionId: sid,
-        type,
-        title: options?.title,
-        initialState
-      });
-
-      // Immediately add the panel and set it as active
-      addPanel(newPanel);
-      setActivePanelInStore(sid, newPanel.id);
-
-      // A new plain shell with no shell before it becomes the dock and never
-      // enters the layout tree.
-      const dock = getDockTerminalPanel(usePanelStore.getState().panels[sid] || []);
-      if (dock?.id === newPanel.id) return newPanel;
-
-      // Add to layout (into the focused group, falling back to the primary
-      // group if focus is stale). addPanelToGroup is idempotent, so racing
-      // with the panel:created event handler cannot double-insert.
-      const currentLayout = usePanelStore.getState().layouts[sid];
-      if (currentLayout) {
-        const focusedGid = usePanelStore.getState().focusedGroupIds[sid];
-        const targetGroup = (focusedGid && findGroup(currentLayout.root, focusedGid))
-          || primaryGroup(currentLayout.root);
-        const nextRoot = addPanelToGroup(currentLayout.root, targetGroup.id, newPanel.id);
-        // The panel:created event may have inserted it inactive already.
-        applyLayout(sid, activatePanelInLayout({ ...currentLayout, root: nextRoot }, newPanel.id));
-      }
-      return newPanel;
     },
-    [activeSession, addPanel, setActivePanelInStore, applyLayout]
+    [activeSession, placePanel]
   );
 
   const handleOpenUrlInBrowser = useCallback(async (url: string, title: string) => {
@@ -1171,6 +1141,7 @@ export const SessionView = memo(() => {
     // group (capture phase), and re-applying focus would schedule a layout
     // persist and an IPC write per click.
     if (usePanelStore.getState().focusedGroupIds[sid] === groupId) return;
+    noteTabSelection(sid);
     const currentLayout = usePanelStore.getState().layouts[sid];
     if (currentLayout) {
       const group = findGroup(currentLayout.root, groupId);
@@ -1184,7 +1155,7 @@ export const SessionView = memo(() => {
     } else {
       setFocusedGroupInStore(sid, groupId);
     }
-  }, [activeSession, setFocusedGroupInStore, setActivePanelInStore, applyLayout]);
+  }, [activeSession, setFocusedGroupInStore, setActivePanelInStore, applyLayout, noteTabSelection]);
 
   const handleDropZoneChange = useCallback((groupId: string, zone: DropZone | null) => {
     setDropZones(prev => {
@@ -1301,6 +1272,8 @@ export const SessionView = memo(() => {
   // shortcut beside it) from a running tool, instead of a placeholder.
   const emptyStage = useMemo(() => readOnly ? (
     <div className="flex h-full flex-1 items-center justify-center text-sm text-text-tertiary">This Pane has no terminal or chat tab to watch.</div>
+  ) : activeSession?.archived ? (
+    <div className="flex h-full flex-1 items-center justify-center p-6 text-center text-sm text-text-tertiary">This Pane is archived. To work in it again, restore it from the archive icon at the bottom of the sidebar.</div>
   ) : (
     <div className="flex h-full flex-1 items-center justify-center">
       <div className="w-64">
@@ -1331,13 +1304,14 @@ export const SessionView = memo(() => {
             label: cmd.name,
             icon: getCliBrandIcon(cmd.command, 'h-3.5 w-3.5') || <TerminalSquare className="h-3.5 w-3.5" />,
             hotkeyId: `add-tool-custom-${index}`,
-            onClick: () => handlePanelCreate('terminal', { initialCommand: cmd.command, title: cmd.name, customResume: cmd.resume }),
+            onClick: () => handlePanelCreate('terminal', { savedCommand: cmd }),
           })),
         ].map(item => (
           <button
             key={item.key}
             type="button"
-            onClick={item.onClick}
+            // A double click opens one tab: these buttons stay until the first click's tab is made.
+            onClick={event => { if (event.detail < 2) void item.onClick(); }}
             className="flex h-7 w-full items-center gap-2 rounded px-2 text-left text-[13px] text-text-secondary hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle"
           >
             <span className="flex-shrink-0 text-text-tertiary">{item.icon}</span>
@@ -1429,11 +1403,7 @@ export const SessionView = memo(() => {
         label: `Add ${cmd.name}`,
         category: 'tools',
         enabled: () => isInSessionViewRef.current,
-        action: () => handlePanelCreateRef.current('terminal', {
-          initialCommand: cmd.command,
-          title: cmd.name,
-          customResume: cmd.resume,
-        }),
+        action: () => handlePanelCreateRef.current('terminal', { savedCommand: cmd }),
       });
     }
 
@@ -1531,8 +1501,8 @@ export const SessionView = memo(() => {
         API.sessions.getRemoteBranches(activeSession.id),
         API.sessions.getUpstream(activeSession.id)
       ]);
-      // Guard against stale responses if session changed during async call
-      if (activeSession.id !== sessionIdAtStart) return;
+      // The person may have opened another Pane while Git answered.
+      if (activeSessionIdRef.current !== sessionIdAtStart) return;
       if (branchesResponse.success && branchesResponse.data) {
         setRemoteBranches(branchesResponse.data);
       }
@@ -1547,9 +1517,10 @@ export const SessionView = memo(() => {
 
   const handleSelectUpstream = async (branch: string) => {
     if (!activeSession) return;
+    const sessionIdAtStart = activeSession.id;
     setShowSetTrackingDialog(false);
     const success = await hook.handleSetUpstream(branch);
-    if (success) {
+    if (success && activeSessionIdRef.current === sessionIdAtStart) {
       setCurrentUpstream(branch);
     }
   };
@@ -1646,7 +1617,7 @@ export const SessionView = memo(() => {
   const hasTriedCreatingTerminal = useRef(false);
   useEffect(() => {
     // Any terminal or chat tab counts, so an agent-only pane gains no shell.
-    if (!ownsPanelLoad || panelLoad?.error || !activeSession?.id || sessionPanels.some(p => p.type === 'terminal' || p.type === 'chat') || hasTriedCreatingTerminal.current) return;
+    if (!ownsPanelLoad || panelLoad?.error || !activeSession?.id || activeSession.archived || sessionPanels.some(p => p.type === 'terminal' || p.type === 'chat') || hasTriedCreatingTerminal.current) return;
     // Only attempt once per session to avoid loops
     hasTriedCreatingTerminal.current = true;
 
@@ -1665,7 +1636,7 @@ export const SessionView = memo(() => {
         console.error('[SessionView] Failed to auto-create terminal panel:', err);
       });
     });
-  }, [activeSession?.id, ownsPanelLoad, panelLoad?.error, sessionPanels, addPanel]);
+  }, [activeSession?.id, activeSession?.archived, ownsPanelLoad, panelLoad?.error, sessionPanels, addPanel]);
 
   // Reset the flag when session changes
   useEffect(() => {
@@ -1805,8 +1776,8 @@ export const SessionView = memo(() => {
         onClick: hook.handleGitStashPop,
         disabled: hook.isMerging || activeSession.status === 'running' || activeSession.status === 'initializing' || !hook.hasStash,
         variant: 'default' as const,
-        description: hook.hasStash ? 'Apply and remove most recent stash' : 'No stash to pop',
-        disabledReason: busyReason ?? (hook.hasStash ? undefined : 'No stash to pop'),
+        description: hook.hasStash ? 'Apply and remove the newest stash made on this branch' : 'No stash made on this branch',
+        disabledReason: busyReason ?? (hook.hasStash ? undefined : 'No stash made on this branch'),
       },
       // --- Commit & push ---
       {
@@ -2224,12 +2195,13 @@ export const SessionView = memo(() => {
         onClose={() => hook.setShowCommitMessageDialog(false)}
         dialogType={hook.dialogType}
         gitCommands={hook.gitCommands}
-        commitMessage={hook.commitMessage}
+        // The generated message is the merge's; it can be left over from another Pane.
+        commitMessage={hook.dialogType === 'commit' ? hook.failedCommit?.message : hook.commitMessage}
         shouldSquash={hook.shouldSquash}
         setShouldSquash={hook.setShouldSquash}
         onConfirm={(message) => {
           if (hook.dialogType === 'commit') {
-            hook.handleGitStageAndCommit(message);
+            void hook.handleGitStageAndCommit(message);
             hook.setShowCommitMessageDialog(false);
           } else {
             hook.performSquashWithCommitMessage(message);
@@ -2238,6 +2210,7 @@ export const SessionView = memo(() => {
         onMergeAndArchive={hook.performSquashWithCommitMessageAndArchive}
         isMerging={hook.isMerging}
         isMergingAndArchiving={hook.isMergingAndArchiving}
+        error={hook.dialogType === 'commit' ? hook.failedCommit?.error : undefined}
       />
 
       <GitErrorDialog
@@ -2278,44 +2251,13 @@ export const SessionView = memo(() => {
         />
       )}
 
-      {/* Set Tracking Dialog */}
-      {showSetTrackingDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-          <div className="bg-bg-primary border border-border-primary rounded-lg shadow-lg p-4 w-80 max-h-96 overflow-hidden flex flex-col">
-            <h3 className="text-lg font-medium text-text-primary mb-2">Set Tracking Branch</h3>
-            {currentUpstream && (
-              <p className="text-sm text-text-secondary mb-3">
-                Currently tracking: <span className="text-text-primary font-mono">{currentUpstream}</span>
-              </p>
-            )}
-            <p className="text-sm text-text-secondary mb-3">Select a remote branch to track:</p>
-            <div className="flex-1 overflow-y-auto space-y-1 mb-4">
-              {remoteBranches.length === 0 ? (
-                <p className="text-sm text-text-tertiary italic">No remote branches found</p>
-              ) : (
-                remoteBranches.map((branch) => (
-                  <button
-                    key={branch}
-                    onClick={() => handleSelectUpstream(branch)}
-                    className={`w-full text-left px-3 py-2 rounded text-sm font-mono hover:bg-bg-secondary transition-colors ${
-                      branch === currentUpstream ? 'bg-bg-secondary text-accent-primary' : 'text-text-primary'
-                    }`}
-                  >
-                    {branch}
-                    {branch === currentUpstream && <span className="ml-2 text-xs">(current)</span>}
-                  </button>
-                ))
-              )}
-            </div>
-            <button
-              onClick={() => setShowSetTrackingDialog(false)}
-              className="w-full px-4 py-2 text-sm text-text-secondary hover:text-text-primary border border-border-primary rounded hover:bg-bg-secondary transition-colors"
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      )}
+      <SetTrackingBranchDialog
+        isOpen={showSetTrackingDialog}
+        currentUpstream={currentUpstream}
+        remoteBranches={remoteBranches}
+        onSelect={handleSelectUpstream}
+        onClose={() => setShowSetTrackingDialog(false)}
+      />
 
     </div>
   ) : null;

@@ -329,6 +329,8 @@ function installNodePtyForArch(targetArch) {
     console.log(`  ✅ Installed ${pkgName}`);
   } catch (error) {
     console.error(`  ❌ Failed to install ${targetArch} node-pty: ${error.message}`);
+    // Without it the packaged app has no terminal, so the build stops here.
+    throw error;
   } finally {
     // Cleanup temp dir
     fs.rmSync(tmpDir, { recursive: true, force: true });

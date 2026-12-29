@@ -1,8 +1,11 @@
 import { ReadOnlyPill } from '../../components/machines/ReadOnlyPill';
+import { useSessionRowsWaiting } from '../../stores/todosStore';
+import { useRemoteSessionStore } from '../stores/remoteSessionStore';
 import { useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import { ListTodo, LogOut, Menu } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
 import type { RemotePaneConnectionProfile, RemotePaneConnectionStatus } from '../../../../shared/types/remoteDaemon';
+import { sessionWhenShort } from '../../../../shared/utils/sessionWhen';
 
 interface RemoteStatusBarProps {
   profile: RemotePaneConnectionProfile;
@@ -32,11 +35,15 @@ export const RemoteStatusBar = memo(function RemoteStatusBar({
   todos,
 }: RemoteStatusBarProps) {
   const readOnly = useReadOnlyHost();
+  const approvals = useSessionRowsWaiting(useRemoteSessionStore(state => state.orchestrationSessions));
   const connected = status === 'connected';
   // Through Pane's servers, the connection bar under this header says what is wrong in plain words;
   // the client's own reason (a dropped stream, a refused token) stays out of the header.
   const relay = profile.relay !== undefined;
-  const lastError = relay && !connected ? null : reportedError;
+  // While a direct connection retries, that reason is a raw one ("Failed to fetch"): the computer isn't answering.
+  const retrying = !relay && status === 'reconnecting' && reportedError !== null;
+  const lastError = retrying || (relay && !connected) ? null : reportedError;
+  const unreachable = retrying && !updateIntent;
   // A refused token only stops a relay connection: retrying cannot help, a new code does.
   const canRetry = status === 'reconnecting' || (status === 'error' && !relay);
   // `error` is a settled state and stays still; only the two states where the
@@ -79,10 +86,12 @@ export const RemoteStatusBar = memo(function RemoteStatusBar({
         <button
           type="button"
           onClick={onOpenSidebar}
-          className="rounded-md p-2 text-text-secondary hover:bg-surface-hover hover:text-text-primary md:hidden"
-          aria-label="Open remote panes"
+          className="relative rounded-md p-2 text-text-secondary hover:bg-surface-hover hover:text-text-primary md:hidden"
+          aria-label={approvals > 0 ? `Open remote panes, ${approvals} ${approvals === 1 ? 'approval' : 'approvals'} waiting` : 'Open remote panes'}
         >
           <Menu className="h-5 w-5" aria-hidden="true" />
+          {/* On a narrow screen the Session rows and their counts are behind this button. */}
+          {approvals > 0 && <span aria-hidden="true" className="absolute right-0 top-0 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-status-warning px-1 text-[10px] font-semibold tabular-nums text-text-on-status-warning">{approvals}</span>}
         </button>
         <span aria-hidden="true" className="relative flex h-2.5 w-2.5 shrink-0 items-center justify-center">
           {reaching && <span className={`pane-status-reaching absolute inset-0 rounded-full ${dotColor}`} />}
@@ -94,8 +103,8 @@ export const RemoteStatusBar = memo(function RemoteStatusBar({
             {readOnly && <ReadOnlyPill />}
           </p>
           <p className="truncate text-xs text-text-tertiary">
-            {lastError || (updateIntent ? `Updating remote Pane. Session saved; reconnecting automatically. Operation ${updateIntent.id}, checkpoint confirmed.` : hostDetail)}
-            {lastSeenAt ? ` · seen ${formatLastSeen(lastSeenAt)}` : ''}
+            {lastError || (updateIntent ? `Updating remote Pane. Session saved; reconnecting automatically. Operation ${updateIntent.id}, checkpoint confirmed.` : unreachable ? 'Computer not reachable' : hostDetail)}
+            {lastSeenAt ? (unreachable ? `, last seen ${sessionWhenShort(Date.parse(lastSeenAt), Date.now())}` : ` · seen ${formatLastSeen(lastSeenAt)}`) : ''}
           </p>
         </div>
       </div>

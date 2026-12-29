@@ -7,7 +7,11 @@
 //   permission          asks to run a command; replies with the chosen option
 //   question            asks a form question (elicitation); replies with the answer
 //   slow                streams until cancelled, then stops with stopReason "cancelled"
+//   bench-stream        streams one Markdown reply in 240 chunks
 //   crash               exits the process mid-turn
+//   lose-worker         the worker exits after the reply, leaving its adapter alive
+//   missing-session     rejects the prompt because the adapter lost its session
+//   missing-file        rejects the prompt for a missing resource in a healthy session
 //   signout             fails the turn with ACP authRequired (sign-in expired mid-conversation)
 //   plan                sends a todo list (plan update)
 //   edit                a completed edit step with a diff
@@ -37,11 +41,13 @@
 // SCRIPTED_AGENT_OWN_TURN_AFTER_LOAD=1 runs a silent turn of its own shortly after each load.
 // SCRIPTED_AGENT_SKILLS=1 lists the skills simplify and audit, and answers every prompt with the parts it was sent.
 // SCRIPTED_AGENT_NO_STEERING=1 does not offer steering; SCRIPTED_AGENT_STEER_FAILS=1 answers each steer `failed` (as codex-acp can); SCRIPTED_AGENT_SIGNED_OUT=1 refuses every session with ACP authRequired; SCRIPTED_AGENT_LIST_FAILS=1 refuses session/list.
+// SCRIPTED_AGENT_NO_BYPASS=1 refuses the bypassPermissions mode, as Claude does with permissions.disableBypassPermissionsMode.
+// SCRIPTED_AGENT_REFUSE_MODES=1 refuses every mode the same way.
 // SCRIPTED_AGENT_REPLY_MS=<ms> waits that long before each "You said" reply, so a test can act while the turn runs.
 // SCRIPTED_AGENT_SLOW_CLOSE_MS=<ms> answers session/close only after that long (a slow shutdown).
-import { agent, methods, ndJsonStream, RequestError } from '@agentclientprotocol/sdk';
+import { agent, methods, ndJsonStream, RequestError } from '@agentclientprotocol/sdk/unstable';
 import { Readable, Writable } from 'node:stream';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -49,7 +55,9 @@ import { spawn } from 'node:child_process';
 const store = process.env.SCRIPTED_AGENT_STORE ?? path.join(process.cwd(), '.scripted-agent');
 mkdirSync(store, { recursive: true });
 const file = id => path.join(store, `${id}.json`);
+const journal = id => path.join(store, `${id}.updates.jsonl`);
 const sessions = new Map();
+const FORK = process.env.SCRIPTED_AGENT_FORK;
 const SKILLS = process.env.SCRIPTED_AGENT_SKILLS === '1';
 /** Background tasks still running, by id: the session they belong to. Never persisted, as a real adapter's are not. */
 const liveTasks = new Map();
@@ -71,36 +79,76 @@ async function ownTurn(session, send) {
   if (announced) await send({ sessionUpdate: 'async_task_state_update', asyncTaskId, state: session.ownTurnStopped ? 'stopped' : 'completed' });
 }
 
-function persist(id) { writeFileSync(file(id), JSON.stringify(sessions.get(id))); }
+/** Saves a session's settings, with any history a test seeded in the file. What the session says goes to its journal. */
+function persist(id) {
+  const { cwd, config, meta, updates } = sessions.get(id);
+  writeFileSync(file(id), JSON.stringify({ cwd, config, meta, updates }));
+}
+/**
+ * Saves one update before the client hears of it, so a new process replays all of it. Appended, never a rewrite of
+ * the whole file: ext4 flushes a rewritten file when it closes and the next rewrite waits for that flush, so a reply
+ * of 50 chunks slept on the disk 50 times, and a slow disk ran tests past their 3 s wait.
+ */
+function record(id, update) { appendFileSync(journal(id), `${JSON.stringify(update)}\n`); }
+/** A saved session and its whole history. A line another process is still writing has no newline yet, and is left out. */
+function read(id) {
+  const session = JSON.parse(readFileSync(file(id), 'utf8'));
+  const recorded = existsSync(journal(id)) ? readFileSync(journal(id), 'utf8').split('\n').slice(0, -1).map(line => JSON.parse(line)) : [];
+  return { session, history: [...session.updates, ...recorded] };
+}
+function savedAt(id) { return statSync(existsSync(journal(id)) ? journal(id) : file(id)).mtime.toISOString(); }
 function configOptions(session) {
   return [
     { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: session.config.model, options: [{ value: 'default', name: 'Default' }, { value: 'fast', name: 'Fast' }] },
-    { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: session.config.mode, options: [{ value: 'default', name: 'Ask' }, { value: 'plan', name: 'Plan' }, { value: 'bypassPermissions', name: 'Bypass' }] },
+    { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: session.config.mode, options: [{ value: 'workspace-write', name: 'Workspace access' }, { value: 'default', name: 'Ask' }, { value: 'plan', name: 'Plan' }, { value: 'bypassPermissions', name: 'Bypass' }] },
   ];
 }
 
 const app = agent()
   .onRequest(methods.agent.initialize, ({ params }) => {
     clientCapabilities = params.clientCapabilities ?? {};
+    if (FORK) return { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { fork: {}, list: {}, close: {} } } };
     const steering = process.env.SCRIPTED_AGENT_NO_STEERING === '1' ? {} : { _meta: { steering: { supported: true } } };
-    return { protocolVersion: 1, agentCapabilities: { loadSession: process.env.SCRIPTED_AGENT_NO_LOAD !== '1', promptCapabilities: { image: true }, sessionCapabilities: { close: {}, list: {} } }, ...steering };
+    const agentInfo = process.env.SCRIPTED_AGENT_WORKER ? { name: '@agentclientprotocol/claude-agent-acp', version: '0.119.2' } : undefined;
+    return { protocolVersion: 1, agentInfo, agentCapabilities: { loadSession: process.env.SCRIPTED_AGENT_NO_LOAD !== '1', promptCapabilities: { image: true }, sessionCapabilities: { close: {}, list: {}, additionalDirectories: process.env.SCRIPTED_AGENT_NO_DIRECTORIES ? undefined : {} } }, ...steering };
   })
   .onRequest(methods.agent.session.new, async ({ params, client }) => {
     if (process.env.SCRIPTED_AGENT_SIGNED_OUT === '1') throw RequestError.authRequired();
     const id = `scripted-${randomUUID()}`;
-    sessions.set(id, { cwd: params.cwd, updates: [], config: { model: 'default', mode: 'default' }, meta: params._meta ?? null });
+    sessions.set(id, { cwd: params.cwd, updates: [], config: { model: 'default', mode: process.env.SCRIPTED_AGENT_INITIAL_MODE ?? 'default' }, meta: params._meta ?? null, directories: params.additionalDirectories });
     persist(id);
+    if (process.env.SCRIPTED_AGENT_WORKER === 'exit-on-create') {
+      process.stderr.write(`Session ${id}: Claude Agent process died: Claude Code process terminated by signal SIGTERM\n`);
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
     setTimeout(() => void commands(client, id), 0);
     return { sessionId: id, configOptions: configOptions(sessions.get(id)) };
+  })
+  .onRequest(methods.agent.session.fork, ({ params }) => {
+    const { session, history } = read(params.sessionId);
+    const at = history.findIndex(update => update.sessionUpdate === 'user_message_chunk' && update.messageId === params.cursorId);
+    if (FORK === 'reject' || at < 0) throw RequestError.invalidParams(undefined, 'Cannot fork here');
+    const sessionId = randomUUID();
+    if (FORK === 'missing') return { sessionId };
+    sessions.set(sessionId, { ...session, updates: history.slice(0, at) });
+    persist(sessionId);
+    return { sessionId };
   })
   .onRequest(methods.agent.session.load, async ({ params, client }) => {
     if (process.env.SCRIPTED_AGENT_SIGNED_OUT === '1') throw RequestError.authRequired();
     // A live adapter that never answers the load.
     if (process.env.SCRIPTED_AGENT_HANG_LOAD === '1') return new Promise(() => {});
     if (!existsSync(file(params.sessionId))) throw RequestError.resourceNotFound(params.sessionId);
-    const session = JSON.parse(readFileSync(file(params.sessionId), 'utf8'));
+    const { session, history } = read(params.sessionId);
     sessions.set(params.sessionId, session);
-    for (const update of session.updates) await client.notify(methods.client.session.update, { sessionId: params.sessionId, update });
+    for (const update of history) {
+      await client.notify(methods.client.session.update, { sessionId: params.sessionId, update });
+      if (FORK && update.sessionUpdate === 'user_message_chunk' && update.messageId) {
+        await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: {
+          sessionUpdate: 'cursor_update', cursorId: update.messageId, anchor: { type: 'user_message', position: 'before', messageId: update.messageId }, capabilities: { fork: {} },
+        } });
+      }
+    }
     await commands(client, params.sessionId);
     if (process.env.SCRIPTED_AGENT_OWN_TURN_AFTER_LOAD === '1') {
       // A silent turn of its own, soon after the load: sends nothing until stopped.
@@ -121,6 +169,9 @@ const app = agent()
     return { configOptions: configOptions(session) };
   })
   .onRequest(methods.agent.session.setMode, async ({ params, client }) => {
+    if (process.env.SCRIPTED_AGENT_REFUSE_MODES === '1' || (process.env.SCRIPTED_AGENT_NO_BYPASS === '1' && params.modeId === 'bypassPermissions')) {
+      throw RequestError.invalidParams(undefined, `Mode ${params.modeId} is not available in this session.`);
+    }
     const session = sessions.get(params.sessionId);
     session.config.mode = params.modeId;
     persist(params.sessionId);
@@ -133,10 +184,10 @@ const app = agent()
     if (process.env.SCRIPTED_AGENT_LIST_FAILS === '1') throw RequestError.internalError(undefined, 'not signed in');
     const all = readdirSync(store).filter(name => name.endsWith('.json')).flatMap(name => {
       const sessionId = name.slice(0, -'.json'.length);
-      const saved = JSON.parse(readFileSync(file(sessionId), 'utf8'));
-      if (process.env.SCRIPTED_AGENT_LIST_IGNORES_CWD !== '1' && params.cwd && saved.cwd !== params.cwd) return [];
-      const first = saved.updates.find(update => update.sessionUpdate === 'user_message_chunk' && update.content?.type === 'text');
-      return [{ sessionId, cwd: saved.cwd, title: first?.content.text.slice(0, 80) ?? null, updatedAt: statSync(file(sessionId)).mtime.toISOString() }];
+      const { session, history } = read(sessionId);
+      if (process.env.SCRIPTED_AGENT_LIST_IGNORES_CWD !== '1' && params.cwd && session.cwd !== params.cwd) return [];
+      const first = history.find(update => update.sessionUpdate === 'user_message_chunk' && update.content?.type === 'text');
+      return [{ sessionId, cwd: session.cwd, title: first?.content.text.slice(0, 80) ?? null, updatedAt: savedAt(sessionId) }];
     }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     const start = Number(params.cursor ?? 0);
     const page = all.slice(start, start + 2);
@@ -174,14 +225,21 @@ async function prompt({ params, client }) {
     const session = sessions.get(id);
     session.cancelled = false;
     const text = params.prompt.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n');
-    const send = async update => { session.updates.push(update); persist(id); await client.notify(methods.client.session.update, { sessionId: id, update }); };
+    const send = async update => { record(id, update); await client.notify(methods.client.session.update, { sessionId: id, update }); };
     // Each reply carries its own message id, as claude-agent-acp's live and replayed updates do.
     const say = async reply => { const messageId = randomUUID(); for (const chunk of reply.match(/[\s\S]{1,12}/g) ?? []) await send({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text: chunk } }); };
     const texts = params.prompt.flatMap(part => part.type === 'text' ? [part.text] : []);
     // As claude-agent-acp: no echo of a prompt, and the saved history of a run skill holds only its own part.
+    if (FORK && clientCapabilities.session?.cursors) {
+      const previous = read(id).history.at(-1);
+      const messageId = randomUUID();
+      if (previous?.messageId) await client.notify(methods.client.session.update, { sessionId: id, update: {
+        sessionUpdate: 'cursor_update', cursorId: messageId, anchor: { type: 'agent_message', position: 'after', messageId: previous.messageId }, capabilities: { fork: {} },
+      } });
+      record(id, { sessionUpdate: 'user_message_chunk', messageId, content: { type: 'text', text: SKILLS ? texts.at(-1) : text } });
+    }
     if (SKILLS) {
-      session.updates.push({ sessionUpdate: 'user_message_chunk', messageId: randomUUID(), content: { type: 'text', text: texts.at(-1) } });
-      persist(id);
+      if (!FORK) record(id, { sessionUpdate: 'user_message_chunk', messageId: randomUUID(), content: { type: 'text', text: texts.at(-1) } });
       await say(`Parts: ${JSON.stringify(params.prompt.map(part => part.type === 'text' ? part.text : part.type))}`);
       return { stopReason: 'end_turn' };
     }
@@ -190,10 +248,35 @@ async function prompt({ params, client }) {
       session.delayedSuggestion = undefined;
       await send({ sessionUpdate: 'prompt_suggestions_update', suggestions: [{ prompt: [{ type: 'text', text: stale }] }] });
     }
-    await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
+    if (!FORK) await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
     const [word, ...rest] = text.trim().split(/\s+/);
+    if (word === 'quota') throw new RequestError(-32003, 'Quota exceeded', { resetsAt: '2099-01-02T23:00:00Z' });
     if (word === 'signout') throw RequestError.authRequired();
+    if (word === 'bench-stream') {
+      const messageId = randomUUID();
+      for (let index = 0; index < 240 && !session.cancelled; index++) {
+        const text = index === 239 ? 'Stream complete.' : ['\n- Check ', '**module** ', 'and run ', '`tests`. '][index % 4];
+        await send({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } });
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      return { stopReason: session.cancelled ? 'cancelled' : 'end_turn' };
+    }
     if (word === 'crash') { await say('About to stop.'); process.exit(3); }
+    if (word === 'lose-worker') {
+      await say('Worker started.');
+      const worker = spawn(process.execPath, ['-e', 'process.exit(1)'], { windowsHide: true });
+      worker.once('exit', code => {
+        sessions.delete(id);
+        process.stderr.write(`Session ${id}: Claude Agent pro`);
+        setTimeout(() => process.stderr.write(`cess died: Claude Code process exited with code ${code}\n`), 20);
+      });
+      return { stopReason: 'end_turn' };
+    }
+    if (word === 'missing-session') throw RequestError.sessionNotFound(id);
+    if (word === 'missing-file') {
+      process.stderr.write('Session another-session: Claude Agent process died: Claude Code process exited with code 1\n');
+      throw new RequestError(-32002, 'Resource not found', { uri: 'file:///missing', sessionId: id });
+    }
     if (word === 'slow') {
       while (!session.cancelled) { await say('.'); await new Promise(resolve => setTimeout(resolve, 30)); }
       return { stopReason: 'cancelled' };
@@ -425,7 +508,7 @@ async function prompt({ params, client }) {
       return { stopReason: 'end_turn' };
     }
     if (word === 'env') { await say(JSON.stringify(Object.fromEntries(rest.map(name => [name, process.env[name] ?? null])))); return { stopReason: 'end_turn' }; }
-    if (word === 'caps') { await say(JSON.stringify({ clientCapabilities, meta: session.meta, mode: session.config.mode })); return { stopReason: 'end_turn' }; }
+    if (word === 'caps') { await say(JSON.stringify({ clientCapabilities, meta: session.meta, mode: session.config.mode, directories: session.directories })); return { stopReason: 'end_turn' }; }
     if (word === 'steps') {
       const kinds = ['read', 'search', 'execute', 'edit'];
       for (let index = 0; index < Number(rest[0] ?? 3); index++) {

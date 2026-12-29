@@ -123,8 +123,8 @@ export interface WidgetQuestion {
   open: string | null;
   /**
    * The approval's version (1 until the asker updates it): an answer from a small surface is sent
-   * only for the version it showed. The watch is not sent this field, so each button's `value`
-   * names it too.
+   * only for the version it showed. The watch sends this field with dictation. Each button's
+   * `value` carries its own version.
    */
   revision: number;
   /**

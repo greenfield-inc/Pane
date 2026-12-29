@@ -100,6 +100,7 @@ export const REMOTE_READ_CHANNELS = new Set([
   'projects:list-branches',
   'projects:detect-branch',
   'remote:pwa-affordances',
+  'remote:host-settings:get',
   'mobile:push-status',
   // A computer's last two hours as letters, for the phone's Status board widget; nothing on the host changes.
   'mobile:status-history',
@@ -121,9 +122,12 @@ export const REMOTE_READ_CHANNELS = new Set([
   // Read a terminal's screen or saved output; glasses poll the screen every second.
   'runpane:panels:screen',
   'runpane:panels:output',
-  // Read a worktree folder or text file; nothing on the host changes.
+  // Worktree and browser file reads can be retried without retaining their bytes as write receipts.
   'file:list',
+  'file:search',
   'file:read',
+  'file:download',
+  'panels:read-browser-file',
   // Read a branch's changes; the phone's and the PWA's Diff tabs.
   'sessions:get-diff-manifest',
   'sessions:get-file-diff',

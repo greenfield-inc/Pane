@@ -19,7 +19,7 @@ import type { Logger } from '../utils/logger';
 // subdirectories). Dirs that are SOMETIMES tracked (dist, build,
 // target, coverage) are intentionally excluded from this list so that
 // repos that commit build output still get accurate status refreshes.
-const IGNORED_DIRS = new Set<string>([
+export const IGNORED_DIRS: ReadonlySet<string> = new Set<string>([
   'node_modules',
   '.git', // narrow .git watcher is separate
   '.next',
@@ -63,9 +63,10 @@ interface WatchedSession {
   lastStatusSnapshot?: string; // last `git status --porcelain` output
   watcherErrorLogged: boolean; // rate-limits the fallback warn
   nonFatalErrorLogged?: boolean; // rate-limits log-only watcher errors (separate from the degrade warn)
-  lastModified: number;
-  pendingRefresh: boolean;
-  refreshInFlight?: boolean;
+  changedFiles?: Set<string> | null;
+  filesTimer?: NodeJS.Timeout;
+  refreshTimer?: NodeJS.Timeout;
+  pendingSince?: number;
   pollInFlight?: boolean;
 }
 
@@ -81,15 +82,11 @@ interface GitFileWatcherStats {
  * 1. Uses chokidar with function-form ignored for efficient file monitoring
  * 2. Short-circuits descent into heavy directories (node_modules, dist, etc.)
  * 3. Batches rapid file changes
- * 4. Uses git update-index to quickly check if index is dirty
  */
 export class GitFileWatcher extends EventEmitter {
   private watchedSessions: Map<string, WatchedSession> = new Map();
   private pendingStarts = new Map<string, symbol>();
   private gitignoreRequests = new Map<string, Promise<Set<string>>>();
-  private refreshDebounceTimers: Map<string, NodeJS.Timeout> = new Map();
-  /** Files that changed since the last `files-changed`; null when some have no known name. */
-  private changedFiles = new Map<string, Set<string> | null>();
   private readonly DEBOUNCE_MS = 1500; // 1.5 second debounce for file changes
 
   // Gitignore-derived ignored-dir set, cached per watchPath on the INSTANCE
@@ -204,8 +201,6 @@ export class GitFileWatcher extends EventEmitter {
           gitWatcher,
           selfHealTimer: this.startSelfHeal(sessionId),
           watcherErrorLogged: false,
-          lastModified: Date.now(),
-          pendingRefresh: false,
         });
 
         // Seed the self-heal snapshot baseline off the activation critical path.
@@ -286,8 +281,6 @@ export class GitFileWatcher extends EventEmitter {
         gitWatcher,
         selfHealTimer: this.startSelfHeal(sessionId),
         watcherErrorLogged: false,
-        lastModified: Date.now(),
-        pendingRefresh: false,
       });
 
       // Seed the self-heal snapshot baseline off the activation critical path
@@ -363,6 +356,7 @@ export class GitFileWatcher extends EventEmitter {
     let stdoutBuffer = '';
     child.stdout?.setEncoding('utf8');
     child.stdout?.on('data', (chunk: string) => {
+      if (this.watchedSessions.get(sessionId)?.wslWatcher !== child) return;
       stdoutBuffer += chunk;
       const lines = stdoutBuffer.split('\n');
       stdoutBuffer = lines.pop() ?? '';
@@ -417,7 +411,7 @@ export class GitFileWatcher extends EventEmitter {
     });
 
     child.on('error', (error) => {
-      this.logger?.error(`[GitFileWatcher] Failed to start WSL native watcher for ${sessionId}:`, error);
+      if (this.watchedSessions.get(sessionId)?.wslWatcher === child) this.handleWatcherFailure(sessionId, error);
     });
 
     this.watchedSessions.set(sessionId, {
@@ -426,8 +420,6 @@ export class GitFileWatcher extends EventEmitter {
       mode: 'wsl',
       wslWatcher: child,
       watcherErrorLogged: false,
-      lastModified: Date.now(),
-      pendingRefresh: false,
     });
 
     this.logger?.info(
@@ -445,6 +437,10 @@ export class GitFileWatcher extends EventEmitter {
     const session = this.watchedSessions.get(sessionId);
     if (!session) return;
 
+    this.watchedSessions.delete(sessionId);
+    clearTimeout(session.filesTimer);
+    clearTimeout(session.refreshTimer);
+    session.changedFiles = undefined;
     // fire-and-forget async close — keeps stopWatching synchronous from callers' perspective
     session.worktreeWatcher?.close().catch(() => {});
     session.gitWatcher?.close().catch(() => {});
@@ -452,14 +448,6 @@ export class GitFileWatcher extends EventEmitter {
     session.wslWatcher?.kill();
     if (session.pollTimer) clearInterval(session.pollTimer);
     if (session.selfHealTimer) clearInterval(session.selfHealTimer);
-    this.watchedSessions.delete(sessionId);
-
-    // Clear any pending refresh timer
-    const timer = this.refreshDebounceTimers.get(sessionId);
-    if (timer) {
-      clearTimeout(timer);
-      this.refreshDebounceTimers.delete(sessionId);
-    }
 
     this.logger?.info(`[GitFileWatcher] Stopped watching session ${sessionId}`);
   }
@@ -486,82 +474,38 @@ export class GitFileWatcher extends EventEmitter {
     if (!session) return;
     if (!/(^|[\\/])\.git[\\/]/u.test(filename)) this.noteChangedFile(sessionId, filename || null);
 
-    // Update last modified time
-    session.lastModified = Date.now();
-    session.pendingRefresh = true;
-
-    // Debounce the refresh to batch rapid changes
-    this.scheduleRefreshCheck(sessionId);
+    const now = Date.now();
+    session.pendingSince ??= now;
+    const remaining = session.pendingSince + GitFileWatcher.POLL_INTERVAL_MS - now;
+    if (session.mode === 'wsl' && remaining <= 0) return;
+    clearTimeout(session.refreshTimer);
+    // WSL has no self-heal tick. Under continuous writes refresh at least once per polling interval.
+    const delay = session.mode === 'wsl'
+      ? Math.min(this.DEBOUNCE_MS, remaining)
+      : this.DEBOUNCE_MS;
+    session.refreshTimer = setTimeout(() => {
+      if (this.watchedSessions.get(sessionId) !== session) return;
+      session.pendingSince = undefined;
+      this.emit('needs-refresh', sessionId);
+    }, delay);
   }
 
   /** Open editors hear about a changed file sooner than a git status would tell them, and by name. */
   private noteChangedFile(sessionId: string, filename: string | null): void {
-    const waiting = this.changedFiles.get(sessionId);
-    if (waiting === undefined) {
-      setTimeout(() => {
-        const paths = this.changedFiles.get(sessionId);
-        this.changedFiles.delete(sessionId);
+    const session = this.watchedSessions.get(sessionId);
+    if (!session) return;
+    if (session.changedFiles === undefined) {
+      session.changedFiles = new Set();
+      session.filesTimer = setTimeout(() => {
+        if (this.watchedSessions.get(sessionId) !== session) return;
+        const paths = session.changedFiles;
+        session.changedFiles = undefined;
         this.emit('files-changed', sessionId, paths ? [...paths] : null);
       }, GitFileWatcher.FILES_CHANGED_MS).unref();
     }
-    const names = waiting === undefined ? new Set<string>() : waiting;
-    if (filename === null || !names || names.size === GitFileWatcher.MAX_NAMED_FILES) this.changedFiles.set(sessionId, null);
-    else this.changedFiles.set(sessionId, names.add(filename.replace(/\\/gu, '/').replace(/^\.\//u, '')));
-  }
-
-  /**
-   * Schedule a refresh check for a session
-   */
-  private scheduleRefreshCheck(sessionId: string): void {
-    // Clear existing timer
-    const existingTimer = this.refreshDebounceTimers.get(sessionId);
-    if (existingTimer) {
-      clearTimeout(existingTimer);
-    }
-
-    // Set new timer
-    const timer = setTimeout(() => {
-      this.refreshDebounceTimers.delete(sessionId);
-      void this.performRefreshCheck(sessionId);
-    }, this.DEBOUNCE_MS);
-
-    this.refreshDebounceTimers.set(sessionId, timer);
-  }
-
-  /**
-   * Perform the actual refresh check using git plumbing commands
-   */
-  private async performRefreshCheck(sessionId: string): Promise<void> {
-    const session = this.watchedSessions.get(sessionId);
-    if (!session || !session.pendingRefresh || session.refreshInFlight) {
-      return;
-    }
-
-    session.pendingRefresh = false;
-    session.refreshInFlight = true;
-
-    try {
-      // Quick check if the index is dirty using git update-index
-      // This is much faster than running full git status
-      const needsRefresh = await this.checkIfRefreshNeeded(session.worktreePath);
-      if (this.watchedSessions.get(sessionId) !== session) return;
-
-      if (needsRefresh) {
-        this.logger?.info(`[GitFileWatcher] Session ${sessionId} needs refresh`);
-        this.emit('needs-refresh', sessionId);
-      } else {
-        this.logger?.info(`[GitFileWatcher] Session ${sessionId} no refresh needed`);
-      }
-    } catch (error) {
-      this.logger?.error(`[GitFileWatcher] Error checking session ${sessionId}:`, error instanceof Error ? error : new Error(String(error)));
-      // On error, emit refresh to be safe
-      if (this.watchedSessions.get(sessionId) === session) this.emit('needs-refresh', sessionId);
-    } finally {
-      session.refreshInFlight = false;
-      if (this.watchedSessions.get(sessionId) === session && session.pendingRefresh) {
-        this.scheduleRefreshCheck(sessionId);
-      }
-    }
+    const names = session.changedFiles;
+    if (filename === null || !names || names.size === GitFileWatcher.MAX_NAMED_FILES) session.changedFiles = null;
+    else names.add(filename.replace(/\\/gu, '/').replace(/^\.\//u, ''));
   }
 
   /** Run a git command, using CommandRunner when available for WSL support */
@@ -663,8 +607,7 @@ export class GitFileWatcher extends EventEmitter {
     if (!session || session.pollInFlight) return;
     session.pollInFlight = true;
     try {
-      // session.worktreePath (unconverted), matching performRefreshCheck →
-      // checkIfRefreshNeeded(session.worktreePath) — execGit/commandRunner
+      // session.worktreePath (unconverted) — execGit/commandRunner
       // expect the runner-domain path, not the toFileSystem-converted one.
       const snapshot = await this.execGit(
         'git status --porcelain=v1 --branch --untracked-files=normal',
@@ -720,12 +663,7 @@ export class GitFileWatcher extends EventEmitter {
    */
   private async transitionToPolling(sessionId: string, worktreePath: string, err: Error): Promise<void> {
     const session = this.watchedSessions.get(sessionId);
-    // close everything watcher-shaped; keep the debounce map intact
-    session?.nativeWatcher?.close(); // sync
-    session?.worktreeWatcher?.close().catch(() => {});
-    session?.gitWatcher?.close().catch(() => {});
-    if (session?.selfHealTimer) clearInterval(session.selfHealTimer);
-    if (session?.pollTimer) clearInterval(session.pollTimer);
+    if (session) this.stopWatching(sessionId);
     if (!session?.watcherErrorLogged) {
       this.logger?.warn(
         `[GitFileWatcher] Watcher failed for ${sessionId} (${err.message}); ` +
@@ -743,8 +681,6 @@ export class GitFileWatcher extends EventEmitter {
       pollTimer,
       watcherErrorLogged: true,
       lastStatusSnapshot: undefined,
-      lastModified: session?.lastModified ?? Date.now(),
-      pendingRefresh: false,
     });
     // Seed the baseline NOW (pollStatusSnapshot only records, never emits, when
     // the baseline is undefined) — deferring it to the first 5s tick would
@@ -752,7 +688,10 @@ export class GitFileWatcher extends EventEmitter {
     // refresh so consumers reconcile with the state the baseline captured.
     const polling = this.watchedSessions.get(sessionId);
     await this.pollStatusSnapshot(sessionId);
-    if (this.watchedSessions.get(sessionId) === polling) this.emit('needs-refresh', sessionId);
+    if (this.watchedSessions.get(sessionId) !== polling) return;
+    // A pending edit can already be in the baseline, or leave porcelain unchanged.
+    this.noteChangedFile(sessionId, null);
+    this.emit('needs-refresh', sessionId);
   }
 
   /**
@@ -840,61 +779,12 @@ export class GitFileWatcher extends EventEmitter {
   }
 
   /**
-   * Quick check if git status needs refreshing
-   * Returns true if there are changes, false if working tree is clean
-   */
-  private async checkIfRefreshNeeded(worktreePath: string): Promise<boolean> {
-    try {
-      // First, refresh the index to ensure it's up to date
-      // This is very fast and updates git's internal cache
-      try {
-        await this.execGit('git update-index --refresh --ignore-submodules', worktreePath);
-      } catch (error) {
-        // `git update-index --refresh` exits non-zero for dirty/racy paths.
-        // That is a refresh signal, not an application error.
-        this.logger?.verbose(`[GitFileWatcher] update-index indicated refresh needed for ${worktreePath}: ${error instanceof Error ? error.message : String(error)}`);
-        return true;
-      }
-
-      // Check for unstaged changes (modified files)
-      try {
-        await this.execGit('git diff-files --quiet --ignore-submodules', worktreePath);
-      } catch {
-        // Non-zero exit means there are unstaged changes
-        return true;
-      }
-
-      // Check for staged changes
-      try {
-        await this.execGit('git diff-index --cached --quiet HEAD --ignore-submodules', worktreePath);
-      } catch {
-        // Non-zero exit means there are staged changes
-        return true;
-      }
-
-      // Check for untracked files
-      const untrackedOutput = (await this.execGit('git ls-files --others --exclude-standard', worktreePath)).trim();
-
-      if (untrackedOutput) {
-        return true;
-      }
-
-      // Working tree is clean
-      return false;
-    } catch (error) {
-      // If any command fails unexpectedly, assume refresh is needed
-      this.logger?.warn(`[GitFileWatcher] Unexpected refresh check failure for ${worktreePath}; scheduling refresh`, error instanceof Error ? error : new Error(String(error)));
-      return true;
-    }
-  }
-
-  /**
    * Get statistics about watched sessions
    */
   getStats(): GitFileWatcherStats {
     let sessionsNeedingRefresh = 0;
     for (const session of this.watchedSessions.values()) {
-      if (session.pendingRefresh) {
+      if (session.pendingSince !== undefined) {
         sessionsNeedingRefresh++;
       }
     }

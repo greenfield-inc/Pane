@@ -124,6 +124,20 @@ plain terminal can report the command that resumes it after a restart
 (OSC 7577, `main/src/services/programResume/`,
 [PROGRAM_RESUME.md](PROGRAM_RESUME.md)).
 
+## File search
+
+In the right sidebar, open Files and click Search or press Cmd/Ctrl+F with
+the tree focused. Type a name, a relative path with either slash, or parts
+in order. For example, `api appset` finds `ProjectA.API/appsettings.json`
+even when the folder is collapsed. Use the arrow keys and Enter to open a
+result. Esc clears the search.
+
+`FileEditor.tsx` asks `file:search` for the best 100 matches. The sidebar
+uses the same worktree listing as chat mentions, including tracked and
+untracked files that Git lists. The first query and Refresh all request a
+fresh listing. `shared/filePathMatch.ts` ranks names and path segments
+ahead of scattered letters and supplies the highlight positions.
+
 ## File previews
 
 `FileEditorView.tsx` routes editor tabs from the Files inspector, terminal links,
@@ -133,8 +147,7 @@ and auto-save.
 Images, PDFs, fonts, video and audio load through `pane-media`, registered in
 `main/src/services/mediaPreview.ts`. A revocable URL grants access to one file;
 each request rechecks the existing worktree/symlink boundary through
-`file:getPath`. `mediaStream.ts` streams byte ranges from disk. File bodies do
-not pass through text/base64 IPC. On a remote desktop, the URL is bound to the
+`file:getPath`. `mediaStream.ts` streams byte ranges from disk. Preview bodies stay out of text/base64 IPC. On a remote desktop, the URL is bound to the
 connected host, and each request streams from the host's authenticated `/media`
 route with the same boundary check and byte ranges. Archive and SQLite listings
 (`file:preview-list`) run on the host. "Open with system app" on a remote desktop
@@ -149,6 +162,12 @@ editable source, and an HTML file's right-click menu offers both "Open preview
 in browser" and "Open as file". A browser tab showing a worktree file offers
 "View source", and an HTML editor tab offers "Preview", which works like a click. `panels open --file` always
 opens the source; `--url file://...` renders.
+
+Choose **Download** in the file toolbar to save the last version on disk to
+the device you are viewing it on. The host serves worktree files and linked
+approval files up to 8 MiB. File pages in browser tabs use the tab's existing
+folder grant and 16 MiB limit. HTML downloads contain the original source.
+Keep any linked assets beside the file when opening it elsewhere.
 
 Markdown, CSV/TSV and structured text fetch at most 1 MiB. Markdown renders
 with a source toggle.
@@ -257,7 +276,8 @@ older Pane saving here names no base, so the last text any older Pane read is us
   `main/src/types/config.ts`). It can be edited outside Pane while
   Pane runs: every save re-reads the file and writes only the keys it changes,
   a watcher reloads outside edits and emits `config-updated`, and a file that
-  does not parse is never written over.
+  does not parse is never written over. Until it parses, a bar says where the
+  file is and what is wrong (`settingsFileProblem`).
 - Worktrees go in `<repo>/worktrees/` unless the project sets another folder
   (`worktreeManager.ts`). A worktree on a remote-tracking base fetches that
   branch first (`worktreeBaseRefresh.ts`: capped at about 10 s, shared by
@@ -398,7 +418,7 @@ Notes tab.
 | Analytics | `analyticsManager.ts`, `frontend/src/services/posthog.ts` | [ANALYTICS_INVARIANTS.md](ANALYTICS_INVARIANTS.md) |
 | Themes | `frontend/src/styles/tokens/colors.css` (authored); `shared/theme/themeCatalog.ts` (the list, labels, families, corners); `shared/theme/generatedThemePalettes.ts` (resolved colours, generated) | [APPEARANCE.md](APPEARANCE.md), [scripts/README.md](../scripts/README.md) |
 | Background checks (pause while nobody looks) | `main/src/services/backgroundActivity.ts` decides when Pane is away: nobody looking (no phone, remote desktop or glasses stream open, which a saved machine's Notify stream does not count as, and the screen locked or the window off screen) while the Settings › General › Power profile's condition holds (Balanced: locked, asleep or Low Power Mode; Battery saver: also on battery; Performance: never). While away, port reads (`listeningPorts.ts`) and usage indexing (`main/src/services/usage/`) pause and catch up on return; nothing an agent, Approvals or a phone push needs depends on it | |
-| Ports list (listening ports and what they serve) | `main/src/services/listeningPorts.ts` reads the socket table (`ss`, `lsof`, `netstat`) and sends `HEAD /` to each new listener to label it `web` or `tcp`, skipping one-shot relays such as `nc`. Settings › General › Ports turns that probe off (`portProbesEnabled`) or keeps it off ports and ranges such as `5173, 9000-9100` (`portProbeExcludedPorts`, parsed by `shared/types/portProbes.ts`); an unprobed listener is still listed, as `tcp` with `unprobed`, and nothing connects to it. A list in config.json that does not parse turns every probe off and logs why | |
+| Ports list (listening ports and what they serve) | `main/src/services/listeningPorts.ts` reads the socket table (`ss`, `lsof`, `netstat`) and sends `HEAD /` to each new listener that Pane or its terminals started to label it `web` or `tcp`, skipping one-shot relays such as `nc`. Ports of programs Pane did not start are `tcp` with `unasked` until a Ports list is on screen (`ports:list` with `all`) or a phone opens the port. The port a sign-in link in that terminal comes back to stays `unasked` in an open list too, until a phone opens it. Settings › General › Ports turns that probe off (`portProbesEnabled`) or keeps it off ports and ranges such as `5173, 9000-9100` (`portProbeExcludedPorts`, parsed by `shared/types/portProbes.ts`); an unprobed listener is still listed, as `tcp` with `unprobed`, and nothing connects to it. A list in config.json that does not parse turns every probe off and logs why | |
 | Usage and cost | `main/src/services/usage/` | [usage/README.md](../main/src/services/usage/README.md) |
 | Mobile companion | `native/` | [NATIVE_MOBILE.md](NATIVE_MOBILE.md) |
 

@@ -85,10 +85,25 @@ export interface SessionTriggerWaiting {
   compactedAt?: string;
 }
 
-export interface SessionTrigger extends Omit<SessionTriggerInput, 'compact' | 'name'> {
+/** Why a trigger stopped by itself: its last allowed run was sent, or the agent (or a person, on the command line) said it's done. */
+export interface SessionTriggerStopped {
+  at: string;
+  by: 'limit' | 'agent' | 'person';
+  agent?: string;
+  /** What the agent said: "the chart is on all 12 product pages". */
+  said?: string;
+}
+
+export interface SessionTrigger extends Omit<SessionTriggerInput, 'compact' | 'name' | 'limit' | 'until'> {
   id: string;
   name: string;
   compact?: true;
+  limit?: number;
+  until?: string;
+  /** Scheduled runs that were sent since it was set or started again. Skipped and failed runs and Run now don't count. */
+  sentRuns?: number;
+  /** It stopped by itself and is off (`enabled: false`) until it is started again, which counts from 0. */
+  stopped?: SessionTriggerStopped;
   /** Older triggers, from before anyone but the person could set one, have none. */
   setBy?: SessionTriggerSetBy;
   /** Scheduled times up to this one are dealt with. ISO 8601. */
@@ -102,10 +117,20 @@ export interface SessionTrigger extends Omit<SessionTriggerInput, 'compact' | 'n
   scheduleText?: string;
 }
 
+/** The triggers still in use: a stopped one stays in the list but not on the bolt. */
+export function activeTriggers<T extends Pick<SessionTrigger, 'stopped'>>(triggers: readonly T[] = []): T[] {
+  return triggers.filter(trigger => !trigger.stopped);
+}
+
 /** True when the trigger's last finished run failed and no new one is on its way (a once trigger given a new time has one). */
 export function triggerFailed(trigger: Pick<SessionTrigger, 'runs' | 'waiting' | 'at' | 'countedTo'>): boolean {
   if (trigger.waiting || trigger.runs[0]?.status !== 'failed') return false;
   return trigger.at === undefined || Date.parse(trigger.countedTo) >= Date.parse(trigger.at);
+}
+
+/** Every trigger is paused and nothing else will reach the Session: no run on its way, no Claude check-back. The bolt is slashed. */
+export function triggersPaused({ triggers = [], checkBack }: { triggers?: ReadonlyArray<Pick<SessionTrigger, 'enabled' | 'waiting'>>; checkBack?: object }): boolean {
+  return triggers.length > 0 && !checkBack && triggers.every(trigger => !trigger.enabled && !trigger.waiting);
 }
 
 /** Set by an agent and not yet seen: the bolt is solid blue. Opening the Session after it was set counts as seeing it. */

@@ -43,6 +43,8 @@ export function RepeatPicker({ schedule, preview, customText, onChange }: {
   const update = (fields: Partial<LoopSchedule>) => onChange({ ...schedule, ...fields });
   const custom = schedule.repeat === 'custom';
   const now = Date.now();
+  /** The minutes as typed, so the box can be cleared; leaving it shows the last whole number again. */
+  const [typedMinute, setTypedMinute] = useState<string | null>(null);
   return (
     <div className="flex flex-col gap-2">
       <div className="grid grid-cols-[1fr_9rem] gap-3">
@@ -60,8 +62,8 @@ export function RepeatPicker({ schedule, preview, customText, onChange }: {
           <div className="flex flex-col gap-1.5">
             <label className="text-label font-medium text-text-primary" htmlFor="trigger-time">{schedule.repeat === 'hourly' ? 'Minutes past' : 'At'}</label>
             {schedule.repeat === 'hourly' ? (
-              <Input id="trigger-time" type="number" min={0} max={59} value={schedule.minute} className="h-9 text-sm"
-                onChange={event => { const minute = event.target.valueAsNumber; if (Number.isInteger(minute) && minute >= 0 && minute <= 59) update({ minute }); }} />
+              <Input id="trigger-time" type="number" min={0} max={59} value={typedMinute ?? schedule.minute} className="h-9 text-sm" onBlur={() => setTypedMinute(null)}
+                onChange={event => { setTypedMinute(event.target.value); const minute = event.target.valueAsNumber; if (Number.isInteger(minute) && minute >= 0 && minute <= 59) update({ minute }); }} />
             ) : (
               // A cleared field keeps the last time.
               <Input id="trigger-time" type="time" value={time} className="h-9 text-sm"

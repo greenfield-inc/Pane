@@ -222,18 +222,37 @@ declare global { interface Window { qaQueries: string[] } }
 window.qaQueries = [];
 // ?sent=<text>: a message already sent.
 // ?send=slow: the host's answer waits for window.qaReleaseSend(). ?send=lost: the connection drops, so the send and its receipt check both fail.
+// Taking a message off the queue waits, or fails, in the same way.
 const sendParam = params.get('send');
 const sentText = params.get('sent');
 if (sentText) view.transcript!.messages.push({ id: 'user:sent', role: 'user', parts: [{ type: 'text', text: sentText }] });
+declare global { interface Window { qaHoldGet: () => void; qaReleaseGet: () => void } }
+let getGate: Promise<void> | undefined;
+let releaseGet: (() => void) | undefined;
+window.qaHoldGet = () => { getGate = new Promise<void>(resolve => { releaseGet = resolve; }); };
+window.qaReleaseGet = () => {
+  const release = releaseGet;
+  releaseGet = undefined;
+  getGate = undefined;
+  release?.();
+};
 const client: ChatTabClient = {
-  get: async () => structuredClone(view), history: async (_panel, before, limit) => structuredClone(everyMessage.slice(Math.max(0, before - limit), before)), send: async (_panel, request) => {
+  get: async () => {
+    const gate = getGate;
+    if (gate) await gate;
+    return structuredClone(view);
+  }, history: async (_panel, before, limit) => structuredClone(everyMessage.slice(Math.max(0, before - limit), before)), send: async (_panel, request) => {
     window.qaSent.push(request);
     if (sendParam === 'slow') await new Promise<void>(resolve => { window.qaReleaseSend = resolve; });
     if (sendParam === 'lost') throw new Error('The connection to the host dropped.');
     return { operationId: request.operationId, state: 'accepted' };
   },
   receipt: async () => { if (sendParam === 'lost') throw new Error('The connection to the host dropped.'); return undefined; },
-  unqueue: async (_panel, id) => { window.qaCalls.push(`unqueue:${id}`); }, sendNow: async (_panel, id) => { window.qaCalls.push(`sendNow:${id}`); },
+  unqueue: async (_panel, id) => {
+    window.qaCalls.push(`unqueue:${id}`);
+    if (sendParam === 'slow') await new Promise<void>(resolve => { window.qaReleaseSend = resolve; });
+    if (sendParam === 'lost') throw new Error('The connection to the host dropped.');
+  }, sendNow: async (_panel, id) => { window.qaCalls.push(`sendNow:${id}`); },
   editQueued: async (_panel, id, text) => { window.qaCalls.push(`edit:${id}:${text}`); }, clear: async () => { window.qaCalls.push('clear'); }, stopTask: async (_panel, id) => { window.qaCalls.push(`stopTask:${id}`); }, cancel: async () => {}, permission: async () => {}, answer: async (_panel, _id, response) => { window.qaAnswers.push(response); }, restart: async () => {}, signIn: async () => ({ panelId: 'composer' }),
   configure: async (_panel, id, value) => { window.qaCalls.push(`configure:${id}:${value}`); }, onEvent: callback => { eventListeners.add(callback); return () => eventListeners.delete(callback); },
   onState: callback => { stateListeners.add(callback); return () => stateListeners.delete(callback); },

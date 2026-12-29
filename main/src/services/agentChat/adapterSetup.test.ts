@@ -49,14 +49,14 @@ it('tells the person how to install a missing CLI', async () => {
 });
 
 it.skipIf(process.platform === 'win32')('rejects a CLI older than the adapter needs with the upgrade command', async () => {
-  const executable = fakeCli('claude', '2.1.315 (Claude Code)');
+  const executable = fakeCli('claude', '2.1.354 (Claude Code)');
   await expect(checkAgentCli('claude', executable)).rejects.toMatchObject({
-    code: 'CHAT_AGENT_OUTDATED', message: expect.stringContaining('2.1.315'), next: expect.stringContaining('npm install -g @anthropic-ai/claude-code@latest'),
+    code: 'CHAT_AGENT_OUTDATED', message: expect.stringContaining('2.1.354'), next: expect.stringContaining('npm install -g @anthropic-ai/claude-code@latest'),
   });
 });
 
 it.skipIf(process.platform === 'win32')('accepts a CLI at the minimum version and checks it once', async () => {
-  const executable = fakeCli('codex', 'codex-cli 0.165.0');
+  const executable = fakeCli('codex', 'codex-cli 0.179.0');
   await checkAgentCli('codex', executable);
   await checkAgentCli('codex', executable);
   expect(runs(executable)).toBe(1);
@@ -65,7 +65,7 @@ it.skipIf(process.platform === 'win32')('accepts a CLI at the minimum version an
 it.skipIf(process.platform === 'win32')('checks the CLI from the tab\'s project folder and environment', async () => {
   // A project-selected wrapper that only answers from its project with its launch environment.
   const project = mkdtempSync(path.join(directory, 'project-'));
-  writeFileSync(path.join(project, '.claude-version'), '2.1.318 (Claude Code)');
+  writeFileSync(path.join(project, '.claude-version'), '2.1.356 (Claude Code)');
   const executable = path.join(directory, 'claude-wrapper');
   writeFileSync(executable, '#!/bin/sh\n[ "$PANE_WRAPPER" = on ] && cat .claude-version || exit 3\n', { mode: 0o700 });
   await expect(checkAgentCli('claude', executable, { cwd: project, env: { ...process.env, PANE_WRAPPER: 'on' } })).resolves.toBeUndefined();

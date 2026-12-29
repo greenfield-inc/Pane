@@ -15,6 +15,11 @@ describe('nextHistoryAction', () => {
     expect(nextHistoryAction({ view: 'session:s', overlay: false }, { view: 'pane:a', overlay: false }, undefined)).toBe('replace');
   });
 
+  it('leaves no entry for the page with nothing open, except under To-dos', () => {
+    expect(nextHistoryAction({ view: null, overlay: false }, { view: 'pane:a', overlay: false }, 'pane:a')).toBe('replace');
+    expect(nextHistoryAction({ view: null, overlay: false }, { view: 'todos', overlay: false }, 'todos')).toBe('push');
+  });
+
   it('pushes once when a drawer or sheet opens', () => {
     expect(nextHistoryAction({ view: 'pane:a', overlay: false }, { view: 'pane:a', overlay: true }, undefined)).toBe('push');
     expect(nextHistoryAction({ view: 'pane:a', overlay: true }, { view: 'pane:a', overlay: true }, undefined)).toBeNull();

@@ -19,6 +19,8 @@ import { useKeyRecording } from '../hooks/useKeyRecording';
 import { useShortcutMapQueryStore } from './settings/KeyboardShortcutMap';
 import { useSessionStore } from '../stores/sessionStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
+import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
+import type { Session } from '../types/session';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useConfigStore } from '../stores/configStore';
 import { linkDestination, openLink } from '../utils/openLink';
@@ -32,10 +34,11 @@ import { formatKeyDisplay } from '../utils/hotkeyUtils';
 import { formatTimeAgo } from '../../../shared/utils/timestampUtils';
 import { API } from '../utils/api';
 import { cn } from '../utils/cn';
+import { isImeComposing } from '../utils/ime';
 import { MachineRowMark, machineMarkTitle } from './machines/MachineMark';
 import { useAllMachinesTree } from '../hooks/useAllMachinesTree';
 import { isAllMachinesOn, useAllMachinesStore } from '../stores/allMachinesStore';
-import { openOnMachine, runOnMachine } from '../utils/machineRowActions';
+import { commandOnMachine, openOnMachine, runOnMachine } from '../utils/machineRowActions';
 import { confirmMachineArchive } from './archiveConfirm';
 import type { MachineRef } from '../utils/allMachinesTree';
 import {
@@ -104,6 +107,8 @@ const WINDOW_THRESHOLD = 100;
 const OVERSCAN = 10;
 // Matches rowClass's h-10: a windowed list places its rows by index.
 const ROW_HEIGHT = 40;
+const NO_PANES: Session[] = [];
+const NO_SESSION_ROWS: OrchestrationSessionSummary[] = [];
 const NO_STATUS: Record<string, AgentState> = {};
 const NO_SESSIONS: Record<string, string> = {};
 const NO_UNVIEWED: PanelStore['unviewedCompletedActivity'] = {};
@@ -145,7 +150,7 @@ function machineActionsFor(item: SearchItem, machine: MachineRef): LauncherActio
           id: 'pin', label: item.pane.isFavorite ? 'Unpin' : 'Pin', icon: item.pane.isFavorite ? PinOff : Pin,
           run: () => void runOnMachine(machine.id, { type: 'pin', target, pinned: !item.pane.isFavorite }, 'Could not pin or unpin the Pane'),
         },
-        { id: 'archive', label: 'Archive', icon: Archive, run: () => confirmMachineArchive({ kind: 'pane', pane: item.pane }, machine.name, () => runOnMachine(machine.id, { type: 'archive', target }, 'Could not archive the Pane')) },
+        { id: 'archive', label: 'Archive', icon: Archive, run: () => confirmMachineArchive({ kind: 'pane', pane: item.pane }, machine.name, checked => commandOnMachine(machine.id, { type: 'archive', target, ...(checked && { checked }) })) },
       ];
     }
     case 'session': {
@@ -156,7 +161,7 @@ function machineActionsFor(item: SearchItem, machine: MachineRef): LauncherActio
           id: 'pin', label: item.session.isPinned ? 'Unpin' : 'Pin', icon: item.session.isPinned ? PinOff : Pin,
           run: () => void runOnMachine(machine.id, { type: 'pin', target, pinned: !item.session.isPinned }, 'Could not pin or unpin the Session'),
         },
-        { id: 'archive', label: 'Archive', icon: Archive, run: () => confirmMachineArchive({ kind: 'session', name: item.session.name }, machine.name, () => runOnMachine(machine.id, { type: 'archive', target }, 'Could not archive the Session')) },
+        { id: 'archive', label: 'Archive', icon: Archive, run: () => confirmMachineArchive({ kind: 'session', session: item.session }, machine.name, () => commandOnMachine(machine.id, { type: 'archive', target })) },
       ];
     }
     case 'project':
@@ -283,9 +288,10 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
   const listRef = useRef<HTMLDivElement>(null);
   const listboxId = useId();
 
-  const panes = useSessionStore(s => s.sessions);
+  // Stores are read only while open, so their updates don't re-render a closed launcher.
+  const panes = useSessionStore(s => isOpen ? s.sessions : NO_PANES);
   const activePaneId = useSessionStore(s => s.activeSessionId);
-  const sessions = useOrchestrationSessionStore(s => s.sessions);
+  const sessions = useOrchestrationSessionStore(s => isOpen ? s.sessions : NO_SESSION_ROWS);
   const selectedSessionId = useOrchestrationSessionStore(s => s.selectedSessionId);
   const hotkeys = useHotkeyStore(s => s.hotkeys);
   const isRemote = useConfigStore(s => s.config?.remoteDaemon?.client.mode === 'remote');
@@ -354,7 +360,6 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
       if (target) finishRecorded(saveKeyOverride(target.id, undefined), `${target.label}: back to its default`);
     },
   });
-  // Read only while open, so status updates don't re-render a closed launcher.
   const agentStatus = usePanelStore(s => isOpen ? s.agentStatus : NO_STATUS);
   const agentStatusSession = usePanelStore(s => isOpen ? s.agentStatusSession : NO_SESSIONS);
   const unviewed = usePanelStore(s => isOpen ? s.unviewedCompletedActivity : NO_UNVIEWED);
@@ -473,6 +478,7 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isImeComposing(e)) return;
     const count = selectable.length;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       if (count === 0) return;

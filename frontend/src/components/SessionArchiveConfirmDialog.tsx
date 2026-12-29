@@ -4,6 +4,7 @@ import { Modal } from './ui/Modal';
 import { Button } from './ui/Button';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useSessionArchiveConfirmStore } from './orchestrationSessionActions';
+import { archivePausesText, nameList } from './triggers/triggerView';
 import type { RunpanePaneArchiveBlockCode } from '../../../shared/types/runpaneOrchestration';
 
 const BLOCK_REASONS = {
@@ -14,14 +15,6 @@ const BLOCK_REASONS = {
   'uncommitted-and-unpushed': 'Uncommitted changes and commits not pushed',
   'status-unknown': 'Pane could not check for unsaved work',
 } satisfies Record<RunpanePaneArchiveBlockCode, string>;
-
-/** "api-fix, web-fix and docs", or the first three and how many more. */
-function paneNames(panes: ReadonlyArray<{ name: string }>): string {
-  const names = panes.slice(0, 3).map(pane => pane.name);
-  const more = panes.length - names.length;
-  if (more > 0) return `${names.join(', ')} and ${more} more`;
-  return names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-}
 
 /**
  * Confirms archiving a Session: whether its Panes go too, naming the ones with work in progress.
@@ -35,6 +28,7 @@ export function SessionArchiveConfirmDialog() {
   const unsafe = confirm.panes.flatMap(pane => pane.blocked ? [{ ...pane, blocked: pane.blocked }] : []);
   const total = confirm.panes.length;
 
+  const triggers = archivePausesText(confirm.triggers);
   const archiveAll = total === 1 ? 'Archive both' : 'Archive all';
 
   if (total === 0) {
@@ -44,7 +38,7 @@ export function SessionArchiveConfirmDialog() {
         onClose={() => confirm.choose(null)}
         onConfirm={() => confirm.choose('session')}
         title={title}
-        message="It has no Panes. You can undo right after."
+        message={['It has no Panes.', triggers, 'You can undo right after.'].filter(Boolean).join(' ')}
         confirmText="Archive"
         variant="warning"
         icon={<Archive className="h-6 w-6 flex-shrink-0 text-status-warning" />}
@@ -61,8 +55,8 @@ export function SessionArchiveConfirmDialog() {
             <h3 className="min-w-0 break-words text-lg font-medium text-text-primary">{title}</h3>
           </div>
           <p className="mb-6 select-text break-words leading-relaxed text-text-secondary">
-            This Session has {total} {total === 1 ? 'Pane' : 'Panes'} inside it: {paneNames(confirm.panes)}.{' '}
-            {total === 1 ? 'Archive the Pane too, or keep it under its project?' : 'Archive the Panes too, or keep them under their projects?'} You can undo right after.
+            This Session has {total} {total === 1 ? 'Pane' : 'Panes'} inside it: {nameList(confirm.panes.map(pane => pane.name))}.{' '}
+            {total === 1 ? 'Archive the Pane too, or keep it under its project?' : 'Archive the Panes too, or keep them under their projects?'} {triggers && `${triggers} `}You can undo right after.
           </p>
           <div className="flex flex-wrap justify-end gap-3">
             <Button variant="secondary" onClick={() => confirm.choose(null)}>Cancel</Button>
@@ -92,7 +86,7 @@ export function SessionArchiveConfirmDialog() {
           ))}
         </ul>
         <p className="mb-6 text-sm text-text-tertiary">
-          Archiving {unsafe.length === 1 ? 'it' : 'them'} stops agents, drops unsent text and removes the worktree, uncommitted changes included. Undo brings the Panes back, not those changes.
+          Archiving {unsafe.length === 1 ? 'it' : 'them'} stops agents, drops unsent text and removes the worktree, uncommitted changes included. Undo brings the Panes back, not those changes.{triggers && ` ${triggers}`}
         </p>
         <div className="flex flex-wrap justify-end gap-3">
           <Button variant="secondary" onClick={() => confirm.choose(null)}>Cancel</Button>

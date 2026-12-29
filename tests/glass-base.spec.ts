@@ -399,7 +399,8 @@ test('on Layers the sidebar edge stays under the pointer while resizing', async 
   const sidebar = page.locator('.pane-sidebar-shell');
   const before = await sidebar.boundingBox();
   if (!before) throw new Error('no sidebar');
-  const grabX = before.x + before.width - 2;
+  // The sidebar's border, its last pixel: the handle covers it, and the list's scrollbar stops just inside it (#1595).
+  const grabX = before.x + before.width - 1;
   const y = before.y + before.height / 2;
   await page.mouse.move(grabX, y);
   await page.mouse.down();

@@ -39,25 +39,27 @@ export function failureDetails(cause: unknown) {
   };
 }
 
-/** In-memory only: one report per signature per five minutes, at most 20/hour. */
+/** In-memory only: one report per signature per `repeatMs` (five minutes unless given), at most 20/hour. */
 export class FailureLimiter {
   private windowStart = Date.now();
   private count = 0;
   private lastReports = new Map<string, number>();
+
+  constructor(private readonly repeatMs = 5 * 60 * 1000) {}
 
   allow(key: string): boolean {
     const now = Date.now();
     if (now - this.windowStart >= 60 * 60 * 1000) {
       this.windowStart = now;
       this.count = 0;
-      // Keep recent signatures suppressed across the hourly boundary. At most
-      // 20 carried signatures plus this hour's 20 reports can remain in memory.
+      // Keep recent signatures suppressed across the hourly boundary. The hourly
+      // cap bounds how many remain in memory: 20 for each hour of `repeatMs`.
       for (const [signature, reportedAt] of this.lastReports) {
-        if (now - reportedAt >= 5 * 60 * 1000) this.lastReports.delete(signature);
+        if (now - reportedAt >= this.repeatMs) this.lastReports.delete(signature);
       }
     }
     const last = this.lastReports.get(key);
-    if (this.count >= 20 || (last !== undefined && now - last < 5 * 60 * 1000)) return false;
+    if (this.count >= 20 || (last !== undefined && now - last < this.repeatMs)) return false;
     this.lastReports.set(key, now);
     this.count++;
     return true;

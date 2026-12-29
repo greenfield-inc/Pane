@@ -136,6 +136,21 @@ export function TerminalSettings({ persistence, systemMonoFonts, platform = rend
         </SettingRow>
       </SettingsSection>
 
+      <SettingsSection title="Tabs">
+        <SettingRow
+          settingId="terminal-confirm-close"
+          label="Confirm before closing a busy terminal"
+          description="Ask before closing a tab if a process is running or Pane can’t tell. This includes agents waiting for input and background jobs."
+          saveState={persistence.saveStates['terminal-confirm-close']}
+        >
+          <ImmediateToggle
+            label="Confirm before closing a busy terminal"
+            value={config.terminalConfirmClose !== false}
+            onSave={(value) => persistence.saveConfig('terminal-confirm-close', { terminalConfirmClose: value })}
+          />
+        </SettingRow>
+      </SettingsSection>
+
       <SettingsSection title="Keyboard">
         {platform === 'mac' && (
           <SettingRow
@@ -194,7 +209,7 @@ export function TerminalSettings({ persistence, systemMonoFonts, platform = rend
         <SettingRow
           settingId="terminal-references-enabled"
           label="Reference terminals with @"
-          description="Typing @ opens a picker of the pane's other terminals. When off, @ is typed like any other character."
+          description="Typing @ at the start of a word opens a picker of the pane's other terminals. When off, @ is typed like any other character."
           saveState={persistence.saveStates['terminal-references-enabled']}
         >
           <ImmediateToggle

@@ -132,6 +132,10 @@ export class PaneDaemonClientError extends Error {
     super(message);
     this.name = 'PaneDaemonClientError';
   }
+
+  get accessBlocked(): boolean {
+    return this.connectionFailure && (this.code === 'EPERM' || this.code === 'EACCES');
+  }
 }
 
 /** Decodes a daemon result; a shape this runpane does not know is a version mismatch, reported as one. */
@@ -176,6 +180,17 @@ function missingUnixSocketError(socketPath: string, appDirectory: string, paneDi
 
 /** Why runpane could not reach Pane at all; nothing reached Pane. */
 function connectError(endpoint: PaneDaemonEndpoint, appDirectory: string, error: NodeJS.ErrnoException, paneDir: string | undefined): PaneDaemonClientError {
+  if (error.code === 'EPERM' || error.code === 'EACCES') {
+    const pipe = endpoint.transport === 'pipe';
+    return new PaneDaemonClientError(
+      `Access to Pane's ${pipe ? 'named pipe' : 'socket'} at ${endpoint.path} was blocked (${error.code}), likely by the agent's sandbox.`,
+      error.code,
+      true,
+      (pipe ? 'Check that the agent runs under the same Windows account as Pane and can access the named pipe.'
+        : 'In Claude Code on macOS, add the socket path to sandbox.network.allowUnixSockets.') +
+      ' Allow access only if you trust the agent. It can then use Pane commands, including opening terminals outside the sandbox.',
+    );
+  }
   // Pane creates its data folder on first launch, so without one Pane has never run here.
   const paneHasRun = fs.existsSync(appDirectory);
   if (endpoint.transport === 'unix' && error.code === 'ENOENT' && paneHasRun) {
@@ -239,7 +254,11 @@ export const READ_ONLY_ACCESS_CODE = 'ERR_READ_ONLY_ACCESS';
 /** Another machine's Pane (see `runpane workspace`), with its routes in the order they are tried. */
 export interface RemoteDaemonTarget {
   machine: string;
+  /** What Pane here knows it by: the id it is saved under, or its MagicDNS name. */
+  id: string;
   routes: RemoteRoute[];
+  /** Pane here keeps its SSH tunnel, and Pane here is closed. */
+  needsPaneHere?: boolean;
 }
 
 /**
@@ -377,6 +396,11 @@ export function routedOtherMachine(): string | null {
   return routedTarget && !routedToSelf ? routedTarget.machine : null;
 }
 
+/** The id Pane here knows that machine by; its name can be another computer's too. */
+export function routedOtherMachineId(): string | null {
+  return routedTarget && !routedToSelf ? routedTarget.id : null;
+}
+
 /** A command that stays on the machine runpane runs on. */
 const HERE = '(?!(?:workspace (?!state\\b)|doctor\\b|update\\b|link\\b))';
 const SPOKEN_COMMAND = new RegExp(`\`runpane ${HERE}`, 'g');
@@ -441,6 +465,14 @@ export async function invokeRemoteDaemon<T>(
   const routes = remembered && target.routes.includes(remembered)
     ? [remembered, ...target.routes.filter((route) => route !== remembered)]
     : target.routes;
+  if (!routes.length && target.needsPaneHere) {
+    throw new PaneDaemonClientError(
+      `Pane on this computer keeps the SSH connection to ${target.machine}, and it is closed. Nothing was changed.`,
+      'ERR_WORKSPACE_UNREACHABLE',
+      false,
+      'Open Pane on this computer, then try again.',
+    );
+  }
   if (!routes.length) {
     throw new PaneDaemonClientError(
       `${target.machine} has no saved route, so runpane cannot reach it. Nothing was changed.`,

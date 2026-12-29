@@ -300,16 +300,15 @@ function buildOutputSchema(names: readonly string[], schemas: JsonObject): JsonO
 
 const CONTRACT_REF_PREFIX = '#/jsonSchemas/';
 
-const refSchema = boundary.object({ $ref: boundary.string });
-
 function inlineContractRefs(node: JsonValue | undefined, schemas: JsonObject, depth = 0): JsonValue {
   if (depth > 32) throw new Error('runpane contract schema refs nest too deeply');
   if (node === undefined) throw new Error('runpane contract names a JSON schema that does not exist');
   if (Array.isArray(node)) return node.map((item) => inlineContractRefs(item, schemas, depth + 1));
   const object = asObject(node);
   if (!object) return node;
-  const ref = asRef(object);
-  if (ref?.startsWith(CONTRACT_REF_PREFIX)) {
+  const ref = object.$ref;
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- A schema node's own JSON; this runs for every node of every tool, so it can't afford a decoder.
+  if (typeof ref === 'string' && ref.startsWith(CONTRACT_REF_PREFIX)) {
     const target = ref.slice(CONTRACT_REF_PREFIX.length).split('/')
       .reduce<JsonValue | undefined>((current, segment) => (Array.isArray(current) ? current[Number(segment)] : asObject(current)?.[segment]), schemas);
     return inlineContractRefs(target, schemas, depth + 1);
@@ -322,20 +321,8 @@ function inlineContractRefs(node: JsonValue | undefined, schemas: JsonObject, de
 }
 
 function asObject(value: JsonValue | undefined): JsonObject | undefined {
-  if (value === undefined || value === null || Array.isArray(value)) return undefined;
-  try {
-    return decodeBoundary(value, boundary.jsonObject);
-  } catch {
-    return undefined;
-  }
-}
-
-function asRef(value: JsonObject): string | undefined {
-  try {
-    return decodeBoundary(value, refSchema).$ref;
-  } catch {
-    return undefined;
-  }
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- Tells a JSON object from the other JSON values; decoding it again checked the whole tree under every node.
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : undefined;
 }
 
 /** Builds the argv for one tool call; the result is `runpane <argv>` with `--json`. */

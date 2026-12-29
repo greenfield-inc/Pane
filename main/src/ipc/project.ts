@@ -1,11 +1,14 @@
 import type { IpcMain } from 'electron';
+import { existsSync } from 'fs';
 import { mkdir, access } from 'fs/promises';
 import path from 'path';
 import type { PaneCommandRegistry } from '../daemon/commandRegistry';
 import type { AppServices } from './types';
 import type { CreateProjectRequest, UpdateProjectRequest } from '../../../frontend/src/types/project';
 import { scriptExecutionTracker } from '../services/scriptExecutionTracker';
+import { getChatTabManager } from '../services/chatTabs';
 import { panelManager } from '../services/panelManager';
+import { terminalPanelManager } from '../services/terminalPanelManager';
 import { validateWSLAvailable } from '../utils/wslUtils';
 import { PathResolver } from '../utils/pathResolver';
 import { resolveProjectRegistration } from '../services/projectRegistration';
@@ -20,6 +23,7 @@ import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDec
 import { createRequire } from 'node:module';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
 import type { ProjectEnvVarInput } from '../../../shared/types/projectEnvVars';
+import { projectDirectories } from '../services/projectDirectories';
 import { ProjectEnvService } from '../services/projectEnvVars';
 import { markScratchArchived } from '../services/archiveRetention';
 
@@ -182,7 +186,7 @@ export function registerProjectHandlers(
   scriptRuntime: ProjectScriptRuntime = projectScriptRuntime,
   projectEnv: ProjectEnvService = new ProjectEnvService(services.databaseService),
 ): void {
-  const { databaseService, sessionManager, worktreeManager, analyticsManager, configManager } = services;
+  const { databaseService, sessionManager, worktreeManager, analyticsManager, configManager, gitStatusManager } = services;
 
   // Values of keychain and Pane secret variables never leave main: both channels
   // return only references.
@@ -214,9 +218,11 @@ export function registerProjectHandlers(
   commandRegistry.register('projects:get-all', async () => {
     try {
       const projects = databaseService.getAllProjects();
+      const mainIds = databaseService.getVisibleMainSessionIds();
       const projectsWithEnv = projects.map(p => ({
         ...p,
-        environment: new PathResolver(p).environment
+        environment: new PathResolver(p).environment,
+        mainSessionId: mainIds.get(p.id),
       }));
       return { success: true, data: projectsWithEnv };
     } catch (error) {
@@ -293,6 +299,10 @@ export function registerProjectHandlers(
         }
       }
 
+      // Looked up right beside the insert, with nothing awaited between: two quick requests both pass an earlier look.
+      const existing = databaseService.getProjectByPath(actualPath);
+      if (existing) throw new PaneError('PROJECT_ALREADY_ADDED', `No project was added: ${actualPath} is already in Pane as "${existing.name}".`, 'Open it from the Projects list in the sidebar.');
+
       const project = databaseService.createProject(
         projectData.name,
         actualPath,  // Use actualPath (Linux path for WSL, original for non-WSL)
@@ -348,7 +358,9 @@ export function registerProjectHandlers(
       let errorDetails = '';
       let command = '';
 
-      if (error instanceof Error) {
+      if (error instanceof PaneError) {
+        errorMessage = paneErrorText(error);
+      } else if (error instanceof Error) {
         errorMessage = error.message;
         errorDetails = error.stack || error.toString();
 
@@ -410,15 +422,18 @@ export function registerProjectHandlers(
 
   commandRegistry.register('projects:update', async (projectId: string, updates: UpdateProjectRequest) => {
     try {
+      if (updates.extra_directories !== undefined) {
+        updates.extra_directories = await projectDirectories(updates.extra_directories, { ...databaseService.getProject(parseInt(projectId)), ...updates }, databaseService);
+      }
       const project = saveProjectSettings(services, parseInt(projectId), updates);
       return { success: true, data: project };
     } catch (error) {
       console.error('Failed to update project:', error);
-      return { success: false, error: 'Failed to update project' };
+      return { success: false, error: error instanceof PaneError ? paneErrorText(error) : 'Failed to update project' };
     }
   });
 
-  commandRegistry.register('projects:delete', async (projectId: string) => {
+  const deleteProject = async (projectId: string) => {
     try {
       const projectIdNum = parseInt(projectId);
       
@@ -451,21 +466,39 @@ export function registerProjectHandlers(
         }
       }
 
-      // Close all terminal sessions for this project
-      for (const session of projectSessions) {
-        if (sessionManager.hasTerminalSession(session.id)) {
-          console.log(`[Main] Closing terminal session ${session.id} before deleting project`);
-          await sessionManager.closeTerminalSession(session.id);
-        }
-      }
-      
+      // Stop every open Pane as Archive does, before its worktree goes: hidden ones and the one on main run agents too.
+      const mainRepoPane = databaseService.getMainRepoSession(projectIdNum);
+      const openPanes = databaseService.getAllSessions(projectIdNum, { includeHidden: true }).concat(mainRepoPane ?? []);
+      await Promise.all(openPanes.map(async ({ id }) => {
+        await sessionManager.archiveSession(id);
+        await terminalPanelManager.terminateSessionTerminals(id);
+        await getChatTabManager().stopSession(id, () => panelManager.cleanupSessionPanelsInMemory(id));
+        gitStatusManager.clearSessionCache(id);
+      }));
+
       // Clean up all worktrees for this project (including archived sessions)
       let worktreeCleanupCount = 0;
+      const keptFolders: Array<{ path: string; reason: string }> = [];
       const ctx = sessionManager.getProjectContextByProjectId(projectIdNum);
+      const openPaths = new Set(allProjectSessions.filter(session => !session.archived).map(session => session.worktree_path));
       if (ctx) {
         for (const session of allProjectSessions) {
           // Skip sessions that are main repo or don't have worktrees
           if (session.is_main_repo || !session.worktree_name || session.worktree_ownership === 'external') {
+            continue;
+          }
+
+          const worktreePath = worktreeManager.getWorktreePath(project.path, session.worktree_name, project.worktree_folder || undefined, ctx.pathResolver);
+          const savedPath = session.worktree_path || worktreePath;
+          if (session.archived && openPaths.has(savedPath)) continue;
+          // The project's worktree folder was changed since: whatever has this name in the new one is not this Pane's.
+          // An archived Pane's worktree went when it was archived: a folder there now is one the cleanup left, or a
+          // newer one somebody made in the same place.
+          const keepBecause = savedPath !== worktreePath ? 'it is not in the worktree folder set for the project now'
+            : session.archived ? 'its Pane was archived earlier, so it may be a newer worktree in the same place'
+              : null;
+          if (keepBecause) {
+            if (existsSync(ctx.pathResolver.toFileSystem(savedPath))) keptFolders.push({ path: savedPath, reason: keepBecause });
             continue;
           }
 
@@ -482,6 +515,7 @@ export function registerProjectHandlers(
           } catch (error) {
             // Log error but continue with other worktrees
             console.error(`[Main] Failed to remove worktree '${session.worktree_name}' for session ${session.id}:`, error);
+            keptFolders.push({ path: worktreePath, reason: reasonOf(error) });
           }
         }
       } else {
@@ -516,11 +550,19 @@ export function registerProjectHandlers(
         }
       }
       sessionManager.emit('project:list-changed');
-      return { success: true, data: success };
+      return { success: true, data: { keptFolders } };
     } catch (error) {
       console.error('Failed to delete project:', error);
       return { success: false, error: 'Failed to delete project' };
     }
+  };
+  // Pressed again while agents are still stopping, it joins the delete under way: a second one
+  // would find every Pane already archived and remove their worktrees at once.
+  const deletions = new Map<string, ReturnType<typeof deleteProject>>();
+  commandRegistry.register('projects:delete', (projectId: string) => {
+    const deletion = deletions.get(projectId) ?? deleteProject(projectId).finally(() => deletions.delete(projectId));
+    deletions.set(projectId, deletion);
+    return deletion;
   });
 
   commandRegistry.register('projects:reorder', async (projectOrders: Array<{ id: number; displayOrder: number }>) => {

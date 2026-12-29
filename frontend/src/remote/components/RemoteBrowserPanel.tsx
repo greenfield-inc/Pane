@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import { BrowserDownload } from '../../components/documents/DownloadButton';
 import { Check, Copy, ExternalLink, List, Loader2, Radio, RotateCw } from 'lucide-react';
 import type { BrowserPanelState, ToolPanel } from '../../../../shared/types/panels';
 import type { ListeningPortsSnapshot } from '../../../../shared/types/listeningPorts';
 import { PortsList } from '../../components/panels/browser/PortsList';
+import { useNewPortsAsked } from '../../hooks/useNewPortsAsked';
 import { normalizeUrl } from '../../components/panels/browser/browserUrl';
 import { cn } from '../../utils/cn';
 import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../../components/ui/Skeleton';
@@ -12,19 +14,23 @@ import { copyLoading, copyText } from '../../utils/copyText';
 
 interface RemoteBrowserPanelProps {
   panel: ToolPanel;
+  readFile?: (url: string) => Promise<string | undefined>;
   ports: ListeningPortsSnapshot | null;
-  /** Asks the host to read its ports now, as the Ports menu opens. */
+  /** Asks the host to read and check its ports now, as the Ports menu opens or a new one shows up in a list. */
   onRefreshPorts: () => void;
   /** Saves the host-relative URL every client shows for this panel. */
   onNavigate(url: string): void;
   /** Asks the host for a web port's phone address. */
   onRequestAddress(port: number): void;
-  onError(message: string): void;
+  /** Shows an action's error; null clears it when an action starts. */
+  onError(message: string | null): void;
   /** Set for a computer reached through Pane's servers: returns a one-time address for a page on it. */
   onRelayAddress?: (ask: RelayPreview['ask']) => Promise<string>;
   /** A page an agent used on the computer: switch to its live page there. */
   onViewLive?: () => void;
 }
+
+const pageIsVisible = () => document.visibilityState === 'visible';
 
 const TOOL_BUTTON = 'flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:opacity-40';
 
@@ -33,11 +39,12 @@ const TOOL_BUTTON = 'flex h-8 w-8 flex-shrink-0 items-center justify-center roun
  * address, with the host-relative address in the bar. A cross-origin frame cannot report a page
  * that refuses framing, so "Open in Safari" is always offered.
  */
-export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, onRequestAddress, onError, onRelayAddress, onViewLive }: RemoteBrowserPanelProps) {
+export function RemoteBrowserPanel({ panel, readFile, ports, onRefreshPorts, onNavigate, onRequestAddress, onError, onRelayAddress, onViewLive }: RemoteBrowserPanelProps) {
   // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
   const url = (panel.state.customState as BrowserPanelState | undefined)?.currentUrl ?? '';
   const [draft, setDraft] = useState<string | null>(null);
   const [portsOpen, setPortsOpen] = useState(false);
+  useNewPortsAsked(ports, portsOpen || !url, pageIsVisible, onRefreshPorts);
   const [reloadKey, setReloadKey] = useState(0);
   // An agent reopened the page after rewriting it (runpane panels open): load it again.
   // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
@@ -49,6 +56,8 @@ export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, o
     setReloadKey(key => key + 1);
   }, [reopenedAt]);
   const [loading, setLoading] = useState(false);
+  // The preview has its own origin. After it navigates we no longer know which file it shows.
+  const [leftEntry, setLeftEntry] = useState(false);
   // The copy button's label while it shows its check mark; null when it doesn't.
   const [copied, setCopied] = useState<string | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
@@ -106,6 +115,7 @@ export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, o
     }
     setPortsOpen(false);
     setDraft(null);
+    onError(null);
     if (next === url) {
       setReloadKey(key => key + 1);
       return;
@@ -129,6 +139,7 @@ export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, o
 
   const copy = () => {
     if (!src) return;
+    onError(null);
     const link = relayHandOff();
     const written = link ? copyLoading(link) : copyText(src);
     written.then(() => setCopied(link ? 'Copied. Works once, for the next hour.' : 'Copy URL'), () => onError('Could not copy the address.'));
@@ -136,6 +147,7 @@ export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, o
 
   const openOutside = () => {
     if (!src) return;
+    onError(null);
     const link = relayHandOff();
     if (isNativeMobile()) {
       void (link ?? Promise.resolve(src)).then(openNativeExternalUrl, (error: Error) => onError(error.message));
@@ -189,6 +201,7 @@ export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, o
               <span className="min-w-0 max-w-[35%] truncate text-xs text-text-tertiary" title={`on ${page.host}`}>on {page.host}</span>
             )}
           </form>
+          {readFile && !leftEntry && <BrowserDownload panelId={panel.id} url={url} read={readFile} />}
           {onViewLive && (
             <button type="button" className={TOOL_BUTTON} aria-label="View live" title="View live" data-testid="browser-view-live" onClick={onViewLive}>
               <Radio className="h-4 w-4" />
@@ -261,7 +274,11 @@ export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, o
           // Each page keeps its own origin; leaving out allow-top-navigation stops it from navigating Pane away.
           sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
           allow="clipboard-read; clipboard-write; fullscreen"
-          onLoad={() => setLoading(false)}
+          onLoad={({ currentTarget }) => {
+            setLoading(false);
+            setLeftEntry(currentTarget.dataset.loaded === 'true');
+            currentTarget.dataset.loaded = 'true';
+          }}
           className="min-h-0 w-full flex-1 border-0"
         />
       )}

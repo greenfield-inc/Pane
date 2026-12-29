@@ -1,3 +1,4 @@
+import type { ProjectDirectory } from './projectDirectory';
 import type { ProjectEnvVar } from './projectEnvVars';
 import type { NotifyChoice, NotifyCompact, NotifySubQuestion } from './notify';
 import type { PanelOpener, ProjectEnvironment, TerminalAgentReport, TerminalAgentReportState, TerminalCommand, TerminalExpectedReport, TerminalPausedMark, ToolPanelType } from './panels';
@@ -173,6 +174,7 @@ export type RunpaneWorkspaceEntryKind =
   | 'panel.unpaused'
   /** A worker report, delivered only when explicitly requested in kinds. */
   | 'agent.report'
+  | 'agent.progress'
   /**
    * A panel sent work with `--expect-report` went ready or exited without running `runpane report`.
    * Delivered only when explicitly requested in kinds.
@@ -252,6 +254,7 @@ export interface RunpaneWorkspaceEntry {
   panels?: RunpaneWorkspacePanelSummary[];
   /** The report of an `agent.report` entry; its summary is cut to 2,000 characters (the panel keeps up to 16,000). */
   report?: TerminalAgentReport;
+  progress?: string;
   /**
    * What an `agent.report.missing` entry's agent said last, up to 2,000 characters: its last reply
    * from the transcript, or else the last lines on its screen (`lastOutputSource`).
@@ -477,6 +480,7 @@ export interface RunpaneRepoSettings {
   buildScript: RunpaneRepoScriptSetting;
   runScript: RunpaneRepoScriptSetting;
   archiveScript: RunpaneRepoScriptSetting;
+  extraDirectories: ProjectDirectory[];
   /** Project environment variables: plain values in full, keychain items and Pane secrets as references only. */
   envVars: ProjectEnvVar[];
 }
@@ -496,12 +500,13 @@ export interface RunpaneRepoSettingsUpdate {
   worktreeFolder?: string | null;
   openIdeCommand?: string | null;
   systemPrompt?: string | null;
+  extraDirectories?: ProjectDirectory[];
   envVars?: RunpaneRepoEnvVarsUpdate;
 }
 
 export type RunpaneRepoSettingField = keyof RunpaneRepoSettingsUpdate;
 /** The settings stored as one nullable text column each. */
-export type RunpaneRepoTextSettingField = Exclude<RunpaneRepoSettingField, 'envVars'>;
+export type RunpaneRepoTextSettingField = Exclude<RunpaneRepoSettingField, 'envVars' | 'extraDirectories'>;
 
 export interface RunpaneRepoGetRequest {
   repo?: RunpaneRepoSelector;
@@ -791,6 +796,8 @@ export interface RunpanePaneCreateSuccessItem {
   setupQueue?: { position: number; message: string };
   /** Set when setup (dependency install, build script) outlasts the create timeout; its agent starts after setup, so there is no panel yet. */
   setupPending?: { message: string };
+  /** The agent's tab opens later, by itself: don't start another agent for this work. */
+  agentTab?: 'pending';
   /** Set for a Pane with its own worktree: the base it started from and whether that base was refreshed. */
   base?: RunpanePaneBase;
 }
@@ -809,6 +816,8 @@ export interface RunpanePaneCreateFailureItem {
   sessionId?: string;
   paneId?: string;
   worktreePath?: string;
+  /** Creating the Pane outlasted the wait and goes on: the Pane and its agent's tab still come, so don't create it again. */
+  agentTab?: 'pending';
   error: RunpaneErrorPayload;
 }
 
@@ -852,10 +861,21 @@ export interface RunpanePaneListRequest {
   repo?: RunpaneRepoSelector;
 }
 
+/** A Pane creation that outlasted its caller's wait: `pending` until the Pane exists, `failed` when it ended without one. */
+export interface RunpaneLateCreation {
+  name: string;
+  repoId: number;
+  state: 'pending' | 'failed';
+  /** Why it failed. */
+  reason?: string;
+}
+
 export interface RunpanePaneListResult {
   ok: true;
   repo?: RunpaneRepoSummary;
   panes: RunpanePaneSummary[];
+  /** Only while there are any. */
+  lateCreations?: RunpaneLateCreation[];
 }
 
 export interface RunpanePaneCostRequest {
@@ -1138,6 +1158,7 @@ export interface RunpanePanelSummary {
   lastActiveAt?: string;
   /** Latest `runpane report` from this panel's agent. */
   report?: TerminalAgentReport;
+  progress?: string;
   /** Set while the tab is paused; it stays stopped until `panels resume --panel` or its Pane or Session resumes. */
   paused?: TerminalPausedMark;
   /** The agent session ID Pane saved for reopening this panel; omitted when none is saved. */
@@ -1162,6 +1183,10 @@ export interface RunpanePanelListResult {
   ok: true;
   paneId: string;
   panels: RunpanePanelSummary[];
+  /** Set while the agent this Pane was created with has no tab: `pending` until Pane opens it, `failed` when it never will. */
+  agentTab?: 'pending' | 'failed';
+  /** What the agent's tab waits for, or why it did not open. */
+  agentTabReason?: string;
 }
 
 export interface RunpanePanelResumeRequest {
@@ -1279,7 +1304,10 @@ export interface RunpaneChatSettingsResult {
   mode?: string;
   model?: string;
   effort?: string;
-  /** Why a requested setting is not applied (yet); the first prompt is sent only after it is. */
+  /**
+   * Why a requested setting is not applied (yet). The first prompt is sent only after it is, except where the
+   * agent does not allow full access here: the chat then runs without it, and the prompt was sent.
+   */
   reason?: string;
 }
 
@@ -1488,7 +1516,7 @@ export interface RunpaneReportRequest {
   /** The panel's Pane; when given it must own `panelId`. */
   paneId?: string;
   panelId: string;
-  state: TerminalAgentReportState;
+  state: TerminalAgentReportState | 'working';
   pr?: number;
   head?: string;
   summary?: string;
@@ -1502,6 +1530,13 @@ export interface RunpaneReportRequest {
   compact?: NotifyCompact;
   /** `--state blocked` only: the panel id of the tab the person must act in (`--act-in`). */
   actIn?: string;
+  /** `--state done` only: why what the tab still runs stays up (`--keep`). Without it a tab that left something running is refused. */
+  keep?: string;
+  /**
+   * `--state done`: the reporting process's own pid, so Pane can tell the agent and the command that reports from
+   * what the agent left running. A CLI from before `--keep` sends none, and its reports are not checked.
+   */
+  callerPid?: number;
   /** To-dos (D-408): "T-14"; links a blocked question to that to-do. */
   todo?: string;
 }
@@ -1511,7 +1546,7 @@ export interface RunpaneReportResult {
   generation?: number;
   paneId: string;
   panelId: string;
-  report: TerminalAgentReport;
+  report: TerminalAgentReport | { state: 'working'; summary: string; reportedAt: string };
   /** Named Sessions the Pane is associated with, which recorded the report as activity. */
   sessionIds: string[];
   /**

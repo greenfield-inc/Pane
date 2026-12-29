@@ -9,6 +9,7 @@ import { FloatingCard, type CardPlace } from '../layout/FloatingCard';
 import { FLOAT_BOTTOM, FLOAT_SIDE, FLOAT_SIZE, SwitchSpace } from '../layout/floating';
 import { splitAddress } from './browserPage';
 import type { AgentStatus } from './browserStream';
+import { usePageFull } from './pageFull';
 
 export interface AgentAction {
   id: string;
@@ -19,10 +20,11 @@ export interface AgentAction {
 
 /**
  * A page's one bar, at its bottom: the address, or where the page is live from; the agent, while it has
- * a part in the page; and •••. In a Session on a phone its menu button stands at the right end.
+ * a part in the page; Full screen; and •••. A page that fills the window has none. In a Session on a phone its menu button stands at the right end.
  * A tap on the address edits it; a tap on the agent says what it does here and offers `actions`.
  */
-export function BrowserBar({ address, onGo, liveFrom, agent, actions, menu }: {
+export function BrowserBar({ panelId, address, onGo, liveFrom, agent, actions, menu }: {
+  panelId: string;
   address: string;
   /** What was typed, trimmed and not empty. */
   onGo: (text: string) => void;
@@ -41,6 +43,7 @@ export function BrowserBar({ address, onGo, liveFrom, agent, actions, menu }: {
   const bar = useRef<View>(null);
   const [host, path] = splitAddress(address);
   const live = liveFrom !== undefined;
+  const full = usePageFull(state => state.panelId === panelId);
   const submit = () => {
     const text = draft?.trim();
     setDraft(null);
@@ -56,6 +59,7 @@ export function BrowserBar({ address, onGo, liveFrom, agent, actions, menu }: {
     });
     Keyboard.dismiss();
   };
+  if (full) return null;
   return (
     <View style={styles.dock}>
       <View ref={bar} testID="browser-bar" style={[styles.bar, switchSpace > 0 && { paddingRight: switchSpace }, { shadowColor: colors.shadow }]}>
@@ -100,6 +104,18 @@ export function BrowserBar({ address, onGo, liveFrom, agent, actions, menu }: {
             {agent.dot ? <View style={[styles.dot, { backgroundColor: colors.accent, borderColor: colors.card }]} /> : null}
           </Pressable>
         ) : null}
+        <Pressable
+          testID="browser-full"
+          accessibilityRole="button"
+          accessibilityLabel="Full screen"
+          onPress={() => {
+            Keyboard.dismiss();
+            usePageFull.setState({ panelId });
+          }}
+          style={({ pressed }) => [styles.tool, { opacity: pressedOpacity(pressed) }]}
+        >
+          <Icon ios="arrow.up.left.and.arrow.down.right" android="open_in_full" size={17} color={colors.text} />
+        </Pressable>
         <ActionMenu testID="browser-more" label="Page options" menu={{ actions: menu }} style={styles.tool}>
           <View style={styles.tool}><Icon ios="ellipsis" android="more_horiz" size={20} color={colors.text} /></View>
         </ActionMenu>

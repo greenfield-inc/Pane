@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { makeMutable, measure, useAnimatedRef, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -163,8 +163,13 @@ export function DragGhost({ scope }: { scope: string }) {
   const over = useGroupView(state => state.over);
   const lifted = useLifted(state => (state.scope === scope ? state.node : null));
   const layer = useRef<View>(null);
-  // Where this layer starts in the window: Home may sit in a column beside another screen.
+  // Where this layer starts in the window: Home may sit in a column beside another screen. Read as each
+  // drag starts, because the Duo's sidebar over the chat slides in from off screen after it is laid out.
   const [origin, setOrigin] = useState({ x: 0, y: 0 });
+  const dragging = name !== null || lifted !== null;
+  useLayoutEffect(() => {
+    if (dragging) layer.current?.measureInWindow((x, y) => setOrigin({ x, y }));
+  }, [dragging]);
   const label = useAnimatedStyle(() => ({
     opacity: finger.value.lifted ? 1 : 0,
     transform: [{ translateX: finger.value.x - 24 }, { translateY: finger.value.y - 56 }],
@@ -175,7 +180,7 @@ export function DragGhost({ scope }: { scope: string }) {
   }));
   const showRow = lifted !== null && over === undefined;
   return (
-    <View ref={layer} pointerEvents="none" style={StyleSheet.absoluteFill} onLayout={() => layer.current?.measureInWindow((x, y) => setOrigin({ x, y }))}>
+    <View ref={layer} pointerEvents="none" style={StyleSheet.absoluteFill}>
       {showRow ? (
         <Animated.View testID="session-lifted" style={[styles.row, { left: -origin.x, top: -origin.y, backgroundColor: theme.colors.surfaceRaised, borderRadius: theme.radius.md, shadowColor: theme.colors.shadow }, row]}>
           {lifted}

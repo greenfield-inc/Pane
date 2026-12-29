@@ -4,6 +4,7 @@ import {
   SessionPanelLayout,
   ToolPanel,
 } from '../../../shared/types/panels';
+import type { PanelCreateOptions } from '../types/panelComponents';
 import { JsonValue } from '../../../shared/validation/boundaryDecoder';
 
 let hostGeneration = 0;
@@ -19,6 +20,19 @@ function requiredDataOf<T>(response: { success: boolean; data?: T; error?: strin
   const data = dataOf(response, fallback);
   if (!data) throw new Error(response.error || fallback);
   return data;
+}
+
+/** The menu choice distinguishes a saved name even when it matches a built-in preset exactly. */
+export function toolPanelRequest(sessionId: string, type: ToolPanel['type'], options?: PanelCreateOptions): CreatePanelRequest {
+  const saved = options?.savedCommand;
+  const initialCommand = saved?.command ?? options?.initialCommand;
+  const request: CreatePanelRequest = { sessionId, type, title: saved?.name ?? options?.title, initialState: options?.initialState };
+  if (type === 'terminal' && initialCommand) {
+    const customState = { initialCommand, ...(saved?.resume !== undefined && { customResume: saved.resume }) };
+    request.initialState = { customState };
+    if (saved) request.metadata = { autoTitle: false };
+  }
+  return request;
 }
 
 export const panelApi = {
@@ -37,7 +51,8 @@ export const panelApi = {
       request.sessionId,
       request.type,
       request.title || '',
-      request.initialState
+      request.initialState,
+      request.metadata
     );
     return requiredDataOf(response, 'Failed to create panel');
   },

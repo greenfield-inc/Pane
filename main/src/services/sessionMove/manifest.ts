@@ -1,6 +1,8 @@
+import { PERMISSION_MODES, type PermissionMode } from '../../../../shared/types/config';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
 import { SESSION_MOVE_MANIFEST_VERSION } from '../../../../shared/types/sessionMove';
 import { FILE_STORE_AGENTS, type FileStoreAgent } from '../../../../packages/runpane/src/nativeSession';
+import type { PaneCommandValue } from '../../daemon/commandRegistry';
 import type { MovedApproval } from '../notify/notifyService';
 
 /**
@@ -82,7 +84,7 @@ export interface MovePane {
   /** The saved split layout (JSON text), or null. */
   layout: string | null;
   /** The Pane's own record fields that carry over. */
-  record: { prompt: string; permissionMode: 'approve' | 'ignore'; noTool: boolean };
+  record: { prompt: string; permissionMode: PermissionMode | null; noTool: boolean };
   tabs: MoveTab[];
   /** Ignored entries that stay behind (rebuilt by setup on the target). */
   ignored: string[];
@@ -123,7 +125,7 @@ export interface MoveManifest {
 /** A Pane's own record fields that travel. */
 const paneRecordSchema = boundary.object({
   prompt: boundary.string,
-  permissionMode: boundary.enumeration('approve', 'ignore'),
+  permissionMode: boundary.nullable(boundary.enumeration(...PERMISSION_MODES)),
   /** True when the Pane runs no tool of its own (a plain worktree). */
   noTool: boundary.boolean,
 });
@@ -252,6 +254,12 @@ export function readTabFields(state: JsonObject): TabInfo {
  */
 export function toJsonObject<Value extends object>(value: Value): JsonObject {
   return decodeBoundary(JSON.parse(JSON.stringify(value)), boundary.jsonObject);
+}
+
+/** Throws why `panels:submit` didn't deliver a line: it answers `ok: false`, for example while the agent asks a question. */
+export function assertTyped(sent: PaneCommandValue): void {
+  const result = decodeOptionalBoundary(sent, boundary.object({ ok: boundary.boolean, blocked: boundary.optional(boundary.object({ message: boundary.string })) }));
+  if (result?.ok === false) throw new Error(result.blocked?.message ?? 'Pane could not confirm that the agent took it.');
 }
 
 /** A fix the target offers for a blocking check, as `SessionMoveFix`. */

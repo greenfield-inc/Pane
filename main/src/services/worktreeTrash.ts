@@ -6,6 +6,7 @@ import type { CommandRunner } from '../utils/commandRunner';
 import type { PathResolver } from '../utils/pathResolver';
 import { withTimeoutFallback } from '../utils/withTimeout';
 import { forceRemoveWorktree, stopFsmonitorDaemon } from './gitPerformanceConfig';
+import { forgetWorktree } from './gitPlumbingCommands';
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 
 // Worktrees contain physical files, including dependencies' .asar archives.
@@ -51,8 +52,7 @@ const pendingDeletes = new Map<string, Promise<boolean>>();
  * `git worktree remove` deletes every file before returning, which takes
  * minutes for a large `node_modules`. Instead, the directory is renamed into
  * `<git-common-dir>/pane-trash/`, which is on the same filesystem as the
- * repository and so is instant, then `git worktree prune` drops git's record
- * of it and the files are deleted in the background. The branch is kept.
+ * repository and so is instant, then git's record of it is dropped and the files are deleted in the background. The branch is kept.
  *
  * Falls back to `git worktree remove --force` when the rename cannot work:
  * WSL projects, a path that is not a linked worktree of this repository, or a
@@ -88,10 +88,10 @@ export async function removeWorktreeViaTrash(
   // Register before anything else awaits so a concurrent sweep skips this entry.
   const deletion = trashed ? deleteTrashEntry(trashPath) : Promise.resolve(true);
   try {
-    await commandRunner.execFile('git', ['worktree', 'prune'], projectPath, { silent: true, timeout: GIT_TIMEOUT_MS });
+    await forgetWorktree(worktreePath, projectPath, commandRunner);
   } catch (error) {
-    // The worktree's directory is already gone, so git prunes the stale record on its next gc.
-    console.warn(`[WorktreeTrash] prune_failed projectPath=${JSON.stringify(projectPath)}:`, error);
+    // The worktree's directory is already gone, so git drops the stale record on its next gc.
+    console.warn(`[WorktreeTrash] forget_failed projectPath=${JSON.stringify(projectPath)}:`, error);
   }
   void sweepTrashRoot(trashRoot);
 
@@ -134,13 +134,19 @@ export async function waitForPendingWorktreeTrash(): Promise<void> {
  * POSIX never reports a directory busy for being someone's cwd, so the first
  * attempt succeeds and the loop ends.
  */
-export async function renameWhileBusy(from: string, to: string, budgetMs: number): Promise<void> {
+export async function renameWhileBusy(
+  from: string, to: string, budgetMs: number, skipReason?: () => Promise<string | null>,
+): Promise<string | null> {
   const deadline = Date.now() + budgetMs;
   for (let attempt = 1; ; attempt++) {
+    if (skipReason) {
+      const reason = await skipReason();
+      if (reason) return reason;
+    }
     const failure = await fs.rename(from, to).then(() => undefined, (error: NodeJS.ErrnoException) => error);
     if (!failure) {
       if (attempt > 1) console.log(`[WorktreeTrash] rename_retry_succeeded from=${JSON.stringify(from)} attempts=${attempt}`);
-      return;
+      return null;
     }
     if (!isBusyError(failure) || Date.now() >= deadline) throw failure;
     await delay(BUSY_RETRY_DELAY_MS);
@@ -176,7 +182,7 @@ async function removeWithGit(
     return false;
   } catch (gitError) {
     // git removed the directory and failed on its own bookkeeping; the
-    // caller's `git worktree prune` finishes that.
+    // caller's `forgetWorktree` finishes that.
     if (!await exists(worktreePath)) return false;
     try {
       await renameWhileBusy(worktreePath, trashPath, busyRetryMs);
@@ -257,7 +263,7 @@ export async function classifyWorktree(
   worktreePath: string,
   projectPath: string,
   commandRunner: CommandRunner,
-): Promise<{ kind: 'linked'; commonDirectory: string; gitDirectory: string } | { kind: 'main' | 'foreign' | 'unknown' }> {
+): Promise<{ kind: 'linked'; commonDirectory: string; gitDirectory: string } | { kind: 'main' | 'foreign' } | { kind: 'unknown'; cause?: unknown }> {
   try {
     const [projectCommon] = await revParse(projectPath, ['--git-common-dir'], commandRunner);
     const [worktreeGitDir, worktreeCommon] = await revParse(worktreePath, ['--git-dir', '--git-common-dir'], commandRunner);
@@ -270,8 +276,8 @@ export async function classifyWorktree(
     if (candidateCommon !== common) return { kind: 'foreign' };
     if (candidateGitDir === common) return { kind: 'main' };
     return { kind: 'linked', commonDirectory: common, gitDirectory: candidateGitDir };
-  } catch {
-    return { kind: 'unknown' };
+  } catch (cause) {
+    return { kind: 'unknown', cause };
   }
 }
 

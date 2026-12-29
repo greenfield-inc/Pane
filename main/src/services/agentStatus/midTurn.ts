@@ -44,15 +44,16 @@ export function terminalMidTurn(input: TerminalMidTurnInput, now: number): boole
 
 /**
  * An agent whose turn ended while a command it started still runs. Claude 2.1.335 reports itself as
- * working until that command ends, which a dev server never does. Its footer names the work, and the
- * screen has stopped: a turn animates it throughout.
+ * working until that command ends, which a dev server never does. Require a visible turn end
+ * while the screen is fresh. Otherwise the footer and a still screen suffice.
  */
 export function terminalRestsWithBackgroundWork(
   input: { screenText: string; agentType: CliAgentType | undefined; detection: AgentDetectionResult; screenChangedAt: number | undefined },
   now: number,
 ): boolean {
-  return input.detection.state === 'working' && input.screenChangedAt !== undefined && now - input.screenChangedAt >= SCREEN_FRESH_MS
-    && detectAgentBackgroundWork(input.screenText, input.agentType) !== undefined;
+  if (input.detection.state !== 'working' || input.screenChangedAt === undefined) return false;
+  const screen = now - input.screenChangedAt < SCREEN_FRESH_MS ? 'fresh' : 'still';
+  return detectAgentBackgroundWork(input.screenText, input.agentType, screen) !== undefined;
 }
 
 export interface ChatMidTurnInput {

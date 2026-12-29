@@ -17,7 +17,7 @@ export function paneCommandSignal(): AbortSignal | undefined {
  * A remote call: the Tailscale login of a caller who is not this computer's owner, whether its device
  * is paired Read only or is a pair of glasses, and whether the transport proved it is one of the owner's own computers.
  */
-const remoteInvocation = new AsyncLocalStorage<{ teammate: string | null; readOnly: boolean; glasses: boolean; owner: CallerOwner }>();
+const remoteInvocation = new AsyncLocalStorage<{ teammate: string | null; readOnly: boolean; glasses: boolean; phone: boolean; owner: CallerOwner }>();
 
 const callerInvocation = new AsyncLocalStorage<PaneDaemonCaller>();
 
@@ -30,6 +30,12 @@ const RUNPANE_WAITING_CHANNELS = new Set(['runpane:workspace:wait', 'runpane:pan
 /** The agent's Pane and tab that sent the current request over the control socket; undefined for Pane's own UI. */
 export function paneCommandCaller(): PaneDaemonCaller | undefined {
   return callerInvocation.getStore();
+}
+
+/** Only local UI and transport-identified phone and glasses viewers can answer without an agent caller. */
+export function isProgrammaticPaneCommand(): boolean {
+  const remote = remoteInvocation.getStore();
+  return paneCommandSignal() !== undefined || paneCommandCaller() !== undefined || Boolean(remote && !remote.phone && !remote.glasses);
 }
 
 export function isRemotePaneCommand(): boolean {
@@ -166,8 +172,8 @@ export class PaneCommandRegistry {
   }
 
   /** Provenance is set by the HTTP transport, never by caller-supplied arguments. */
-  invokeRemote(channel: string, args: readonly PaneCommandValue[] = [], from: { teammate?: string | null; readOnly?: boolean; glasses?: boolean; owner?: CallerOwner; caller?: PaneDaemonCaller } = {}): Promise<PaneCommandValue> {
-    const run = () => remoteInvocation.run({ teammate: from.teammate ?? null, readOnly: from.readOnly ?? false, glasses: from.glasses ?? false, owner: from.owner ?? 'unknown' }, () => this.invoke(channel, args));
+  invokeRemote(channel: string, args: readonly PaneCommandValue[] = [], from: { teammate?: string | null; readOnly?: boolean; glasses?: boolean; phone?: boolean; owner?: CallerOwner; caller?: PaneDaemonCaller } = {}): Promise<PaneCommandValue> {
+    const run = () => remoteInvocation.run({ teammate: from.teammate ?? null, readOnly: from.readOnly ?? false, glasses: from.glasses ?? false, phone: from.phone ?? false, owner: from.owner ?? 'unknown' }, () => this.invoke(channel, args));
     return from.caller ? callerInvocation.run(from.caller, run) : run();
   }
 

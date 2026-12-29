@@ -15,8 +15,8 @@ const write = async (file: string, text = '') => {
   await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
   await fs.writeFile(path.join(root, file), text);
 };
-const find = async (query: string, options: { walk?: boolean; limit?: number; fuzzy?: boolean; fresh?: boolean } = {}) =>
-  (await search.search({ storedPath: root, pathResolver: new PathResolver({ path: root }), commandRunner: new CommandRunner({ path: root }), walk: options.walk }, query, options.limit ?? 80, { fuzzy: options.fuzzy, fresh: options.fresh }))
+const find = async (query: string, options: { walk?: boolean; limit?: number; mode?: 'sidebar' | 'literal'; fresh?: boolean } = {}) =>
+  (await search.search({ storedPath: root, pathResolver: new PathResolver({ path: root }), commandRunner: new CommandRunner({ path: root }), walk: options.walk }, query, options.limit ?? 80, options))
     .map(file => file.isDirectory ? `${file.path}/` : file.path);
 
 beforeEach(async () => {
@@ -27,6 +27,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   await fs.rm(base, { recursive: true, force: true });
 });
 
@@ -83,17 +84,57 @@ describe('a worktree', () => {
 
   it('a search box gets only names that hold the text, listed fresh each time', async () => {
     for (const file of ['src/cart.ts', 'src/cxaxrxt.ts']) await write(file);
-    expect(await find('cart', { fuzzy: false, fresh: true })).toEqual(['src/cart.ts']);
+    expect(await find('cart', { mode: 'literal', fresh: true })).toEqual(['src/cart.ts']);
     await write('src/cart-new.ts');
-    expect(await find('cart', { fuzzy: false, fresh: true })).toEqual(['src/cart.ts', 'src/cart-new.ts']);
+    expect(await find('cart', { mode: 'literal', fresh: true })).toEqual(['src/cart.ts', 'src/cart-new.ts']);
   });
 
-  it('answers only the newest of overlapping searches of a folder', async () => {
-    for (let index = 0; index < 3000; index += 1) await write(`many/file-${index}.ts`);
+  it('finds repeated names and ordered path fragments throughout the worktree', async () => {
+    const api = 'src/ProjectA.API/config/appsettings.Development.json';
+    const worker = 'src/Worker/appsettings.json';
+    const web = 'src/WebApp/appsettings.json';
+    for (const file of [api, worker, web, 'src/apiappsettings.txt']) await write(file);
+    const sidebar = (query: string) => find(query, { mode: 'sidebar' });
+    expect(await sidebar('appset')).toEqual([web, worker, api, 'src/apiappsettings.txt']);
+    expect(await sidebar('  API   AppSettings  ')).toEqual([api, 'src/apiappsettings.txt']);
+    expect(await sidebar('API\\appset')).toEqual([api]);
+    expect(await sidebar('./api/appset')).toEqual([api]);
+    expect(await sidebar('prja/cfg/apstdev')).toEqual([api]);
+    expect(await sidebar('missing')).toEqual([]);
+  });
+
+  it('ranks names, then paths, then loose matches, even when the best result comes last', async () => {
+    for (const file of ['a/cxaxrxt.ts', 'b/cartoon.ts', 'c/shoppingCart.ts', 'cart-ui/index.ts', 'z/cart']) await write(file);
+    expect(await find('cart', { mode: 'sidebar' })).toEqual([
+      'z/cart', 'cart-ui/', 'b/cartoon.ts', 'c/shoppingCart.ts', 'cart-ui/index.ts', 'a/cxaxrxt.ts',
+    ]);
+    expect(await find('cart', { mode: 'sidebar', limit: 1 })).toEqual(['z/cart']);
+  });
+
+  it('drops a result superseded during the final file check', async () => {
+    await write('first');
+    await write('second');
+    const stat = fs.stat;
+    let latest: string[] | undefined;
+    vi.spyOn(fs, 'stat').mockImplementationOnce(async file => {
+      latest = await find('second');
+      return stat(file);
+    });
+    expect(await find('first')).toEqual([]);
+    expect(latest).toEqual(['second']);
+  });
+
+  it('shares one large listing, limits results and cancels only within the same search mode', async () => {
+    const files = Array.from({ length: 3000 }, (_, index) => `many/file-${index}.ts`);
+    for (const index of [2, 20, 21, 22, 29]) await write(files[index]);
+    const list = vi.spyOn(CommandRunner.prototype, 'execFile').mockResolvedValue({ stdout: files.join('\0'), stderr: '', exitCode: 0 });
     await find('');
-    const [older, newer] = await Promise.all([find('file-1'), find('file-29')]);
+    const [older, newer, sidebar] = await Promise.all([find('file-1'), find('file-29'), find('many file-2', { mode: 'sidebar', limit: 5 })]);
     expect(older).toEqual([]);
     expect(newer[0]).toBe('many/file-29.ts');
+    expect(sidebar).toHaveLength(5);
+    expect(sidebar[0]).toBe('many/file-2.ts');
+    expect(list).toHaveBeenCalledTimes(1);
   });
 
   it('runs no file-watcher hook', async () => {

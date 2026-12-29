@@ -62,12 +62,14 @@ export interface ExpectedReportTrackerOptions {
   subscribeDelivery?: (listener: (panelId: string) => void) => () => void;
   /** False for a panel that no longer exists; its saved expectation is dropped on load. */
   panelExists?: (panelId: string) => boolean;
+  /** Whether the panel still has its starting message to send. Any other work reserved before a restart was never sent. */
+  startingMessageWaits?: (panelId: string) => boolean;
   log?: (message: string, error: Error) => void;
 }
 
 export class ExpectedReportTracker {
   private readonly expectations = new Map<string, Expectation>();
-  private readonly raising = new Set<string>();
+  private readonly raising = new Map<string, TerminalExpectedReport>();
   /** Ready panels waiting for their background work to end, with the READY that started the wait. */
   private readonly waiting = new Map<string, { entry: RunpaneWorkspaceEntry; timer: ReturnType<typeof setTimeout> }>();
   private readonly unsubscribe: () => void;
@@ -149,13 +151,13 @@ export class ExpectedReportTracker {
     if (!expected || this.raising.has(panelId)) return;
     this.stopWaiting(panelId);
     if (expected.pending || this.fulfilled(panelId, expected)) { this.clear(panelId); return; }
-    this.raising.add(panelId);
+    this.raising.set(panelId, expected);
     try {
       await this.raise({ ...panel, reason: 'exited' }, panelId, expected);
     } catch (error) {
       this.options.log?.('[ExpectedReports] Could not journal the missing report of an exited agent', error instanceof Error ? error : new Error(String(error)));
     } finally {
-      this.raising.delete(panelId);
+      if (this.raising.get(panelId) === expected) this.raising.delete(panelId);
       // Its agent is gone either way: keeping the expectation would refuse every new piece of work.
       if (this.expectations.get(panelId) === expected) this.clear(panelId);
     }
@@ -175,12 +177,17 @@ export class ExpectedReportTracker {
     }
     // Pause stopped the agent mid-work; like its withdrawn Notify cards, the report it owed is dropped.
     if (entry.kind === 'panel.paused') {
-      if (!this.raising.has(panelId)) this.clear(panelId);
+      this.raising.delete(panelId);
+      this.clear(panelId);
       return;
     }
     if (entry.kind !== 'agent.ready' && entry.kind !== 'panel.exited') return;
     const expected = this.expectations.get(panelId);
-    if (!expected || this.raising.has(panelId) || (expected.pending && entry.kind !== 'panel.exited')) return;
+    if (!expected || this.raising.has(panelId)) return;
+    if (expected.pending) {
+      if (entry.kind === 'panel.exited') this.clear(panelId);
+      return;
+    }
     if (entry.kind === 'agent.ready' && this.options.backgroundWork?.(panelId)) {
       this.waitForBackground(panelId, entry);
       return;
@@ -191,13 +198,13 @@ export class ExpectedReportTracker {
   private raiseNow(entry: RunpaneWorkspaceEntry, panelId: string, expected: TerminalExpectedReport): void {
     // One missing report per expectation: the next dispatch arms it again.
     if (this.fulfilled(panelId, expected)) { this.clear(panelId); return; }
-    this.raising.add(panelId);
+    this.raising.set(panelId, expected);
     void this.raise(missingReportSource(entry), panelId, expected)
       .catch(error => {
         this.options.log?.('[ExpectedReports] Could not journal a missing report', asError(error));
         if (!this.disposed && this.expectations.get(panelId) === expected) this.waitForBackground(panelId, entry);
       })
-      .finally(() => this.raising.delete(panelId));
+      .finally(() => { if (this.raising.get(panelId) === expected) this.raising.delete(panelId); });
   }
 
   private async raise(source: MissingReportSource, panelId: string, expected: TerminalExpectedReport): Promise<void> {
@@ -263,7 +270,9 @@ export class ExpectedReportTracker {
       const parsed = decodeBoundary(JSON.parse(fs.readFileSync(this.options.filePath, 'utf8')), expectationsFileSchema);
       for (const [panelId, value] of Object.entries(parsed.expectations)) {
         const expected = decodeOptionalBoundary(value, expectationSchema);
-        if (expected && this.options.panelExists?.(panelId) !== false) this.expectations.set(panelId, expected);
+        if (!expected || this.options.panelExists?.(panelId) === false) continue;
+        if (expected.pending && !this.options.startingMessageWaits?.(panelId)) continue;
+        this.expectations.set(panelId, expected);
       }
     } catch (error) {
       const details = decodeOptionalBoundary(error, boundary.object({ code: boundary.optional(boundary.string) }));

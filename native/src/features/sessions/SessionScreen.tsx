@@ -4,6 +4,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
 import { FloatTop } from '@/features/layout/floating';
+import { useDaemon } from '@/daemon';
 import { useJourneyMark, useScreenJourney } from '@/features/perf/usePerfMarks';
 import { useTheme } from '@/theme';
 import { BottomGap, ErrorState, KeyboardAvoider, SkeletonSwap } from '@/ui';
@@ -13,7 +14,9 @@ import { SessionApprovalsTab } from '../approvals/SessionApprovalsTab';
 import { useSessionFiles } from '../sessionFiles/hooks';
 import { SessionFilesTab } from '../sessionFiles/SessionFilesTab';
 import { sessionApprovalsTabId, sessionFilesTabId } from '../terminal/panels';
+import { focusedTab } from '../terminal/sessionSplit';
 import { TerminalScreen } from '../terminal/TerminalScreen';
+import { useLastTabs } from '../terminal/useLastTabs';
 import { CHAT_LIST, ChatRowsSkeleton } from '../chatTab/ChatTabRows';
 import { PanelTabsSkeleton } from '../terminal/TerminalSkeletons';
 import { TerminalTopBar } from '../terminal/TerminalTopBar';
@@ -24,12 +27,16 @@ import { SessionTopBar, useSessionTop } from './SessionTopBar';
 import { useReadOnOpen } from './useReadAhead';
 
 /**
- * Opens a Session: its workspace pane with the agent chat as the first tab. Until the Session is read,
+ * Opens a Session: its workspace pane with the agent chat as the first tab, on the tab this phone last
+ * showed there unless the route names one. Until the Session is read,
  * which a computer that doesn't answer can hold up for long, a phone's switch already works: the
  * route keeps what was picked, Files and Approvals show by themselves, and the Session then opens on that tab.
  */
 export function SessionScreen() {
-  const { sessionId, panelId } = useLocalSearchParams<{ sessionId: string; panelId?: string }>();
+  const { sessionId, panelId: named } = useLocalSearchParams<{ sessionId: string; panelId?: string }>();
+  const { profile } = useDaemon();
+  const last = useLastTabs(state => state.last[profile.id]?.[sessionId]);
+  const panelId = named ?? (last && focusedTab(last));
   const navigation = useNavigation<{ setParams(params: { panelId: string | undefined }): void }>();
   const theme = useTheme();
   useScreenJourney('session', sessionId);
@@ -54,8 +61,11 @@ export function SessionScreen() {
         <SessionTopBar
           sessionId={sessionId}
           views={[picked]}
-          // No tab named opens the chat.
-          onSegment={segment => navigation.setParams({ panelId: segment === 'files' ? sessionFilesTabId(sessionId) : segment === 'approvals' ? sessionApprovalsTabId(sessionId) : undefined })}
+          onSegment={segment => {
+            // The chat's own tab isn't known yet: with no tab named and none kept, the Session opens on it.
+            if (segment === 'chat') useLastTabs.getState().record(profile.id, sessionId, null);
+            navigation.setParams({ panelId: segment === 'files' ? sessionFilesTabId(sessionId) : segment === 'approvals' ? sessionApprovalsTabId(sessionId) : undefined });
+          }}
         />
       )}
       {picked === 'chat' ? chat : <>{picked === 'files' ? <SessionFilesTab sessionId={sessionId} /> : <SessionApprovalsTab sessionId={sessionId} />}<BottomGap low /></>}
@@ -74,7 +84,6 @@ export function SessionScreen() {
       skeleton={early('session-skeleton', (
         <>
           {wide ? <PanelTabsSkeleton /> : null}
-          {/* A Session opens on its agent chat. */}
           <View testID="session-chat-skeleton" accessible accessibilityLabel="Loading the Session" style={[styles.fill, styles.rows, { backgroundColor: theme.chat.background, paddingTop: CHAT_LIST.top + (wide ? 0 : top) }]}>
             <ChatRowsSkeleton />
           </View>

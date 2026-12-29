@@ -7,8 +7,11 @@ const labels = (url: string, paneId?: string) => linkActions(url, paneId).map(ac
 describe('linkActions', () => {
   it('offers the desktop popover’s three actions for a web link in a Pane', () => {
     expect(labels('https://example.com/docs', 'pane-1')).toEqual(['Open in Pane', 'Open in browser', 'Copy link', 'Share link']);
-    expect(labels('http://localhost:5173/', 'pane-1')).toEqual(['Open in Pane', 'Open in browser', 'Copy link', 'Share link']);
-    expect(labels('file:///Users/you/plan.html', 'pane-1')).toEqual(['Open in Pane', 'Open in browser', 'Copy link', 'Share link']);
+  });
+
+  it('never offers the phone’s browser a page on the computer', () => {
+    expect(labels('http://localhost:5173/', 'pane-1')).toEqual(['Open in Pane', 'Copy link', 'Share link']);
+    expect(labels('file:///Users/you/plan.html')).toEqual(['Copy link', 'Share link']);
   });
 
   it('leaves out Open in Pane outside a Pane', () => {

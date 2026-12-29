@@ -21,7 +21,7 @@ export function PortProbeSettings({ persistence }: { persistence: SettingsPersis
     <SettingRow
       settingId="port-probes"
       label={PROBES_LABEL}
-      description="The Ports list sends HEAD / to each listening port to tell web servers from other listeners. A listener that accepts one connection, such as an OAuth callback or a strict socket test, ends on that check: turn it off, or list its ports below. Unchecked ports are still listed, as tcp."
+      description="Pane sends HEAD / to a listening port to tell web servers from other listeners: to ports its own terminals open at once, and to other programs' ports while a Ports list is open. A listener that accepts one connection, such as a strict socket test, ends on that check: turn it off, or list its ports below. Unchecked ports are still listed, as tcp."
       saveState={persistence.saveStates['port-probes']}
       align="start"
       details={(

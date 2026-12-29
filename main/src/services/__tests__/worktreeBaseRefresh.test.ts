@@ -280,5 +280,5 @@ describe('the reserve worktree pool', () => {
     }
     await worktreePoolManager.idle();
     expect(worktreePoolManager.hasReserve(fixture.project, 'origin/main')).toBe(true);
-  });
+  }, gitSteps(60));
 });

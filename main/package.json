@@ -6,7 +6,7 @@
   "type": "commonjs",
   "scripts": {
     "dev": "tsc -w",
-    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc && npm run bundle:preload && npm run copy:assets && npm run bundle:mcp && npm run bundle:runpane",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && node ../node_modules/@typescript/native/bin/tsc -p tsconfig.build.json && npm run bundle:preload && npm run copy:assets && npm run bundle:mcp && npm run bundle:runpane",
     "headless": "npm run build && electron dist/main/src/daemon/headless.js",
     "bundle:mcp": "node build-mcp-bridge.js",
     "bundle:runpane": "node build-runpane.js && node build-runpane-cli.js",
@@ -19,11 +19,10 @@
     "test:coverage": "vitest --coverage"
   },
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.100.0",
-    "@agentclientprotocol/codex-acp": "2.5.0",
-    "@agentclientprotocol/sdk": "2.0.1",
-    "@greenfieldco/agent-farm": "0.3.5",
-    "@anthropic-ai/sdk": "^0.60.0",
+    "@agentclientprotocol/claude-agent-acp": "0.119.2",
+    "@agentclientprotocol/codex-acp": "2.17.0",
+    "@agentclientprotocol/sdk": "2.16.0",
+    "@greenfieldco/agent-farm": "0.3.6",
     "@lydell/node-pty": "1.2.0-beta.18",
     "@modelcontextprotocol/sdk": "^1.12.1",
     "@xterm/addon-serialize": "^0.14.0",
@@ -36,7 +35,9 @@
     "electron-updater": "^6.6.8",
     "glob": "^11.0.0",
     "js-yaml": "^4.3.2",
+    "koffi": "3.5.1",
     "smol-toml": "1.7.1",
+    "tldts": "7.6.10",
     "ws": "^8.22.0"
   },
   "devDependencies": {

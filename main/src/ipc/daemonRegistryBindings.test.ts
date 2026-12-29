@@ -56,6 +56,8 @@ const PROJECT_CHANNELS = [
 
 const CONFIG_CHANNELS = [
   'remote:pwa-affordances',
+  'remote:host-settings:get',
+  'remote:host-settings:update',
   'remote:settings:update',
   'terminal:get-shell-settings',
   'terminal:set-preferred-shell',
@@ -117,6 +119,7 @@ const PERMISSION_CHANNELS = [
 const FILE_CHANNELS = [
   'file:read',
   'file:read-binary',
+  'file:download',
   'file:exists',
   'file:write',
   'file:close-kept',
@@ -146,6 +149,7 @@ const PANEL_CHANNELS = [
   'panels:open-html-file',
   'panels:create',
   'panels:delete',
+  'terminal:close-check',
   'panels:update',
   'panels:list',
   'panels:set-active',

@@ -27,6 +27,8 @@ export const PANE_UNSNAPSHOTTED_FOLDERS = [
   // Chat tab transcript pages, rebuilt from the agent's own session at every start;
   // the scripted test agent's store exists only in development builds.
   'chat-tabs', 'scripted-agent',
+  // The empty folder agent CLIs run in to name a new worktree.
+  'naming',
   // Agents installed from the ACP Registry: downloads Pane can fetch again from the registry.
   'agent-registry',
   // Live IPC endpoints, and the update operations themselves.

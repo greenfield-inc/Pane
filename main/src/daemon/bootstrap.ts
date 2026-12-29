@@ -1,5 +1,10 @@
 import { prepareNotifyForQuit } from '../ipc/notify';
-import { getChatTabManager } from '../services/chatTabs';
+import { installWindowsPtyJobs } from '../ptyHost/windowsPtyJobs';
+import { getChatAgentCatalog, getChatTabManager } from '../services/chatTabs';
+import { prepareSwitch, switchPrepared } from '../services/chatTabs/switchToChat';
+import { switchPorts } from '../ipc/chatTabs';
+import { readUsageAccounts } from '../services/usage/usageAccounts';
+import { startUsageHandoffs } from '../services/usage/usageHandoffs';
 import { getRunpaneShimState, installRunpaneShimBestEffort, syncAgentFarmShim, writeBrowserShim } from '../services/runpaneShim';
 import { DEFAULT_BROWSER_SETTINGS } from '../../../shared/types/browser';
 import { BUNDLED_MCP_HTTP_MODULE, PaneMcpEndpoint, setPaneMcpEndpoint, type PaneMcpHttpModule } from '../services/paneMcpEndpoint';
@@ -18,6 +23,7 @@ import { ConfigManager } from '../services/configManager';
 import { Logger } from '../utils/logger';
 import { DatabaseService } from '../database/database';
 import { AnalyticsManager } from '../services/analyticsManager';
+import { askEnvironmentOptOut } from '../utils/environmentOptOut';
 import { setPairingAnalytics } from '../services/pairingAnalytics';
 import { SessionManager } from '../services/sessionManager';
 import { ArchiveProgressManager } from '../services/archiveProgressManager';
@@ -85,15 +91,15 @@ import type { FinishedPane } from '../services/machineHealth/finishedPanes';
 import { stopProcessIdentities } from '../services/archiveProcessTracker';
 import type { LevelChange } from '../services/machineHealth/machineHealthService';
 import { paneInactiveSince } from '../services/paneInactivity';
-import { findPrStatusForPane } from '../ipc/runpane';
+import { findPrStatusForPane, paneUnsentInput } from '../ipc/runpane';
 import { protectionOf } from '../services/machineHealth/paneProtections';
-import { fastCheckWorkingDirectory, hasUntrackedWork } from '../services/gitPlumbingCommands';
+import { fastCheckWorkingDirectory, forgetWorktree, hasUntrackedWork, workOnlyHere } from '../services/gitPlumbingCommands';
 import { withArchiveRepositoryLock } from '../services/archiveRepositoryLock';
 import { PaneError } from '../../../shared/paneError';
 import { appScratchDirectory, appScratchRoot } from '../services/archiveRetention';
 import { panePausedMark } from '../../../shared/types/panels';
 import { MACHINE_HEALTH_CHANGED_EVENT, MACHINE_HEALTH_FINISHED_CHANGED_EVENT, MACHINE_HEALTH_INVENTORY_CHANGED_EVENT, MACHINE_HEALTH_RESTART_PROCESS_CHANNEL, MACHINE_HEALTH_STOP_PROCESSES_CHANNEL, type LeakWarning } from '../../../shared/types/machineHealth';
-import type { PaneCommandRegistry } from './commandRegistry';
+import type { PaneCommandRegistry, PaneCommandValue } from './commandRegistry';
 import { syncRemoteTransportForMode } from './remoteTransportStartup';
 import { panelManager } from '../services/panelManager';
 import { pausedMarkOf, type TerminalPanelState } from '../../../shared/types/panels';
@@ -196,6 +202,7 @@ function megabytes(bytes: number | null): string {
 const KEPT_PROCESSES_PREFERENCE = 'machine_health_kept_processes';
 
 export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Promise<PaneDaemonHost> {
+  installWindowsPtyJobs();
   const mode = options.mode ?? 'desktop';
   // First, before anything reads panels: the retention sweep must trim them before they are cached.
   const duties = decideInstanceDuties({
@@ -211,6 +218,8 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
 
   const configManager = new ConfigManager();
   await configManager.initialize();
+  // Asked while the services start, so analytics has its answer by the time there is something to send.
+  void askEnvironmentOptOut(configManager.getPreferredShell());
   readAutoContinueFrom({
     config: () => configManager.getConfig(),
     tabType: panelId => {
@@ -301,11 +310,14 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   if (activeProject) {
     const context = sessionManager.getProjectContextByProjectId(activeProject.id);
     if (context) {
-      await worktreeManager.initializeProject(activeProject.path, activeProject.worktree_folder || undefined, context.pathResolver, context.commandRunner);
+      // Not awaited: it runs git, and the window would wait for that and for the shell's PATH, seconds on a busy computer.
+      worktreeManager.initializeProject(activeProject.path, activeProject.worktree_folder || undefined, context.pathResolver, context.commandRunner)
+        .catch(error => console.error('[Main] Could not prepare the active repository\'s worktree folder:', error));
     }
   }
   // Repositories whose worktree folder predates this hide it from their own git status.
   for (const project of databaseService.getAllProjects()) {
+    if (project.id === activeProject?.id) continue; // Done above; twice at once could write its line twice.
     const context = sessionManager.getProjectContextByProjectId(project.id);
     if (context) void worktreeManager.excludeWorktreeFolder(project.path, project.worktree_folder || undefined, context.pathResolver, context.commandRunner);
   }
@@ -322,7 +334,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     });
   });
   const executionTracker = new ExecutionTracker(sessionManager, gitDiffManager);
-  const worktreeNameGenerator = new WorktreeNameGenerator(configManager);
+  const worktreeNameGenerator = new WorktreeNameGenerator();
   const runCommandManager = new RunCommandManager(databaseService);
   const versionChecker = new VersionChecker(configManager, logger);
   // Terminals launched below find this build's runpane first on PATH.
@@ -423,6 +435,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     paneChatManager,
     gitStatusManager,
   );
+  panelManager.initialSnapshot = id => orchestrationSessionManager.initialSnapshot(id);
   orchestrationSessionManager.liveActivity.start();
   // A terminal lead's restart on a new profile that fails puts its Session back, including one applied after a quit (T-171 PR B).
   orchestrationSessionManager.attachTerminals(hostSessionTerminals());
@@ -487,6 +500,8 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     },
     resolveSessionMembership: sessionId => orchestrationSessionManager.workspaceMembership(sessionId),
   });
+  const inputSubmitted = (panelId: string) => workspaceJournal.inputSubmitted(panelId);
+  terminalPanelManager.on('input-submitted', inputSubmitted);
   for (const session of sessionManager.getAllSessions()) {
     const project = sessionManager.getProjectForSession(session.id);
     workspaceJournal.rememberPane({
@@ -503,7 +518,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     panes: sessionManager,
     gitStatus: gitStatusManager,
     journal: workspaceJournal,
-    onPullRequest: paneId => orchestrationSessionManager.notifyPullRequest(paneId),
+    onPullRequest: paneId => orchestrationSessionManager.notifyPaneOverview(paneId),
     logger,
   });
   orchestrationSessionManager.setPullRequests(paneId => sessionPrMonitor.pullRequestOf(paneId));
@@ -739,6 +754,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     // ask for a read while they are on screen (useListeningPorts).
     watched: () => [remoteTransportController.getServer(), workspaceHost].some(server => server?.hasEventSubscriber('ports:changed')),
     probes: portProbes,
+    awaitsSignIn: (sessionId, port) => terminalPanelManager.printedSignInLinkTo(sessionId, port),
     onChange: snapshot => {
       latestPorts = snapshot;
       publishPorts();
@@ -772,7 +788,10 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     isForwardedPort,
     options.app.getVersion(),
   );
-  registerWorkspaceCommands(commandRegistry, workspaceHost, configManager, options.app.getVersion());
+  registerWorkspaceCommands(commandRegistry, workspaceHost, configManager, options.app.getVersion(), undefined, paneId => {
+    const owner = orchestrationSessionManager.approvalSession(paneId);
+    return owner && sessionWorkspacePath(owner.id);
+  });
   const phonePreviewFiles = createPreviewFiles({
     getPanel: panelId => panelManager.getPanel(panelId),
     resolvePath: async (sessionId, filePath) => decodeBoundary(
@@ -790,9 +809,13 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   const publishPorts = () => {
     if (latestPorts) getPaneEventSink().send('ports:changed', phonePreviews.decorate(latestPorts));
   };
-  commandRegistry.register('ports:list', async () => phonePreviews.decorate(await listeningPortMonitor.refresh()));
+  // `all`: a Ports list is on screen, so programs Pane did not start are probed too.
+  commandRegistry.register('ports:list', async (ask: PaneCommandValue) => phonePreviews.decorate(await listeningPortMonitor.refresh(ask === 'all' ? 'all' : undefined)));
   // A phone opening a web port; its address arrives with the next ports:changed.
-  commandRegistry.register('ports:phone-address', async (port: number) => { await phonePreviews.request(port); });
+  commandRegistry.register('ports:phone-address', async (port: number) => {
+    await listeningPortMonitor.open(port);
+    await phonePreviews.request(port);
+  });
 
   let paneDaemonServer: PaneDaemonServer | null = null;
   // Phone access through Pane's relays (QR pairing); idle until turned on in Remote Access.
@@ -816,7 +839,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       const tailnet = workspaceHost.getTailnet();
       return tailnet && workspaceHost.getAccess().visibility !== 'off' ? { dnsName: tailnet.dnsName, machineName: tailnet.machineName, port: WORKSPACE_HTTPS_PORT } : null;
     },
-  });
+  }, orchestrationSessionManager);
   // A phone with full access may show this Mac's screen (docs/REMOTE_SCREEN.md).
   if (mode === 'desktop' && process.platform === 'darwin') {
     const appearanceArguments = () => buildWindowAppearanceOptions(normalizeAppearance(configManager.getConfig()).appearance, false, {}).additionalArguments;
@@ -932,6 +955,30 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     (message, error) => logger.warn(message, error),
   )));
   sessionTimers.start();
+  const stopHandoffs = services.notifyService && startUsageHandoffs({
+    sessions: orchestrationSessionManager,
+    queue: services.notifyService.queue,
+    settings: () => configManager.getConfig(),
+    alwaysSwitch: async () => { await configManager.updateConfig({ usageLimitMode: 'auto' }); },
+    available: async () => {
+      const installed = await getChatAgentCatalog().entries();
+      return readUsageAccounts().map(account => account.provider).filter(id => installed.some(entry => entry.id === id && entry.installed));
+    },
+    blocked: panelId => terminalPanelManager.getAgentStatus(panelId) === 'blocked',
+    replying: panelId => getChatTabManager().replying(panelId),
+    toChat: async (panelId, conversationId) => {
+      const ports = switchPorts(services, commandRegistry);
+      const prepared = await prepareSwitch(panelId, ports);
+      if (!prepared.conversation.sure || !prepared.conversation.messages || (conversationId && prepared.conversation.id !== conversationId)) {
+        throw new PaneError('SESSION_LIMIT_TRANSCRIPT', 'Pane could not identify the conversation to hand over.', 'Open the terminal and switch to chat manually.');
+      }
+      const chat = await switchPrepared(prepared, ports);
+      if (chat.outcome !== 'known' || chat.terminalKept) {
+        throw new PaneError('SESSION_LIMIT_CHAT', chat.reason ?? 'Check which conversation opened in chat.', 'Open the Session and check its history before switching profiles.');
+      }
+      return chat.panelId;
+    },
+  });
   // Claude check-backs: a clock on the Session row until its agent wakes by itself.
   claudeCheckBacks.on('changed', (panelId: string) => orchestrationSessionManager.notifyCheckBack(panelId));
   void claudeCheckBacks.start().catch(error => logger.warn('[Check-backs] Pane could not listen for Claude check-backs:', error instanceof Error ? error : undefined));
@@ -939,11 +986,12 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     void orchestrationSessionManager.wake({ sessionId }, 'question').catch(() => undefined);
   });
   autoPauser.sync();
-  /** True only when the OS confirms the folder is not there; any other failure cannot tell. */
-  const folderGone = (folder: string) => fs.promises.access(folder).then(
+  const missing = (folder: string) => fs.promises.access(folder).then(
     () => false,
     error => error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR'),
   );
+  /** True only when the OS confirms the folder is not there. Without the folder around it (an unplugged drive), Pane can't tell. */
+  const folderGone = async (folder: string) => await missing(folder) && !await missing(path.dirname(folder));
   const paneProtection = (paneId: string) => protectionOf(paneId, {
     pinned: id => !!databaseService.getSession(id)?.is_favorite,
     focusedPaneId: () => (options.getMainWindow()?.isFocused() ? gitStatusManager.getActiveSessionId() ?? undefined : undefined),
@@ -960,6 +1008,13 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       const status = await fastCheckWorkingDirectory(session.worktree_path, ctx.commandRunner.wslContext);
       if (status.hasModified || status.hasStaged || status.hasConflicts) return true;
       return status.hasUntracked && await hasUntrackedWork(session.worktree_path, ctx.commandRunner);
+    },
+    hasUnsentInput: async id => (await paneUnsentInput(id)).length > 0,
+    workOnlyHere: async id => {
+      const session = databaseService.getSession(id);
+      const ctx = sessionManager.getProjectContext(id);
+      if (!session?.worktree_path || !ctx) throw new Error('No worktree');
+      return await folderGone(ctx.pathResolver.toFileSystem(session.worktree_path)) ? undefined : workOnlyHere(session.worktree_path, ctx.commandRunner);
     },
   });
   const machineCleanup = new CleanupEngine({
@@ -987,8 +1042,8 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       if (!ctx) throw new PaneError('ERR_MACHINE_CLEANUP_NO_PROJECT', 'Pane no longer has this Pane\'s project, so it cannot update git\'s worktree records. Nothing was moved.', 'Remove the folder with git worktree remove from its repository.');
       await withArchiveRepositoryLock(ctx.project.path, ctx.commandRunner, async () => {
         await move();
-        await ctx.commandRunner.execFile('git', ['worktree', 'prune'], ctx.project.path, { silent: true, timeout: 30_000 })
-          .catch(error => logger.warn(`[MachineHealth] git worktree prune failed in ${ctx.project.path}; git drops the record on its next gc.`, error instanceof Error ? error : undefined));
+        await forgetWorktree(item.path, ctx.project.path, ctx.commandRunner)
+          .catch(error => logger.warn(`[MachineHealth] git kept its record of ${item.path} in ${ctx.project.path}; it drops the record on its next gc.`, error instanceof Error ? error : undefined));
       });
     },
     log: message => logger.info(message),
@@ -1175,6 +1230,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     duties,
     async shutdown(): Promise<void> {
       prepareNotifyForQuit();
+      stopHandoffs?.();
       sessionTimers.stop();
       claudeCheckBacks.stop();
       clearInterval(agentMessageTimer);
@@ -1202,6 +1258,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       await claudeCodeManager.killAllProcesses();
       await taskQueue.close();
       sessionWaker?.dispose();
+      terminalPanelManager.off('input-submitted', inputSubmitted);
       workspaceJournal.dispose();
       await permissionIpcServer?.stop();
       remoteHostTailnetMonitor.stop();
@@ -1213,6 +1270,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       if (paneDaemonServer) {
         await paneDaemonServer.stop();
       }
+      await orchestrationSessionManager.flush();
       versionChecker.stopPeriodicCheck();
       logger.close();
     },

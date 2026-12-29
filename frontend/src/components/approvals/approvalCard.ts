@@ -71,7 +71,7 @@ export function replyLine(item: NotifyItem): ReplyLine | null {
   const status = approvalStatus(item);
   switch (reply.state) {
     case 'reading':
-      return { tone: 'muted', text: `${status?.text ?? `${sentenceStart(replyReader(item))} is reading your reply`}…` };
+      return status?.kind === 'reading' ? { tone: 'muted', text: `${status.text}…` } : null;
     case 'answer':
       return { tone: 'success', text: `Taken as your answer${reply.picks?.some(Boolean) ? `: ${reply.picks.map(pick => pick || '—').join(' · ')}, with your note “${reply.text}”` : `: “${reply.text}”`}` };
     // Only a reply an older Pane took as a question.
@@ -80,7 +80,7 @@ export function replyLine(item: NotifyItem): ReplyLine | null {
     case 'sent':
       return { tone: 'success', text: `Sent to ${reply.reader?.name ?? item.source.agent}` };
     case 'unread':
-      return { tone: 'warning', text: 'No agent can read replies right now. You can still pick an option.' };
+      return status?.kind === 'unread' ? { tone: 'warning', text: 'No agent can read replies right now. You can still pick an option.' } : null;
   }
 }
 
@@ -214,25 +214,26 @@ export function bridgedFrom(item: NotifyItem, chatPanelId: string | undefined): 
   return chatPanelId !== undefined && item.source.panelId === chatPanelId && Boolean(item.replyIsAnswer || item.optionsOnly || item.agentPrompt);
 }
 
-/**
- * The chat's status line after a send (P7, D-344): the Session's approval the person replied to
- * most recently, while its reply is being read, asked about or came back ready again, or once it
- * was taken as the answer (until the person dismisses it).
- */
 /** The key ReplyStatusLine dismisses a line by: the reply, or the ready-again version. */
 export function statusKey(item: NotifyItem): string {
   return item.reply?.id ?? `ready:${item.id}:${item.readyAgain ?? ''}`;
 }
 
-export function latestReplied(items: readonly NotifyItem[], sessionId: string, dismissed: ReadonlySet<string>): NotifyItem | undefined {
+/**
+ * The chat's status line after a send (P7, D-344): the Session's approval the person replied to
+ * most recently, while its reply is being read, asked about or came back ready again, or once it
+ * was taken as the answer. A Dismiss (item id → its `statusKey`) hides the line until a newer
+ * reply or ready-again comes: it never hands the line to an older approval (#1944).
+ */
+export function latestReplied(items: readonly NotifyItem[], sessionId: string, dismissed: Readonly<Record<string, string>> = {}): NotifyItem | undefined {
   // An --update clears the reply it answers, so a ready-again approval is found by readyAgain alone.
-  const key = statusKey;
-  return items
-    .filter(item => (item.reply || item.readyAgain !== undefined) && !dismissed.has(key(item))
+  const newest = items
+    .filter(item => (item.reply || item.readyAgain !== undefined)
       && (item.source.session?.id === sessionId || (item.connected?.kind === 'session' && item.connected.id === sessionId))
       && ((item.state === 'waiting' && (item.reply?.state === 'reading' || item.reply?.state === 'question' || item.reply?.state === 'unread' || item.readyAgain !== undefined))
         || (item.state === 'answered' && item.reply?.state === 'answer')))
     .sort((a, b) => (b.readyAgain ?? b.reply?.at ?? 0) - (a.readyAgain ?? a.reply?.at ?? 0))[0];
+  return newest && dismissed[newest.id] !== statusKey(newest) ? newest : undefined;
 }
 
 /** "3 references": the card's links. */

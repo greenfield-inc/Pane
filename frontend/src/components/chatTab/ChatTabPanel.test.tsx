@@ -3,7 +3,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { chatTabViewer } from '../../../../shared/chatTabViewer';
-import type { ChatTabClient, ChatTabSend, ChatTabView } from '../../../../shared/types/chatTab';
+import type { ChatTabClient, ChatTabEvent, ChatTabSend, ChatTabView } from '../../../../shared/types/chatTab';
+import { controllerTargetFor } from '../../controller/controllerTargets';
 import ChatTabPanel from './ChatTabPanel';
 
 let root: Root;
@@ -30,13 +31,16 @@ async function mount(draft = '', options: { canAttachImages?: boolean; status?: 
   if (initialSuggestion !== undefined) view.promptSuggestion = initialSuggestion;
   const send = vi.fn(async (_panelId: string, request: ChatTabSend) => ({ operationId: request.operationId, state: 'accepted' as const, generation: 1, fingerprint: 'fp' }));
   const stateListeners = new Set<(next: ChatTabView) => void>();
+  const eventListeners = new Set<(event: ChatTabEvent) => void>();
   let deferredGet: (() => Promise<ChatTabView>) | undefined;
   const unused = async (): Promise<never> => { throw new Error('Unexpected chat action'); };
+  const editMessage = vi.fn(async (_id: string, _generation: number, _message: string, _text: string) => {});
   const client: ChatTabClient = {
+    editMessage,
     get: async () => (deferredGet ? deferredGet() : { ...view }),
     agents: async () => [],
     onState: callback => { stateListeners.add(callback); return () => { stateListeners.delete(callback); }; },
-    onEvent: () => () => {},
+    onEvent: callback => { eventListeners.add(callback); return () => { eventListeners.delete(callback); }; },
     send,
     history: unused, receipt: unused, unqueue: unused, sendNow: unused, editQueued: unused, clear: unused, stopTask: unused,
     configure: unused, cancel: unused, permission: unused, answer: unused, restart: unused, signIn: unused,
@@ -64,8 +68,63 @@ async function mount(draft = '', options: { canAttachImages?: boolean; status?: 
     act(() => { box.dispatchEvent(event); });
     return event.defaultPrevented;
   };
-  return { client, view, viewer, box, press, send, emitState, deferNextGet };
+  const emitEvent = (event: ChatTabEvent) => eventListeners.forEach(listener => listener(event));
+  return { client, view, viewer, box, press, send, editMessage, emitState, emitEvent, deferNextGet };
 }
+
+it('offers edits only at idle fork points and keeps both drafts when the agent refuses', async () => {
+  const { editMessage, view, viewer, box, send, emitState } = await mount('Unsent draft');
+  view.transcript!.messages = [
+    { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'No fork here' }] },
+    { id: 'u2', role: 'user', editable: true, parts: [{ type: 'text', text: 'Original question' }] },
+  ];
+  await act(async () => viewer.refresh());
+  const buttons = () => document.querySelectorAll<HTMLButtonElement>('button[aria-label="Edit and continue"]');
+  expect(buttons()).toHaveLength(0);
+  view.canEditMessages = true;
+  emitState();
+  expect(buttons()).toHaveLength(1);
+  view.status = 'working';
+  emitState();
+  expect(buttons()).toHaveLength(0);
+  view.status = 'idle';
+  emitState();
+  act(() => buttons()[0].click());
+  const dialog = document.querySelector('dialog[aria-label="Edit and continue"]')!;
+  const input = dialog.querySelector('textarea')!;
+  expect(input.value).toBe('Original question');
+  expect(dialog.textContent).toContain('Files stay as they are');
+  expect(dialog.textContent).toContain('Use /resume to reopen the original, including later messages');
+  expect(editMessage).not.toHaveBeenCalled();
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'New question');
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  });
+  const submit = dialog.querySelectorAll('button')[1];
+  editMessage.mockRejectedValueOnce(new Error('Cannot fork here'));
+  await act(async () => submit.click());
+  expect(dialog.textContent).toContain('Cannot fork here');
+  expect(input.value).toBe('New question');
+  expect(box.value).toBe('Unsent draft');
+  await act(async () => submit.click());
+  expect(editMessage).toHaveBeenLastCalledWith('chat', 1, 'u2', 'New question');
+  expect(dialog.isConnected).toBe(false);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('shows a streamed reply in order while keeping the next draft ready to send', async () => {
+  const { box, view, emitState, emitEvent } = await mount('Next question', { status: 'working' });
+  await act(async () => {
+    for (const [index, text] of ['Read ', 'the ', '**report**.'].entries()) {
+      emitEvent({ panelId: 'chat', generation: 1, revision: index + 1, index: 0,
+        change: { type: 'append', id: 'answer', role: 'assistant', part: { type: 'text', text } } });
+    }
+    view.status = 'idle';
+    emitState();
+  });
+  expect(document.querySelector('[aria-label="Conversation messages"]')?.textContent).toContain('Read the report.');
+  expect(box.value).toBe('Next question');
+});
 
 it.each(['Tab', 'ArrowRight', 'tap'])('fills the editable draft with %s and never sends it', async key => {
   const { box, viewer, press, send } = await mount();
@@ -108,6 +167,25 @@ it('keeps a restored draft intact and hides the prediction as soon as the user t
   type('a');
   expect(chip()).toBeNull();
   expect(viewer.snapshot().draft).toBe('a');
+});
+
+it('adds words dictated for a chat that has left the screen to what was typed there since', async () => {
+  const { client, viewer } = await mount();
+  const dictatedInto = controllerTargetFor('chat')!;
+  const show = () => act(async () => root.render(<ChatTabPanel panelId="chat" client={client} />));
+  const leave = () => act(async () => root.render(null));
+  const box = () => document.querySelector('textarea')!;
+  await leave();
+  await show();
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box(), 'Fix');
+    box().dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+  });
+  await leave();
+  act(() => dictatedInto.insertText('the login test'));
+  expect(viewer.snapshot().draft).toBe('Fix the login test');
+  await show();
+  expect(box().value).toBe('Fix the login test');
 });
 
 it('hides the prediction while delivery is uncertain or the agent is busy', async () => {

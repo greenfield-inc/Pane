@@ -7,15 +7,15 @@ import type { SessionRuntimes } from '@shared/types/orchestrationSession';
 import { modelChoice } from './modelChoice';
 import type { MachineRead } from './sessionOptions';
 
-const claude: SessionChoice = { key: 'agent:claude', group: 'agents', label: 'Claude', detail: 'Opus 5.5 · nothing added', agent: 'claude' };
-const codex: SessionChoice = { key: 'agent:codex', group: 'agents', label: 'Codex', detail: 'GPT-6 Astra · nothing added', agent: 'codex' };
+const claude: SessionChoice = { key: 'agent:claude', group: 'agents', label: 'Claude', detail: 'Opus 5.6 · nothing added', agent: 'claude' };
+const codex: SessionChoice = { key: 'agent:codex', group: 'agents', label: 'Codex', detail: 'GPT-6.3 Astra · nothing added', agent: 'codex' };
 const cursor: SessionChoice = { key: 'other:cursor', group: 'other', label: 'Cursor', detail: 'Starts directly', agent: 'cursor' };
 const orchestrator: SessionChoice = { key: 'profile:greenfield/orchestrator', group: 'profiles', label: 'Orchestrator', detail: 'greenfield/orchestrator · Claude', agent: 'claude', profileRef: 'greenfield/orchestrator' };
 const writer: SessionChoice = { key: 'profile:acme/writer', group: 'profiles', label: 'Writer', detail: 'acme/writer · Claude', agent: 'claude', profileRef: 'acme/writer' };
 
 const profiles: AgentFarmProfileEntry[] = [
   { ref: 'greenfield/orchestrator', plugin: 'greenfield', version: '1', harness: 'claude', hidden: false, defaultVariant: 'claude',
-    variants: [{ name: 'claude', model: 'claude-opus-5-5', effort: 'high' }, { name: 'codex', model: 'gpt-6-astra', effort: 'high' }] },
+    variants: [{ name: 'claude', model: 'claude-opus-5-6', effort: 'high' }, { name: 'codex', model: 'gpt-6.3-astra', effort: 'high' }] },
   { ref: 'acme/writer', plugin: 'acme', version: '1', harness: 'claude', hidden: false, model: 'claude-sonnet-5-5' },
 ];
 
@@ -32,11 +32,11 @@ const pick = (to: SessionChoice, change: Partial<Parameters<typeof modelChoice>[
 describe('the model New Session starts with', () => {
   it('offers the computer\'s list for Claude, starting on the default, and sends nothing until one is picked', () => {
     const made = pick(claude);
-    expect(made).toMatchObject({ kind: 'agent', label: 'Opus 5.5', input: {} });
+    expect(made).toMatchObject({ kind: 'agent', label: 'Opus 5.6', input: {} });
     // The default is checked, not the model the computer's last chat happened to use.
     expect(made.kind === 'agent' && made.controls?.model?.currentValue).toBe('default');
     expect(made.kind === 'agent' && made.controls?.effort?.currentValue).toBe('');    // Without a Default entry, the one named as Pane's own Claude profile's model is.
-    const named = { ...claudeChoices.model, options: [{ value: 'opus', name: 'Opus 5.5' }, { value: 'sonnet', name: 'Sonnet 5.5 (recommended)' }] };
+    const named = { ...claudeChoices.model, options: [{ value: 'opus', name: 'Opus 5.6' }, { value: 'sonnet', name: 'Sonnet 5.5 (recommended)' }] };
     const plain = pick(claude, { runtimes: { data: { distributions: [], chatTabs: true, chatChoices: { claude: { model: named } } } } });
     expect(plain.kind === 'agent' && plain.controls?.model?.currentValue).toBe('opus');
   });
@@ -51,19 +51,19 @@ describe('the model New Session starts with', () => {
   });
 
   it('leaves out a remembered choice this computer doesn\'t offer', () => {
-    expect(pick(claude, { remembered: { models: { claude: { model: 'opus-9', effort: 'low' } } } })).toMatchObject({ label: 'Opus 5.5 · Low', input: { effort: 'low' } });
+    expect(pick(claude, { remembered: { models: { claude: { model: 'opus-9', effort: 'low' } } } })).toMatchObject({ label: 'Opus 5.6 · Low', input: { effort: 'low' } });
   });
 
   it('shows the default on a computer whose Pane can\'t take a model yet, says to update it there, and sends none', () => {
     const made = pick(claude, { runtimes: older, remembered: { models: { claude: { model: 'sonnet' } } } });
-    expect(made).toMatchObject({ kind: 'agent', label: 'Opus 5.5', input: {} });
+    expect(made).toMatchObject({ kind: 'agent', label: 'Opus 5.6', input: {} });
     expect(made).not.toHaveProperty('controls');
     expect(made.kind === 'agent' && made.note).toContain('Update Pane on Mac mini');
   });
 
   it('shows the default for an agent that hasn\'t run a chat there yet, and the Session still starts', () => {
     const made = pick(codex);
-    expect(made).toMatchObject({ kind: 'agent', label: 'GPT-6 Astra', input: {} });
+    expect(made).toMatchObject({ kind: 'agent', label: 'GPT-6.3 Astra', input: {} });
     expect(made).not.toHaveProperty('controls');
     expect(made.kind === 'agent' && made.note).toContain('once a Codex chat has run on Mac mini');
   });
@@ -77,9 +77,9 @@ describe('the model New Session starts with', () => {
   });
 
   it('offers a profile\'s variants, and starts a picked one by name, letting the profile pick its agent', () => {
-    expect(pick(orchestrator)).toMatchObject({ kind: 'variants', label: 'Opus 5.5 · High', selected: 'claude', input: {} });
+    expect(pick(orchestrator)).toMatchObject({ kind: 'variants', label: 'Opus 5.6 · High', selected: 'claude', input: {} });
     const made = pick(orchestrator, { remembered: { variants: { 'greenfield/orchestrator': 'codex' } } });
-    expect(made).toMatchObject({ kind: 'variants', label: 'GPT-6 Astra · High', selected: 'codex', input: { agent: undefined, agentProfile: 'greenfield/orchestrator:codex' } });
+    expect(made).toMatchObject({ kind: 'variants', label: 'GPT-6.3 Astra · High', selected: 'codex', input: { agent: undefined, agentProfile: 'greenfield/orchestrator:codex' } });
     // Without a computer that takes a model, variants still work: they are part of the profile.
     expect(pick(orchestrator, { runtimes: older, remembered: { variants: { 'greenfield/orchestrator': 'codex' } } })).toMatchObject({ input: { agentProfile: 'greenfield/orchestrator:codex' } });
   });

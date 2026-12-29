@@ -3,20 +3,20 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 import type { SessionFile } from '@shared/types/sessionFiles';
 
-import { draw, textOf, type Drawn } from '@/testing/miniReact';
+import { draw, miniReact, textOf, type Drawn } from '@/testing/miniReact';
 
 const phone = vi.hoisted(() => ({
-  files: [] as unknown[], wide: false, doc: undefined as unknown, live: true, readOnly: false, fontScale: 1, steps: [] as unknown[],
+  files: [] as unknown[], wide: false, doc: undefined as unknown, live: true, readOnly: false, fontScale: 1, steps: [] as unknown[], pageError: null as Error | null,
 }));
 const here = { id: 'h', label: 'Studio' };
 
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
 vi.mock('react-native', () => ({
-  BackHandler: {}, Image: 'Image', Platform: { OS: 'ios' }, Pressable: 'Pressable', ScrollView: 'ScrollView', View: 'View',
+  BackHandler: { addEventListener: () => ({ remove: () => undefined }) }, Image: 'Image', Platform: { OS: 'ios' }, Pressable: 'Pressable', ScrollView: 'ScrollView', View: 'View',
   useWindowDimensions: () => ({ fontScale: phone.fontScale }), StyleSheet: { create: <T>(styles: T) => styles, absoluteFill: 'absoluteFill', hairlineWidth: 1 },
 }));
 vi.mock('expo-linking', () => ({}));
-vi.mock('expo-router', () => ({ router: { dismissTo: () => phone.steps.push('leave') }, Stack: { Screen: 'StackScreen' }, useIsFocused: () => true }));
+vi.mock('expo-router', () => ({ useNavigationContainerRef: () => ({ getRootState: () => undefined }), router: { dismissTo: () => phone.steps.push('leave') }, Stack: { Screen: 'StackScreen' }, useIsFocused: () => true }));
 vi.mock('expo-status-bar', () => ({ StatusBar: 'StatusBar' }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 40, bottom: 0 }) }));
 vi.mock('react-native-webview', () => ({ WebView: 'WebView' }));
@@ -30,6 +30,7 @@ vi.mock('../approvals/QuestionsPart', () => ({ dictatesReply: () => false }));
 vi.mock('../notify/replyDrafts', () => ({}));
 vi.mock('@/features/browser/browserPage', () => ({ browserPage: () => ({ kind: 'loading' }) }));
 vi.mock('@/features/browser/usePorts', () => ({ usePorts: () => null }));
+vi.mock('@/features/browser/useHostPage', () => ({ useHostPage: () => ({ page: { kind: 'loading', address: 'localhost:5173' }, read: {}, addressError: phone.pageError }) }));
 vi.mock('@/features/files/FileViewer', () => ({ MarkdownView: 'MarkdownView' }));
 vi.mock('@/features/files/ZoomableImage', () => ({ ZoomableImage: 'ZoomableImage' }));
 vi.mock('@/features/controller/Focusable', () => ({ Focusable: 'Focusable' }));
@@ -66,11 +67,27 @@ const viewer = (shown: SessionFile) => {
   return draw(createElement(FileViewerScreen, { sessionId: 's1', file: fileKey(shown) }));
 };
 
-beforeEach(() => Object.assign(phone, { wide: false, doc: { kind: 'text', text: 'hi' }, live: true, readOnly: false, fontScale: 1, steps: [] }));
+beforeEach(() => Object.assign(phone, { wide: false, doc: { kind: 'text', text: 'hi' }, live: true, readOnly: false, fontScale: 1, steps: [], pageError: null }));
 
 it('puts the file in the message box and goes to it', () => {
   // SAFETY: the button's onPress takes nothing here.
   (byId(viewer(file()), 'viewer-ask')?.props.onPress as () => void)();
+  expect(phone.steps).toEqual([expect.objectContaining({ focus: true }), 'leave']);
+});
+
+it('keeps Share and Ask about it at full size, and leaves the rest under the file', () => {
+  // SAFETY: these buttons' onPress takes nothing here.
+  const press = (drawn: Drawn[], testID: string) => (byId(drawn, testID)?.props.onPress as () => void)();
+  phone.files = [file()];
+  const screen = miniReact.create();
+  const render = () => draw(miniReact.render(screen, () => FileViewerScreen({ sessionId: 's1', file: fileKey(file()) })));
+  // The first draw notes the open file, the second shows it.
+  render();
+  press(render(), 'viewer-full');
+  const full = render();
+  expect(byId(full, 'viewer-close-full')).toBeDefined();
+  expect(['viewer-share', 'viewer-ask', 'viewer-full', 'viewer-open-on-computer'].filter(id => byId(full, id))).toEqual(['viewer-share', 'viewer-ask']);
+  press(full, 'viewer-ask');
   expect(phone.steps).toEqual([expect.objectContaining({ focus: true }), 'leave']);
 });
 
@@ -128,6 +145,14 @@ it('opens on the computer only a file that is there, and not from a phone that o
   expect(opens({ elsewhere: true, machine: 'mini' })).toBe(false);
   phone.readOnly = true;
   expect(opens({})).toBe(false);
+});
+
+it('never offers the phone’s browser a page on the computer, and says why one didn’t load', () => {
+  const page = (url: string) => viewer(file({ path: undefined, url }));
+  expect(byId(page('https://example.com/'), 'viewer-external')).toBeDefined();
+  expect(byId(page('http://localhost:5173/'), 'viewer-external')).toBeUndefined();
+  phone.pageError = new Error('No address');
+  expect(page('http://localhost:5173/').find(element => element.props.testID === 'linked-doc-error')?.props.error).toBe(phone.pageError);
 });
 
 it('gives the status bar light icons on the phone, and the theme’s background beside the docked Home', () => {

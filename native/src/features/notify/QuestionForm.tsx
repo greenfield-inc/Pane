@@ -8,7 +8,7 @@ import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { Icon, Text, TextField } from '@/ui';
 
 import { useApprovalReply } from './replyDrafts';
-import { leaseLengthText, replyStatus, revisionNote, type ReplyTone } from './notifyQuestions';
+import { leaseLengthText, replyStatus, type ReplyTone } from './notifyQuestions';
 import { summaryItemId } from '@/features/approvals/approvals';
 import { ReplyBox } from '@/features/approvals/ReplyBox';
 import { useReplyUploads } from '@/features/approvals/ReplyUploads';
@@ -242,22 +242,6 @@ export function ReplyStatusLines({ item }: { item: NotifyItem }) {
   );
 }
 
-/** A revised approval's What changed: the person's question and the asker's lines, as text. */
-export function RevisionLines({ item }: { item: NotifyItem }) {
-  const theme = useTheme();
-  const note = revisionNote(item);
-  if (!note) return null;
-  return (
-    <View testID="notify-revision" style={[styles.block, styles.revision, { borderRadius: theme.radius.lg, borderColor: theme.colors.border, backgroundColor: theme.colors.surfaceRaised }]}>
-      <Text variant="caption" tone="muted">{`v${note.version} · What changed · ${note.by}`}</Text>
-      {note.asked ? <Text testID="notify-revision-asked" variant="footnote" tone="secondary" selectable>{`You asked: “${note.asked}”`}</Text> : null}
-      {note.whatChanged.map((line, index) => (
-        <Text key={`${index}:${line}`} testID="notify-revision-line" variant="footnote" selectable>{`• ${line}`}</Text>
-      ))}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   bold: { fontWeight: '600' },
@@ -272,6 +256,5 @@ const styles = StyleSheet.create({
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 12, borderWidth: 1 },
   replyStatus: { gap: 2 },
-  revision: { gap: 4 },
   leaseRows: { gap: 4 },
 });

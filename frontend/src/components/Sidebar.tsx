@@ -1,6 +1,7 @@
 import { ReadOnlyPill } from './machines/ReadOnlyPill';
 import { isReadOnlyHost, useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { useActiveMachineStore } from '../stores/activeMachineStore';
+import { clearSidebarRowSelection } from '../hooks/useRowSelection';
 import { NewDialog } from './NewDialog';
 import { onOpenNewDialogRequest } from '../utils/openNewDialog';
 import { onOpenNewPaneRequest, onOpenNewSessionRequest } from '../utils/openNewSession';
@@ -138,7 +139,6 @@ interface SidebarProps {
   /** Opens Remote Access with this Tailscale machine's password field. */
   onMachinePasswordRequest: (machineName: string) => void;
   width: number;
-  onResize: (e: React.MouseEvent) => void;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
   /** Title-bar slot the toggle and menu render into; null keeps them in the sidebar header. */
@@ -167,7 +167,7 @@ const HelpCircleIcon = ({ className }: { className?: string }) => (
   </svg>
 );
 
-export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRemoteSettingsClick, onMachinePasswordRequest, width, onResize, collapsed, onToggleCollapse, titleBarControlsSlot, onHelpClick, onShortcutsClick, onDocsClick, onFeedbackClick, onDiscordClick, onUpdateAvailableClick }: SidebarProps) {
+export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRemoteSettingsClick, onMachinePasswordRequest, width, collapsed, onToggleCollapse, titleBarControlsSlot, onHelpClick, onShortcutsClick, onDocsClick, onFeedbackClick, onDiscordClick, onUpdateAvailableClick }: SidebarProps) {
   // Five icons and Home share the bottom row; below 240 px they shrink so Home keeps its icon.
   const footerIconSize = width < 240 ? 'h-7 w-7' : 'h-8 w-8';
   const footerIconClassName = `pane-press inline-flex ${footerIconSize} flex-shrink-0 items-center justify-center rounded-md text-text-tertiary hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle`;
@@ -334,7 +334,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
     void selectMachine(next).then((outcome) => {
       if (outcome.ok) return;
       if (outcome.needsPassword) onMachinePasswordRequest(next.name);
-      else showActionError(`Could not switch to ${next.name}`, outcome.error);
+      else if (!outcome.cancelled) showActionError(`Could not switch to ${next.name}`, outcome.error);
     });
   }, [allMachines, machines, onMachinePasswordRequest, selectMachine, setAllMachines]);
   useHotkey({
@@ -402,6 +402,15 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
   const [newDialogMode, setNewDialogMode] = useState<'session' | 'pane' | undefined>(undefined);
   // A project's + (Profiles on): Create New as a Pane in that project.
   const [newDialogProjectId, setNewDialogProjectId] = useState<number | undefined>(undefined);
+  const [newDialogRequest, setNewDialogRequest] = useState(0);
+  /** Every way into New says what it asks for, so nothing is left over from the last time it was open. */
+  const openNew = useCallback(({ mode, projectId }: { mode?: 'session' | 'pane'; projectId?: number } = {}) => {
+    clearSidebarRowSelection();
+    setNewDialogMode(mode);
+    setNewDialogProjectId(projectId);
+    setNewDialogRequest(count => count + 1);
+    setShowNewDialog(true);
+  }, []);
   const [compactSessionMenu, setCompactSessionMenu] = useState<CompactSessionMenuState | null>(null);
   const activeProjectId = useNavigationStore((state) => state.activeProjectId);
   const activeView = useNavigationStore((state) => state.activeView);
@@ -434,7 +443,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
   }, [loadOrchestrationSessions]);
 
   // Home's Get Started "New" opens this same dialog.
-  useEffect(() => onOpenNewDialogRequest(() => { if (!isReadOnlyHost()) setShowNewDialog(true); }), []);
+  useEffect(() => onOpenNewDialogRequest(() => { if (!isReadOnlyHost()) openNew(); }), [openNew]);
   // New and a group's page each cover the main area, so opening one closes the other.
   const groupPageOpen = useSessionGroupsStore(state => state.pageGroupId !== null);
   useEffect(() => { if (showNewDialog) useSessionGroupsStore.getState().openPage(null); }, [showNewDialog]);
@@ -443,15 +452,12 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
     if (isReadOnlyHost()) return;
     // Profiles off, the Sessions list's own dialog answers; All machines has no such list.
     if (!isProfilesEnabled(useConfigStore.getState().config) && !isAllMachinesOn(useAllMachinesStore.getState())) return;
-    setNewDialogMode('session');
-    setShowNewDialog(true);
-  }), []);
+    openNew({ mode: 'session' });
+  }), [openNew]);
   useEffect(() => onOpenNewPaneRequest(projectId => {
     if (!isProfilesEnabled(useConfigStore.getState().config)) return;
-    setNewDialogMode('pane');
-    setNewDialogProjectId(projectId);
-    setShowNewDialog(true);
-  }), []);
+    openNew({ mode: 'pane', projectId });
+  }), [openNew]);
   // Profiles on, New is a page in the main area: a maximized sidebar gives the main area back to show it (#1809 F-6).
   useEffect(() => {
     if (showNewDialog && profilesRailOn && maximized) setMaximizedRegion(null);
@@ -481,13 +487,21 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
   // Fetch projects for collapsed sidebar rendering and always-mounted session hotkeys.
   useEffect(() => {
     loadProjects();
+    const unsubscribe = window.electronAPI.events.onSessionCreated(session => {
+      if (session.isMainRepo) void loadProjects();
+    });
     window.addEventListener('project-changed', loadProjects);
     window.addEventListener('project-sessions-refresh', loadProjects);
     return () => {
+      unsubscribe();
       window.removeEventListener('project-changed', loadProjects);
       window.removeEventListener('project-sessions-refresh', loadProjects);
     };
   }, [loadProjects]);
+
+  useEffect(() => window.electronAPI.events.onSessionDeleted(({ id }) => {
+    if (projects.some(project => project.mainSessionId === id)) void loadProjects();
+  }), [projects, loadProjects]);
 
   const activeProject = useMemo(() => {
     if (activeProjectId) return projects.find(p => p.id === activeProjectId);
@@ -681,6 +695,22 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
     </>
   );
 
+  const openPaneProjectId = sessions.find(session => session.id === useSessionStore.getState().activeSessionId)?.projectId;
+  const newDialog = showNewDialog && (
+    <NewDialog
+      key={newDialogProjectId ?? 'new'}
+      projects={projects}
+      // A repository's own view comes first: until its Pane loads, the open Pane is still the last one's.
+      defaultProjectId={newDialogProjectId ?? activeProjectId ?? openPaneProjectId ?? activeProject?.id}
+      fromProject={newDialogProjectId !== undefined}
+      machines={machines}
+      onSwitchMachine={selectMachine}
+      initialMode={newDialogMode}
+      request={newDialogRequest}
+      onClose={() => setShowNewDialog(false)}
+    />
+  );
+
   if (collapsed) {
     return (
       <>
@@ -710,7 +740,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
               <button type="button" data-compact-rail-item aria-label="Search" onClick={openSearch} className={`${COMPACT_RAIL_BUTTON} ${COMPACT_RAIL_IDLE}`}><Search className="h-4 w-4" /></button>
             </Tooltip>
             <Tooltip content="New" side="right">
-              <button type="button" data-compact-rail-item aria-label="New" onClick={() => setShowNewDialog(true)} className={`${allMachines ? '' : 'needs-full-access '}${COMPACT_RAIL_BUTTON} ${COMPACT_RAIL_IDLE}`}><Plus className="h-4 w-4" /></button>
+              <button type="button" data-compact-rail-item aria-label="New" onClick={() => openNew()} className={`${allMachines ? '' : 'needs-full-access '}${COMPACT_RAIL_BUTTON} ${COMPACT_RAIL_IDLE}`}><Plus className="h-4 w-4" /></button>
             </Tooltip>
             {showRemoteDesktopLink && (
               <Tooltip content={REMOTE_DESKTOP_TOOLTIP} side="right">
@@ -1005,7 +1035,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
           </div>
         </div>
 
-        {showNewDialog && <NewDialog key={newDialogProjectId ?? 'new'} projects={projects} defaultProjectId={newDialogProjectId ?? sessions.find(session => session.id === useSessionStore.getState().activeSessionId)?.projectId ?? activeProject?.id} fromProject={newDialogProjectId !== undefined} machines={machines} onSwitchMachine={selectMachine} initialMode={newDialogMode} onClose={() => { setShowNewDialog(false); setNewDialogMode(undefined); setNewDialogProjectId(undefined); }} />}
+        {newDialog}
 
         <CompactSessionMenu
           menu={compactSessionMenu}
@@ -1024,19 +1054,9 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
         data-testid="sidebar"
         data-pane-part="sidebar"
         data-focus-region="sidebar"
-        className={`pane-sidebar-shell${allMachines ? ' pane-sidebar-roomy' : ''} bg-surface-secondary text-text-primary h-full flex flex-col relative flex-shrink-0`}
+        className={`pane-sidebar-shell${allMachines ? ' pane-sidebar-roomy' : ''} bg-surface-secondary text-text-primary h-full max-w-full flex flex-col relative flex-shrink-0`}
         style={{ width: maximized ? '100%' : `${width}px` }}
       >
-        {/* Resize handle */}
-        <div
-          className="absolute top-0 right-0 w-1 h-full cursor-col-resize group z-10"
-          onMouseDown={onResize}
-        >
-          {/* Visual indicator: the theme's border-hover tone, not the accent */}
-          <div className="absolute inset-0 group-hover:bg-border-hover group-active:bg-border-hover" />
-          {/* Larger grab area */}
-          <div className="absolute -left-2 -right-2 top-0 bottom-0" />
-        </div>
         {maximized && (
           <div className="absolute right-2 top-1 z-20">
             <RestoreRegionButton onRestore={() => setMaximizedRegion(null)} />
@@ -1068,7 +1088,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
           type="button"
           data-sidebar-item
           data-sidebar-key="new"
-          onClick={() => setShowNewDialog(true)}
+          onClick={() => openNew()}
           // Profiles on, New is a page in the main area (T-63 round 6): the row reads as where you are.
           aria-current={showNewDialog && profilesRailOn ? 'page' : undefined}
           className={`${allMachines ? '' : 'needs-full-access '}mx-2 mt-1 flex h-[var(--pane-sidebar-row-height,1.75rem)] flex-shrink-0 items-center gap-2 rounded-md px-2 text-[length:var(--pane-sidebar-row-text,13px)] font-medium hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-interactive ${showNewDialog && profilesRailOn ? 'bg-surface-selected text-text-primary' : 'bg-surface-hover text-text-secondary'}`}
@@ -1078,7 +1098,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
         </button>
 
         <div className="pane-sidebar-list flex-1 overflow-y-auto overflow-x-hidden min-h-0">
-          {allMachines ? <AllMachinesSidebar onNew={() => setShowNewDialog(true)} /> : <ProjectSessionList
+          {allMachines ? <AllMachinesSidebar onNew={() => openNew()} /> : <ProjectSessionList
             projects={projects}
             onProjectsChange={setProjects}
             onProjectsRefresh={loadProjects}
@@ -1158,7 +1178,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
           />
         </div>
     </div>
-    {showNewDialog && <NewDialog key={newDialogProjectId ?? 'new'} projects={projects} defaultProjectId={newDialogProjectId ?? sessions.find(session => session.id === useSessionStore.getState().activeSessionId)?.projectId ?? activeProject?.id} fromProject={newDialogProjectId !== undefined} machines={machines} onSwitchMachine={selectMachine} initialMode={newDialogMode} onClose={() => { setShowNewDialog(false); setNewDialogMode(undefined); setNewDialogProjectId(undefined); }} />}
+    {newDialog}
     </>
   );
 }

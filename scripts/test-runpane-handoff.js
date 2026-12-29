@@ -9,8 +9,10 @@ const cli = path.join(dist, 'cli.js');
 const { parseDestination, validateNote, noteTemplate, HANDOFF_SECTIONS } = require(path.join(dist, 'handoff.js'));
 
 
-const machine = (name, self = false) => ({ name, dnsName: `${name}.tail.invalid`, os: 'macOS', online: true, ips: [], self, owner: 'parsa@github', mine: true });
-const machines = [machine('workstation', true), machine('parsa-devbox'), machine('parsas-macbook-pro'), machine('parsas-macbook-air'), machine('build-server')];
+const machine = (name, self = false) => ({ name, id: `${name}.tail.invalid`, dnsName: `${name}.tail.invalid`, os: 'macOS', online: true, ips: [], self, owner: 'parsa@github', mine: true });
+// Only a computer with this one's system counts as this one: from WSL, Tailscale's own machine is the Windows host.
+const thisOs = { darwin: 'macOS', win32: 'Windows' }[process.platform] ?? 'Linux';
+const machines = [{ ...machine('workstation', true), os: thisOs }, machine('parsa-devbox'), machine('parsas-macbook-pro'), machine('parsas-macbook-air'), machine('build-server')];
 
 test('freeform destinations name the harness, model, effort, and machine', () => {
   assert.deepEqual(parseDestination('codex gpt-5 high on parsas-macbook-pro', machines), {
@@ -21,7 +23,7 @@ test('freeform destinations name the harness, model, effort, and machine', () =>
   });
   assert.deepEqual(parseDestination('cursor on this machine', machines), { machine: null, agent: 'cursor' });
   assert.deepEqual(parseDestination('cursor on workstation', machines), { machine: null, agent: 'cursor' });
-  assert.deepEqual(parseDestination('Claude Opus, effort=xhigh, build', machines), {
+  assert.deepEqual(parseDestination('Claude Opus, effort=xhigh, build-server', machines), {
     machine: 'build-server', agent: 'claude', model: 'opus', effort: 'xhigh',
   });
   assert.deepEqual(parseDestination('parsas-macbook-pro claude model=claude-opus-5-5', machines), {
@@ -43,7 +45,7 @@ test('flags override the freeform text', () => {
 });
 
 test('unclear destinations fail with a message that says what to fix', () => {
-  assert.throws(() => parseDestination('claude on parsas-macbook', machines), /matches several machines: parsas-macbook-pro, parsas-macbook-air/);
+  assert.throws(() => parseDestination('claude on parsas-macbook', machines), { code: 'ERR_WORKSPACE_MACHINE_UNKNOWN', next: 'Use the full name: parsas-macbook-pro or parsas-macbook-air.' });
   assert.throws(() => parseDestination('opus on parsas-macbook-pro', machines), /Name the agent: .*claude.*pi, agy\./);
   assert.throws(() => parseDestination('pi high on parsas-macbook-pro', machines), /Pi effort is not supported/);
   assert.throws(() => parseDestination('agy minimal on parsas-macbook-pro', machines), /Antigravity takes effort low, medium, high, xhigh, max, not minimal/);
@@ -114,7 +116,7 @@ function fixture(t) {
   git('remote', 'add', 'origin', path.join(root, 'remote.git')); git('push', '-u', 'origin', 'task');
   // Tailnet discovery is an external boundary, independent of the host's installed apps.
   const preload = path.join(root, '.git', 'isolated-tailnet.cjs');
-  fs.writeFileSync(preload, `const cp=require('node:child_process');const spawn=cp.spawn;cp.spawn=(command,args,options)=>command==='runpane'?spawn(process.execPath,[${JSON.stringify(cli)},...args],options):spawn(command,args,options);require(${JSON.stringify(path.join(dist, 'workspace.js'))}).readTailnet = async () => ({ok:false,machines:[]});\n`);
+  fs.writeFileSync(preload, `const cp=require('node:child_process');const spawn=cp.spawn;cp.spawn=(command,args,options)=>command==='runpane'?spawn(process.execPath,[${JSON.stringify(cli)},...args],options):spawn(command,args,options);{const workspace=require(${JSON.stringify(path.join(dist, 'workspace.js'))});workspace.readTailnet=workspace.readMachines=async () => ({ok:false,machines:[]});}\n`);
   env.NODE_OPTIONS = `--require=${JSON.stringify(preload)}`;
   return { t, root, git, env, run: (...args) => spawnSync(process.execPath, [cli, 'handoff', 'codex here', '--note-file', 'note.md', '--json', ...args], { cwd: root, encoding: 'utf8', env }) };
 }
@@ -379,11 +381,11 @@ test('unreachable destination rejects push before changing sender work', (t) => 
 
 function windowsHost(f, options={}) {
  const log=path.join(f.root,'.git','host-transport.jsonl'); const preload=path.join(f.root,'.git','host-transport.cjs');
- const host={name:'windows-host',dnsName:'windows-host.invalid',os:'Windows',online:true,ips:[],self:!options.remote};
- const self=options.remote?{name:'sender',dnsName:'sender.invalid',os:'Linux',online:true,ips:[],self:true}:host;
+ const host={name:'windows-host',id:'windows-host.invalid',dnsName:'windows-host.invalid',os:'Windows',online:true,ips:[],self:!options.remote};
+ const self=options.remote?{name:'sender',id:'sender.invalid',dnsName:'sender.invalid',os:'Linux',online:true,ips:[],self:true}:host;
  const repo={id:7,name:'experiments (win)',path:options.repoPath??'C:/Users/Jane Doe/repo',environment:options.environment??'windows',active:true,sessionCount:0};
  const item={index:0,ok:true,pinned:false,warnings:[],sessionId:'host-pane',panelId:'host-panel',initialInput:{delivered:true,submitted:true,inputBytes:20,verifiedSubmitted:true,delivery:{state:'taken',evidence:'transcript'}},...options.item};
- fs.writeFileSync(preload,`const fs=require('node:fs');const decodeBoundary=require(${JSON.stringify(path.join(dist,'boundaryDecoder.js'))}).decodeBoundary;const decode=(schema,value)=>decodeBoundary(value,schema);const tailnet=async()=>({ok:true,self:${JSON.stringify(self)},machines:${JSON.stringify(options.remote?[host]:[])}});const workspace=require(${JSON.stringify(path.join(dist,'workspace.js'))});workspace.readTailnet=tailnet;workspace.readMachines=tailnet;workspace.requireTailnet=tailnet;
+ fs.writeFileSync(preload,`const fs=require('node:fs');const decodeBoundary=require(${JSON.stringify(path.join(dist,'boundaryDecoder.js'))}).decodeBoundary;const decode=(schema,value)=>decodeBoundary(value,schema);const tailnet=async()=>({ok:true,self:${JSON.stringify(self)},machines:${JSON.stringify(options.remote?[host]:[])}});const workspace=require(${JSON.stringify(path.join(dist,'workspace.js'))});workspace.readTailnet=tailnet;workspace.readMachines=tailnet;workspace.findMachine=async(name)=>{const {self,machines}=await tailnet();return workspace.resolveMachine(name,[self,...machines]);};
  const cp=require('node:child_process');const spawn=cp.spawn;cp.spawn=(command,args,opts)=>command==='runpane'&&args.includes('repos')&&${JSON.stringify(options.hostWrapper??false)}?spawn(process.execPath,['-e',"console.error('Windows wrapper must not override Linux daemon');process.exit(1)"],opts):command==='runpane'?spawn(process.execPath,[${JSON.stringify(cli)},...args],opts):spawn(command,args,opts);
  require(${JSON.stringify(path.join(dist,'daemonClient.js'))}).invokeRemoteDaemon=async(target,channel,args,schema)=>{
  fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({target,channel,args})+'\\n');
@@ -522,7 +524,7 @@ function sessionSender(t, options = {}) {
   const folder = path.join(root, 'session'); fs.mkdirSync(folder);
   fs.writeFileSync(path.join(folder, 'note.md'), filled());
   const log = path.join(root, 'calls.jsonl'); const preload = path.join(root, 'boundaries.cjs');
-  const machineOf = (name, self = false) => ({ name, dnsName: `${name}.tail.invalid`, os: 'macOS', online: true, ips: [], self, owner: 'tyler@github', mine: true });
+  const machineOf = (name, self = false) => ({ name, id: `${name}.tail.invalid`, dnsName: `${name}.tail.invalid`, os: 'macOS', online: true, ips: [], self, owner: 'tyler@github', mine: true });
   const record = (fields) => ({ id: 'source-session', name: 'Pane Fixes', agent: 'claude', internalSessionId: 'internal', panelIds: { claude: 'p1', codex: 'p2', cursor: 'p3' },
     goal: 'Ship the fixes', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [], associations: [], activity: [], revision: 1,
     createdAt: '2026-10-11T00:00:00.000Z', updatedAt: '2026-10-11T00:00:00.000Z', ...fields });
@@ -536,7 +538,7 @@ function sessionSender(t, options = {}) {
   fs.writeFileSync(preload, `const fs=require('node:fs');const path=require('node:path');const cp=require('node:child_process');const {decodeBoundary}=require(${JSON.stringify(path.join(dist, 'boundaryDecoder.js'))});
 const log=(entry)=>fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(entry)+'\\n');
 const carry=${JSON.stringify(Boolean(options.carry))};const home=${JSON.stringify(remoteHome)};const windows=process.platform==='win32';let resumed;
-{const tailnet=async()=>({ok:true,self:${JSON.stringify(machineOf('tylers-macbook', true))},machines:[${JSON.stringify(machineOf('tylers-mac-mini'))}]});const workspace=require(${JSON.stringify(path.join(dist, 'workspace.js'))});workspace.readTailnet=tailnet;workspace.requireTailnet=tailnet;
+{const tailnet=async()=>({ok:true,self:${JSON.stringify(machineOf('tylers-macbook', true))},machines:[${JSON.stringify(machineOf('tylers-mac-mini'))}]});const workspace=require(${JSON.stringify(path.join(dist, 'workspace.js'))});workspace.readTailnet=workspace.readMachines=tailnet;
  const linked=${JSON.stringify(options.linked ?? null)};if(linked){if(linked.tailnet)workspace.readTailnet=async()=>linked.tailnet;workspace.readMachines=async()=>({ok:true,self:${JSON.stringify(machineOf('tylers-macbook', true))},machines:linked.machines});}}
 const client=require(${JSON.stringify(path.join(dist, 'daemonClient.js'))});
 client.invokeDaemon=async(channel,args,schema)=>{log({local:true,channel,args});
@@ -587,7 +589,7 @@ test('a handoff from a Session folder creates a Session on the target with the s
 });
 
 const studioRoute = { kind: 'relay', baseUrl: 'https://studio.relay.invalid', token: 'link-token', fingerprint: 'key' };
-const studioMac = { name: 'studio-mac', dnsName: 'studio.relay.invalid', os: 'macOS', online: true, ips: [], self: false, owner: 'you', mine: true, routes: [studioRoute], aliases: ['studio-mac'] };
+const studioMac = { name: 'studio-mac', id: 'relay-studio-mac', dnsName: 'studio.relay.invalid', os: 'macOS', online: true, ips: [], self: false, owner: 'you', mine: true, routes: [studioRoute], aliases: ['studio-mac'] };
 for (const [when, tailnet] of [
   ['with no Tailscale', { ok: false, reason: 'Tailscale is not installed', fix: 'Install it.' }],
   ['that is offline on Tailscale', { ok: true, self: { ...studioMac, name: 'tylers-macbook', self: true, aliases: [] }, machines: [{ ...studioMac, online: false, routes: undefined }] }],
@@ -602,8 +604,8 @@ for (const [when, tailnet] of [
 }
 
 test('a Session handoff to a linked computer by its id never goes to a machine with a similar name', (t) => {
-  const online = (name, mine = true) => ({ ...studioMac, name, dnsName: `${name}.tail.invalid`, mine, routes: undefined, aliases: undefined });
-  const studio = (id) => ({ ...studioMac, name: 'studio', dnsName: `${id}.relay.invalid`, routes: [{ ...studioRoute, baseUrl: `https://${id}.relay.invalid` }], aliases: [id, 'studio'] });
+  const online = (name, mine = true) => ({ ...studioMac, name, id: `${name}.tail.invalid`, dnsName: `${name}.tail.invalid`, mine, routes: undefined, aliases: undefined });
+  const studio = (id) => ({ ...studioMac, name: 'studio', id, dnsName: `${id}.relay.invalid`, routes: [{ ...studioRoute, baseUrl: `https://${id}.relay.invalid` }], aliases: [id, 'studio'] });
   // A longer name, a teammate's same name, a name that starts with the id, and another linked computer with the same name.
   const others = [online('studio-b'), online('studio', false), online('relay-studio-b'), studio('relay-other')];
   const s = sessionSender(t, { linked: { tailnet: { ok: true, self: { ...online('tylers-macbook'), self: true }, machines: others.slice(0, 3) }, machines: [...others, studio('relay-studio')] } });
@@ -812,11 +814,11 @@ function remoteMachine(f, options = {}) {
   while (!fs.existsSync(ready) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
   const { port } = JSON.parse(fs.readFileSync(ready, 'utf8'));
   fs.appendFileSync(path.join(f.root, '.git', 'info', 'exclude'), 'remote-home/\nremote-calls.jsonl\nremote-ready.json\nremote.json\n');
-  const self = { name: 'workstation', dnsName: 'workstation.tail.invalid', os: process.platform === 'win32' ? 'Windows' : 'Linux', online: true, ips: [], self: true, owner: 'test@github', mine: true };
-  const remote = { ...self, name: 'test-remote', dnsName: 'test-remote.tail.invalid', os: process.platform === 'win32' ? 'Windows' : 'Linux', self: false };
+  const self = { name: 'workstation', id: 'workstation.tail.invalid', dnsName: 'workstation.tail.invalid', os: process.platform === 'win32' ? 'Windows' : 'Linux', online: true, ips: [], self: true, owner: 'test@github', mine: true };
+  const remote = { ...self, name: 'test-remote', id: 'test-remote.tail.invalid', dnsName: 'test-remote.tail.invalid', os: process.platform === 'win32' ? 'Windows' : 'Linux', self: false };
   fs.appendFileSync(path.join(f.root, '.git', 'isolated-tailnet.cjs'), [
     `const workspace = require(${JSON.stringify(path.join(dist, 'workspace.js'))});`,
-    `workspace.readTailnet = async () => ({ ok: true, self: ${JSON.stringify(self)}, machines: [${JSON.stringify(remote)}] });`,
+    `workspace.readTailnet = workspace.readMachines = async () => ({ ok: true, self: ${JSON.stringify(self)}, machines: [${JSON.stringify(remote)}] });`,
     `workspace.workspaceTarget = (machine) => ({ machine: machine.name, routes: [{ kind: 'tailscale', baseUrl: 'http://127.0.0.1:${port}' }] });`,
     '',
   ].join('\n'));

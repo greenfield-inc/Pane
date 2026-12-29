@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3-multiple-ciphers';
+import { classifyChatLine } from '../../../../shared/agentMessagePresentation';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentMessageService, type AgentMessageHost, type MessagePanelInfo, type MessageTypeResult } from './agentMessageService';
 import { AgentMessageStore } from './agentMessageStore';
@@ -12,6 +13,8 @@ class FakeHost implements AgentMessageHost {
   orchestrators = new Map<string, string>();
   resumes: string[] = [];
   resumeError: Error | undefined;
+  /** When set, a resume returns false: Pane could not start the tab, and nothing threw. */
+  resumeRefused = false;
   typeResult: MessageTypeResult = 'delivered';
   /** When set, typing waits for this before it finishes (a slow agent prompt). */
   typingGate: Promise<void> | undefined;
@@ -28,6 +31,7 @@ class FakeHost implements AgentMessageHost {
     this.resumes.push(panelId);
     this.onResume?.();
     if (this.resumeError) return Promise.reject(this.resumeError);
+    if (this.resumeRefused) return Promise.resolve(false);
     this.down.delete(panelId);
     return Promise.resolve(true);
   }
@@ -42,9 +46,11 @@ class FakeHost implements AgentMessageHost {
   attempts = 0;
   /** Tabs that turn out closed when typed into. */
   goneOnType = new Set<string>();
+  /** Tabs where no agent shows its prompt. */
+  notReady = new Set<string>();
   async typeIntoTab(panelId: string, text: string): Promise<MessageTypeResult> {
     this.attempts += 1;
-    const result = this.goneOnType.has(panelId) ? 'gone' : this.typeResult;
+    const result = this.goneOnType.has(panelId) ? 'gone' : this.notReady.has(panelId) ? 'not-ready' : this.typeResult;
     if (result === 'delivered') this.typed.push({ panelId, text });
     if (this.typingGate) await this.typingGate;
     return result;
@@ -73,6 +79,15 @@ describe('AgentMessageService', () => {
     expect(sent?.text).toBe('Is the API frozen?\n\nReply with runpane reply M-1 "…": it reaches the "Omni Chat" Session orchestrator, who never sees your own chat.');
     service.finishMessage(1, { ok: true });
     expect(service.show(1).message).toMatchObject({ state: 'delivered', sender: { panelId: 'a' }, receiver: { panelId: 'b' }, text: 'Is the API frozen?' });
+  });
+
+  it('guides a worker to point at its report and keeps the hint out of the chat message', () => {
+    host.add('worker', 'Build', { sessionId: 's1' });
+    const sent = service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'worker', body: 'Run the build.' })!;
+    expect(sent.text).toContain('runpane reply M-1');
+    expect(sent.text).toContain('runpane report');
+    expect(sent.text).toContain('"Done; see my report."');
+    expect(classifyChatLine(sent.text)).toMatchObject({ ref: 'M-1', sender: { name: 'Omni Chat' }, body: 'Run the build.' });
   });
 
   it('leaves what the person sends untouched: the app, --source user, a shell tab, and a tab writing to itself', () => {
@@ -132,6 +147,74 @@ describe('AgentMessageService', () => {
     const result = await service.reply({ to: 1, body: 'A', callerPanelId: 'b' });
     expect(result.delivery).toBe('undelivered');
     expect(result.reply.undeliveredReason).toBe('its tab closed');
+    // The command said so itself: no note on top.
+    expect(service.list()).toHaveLength(2);
+  });
+
+  it('tells the agent that sent a queued reply when it turns out later that it cannot be delivered', async () => {
+    service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Q' });
+    host.busy.add('a');
+    expect((await service.reply({ to: 1, body: 'A', callerPanelId: 'b' })).delivery).toBe('queued');
+    host.busy.delete('a');
+    host.typeResult = 'unsupported';
+    await service.flush();
+    host.typeResult = 'delivered';
+    await service.flush();
+    expect(host.typed).toEqual([{ panelId: 'b', text: expect.stringMatching(/^reply: M-2 → "Pane didn't type it into the "Omni Chat" Session orchestrator's tab: .* This note needs no answer\." \(from Pane\)/u) }]);
+  });
+
+  it('keeps a reply for a tab that is not ready, gives up after 30 seconds without a break, and holds up no other tab', async () => {
+    host.add('c', 'Worker');
+    service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Q' });
+    service.beginMessage({ callerPanelId: 'c', receiverPanelId: 'b', body: 'Q2' });
+    host.notReady.add('a');
+    expect((await service.reply({ to: 1, body: 'A', callerPanelId: 'b' })).delivery).toBe('queued');
+    expect((await service.reply({ to: 2, body: 'A2', callerPanelId: 'b' })).delivery).toBe('delivered');
+    const later = async (ms: number) => { clock += ms; await service.flush(); return service.show(3).message; };
+    expect(await later(29_000)).toMatchObject({ state: 'queued' });
+    // The agent is there after all, mid-turn: the wait starts again.
+    host.busy.add('a');
+    await later(1_000);
+    host.busy.delete('a');
+    expect(await later(1_000)).toMatchObject({ state: 'queued' });
+    expect(await later(29_000)).toMatchObject({ state: 'queued' });
+    expect(await later(1_000)).toMatchObject({ state: 'undelivered', undeliveredReason: 'no agent was ready at its prompt there' });
+  });
+
+  it('types a reply once when its tab gets ready in time', async () => {
+    service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Q' });
+    host.notReady.add('a');
+    await service.reply({ to: 1, body: 'A', callerPanelId: 'b' });
+    host.notReady.delete('a');
+    clock += 20_000;
+    await service.flush();
+    await service.flush();
+    expect(host.typed).toEqual([{ panelId: 'a', text: expect.stringContaining('reply: M-1 → "A"') }]);
+  });
+
+  it('names the tab it tried, not the one that asked, after the Session switched orchestrator', async () => {
+    service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Q' });
+    host.add('new', 'the "Omni Chat" Session orchestrator', { sessionId: 's1', orchestrator: true });
+    host.orchestrators.set('s1', 'new');
+    host.typeResult = 'unsupported';
+    const { next } = await service.reply({ to: 1, body: 'A', callerPanelId: 'b' });
+    expect(next).toContain('runpane panels screen --panel new');
+    expect(next).toContain('runpane panels submit --panel new');
+    expect(next).not.toContain('--panel a');
+  });
+
+  it('adds no note about a note that cannot be delivered either, or for a reply a shell tab sent', async () => {
+    host.add('shell', 'Terminal', { agent: false });
+    for (const callerPanelId of ['b', 'shell']) {
+      const asked = service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Q' });
+      host.busy.add('a');
+      await service.reply({ to: asked?.number ?? 0, body: 'A', callerPanelId });
+      host.busy.delete('a');
+      host.typeResult = 'unsupported';
+      for (let tick = 0; tick < 4; tick += 1) await service.flush();
+    }
+    // Two questions, two replies and one note, all settled.
+    expect(service.list().map(message => message.state)).toEqual(['undelivered', 'answered', 'undelivered', 'undelivered', 'answered']);
   });
 
   it('keeps queued replies across a restart', async () => {
@@ -143,6 +226,31 @@ describe('AgentMessageService', () => {
     restarted.start();
     await restarted.flush();
     expect(host.typed.map(entry => entry.text)).toEqual([expect.stringContaining('reply: M-1 → "A"')]);
+  });
+
+  it('says a message Pane stopped in the middle of sending may not have arrived, instead of still "sending"', () => {
+    service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Ship it', operationId: 'op-1' });
+    const restarted = new AgentMessageService(new AgentMessageStore(db), host, () => clock);
+    restarted.start();
+    expect(restarted.show(1).message).toMatchObject({ state: 'undelivered', undeliveredReason: 'Pane stopped while sending it, so it may or may not have arrived' });
+    // The sender's retry of the same submit still settles it.
+    restarted.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Ship it', operationId: 'op-1' });
+    restarted.finishMessage(1, { ok: true });
+    expect(restarted.show(1).message).toMatchObject({ state: 'delivered', undeliveredReason: null });
+  });
+
+  it('types the replies a restart left waiting in the order they were sent, once their tab has been resumed', async () => {
+    service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Q' });
+    host.busy.add('a');
+    await service.reply({ to: 1, body: 'First', callerPanelId: 'b' });
+    await service.reply({ to: 1, body: 'Second', callerPanelId: 'b' });
+    host.busy.delete('a');
+    host.down.add('a');
+    const restarted = new AgentMessageService(new AgentMessageStore(db), host, () => clock);
+    restarted.start();
+    for (let tick = 0; tick < 3; tick += 1) await restarted.flush();
+    expect(host.resumes).toEqual(['a']);
+    expect(host.typed.map(entry => entry.text)).toEqual([expect.stringContaining('"First"'), expect.stringContaining('"Second"')]);
   });
 
   it('refuses a reply to a message that does not exist, and an empty reply', async () => {
@@ -175,17 +283,21 @@ describe('AgentMessageService', () => {
 
   // Must-Fix 4: a resume that throws is a failed resume; after the tries, the reply says why.
 
-  it('counts a resume that throws as failed, and gives up with a saved reason', async () => {
+  it.each([
+    { how: 'throws', resumeError: new Error('the launch command is missing'), reason: 'it would not restart: the launch command is missing' },
+    { how: 'does not start the tab', resumeRefused: true, reason: 'it would not restart' },
+  ])('counts a resume that $how as failed, and gives up with a saved reason', async ({ resumeError, resumeRefused = false, reason }) => {
     host.add('w', 'Worker');
     service.beginMessage({ callerPanelId: 'w', receiverPanelId: 'b', body: 'Q' });
     host.down.add('w');
-    host.resumeError = new Error('the launch command is missing');
+    host.resumeError = resumeError;
+    host.resumeRefused = resumeRefused;
     await service.reply({ to: 1, body: 'A', callerPanelId: 'b' });
     await service.flush();
     await service.flush();
     await service.flush();
     expect(host.resumes).toEqual(['w', 'w', 'w']);
-    expect(service.show(1).replies[0]).toMatchObject({ state: 'undelivered', undeliveredReason: 'it would not restart: the launch command is missing' });
+    expect(service.show(1).replies[0]).toMatchObject({ state: 'undelivered', undeliveredReason: reason });
     const restarted = new AgentMessageService(new AgentMessageStore(db), host, () => clock);
     restarted.start();
     await restarted.flush();

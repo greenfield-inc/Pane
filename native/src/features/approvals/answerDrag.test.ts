@@ -8,6 +8,7 @@ import { dragSideways, drawn, drawTouchable, slippedTap, tap } from '@/testing/t
 const did = vi.hoisted((): string[] => []);
 const tabRows = vi.hoisted((): object[] => []);
 
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 vi.mock('react-native', async () => ({
   AccessibilityInfo: { announceForAccessibility: () => undefined, isScreenReaderEnabled: () => Promise.resolve(false), addEventListener: () => ({ remove: () => undefined }) },
   ActivityIndicator: () => null, RefreshControl: () => null, ScrollView: 'RCTView', View: 'RCTView', Pressable: (await import('@/testing/touch')).Pressable,
@@ -34,16 +35,19 @@ vi.mock('@/features/home/HomeNotes', () => ({ OfflineNote: () => null, useClock:
 vi.mock('@/features/home/homeSessions', () => ({ rowTime: () => 'now' }));
 vi.mock('@/features/home/SessionRows', () => ({ WorkingRing: () => null }));
 vi.mock('@/features/layout/useKeyboardVisible', () => ({ useKeyboardVisible: () => false }));
+vi.mock('@/features/links/LinkPane', () => ({ LinkPane: ({ children }: { children: ReactElement }) => children }));
 vi.mock('@/features/machines/useMachines', () => ({ useMachines: () => [] }));
 vi.mock('@/features/notify/AgentPromptActions', () => ({ AgentPromptActions: () => null }));
 vi.mock('@/features/notify/hooks', () => ({ useNotifyCommand: () => ({ isPending: false, isError: false }), useNotifyShared: () => ({ data: { items: [] } }) }));
-vi.mock('@/features/notify/QuestionForm', () => ({ ReplyStatusLines: () => null, RevisionLines: () => null }));
+vi.mock('@/features/notify/QuestionForm', () => ({ ReplyStatusLines: () => null }));
 vi.mock('@/features/panes/PaneKit', () => ({ Notice: () => null }));
 vi.mock('@/features/panes/SwipeRow', () => ({ SwipeRow: () => null, useRowMenu: () => ({}), useSwipeRowAccessibility: () => ({}) }));
 vi.mock('@/features/perf/perfMarks', () => ({ perfMark: () => undefined }));
 vi.mock('@/features/upload/UploadReceipts', () => ({ UploadReceipts: () => null }));
 vi.mock('./ActivityPart', () => ({}));
 vi.mock('./AnswerComposer', () => ({}));
+vi.mock('./OptionPicture', () => ({ OptionPicture: () => null }));
+vi.mock('./ApprovalConversation', () => ({ ApprovalConversation: () => null }));
 vi.mock('./Answering', () => ({ useAnswering: () => null, useRetitled: () => undefined, useWanted: () => null, useAnsweringState: () => ({ live: true, target: null, setTarget: () => undefined, wanted: null, bringIntoView: () => undefined }) }));
 vi.mock('./ApprovalActions', () => ({ ApprovalActions: () => null }));
 vi.mock('./ApprovalNav', () => ({ CornerClose: () => null }));

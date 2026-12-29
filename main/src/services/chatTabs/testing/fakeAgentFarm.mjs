@@ -25,25 +25,25 @@ const session = { cwd: process.cwd(), mcpServers: [] };
 if (harness === 'claude') {
   session._meta = {
     systemPrompt: { append: `Profile ${profile}\n\n${launchContext}` },
-    claudeCode: { options: { model: 'claude-opus-5-5', plugins: [{ type: 'local', path: '/bundle/main' }], mcpServers: { profile_server: { type: 'stdio', command: 'x', args: [], env: {} } }, strictMcpConfig: true } },
+    claudeCode: { options: { model: 'claude-opus-5-6', plugins: [{ type: 'local', path: '/bundle/main' }], mcpServers: { profile_server: { type: 'stdio', command: 'x', args: [], env: {} } }, strictMcpConfig: true } },
   };
 }
 const env = {
   AGENT_FARM_PROFILE: profile,
-  ...(harness === 'claude' ? { ANTHROPIC_MODEL: 'claude-opus-5-5' } : {
+  ...(harness === 'claude' ? { ANTHROPIC_MODEL: 'claude-opus-5-6' } : {
     INITIAL_AGENT_MODE: 'agent-full-access',
-    CODEX_CONFIG: JSON.stringify({ model: 'gpt-6-astra', developer_instructions: `Profile ${profile}\n\n${launchContext}`, mcp_servers: {} }),
+    CODEX_CONFIG: JSON.stringify({ model: 'gpt-6.3-astra', developer_instructions: `Profile ${profile}\n\n${launchContext}`, mcp_servers: {} }),
   }),
 };
 // Agent Farm's private CODEX_HOME, played by the scripted agent's conversation store.
 if (process.env.FAKE_AGENT_FARM_STORE) env.SCRIPTED_AGENT_STORE = process.env.FAKE_AGENT_FARM_STORE;
 process.stdout.write(JSON.stringify({
   harness,
-  adapter: { package: `@agentclientprotocol/${harness === 'claude' ? 'claude-agent-acp' : 'codex-acp'}`, version: harness === 'claude' ? '0.100.0' : '2.5.0' },
+  adapter: { package: `@agentclientprotocol/${harness === 'claude' ? 'claude-agent-acp' : 'codex-acp'}`, version: harness === 'claude' ? '0.119.2' : '2.17.0' },
   argv: [process.execPath, path.join(path.dirname(fileURLToPath(import.meta.url)), 'scriptedAgent.mjs')],
   cwd: process.cwd(),
   env,
   session,
-  model: 'claude-opus-5-5', effort: 'medium', mode: harness === 'claude' ? 'bypassPermissions' : 'agent-full-access',
+  model: 'claude-opus-5-6', effort: 'medium', mode: harness === 'claude' ? 'bypassPermissions' : 'agent-full-access',
   profile,
 }));

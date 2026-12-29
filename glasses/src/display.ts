@@ -13,6 +13,7 @@ import {
 } from '@evenrealities/even_hub_sdk';
 import type { GlassesBridge } from './bridge';
 import { clampBytes, fitLine } from './text';
+import { later, type Cancel } from './timers';
 
 /** Text brightness, 0 (off) to 4 (full). */
 export type Brightness = 0 | 1 | 2 | 3 | 4;
@@ -57,6 +58,8 @@ export type Box = TextBox | ListBox | ImageBox;
 
 export interface Page {
   boxes: Box[];
+  /** Names the question a press on this page's list answers: it changes when the question does, not when text around it does. */
+  asks?: string;
 }
 
 const MAX_BOXES = 12;
@@ -79,6 +82,11 @@ export function textContent(box: TextBox): string {
 export function listItems(box: ListBox): string[] {
   const maxPx = box.w - 2 * LIST_PAD - LIST_ITEM_INSET;
   return box.items.slice(0, MAX_LIST_ITEMS).map((item) => clampBytes(fitLine(item, maxPx), MAX_LIST_ITEM_BYTES) || ' ');
+}
+
+/** What a press on the page's list answers: its question, and the rows to pick from. */
+function questionOf(page: Page): string {
+  return JSON.stringify([page.asks ?? '', page.boxes.flatMap((box) => (box.kind === 'list' ? listItems(box) : []))]);
 }
 
 /** What `rebuildPageContainer` needs; changes to anything else go through `textContainerUpgrade`. */
@@ -166,27 +174,50 @@ export interface WriteSummary {
   images: number;
 }
 
+/** A page the glasses did not take is sent again this much later, twice as long after each failure, up to the longest. */
+const RESEND_MS = 500;
+const RESEND_MAX_MS = 30_000;
+
+/** The glasses answer a write they did not take with false. */
+function taken(result: boolean): void {
+  if (result === false) throw new Error('The glasses did not take the write.');
+}
+
 /** Serializes every write to the glasses; a page shown while a write is in flight replaces any older pending one. */
 export class Display {
   private created = false;
   private shown: Shown | null = null;
   private pending: Page | null = null;
   private busy: Promise<void> | null = null;
+  /** The newest page's question. */
+  private wanted = '';
+  /** The question on the lenses and when it got there; null while a write is changing it or one has failed. */
+  private landed: { question: string; at: number } | null = null;
+  private resend: Cancel | null = null;
+  private failures = 0;
   /** When the last write to the glasses finished; the input router ignores phantom scrolls right after it. */
   lastWriteAt = 0;
   lastWrite: WriteSummary = { rebuilt: false, texts: 0, images: 0 };
   onPage: (page: Page) => void = () => {};
 
-  constructor(private readonly bridge: GlassesBridge) {}
+  constructor(private readonly bridge: GlassesBridge, private readonly wait: (fn: () => void, ms: number) => Cancel = later) {}
+
+  /** When the newest page's question reached the lenses; Infinity while they don't show it. */
+  get askedAt(): number {
+    return this.landed?.question === this.wanted ? this.landed.at : Infinity;
+  }
 
   /** Forget what is on the glasses, so the next page is sent in full. */
   invalidate(): void {
     this.shown = null;
+    this.landed = null;
   }
 
   show(page: Page): Promise<void> {
     checkPage(page);
+    this.resend?.cancel();
     this.pending = page;
+    this.wanted = questionOf(page);
     this.onPage(page);
     this.busy ??= this.flush().finally(() => {
       this.busy = null;
@@ -198,17 +229,34 @@ export class Display {
     while (this.pending) {
       const page = this.pending;
       this.pending = null;
-      let wrote = true;
+      const question = questionOf(page);
+      if (this.landed?.question !== question) this.landed = null;
       try {
-        wrote = await this.write(page);
+        // A page that changed nothing on the glasses can't cause a phantom scroll, so swipes stay live.
+        if (await this.write(page)) this.lastWriteAt = Date.now();
+        this.landed ??= { question, at: Date.now() };
+        this.failures = 0;
       } catch (error) {
-        // The glasses may have dropped the write; send the whole next page.
-        this.shown = null;
+        // The glasses may have dropped the write: they still show the page before, so this one goes again in full.
+        this.invalidate();
+        this.lastWriteAt = Date.now();
         console.error('[Pane glasses] display write failed', error);
+        this.sendAgain(page);
       }
-      // A page that changed nothing on the glasses can't cause a phantom scroll, so swipes stay live.
-      if (wrote) this.lastWriteAt = Date.now();
     }
+  }
+
+  private sendAgain(page: Page): void {
+    // A newer page goes next anyway.
+    if (this.pending) return;
+    this.resend = this.wait(() => void this.show(page), Math.min(RESEND_MS * 2 ** this.failures, RESEND_MAX_MS));
+    this.failures += 1;
+  }
+
+  /** Draws the whole page. Its list starts at the first row again, so a press on it waits again too. */
+  private async rebuild(page: Page): Promise<void> {
+    this.landed = null;
+    taken(await this.bridge.rebuildPageContainer(new RebuildPageContainer(containers(page))));
   }
 
   /** Sends what changed; false when the glasses already show the page. */
@@ -219,7 +267,7 @@ export class Display {
       const result = await this.bridge.createStartUpPageContainer(new CreateStartUpPageContainer(containers(page)));
       this.created = true;
       // A second startup call is refused; a failed one leaves later pages to rebuild.
-      if (Number(result) !== 0) await this.bridge.rebuildPageContainer(new RebuildPageContainer(containers(page)));
+      if (Number(result) !== 0) await this.rebuild(page);
       this.shown = next;
       await this.sendImages(page, next);
       return true;
@@ -233,7 +281,7 @@ export class Display {
     // the new header for a moment.
     const wholeScreen = next.texts.size > 1 && changed === next.texts.size;
     if (!shown || shown.layout !== next.layout || wholeScreen) {
-      await this.bridge.rebuildPageContainer(new RebuildPageContainer(containers(page)));
+      await this.rebuild(page);
       this.shown = next;
       // A rebuilt image container is blank until its picture is sent.
       await this.sendImages(page, next);
@@ -246,12 +294,12 @@ export class Display {
       const want = next.texts.get(box.name);
       const have = shown.texts.get(box.name);
       if (!want || (have && have.content === want.content && have.brightness === want.brightness)) continue;
-      await this.bridge.textContainerUpgrade(new TextContainerUpgrade({
+      taken(await this.bridge.textContainerUpgrade(new TextContainerUpgrade({
         containerID: index + 1,
         containerName: box.name,
         content: want.content,
         textColor: want.brightness,
-      }));
+      })));
       shown.texts.set(box.name, want);
       this.lastWrite.texts += 1;
       wrote = true;

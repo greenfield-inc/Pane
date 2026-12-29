@@ -1,6 +1,9 @@
+// @vitest-environment happy-dom
+import { pasteTextIntoTerminalPanel } from '../hooks/useHostUploads';
 import { describe, expect, it, vi } from 'vitest';
 import {
   PASTE_FAILED_MESSAGE,
+  bindTerminalPaste,
   clipboardContentFromEvent,
   pasteFromApp,
   pasteIntoTerminal,
@@ -26,6 +29,21 @@ function target(overrides: Partial<TerminalPasteTarget> = {}) {
 }
 
 const image = new File(['png'], 'image.png', { type: 'image/png' });
+
+it('releases uploads and DOM input when unmounted before the first paint', () => {
+  const element = document.createElement('div');
+  const mount = new AbortController();
+  const to = target();
+  bindTerminalPaste(element, 'early', to, mount.signal);
+  expect(pasteTextIntoTerminalPanel('early', 'before')).toBe(true);
+  expect(element.dispatchEvent(new Event('dragover', { cancelable: true }))).toBe(false);
+  mount.abort();
+  expect(pasteTextIntoTerminalPanel('early', 'after')).toBe(false);
+  for (const type of ['paste', 'dragover', 'drop']) {
+    expect(element.dispatchEvent(new Event(type, { cancelable: true }))).toBe(true);
+  }
+  expect(to.pasteFiles).not.toHaveBeenCalled();
+});
 
 describe('pasteIntoTerminal', () => {
   it('copies a clipboard image to the terminal\'s machine instead of pasting its "[Image]" text', async () => {

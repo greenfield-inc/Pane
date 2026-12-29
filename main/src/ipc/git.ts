@@ -12,6 +12,7 @@ import type { Session } from '../types/session';
 import type { GitCommit, GitGraphCommit } from '../services/gitDiffManager';
 import { CommandRunner } from '../utils/commandRunner';
 import { getShellPath } from '../utils/shellPath';
+import { currentBranch } from '../services/gitPlumbingCommands';
 import { recordProjectFetch } from '../services/worktreeBaseRefresh';
 import { parseWSLPath, validateWSLAvailable } from '../utils/wslUtils';
 import { boundary, decodeBoundary, type JsonObject } from '../../../shared/validation/boundaryDecoder';
@@ -851,7 +852,7 @@ export function registerGitHandlers(
       });
 
       await withTimeout(
-        worktreeManager.squashAndMergeWorktreeToMain(project.path, session.worktreePath, localBaseBranch, commitMessage, ctx.commandRunner),
+        worktreeManager.squashAndMergeWorktreeToMain(project.path, session.worktreePath, localBaseBranch, session.baseBranch, commitMessage, ctx.commandRunner),
         180_000,
         'squashAndMergeWorktreeToMain timeout',
       );
@@ -941,7 +942,7 @@ export function registerGitHandlers(
         comparisonBranch: localBaseBranch
       });
 
-      await worktreeManager.mergeWorktreeToMain(project.path, session.worktreePath, localBaseBranch, ctx.commandRunner);
+      await worktreeManager.mergeWorktreeToMain(project.path, session.worktreePath, localBaseBranch, session.baseBranch, ctx.commandRunner);
 
       // Emit git operation completed event to all sessions in project
       const successMessage = `✓ Successfully merged worktree to ${localBaseBranch}`;
@@ -1669,7 +1670,7 @@ export function registerGitHandlers(
       const comparisonBranch = await worktreeManager.getSessionComparisonBranch(session, ctx);
 
       // Get current branch name
-      const currentBranch = (await ctx.commandRunner.execAsync('git branch --show-current', session.worktreePath)).stdout.trim();
+      const branch = await currentBranch(session.worktreePath, ctx.commandRunner);
 
       // Only call getOriginBranch for legacy isMainRepo sessions where baseBranch is not set.
       // When baseBranch is set it already includes the origin/ prefix if applicable — calling
@@ -1679,8 +1680,8 @@ export function registerGitHandlers(
         : null;
 
       const rebaseCommands = worktreeManager.generateRebaseCommands(comparisonBranch);
-      const squashCommands = worktreeManager.generateSquashCommands(comparisonBranch, currentBranch);
-      const mergeCommands = worktreeManager.generateMergeCommands(comparisonBranch, currentBranch);
+      const squashCommands = worktreeManager.generateSquashCommands(comparisonBranch, branch);
+      const mergeCommands = worktreeManager.generateMergeCommands(comparisonBranch, branch);
 
       return {
         success: true,
@@ -1690,7 +1691,7 @@ export function registerGitHandlers(
           mergeCommands,
           comparisonBaseBranch: comparisonBranch,
           originBranch: originBranch || undefined,
-          currentBranch
+          currentBranch: branch
         }
       };
     } catch (error) {
@@ -1779,7 +1780,7 @@ export function registerGitHandlers(
       const ctx = sessionManager.getProjectContext(sessionId);
       if (!ctx) return { success: true, data: null };
 
-      const stdout = (await ctx.commandRunner.execAsync('git remote -v', session.worktreePath)).stdout;
+      const stdout = (await ctx.commandRunner.execFile('git', ['remote', '-v'], session.worktreePath)).stdout;
 
       // Parse remote output for github.com
       const lines = stdout.split('\n');
@@ -1839,12 +1840,10 @@ export function registerGitHandlers(
     }
 
     try {
-      // Use double quotes for cross-platform compatibility (single quotes break on Windows cmd.exe)
-      const escapedUrl = url.replace(/"/g, '\\"');
-      const escapedPath = clonePath.replace(/"/g, '\\"');
       const commandRunner = new CommandRunner({ path: actualDestDir, wsl_enabled: wslEnabled, wsl_distribution: wslDistribution });
-      await commandRunner.execAsync(
-        `git clone "${escapedUrl}" "${escapedPath}"`,
+      await commandRunner.execFile(
+        'git',
+        ['clone', '--', url, clonePath],
         actualDestDir,
         { timeout: 300000, env: { ...process.env, PATH: getShellPath() } }
       );

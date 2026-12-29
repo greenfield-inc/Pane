@@ -65,6 +65,8 @@ export interface ChatPanelState {
   cwd: string;
   /** The ACP session ID; set once the agent creates the conversation, then loaded on every restart. */
   acpSessionId?: string;
+  /** The original stays in /resume even if the agent omits it from its list. */
+  editSource?: string;
   status: ChatTabStatus;
   problem?: ChatTabProblem;
   /** A turn that was running; still set after a crash or quit, so the next start can say it stopped. */
@@ -86,6 +88,8 @@ export interface ChatPanelState {
   sessionFolder?: string;
   /** The Session's Agent Farm snapshot when the tab opened, exported as AGENT_FARM_SNAPSHOT (T-110, as on terminal tabs). */
   agentFarmSnapshot?: string;
+  /** Wait for this Session's first snapshot before resolving the launch. */
+  pendingSnapshotSessionId?: string;
   /** Set on the chat tab of an Autopilot run (Autopilot was removed): the tab keeps its conversation but never starts again. */
   autopilotRunId?: string;
   agentReport?: TerminalAgentReport;
@@ -290,6 +294,8 @@ export interface ChatTabView {
   questions: ChatTabQuestion[];
   queue: ChatTabQueuedPrompt[];
   transcript?: ChatTabTranscript;
+  /** The person's first message from New Session, until accepted by the chat. */
+  openingMessage?: string;
   /** Total messages in this generation, including those before the window. */
   messageCount: number;
   /** A live follow-up offered by the idle agent. It is neither a draft nor a message. */
@@ -307,6 +313,8 @@ export interface ChatTabView {
   clearedAt?: string;
   /** Send now delivers into the running turn, which goes on with its subagents; absent, Send now stops the turn first. */
   sendNowSteers?: true;
+  /** Only while a live agent can fork the conversation. */
+  canEditMessages?: true;
   mentions?: ChatTabMentions;
 }
 
@@ -416,6 +424,8 @@ export interface ChatTabClient {
   conversations(panelId: string): Promise<ChatTabConversation[]>;
   /** Reloads the tab on another conversation of its folder; refused mid-turn or when it is open in another tab. */
   resume(panelId: string, sessionId: string): Promise<void>;
+  /** Continue in a copy of the conversation up to this message. */
+  editMessage?(panelId: string, generation: number, messageId: string, text: string): Promise<void>;
   /** Closes the Switch to chat banner or note. */
   dismissBanner(panelId: string): Promise<void>;
   /** The files and folders of the tab's own folder that match `query`, best first; the host picks the folder. */

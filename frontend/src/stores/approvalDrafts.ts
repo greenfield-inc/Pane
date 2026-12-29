@@ -80,12 +80,26 @@ export function addBoxWords(id: string, box: ReplyBoxName, words: string): void 
   setApprovalDraft(id, withBoxWords(approvalDraft(id), box, words));
 }
 
+/** The last answer sent from each approval, while the app runs: Undo brings it back. */
+const sentDrafts = new Map<string, ApprovalDraft>();
+
 /**
  * After an accepted Send: clears the draft only if it is still what was sent, and says whether it
- * did. Words or picks changed while Send was pending stay (F-15).
+ * did. Words or picks changed while Send was pending stay (F-15). `text` is the reply as it went,
+ * with the paths of its files, which Undo brings back too.
  */
-export function clearSentDraft(id: string, sent: ApprovalDraft): boolean {
+export function clearSentDraft(id: string, sent: ApprovalDraft, text = sent.text): boolean {
   const same = sameDraft(approvalDraft(id), sent);
-  if (same) setApprovalDraft(id, null);
+  if (same) {
+    setApprovalDraft(id, null);
+    sentDrafts.set(id, { ...sent, text });
+  }
   return same;
+}
+
+/** After an accepted Undo: the approval gets back what was picked and typed, unless another answer was begun since. */
+export function restoreSentDraft(id: string): void {
+  const sent = sentDrafts.get(id);
+  sentDrafts.delete(id);
+  if (sent && isEmptyDraft(approvalDraft(id))) setApprovalDraft(id, sent);
 }

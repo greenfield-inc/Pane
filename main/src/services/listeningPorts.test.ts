@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'child_process';
 import { buildSync } from 'esbuild';
+import { once } from 'events';
 import fs from 'fs/promises';
 import http from 'http';
 import net from 'net';
@@ -7,6 +8,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { configuredAgent } from '../../../shared/agents';
+import { readProcessTable } from '../utils/processTree';
 import { createListeningPortMonitor } from './listeningPorts';
 import { parsePortRanges, type PortProbeSettings } from '../../../shared/types/portProbes';
 
@@ -155,9 +157,9 @@ describe('listening port monitor', { timeout: 30_000 }, () => {
     const { child, port } = await startListener(`let ready = false; const waiting = []; process.stdin.once('data', () => { ready = true; waiting.splice(0).forEach(res => res.end('ok')); }); require('http').createServer((_, res) => ready ? res.end('ok') : waiting.push(res)).listen(0, '127.0.0.1', function () { console.log(this.address().port); });`, 'pipe');
     const monitor = createListeningPortMonitor({ panePid: NOT_PANE, terminalPanes: () => [] });
 
-    expect((await monitor.refresh()).ports.find(entry => entry.port === port)?.kind).toBe('tcp');
+    expect((await monitor.refresh('all')).ports.find(entry => entry.port === port)?.kind).toBe('tcp');
     child.stdin?.write('go\n');
-    expect((await monitor.refresh()).ports.find(entry => entry.port === port)?.kind).toBe('web');
+    expect((await monitor.refresh('all')).ports.find(entry => entry.port === port)?.kind).toBe('web');
   });
 
   it('shows a renamed Pane under its new name', async () => {
@@ -177,7 +179,7 @@ describe('listening port monitor', { timeout: 30_000 }, () => {
     const { port } = await startListener(SILENT_TCP_SERVER);
     const monitor = createListeningPortMonitor({ panePid: NOT_PANE, terminalPanes: () => [] });
 
-    const listed = (await monitor.refresh()).ports.find(entry => entry.port === port);
+    const listed = (await monitor.refresh('all')).ports.find(entry => entry.port === port);
     expect(listed).toMatchObject({ port, group: 'other', kind: 'tcp', process: 'node' });
   });
 
@@ -210,13 +212,13 @@ describe('listening port monitor', { timeout: 30_000 }, () => {
 
     let listed;
     for (let attempt = 0; attempt < 20 && !listed; attempt++) {
-      listed = (await monitor.refresh()).ports.find(entry => entry.port === port);
+      listed = (await monitor.refresh('all')).ports.find(entry => entry.port === port);
       if (!listed) await new Promise(resolve => setTimeout(resolve, 100));
     }
     expect(listed).toMatchObject({ port, kind: 'tcp', process: name });
     // The listener exits after its first connection, so a probe would end it.
     expect(child.exitCode).toBeNull();
-    expect((await monitor.refresh()).ports.some(entry => entry.port === port)).toBe(true);
+    expect((await monitor.refresh('all')).ports.some(entry => entry.port === port)).toBe(true);
   });
 
   it('lists a CLI agent process own listeners as tcp without probing them, while still probing web servers it spawns', async () => {
@@ -305,7 +307,7 @@ describe('listening port monitor', { timeout: 30_000 }, () => {
     const { port } = await startListener(TRICKLING_SERVER);
     const monitor = createListeningPortMonitor({ panePid: NOT_PANE, terminalPanes: () => [] });
 
-    expect((await monitor.refresh()).ports.find(entry => entry.port === port)?.kind).toBe('tcp');
+    expect((await monitor.refresh('all')).ports.find(entry => entry.port === port)?.kind).toBe('tcp');
   });
 
   it("puts ports opened by Pane's own process tree under Pane", async () => {
@@ -433,12 +435,137 @@ describe('listening port monitor', { timeout: 30_000 }, () => {
       vi.useRealTimers();
     }
   });
-  describe('probe settings', () => {
-    it('probes a port for HTTP by default', async () => {
+
+  describe('programs Pane did not start', () => {
+    it('are never connected to until a Ports list asks, and then keep their kind', async () => {
+      const server = await startCountingServer(true);
+      const monitor = createListeningPortMonitor({ panePid: NOT_PANE, terminalPanes: () => [] });
+      const listed = async (ask?: 'all') => (await monitor.refresh(ask)).ports.find(entry => entry.port === server.port);
+
+      expect(await listed()).toMatchObject({ group: 'other', kind: 'tcp', unasked: true });
+      await listed();
+      expect(server.connections()).toBe(0);
+
+      expect(await listed('all')).toMatchObject({ group: 'other', kind: 'web' });
+      const connections = server.connections();
+      expect(connections).toBeGreaterThan(0);
+      const later = await listed();
+      expect(later).toMatchObject({ kind: 'web' });
+      expect(later).not.toHaveProperty('unasked');
+      expect(server.connections()).toBe(connections);
+    });
+
+    it('are left alone by the reads after one whose process table could not be read', async () => {
+      const server = await startCountingServer(true);
+      const readProcesses = vi.fn(readProcessTable).mockResolvedValueOnce([]);
+      const monitor = createListeningPortMonitor({ panePid: NOT_PANE, terminalPanes: () => [], readProcesses });
+      const listed = async () => (await monitor.refresh()).ports.find(entry => entry.port === server.port);
+
+      expect(await listed()).toMatchObject({ kind: 'tcp', unasked: true });
+      expect(await listed()).toMatchObject({ group: 'other', kind: 'tcp', unasked: true });
+      expect(server.connections()).toBe(0);
+    });
+
+    it('are not taken for a terminal\'s when that terminal has the pid of their exited parent', async () => {
+      const server = await startCountingServer(true);
+      const shell = 4_242_424;
+      const read = async (shellBorn: bigint) => {
+        const monitor = createListeningPortMonitor({
+          panePid: NOT_PANE, terminalPanes: () => [{ pid: shell, sessionId: 'session-1', paneName: 'quick wins' }],
+          readProcesses: async () => [
+            { pid: process.pid, parentPid: shell, uid: null, executable: process.execPath, born: 200n },
+            { pid: shell, parentPid: 1, uid: null, executable: process.execPath, born: shellBorn },
+          ],
+        });
+        return (await monitor.refresh()).ports.find(entry => entry.port === server.port);
+      };
+
+      expect(await read(300n)).toMatchObject({ group: 'other', kind: 'tcp', unasked: true });
+      expect(server.connections()).toBe(0);
+      expect(await read(100n)).toMatchObject({ group: 'pane-terminal', kind: 'web' });
+    });
+
+    it('are asked by a Ports list that opens while a background read is under way', async () => {
       const server = await startCountingServer(true);
       const monitor = createListeningPortMonitor({ panePid: NOT_PANE, terminalPanes: () => [] });
 
-      const listed = (await monitor.refresh()).ports.find(entry => entry.port === server.port);
+      const [background, list] = await Promise.all([monitor.refresh(), monitor.refresh('all')]);
+      expect(background.ports.find(entry => entry.port === server.port)).toMatchObject({ kind: 'tcp', unasked: true });
+      expect(list.ports.find(entry => entry.port === server.port)).toMatchObject({ kind: 'web' });
+    });
+
+    it('answer a phone even when they take longer than one probe, and never say no web page meanwhile', async () => {
+      const { child, port } = await startListener(`let ready = false; process.stdin.once('data', () => { ready = true; }); require('http').createServer((_, res) => { if (ready) res.end('ok'); }).listen(0, '127.0.0.1', function () { console.log(this.address().port); });`, 'pipe');
+      const shown: string[] = [];
+      const monitor = createListeningPortMonitor({
+        panePid: NOT_PANE, terminalPanes: () => [],
+        onChange: ({ ports }) => {
+          const listed = ports.find(entry => entry.port === port);
+          shown.push(listed?.unasked ? 'checking' : listed?.kind ?? 'gone');
+          if (shown.length === 1) child.stdin?.write('go\n');
+        },
+      });
+
+      await monitor.open(port);
+      // Another program's port can publish the list again in between.
+      expect([...new Set(shown)]).toEqual(['checking', 'web']);
+    });
+
+    it('stay a page on the phone that opened them when their program starts again under another pid', async () => {
+      const port = await freePort();
+      const serve = `require('http').createServer((_, res) => res.end('ok')).listen(${port}, '127.0.0.1', function () { console.log(this.address().port); });`;
+      const first = await startListener(serve);
+      const monitor = createListeningPortMonitor({ panePid: NOT_PANE, terminalPanes: () => [] });
+      await monitor.open(port);
+      expect(monitor.snapshot().ports.find(entry => entry.port === port)).toMatchObject({ kind: 'web', pid: first.child.pid });
+
+      const gone = once(first.child, 'exit');
+      first.child.kill();
+      await gone;
+      const second = await startListener(serve);
+      expect((await monitor.refresh()).ports.find(entry => entry.port === port)).toMatchObject({ kind: 'web', pid: second.child.pid });
+    });
+
+    it('are asked one at a time when a phone opens a port', async () => {
+      const opened = await startCountingServer(true);
+      const signIn = await startCountingServer(false);
+      const monitor = createListeningPortMonitor({ panePid: NOT_PANE, terminalPanes: () => [] });
+
+      const { ports } = await monitor.refresh(opened.port);
+      expect(ports.find(entry => entry.port === opened.port)).toMatchObject({ kind: 'web' });
+      expect(ports.find(entry => entry.port === signIn.port)).toMatchObject({ kind: 'tcp', unasked: true });
+      expect(signIn.connections()).toBe(0);
+    });
+  });
+
+  it("leaves a sign-in's port in a Pane terminal alone, and still probes that terminal's other ports", async () => {
+    const signIn = await startCountingServer(false);
+    const devServer = await startCountingServer(true);
+    const monitor = createListeningPortMonitor({
+      panePid: NOT_PANE,
+      terminalPanes: () => [{ pid: process.pid, sessionId: 'session-1', paneName: 'quick wins' }],
+      awaitsSignIn: (sessionId, port) => sessionId === 'session-1' && port === signIn.port,
+    });
+
+    const { ports } = await monitor.refresh();
+    expect(ports.find(entry => entry.port === signIn.port)).toMatchObject({ group: 'pane-terminal', kind: 'tcp', unasked: true });
+    expect(ports.find(entry => entry.port === devServer.port)).toMatchObject({ group: 'pane-terminal', kind: 'web' });
+    expect(signIn.connections()).toBe(0);
+
+    const list = (await monitor.refresh('all')).ports;
+    expect(list.find(entry => entry.port === signIn.port)).toMatchObject({ kind: 'tcp', unasked: true });
+    expect(signIn.connections()).toBe(0);
+    // A phone opening the port asks for that one.
+    await monitor.refresh(signIn.port);
+    expect(signIn.connections()).toBeGreaterThan(0);
+  });
+
+  describe('probe settings', () => {
+    it('probes a port for HTTP by default once a Ports list asks', async () => {
+      const server = await startCountingServer(true);
+      const monitor = createListeningPortMonitor({ panePid: NOT_PANE, terminalPanes: () => [] });
+
+      const listed = (await monitor.refresh('all')).ports.find(entry => entry.port === server.port);
       expect(listed).toMatchObject({ port: server.port, kind: 'web' });
       expect(listed).not.toHaveProperty('unprobed');
       expect(server.connections()).toBeGreaterThan(0);
@@ -449,12 +576,12 @@ describe('listening port monitor', { timeout: 30_000 }, () => {
       let probes: PortProbeSettings = { enabled: false, excluded: [] };
       const monitor = createListeningPortMonitor({ panePid: NOT_PANE, terminalPanes: () => [], probes: () => probes });
 
-      expect((await monitor.refresh()).ports.find(entry => entry.port === server.port)).toMatchObject({ port: server.port, kind: 'tcp', unprobed: true });
-      await monitor.refresh();
+      expect((await monitor.refresh('all')).ports.find(entry => entry.port === server.port)).toMatchObject({ port: server.port, kind: 'tcp', unprobed: true });
+      await monitor.refresh('all');
       expect(server.connections()).toBe(0);
 
       probes = { enabled: true, excluded: [] };
-      const listed = (await monitor.refresh()).ports.find(entry => entry.port === server.port);
+      const listed = (await monitor.refresh('all')).ports.find(entry => entry.port === server.port);
       expect(listed).toMatchObject({ kind: 'web' });
       expect(listed).not.toHaveProperty('unprobed');
       expect(server.connections()).toBeGreaterThan(0);
@@ -469,8 +596,8 @@ describe('listening port monitor', { timeout: 30_000 }, () => {
       const ranges = parsePortRanges(`${from}-${to}`);
       const monitor = createListeningPortMonitor({ panePid: NOT_PANE, terminalPanes: () => [], probes: () => ({ enabled: true, excluded: ranges }) });
 
-      const ports = (await monitor.refresh()).ports;
-      await monitor.refresh();
+      const ports = (await monitor.refresh('all')).ports;
+      await monitor.refresh('all');
       expect(ports.find(entry => entry.port === excluded.port)).toMatchObject({ kind: 'tcp', unprobed: true, group: 'other' });
       expect(excluded.connections()).toBe(0);
       expect(ports.find(entry => entry.port === other.port)).toMatchObject({ kind: 'web' });

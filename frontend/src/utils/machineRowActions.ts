@@ -12,7 +12,7 @@ import type { HostNavigationMemory } from '../../../shared/types/hostNavigation'
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 
 /** A host command that answered `{ success: false }`: it ran and refused. */
-const refusedSchema = boundary.object({ success: boundary.literal(false), error: boundary.optional(boundary.string) });
+const refusedSchema = boundary.object({ success: boundary.literal(false), error: boundary.optional(boundary.string), code: boundary.optional(boundary.string) });
 
 /** Runs one command on a machine and decodes its answer; throws what the machine or the connection said when it fails. */
 export async function answerFromMachine<Value>(machineId: string, command: MachineCommand, schema: BoundarySchema<Value>): Promise<Value> {
@@ -26,7 +26,7 @@ export async function answerFromMachine<Value>(machineId: string, command: Machi
 export async function commandOnMachine(machineId: string, command: MachineCommand): Promise<void> {
   const result = await window.electronAPI.machines.run(machineId, command);
   const refused = decodeOptionalBoundary(result.data, refusedSchema);
-  if (refused) throw new Error(refused.error ?? 'The machine refused it and did not say why.');
+  if (refused) throw Object.assign(new Error(refused.error ?? 'The machine refused it and did not say why.'), { code: refused.code });
 }
 
 /** What opening a row asks for: a Pane, a Session, a project's main workspace, or a to-do's page. */
@@ -45,7 +45,8 @@ export async function runOnMachine(machineId: string, command: MachineCommand, f
   }
 }
 
-function openHere(target: MachineTarget): void {
+/** Opens a row of the machine the window shows, as a click on it in the sidebar does. */
+export function openHere(target: MachineTarget): void {
   const navigation = useNavigationStore.getState();
   if (target.kind === 'pane') {
     navigation.setSidebarNavigationScope('repositories');
@@ -135,10 +136,10 @@ export async function openOnMachine(machineId: string, target: MachineTarget, op
   sessions.landOn(target.kind === 'session' ? target.id : undefined, { quiet: options.quiet === true });
   // Enter's cursor hold watches this switch, so arrow keys keep working while it runs (D-6).
   const switchEnded = beginMachineSwitch();
-  const failed = (reason: string | undefined): MachineOpenOutcome => {
+  const failed = (reason: string | undefined, cancelled = false): MachineOpenOutcome => {
     if (press !== openPresses) return { kind: 'superseded' };
     useOrchestrationSessionStore.getState().landOn(undefined);
-    if (reportErrors) showActionError(`Could not open ${target.name} on ${name}`, reason);
+    if (reportErrors && !cancelled) showActionError(`Could not open ${target.name} on ${name}`, reason);
     return { kind: 'failed', reason: reason ?? 'Pane did not say why.' };
   };
   try {
@@ -148,7 +149,11 @@ export async function openOnMachine(machineId: string, target: MachineTarget, op
     dropSessionCursor();
     clearSessionViewCache();
     const outcome = await state.switchMachine(machineId);
-    if (!outcome.ok) return failed(outcome.needsPassword ? `${name} needs its password. Enter it in Remote Access settings, then try again.` : outcome.error);
+    if (!outcome.ok) {
+      if (outcome.needsPassword) return failed(`${name} needs its password. Enter it in Remote Access settings, then try again.`);
+      // A cancelled switch still needs to preserve anything typed during the attempt.
+      return failed(outcome.error, outcome.cancelled);
+    }
     return press === openPresses ? { kind: 'opened' } : { kind: 'superseded' };
   } catch (error) {
     return failed(ipcErrorMessage(error, 'Pane did not say why.'));

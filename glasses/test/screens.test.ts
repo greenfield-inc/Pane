@@ -58,6 +58,8 @@ const every: Array<[string, Page]> = [
   ['home list, empty', homeListPage([], { selected: 0 }, () => '9:40')],
   ['card', cardPage(question, ['expected 200, got 401', 'The refresh mock returns 401 before the retry fires.'])],
   ['long card', cardPage(longQuestion, ['expected 200, got 401'])],
+  ['updated card', cardPage(question, [], true)],
+  ['long updated card', cardPage(longQuestion, [], true)],
   ['approve card', cardPage({ ...question, ui: 'approve', title: 'the G2 remote cover sheet.' }, [])],
   ['secret card', cardPage({ ...question, ui: 'secret', title: 'Stripe test secret key' }, [])],
   ['full question', fullQuestionPage(longQuestion)],
@@ -124,8 +126,18 @@ describe('card (C3)', () => {
     expect(cardRows({ ...question, ui: 'secret', title: 'Stripe test secret key' }).map((row) => row.label)).toEqual(['Answer on your phone or computer']);
   });
 
-  it('gives an approval Approve, Not yet and a spoken reason', () => {
-    expect(cardRows({ ...question, ui: 'approve' }).map((row) => row.label)).toEqual(['Approve', 'Not yet', 'Say why (hold)']);
+  it('gives an approval Approve, Not yet and a spoken reply', () => {
+    expect(cardRows({ ...question, ui: 'approve' }).map((row) => row.label)).toEqual(['Approve', 'Not yet', 'Reply (hold to say it)']);
+  });
+
+  it('sends you to a bigger screen for several questions that take only their choices', () => {
+    const questions = ['Which cache?', 'Which region?'].map((title) => ({ title, choices: [{ label: 'One' }, { label: 'Two' }] }));
+    expect(cardRows({ ...question, choices: [], questions, optionsOnly: true }).map((row) => row.label)).toEqual(['Answer on your phone or computer']);
+  });
+
+  it('offers no spoken answer where only the choices count', () => {
+    expect(cardRows({ ...question, optionsOnly: true }).map((row) => row.label)).toEqual(['Stub the clock', 'Loosen retry']);
+    expect(cardRows({ ...question, ui: 'approve', agentPrompt: { yes: 'Yes', no: 'No' } }).map((row) => row.label)).toEqual(['Approve', 'Not yet']);
   });
 });
 

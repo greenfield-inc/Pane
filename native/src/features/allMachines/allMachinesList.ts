@@ -1,11 +1,11 @@
 import type { AgentDisplayStatus } from '@shared/types/agentStatus';
 import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
-import type { OrchestrationSessionRecord, SessionActivity } from '@shared/types/orchestrationSession';
+import type { OrchestrationSessionSummary, SessionActivity } from '@shared/types/orchestrationSession';
 import type { TerminalPausedMark } from '@shared/types/panels';
 import type { PanePermissionRequest } from '@shared/types/permissions';
 
 import { answeredItems, approvalAt, approvalItems, isWithAgent, staleItems, type OfflineMachine } from '@/features/approvals/approvals';
-import { paneAgent, paneDisplayStatus, type AgentStatusSnapshot } from '@/features/panes/agentStatus';
+import { paneAgent, paneDisplayStatus, waitingTabs, type AgentStatusSnapshot } from '@/features/panes/agentStatus';
 import type { ProjectWithPanes } from '@/features/panes/paneList';
 
 /** A machine's lists besides its projects, each its own read. */
@@ -18,7 +18,7 @@ export interface MachineSnapshot {
   permissions?: PanePermissionRequest[];
   notify?: NotifySharedState;
   /** Orchestrator Sessions; missing on hosts without them. */
-  sessions?: OrchestrationSessionRecord[];
+  sessions?: OrchestrationSessionSummary[];
   /** Which Sessions have an agent at work; missing on hosts that don't say, and when the read failed. */
   activity?: SessionActivity[];
   /**
@@ -27,6 +27,18 @@ export interface MachineSnapshot {
    */
   missed?: readonly MachinePart[];
 }
+
+/** The reads that say what waits on the person there: its Panes' statuses, permission requests and approvals. */
+const WAITING_PARTS: readonly MachinePart[] = ['statuses', 'permissions', 'notify'];
+
+/** Whether a machine answered, but not with everything that waits on the person there: none known is then not none. */
+export const missedWaiting = (feed: MachineFeed): boolean => WAITING_PARTS.some(part => feed.snapshot?.missed?.includes(part));
+
+/** Other machines are read every 15 s, so a list older than this is from before the phone was away, or saved on it. */
+const OLD_READ_MS = 60_000;
+
+/** Whether a machine's lists are from before and are being read again: none known to wait is then not none yet. */
+export const checkingWaiting = (feed: MachineFeed, now: number): boolean => feed.checking === true || (feed.readAt !== undefined && now - feed.readAt > OLD_READ_MS);
 
 /** One saved machine's rows for All machines. */
 export interface MachineFeed {
@@ -37,6 +49,10 @@ export interface MachineFeed {
   snapshot: MachineSnapshot | undefined;
   /** Set while the machine can't be reached: its rows are from this time, and are drawn dimmed. */
   offlineSince?: number;
+  /** The machine the phone is on: a list that says what waits there is from before, and is being read again. */
+  checking?: boolean;
+  /** Any other machine: epoch ms of the last read that answered; 0 before the first. */
+  readAt?: number;
   /** The machine the phone is on answers list by list: which lists are still on their way. */
   waiting?: { lists: boolean; approvals: boolean; sessions?: boolean };
   /** It answers, but its list couldn't be read. */
@@ -84,7 +100,7 @@ type QuestionRow = WaitingBase & { type: 'question'; item: NotifyItem };
 
 export type WaitingRow =
   | QuestionRow
-  | WaitingBase & { type: 'permission'; request: PanePermissionRequest; paneName: string };
+  | WaitingBase & { type: 'permission'; request: PanePermissionRequest; paneName: string; waitingTab?: string };
 
 export interface AllPane {
   id: string;
@@ -94,6 +110,8 @@ export interface AllPane {
   session?: { id: string; name: string };
   pinned: boolean;
   status: AgentDisplayStatus;
+  /** The tab whose agent waits for the person. A link names it: where it opens, the phone's own statuses can be old. */
+  waitingTab?: string;
   agent?: string;
   paused?: TerminalPausedMark;
   /** Epoch ms of its last activity, or its creation. */
@@ -109,7 +127,7 @@ export type RecentRow =
   }
   | RowBase & {
     type: 'session';
-    session: OrchestrationSessionRecord;
+    session: OrchestrationSessionSummary;
     paneCount: number;
     activeAt: number;
     /** Epoch ms someone last opened it, on any device. Hosts before `openedAt` leave it out. */
@@ -160,12 +178,15 @@ export function buildAllMachinesList(machines: readonly MachineFeed[], query: st
     const sessionOf = new Map(sessions.flatMap(session => session.associations.map(association => [association.paneId, { id: session.id, name: session.name }] as const)));
     const paneNames = new Map<string, string>();
     const projectOfPane = new Map<string, string>();
+    // Not for a Session's own chat Pane, which is hidden: a link to it opens the Session, and a tab named there would open the bare Pane.
+    const waitingTabOf = new Map<string, string | undefined>();
 
     for (const project of snapshot.projects) {
       for (const pane of project.sessions ?? []) {
         paneNames.set(pane.id, pane.name);
         projectOfPane.set(pane.id, project.name);
         if (pane.archived || pane.isHidden) continue;
+        if (snapshot.statuses) waitingTabOf.set(pane.id, waitingTabs(snapshot.statuses, pane.id)[0]);
         const session = sessionOf.get(pane.id);
         if (!matches(pane.name, project.name, session?.name, machine.name)) continue;
         recent.push({
@@ -178,6 +199,7 @@ export function buildAllMachinesList(machines: readonly MachineFeed[], query: st
             session,
             pinned: Boolean(pane.isFavorite),
             status: blocked.has(pane.id) ? 'blocked' : snapshot.statuses ? paneDisplayStatus(snapshot.statuses, pane.id) : 'unknown',
+            waitingTab: waitingTabOf.get(pane.id),
             agent: snapshot.statuses ? paneAgent(snapshot.statuses, pane.id) : undefined,
             paused: pane.paused,
             activeAt: timeOf(pane.lastActivity) ?? timeOf(pane.createdAt) ?? 0,
@@ -213,6 +235,7 @@ export function buildAllMachinesList(machines: readonly MachineFeed[], query: st
         type: 'permission' as const,
         request,
         paneName: paneNames.get(request.sessionId) ?? 'Pane',
+        waitingTab: waitingTabOf.get(request.sessionId),
         at: request.timestamp,
         waiting: true,
         ...(session ? { session } : {}),

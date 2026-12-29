@@ -1,5 +1,5 @@
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { dismissDialogs, launchIsolated, type IsolatedPane } from './isolatedPane';
@@ -97,7 +97,7 @@ export interface SeededChat { name: string; id: string; panelId: string; turns: 
  */
 export async function seedChatSessions(pane: IsolatedPane, baseURL: string | undefined, plan: Array<{ name: string; turns: number }>, { savedWindows = false }: { savedWindows?: boolean } = {}): Promise<SeededChat[]> {
   const store = path.join(pane.paneDir, 'scripted-agent');
-  const listStore = () => (existsSync(store) ? readdirSync(store) : []);
+  const listStore = () => (existsSync(store) ? readdirSync(store).filter(file => file.endsWith('.json')) : []);
   const sessions: Array<SeededChat & { acp: string }> = [];
   const { app, page } = await launchWithScriptedAgent(pane, baseURL);
   try {
@@ -128,6 +128,8 @@ export async function seedChatSessions(pane: IsolatedPane, baseURL: string | und
     const saved: { updates?: unknown[] } = JSON.parse(readFileSync(file, 'utf8'));
     saved.updates = conversation(session.turns, endMark(session.name));
     writeFileSync(file, JSON.stringify(saved));
+    // What the agent said itself goes after the seeded history, so none of it is kept.
+    rmSync(path.join(store, `${session.acp}.updates.jsonl`), { force: true });
   }
   if (savedWindows) await saveChatWindows(pane, baseURL, sessions);
   return sessions.map(({ acp: _acp, ...session }) => session);

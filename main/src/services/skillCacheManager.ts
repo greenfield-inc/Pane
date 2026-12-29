@@ -300,7 +300,9 @@ Auto-resume:
   the composer (\`delivery.state: "in-composer"\`), run \`runpane panels submit-composer --panel <panel-id> --yes --json\`
   once, and if it is still held after that, report to the user. If
   \`blocked.kind\` is \`composer-unknown\`, Pane found no composer and typed
-  nothing; read the screen and report to the user instead of retrying.
+  nothing; read the screen and report to the user instead of retrying. If it is
+  \`agent-prompt\`, the agent asks a question or shows a menu and Pane typed
+  nothing: get that answered first, then send the message again.
 - Run the whole sequence in one pass, so it finishes inside a short wake
   window.
 
@@ -841,6 +843,10 @@ One watcher covers the whole Session:
 - The daemon re-reads this Session's Panes on every read. A Pane you
   associate later is included, a detached or archived Pane drops out, and
   your own panel never appears. Never re-arm after associate or detach.
+- On the Session host, \`runpane machines save <tailnet-name>\` saves a worker
+  computer. Check stale workers with \`runpane sessions overview\`. When asked
+  to retire a computer, \`runpane machines forget <machine>\` detaches its
+  workers across Sessions and closes their open approvals.
 - Arm the follow command once the Session has an associated Pane.
   A discussion-only Session does not run a follow watcher.
 - Keep the \`session-<uuid>\` cursor across restarts, and capture a fresh
@@ -869,7 +875,10 @@ numeric generation/epoch cursor.
 
 What each line means under follow (the JSON \`kind\` is in parentheses):
 
-- REPORT (\`agent.report\`): a worker ran \`runpane report\`. This is the
+- PROGRESS (\`agent.progress\`): a worker ran \`runpane report --state working --summary "<line>"\`.
+  Read the latest line in \`agents status\` or \`sessions overview\`. Only a watch
+  listing \`agent.progress\` receives it. Keep waiting for the result.
+- REPORT (\`agent.report\`): a worker sent its result. This is the
   completion signal. It arrives at once and skips the batch, carrying the
   state (ready, blocked, failed, or done), PR number, head commit, summary,
   and a blocked worker's question. Read the full report with
@@ -910,7 +919,9 @@ What each line means under follow (the JSON \`kind\` is in parentheses):
 - BLOCKED (\`agent.blocked\`): the agent is waiting on a human, such as an
   AskUserQuestion picker, a permission or trust prompt, or Codex's update
   screen, even if it never reported. \`screenLines\` holds the prompt. It
-  arrives within 30 seconds and skips the batch.
+  arrives within 30 seconds and skips the batch. Permission prompts require
+  a person in Approvals or the tab. Pane refuses automated keys and messages
+  while a permission prompt is open.
 - IDLE (\`agent.idle\`): nothing is dispatched. It repeats after 10 minutes,
   30 minutes, 1 hour, 3 hours, then daily, and any activity
   resets it.

@@ -32,7 +32,7 @@ const lastRects = new Map<string, { left: number; top: number; width: number; he
 /** The last panel seen for each page, so a held page stays mounted while its Pane's tabs reload. */
 const lastPanels = new Map<string, ToolPanel>();
 /** Held tabs whose Pane's tabs this window asked main for, so it asks once. */
-const requested = new Set<string>();
+const requested = new Map<string, 'pending' | 'deleted' | 'loaded'>();
 /** `hosted`: main loaded the tab's page itself, in a hidden window; this window draws it as a stream. */
 interface HeldTab { panelId: string; sessionId?: string; painting?: boolean; hosted?: boolean }
 let held: readonly HeldTab[] = [];
@@ -92,7 +92,7 @@ export function BrowserSlot({ panel, isActive }: { panel: ToolPanel; isActive: b
 
 /** The pages of browser tabs in view or held, each over its tab's slot or hidden. */
 export const BrowserLayer = memo(function BrowserLayer() {
-  useSyncExternalStore(subscribe, () => version);
+  const layerVersion = useSyncExternalStore(subscribe, () => version);
   const panelsBySession = usePanelStore(state => state.panels);
   const [, relayout] = useState(0);
   // On a desktop showing another computer's Pane, tabs stream from that computer (S3).
@@ -133,12 +133,16 @@ export const BrowserLayer = memo(function BrowserLayer() {
       if (lastPanels.has(panel.id)) lastPanels.set(panel.id, panel);
       changed();
     });
+    const stopDeletes = window.electronAPI?.events?.onPanelDeleted?.(({ panelId }) => {
+      if (requested.get(panelId) === 'pending') requested.set(panelId, 'deleted');
+    });
     const onResize = () => relayout(count => count + 1);
     window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener(HELD_EVENT, onHeld);
       window.removeEventListener(BUSY_EVENT, onBusy);
       stopUpdates?.();
+      stopDeletes?.();
       window.removeEventListener('resize', onResize);
     };
   }, []);
@@ -149,15 +153,27 @@ export const BrowserLayer = memo(function BrowserLayer() {
     for (const { panelId, sessionId } of held) {
       if (!sessionId || requested.has(panelId)) continue;
       if (panelsBySession[sessionId]?.some(panel => panel.id === panelId)) continue;
-      requested.add(panelId);
-      void panelApi.loadPanelsForSession(sessionId).then(panels => usePanelStore.getState().setPanels(sessionId, panels)).catch(() => requested.delete(panelId));
+      requested.set(panelId, 'pending');
+      void panelApi.loadPanelsForSession(sessionId).then(panels => {
+        if (!held.some(tab => tab.panelId === panelId && tab.sessionId === sessionId)) {
+          requested.delete(panelId);
+          return;
+        }
+        const deleted = requested.get(panelId) === 'deleted';
+        requested.set(panelId, 'loaded');
+        // Only fill the missing tab. Other tabs and even this tab may have changed during the read.
+        const tab = panels.find(panel => panel.id === panelId && panel.sessionId === sessionId && panel.type === 'browser');
+        if (tab && !deleted) usePanelStore.getState().addPanel(tab);
+      }).catch(() => requested.delete(panelId));
     }
-  }, [panelsBySession, version]);
+  }, [panelsBySession, layerVersion]);
 
   const byId = new Map<string, ToolPanel>();
   for (const panels of Object.values(panelsBySession)) for (const panel of panels) if (panel.type === 'browser') byId.set(panel.id, panel);
   const ids = new Set([...slots.keys(), ...held.map(tab => tab.panelId)]);
   for (const id of lastPanels.keys()) if (!ids.has(id)) lastPanels.delete(id);
+  for (const id of lastRects.keys()) if (!ids.has(id)) lastRects.delete(id);
+  for (const [id, state] of requested) if (state === 'loaded' && !ids.has(id)) requested.delete(id);
   // Another device streams these, so their pages keep drawing while hidden here.
   const streamed = new Set(held.filter(tab => tab.painting).map(tab => tab.panelId));
   // Main hosts these pages itself; a webview here would be a second page for the same tab.
@@ -197,7 +213,7 @@ export const BrowserLayer = memo(function BrowserLayer() {
       {/* A fixed order: React never moves a page's element, which would reload its webview. */}
       {[...ids].sort().map(id => {
         const slot = slots.get(id);
-        const panel = slot?.panel ?? byId.get(id) ?? lastPanels.get(id);
+        const panel = byId.get(id) ?? slot?.panel ?? lastPanels.get(id);
         if (!panel) return null;
         lastPanels.set(id, panel);
         // A slot inside something hidden (Settings over the Pane) is not on screen, whatever its tab says.
@@ -214,7 +230,18 @@ export const BrowserLayer = memo(function BrowserLayer() {
         const signInPopup = (panel.state.customState as BrowserPanelState | undefined)?.signInPopup === true;
         // A sign-in popup's page lives only in a hidden window on its host, this computer included: every screen streams it.
         const hostedHere = hosted.has(id);
-        const fromHost = drawnFromHost({ signInPopup, hosted: hostedHere, remote, held: held.some(tab => tab.panelId === id) });
+        const heldHere = held.some(tab => tab.panelId === id);
+        // The initial connection mode is a placeholder. Mounting a copy now can load a
+        // sign-in link in this computer's browser before we learn which host owns it.
+        if (!runtime.connectionKnown && !heldHere) {
+          if (!visible || !runtime.connectionReadFailed) return null;
+          return (
+            <div key={id} role="status" style={rect} className="fixed z-[1] bg-bg-primary p-3 text-sm text-text-secondary">
+              Pane couldn't tell which computer owns this tab. Reconnect to open it.
+            </div>
+          );
+        }
+        const fromHost = drawnFromHost({ signInPopup, hosted: hostedHere, remote, held: heldHere });
         if (visible && !fromHost) shown.set(id, { width: rect.width, height: rect.height });
         // A hidden page is not drawn, and Chromium throttles it. While a call runs on it, or another
         // device streams it, it is drawn fully transparent under the tab in view, so its frames are current.
@@ -234,7 +261,13 @@ export const BrowserLayer = memo(function BrowserLayer() {
             <PanelErrorBoundary panelId={panel.id}>
               <Suspense fallback={null}>
                 {fromHost
-                  ? <StreamedBrowserPanel panel={panel} isActive={visible} hostOnly={hostedHere} ownCopy={onViewLive => <BrowserPanel panel={panel} isActive={visible} onViewLive={onViewLive} />} />
+                  ? <StreamedBrowserPanel
+                      panel={panel}
+                      isActive={visible}
+                      hostOnly={hostedHere}
+                      hostName={runtime.connectionState.activeProfileLabel ?? 'the host'}
+                      ownCopy={onViewLive => <BrowserPanel panel={panel} isActive={visible} onViewLive={onViewLive} />}
+                    />
                   : <BrowserPanel panel={panel} isActive={visible} />}
               </Suspense>
             </PanelErrorBoundary>

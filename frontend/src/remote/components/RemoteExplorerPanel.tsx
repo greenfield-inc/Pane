@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ArrowLeft, ChevronRight, ExternalLink, File, Folder, Loader2, RotateCw } from 'lucide-react';
 import type { ListeningPortsSnapshot } from '../../../../shared/types/listeningPorts';
 import { filePreviewKind, type FilePreviewKind } from '../../../../shared/utils/filePreview';
@@ -6,11 +6,15 @@ import { cn } from '../../utils/cn';
 import type { RemoteFileEntry, RemoteRuntimeAdapter } from '../runtime/remoteRuntimeAdapter';
 import { isNativeMobile, openNativeExternalUrl } from '../runtime/nativeMobile';
 import { Bone, LoadingStatus, Skeleton, SkeletonSwap } from '../../components/ui/Skeleton';
+import { recalledScroll, rememberScroll } from '../../components/todos/phone/phoneParts';
+import { downloadBytes } from '../../components/documents/documentFiles';
+import { DownloadButton } from '../../components/documents/DownloadButton';
 import { TextFileNotices } from '../../components/panels/editor/TextFileNotices';
 import { OpenTextFile } from '../../services/openTextFile';
-import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
+import { boundary, decodeOptionalBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import { textEdits } from '../../../../shared/utils/mergeText';
 import { phoneMediaUrl } from '../../../../shared/utils/phonePage';
+import { unsavedFileKey, unsavedFiles } from '../utils/unsavedFiles';
 
 interface RemoteExplorerPanelProps {
   adapter: RemoteRuntimeAdapter;
@@ -18,7 +22,7 @@ interface RemoteExplorerPanelProps {
   sessionId: string;
   /** The host's phone addresses; media previews load from its files address. */
   ports: ListeningPortsSnapshot | null;
-  onError(message: string): void;
+  onError(message: string | null): void;
 }
 
 const TOOL_BUTTON = 'flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:opacity-40';
@@ -29,20 +33,22 @@ const filesChangedSchema = boundary.object({ sessionId: boundary.string, paths: 
 const noText = () => null;
 const neverChanges = () => () => undefined;
 
-// Switching tabs or panes unmounts the Explorer. These keep its open file, by panel, and the text
-// files with unsaved or still saving text, by computer, pane and path, until the app closes.
+// Switching tabs or panes unmounts the Explorer. These keep its folders and its open file, by panel, and the
+// text files with unsaved or still saving text, by computer, pane and path, until the app closes.
+interface FolderTree { folders: Record<string, RemoteFileEntry[]>; expanded: ReadonlySet<string> }
+const trees = new Map<string, FolderTree>();
 const openFiles = new Map<string, RemoteFileEntry>();
 /** Shows `file` in an Explorer tab the next time it opens. */
 export function showInExplorer(panelId: string, file: RemoteFileEntry): void { openFiles.set(panelId, file); }
-const unsavedTexts = new Map<string, OpenTextFile>();
 
 /**
  * The phone's Explorer tab: the pane's worktree as a tree, a text editor that saves to the host,
  * and previews for images, PDFs, video and audio from the host's phone files address.
  */
 export function RemoteExplorerPanel({ adapter, panelId, sessionId, ports, onError }: RemoteExplorerPanelProps) {
-  const [folders, setFolders] = useState<Record<string, RemoteFileEntry[]>>({});
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [folders, setFolders] = useState<FolderTree['folders']>(() => trees.get(panelId)?.folders ?? {});
+  const [expanded, setExpanded] = useState<FolderTree['expanded']>(() => trees.get(panelId)?.expanded ?? new Set());
+  useEffect(() => { trees.set(panelId, { folders, expanded }); }, [panelId, folders, expanded]);
   const [openFile, setOpenFileState] = useState<RemoteFileEntry | null>(() => openFiles.get(panelId) ?? null);
   const setOpenFile = (file: RemoteFileEntry | null) => {
     if (file) openFiles.set(panelId, file);
@@ -51,36 +57,49 @@ export function RemoteExplorerPanel({ adapter, panelId, sessionId, ports, onErro
   };
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadFolder = useCallback(async (path: string) => {
+  // The tree is gone while a file shows, too: it comes back where it was scrolled to.
+  const list = useRef<HTMLDivElement>(null);
+  const scrollKey = `remote-explorer:${panelId}`;
+  useLayoutEffect(() => {
+    if (!openFile && list.current) list.current.scrollTop = recalledScroll(scrollKey);
+  }, [openFile, scrollKey]);
+
+  const loadFolder = useCallback(async (path: string, quiet = false) => {
     try {
       const entries = await adapter.listFiles(sessionId, path);
       setFolders(previous => ({ ...previous, [path]: entries }));
     } catch (error) {
-      onError(error instanceof Error ? error.message : 'Could not list files.');
+      if (!quiet) onError(error instanceof Error ? error.message : 'Could not list files.');
     }
   }, [adapter, sessionId, onError]);
 
   useEffect(() => {
     void loadFolder('');
-  }, [loadFolder]);
+    // Folders left open show what they last had until they are read again. One deleted since is gone from its parent.
+    for (const path of trees.get(panelId)?.expanded ?? []) void loadFolder(path, true);
+  }, [loadFolder, panelId]);
 
   const toggleFolder = (path: string) => {
+    onError(null);
     const next = new Set(expanded);
     if (next.has(path)) {
       next.delete(path);
     } else {
       next.add(path);
-      if (!folders[path]) void loadFolder(path);
+      // One opened before shows what it last had until it is read again.
+      void loadFolder(path);
     }
     setExpanded(next);
   };
 
   const refresh = async () => {
+    onError(null);
     setRefreshing(true);
     // Collapsed folders load again when next opened.
     setFolders(previous => Object.fromEntries(Object.entries(previous).filter(([path]) => path === '' || expanded.has(path))));
     try {
-      await Promise.all(['', ...expanded].map(loadFolder));
+      // A folder deleted while it was open has no row any more, so it can't be read, or closed.
+      await Promise.all(['', ...expanded].map(path => loadFolder(path, path !== '')));
     } finally {
       setRefreshing(false);
     }
@@ -90,7 +109,7 @@ export function RemoteExplorerPanel({ adapter, panelId, sessionId, ports, onErro
     const kind = filePreviewKind(openFile.path);
     const close = () => setOpenFile(null);
     return kind && MEDIA_KINDS.has(kind)
-      ? <MediaFileView file={openFile} kind={kind} media={phoneMediaUrl(openFile.path, ports, sessionId)} onBack={close} onError={onError} />
+      ? <MediaFileView adapter={adapter} sessionId={sessionId} file={openFile} kind={kind} media={phoneMediaUrl(openFile.path, ports, sessionId)} onBack={close} onError={onError} />
       : <TextFileView adapter={adapter} sessionId={sessionId} file={openFile} host={ports?.host ?? null} onBack={close} />;
   }
 
@@ -145,7 +164,7 @@ export function RemoteExplorerPanel({ adapter, panelId, sessionId, ports, onErro
           {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCw className="h-4 w-4" />}
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto py-1">{renderFolder('', 0)}</div>
+      <div ref={list} onScroll={event => rememberScroll(scrollKey, event.currentTarget.scrollTop)} className="min-h-0 flex-1 overflow-y-auto py-1">{renderFolder('', 0)}</div>
     </div>
   );
 }
@@ -173,8 +192,8 @@ function TextFileView({ adapter, sessionId, file, host, onBack }: {
   host: string | null;
   onBack(): void;
 }) {
-  const draftKey = `${adapter.profile.baseUrl}:${sessionId}:${file.path}`;
-  const [text, setText] = useState<OpenTextFile | null>(() => unsavedTexts.get(draftKey) ?? null);
+  const draftKey = unsavedFileKey(adapter.profile.baseUrl, sessionId, file.path);
+  const [text, setText] = useState<OpenTextFile | null>(() => unsavedFiles.get(draftKey) ?? null);
   const [notice, setNotice] = useState<string | null>(null);
   const state = useSyncExternalStore(text?.subscribe ?? neverChanges, text?.get ?? noText);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
@@ -210,7 +229,7 @@ function TextFileView({ adapter, sessionId, file, host, onBack }: {
 
   useEffect(() => {
     if (!text) return;
-    unsavedTexts.set(draftKey, text);
+    unsavedFiles.set(draftKey, text);
     const refresh = () => { if (document.visibilityState === 'visible') void text.refresh(); };
     document.addEventListener('visibilitychange', refresh);
     const stopText = text.subscribe(() => showInTextArea(boxRef.current, text.get().content));
@@ -224,14 +243,14 @@ function TextFileView({ adapter, sessionId, file, host, onBack }: {
       stopEvents();
       stopText();
       if (!text.settled) return;
-      unsavedTexts.delete(draftKey);
+      unsavedFiles.delete(draftKey);
       void text.close();
     };
   }, [adapter, sessionId, file.path, draftKey, text]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-bg-primary">
-      <FileHeader file={file} dirty={dirty} onBack={() => (dirty ? setConfirmingDiscard(true) : onBack())}>
+      <FileHeader adapter={adapter} sessionId={sessionId} file={file} dirty={dirty} onBack={() => (dirty ? setConfirmingDiscard(true) : onBack())}>
         <button
           type="button"
           disabled={!dirty || saving}
@@ -276,12 +295,14 @@ function TextFileView({ adapter, sessionId, file, host, onBack }: {
 }
 
 /** An image, PDF, video or audio file, streamed from the host's files address with Range support. */
-function MediaFileView({ file, kind, media, onBack, onError }: {
+function MediaFileView({ adapter, sessionId, file, kind, media, onBack, onError }: {
+  adapter: RemoteRuntimeAdapter;
+  sessionId: string;
   file: RemoteFileEntry;
   kind: FilePreviewKind;
   media: { url: string } | { reason: string };
   onBack(): void;
-  onError(message: string): void;
+  onError(message: string | null): void;
 }) {
   const url = 'url' in media ? media.url : null;
   // Kept by address, so a new files address after phone pages recover loads again.
@@ -290,6 +311,7 @@ function MediaFileView({ file, kind, media, onBack, onError }: {
   const setFailed = () => setFailedUrl(url);
   const openOutside = () => {
     if (!url) return;
+    onError(null);
     if (isNativeMobile()) openNativeExternalUrl(url).catch(() => onError('Could not open the file outside Pane.'));
     else window.open(url, '_blank', 'noopener,noreferrer');
   };
@@ -312,7 +334,7 @@ function MediaFileView({ file, kind, media, onBack, onError }: {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-bg-primary">
-      <FileHeader file={file} onBack={onBack}>
+      <FileHeader adapter={adapter} sessionId={sessionId} file={file} onBack={onBack}>
         <button type="button" className={TOOL_BUTTON} aria-label="Open in Safari" title="Open in Safari" disabled={!url} onClick={openOutside}>
           <ExternalLink className="h-4 w-4" />
         </button>
@@ -322,7 +344,7 @@ function MediaFileView({ file, kind, media, onBack, onError }: {
   );
 }
 
-function FileHeader({ file, dirty = false, onBack, children }: { file: RemoteFileEntry; dirty?: boolean; onBack(): void; children: ReactNode }) {
+function FileHeader({ adapter, sessionId, file, dirty = false, onBack, children }: { adapter: RemoteRuntimeAdapter; sessionId: string; file: RemoteFileEntry; dirty?: boolean; onBack(): void; children: ReactNode }) {
   return (
     <div className="flex flex-shrink-0 items-center gap-1 border-b border-border-primary bg-bg-secondary px-2 py-1.5">
       <button type="button" className={TOOL_BUTTON} aria-label="Back to files" title="Back to files" onClick={onBack}>
@@ -332,6 +354,7 @@ function FileHeader({ file, dirty = false, onBack, children }: { file: RemoteFil
         {file.name}
         {dirty && <span className="ml-1 text-text-tertiary" aria-label="unsaved">•</span>}
       </p>
+      <DownloadButton path={file.path} read={() => adapter.invoke<JsonValue>('file:download', [{ sessionId, filePath: file.path }]).then(downloadBytes)} />
       {children}
     </div>
   );

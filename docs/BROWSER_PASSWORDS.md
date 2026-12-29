@@ -3,6 +3,12 @@
 Pane's browser tabs have no password manager built in, and browser extensions
 don't run in them. To sign in to a page beside your agent:
 
+- **On a paired desktop, look for Live from** followed by the computer's
+  name. Web tabs opened by an agent start on that computer's live page.
+  Press **Take over**, sign in, then press **Hand to** to let the agent
+  continue. If you chose **Back to my copy**, press **View live** first.
+  Sign-ins on a copy stay on the computer showing it. If the host needs
+  an update to stream the page, you can sign in on the host itself.
 - **Let the agent sign in.** Save the site's password or PIN in
   Settings → Secrets, and your agent fills it without seeing it
   ([Filling secrets](BROWSER_AGENTS.md#filling-secrets)). Save its website too,
@@ -10,10 +16,8 @@ don't run in them. To sign in to a page beside your agent:
 - **Open in your browser.** On the computer that runs the tab, the address
   bar's **Open in your browser** button (the arrow out of a box, after Copy
   URL) opens the page in your default browser, where your password manager's
-  extension already works. While another screen streams the tab (an agent is
-  working on it), the stream has no such button; the screen's own copy, shown
-  the rest of the time, has its own sign-ins. On a
-  desktop connected to a remote host, it opens the address this computer
+  extension already works. The button is also available on your own copy
+  of a tab. On a desktop connected to a remote host, it opens the address this computer
   reaches the host's port at. A `.html` page, such as a Session's status
   page, opens there too; when the page is on the host, Pane opens a copy of
   it and the files beside it that it uses. When the page can't open, the
@@ -21,6 +25,8 @@ don't run in them. To sign in to a page beside your agent:
   address bar.
 - **Try your password manager's desktop app.** Some fill the focused field in
   any app, which may include a Pane browser tab.
+
+![A paired desktop showing Live from studio-mac and Take over above a sign-in form](screenshots/paired-browser.png)
 
 ## Desktop apps and Pane tabs
 

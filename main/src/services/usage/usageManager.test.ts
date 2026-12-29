@@ -135,6 +135,29 @@ afterEach(async () => {
 });
 
 describe('usage polling', () => {
+  it('counts a Pane archived between scans on the next cost request without counting it twice', async () => {
+    vi.spyOn(databaseService, 'getDb').mockReturnValue(db);
+    db.exec(`CREATE TABLE sessions (
+      id TEXT PRIMARY KEY, name TEXT, worktree_path TEXT, project_id INTEGER,
+      archived INTEGER, created_at TEXT, updated_at TEXT
+    )`);
+    await manager.rescan();
+    const start = Date.now() + 1000;
+    vi.setSystemTime(start + 3000);
+    const file = join(home, '.claude', 'projects', 'project', 'session.jsonl');
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify({
+      type: 'assistant', timestamp: new Date(start + 1000).toISOString(), cwd: '/work/finished',
+      message: { id: 'm1', model: 'claude-sonnet-4', usage: { input_tokens: 10, output_tokens: 2 } },
+    }) + '\n');
+    db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, 1, ?, ?)').run(
+      'finished', 'Finished', '/work/finished', 1, new Date(start).toISOString(), new Date(start + 2000).toISOString(),
+    );
+    const costs = await manager.getPaneCosts();
+    expect(costs.byPane.panes).toMatchObject([{ paneId: 'finished', archived: true, totalTokens: 12 }]);
+    expect((await manager.getPaneCosts()).totals.totalTokens).toBe(12);
+  });
+
   it('indexes every layout at startup and discovers appends, new directories and files on the four-hour tick', async () => {
     const layouts: Array<[string, UsageProvider]> = [
       ['.claude/projects/project/session.jsonl', 'claude'],
@@ -376,5 +399,57 @@ describe('usage polling', () => {
     await manager.rescan();
     expect(repository.countEvents()).toBe(1);
     expect(db.prepare('SELECT parser_version FROM usage_files').pluck().get()).toBe(USAGE_PARSER_VERSION);
+  });
+
+  it('preloads cursors in one query and bounds concurrent JSONL scans to 6 while preserving cursor parity', async () => {
+    const filePaths = await Promise.all(
+      Array.from({ length: 18 }, (_, i) =>
+        transcript(
+          i % 2 === 0 ? `.claude/projects/p/s-${i}.jsonl` : `.codex/sessions/2026/09/09/s-${i}.jsonl`,
+          i % 2 === 0 ? 'claude' : 'codex',
+        ),
+      ),
+    );
+    let active = 0;
+    let maxActive = 0;
+    let scannedCount = 0;
+    const allCursorsSpy = vi.spyOn(repository, 'getAllFileCursors');
+    const singleCursorSpy = vi.spyOn(repository, 'getFileCursor');
+
+    manager = createManager(async (...args) => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      scannedCount += 1;
+      await new Promise(resolve => setTimeout(resolve, 10));
+      try {
+        return await scanJsonlFile(...args);
+      } finally {
+        active -= 1;
+      }
+    });
+
+    const coldStatus = await manager.rescan();
+    expect(coldStatus.filesTotal).toBe(18);
+    expect(coldStatus.filesScanned).toBe(18);
+    expect(coldStatus.lastError).toBeNull();
+    expect(maxActive).toBeGreaterThan(1);
+    expect(maxActive).toBeLessThanOrEqual(6);
+    expect(scannedCount).toBe(18);
+    expect(allCursorsSpy).toHaveBeenCalledTimes(1);
+    expect(singleCursorSpy).not.toHaveBeenCalled();
+
+    // Verify getAllFileCursors matches getFileCursor for every file.
+    const preloaded = repository.getAllFileCursors();
+    expect(preloaded.size).toBe(18);
+    for (const filePath of filePaths) {
+      expect(preloaded.get(filePath)).toEqual(repository.getFileCursor(filePath));
+    }
+
+    // Warm rescan short-circuits all 18 unchanged files without re-reading JSONL.
+    scannedCount = 0;
+    const warmStatus = await manager.rescan();
+    expect(warmStatus.filesTotal).toBe(18);
+    expect(warmStatus.filesScanned).toBe(18);
+    expect(scannedCount).toBe(0);
   });
 });

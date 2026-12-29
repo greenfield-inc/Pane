@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -23,8 +23,8 @@ beforeEach(() => setPaneRuntime({ eventSink: { send: () => undefined }, getConfi
 afterEach(() => resetPaneRuntimeForTests());
 
 for (const [name, version] of [['claude', '2.1.400 (Claude Code)'], ['cursor-agent', '2026.11.01-abc1234'], ['opencode', '1.18.20']]) {
-  // Any other launch records its arguments in ARGV_OUT (the chat adapter starting `claude`) and waits on stdin.
-  writeFileSync(path.join(bin, name), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "${version}"; exit 0; fi\nif [ "$1" = "auth" ]; then echo '{}'; exit 0; fi\n[ -n "$ARGV_OUT" ] && printf '%s\\n' "$@" >> "$ARGV_OUT"\nexec cat >/dev/null\n`, { mode: 0o700 });
+  // Any other launch records its arguments in ARGV_OUT and its input in STDIN_OUT (the chat adapter starting `claude`).
+  writeFileSync(path.join(bin, name), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "${version}"; exit 0; fi\nif [ "$1" = "auth" ]; then echo '{}'; exit 0; fi\n[ -n "$ARGV_OUT" ] && printf '%s\\n' "$@" >> "$ARGV_OUT"\nexec cat >>"\${STDIN_OUT:-/dev/null}"\n`, { mode: 0o700 });
 }
 
 const panel: ToolPanel = { id: 'p-1', sessionId: 's-1', type: 'chat', title: 'Chat', state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } };
@@ -66,6 +66,7 @@ describe.skipIf(process.platform === 'win32')('how a chat tab starts each kind o
     endpoint.attach();
     setPaneMcpEndpoint(endpoint);
     const argvFile = path.join(bin, 'claude-argv.txt');
+    const stdinFile = path.join(bin, 'claude-stdin.txt');
     let adapter: ChildProcess | undefined;
     try {
       const claude = await resolve('claude', { kind: 'agent' });
@@ -76,20 +77,23 @@ describe.skipIf(process.platform === 'win32')('how a chat tab starts each kind o
       // The Claude plugin's own `pane` server is hidden, so the chat sees one Pane server.
       expect(claude.meta).toEqual({ claudeCode: { options: { settings: { deniedMcpServers: [{ serverName: 'plugin:pane:pane' }] } } } });
 
-      // Pane's bundled adapter hands MCP servers to `claude` as a command-line argument, which any local user can read.
-      adapter = spawn(claude.command.executable, claude.command.args, { cwd: bin, env: { ...claude.command.env, ARGV_OUT: argvFile }, stdio: ['pipe', 'ignore', 'ignore'] });
+      // Pane's bundled adapter hands MCP servers to `claude`; neither its command line (which any local user can read)
+      // nor what it sends over stdin holds the token itself.
+      adapter = spawn(claude.command.executable, claude.command.args, { cwd: bin, env: { ...claude.command.env, ARGV_OUT: argvFile, STDIN_OUT: stdinFile }, stdio: ['pipe', 'ignore', 'ignore'] });
       const send = (id: number, method: string, params: JsonObject) => adapter?.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
       send(1, 'initialize', { protocolVersion: 1, clientCapabilities: {} });
       send(2, 'session/new', { cwd: bin, mcpServers: claude.mcpServers, _meta: claude.meta ?? {} });
       const deadline = Date.now() + 20_000;
-      while (!(existsSync(argvFile) && readFileSync(argvFile, 'utf8').includes('--mcp-config'))) {
+      while (!(existsSync(stdinFile) && readFileSync(stdinFile, 'utf8').includes('"mcpServers"'))) {
         if (Date.now() > deadline) throw new Error('the adapter never started claude');
         await new Promise(resolveWait => setTimeout(resolveWait, 100));
       }
       const argv = readFileSync(argvFile, 'utf8');
-      expect(argv).toContain('Bearer ${PANE_MCP_TOKEN}');
+      const stdin = readFileSync(stdinFile, 'utf8');
+      expect(stdin).toContain('Bearer ${PANE_MCP_TOKEN}');
+      expect(stdin).toContain('plugin:pane:pane');
       expect(argv).not.toContain(token);
-      expect(argv).toContain('plugin:pane:pane');
+      expect(stdin).not.toContain(token);
 
       expect((await resolve('cursor', { kind: 'agent' })).mcpServers).toBeUndefined();
     } finally {
@@ -129,6 +133,53 @@ describe('a plain profile tab with Profiles off', () => {
   it('keeps the profile of a Session that started through Agent Farm while Profiles is off', () => {
     const kept = { kind: 'profile', profile: 'pane/codex', fromSession: true, keepsAgentFarm: true } as const;
     expect(withoutPaneProfile(state(kept, 'codex'), () => false).launch).toEqual(kept);
+  });
+});
+
+describe('a Codex chat in a Session', () => {
+  const limitOf = async (sessionId: string, launch: ChatPanelState['launch'], extra: Partial<ChatPanelState> = {}) => {
+    // Node itself stands in for the installed Codex: it answers --version with a high enough version.
+    const codex = new AgentChatLauncher({
+      secrets: { apiKey: () => undefined }, context: { unsupportedHost: () => undefined, projectEnv: async () => ({ env: {}, warnings: [] }) },
+      findExecutable: () => process.execPath, profilesOn: () => true,
+      profiles: { resolve: async () => ({ command: { executable: 'codex', args: [], cwd: bin, env: { CODEX_CONFIG: '{"model":"m"}' } } }) },
+    });
+    const resolved = await codex.resolve({ ...panel, sessionId }, { agent: 'codex', launch, cwd: bin, status: 'starting', ...extra });
+    return JSON.parse(resolved.command.env.CODEX_CONFIG ?? '{}');
+  };
+
+  it('reads the Session\'s whole AGENTS.md, for its own agent and for a tab beside it', async () => {
+    expect(await limitOf('__orchestration_session_1__', { kind: 'agent' })).toEqual({ project_doc_max_bytes: 2147483647 });
+    expect(await limitOf('__orchestration_session_1__', { kind: 'profile', profile: 'pane/codex' })).toEqual({ model: 'm', project_doc_max_bytes: 2147483647 });
+    expect(await limitOf('__orchestration_session_1__', { kind: 'profile', profile: 'pane/codex' }, { orchestrationSessionId: 's' })).toEqual({ model: 'm', project_doc_max_bytes: 2147483647 });
+  });
+
+  it('keeps Codex\'s own limit in an ordinary Pane', async () => {
+    expect(await limitOf('s-1', { kind: 'agent' })).toEqual({});
+    expect(await limitOf('s-1', { kind: 'profile', profile: 'pane/codex' })).toEqual({ model: 'm' });
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('a chat on a Codex profile whose conversation came with a moved Session', () => {
+  it('starts with the conversation in the folder that profile reads', async () => {
+    const home = mkdtempSync(path.join(tmpdir(), 'pane-chat-codex-'));
+    const id = '11111111-2222-4333-8444-555555555555';
+    const rollout = `sessions/2026/12/23/rollout-2026-12-23T10-00-00-${id}.jsonl`;
+    const profileHome = path.join(home, '.cache/agent-farm/native-proof/0123456789abcdef01234567');
+    mkdirSync(profileHome, { recursive: true });
+    // The move files it in the agent's own store.
+    mkdirSync(path.dirname(path.join(home, '.codex', rollout)), { recursive: true });
+    writeFileSync(path.join(home, '.codex', rollout), '{"turn":1}\n');
+    const profileLauncher = new AgentChatLauncher({
+      secrets: { apiKey: () => undefined }, context: { unsupportedHost: () => undefined, projectEnv: async () => ({ env: {}, warnings: [] }) },
+      findExecutable: () => path.join(bin, 'claude'),
+      profiles: { resolve: async () => ({ command: { executable: 'codex', args: [], cwd: bin, env: { HOME: home, CODEX_HOME: profileHome, AGENT_FARM_NATIVE_CODEX_HOME: path.join(home, '.codex') } } }) },
+      profilesOn: () => true,
+    });
+    try {
+      await profileLauncher.resolve(panel, { agent: 'codex', launch: { kind: 'profile', profile: 'pane/codex' }, cwd: bin, status: 'starting', acpSessionId: id });
+      expect(readFileSync(path.join(profileHome, rollout), 'utf8')).toBe('{"turn":1}\n');
+    } finally { rmSync(home, { recursive: true, force: true }); }
   });
 });
 

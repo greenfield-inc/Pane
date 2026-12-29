@@ -101,13 +101,20 @@ describe('restoreHostNavigation', () => {
     expect(useSessionStore.getState().activeSessionId).toBeNull();
   });
 
-  it('opens Sessions for a window last left on To-dos, though the saved setting is still on', async () => {
-    storedMemories.set(REMOTE_HOST_ID, { view: 'todos', projectId: null, paneId: null, todoNumber: 12 });
-    const { restoreHostNavigation, useNavigationStore, useConfigStore } = await loadHostNavigationMemory();
-    useConfigStore.setState(state => ({ config: state.config && { ...state.config, todosEnabled: true } }));
-    await restoreHostNavigation();
+  it('keeps the Pane clicked while the saved Session is still loading', async () => {
+    storedMemories.set(REMOTE_HOST_ID, { view: 'pane-chat', projectId: null, paneId: null, orchestrationSessionId: 'saved' });
+    let release!: () => void;
+    memoryReply = new Promise(resolve => { release = resolve; });
+    const { restoreHostNavigation, useNavigationStore, useSessionStore } = await loadHostNavigationMemory();
+    useSessionStore.getState().loadSessions([paneFixture('clicked')]);
+
+    const restoring = restoreHostNavigation();
+    await useSessionStore.getState().setActiveSession('clicked');
+    release();
+    await restoring;
+
     expect(useNavigationStore.getState().activeView).toBe('sessions');
-    expect(useNavigationStore.getState().selectedTodo).toBeNull();
+    expect(useSessionStore.getState().activeSessionId).toBe('clicked');
   });
 
   it('reopens the Pane the host was left on', async () => {

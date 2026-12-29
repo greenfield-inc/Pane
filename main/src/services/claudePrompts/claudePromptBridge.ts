@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { promises as fs } from 'fs';
+import { promises as fs, statSync } from 'fs';
 import type http from 'http';
 import { isDeepStrictEqual } from 'util';
 import type { AgentState } from '../../../../shared/types/agentStatus';
@@ -32,7 +32,7 @@ export const ANSWERED_IN_TERMINAL = 'Answered in the terminal';
 interface ClaudePromptQueue {
   ask(request: { id: string; question: NotifyQuestion; source: NotifySource }, signal: AbortSignal): Promise<NotifyResult>;
   handOver(id: string): void;
-  settle(id: string, summary: string): void;
+  settle(id: string, summary: string, by: 'you' | 'pane'): void;
 }
 
 export interface ClaudePromptBridgeOptions {
@@ -48,12 +48,14 @@ export interface ClaudePromptBridgeOptions {
   hookTimeoutSeconds: number;
   /** Each prompt Pane shows, before it shows. */
   onPrompt?(): void;
+  lastDecision?(panelId: string): number | undefined;
   /** The loopback listener and tab tokens it shares with Pane's other tab features. */
   listener?: TabListener;
 }
 
 interface WaitingPrompt {
   id: string;
+  openedAt: number;
   panelId: string;
   sessionId: string;
   toolName: string;
@@ -69,7 +71,7 @@ interface TranscriptWatch {
   file: string;
   /** End of the last complete line read. */
   offset: number;
-  /** Calls to the prompt's tool, with its input, that had no result yet. */
+  /** Matching calls whose tool_use is read and whose tool_result is not. */
   calls: Set<string>;
   reading: boolean;
   /** Set when the transcript outgrew TRANSCRIPT_WATCH_CEILING. */
@@ -144,8 +146,18 @@ export class ClaudePromptBridge {
     for (const prompt of this.waiting.values()) {
       if (prompt.panelId !== panelId) continue;
       if (state === 'blocked') prompt.shownBlocked = true;
-      else if (prompt.shownBlocked && (state === 'working' || state === 'idle')) this.options.queue.settle(prompt.id, ANSWERED_IN_TERMINAL);
+      else if (prompt.shownBlocked && (state === 'working' || state === 'idle')) this.settle(prompt);
     }
+  }
+
+  private settle(prompt: WaitingPrompt): void {
+    const at = this.options.lastDecision?.(prompt.panelId);
+    if (at && at >= prompt.openedAt) this.options.queue.settle(prompt.id, ANSWERED_IN_TERMINAL, 'you');
+    else this.options.queue.settle(prompt.id, 'The Claude prompt ended in the terminal', 'pane');
+  }
+
+  hasPermission(panelId: string): boolean {
+    return [...this.waiting.values()].some(prompt => prompt.panelId === panelId);
   }
 
   /** The setting was turned off: every open question expires and its hook goes with no decision. */
@@ -166,8 +178,12 @@ export class ClaudePromptBridge {
       response.end(JSON.stringify(body));
     };
     if (request.method !== 'POST' || (path !== PROMPT_PATH && path !== RELEASE_PATH)) return reply(404, {});
-    const panelId = this.listener.owner(String(request.headers[TOKEN_HEADER.toLowerCase()] ?? ''), 'claude-hook');
-    if (!panelId) return reply(403, {});
+    const token = request.headers[TOKEN_HEADER.toLowerCase()];
+    const panelId = this.listener.owner(String(token ?? ''), 'claude-hook');
+    if (!panelId) {
+      console.warn(`[ClaudePrompts] Refused POST ${path} (403): ${token === undefined ? 'missing' : 'invalid or expired'} ${TOKEN_HEADER}.`);
+      return reply(403, {});
+    }
     // Release events fire on every tool call; with nothing waiting in this tab, their bodies go unread.
     if (path === RELEASE_PATH && ![...this.waiting.values()].some(prompt => prompt.panelId === panelId)) {
       request.resume();
@@ -193,11 +209,11 @@ export class ClaudePromptBridge {
       case 'PostToolUse':
       case 'PostToolUseFailure':
         for (const prompt of this.prompts(panelId, event.session_id)) {
-          if (sameCall(prompt, event.tool_name, event.tool_input)) this.options.queue.settle(prompt.id, ANSWERED_IN_TERMINAL);
+          if (sameCall(prompt, event.tool_name, event.tool_input)) this.settle(prompt);
         }
         return {};
       case 'Stop':
-        for (const prompt of this.prompts(panelId, event.session_id)) this.options.queue.settle(prompt.id, ANSWERED_IN_TERMINAL);
+        for (const prompt of this.prompts(panelId, event.session_id)) this.settle(prompt);
         return {};
       case 'SessionEnd':
         for (const prompt of this.prompts(panelId, event.session_id)) prompt.abort.abort();
@@ -214,6 +230,7 @@ export class ClaudePromptBridge {
     if (!tab) return {};
     const { question, decide } = claudePromptQuestion(event, tab.project);
     const prompt: WaitingPrompt = {
+      openedAt: Date.now(),
       id: randomUUID(),
       panelId,
       sessionId: event.session_id,
@@ -223,7 +240,18 @@ export class ClaudePromptBridge {
     };
     this.waiting.set(prompt.id, prompt);
     closed.addEventListener('abort', () => this.options.queue.handOver(prompt.id), { once: true });
-    if (event.transcript_path) void this.watchTranscript(prompt, event.transcript_path);
+    // Recorded before the prompt is visible, so the first read can tell an earlier identical
+    // call's result from an answer that lands while that read is in flight. Not awaited: a hook that
+    // settles or ends the prompt before the queue has it would be lost, and the question would stay.
+    let initialSize: number | undefined;
+    if (event.transcript_path) {
+      try {
+        initialSize = statSync(event.transcript_path).size;
+      } catch {
+        // No transcript to watch; the hooks and the screen still settle the prompt.
+      }
+    }
+    if (event.transcript_path && initialSize !== undefined) void this.watchTranscript(prompt, event.transcript_path, initialSize);
     this.options.onPrompt?.();
     try {
       const result = await this.options.queue.ask({ id: prompt.id, question, source: tab.source }, prompt.abort.signal);
@@ -244,18 +272,18 @@ export class ClaudePromptBridge {
    * notes the matching calls still open when the prompt arrives, then reads only the lines the
    * transcript gains and settles the prompt when one of those calls gets its result.
    */
-  private async watchTranscript(prompt: WaitingPrompt, file: string): Promise<void> {
+  private async watchTranscript(prompt: WaitingPrompt, file: string, initialSize: number): Promise<void> {
     const watch: TranscriptWatch = { file, offset: 0, calls: new Set(), reading: true };
     try {
-      const { size } = await fs.stat(file);
-      watch.offset = await lineStart(file, Math.max(0, size - TRANSCRIPT_READ_BYTES));
+      watch.offset = await lineStart(file, Math.max(0, initialSize - TRANSCRIPT_READ_BYTES));
     } catch {
       return;
     }
-    const answered = await readNewLines(watch, prompt);
-    for (const id of answered) watch.calls.delete(id);
+    const settled = await readNewLines(watch, prompt, initialSize);
     watch.reading = false;
     if (!this.waiting.has(prompt.id)) return;
+    // Esc can land while this first read is in flight; its result is nowhere later for the poll to find.
+    if (settled) this.settle(prompt);
     prompt.poll = setInterval(() => {
       if (watch.stopped) {
         clearInterval(prompt.poll);
@@ -263,9 +291,9 @@ export class ClaudePromptBridge {
       }
       if (watch.reading) return;
       watch.reading = true;
-      void readNewLines(watch, prompt).then((results) => {
+      void readNewLines(watch, prompt, 0).then((settled) => {
         watch.reading = false;
-        if (results.some(id => watch.calls.has(id))) this.options.queue.settle(prompt.id, ANSWERED_IN_TERMINAL);
+        if (settled) this.settle(prompt);
       });
     }, TRANSCRIPT_POLL_MS);
     prompt.poll.unref();
@@ -293,42 +321,54 @@ async function lineStart(file: string, position: number): Promise<number> {
 }
 
 /**
- * Reads the transcript's complete lines past `watch.offset`, however long, adds the prompt's
- * matching calls to `watch.calls`, and returns the ids of the tool results it read.
+ * Reads the transcript's complete lines past `watch.offset`, however long. A call whose result
+ * was already on disk at `minAnswerOffset` finished before the prompt arrived, so it cannot
+ * answer it; a result past that offset settles the prompt when its call is still open. Returns
+ * whether this batch answered the prompt in the terminal.
  */
-async function readNewLines(watch: TranscriptWatch, prompt: WaitingPrompt): Promise<string[]> {
-  let text: string;
+async function readNewLines(watch: TranscriptWatch, prompt: WaitingPrompt, minAnswerOffset: number): Promise<boolean> {
+  let buffer = Buffer.alloc(0);
+  let batchStart = watch.offset;
   try {
     const handle = await fs.open(watch.file, 'r');
     try {
       const { size } = await handle.stat();
       if (size < watch.offset) watch.offset = size;
       const length = size - watch.offset;
-      if (length <= 0) return [];
+      if (length <= 0) return false;
       if (length > TRANSCRIPT_WATCH_CEILING) {
         watch.stopped = true;
         console.warn(`[ClaudePrompts] ${watch.file} grew by ${length} bytes since Pane last read it, more than the ${TRANSCRIPT_WATCH_CEILING} it reads at once, so Pane stopped watching it for an answer given in the terminal. Notify still takes the answer.`);
-        return [];
+        return false;
       }
-      const buffer = Buffer.alloc(length);
-      await handle.read(buffer, 0, length, watch.offset);
-      const end = buffer.lastIndexOf(0x0a) + 1;
+      const read = Buffer.alloc(length);
+      await handle.read(read, 0, length, watch.offset);
+      const end = read.lastIndexOf(0x0a) + 1;
+      batchStart = watch.offset;
       watch.offset += end;
-      text = buffer.subarray(0, end).toString('utf8');
+      buffer = read.subarray(0, end);
     } finally {
       await handle.close();
     }
   } catch {
-    return [];
+    return false;
   }
-  const results: string[] = [];
-  for (const line of text.split('\n')) {
-    for (const block of transcriptBlocks(line)) {
-      if (block.type === 'tool_use' && sameCall(prompt, block.name, block.input)) watch.calls.add(block.id);
-      if (block.type === 'tool_result') results.push(block.tool_use_id);
+  let settled = false;
+  for (let pos = 0; pos < buffer.length;) {
+    const newline = buffer.indexOf(0x0a, pos);
+    if (newline < 0) break;
+    const lineEnd = batchStart + newline + 1;
+    for (const block of transcriptBlocks(buffer.toString('utf8', pos, newline))) {
+      if (block.type === 'tool_use') {
+        if (sameCall(prompt, block.name, block.input)) watch.calls.add(block.id);
+      } else if (block.type === 'tool_result') {
+        if (lineEnd <= minAnswerOffset) watch.calls.delete(block.tool_use_id);
+        else if (watch.calls.delete(block.tool_use_id)) settled = true;
+      }
     }
+    pos = newline + 1;
   }
-  return results;
+  return settled;
 }
 
 /** Claude adds the plan to ExitPlanMode's input for hooks, so plan approvals match by tool alone. */

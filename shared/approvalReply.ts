@@ -85,6 +85,8 @@ export function withPick(item: NotifyItem, draft: ApprovalDraft, at: number, lab
 }
 
 type Asked = Pick<NotifyItem, 'ui' | 'title' | 'choices' | 'questions'>;
+/** What decides the answer picks and words make. */
+export type Answerable = Asked & Pick<NotifyItem, 'agentPrompt' | 'optionsOnly'>;
 
 /** The questions an item asks: approve reads as Approve or Deny. */
 export function questionsOf(item: Asked): NotifySubQuestion[] {
@@ -100,10 +102,30 @@ export function standingPicks(item: NotifyItem, draft: ApprovalDraft): string[] 
 }
 
 /**
+ * The draft as it stands on this version of the card, on screens that take comments: the agent may
+ * answer one by changing the card, and a pick stays unless its own option changed.
+ */
+export function carriedDraft(item: NotifyItem, draft: ApprovalDraft): ApprovalDraft {
+  const version = item.version ?? 1;
+  if (draft.version === undefined || draft.version === version) return draft;
+  const before = item.versions?.find(old => old.version === draft.version);
+  const asked = before ? questionsOf({ ui: item.ui, title: before.title, choices: before.choices, questions: before.questions }) : [];
+  const picks = questionsOf(item).map((question, at) => {
+    const named = asked.findIndex(old => old.title === question.title);
+    const from = named === -1 ? at : named;
+    const pick = draft.picks[from];
+    const was = asked[from]?.choices.find(choice => choice.label === pick);
+    const now = question.choices.find(choice => choice.label === pick);
+    return was && now && was.detail === now.detail && was.image === now.image ? pick : '';
+  });
+  return { ...draft, picks, version };
+}
+
+/**
  * One pick with the words as its note, or the words as the answer: what an Override sends, and a
  * question that can't take a reply (a permission prompt, or one that takes only its options).
  */
-export function notedAnswer(item: NotifyItem, picks: readonly string[], text = ''): NotifyAnswer | null {
+export function notedAnswer(item: Answerable, picks: readonly string[], text = ''): NotifyAnswer | null {
   const note = text.trim();
   const [pick] = picks;
   if (!pick) return note && item.ui !== 'approve' && !item.agentPrompt && !item.optionsOnly ? { text: note } : null;
@@ -115,7 +137,7 @@ export function notedAnswer(item: NotifyItem, picks: readonly string[], text = '
  * The answer picks and the reply box make, or null while nothing is picked or typed. Some questions of
  * several may stay unpicked: their asker reads them as not answered. Anything typed is a reply its asker reads.
  */
-export function pickedAnswer(item: NotifyItem, picks: readonly string[], text = ''): NotifyAnswer | null {
+export function pickedAnswer(item: Answerable, picks: readonly string[], text = ''): NotifyAnswer | null {
   if (item.agentPrompt || (item.optionsOnly && !item.questions?.length)) return notedAnswer(item, picks, text);
   const questions = questionsOf(item);
   const all = questions.map((_, at) => picks[at] ?? '');
@@ -125,12 +147,29 @@ export function pickedAnswer(item: NotifyItem, picks: readonly string[], text = 
   return { picks: all };
 }
 
+/** Two texts as one, losing neither. */
+export function joined(first = '', second = ''): string {
+  return first === second || !second.trim() ? first : !first.trim() ? second : `${first}\n${second}`;
+}
+
 /** "Send 2 of 3 answers" while picks alone leave some of several questions unanswered; null otherwise. */
 export function partialSendLabel(item: NotifyItem, picks: readonly string[], text = ''): string | null {
   const answer = pickedAnswer(item, picks, text);
   if (!answer || !('picks' in answer) || answer.text) return null;
   const answered = answer.picks.filter(Boolean).length;
   return answered < answer.picks.length ? `Send ${answered} of ${answer.picks.length} answers` : null;
+}
+
+/** What Send sends now, for the line under it: “Ship it”, "2 of 3 answers and your comment". Null with nothing to send. */
+export function sendingWords(item: NotifyItem, picks: readonly string[], text = ''): string | null {
+  const questions = questionsOf(item);
+  const picked = questions.flatMap((_, at) => picks[at] || []);
+  const parts: string[] = [];
+  if (questions.length === 1 && picked.length) parts.push(`“${picked[0]}”`);
+  else if (picked.length && picked.length < questions.length) parts.push(`${picked.length} of ${questions.length} answers`);
+  else if (picked.length) parts.push(picked.length === 2 ? 'both answers' : `all ${picked.length} answers`);
+  if (text.trim() && !item.optionsOnly) parts.push(questions.length ? 'your comment' : 'your answer');
+  return parts.join(' and ') || null;
 }
 
 /** Whether Send has something to send now: picks and the reply box make an answer while the question waits. */

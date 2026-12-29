@@ -1,22 +1,25 @@
-import { useQueryClient, type Query } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { createContext, use, useEffect, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 
 import type { RemoteDaemonClient, RemoteDaemonConnectionState } from '@shared/remoteClient';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
+import { useOfflineDismissed } from '@/features/home/offlineDismissed';
 import { requestSharedCredentialSync } from '@/features/hosts/SharedCredentialSync';
 import { AFTER_RETURN_MS, requestPushRegistration } from '@/features/notifications/usePushSetup';
 import { connectionMark, markNextFrame, startJourney } from '@/features/perf/perfMarks';
 
 import { createDaemonClient, streamingFetch } from './createClient';
 import { startDirectRoute } from './direct/directRoute';
-import { readOnScreen } from './screenFocus';
+import { readListsAgain } from './restoreLists';
 
 interface DaemonContextValue {
   client: RemoteDaemonClient;
   profile: RemotePaneConnectionProfile;
   connection: RemoteDaemonConnectionState;
+  /** Epoch ms the live connection opened, and Infinity while it isn't open: a list answered before then may have missed events. */
+  listsSince: number;
 }
 
 const DaemonContext = createContext<DaemonContextValue | null>(null);
@@ -45,23 +48,15 @@ export function DaemonProvider({ profile, children }: { profile: RemotePaneConne
   }
   const { client } = binding;
   const [connection, setConnection] = useState<RemoteDaemonConnectionState>(() => client.getState());
+  const [listsSince, setListsSince] = useState(Infinity);
 
   useEffect(() => {
     // When the connection last stopped being live: lists answered before then may have missed events.
     let since = Date.now();
     const unsubscribeRestore = client.onRestore(async () => {
-      // The stream replays nothing, so each open list reads again: once. A read already on its way
-      // since the return (the focus refetch) is joined, a list answered since then is skipped, and
-      // one list failing (a channel an older host lacks) fails only itself. Nothing here holds up
-      // the connection: screens show what they have and update as the answers land.
-      // Lists only a screen out of view reads (Home under a Pane) wait until it is in view again,
-      // so the screen in view gets the connection first.
-      const missed = (query: Query) => query.state.dataUpdatedAt < since;
-      void queryClient.invalidateQueries({ queryKey: [profile.id], refetchType: 'none', predicate: query => missed(query) && !readOnScreen(query) });
-      void queryClient.refetchQueries(
-        { queryKey: [profile.id], type: 'active', predicate: query => missed(query) && readOnScreen(query) },
-        { cancelRefetch: false },
-      ).then(() => connectionMark('restored=workspace-lists', { repeat: true }));
+      setListsSince(Date.now());
+      // Nothing here holds up the connection: screens show what they have and update as the answers land.
+      void readListsAgain(queryClient, profile.id, since).then(() => connectionMark('restored=workspace-lists', { repeat: true }));
       // A switch changed while this computer was away reaches it, after the screen's own reads.
       requestPushRegistration(AFTER_RETURN_MS);
     }, 'workspace lists');
@@ -71,6 +66,9 @@ export function DaemonProvider({ profile, children }: { profile: RemotePaneConne
       // A trip to the background suspends the connection, and a drop with the app open (the host
       // slept or restarted, the network changed) reconnects it: either way the stream missed events.
       if (lastStatus === 'connected' && state.status !== 'connected') since = Date.now();
+      // Open from 'restoring' on; it can also be lost again before it settles.
+      if (state.status !== 'restoring' && state.status !== 'connected') setListsSince(Infinity);
+      if (state.status === 'connected' && lastStatus !== 'connected') useOfflineDismissed.getState().reached(profile.id);
       lastStatus = state.status;
       setConnection(state);
     });
@@ -103,7 +101,7 @@ export function DaemonProvider({ profile, children }: { profile: RemotePaneConne
     requestSharedCredentialSync();
   }), [client, profile.id, queryClient]);
 
-  return <DaemonContext value={{ client, profile, connection }}>{children}</DaemonContext>;
+  return <DaemonContext value={{ client, profile, connection, listsSince }}>{children}</DaemonContext>;
 }
 
 export function useDaemon(): DaemonContextValue {

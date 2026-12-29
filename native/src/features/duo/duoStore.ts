@@ -38,19 +38,6 @@ export function duoOpensFile(source: FilesSource, file: string): boolean {
   return true;
 }
 
-/** Each Pane's split on the Duo while the app runs: coming back to a Session reopens it. */
-const keptSplits = new Map<string, { left: string; right: string }>();
-
-/** Keeps a Pane's split (its left and right tabs), or forgets it with null. */
-export function keepDuoSplit(paneId: string, split: { left: string; right: string } | null): void {
-  if (split) keptSplits.set(paneId, split);
-  else keptSplits.delete(paneId);
-}
-
-export function keptDuoSplit(paneId: string): { left: string; right: string } | undefined {
-  return keptSplits.get(paneId);
-}
-
 /** Picking another of the Session's views closes what is open beside the chat. */
 export function duoLeave(): void {
   const duo = useDuo.getState();
@@ -85,5 +72,8 @@ export interface SessionThumbs {
   /** Opens the list of its terminals and chats; null with only one of them. */
   openTabs: (() => void) | null;
 }
+
+/** The tab open on the right of another one, for its Full screen thumb button; null with none, or a Session's view there. */
+export const useRightTab = create<{ shown: { expanded: boolean; toggleFull(): void } | null }>(() => ({ shown: null }));
 
 export const useSessionThumbs = create<{ shown: SessionThumbs | null }>(() => ({ shown: null }));

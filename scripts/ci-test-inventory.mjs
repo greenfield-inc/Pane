@@ -48,18 +48,19 @@ export const LANES = [
   ] } },
   { workflow: 'quality.yml', job: 'main-tests', run: 'pnpm --filter main exec vitest run --shard', list: { vitest: 'main' } },
   { workflow: 'quality.yml', job: 'cross-os-main-tests', run: 'pnpm --filter main exec vitest run --shard', list: { vitest: 'main' } },
-  { workflow: 'quality.yml', job: 'typecheck-lint', list: { named: ['scripts/ci-gate.test.mjs', 'scripts/ci-timings.test.mjs', 'scripts/pre-push.test.mjs', 'scripts/ci-test-inventory.test.mjs', 'scripts/playwright-shard.test.mjs', 'scripts/todo-key-lint.test.mjs', 'scripts/lint-disable-hygiene.test.mjs', 'scripts/pane-lint-rules.test.mjs', 'scripts/check-repo-budgets.test.mjs', 'scripts/ci-asc-build-number.test.mjs', 'scripts/ci-asc-testflight.test.mjs', 'scripts/ci-asc-app-store.test.mjs', 'scripts/ci-ios-release-plan.test.mjs', 'scripts/ci-asc-key-check.test.mjs', 'scripts/verify-chat-adapters.test.mjs'] } },
+  { workflow: 'quality.yml', job: 'typecheck-lint', list: { named: ['scripts/ci-gate.test.mjs', 'scripts/ci-timings.test.mjs', 'scripts/pre-push.test.mjs', 'scripts/ci-test-inventory.test.mjs', 'scripts/playwright-shard.test.mjs', 'scripts/todo-key-lint.test.mjs', 'scripts/lint-disable-hygiene.test.mjs', 'scripts/pane-lint-rules.test.mjs', 'scripts/check-repo-budgets.test.mjs', 'scripts/ci-asc-build-number.test.mjs', 'scripts/ci-asc-testflight.test.mjs', 'scripts/ci-asc-app-store.test.mjs', 'scripts/ci-ios-release-plan.test.mjs', 'scripts/ci-asc-key-check.test.mjs', 'scripts/ci-native-runtime.test.mjs', 'scripts/repeat-changed-tests.test.mjs', 'scripts/verify-chat-adapters.test.mjs', 'scripts/electron-sqlite.test.mjs'] } },
   { workflow: 'quality.yml', job: 'functional-smoke-browser', run: 'scripts/playwright-shard.mjs --config=playwright.ci.minimal.config.ts', list: { playwright: 'playwright.ci.minimal.config.ts' } },
   { workflow: 'quality.yml', job: 'functional-smoke-stabilizing', run: 'playwright test --config=playwright.ci.stabilizing.config.ts', list: { playwright: 'playwright.ci.stabilizing.config.ts' }, stabilizing: STABILIZING },
   { workflow: 'quality.yml', job: 'functional-smoke-webgl', run: 'playwright test --config=playwright.ci.webgl.config.ts', list: { playwright: 'playwright.ci.webgl.config.ts' } },
   { workflow: 'quality.yml', job: 'renderer-selection', run: 'playwright test --config=tests/renderer/playwright.config.ts', list: { playwright: 'tests/renderer/playwright.config.ts' } },
   { workflow: 'quality.yml', job: 'functional-smoke-electron', run: 'scripts/playwright-shard.mjs --config=playwright.chat-tabs.config.ts', list: { playwright: 'playwright.chat-tabs.config.ts' } },
-  { workflow: 'quality.yml', job: 'functional-smoke-electron', run: 'playwright test --config=playwright.ci.stabilizing-electron.config.ts', list: { playwright: 'playwright.ci.stabilizing-electron.config.ts' }, stabilizing: 'stabilizing: approval-pages-cross-machine.spec.ts (T-181) is new: two isolated Panes over the loopback remote listener, reported here until it has run green on Linux CI' },
+  { workflow: 'quality.yml', job: 'functional-smoke-stabilizing', run: 'playwright test --config=playwright.ci.stabilizing-electron.config.ts', list: { playwright: 'playwright.ci.stabilizing-electron.config.ts' }, stabilizing: 'stabilizing: approval-pages-cross-machine.spec.ts (T-181) is new: two isolated Panes over the loopback remote listener, reported here until it has run green on Linux CI' },
   { workflow: 'quality.yml', job: 'functional-smoke-electron', run: 'scripts/playwright-shard.mjs --config=playwright.session-switch.config.ts', list: { playwright: 'playwright.session-switch.config.ts' } },
-  { workflow: 'quality.yml', job: 'functional-smoke-electron', run: 'playwright test --config=playwright.remote-switch.config.ts', list: { playwright: 'playwright.remote-switch.config.ts' } },
+  { workflow: 'quality.yml', job: 'functional-smoke-electron', run: 'scripts/playwright-shard.mjs --config=playwright.remote-switch.config.ts', list: { playwright: 'playwright.remote-switch.config.ts' } },
   { workflow: 'quality.yml', job: 'functional-smoke-electron', list: { named: ['scripts/test-worktree-trash-electron.cjs'] } },
   { workflow: 'quality.yml', job: 'cross-os-main-tests', list: { named: ['scripts/test-worktree-trash-electron.cjs'] } },
   { workflow: 'quality.yml', job: 'runpane-wrapper-tests', list: { named: [
+    'packages/runpane/tests/socketAccess.test.ts',
     'scripts/test-runpane-package-smoke.js',
     'scripts/test-runpane-contract.js',
     'scripts/test-runpane-handoff.js',
@@ -156,7 +157,7 @@ export function evaluate({ testFiles, lanes, jobTexts, readFile, notInCi = NOT_I
   }
   const unmapped = [...lanesByFile].filter(([file, fileLanes]) => fileLanes.length === 0 && !notInCi[file]).map(([file]) => file);
   for (const file of unmapped) {
-    problems.push(`${file}: runs in no CI lane. Add it to a CI config (for a Playwright spec, playwright.ci.minimal.config.ts or playwright.chat-tabs.config.ts) or to NOT_IN_CI in scripts/ci-test-inventory.mjs with the reason it never runs in CI.`);
+    problems.push(`${file}: runs in no CI lane. Add it to a CI config (for a Playwright spec, playwright.ci.minimal.config.ts, in SOURCE_SPECS when it loads source modules in the page, or playwright.chat-tabs.config.ts) or to NOT_IN_CI in scripts/ci-test-inventory.mjs with the reason it never runs in CI.`);
   }
   return { ok: problems.length === 0, lanesByFile, problems };
 }

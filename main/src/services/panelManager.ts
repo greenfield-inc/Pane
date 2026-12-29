@@ -11,7 +11,7 @@ import type { AnalyticsManager } from './analyticsManager';
 import type { PaneEventArgument } from '../core/eventSink';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { assertHostBrowserFileNavigation } from './browserPanelFiles';
-import { OrchestrationSessionStore } from './orchestrationSessionStore';
+import { savedSessions } from './orchestrationSessionStore';
 import { sessionWorkspacePath } from './sessionWorkspace';
 import { getAppDirectory } from '../utils/appDirectory';
 import { clearPanelSessionIdLog } from './agents/chosenSessionLaunch';
@@ -21,6 +21,7 @@ import { profilesOn } from './agentFarm/profilesFeature';
 import { PaneError, reasonOf } from '../../../shared/paneError';
 import type { ChatPanelState } from '../../../shared/types/chatTab';
 import { teammatePaneCaller } from '../daemon/commandRegistry';
+import { followsClaudeTitle } from './claudeTabTitle';
 
 function logsPanelState(panel: ToolPanel): LogsPanelState {
   // SAFETY: Callers first discriminate `panel.type === 'logs'`; this state is
@@ -29,10 +30,14 @@ function logsPanelState(panel: ToolPanel): LogsPanelState {
 }
 
 class PanelManager {
-  private readonly deletedListeners = new Set<(panelId: string) => void>();
+  initialSnapshot: (sessionId: string) => Promise<string> = async () => {
+    throw new PaneError('ERR_SESSION_UNAVAILABLE', 'Pane is still starting.', 'Try again in a moment.');
+  };
 
-  /** Hears a tab closing for good (not a move to another Pane). */
-  onPanelDeleted(listener: (panelId: string) => void): () => void {
+  private readonly deletedListeners = new Set<(panelId: string, panel?: ToolPanel) => void>();
+
+  /** Hears a tab closing for good (not a move to another Pane), with the tab as it was when its Pane is still there. */
+  onPanelDeleted(listener: (panelId: string, panel?: ToolPanel) => void): () => void {
     this.deletedListeners.add(listener);
     return () => { this.deletedListeners.delete(listener); };
   }
@@ -42,11 +47,11 @@ class PanelManager {
    * calls it; so do paths that delete a Pane's rows wholesale (permanent deletion, a Pane moved
    * to another machine), since the per-tab close never runs for them.
    */
-  announcePanelsDeleted(panelIds: Iterable<string>): void {
+  announcePanelsDeleted(panelIds: Iterable<string>, panel?: ToolPanel): void {
     for (const panelId of panelIds) {
       for (const listener of this.deletedListeners) {
         try {
-          listener(panelId);
+          listener(panelId, panel);
         } catch (err) {
           console.error(`[PanelManager] deletion listener failed for ${panelId}`, err);
         }
@@ -156,7 +161,7 @@ class PanelManager {
         const terminalState = customState as TerminalPanelState;
         if (!terminalState.orchestrationSessionId && !terminalState.sessionFolder) {
           try {
-            const sessions = new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json')).read().sessions;
+            const sessions = savedSessions();
             const session = sessions.find(item => item.associations.some(association => association.paneId === request.sessionId));
             const folder = session && sessionWorkspacePath(session.id);
             if (folder && fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) {
@@ -174,12 +179,11 @@ class PanelManager {
       }
       // T-110 (D-2, D-4): a tab in a Session's Panes takes the Session's Agent Farm snapshot as it opens, and keeps it.
       // SAFETY: terminal and chat custom state both carry these optional fields (TerminalPanelState, ChatPanelState).
-      const tabState = customState as Pick<TerminalPanelState, 'orchestrationSessionId' | 'agentFarmSnapshot'>;
+      const tabState = customState as Pick<TerminalPanelState, 'orchestrationSessionId' | 'agentFarmSnapshot' | 'pendingSnapshotSessionId'>;
       if ((request.type === 'terminal' || request.type === 'chat') && profilesOn() && tabState.agentFarmSnapshot === undefined) {
         try {
-          const sessions = new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json')).read().sessions;
-          const snapshot = sessionSnapshotForTab(sessions, { paneId: request.sessionId, orchestrationSessionId: tabState.orchestrationSessionId }, sessionWorkspacePath);
-          if (snapshot) tabState.agentFarmSnapshot = snapshot;
+          const sessions = savedSessions();
+          Object.assign(tabState, sessionSnapshotForTab(sessions, { paneId: request.sessionId, orchestrationSessionId: tabState.orchestrationSessionId }, sessionWorkspacePath));
         } catch (error) {
           console.warn(`[PanelManager] Tab ${panelId} opens without its Session's Agent Farm snapshot, so agent-farm in it reads the installed plugins: ${reasonOf(error)}`);
         }
@@ -309,16 +313,11 @@ class PanelManager {
         return;
       }
 
-      // Calculate panel lifetime for analytics
-      const createdAt = new Date(panel.metadata.createdAt);
-      const now = new Date();
-      const lifetimeSeconds = Math.floor((now.getTime() - createdAt.getTime()) / 1000);
-
       // Clean up event subscriptions
       panelEventBus.unsubscribePanel(panelId);
 
       // If this was the active panel, activate another one
-      const activePanelId = databaseService.getActivePanel(panel.sessionId)?.id;
+      const activePanelId = databaseService.getActivePanelId(panel.sessionId);
       if (activePanelId === panelId) {
         // Prefer a working tab: Explorer and Review live in the inspector rail,
         // so activating one of those would leave the stage empty.
@@ -348,15 +347,7 @@ class PanelManager {
 
       // Emit IPC event to notify frontend
       this.sendRendererEvent('panel:deleted', { panelId, sessionId: panel.sessionId });
-      this.announcePanelsDeleted([panelId]);
-
-      // Track panel closure
-      if (this.analyticsManager) {
-        this.analyticsManager.track('panel_closed', {
-          panel_type: panel.type,
-          panel_lifetime_seconds: lifetimeSeconds
-        });
-      }
+      this.announcePanelsDeleted([panelId], panel);
 
       console.log(`[PanelManager] Deleted panel ${panelId} and marked ${panel.type} as closed for session`);
     });
@@ -366,19 +357,32 @@ class PanelManager {
     await withLock(`panel-update-${panelId}`, async () => {
       const panel = this.getPanel(panelId);
       if (!panel || panel.sessionId !== sourceId) throw new Error('Chat ownership changed');
+      const previousId = databaseService.getActivePanelId(targetId);
       databaseService.movePanel(panelId, sourceId, targetId);
       panel.sessionId = targetId;
+      const previous = previousId ? this.panels.get(previousId) : undefined;
+      if (previous?.sessionId === targetId) previous.state.isActive = false;
+      panel.state.isActive = true;
       this.sendRendererEvent('panel:deleted', { panelId, sessionId: sourceId });
       this.sendRendererEvent('panel:created', panel);
     });
   }
 
-  async updatePanel(panelId: string, updates: Partial<ToolPanel>): Promise<void> {
+  async updatePanel(panelId: string, updates: Partial<ToolPanel>, titleSource: 'manual' | 'automatic' = 'manual'): Promise<void> {
     return await withLock(`panel-update-${panelId}`, async () => {
       const panel = this.getPanel(panelId);
       if (!panel) {
         console.warn(`[PanelManager] Panel ${panelId} not found for update`);
         return;
+      }
+      // Check ownership under the same lock as a rename, including a rename to the default title.
+      const automatic = titleSource === 'automatic';
+      if (automatic && (!followsClaudeTitle(panel) || panel.title === updates.title)) return;
+      let metadata: ToolPanelMetadata | undefined = updates.metadata && {
+        ...updates.metadata, teammate: panel.metadata.teammate, autoTitle: panel.metadata.autoTitle,
+      };
+      if (panel.type === 'terminal' && updates.title !== undefined) {
+        metadata = { ...(metadata ?? panel.metadata), autoTitle: automatic };
       }
       if (panel.type === 'terminal' && updates.state?.customState) {
         // Only Pause and Resume write the pause mark, only commitProgramResume writes the resume
@@ -412,16 +416,22 @@ class PanelManager {
       const written = databaseService.updatePanel(panelId, {
         title: updates.title,
         state: updates.state,
-        // Who created the panel stays as recorded.
-        metadata: updates.metadata && { ...updates.metadata, teammate: panel.metadata.teammate }
+        metadata
       });
       if (!written) return;
       
       // Update in cache. Terminal bytes are stored in panel_buffers, so the
       // cached state (and the panel:updated payload) never carries them.
       if (updates.title !== undefined) panel.title = updates.title;
-      if (updates.state !== undefined) panel.state = splitPanelBufferState(updates.state).state;
-      if (updates.metadata !== undefined) panel.metadata = { ...updates.metadata, teammate: panel.metadata.teammate };
+      if (updates.state !== undefined) {
+        const { state } = splitPanelBufferState(updates.state);
+        // SQLite removes cleared keys. A later tab switch no longer reloads the cache.
+        panel.state = { ...state, isActive: databaseService.getActivePanelId(panel.sessionId) === panelId };
+        if (state.customState) {
+          panel.state.customState = Object.fromEntries(Object.entries(state.customState).filter(([, value]) => value !== undefined));
+        }
+      }
+      if (metadata) panel.metadata = metadata;
       
       // Emit IPC event to notify frontend
       this.sendRendererEvent('panel:updated', panel);
@@ -430,10 +440,18 @@ class PanelManager {
     });
   }
 
+  setProgress(panelId: string, progress?: string): void {
+    const panel = this.getPanel(panelId);
+    if (!panel || panel.progress === progress) return;
+    panel.progress = progress;
+    this.sendRendererEvent('panel:updated', panel);
+  }
+
   /** Synchronous: the chat runtime's state is durable before this returns. Only the chat tab manager calls it. */
   commitChatTab(panelId: string, chat: ChatPanelState): void {
     const panel = this.getPanel(panelId);
     if (!panel || panel.type !== 'chat') throw new PaneError('CHAT_PANEL_MISSING', 'This chat tab no longer exists. Its state was not saved.', 'Open another chat tab.');
+    if (chat.status === 'stopped' || chat.paused) delete panel.progress;
     const state = { ...panel.state, customState: structuredClone(chat) };
     if (!databaseService.updatePanel(panelId, { state })) throw new PaneError('CHAT_STATE_NOT_SAVED', 'The chat tab\'s state could not be saved.', 'Check free disk space, then press Restart in the tab.');
     panel.state = state;
@@ -516,47 +534,26 @@ class PanelManager {
   /** A client's own tab choice: updates the host's last-used tab and moves no client. */
   async rememberActivePanel(sessionId: string, panelId: string | null): Promise<void> {
     return await withLock(`panel-active-${sessionId}`, async () => {
-      // Get current active panel for analytics
-      const currentActivePanel = databaseService.getActivePanel(sessionId);
-      const fromPanelType = currentActivePanel?.type;
-
-      // Update database
+      // Both database read paths derive isActive from the session pointer.
+      const previousId = databaseService.getActivePanelId(sessionId);
+      if (previousId === panelId) return;
       databaseService.setActivePanel(sessionId, panelId);
 
-      // Get new active panel for analytics
-      const newActivePanel = panelId ? this.getPanel(panelId) : null;
-      const toPanelType = newActivePanel?.type;
+      const previous = previousId ? this.panels.get(previousId) : undefined;
+      const next = panelId ? this.panels.get(panelId) : undefined;
+      if (previous?.sessionId === sessionId) previous.state.isActive = false;
+      if (next?.sessionId === sessionId) next.state.isActive = true;
 
-      // Update panel states
-      const panels = this.getPanelsForSession(sessionId);
-      panels.forEach(panel => {
-        const isActive = panel.id === panelId;
-        if (panel.state.isActive !== isActive) {
-          panel.state.isActive = isActive;
-          if (isActive) {
-            panel.metadata.lastActiveAt = new Date().toISOString();
-          }
-          // Don't call updatePanel here to avoid nested locks
-          // Update in database directly
-          databaseService.updatePanel(panel.id, {
-            state: panel.state,
-            metadata: panel.metadata
-          });
-
-          // Update in cache
-          this.panels.set(panel.id, panel);
-        }
-      });
-
+      if (!this.analyticsManager || !previousId || !panelId) return;
+      const fromPanelType = this.getPanel(previousId)?.type;
+      const toPanelType = this.getPanel(panelId)?.type;
       // Track panel switching (only if both from and to panels exist)
-      if (this.analyticsManager && fromPanelType && toPanelType && fromPanelType !== toPanelType) {
+      if (fromPanelType && toPanelType && fromPanelType !== toPanelType) {
         this.analyticsManager.track('panel_switched', {
           from_panel_type: fromPanelType,
           to_panel_type: toPanelType
         });
       }
-
-      console.log(`[PanelManager] Set active panel for session ${sessionId} to ${panelId}`);
     });
   }
   
@@ -592,6 +589,9 @@ class PanelManager {
 
     if (shouldCache) {
       for (const panel of panels) {
+        // Refresh saved fields without dropping the running worker's progress.
+        const progress = this.panels.get(panel.id)?.progress;
+        if (progress) panel.progress = progress;
         this.panels.set(panel.id, panel);
       }
     }

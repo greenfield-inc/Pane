@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PaneError } from '../../../shared/paneError';
 import { triggerFailed, type SessionTrigger, type SessionTriggerInput, type SessionTriggerSent } from '../../../shared/types/sessionTrigger';
 import { SessionTriggerRunner, computedTrigger, pausedTrigger, savedTrigger, takeDue, type SessionWithTriggers, type TriggerSend } from './sessionTriggers';
@@ -11,29 +11,35 @@ function trigger(fields: Partial<SessionTrigger> = {}): SessionTrigger {
   return { id: 't1', name: 'Morning brief', prompt: 'Write the brief.', cron: '30 7 * * *', enabled: true, countedTo: iso(at(14, 8)), runs: [], ...fields };
 }
 
-function setupRunner(triggers: SessionTrigger[], answers: TriggerSend[], agent = 'claude', start = at(15, 7, 30)) {
+function setupRunner(triggers: SessionTrigger[], answers: Array<TriggerSend | Promise<TriggerSend>>, agent = 'claude', start = at(15, 7, 30)) {
   let now = start;
   const session: SessionWithTriggers = { id: 's1', name: 'Docs', agent, triggers };
   const sent: string[] = [];
+  const wanted: Array<() => boolean> = [];
   const ended: string[] = [];
   const notes: SessionTriggerSent[] = [];
+  const sendIds: string[] = [];
+  const disk = { full: false };
   const runner = new SessionTriggerRunner({
     machine: MACHINE,
     now: () => now,
     triggers: () => [session],
     advance: async (_sessionId, id, change, note) => {
+      if (disk.full) throw new Error('ENOSPC');
       session.triggers = session.triggers.flatMap(item => item.id === id ? [change(item)].filter(changed => changed !== null) : [item]);
       if (note) notes.push(note);
     },
-    send: async (_sessionId, text) => {
-      const answer = answers.shift() ?? { state: 'sent' };
+    send: async (_sessionId, text, sendId, stillWanted) => {
+      sendIds.push(sendId);
+      wanted.push(stillWanted);
+      const answer = await (answers.shift() ?? { state: 'sent' });
       if (answer.state === 'sent') sent.push(text);
       return answer;
     },
     runEnded: sessionId => { ended.push(sessionId); },
     pauseAgain: async () => false,
   });
-  return { runner, session, sent, ended, notes, pass: async (ms = 0) => { now += ms; await runner.pass(); } };
+  return { runner, session, sent, sendIds, wanted, ended, notes, disk, pass: async (ms = 0) => { now += ms; await runner.pass(); } };
 }
 
 describe('takeDue', () => {
@@ -184,7 +190,7 @@ describe('savedTrigger', () => {
 });
 
 describe('SessionTriggerRunner', () => {
-  const setup = (triggers: SessionTrigger[], answers: TriggerSend[], agent = 'claude') => setupRunner(triggers, answers, agent);
+  const setup = (triggers: SessionTrigger[], answers: Array<TriggerSend | Promise<TriggerSend>>, agent = 'claude') => setupRunner(triggers, answers, agent);
 
   it('waits for a busy agent, then sends once', async () => {
     const { runner, session, sent, pass } = setup([trigger()], [{ state: 'busy' }, { state: 'busy' }]);
@@ -219,24 +225,74 @@ describe('SessionTriggerRunner', () => {
     expect(sent).toEqual([expected, 'Write the brief.', 'Other.']);
   });
 
+  it('is not sent when the person pauses it while Pane tries a busy agent', async () => {
+    let answer!: (result: TriggerSend) => void;
+    const { session, sent, wanted, pass } = setup([trigger()], [new Promise<TriggerSend>(resolve => { answer = resolve; })]);
+    const trying = pass();
+    await expect.poll(() => wanted[0]?.()).toBe(true);
+    session.triggers = session.triggers.map(pausedTrigger);
+    // A terminal checks this right before it types.
+    expect(wanted[0]()).toBe(false);
+    answer({ state: 'busy' });
+    await trying;
+    await pass(30_000);
+    expect(sent).toEqual([]);
+    expect(session.triggers[0].waiting).toBeUndefined();
+  });
+
   it('does not compact an agent that has no /compact', async () => {
     const { sent, pass } = setup([trigger({ compact: true })], [], 'cursor');
     await pass();
     expect(sent).toEqual(['Write the brief.']);
   });
 
-  it('waits before trying again when a run cannot be saved', async () => {
-    const now = at(15, 7, 30);
+  it.each<TriggerSend>([{ state: 'sent' }, { state: 'failed', reason: 'Not seen to arrive.' }])('waits when a run\'s result ($state) cannot be saved, then saves it without sending again', async result => {
+    let now = at(15, 7, 30);
+    let full = true;
+    const session: SessionWithTriggers = { id: 's1', name: 'Docs', agent: 'claude', triggers: [trigger({ waiting: { at: iso(now) }, countedTo: iso(now) })] };
+    const send = vi.fn(async () => result);
     const runner = new SessionTriggerRunner({
       machine: MACHINE, now: () => now,
-      triggers: () => [{ id: 's1', name: 'Docs', agent: 'claude', triggers: [trigger()] }],
-      advance: async () => { throw new Error('ENOSPC'); },
-      send: async () => ({ state: 'sent' }),
+      triggers: () => [session],
+      advance: async (_sessionId, _id, change) => {
+        if (full) throw new Error('ENOSPC');
+        session.triggers = session.triggers.map(item => change(item) ?? item);
+      },
+      send,
       runEnded: () => undefined,
       pauseAgain: async () => false,
     });
     await expect(runner.pass()).rejects.toThrow('ENOSPC');
     expect(runner.soonest()).toBe(now + 30_000);
+    full = false;
+    now += 30_000;
+    await runner.pass();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(session.triggers[0]).toMatchObject({ runs: [{ status: result.state === 'sent' ? 'ok' : 'failed' }] });
+    expect(session.triggers[0].waiting).toBeUndefined();
+  });
+
+  it('sends a message that was changed before the old one\'s result could be saved', async () => {
+    const due = iso(at(15, 7, 30));
+    const { session, sent, sendIds, notes, disk, pass } = setup([trigger({ cron: undefined, at: due, countedTo: due, waiting: { at: due } })], []);
+    disk.full = true;
+    await expect(pass()).rejects.toThrow('ENOSPC');
+    disk.full = false;
+    session.triggers = session.triggers.map(item => ({ ...item, prompt: 'Write the other brief.' }));
+    await pass(30_000);
+    expect(sent).toEqual(['Write the brief.', 'Write the other brief.']);
+    // A chat refuses another message under an ID it already took.
+    expect(new Set(sendIds).size).toBe(2);
+    expect(notes).toMatchObject([{ text: 'Write the other brief.' }]);
+    expect(session.triggers).toEqual([]);
+  });
+
+  it('is not typed with its old message once the person has changed it', async () => {
+    const { session, wanted, pass } = setup([trigger()], [{ state: 'busy' }]);
+    await pass();
+    expect(wanted[0]()).toBe(true);
+    session.triggers = session.triggers.map(item => ({ ...item, prompt: 'Write the other brief.' }));
+    expect(wanted[0]()).toBe(false);
   });
 
   it('records a failure with its reason, and fails an agent that stops again after Pane started it', async () => {
