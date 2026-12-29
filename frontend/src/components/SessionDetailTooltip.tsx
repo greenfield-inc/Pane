@@ -163,7 +163,13 @@ export function SessionDetailTooltip({ session, gitStatus, notes, showName = tru
             )}
             {gs.prBody && (
               <div className={`text-[10px] text-text-tertiary break-words leading-snug ${showName ? 'pl-[18px]' : ''} line-clamp-[32] prose prose-xs prose-invert max-w-none overflow-hidden [&_h1]:text-[11px] [&_h2]:text-[11px] [&_h3]:text-[10px] [&_p]:text-[10px] [&_li]:text-[10px] [&_code]:text-[9px] [&_code]:break-all [&_ul]:my-0.5 [&_ol]:my-0.5 [&_p]:my-0.5 [&_pre]:whitespace-pre-wrap [&_pre]:overflow-hidden`}>
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>{gs.prBody}</ReactMarkdown>
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  // This card is drawn outside every panel, so nothing else catches its links: each opens outside Pane.
+                  components={{ a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> }}
+                >
+                  {gs.prBody}
+                </ReactMarkdown>
               </div>
             )}
           </div>

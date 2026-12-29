@@ -2,7 +2,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { usePanelStore } from '../stores/panelStore';
 import type { PanelStore } from '../types/panelStore';
 import { paneRowState, panesRowState, type PaneRowState } from '../utils/paneRowState';
-import { rollupSessionAgentState, toAgentDisplayStatus } from '../../../shared/utils/agentStatus';
+import { agentRollups, rollupSessionAgentState, toAgentDisplayStatus } from '../../../shared/utils/agentStatus';
 import type { AgentDisplayStatus } from '../../../shared/types/agentStatus';
 
 /**
@@ -48,11 +48,5 @@ export function usePanesRowState(paneIds: readonly string[]): PaneRowState {
  * this, so it lives here rather than being recomputed in each of them.
  */
 export function useBlockedAgentCount(): number {
-  return usePanelStore((s) => {
-    let count = 0;
-    for (const state of Object.values(s.agentStatus)) {
-      if (state === 'blocked') count += 1;
-    }
-    return count;
-  });
+  return usePanelStore(s => agentRollups(s.agentStatus, s.agentStatusSession).blockedAgentCount);
 }

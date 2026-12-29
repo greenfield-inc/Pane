@@ -35,7 +35,7 @@ const lastRects = new Map<string, { left: number; top: number; width: number; he
 /** The last panel seen for each page, so a held page stays mounted while its Pane's tabs reload. */
 const lastPanels = new Map<string, ToolPanel>();
 /** Held tabs whose Pane's tabs this window asked main for, so it asks once. */
-const requested = new Set<string>();
+const requested = new Map<string, 'pending' | 'deleted' | 'loaded'>();
 /** `hosted`: main loaded the tab's page itself, in a hidden window; this window draws it as a stream. */
 interface HeldTab { panelId: string; sessionId?: string; painting?: boolean; hosted?: boolean }
 let held: readonly HeldTab[] = [];
@@ -97,7 +97,7 @@ export function BrowserSlot({ panel, isActive }: { panel: ToolPanel; isActive: b
 
 /** The pages of browser tabs in view or held, each over its tab's slot or hidden. */
 export const BrowserLayer = memo(function BrowserLayer() {
-  useSyncExternalStore(subscribe, () => version);
+  const layerVersion = useSyncExternalStore(subscribe, () => version);
   const panelsBySession = usePanelStore(state => state.panels);
   const inCards = useCardTabStore(state => state.cards);
   const [, relayout] = useState(0);
@@ -143,12 +143,16 @@ export const BrowserLayer = memo(function BrowserLayer() {
       if (lastPanels.has(panel.id)) lastPanels.set(panel.id, panel);
       changed();
     });
+    const stopDeletes = window.electronAPI?.events?.onPanelDeleted?.(({ panelId }) => {
+      if (requested.get(panelId) === 'pending') requested.set(panelId, 'deleted');
+    });
     const onResize = () => relayout(count => count + 1);
     window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener(HELD_EVENT, onHeld);
       window.removeEventListener(BUSY_EVENT, onBusy);
       stopUpdates?.();
+      stopDeletes?.();
       window.removeEventListener('resize', onResize);
     };
   }, []);
@@ -159,15 +163,27 @@ export const BrowserLayer = memo(function BrowserLayer() {
     for (const { panelId, sessionId } of held) {
       if (!sessionId || requested.has(panelId)) continue;
       if (panelsBySession[sessionId]?.some(panel => panel.id === panelId)) continue;
-      requested.add(panelId);
-      void panelApi.loadPanelsForSession(sessionId).then(panels => usePanelStore.getState().setPanels(sessionId, panels)).catch(() => requested.delete(panelId));
+      requested.set(panelId, 'pending');
+      void panelApi.loadPanelsForSession(sessionId).then(panels => {
+        if (!held.some(tab => tab.panelId === panelId && tab.sessionId === sessionId)) {
+          requested.delete(panelId);
+          return;
+        }
+        const deleted = requested.get(panelId) === 'deleted';
+        requested.set(panelId, 'loaded');
+        // Only fill the missing tab. Other tabs and even this tab may have changed during the read.
+        const tab = panels.find(panel => panel.id === panelId && panel.sessionId === sessionId && panel.type === 'browser');
+        if (tab && !deleted) usePanelStore.getState().addPanel(tab);
+      }).catch(() => requested.delete(panelId));
     }
-  }, [panelsBySession, version]);
+  }, [panelsBySession, layerVersion]);
 
   const byId = new Map<string, ToolPanel>();
   for (const panels of Object.values(panelsBySession)) for (const panel of panels) if (panel.type === 'browser') byId.set(panel.id, panel);
   const ids = new Set([...slots.keys(), ...held.map(tab => tab.panelId)]);
   for (const id of lastPanels.keys()) if (!ids.has(id)) lastPanels.delete(id);
+  for (const id of lastRects.keys()) if (!ids.has(id)) lastRects.delete(id);
+  for (const [id, state] of requested) if (state === 'loaded' && !ids.has(id)) requested.delete(id);
   // Another device streams these, so their pages keep drawing while hidden here.
   const streamed = new Set(held.filter(tab => tab.painting).map(tab => tab.panelId));
   // Main hosts these pages itself; a webview here would be a second page for the same tab.

@@ -470,7 +470,7 @@ const TURN_START_MS = 10_000;
  * On their second pass they verify acceptance so they never retry an unconfirmed write.
  */
 export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, options?: { wanted?: () => boolean; foregroundUnread?: 'defer' }): Promise<TabTypeOutcome>;
-export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, options: { staged: boolean; foregroundUnread?: 'defer' } | { staged: false; wanted: () => boolean; foregroundUnread: 'verify' }): Promise<TabTypeOutcome | 'staged' | 'unconfirmed'>;
+export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, options: { staged: boolean; wanted?: () => boolean; foregroundUnread?: 'defer' } | { staged: false; wanted: () => boolean; foregroundUnread: 'verify' }): Promise<TabTypeOutcome | 'staged' | 'unconfirmed'>;
 export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, options: { wanted: () => boolean; foregroundUnread: 'verify' }): Promise<TabTypeOutcome | 'unconfirmed'>;
 export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { wanted, foregroundUnread, staged }: { wanted?: () => boolean; foregroundUnread?: 'defer' | 'verify'; staged?: boolean } = {}): Promise<TabTypeOutcome | 'unconfirmed' | 'staged'> {
   const panel = panelManager.getPanel(panelId);
@@ -933,7 +933,14 @@ function startChatTabPrompts(notify: NotifyService, services: NotifyServices): v
     sendMessage: (panelId, text) => { getChatTabManager().send(panelId, { operationId: randomUUID(), text }); },
   });
   setChatTabNotify(bridge);
-  app.on('will-quit', () => setChatTabNotify(undefined));
+  const onConfig = (config: { answerPromptsFromPane?: boolean }) => {
+    if (config.answerPromptsFromPane === false) bridge.releaseAll();
+  };
+  configManager.on('config-updated', onConfig);
+  app.on('will-quit', () => {
+    configManager.off('config-updated', onConfig);
+    setChatTabNotify(undefined);
+  });
 }
 
 function startCodexPrompts(notify: NotifyService, services: NotifyServices): void {

@@ -388,6 +388,17 @@ describe('gitSnapshot', () => {
     expect(imported).toEqual({ branchHead: snap.head, snapshot: snap.commit });
   });
 
+  it('stops reading a bundle whose header never ends', async () => {
+    const empty = dir('empty');
+    git(root, ['init', '-q', empty]);
+    const bundle = path.join(root, 'endless.bundle');
+    fs.writeFileSync(bundle, '# v2 git bundle\n');
+    // Sparse, so it takes no room: read whole, it would fill the memory.
+    fs.truncateSync(bundle, 3 * 1024 ** 3);
+    const importing = importBundle(empty, bundle, { branch: null, snapshotRef: SNAPSHOT_REF, incomingPrefix: PREFIX });
+    expect(await codeOf(importing)).toBe('ERR_MOVE_BUNDLE_INVALID');
+  });
+
   it('refuses an unborn HEAD and a dirty target worktree', async () => {
     const unborn = dir('unborn');
     git(root, ['init', '-q', unborn]);

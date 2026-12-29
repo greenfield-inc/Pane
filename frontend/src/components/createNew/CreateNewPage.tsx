@@ -19,16 +19,15 @@ import { chosenGroupIdNow } from '../../stores/sessionGroupsStore';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useErrorStore } from '../../stores/errorStore';
 import type { AppConfig } from '../../../../shared/types/config';
-import type { CreateSessionRequest } from '../../../../shared/types/session';
+import { useRemotePaneCreation } from '../../hooks/useRemotePaneCreation';
 import { visibleAgentPresets } from '../../utils/agentPresets';
 import { cn } from '../../utils/cn';
 import type { MachineOs } from '../../utils/machineList';
 import { openHere, rememberOnMachine } from '../../utils/machineRowActions';
 import {
-  createPaneOn,
   createSessionOn,
+  lastNewMachineId,
   newMachines,
-  readBranches,
   readProfiles,
   readRepositories,
   readRuntimes,
@@ -38,7 +37,7 @@ import {
   type NewMachine,
   type RepositoryOption,
 } from '../../utils/newOnMachine';
-import { openAfterSwitch, openCreatedSession } from '../../utils/openAfterSwitch';
+import { openAfterSwitch, openCreatedSession, watchCreateDestination } from '../../utils/openAfterSwitch';
 import { sessionChoices, type SessionChoice } from '../../../../shared/newSession/sessionChoices';
 import { formatTimeAgo } from '../../../../shared/utils/timestampUtils';
 import { PortalContainerProvider } from '../../contexts/PortalContainerContext';
@@ -51,7 +50,6 @@ import { rememberedLaunchDefaults, settingsResume } from '../../../../shared/new
 import { CreatePaneForm, type CreatePaneFooterState } from '../CreateSessionDialog';
 import type { NewDialogProps } from '../NewDialog';
 import { SessionLaunchFields } from '../SessionLaunchFields';
-import { openPaneTarget } from '../terminal/openPaneLink';
 import { Button } from '../ui/Button';
 import { Dropdown } from '../ui/Dropdown';
 import { Input, Textarea } from '../ui/Input';
@@ -142,19 +140,10 @@ function useMachineRuntimes(machine: NewMachine | undefined): SessionRuntimes | 
   return read && read.machineId === machineId ? read.runtimes : null;
 }
 
-/** Opens the first new Pane once it is listed; one still being set up opens itself when it arrives. */
-async function openCreatedPane(createdIds: readonly string[]): Promise<void> {
-  const { sessions } = useSessionStore.getState();
-  const paneId = createdIds.find(id => sessions.some(session => session.id === id && !session.archived));
-  if (paneId) await openPaneTarget({ paneId });
-  else useNavigationStore.getState().navigateToSessions();
-}
-
 /** The old Create Session dialog's settings, now behind More options. */
 interface SessionSettings {
   goal: string;
   startPinned: boolean;
-  launchCommand: string;
   profile: string;
   instructionMode: SessionInstructionMode;
   /** Run agent in: a WSL distribution of the machine it was picked on; another machine runs natively. */
@@ -165,7 +154,6 @@ function initialSettings(config: AppConfig | null): SessionSettings {
   return {
     goal: '',
     startPinned: config?.defaultSessionPinned ?? false,
-    launchCommand: defaultLaunch(config, config?.defaultOrchestratorAgent ?? DEFAULT_PANE_CHAT_AGENT).launchCommand,
     profile: config?.defaultSessionProfile ?? DEFAULT_SESSION_PROFILE,
     instructionMode: config?.defaultSessionInstructionMode ?? 'standard',
     wsl: null,
@@ -252,25 +240,28 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   // Run on: the machine you created on last, while it can take a create; else this computer.
   const states = useMachineStates();
   const currentId = entries.find(entry => entry.active)?.id ?? LOCAL_MACHINE_ID;
-  const machines = useMemo(() => newMachines(states ?? [], entries, currentId), [states, entries, currentId]);
+  const machines = useMemo(() => states ? newMachines(states, entries, currentId) : [], [states, entries, currentId]);
   // A project's + opens on this computer, where that project is.
   const [pickedId, setPickedId] = useState<string | null>(() => fromProject ? currentId : null);
   // The draft stays on the machine it was shown with: once the list is known, the default is fixed,
   // and a machine that drops offline holds Create until it is back or another is picked (F-1).
-  const startingId = startingNewMachineId(machines);
+  // If the list failed, require an explicit local pick before replacing a remembered remote.
+  const [lastId] = useState(lastNewMachineId);
+  const startingId = states?.length === 0 && lastId && lastId !== currentId ? undefined : startingNewMachineId(machines);
   useEffect(() => {
-    if (pickedId === null && states !== null && startingId) setPickedId(startingId);
-  }, [pickedId, states, startingId]);
+    if (startingId) setPickedId(current => current ?? startingId);
+  }, [startingId]);
   const machine = machines.find(candidate => candidate.id === (pickedId ?? startingId));
-  const machineUnavailable = machine && !machine.current && machine.status !== 'online'
-    ? `${machine.name} is ${machine.status === 'connecting' ? 'reconnecting' : 'offline'}. Create waits for it, or pick another machine in Run on.`
-    : undefined;
+  const machineUnavailable = !machine ? (states ? 'Pick an available machine in Run on.' : 'Loading machines…')
+    : !machine.current && machine.status !== 'online'
+      ? `${machine.name} is ${machine.status === 'connecting' ? 'reconnecting' : 'offline'}. Create waits for it, or pick another machine in Run on.`
+      : undefined;
   const orderedMachines = [...machines.filter(candidate => candidate.current), ...machines.filter(candidate => !candidate.current)];
   const onOtherMachine = machine !== undefined && !machine.current;
 
   // Session: To, message and images; More options holds the name and the old dialog's settings.
   const [settings, setSettings] = useState<SessionSettings>(() => initialSettings(config));
-  const launchEdited = useRef(false);
+  const [commandEdit, setCommandEdit] = useState<{ key: string; command: string } | null>(null);
   const runtimes = useMachineRuntimes(machine);
   const distributions = runtimes?.distributions ?? [];
   // A distribution picked on another machine, or one this machine no longer lists, runs natively.
@@ -279,8 +270,9 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const profilesRead = useMachineProfiles(machine);
   const environment = machine && !machine.current && machine.os ? ENVIRONMENT_BY_OS[machine.os] : undefined;
   const profilesUnavailable = wsl ? 'Profiles run in chat tabs, which don\'t run in WSL. Set Run in to Windows in More options to start one.'
-    : !onOtherMachine && config && config.chatTabsEnabled !== true ? 'Profiles run in chat tabs, which are off. Turn on Chat tabs in Settings › AI & Agents to start one.'
-      : undefined;
+    : onOtherMachine && runtimes?.chatTabs === false ? `Profiles need chat tabs. Turn on Chat tabs in Settings › AI & Agents on ${machine.name}.`
+      : !onOtherMachine && config && config.chatTabsEnabled !== true ? 'Profiles run in chat tabs, which are off. Turn on Chat tabs in Settings › AI & Agents to start one.'
+        : undefined;
   // Profiles pinned in the Profiles tab lead To (T-63, build-6 feedback item 2).
   const pins = usePinnedProfiles();
   const choices = useMemo(() => sessionChoices({
@@ -312,19 +304,20 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   // out, since a resumed conversation can't take one. An edited launch command takes its resume
   // template from Settings, as Create New has no resume options (build 8).
   const agent = launchAgent(to, config?.defaultOrchestratorAgent);
-  const shownLaunch = { launchCommand: launchEdited.current ? settings.launchCommand : defaultLaunch(config, isConfiguredAgent(agent) ? agent : DEFAULT_PANE_CHAT_AGENT).launchCommand };
+  const editedCommand = commandEdit && commandEdit.key === to?.key ? commandEdit.command : undefined;
+  const shownCommand = editedCommand ?? defaultLaunch(config, isConfiguredAgent(agent) ? agent : DEFAULT_PANE_CHAT_AGENT).launchCommand;
   const text = message.trim();
   const launch = sessionLaunch({
     to, hasMessage: !!text || images.length > 0,
-    edited: launchEdited.current ? { launchCommand: settings.launchCommand, customResume: settingsResume(config, settings.launchCommand) } : undefined,
+    edited: editedCommand !== undefined ? { launchCommand: editedCommand, customResume: settingsResume(config, editedCommand) } : undefined,
   });
   const deliveryTarget: FirstMessageTarget = {
     here: !onOtherMachine, machineName: machine?.name ?? 'the machine', runtimes, chatTabsHere: config?.chatTabsEnabled === true, wsl, agent,
-    profile: !!to?.profileRef, launchCommand: launch.launchCommand ?? shownLaunch.launchCommand, customResume: launch.customResume ?? null,
+    profile: !!to?.profileRef, launchCommand: launch.launchCommand ?? shownCommand, customResume: launch.customResume ?? null,
   };
   // The model picked on this page, by agent. Left alone, another machine's launch settings are its own.
   const [pickedModels, setPickedModels] = useState<Readonly<Record<string, string>>>({});
-  const hostDefaults = onOtherMachine && !launchEdited.current;
+  const hostDefaults = onOtherMachine && editedCommand === undefined;
   const model = to && modelMenu({
     ...deliveryTarget, machineName: onOtherMachine ? deliveryTarget.machineName : 'this computer',
     launchCommand: hostDefaults ? '' : deliveryTarget.launchCommand,
@@ -333,8 +326,10 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const account = useNewSessionAccount({ agent, wsl, other: onOtherMachine ? machine : undefined, runtimes });
   // Images go with the first message through the new Session's chat; text rides on the create.
   const attachBlocked = imagesBlocked(deliveryTarget);
+  const checkingProfile = to?.profileRef && (profilesLoading || (onOtherMachine && !runtimes));
   const createBlocked = createBlockedReason({
-    machineUnavailable, readingImages: readingImages > 0, hasImages: images.length > 0, hasText: !!text, to, launch, target: deliveryTarget,
+    machineUnavailable: machineUnavailable ?? (checkingProfile ? 'Checking profile availability…' : undefined),
+    readingImages: readingImages > 0, hasImages: images.length > 0, hasText: !!text, to, launch, target: deliveryTarget,
   });
 
   // Pane: a project on the Run on machine, then CreatePaneForm's own fields.
@@ -358,22 +353,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     );
     return () => { live = false; };
   }, [mode, onOtherMachine, machineId, machineName]);
-  const switchEntry = entries.find(entry => entry.id === machineId);
-  const switchTo = switchEntry ? () => onSwitchMachine(switchEntry) : null;
-  const otherMachine = useMemo(() => onOtherMachine && machineId && machineName ? {
-    listBranches: (projectId: number) => readBranches({ id: machineId, name: machineName }, projectId),
-    create: async (request: CreateSessionRequest) => {
-      const { reply, createdIds, stop } = await createPaneOn({ id: machineId }, request);
-      if (reply.success) {
-        rememberNewMachine(machineId);
-        // Left meanwhile: you went elsewhere, and the window stays on this machine.
-        if (!mounted.current) { stop(); return reply; }
-        const entry = entries.find(candidate => candidate.id === machineId);
-        void openAfterSwitch(machineName, entry ? () => onSwitchMachine(entry) : null, () => openCreatedPane(createdIds)).finally(stop);
-      }
-      return reply;
-    },
-  } : undefined, [onOtherMachine, machineId, machineName, entries, onSwitchMachine]);
+  const otherMachine = useRemotePaneCreation(machine, entries, onSwitchMachine);
   const repositories: RepositoryOption[] | undefined = !onOtherMachine ? projects
     : otherRepositories?.machineId === machineId ? otherRepositories?.list : undefined;
   const repository = repositories && (
@@ -411,7 +391,12 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     if (busy || creating.current || !machine) return;
     if (!to) { setError('Pick who the Session is to: an agent or a profile.'); toRef.current?.focus(); return; }
     // The draft stays as it is until it can all be delivered (F-1, F-2, F-4).
-    if (createBlocked) { setError(createBlocked); return; }
+    if (createBlocked) {
+      if (!checkingProfile) setError(createBlocked);
+      return;
+    }
+    const stayed = watchCreateDestination();
+    const opens = () => mounted.current && stayed();
     setBusy(true);
     creating.current = true;
     setError(null);
@@ -435,24 +420,23 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
         rememberNewMachine(machine.id);
         rememberTo(to.key);
         await rememberOnMachine(machine.id, { kind: 'session', id: sessionId, name: sessionName }).catch(() => undefined);
-        // Left meanwhile: you went elsewhere, and New may be open again with another draft.
         if (!mounted.current) return;
         onClose();
-        void openAfterSwitch(machine.name, switchTo, () => openCreatedSession(sessionId));
+        if (stayed()) void openAfterSwitch(machine, entries, onSwitchMachine, () => openCreatedSession(sessionId));
         return;
       }
       if (!window.electronAPI?.orchestrationSessions) throw new Error('This host does not support Sessions.');
       const store = useOrchestrationSessionStore.getState();
       await store.load();
       const sessionName = typedName || nextOrchestrationSessionName(useOrchestrationSessionStore.getState().sessions);
-      const view = await store.create({ ...input, name: sessionName, nameFromFirstMessage: !typedName }, { opens: () => mounted.current });
+      const view = await store.create({ ...input, name: sessionName, nameFromFirstMessage: !typedName }, { opens });
       rememberNewMachine(machine.id);
       rememberTo(to.key);
       // As the old dialog did: an agent picked on its own, and launch settings you changed, become the defaults.
       const defaults: Partial<AppConfig> = {};
       if (!to.profileRef && input.agent && config?.defaultOrchestratorAgent !== input.agent) defaults.defaultOrchestratorAgent = input.agent;
       // The command and the template it started with are saved together (#1762 F-1).
-      const launch = launchEdited.current ? rememberedLaunchDefaults(config, settings.launchCommand, input.customResume ?? null) : null;
+      const launch = editedCommand !== undefined && !to.profileRef ? rememberedLaunchDefaults(config, editedCommand, input.customResume ?? null) : null;
       if (launch) Object.assign(defaults, launch);
       if (Object.keys(defaults).length > 0) void updateConfig(defaults).catch(() => undefined);
       if (sendImages) {
@@ -475,10 +459,12 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
           });
         }
       }
-      // Left meanwhile: you went elsewhere, and New may be open again with another draft.
+      // The submitted page is finished even if a newer machine press took over navigation.
       if (!mounted.current) return;
-      void useSessionStore.getState().setActiveSession(null);
-      useNavigationStore.getState().navigateToPaneChat();
+      if (stayed()) {
+        void useSessionStore.getState().setActiveSession(null);
+        useNavigationStore.getState().navigateToPaneChat();
+      }
       onClose();
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : 'Pane could not create the Session and gave no reason. Try again.';
@@ -525,11 +511,11 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
         onClick: () => { setPickedId(candidate.id); setError(null); },
       }))}
       trigger={
-        <button type="button" aria-label="Run on" title="Run on" data-testid="create-new-run-on" disabled={busy}
+        <button type="button" aria-label="Run on" title="Run on" data-testid="create-new-run-on" disabled={busy || !states}
           onKeyDown={event => { if (event.key === 'Enter' && mode === 'session' && screen === 'main') { event.preventDefault(); void createSession(); } }}
           className="relative inline-flex h-8 min-w-0 max-w-[18rem] items-center rounded-lg pl-7 pr-7 text-[13px] text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive aria-expanded:bg-surface-hover aria-expanded:text-text-primary">
           <Monitor className="pointer-events-none absolute left-2 h-3.5 w-3.5" aria-hidden="true" />
-          <span className="truncate">{machine ? `${machine.name}${machineNote(machine)}` : ''}</span>
+          <span className="truncate">{machine ? `${machine.name}${machineNote(machine)}` : states ? 'Choose machine' : 'Loading machines…'}</span>
           <ChevronDown className="composer-chevron pointer-events-none absolute right-2 h-3.5 w-3.5" aria-hidden="true" />
         </button>
       } />
@@ -602,7 +588,11 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     },
   } : {};
 
-  const pickTo = (choice: SessionChoice) => { setToKey(choice.key); setError(null); };
+  const pickTo = (choice: SessionChoice) => {
+    if (choice.key !== to?.key) setCommandEdit(null);
+    setToKey(choice.key);
+    setError(null);
+  };
   const modelChip = model && <SessionModelMenu menu={model} disabled={busy} onPick={value => setPickedModels(current => ({ ...current, [agent]: value }))} />;
 
   const sessionMain = (
@@ -681,13 +671,6 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     </div>
   );
 
-  // The first change to the launch starts from what the fields showed: the chosen agent's defaults.
-  const editLaunch = (patch: Partial<Pick<SessionSettings, 'launchCommand'>>) => {
-    const base = launchEdited.current ? {} : shownLaunch;
-    launchEdited.current = true;
-    setSettings(current => ({ ...current, ...base, ...patch }));
-  };
-
   const sessionOptions = (
     <div className={cn(SOFT_SURFACE, 'space-y-5 p-6')}>
       {/* Optional: with none, Pane names the Session from its first message (build 18). */}
@@ -722,11 +705,11 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
         <p className="text-xs text-text-secondary">For a Session that starts an agent on its own; a profile brings its own launch.</p>
         <p className="text-xs text-text-secondary" data-testid="create-new-resume-note">Pane resumes chat Sessions by itself. A custom command that needs a resume template takes it from Settings › AI Agents › Session defaults.</p>
         <SessionLaunchFields
-          command={shownLaunch.launchCommand}
+          command={shownCommand}
           profile={settings.profile}
           instructionMode={settings.instructionMode}
           customCommands={config?.customCommands}
-          onCommandChange={value => editLaunch({ launchCommand: value })}
+          onCommandChange={command => { if (to) setCommandEdit({ key: to.key, command }); }}
           onProfileChange={values => setSettings(current => ({ ...current, ...values }))}
         />
       </div>
@@ -783,7 +766,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
             {header}
             {modeSwitch}
             {mode === 'session' ? (screen === 'main' ? sessionMain : sessionOptions)
-              : !machine ? null
+              : !machine ? paneNotice(machineUnavailable ?? '')
                 : repositoriesError ? paneNotice(repositoriesError)
                   : !repositories ? paneNotice(`Reading ${machine.name}'s repositories…`)
                     : !repository ? paneNotice(onOtherMachine ? `${machine.name} has no repositories yet. Switch to ${machine.name} and add one with the + beside Projects.` : 'A Pane needs a repository. Add one with the + beside Projects.')

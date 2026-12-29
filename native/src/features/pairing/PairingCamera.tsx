@@ -1,31 +1,22 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState, Linking, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { parseRelayPairingLink, RelayPairingError } from '@shared/remoteClient';
+import { parseRelayPairingLink, type RelayPairingLink } from '@shared/remoteClient';
 
 import { useTheme } from '@/theme';
-import { Button, EmptyState, Text } from '@/ui';
+import { Button, EmptyState, Screen, Text } from '@/ui';
 
-import { errorDetail, errorTitle } from './RelayPairPrompt';
-import { usePairing } from './usePairing';
+import { RelayPairPrompt } from './RelayPairPrompt';
 
-/** A pairing QR (`https://<domain>/pair#…`) or a pane-remote:// connection code. */
-function isPairingCode(data: string): boolean {
-  return data.startsWith('pane-remote://') || parseRelayPairingLink(data) !== null;
-}
-
-/**
- * The camera, pairing with the first code it sees. `actions` sit under it, and stay offered when
- * the camera is off.
- */
+/** Scanning a pairing link or connection code opens the same confirmation as pasting it. */
 export function PairingCamera({ caption, actions, onPaired }: { caption: string; actions: ReactNode; onPaired?: () => void }) {
   const theme = useTheme();
   // Opening the scanner asks iOS or Android directly; the system dialog shows the camera purpose string.
   const [permission, , getPermission] = useCameraPermissions({ request: true });
-  const pairing = usePairing(onPaired);
-  const lastCode = useRef<string | null>(null);
+  const cancelled = useRef<{ code: string; until: number } | null>(null);
+  const [scanned, setScanned] = useState<{ code: string; link: RelayPairingLink | null } | null>(null);
 
   // Pick up a change made in Settings when the person comes back to the app.
   useEffect(() => {
@@ -57,11 +48,24 @@ export function PairingCamera({ caption, actions, onPaired }: { caption: string;
     );
   }
 
-  const error = pairing.error;
   const scanAgain = () => {
-    lastCode.current = null;
-    pairing.reset();
+    cancelled.current = null;
+    setScanned(null);
   };
+
+  if (scanned) {
+    return (
+      <SafeAreaView style={[styles.fill, { backgroundColor: theme.colors.background }]}>
+        <Screen scroll>
+          <RelayPairPrompt code={scanned.code} link={scanned.link} onPaired={onPaired} onCancel={() => {
+            // Give the person time to move the camera away before accepting the same code again.
+            cancelled.current = { code: scanned.code, until: Date.now() + 2_000 };
+            setScanned(null);
+          }} onScanAgain={scanAgain} />
+        </Screen>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <View style={[styles.fill, { backgroundColor: 'black' }]}>
@@ -69,28 +73,16 @@ export function PairingCamera({ caption, actions, onPaired }: { caption: string;
         style={StyleSheet.absoluteFill}
         barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
         onBarcodeScanned={({ data }) => {
-          if (pairing.isPending || error || !isPairingCode(data) || data === lastCode.current) return;
-          lastCode.current = data;
-          pairing.mutate({ code: data });
+          if (data === cancelled.current?.code && Date.now() < cancelled.current.until) return;
+          const link = parseRelayPairingLink(data);
+          if (!link && !data.startsWith('pane-remote://')) return;
+          setScanned({ code: data, link });
         }}
       />
       <SafeAreaView style={styles.overlay} pointerEvents="box-none">
-        <Text variant="headline" style={styles.caption}>{pairing.isPending ? 'Connecting…' : caption}</Text>
+        <Text variant="headline" style={styles.caption}>{caption}</Text>
         <View style={styles.frame} />
-        <View style={styles.actions}>
-          {error ? (
-            <View testID="scan-error" accessibilityRole="alert" style={[styles.note, { backgroundColor: theme.colors.surface, borderRadius: theme.radius.md }]}>
-              <Text variant="headline">{errorTitle(error)}</Text>
-              <Text variant="subhead" tone="secondary">{errorDetail(error)}</Text>
-              <Button
-                testID="scan-again"
-                title={error instanceof RelayPairingError && error.scanAgain ? 'Scan the new code' : 'Try again'}
-                onPress={scanAgain}
-              />
-            </View>
-          ) : null}
-          {actions}
-        </View>
+        <View style={styles.actions}>{actions}</View>
       </SafeAreaView>
     </View>
   );
@@ -102,5 +94,4 @@ const styles = StyleSheet.create({
   caption: { color: 'white', textAlign: 'center', marginTop: 16 },
   frame: { alignSelf: 'center', width: 240, height: 240, borderRadius: 24, borderWidth: 3, borderColor: 'rgba(255,255,255,0.9)' },
   actions: { gap: 8 },
-  note: { padding: 16, gap: 8 },
 });

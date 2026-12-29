@@ -19,6 +19,7 @@ function resourcesSummary(snapshot: MachineHealthSnapshot | null): string {
 /** This machine's worst level, for the icon's dot. */
 function resourcesLevel(snapshot: MachineHealthSnapshot | null): HealthLevel {
   if (!snapshot) return 'ok';
+  if (snapshot.disk.level === 'unavailable') return snapshot.memory.level;
   return RANK[snapshot.disk.level] >= RANK[snapshot.memory.level] ? snapshot.disk.level : snapshot.memory.level;
 }
 

@@ -111,6 +111,19 @@ describe('a worktree', () => {
     expect(await find('cart', { mode: 'sidebar', limit: 1 })).toEqual(['z/cart']);
   });
 
+  it('drops a result superseded during the final file check', async () => {
+    await write('first');
+    await write('second');
+    const stat = fs.stat;
+    let latest: string[] | undefined;
+    vi.spyOn(fs, 'stat').mockImplementationOnce(async file => {
+      latest = await find('second');
+      return stat(file);
+    });
+    expect(await find('first')).toEqual([]);
+    expect(latest).toEqual(['second']);
+  });
+
   it('shares one large listing, limits results and cancels only within the same search mode', async () => {
     const files = Array.from({ length: 3000 }, (_, index) => `many/file-${index}.ts`);
     for (const index of [2, 20, 21, 22, 29]) await write(files[index]);

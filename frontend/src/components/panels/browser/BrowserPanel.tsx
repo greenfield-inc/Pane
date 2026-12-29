@@ -306,7 +306,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   const devToolsPageRef = useRef<number | null>(null);
 
   const addPanel = usePanelStore((state) => state.addPanel);
-  const setActivePanelInStore = usePanelStore((state) => state.setActivePanel);
+  const requestActivation = usePanelStore(state => state.requestActivation);
 
   // Resizable DevTools column
   const { width: devToolsWidth, startResize: startDevToolsResize } = useResizable({
@@ -700,17 +700,16 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
         type: 'browser',
         title,
         initialState: { customState: { currentUrl: popupUrl, isPopup: true, openedFrom: { ...referrer, to: popupUrl } } }
-      }).then(async (newPanel) => {
+      }).then(newPanel => {
         addPanel(newPanel);
-        setActivePanelInStore(panel.sessionId, newPanel.id);
-        await panelApi.setActivePanel(panel.sessionId, newPanel.id);
+        requestActivation({ sessionId: panel.sessionId, panelId: newPanel.id, openerPanelId: panel.id });
       }).catch((err) => {
         console.error('[BrowserPanel] Failed to create popup panel:', err);
       });
     };
     window.addEventListener('browser-panel:popup-requested', handler);
     return () => window.removeEventListener('browser-panel:popup-requested', handler);
-  }, [panel.id, panel.sessionId, addPanel, setActivePanelInStore]);
+  }, [panel.id, panel.sessionId, addPanel, requestActivation]);
 
   // A host file this page asked for and did not get, often a script or stylesheet the page
   // never shows. Main names the file and why, so the person sees what to fix.
@@ -811,12 +810,11 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
       if (action === 'ignore') return;
       if (action === 'reload') webviewRef.current?.reload();
       else navigateTo(request.url);
-      setActivePanelInStore(panel.sessionId, panel.id);
-      panelApi.setActivePanel(panel.sessionId, panel.id).catch(() => {});
+      requestActivation({ sessionId: panel.sessionId, panelId: panel.id });
     };
     window.addEventListener(BROWSER_NAVIGATE_EVENT, handler);
     return () => window.removeEventListener(BROWSER_NAVIGATE_EVENT, handler);
-  }, [panel.sessionId, panel.id, setActivePanelInStore, navigateTo]);
+  }, [panel.sessionId, panel.id, requestActivation, navigateTo]);
 
   return (
     <div ref={findRootRef} {...zoomKeyFocus} className="flex flex-col h-full bg-bg-primary">

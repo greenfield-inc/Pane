@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   token: '',
   previews: 0,
   linked: 0,
+  grants: [] as object[],
   unreachable: false,
   added: [] as { token: string }[],
 }));
@@ -23,7 +24,11 @@ vi.mock('react-native', () => ({
   Alert: { alert: (title: string, _message: string, buttons: { onPress(): void }[]) => { state.alerts.push(title); buttons[state.answerAlert].onPress(); } },
 }));
 vi.mock('@/auth/hostsStore', () => {
-  const store = { add: async () => undefined, addMany: async (_linked: object[], paired: { token: string }) => { state.added.push(paired); }, get profiles() { return state.profiles; } };
+  const store = {
+    add: async (profile: { token: string }) => { state.added.push(profile); },
+    addMany: async (linked: { token: string }[], paired: { token: string }) => { state.added.push(paired, ...linked); },
+    get profiles() { return state.profiles; },
+  };
   return { useHostsStore: Object.assign((select: (value: typeof store) => unknown) => select(store), { getState: () => store }) };
 });
 vi.mock('@/auth/pairing', () => ({ verifyConnectionCode: async () => { if (state.unreachable) throw new Error('Could not reach the computer.'); return { id: 'mac' }; } }));
@@ -37,7 +42,7 @@ vi.mock('@/daemon/createClient', () => ({
     }
     state.exchanged.push(JSON.parse(init.body));
     return Response.json({
-      ok: true, token: state.token, clientId: 'c', linked: [],
+      ok: true, token: state.token, clientId: 'c', linked: state.grants,
       computer: { id: ID, name: 'Tyler', domain: 'runpane.net', address: `https://${ID}.runpane.net`, local: [], fingerprint: FINGERPRINT },
     });
   },
@@ -45,13 +50,13 @@ vi.mock('@/daemon/createClient', () => ({
 
 const { usePairing } = await import('./usePairing');
 // SAFETY: the mocked useMutation above returns its options, so mutationFn is the hook's own.
-const pair = (input: { code: string; preview?: object | null }, onPaired?: () => void) => (usePairing(onPaired) as unknown as { mutationFn(input: object): Promise<object> }).mutationFn(input);
+const pair = (input: { code: string; preview?: object | null; isPersonal?: boolean }, onPaired?: () => void) => (usePairing(onPaired) as unknown as { mutationFn(input: object): Promise<object> }).mutationFn(input);
 
 const code = `https://runpane.net/pair#s=secret&c=${ID}&n=Tyler`;
 const saved = (id: string, access?: 'read') => ({ id: `relay:${id}`, label: id, baseUrl: `https://${id}.runpane.net`, token: access ? readOnlyToken(id) : `t-${id}`, relay: { computerId: id } });
 
 beforeEach(() => Object.assign(state, {
-  profiles: [], exchanged: [], alerts: [], added: [], answerAlert: 1, previews: 0, linked: 0, unreachable: false, token: readOnlyToken('tyler'),
+  profiles: [], exchanged: [], alerts: [], added: [], grants: [], answerAlert: 1, previews: 0, linked: 0, unreachable: false, token: readOnlyToken('tyler'),
   preview: { ok: true, access: 'read', group: [{ id: ID, name: 'Tyler' }, { id: 'tyler2', name: 'Tyler 2' }] },
 }));
 
@@ -118,6 +123,28 @@ it('leaves watched computers out of what a full-access code’s computer is told
   await pair({ code });
   expect(state.exchanged.map(request => request.known)).toEqual([['mine']]);
   expect(state.previews).toBe(1);
+});
+
+it('keeps a shared computer separate in both directions, including on later pairings', async () => {
+  state.profiles = [saved('mine')];
+  const peer = { id: 'kqyutsssbsalgvyf', name: 'Build' };
+  state.preview = { ok: true, group: [{ id: ID, name: 'Tyler' }, peer] };
+  state.grants = [{ computer: { ...peer, domain: 'runpane.net', address: 'https://kqyutsssbsalgvyf.runpane.net', local: [], fingerprint: 'VDFJylIMgLNXBfifCTjEhM6xs4EiuRSX7-xqISiCiWk' }, token: 'build' }];
+  state.token = 'full-token';
+  await pair({ code, isPersonal: false });
+  expect(state.added).toMatchObject([{ label: 'Tyler', isPersonal: false }, { label: 'Build', isPersonal: false }]);
+  expect(state.exchanged[0].known).toEqual([]);
+  expect(state.linked).toBe(0);
+
+  state.profiles = [{ ...saved('guest'), isPersonal: false }];
+  await pair({ code });
+  expect(state.exchanged[1].known).toEqual([]);
+  expect(state.linked).toBe(0);
+});
+
+it('also saves the opt-out for a connection code', async () => {
+  await pair({ code: 'pane-remote://code', isPersonal: false });
+  expect(state.added).toMatchObject([{ id: 'mac', isPersonal: false }]);
 });
 
 it('pairs a link pasted without its scheme and broken across lines, as a scanned QR does', async () => {

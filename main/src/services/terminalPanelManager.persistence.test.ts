@@ -1327,7 +1327,7 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
 
   function saveWslSession(panel: ToolPanel, agent: 'codex' | 'claude') {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
-    vi.spyOn(wslUtils, 'validateWSLAvailable').mockResolvedValue(null);
+    vi.spyOn(wslUtils, 'listWSLDistributions').mockResolvedValue(['Ubuntu']);
     const store = new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json'));
     store.write({ version: 1, sessions: [{
       id: agent === 'claude' ? reportedClaude.orchestrationSessionId : 'wsl-session', name: 'WSL Session', runtime: 'wsl', wslDistribution: 'Ubuntu', agent,
@@ -1510,11 +1510,32 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
       const { handle } = await startTerminal(panel);
       handle.emit('$ ');
       await vi.advanceTimersByTimeAsync(500);
-      const launch = handle.written.find(line => line.startsWith('codex --yolo'));
+      // The built-in Pane Chat is a Session, so its Codex reads the whole AGENTS.md.
+      const command = 'codex -c project_doc_max_bytes=2147483647 --yolo';
+      const launch = handle.written.find(line => line.startsWith(command));
       expect(launch).toBeDefined();
       if (delivered) expect(launch).toContain(PANE_CHAT_MIGRATE_OFFER_OPENING);
-      else expect(launch).toBe(['codex --yolo', ''].join(String.fromCharCode(13)));
+      else expect(launch).toBe([command, ''].join(String.fromCharCode(13)));
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('warns on the first launch of a Session tab whose custom Codex wrapper will cut the instructions', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      fs.writeFileSync(path.join(tempDir, 'AGENTS.md'), 'x'.repeat(40_000));
+      const panel = makePanel('session-codex-wrapper');
+      panel.state.customState = { agentType: 'codex', initialCommand: './my-codex-wrapper' };
+      databaseService.createPanel({ id: panel.id, sessionId: panel.sessionId, type: 'terminal', title: panel.title, state: panel.state });
+      panel.sessionId = '__orchestration_session_1___terminal__';
+      const { handle } = await startTerminal(panel);
+      handle.emit('$ ');
+      await vi.advanceTimersByTimeAsync(500);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/AGENTS\.md is 40000 bytes.*only the first 32768/));
+    } finally {
+      warn.mockRestore();
       vi.useRealTimers();
     }
   });

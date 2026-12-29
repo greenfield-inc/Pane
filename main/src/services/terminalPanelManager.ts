@@ -2,7 +2,9 @@ import { getRunpaneShimState, withRunpaneBinOnPath, withRunpaneOnPath } from './
 import { sessionRuntimePath, sessionWSLContext } from './sessionRuntime';
 import { escapeForBash, windowsPathToWSLMount } from '../utils/wslUtils';
 import { validateCustomCommandResume, customResumeAgentType, effectiveCustomResume, reportedSessionIdLinePattern, AGENT_FARM_HOST_ENV } from '../../../shared/types/customCommandResume';
-import { prepareSessionWorkspace, sessionGitCeiling } from './sessionWorkspace';
+import { prepareSessionWorkspace, sessionGitCeiling, sessionWorkspacePath } from './sessionWorkspace';
+import { withWholeSessionInstructions } from './agents/codexInstructionLimit';
+import { agentFarmLaunchHarness } from './chatTabs/launch';
 import { readSessionForLaunch } from './orchestrationSessionStore';
 import { terminalSnapshot, withSnapshotEnv } from './agentFarm/sessionSnapshot';
 import { profilesOn } from './agentFarm/profilesFeature';
@@ -38,7 +40,7 @@ import { paneScratchDirectory } from './paneScratch';
 import { ProjectEnvService, type ResolvedProjectEnv } from './projectEnvVars';
 import { ShellDetector } from '../utils/shellDetector';
 import type { AnalyticsManager } from './analyticsManager';
-import { getWSLShellSpawn, buildWSLENV, validateWSLAvailable, WSLContext } from '../utils/wslUtils';
+import { getWSLShellSpawn, buildWSLENV, listWSLDistributions, WSLContext } from '../utils/wslUtils';
 import { getGitAttributionEnv } from '../utils/attribution';
 import { interactiveTerminalEnv } from '../utils/inheritedProcessEnv';
 import { createShellStartupPromptWatcher } from './shellStartupPrompts';
@@ -253,6 +255,27 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3
 
 function isValidUuid(value: string | undefined): value is string {
   return value !== undefined && UUID_PATTERN.test(value);
+}
+
+async function checkWSLTerminal(distribution: string): Promise<void> {
+  const next = 'Run `wsl.exe --list --quiet` in PowerShell and check that WSL and the selected distribution are installed.';
+  if (!distribution.trim()) {
+    throw new PaneError('ERR_WSL_UNAVAILABLE', 'The repository has no WSL distribution configured.', next);
+  }
+  let installed: string[];
+  try {
+    installed = await listWSLDistributions();
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      throw new PaneError('ERR_WSL_UNAVAILABLE', `Could not find wsl.exe (${reasonOf(error)}).`, next);
+    }
+    // A cold WSL start can outlast the listing timeout even when the terminal can open.
+    console.warn(`[TerminalPanelManager] Could not list WSL distributions. Trying ${distribution} anyway:`, error);
+    return;
+  }
+  if (!installed.some(name => name.toLowerCase() === distribution.toLowerCase())) {
+    throw new PaneError('ERR_WSL_UNAVAILABLE', `WSL distribution '${distribution}' is not installed. Available: ${installed.join(', ') || 'none'}`, next);
+  }
 }
 
 // A Session can save the default "CLI reports its ID" template even for plain
@@ -834,6 +857,8 @@ export class TerminalPanelManager extends EventEmitter {
     customState: TerminalPanelState,
     shellType?: string,
     isWSL = false,
+    /** Where the tab starts; its saved state has no folder yet on a first launch. */
+    cwd = customState.cwd,
   ): CliLaunchResolution {
     const resolution = this.resolveSavedCliLaunchCommand(panelId, initialCommand, customState, shellType, isWSL);
     // From here until it settles, this launch is the relaunch's: a new request waits for it (review #1886).
@@ -875,6 +900,18 @@ export class TerminalPanelManager extends EventEmitter {
     // On an added account Claude doesn't read the person's own MCP servers. They go first, so Pane's file wins a shared name.
     const ownServers = direct ? claudeMcpServersFile(this.terminals.get(panelId)?.accounts.ids.claude) : undefined;
     if (ownServers) resolution.commandToRun = withMcpConfigFile(state.agentType, resolution.commandToRun, shellType, ownServers);
+    // Every tab of a Session starts in its folder, and only the Session's own agent has orchestrationSessionId.
+    const inSession = state.orchestrationSessionId || isOrchestrationInternalSessionId(panelManager.getPanel(panelId)?.sessionId ?? '');
+    if (inSession && !state.sshHost) {
+      resolution.commandToRun = withWholeSessionInstructions({
+        saved: initialCommand,
+        command: resolution.commandToRun,
+        // Agent Farm resumes the agent its record names, whatever the tab last saved.
+        agent: (effectiveCustomResume({ initialCommand, customResume: state.customResume }) && agentFarmLaunchHarness(state.agentSessionId)) || state.agentType,
+        platform: isWSL ? 'linux' : process.platform,
+        folder: state.orchestrationSessionId ? sessionWorkspacePath(state.orchestrationSessionId) : cwd,
+      });
+    }
     return resolution;
   }
 
@@ -2712,11 +2749,16 @@ export class TerminalPanelManager extends EventEmitter {
     let shellType: string;
     let spawnCwd: string | undefined = cwd;
 
-    if (wslContext && process.platform === 'win32') {
-      const problem = await validateWSLAvailable(wslContext.distribution);
-      if (problem) {
-        throw new PaneError('ERR_WSL_UNAVAILABLE', problem, 'Run `wsl.exe --list --quiet` in PowerShell and check that WSL and the selected distribution are installed.');
+    // A WSL repo with a missing saved distribution has a Linux cwd but no CommandRunner context.
+    if (process.platform === 'win32' && !wslContext && cwd.startsWith('/')) {
+      const projectId = databaseService.getSession(panel.sessionId)?.project_id;
+      const project = projectId ? databaseService.getProject(projectId) : undefined;
+      if (project?.wsl_enabled) {
+        wslContext = { enabled: true, distribution: project.wsl_distribution ?? '', linuxPath: project.path };
       }
+    }
+    if (wslContext && process.platform === 'win32') {
+      await checkWSLTerminal(wslContext.distribution);
       if (!cwd) {
         throw new PaneError('ERR_WSL_CWD', 'The WSL terminal has no working directory.', 'Check the Pane’s worktree path and reopen the tab.');
       }
@@ -3119,7 +3161,7 @@ export class TerminalPanelManager extends EventEmitter {
               : 'Started a new conversation. Pane could not find an available conversation here. Type /resume to pick one.';
           }
         }
-        launchResolution = this.resolveCliLaunchCommand(panel.id, initialCommand, existingState, shellType, terminalProcess.isWSL);
+        launchResolution = this.resolveCliLaunchCommand(panel.id, initialCommand, existingState, shellType, terminalProcess.isWSL, cwd);
       } catch (error) {
         // Leave the shell usable and say why the command did not start.
         const reason = error instanceof Error ? error.message : String(error);

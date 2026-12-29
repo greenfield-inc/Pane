@@ -2,6 +2,8 @@ import { getViteDevPort, launchesWithoutFocus } from '../../utils/env';
 import { app, BrowserWindow, screen, type BrowserWindowConstructorOptions } from 'electron';
 import path from 'path';
 import type { NotifyWindowSize } from '../../../../shared/types/notify';
+import { openExternalUrl } from '../../utils/openExternalUrl';
+import { keepOwnPage, OWN_WINDOW_PREFERENCES } from '../ownWindow';
 
 const INITIAL_ROUND_SIZE = { width: 720, height: 420 } satisfies NotifyWindowSize;
 
@@ -74,6 +76,7 @@ export class NotifyWindows {
 
   private createRound(itemId?: string): BrowserWindow {
     const window = new BrowserWindow({ ...this.baseOptions(INITIAL_ROUND_SIZE), focusable: true });
+    keepOwnPage(window.webContents, openExternalUrl);
     window.setAlwaysOnTop(true, 'pop-up-menu');
     window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     // Like Spotlight: clicking elsewhere ends the round; the questions keep waiting.
@@ -101,6 +104,7 @@ export class NotifyWindows {
       skipTaskbar: true,
       alwaysOnTop: true,
       webPreferences: {
+        ...OWN_WINDOW_PREFERENCES,
         preload: path.join(__dirname, '../../preload.js'),
         contextIsolation: true,
         nodeIntegration: false,

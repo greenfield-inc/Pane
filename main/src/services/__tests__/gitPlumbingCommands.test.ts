@@ -1,7 +1,8 @@
 import { mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { commandExecutor } from '../../utils/commandExecutor';
 import { CommandRunner } from '../../utils/commandRunner';
 import { fastCheckWorkingDirectory, fastGetDiffStats } from '../gitPlumbingCommands';
 
@@ -30,7 +31,14 @@ it('counts staged and unstaged edits together without double counting a file', a
   await writeFile(join(repo, 'example.txt'), 'one\ntwo\nthree\nfour\n');
   await git('add', '-A');
   await writeFile(join(repo, 'example.txt'), 'two\nthree\nfour\nfive\n');
-  expect(await fastGetDiffStats(repo)).toEqual({ additions: 2, deletions: 1, filesChanged: 1 });
+  const run = vi.spyOn(commandExecutor, 'execFileAsync');
+  try {
+    expect(await fastGetDiffStats(repo)).toEqual({ additions: 2, deletions: 1, filesChanged: 1 });
+    expect(run).toHaveBeenCalledWith('git', expect.arrayContaining(['diff', '--numstat']),
+      expect.objectContaining({ env: { GIT_OPTIONAL_LOCKS: '0' } }), undefined);
+  } finally {
+    run.mockRestore();
+  }
 });
 
 it('tells untracked, unstaged, staged and conflicted changes apart', async () => {

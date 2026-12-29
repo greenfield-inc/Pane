@@ -8,7 +8,7 @@ import { chatControlSchema } from '../../../shared/types/chatTabDecoders';
 import type { CreateSessionRequest } from '../../../shared/types/session';
 import { agentAccountsSchema, agentAccountStatusSchema, type AccountId, type AgentAccount, type AgentAccountStatus } from '../../../shared/types/agentAccounts';
 import type { MachineEntry, MachineOs } from './machineList';
-import { startOwnPaneCreation, watchOwnPaneCreation } from './ownPaneCreations';
+import { watchOwnPaneCreation } from './ownPaneCreations';
 
 /**
  * The New dialog's machines: which ones it offers, which one it starts on, and how it reads
@@ -190,28 +190,26 @@ export interface PaneCreation {
   reply: MachineReply;
   /** The new Panes' ids, filled as the machine reports each one created; the host may suffix their names. */
   createdIds: string[];
-  /** The window is on that machine (or never got there): stops listening for more, and one still being set up opens only if you stay. */
+  /** After the switch lands, open later arrivals only while the person stays there. */
+  watch: () => void;
+  /** Stop collecting ids, including when the switch was cancelled. */
   stop: () => void;
 }
 
 /** Creates Panes on the machine and collects their ids, so this desktop opens them once it is on that machine. */
 export async function createPaneOn(machine: Pick<NewMachine, 'id'>, request: CreateSessionRequest): Promise<PaneCreation> {
   const api = machinesApi();
-  const clientRequestId = startOwnPaneCreation({ elsewhere: true });
+  const clientRequestId = crypto.randomUUID();
   const createdIds: string[] = [];
-  const unsubscribe = api.onEvent((event) => {
+  const stop = api.onEvent((event) => {
     if (event.type !== 'event' || event.machineId !== machine.id || event.channel !== 'session:created') return;
     const created = decodeOptionalBoundary(event.args[0], createdPaneSchema);
     if (created?.clientRequestId === clientRequestId) createdIds.push(created.id);
   });
-  const stop = () => {
-    unsubscribe();
-    watchOwnPaneCreation(clientRequestId);
-  };
   try {
     const reply = await run(machine.id, { type: 'create-pane', request: { ...request, clientRequestId } });
     if (!reply.success) stop();
-    return { reply, createdIds, stop };
+    return { reply, createdIds, stop, watch: () => watchOwnPaneCreation(clientRequestId) };
   } catch (error) {
     stop();
     throw error;

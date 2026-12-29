@@ -2,6 +2,7 @@ import path from 'path';
 import { isTabLink, NOTIFY_PAGE_LIMIT_BYTES, type NotifyItem, type NotifyLink, type NotifySubQuestion, type NotifySummaryPage } from '../../../../shared/types/notify';
 import { withSummaryPolicy } from '../../../../shared/utils/summaryPolicy';
 import { APPROVAL_PAGE_STYLE } from './approvalPageStyle';
+import { htmlPagePath } from './cardCheck';
 import { inlinePageAssets } from '../pageAssets/inline';
 import { readServed } from '../pageAssets/safeRead';
 import { pageInTheme } from '../pageAssets/theme';
@@ -145,12 +146,13 @@ async function askerPage(file: string, theme: SummaryTheme, scopes: readonly str
  */
 export async function summaryPage(item: NotifyItem, theme: SummaryTheme = 'light', scopes: readonly string[] = []): Promise<NotifySummaryPage> {
   if (item.summaryPage) {
-    const page = await askerPage(item.summaryPage, theme, scopes);
+    const file = htmlPagePath(item.summaryPage) ?? item.summaryPage;
+    const page = await askerPage(file, theme, scopes);
     // A page that's gone or too large falls back to the template, which says which in its footer's place.
     if (page.kind === 'page') return page;
     const why = page.kind === 'too-large'
-      ? `the Explainer page it sent, ${escape(path.basename(item.summaryPage))}, is larger than ${NOTIFY_PAGE_LIMIT_BYTES / (1024 * 1024)} MiB, too large to show here`
-      : `the Explainer page it sent wasn’t found at ${escape(item.summaryPage)}`;
+      ? `the Explainer page it sent, ${escape(path.basename(file))}, is larger than ${NOTIFY_PAGE_LIMIT_BYTES / (1024 * 1024)} MiB, too large to show here`
+      : `the Explainer page it sent wasn’t found at ${escape(file)}`;
     return { kind: 'template', html: await summaryTemplate(item, theme, why) };
   }
   return { kind: 'template', html: await summaryTemplate(item, theme) };

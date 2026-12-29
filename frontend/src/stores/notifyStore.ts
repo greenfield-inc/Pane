@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { EMPTY_TODO_SCOPE, inTodoScope, type TodoApprovalScope } from '../../../shared/sessionTodos';
 import { isOpenForSession } from '../../../shared/approvalOpen';
-import { machineOfItem } from '../../../shared/todoKey';
+import { machineOfItem, todoKeyOfItem } from '../../../shared/todoKey';
 import { approvalHolder } from '../../../shared/approvalStatus';
 import { countsAsWaiting, type NotifyCommand, type NotifyItem, type NotifySnapshot } from '../../../shared/types/notify';
 import { restoreSentDraft } from './approvalDrafts';
@@ -40,7 +40,9 @@ function publish(snapshot: NotifySnapshot | null): void {
   }
   const held = new Set([...closing, ...useNotifyStore.getState().archived?.ids ?? []]);
   const shown = withoutTodoLinks(snapshot);
-  useNotifyStore.setState({ snapshot: shown && held.size > 0 ? { ...shown, items: shown.items.filter((item) => !held.has(item.id)) } : shown });
+  const visible = shown && held.size > 0 ? { ...shown, items: shown.items.filter(item => !held.has(item.id)) } : shown;
+  if (visible) waitingIndex(visible);
+  useNotifyStore.setState({ snapshot: visible });
 }
 
 /**
@@ -210,9 +212,53 @@ export function waitsOnYou(item: NotifyItem): boolean {
   return countsAsWaiting(item) && approvalHolder(item) !== 'agent';
 }
 
+/**
+ * The waiting items of a snapshot, by what they belong to. Who holds one can change with time alone
+ * (`approvalHolder`), so the counts ask `waitsOnYou` as they read it.
+ */
+interface WaitingIndex {
+  all: NotifyItem[];
+  panes: Map<string, NotifyItem[]>;
+  sessions: Map<string, NotifyItem[]>;
+  connected: Map<string, NotifyItem[]>;
+  todos: Map<string, NotifyItem[]>;
+}
+
+const waitingBySnapshot = new WeakMap<NotifySnapshot, WaitingIndex>();
+
+function ownerKey(machineId: string, id: string): string {
+  return `${machineId}\0${id}`;
+}
+
+function addWaiting(map: Map<string, NotifyItem[]>, key: string, item: NotifyItem): void {
+  const items = map.get(key);
+  if (items) items.push(item);
+  else map.set(key, [item]);
+}
+
+function waitingIndex(snapshot: NotifySnapshot): WaitingIndex {
+  const cached = waitingBySnapshot.get(snapshot);
+  if (cached) return cached;
+  const index: WaitingIndex = { all: [], panes: new Map(), sessions: new Map(), connected: new Map(), todos: new Map() };
+  for (const item of snapshot.items) {
+    if (!countsAsWaiting(item)) continue;
+    index.all.push(item);
+    const { paneId, session } = item.source;
+    if (!isOpenForSession(item)) continue;
+    const machine = machineOfItem(item);
+    if (paneId) addWaiting(index.panes, ownerKey(machine, paneId), item);
+    if (session) addWaiting(index.sessions, ownerKey(machine, session.id), item);
+    if (item.connected?.kind === 'session') addWaiting(index.connected, ownerKey(machine, item.connected.id), item);
+    const key = todoKeyOfItem(item);
+    if (key) addWaiting(index.todos, key, item);
+  }
+  waitingBySnapshot.set(snapshot, index);
+  return index;
+}
+
 /** Questions still waiting for an answer. Updates never count. */
 export function waitingCount(snapshot: NotifySnapshot | null): number {
-  return snapshot?.items.filter(waitsOnYou).length ?? 0;
+  return snapshot ? waitingIndex(snapshot).all.filter(waitsOnYou).length : 0;
 }
 
 /**
@@ -221,9 +267,24 @@ export function waitingCount(snapshot: NotifySnapshot | null): number {
  * isn't open for its Session (`isOpenForSession`), so the row's count leaves it out.
  */
 export function sessionWaitingCount(snapshot: NotifySnapshot | null, sessionId: string, todos: TodoApprovalScope = EMPTY_TODO_SCOPE): number {
-  // The approvals of the to-dos this Session requested count too, each once (T-22).
-  return snapshot?.items.filter((item) => waitsOnYou(item) && isOpenForSession(item) && machineOfItem(item) === todos.machineId
-    && (item.source.session?.id === sessionId || inTodoScope(item, todos))).length ?? 0;
+  if (!snapshot) return 0;
+  const index = waitingIndex(snapshot);
+  const own = index.sessions.get(ownerKey(todos.machineId, sessionId));
+  if (!todos.todoKeys.size) return own?.filter(waitsOnYou).length ?? 0;
+  // The approvals of the to-dos this Session requested count too, each once (T-22):
+  // one approval can belong to the Session and several of its to-do links.
+  const items = new Set(own);
+  for (const id of todos.sessionIds) {
+    const key = ownerKey(todos.machineId, id);
+    for (const item of index.sessions.get(key) ?? []) items.add(item);
+    for (const item of index.connected.get(key) ?? []) items.add(item);
+  }
+  for (const key of todos.todoKeys) {
+    for (const item of index.todos.get(key) ?? []) {
+      if (machineOfItem(item) === todos.machineId) items.add(item);
+    }
+  }
+  return [...items].filter(waitsOnYou).length;
 }
 
 /**
@@ -246,5 +307,5 @@ export function waitingElsewhere(snapshot: NotifySnapshot | null, activeMachineI
 
 /** How many approvals asked from this Pane, on this machine, wait on you: the count its row shows, by the rule of `sessionWaitingCount`. */
 export function paneWaitingCount(snapshot: NotifySnapshot | null, paneId: string, machineId: string): number {
-  return snapshot?.items.filter((item) => waitsOnYou(item) && isOpenForSession(item) && machineOfItem(item) === machineId && item.source.paneId === paneId).length ?? 0;
+  return snapshot ? waitingIndex(snapshot).panes.get(ownerKey(machineId, paneId))?.filter(waitsOnYou).length ?? 0 : 0;
 }

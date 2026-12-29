@@ -7,6 +7,7 @@ import { APPROVAL_PAGE_STYLE } from './approvalPageStyle';
 import { summaryPage } from './summaryPage';
 import { withSummaryPolicy } from '../../../../shared/utils/summaryPolicy';
 import { summaryFiles } from './notifyService';
+import { workerCard } from './workerContext';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-summary-'));
 const statusFile = path.join(dir, 'status.json');
@@ -169,8 +170,30 @@ describe("an approval's Explainer page", () => {
     expect(html).not.toContain('wasn’t found');
   });
 
+  it('finds a relative Explainer above the status folder and renders its content with a fragment', async () => {
+    const summary = 'docs/approval-page.html#section';
+    const status = path.join(__dirname, 'status.json');
+    const card = workerCard(JSON.stringify({ needs_you: { summary } }), 'Approve the order page?', { summaryPath: status });
+    const page = await summaryPage({ ...q80, ...summaryFiles(status, card.summaryPage) });
+    expect(page).toMatchObject({
+      kind: 'page',
+      path: path.resolve(__dirname, '../../../../docs/approval-page.html'),
+      html: expect.stringContaining('<h1>Order page: 3 decisions</h1>'),
+    });
+  });
+
+  it('keeps a hash in the folder name when rendering a saved Explainer with a fragment', async () => {
+    const folder = path.join(dir, 'release#1');
+    fs.mkdirSync(folder, { recursive: true });
+    const file = path.join(folder, 'plan.htm');
+    fs.writeFileSync(file, '<h1>Release plan</h1>');
+    const page = await summaryPage({ ...q80, summaryPage: file + '#section' });
+    expect(page).toMatchObject({ kind: 'page', path: file, html: expect.stringContaining('<h1>Release plan</h1>') });
+  });
+
   it("takes a worker's .html --summary-file as its page, and any other file as its status file", async () => {
     expect(summaryFiles('/w/Q-80-summary.html', undefined)).toEqual({ summaryPage: '/w/Q-80-summary.html' });
+    expect(summaryFiles('/w/release#1.html#section', undefined)).toEqual({ summaryPage: '/w/release#1.html' });
     expect(summaryFiles('/w/status.json', 'pages/summary.html')).toEqual({ statusFile: '/w/status.json', summaryPage: path.resolve('/w/pages/summary.html') });
     // Written from the worker's folder (the worktree), with the status file in tmp/: found one folder up.
     fs.mkdirSync(path.join(dir, 'tmp'), { recursive: true });

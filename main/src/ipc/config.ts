@@ -198,7 +198,7 @@ export function registerConfigHandlers(
 
   ipcMain.handle('config:get', async (): Promise<{ success: boolean; data?: AppConfig; error?: string }> => {
     try {
-      // Always reload from disk to pick up external changes (e.g., from setup scripts)
+      // Check for external changes, including edits made by setup scripts.
       const config = await configManager.reloadFromDisk();
       if (config.remoteDaemon?.client.mode === 'remote') {
         const id = config.remoteDaemon.client.activeProfileId;

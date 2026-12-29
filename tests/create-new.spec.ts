@@ -153,15 +153,21 @@ test('Create New skips the optional name and message: the Session is named from 
 test('a remembered profile in To stays selected when the profiles arrive, so typing replaces it (QA)', async ({ page }) => {
   await openApp(page);
   await page.addInitScript(() => {
-    // The profiles answer late, as a real Agent Farm listing does.
     const list = window.electronAPI.chatTab.profiles;
-    window.electronAPI.chatTab.profiles = () => new Promise(resolve => { setTimeout(() => resolve(list()), 400); });
+    const ready = new Promise<void>(resolve => window.addEventListener('release-profiles', () => resolve(), { once: true }));
+    window.electronAPI.chatTab.profiles = async () => { await ready; return list(); };
     localStorage.setItem('pane.new.to', 'profile:greenfield/orchestrator');
   });
   await page.reload();
   await dismissStartupDialogs(page);
   await page.getByTestId('new-orchestration-session').click();
   await expect(to(page)).toBeFocused();
+  await expect(dialog(page).getByTestId('create-new-blocked')).toHaveText('Checking profile availability…');
+  await expect(dialog(page).getByTestId('create-new-submit')).toBeDisabled();
+  await dialog(page).getByTestId('create-new-message').dispatchEvent('keydown', { key: 'Enter' });
+  expect(await createInputs(page)).toEqual([]);
+  await page.evaluate(() => window.dispatchEvent(new Event('release-profiles')));
+  await expect(dialog(page).getByTestId('create-new-submit')).toBeEnabled();
   await expect(to(page)).toHaveValue('Orchestrator');
   await page.keyboard.type('codex');
   await expect(to(page)).toHaveValue('codex');
@@ -509,6 +515,54 @@ const machineRuns = (page: Page) => page.evaluate(() => {
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const BUILD_ONLINE = { id: 'build', label: 'build-box', kind: 'remote', status: 'online', offlineSince: null } as const;
 
+test('Send waits for the remembered machine and its profiles respect its chat setting', async ({ page }) => {
+  await openApp(page, {
+    machineConnections: {
+      machines: [{ id: 'local', label: 'This computer', kind: 'local', status: 'online', offlineSince: null }, BUILD_ONLINE],
+      reads: { build: {
+        'chat-tab:profiles': PROFILES,
+        'orchestration-sessions:runtimes': { success: true, data: { distributions: [], chatTabs: false } },
+      } },
+    },
+  });
+  await page.evaluate(() => {
+    localStorage.setItem('pane.new.lastMachine', 'build');
+    const { machines } = window.electronAPI;
+    const list = machines.list;
+    machines.list = async () => {
+      await new Promise<void>(resolve => window.addEventListener('release-machines', () => resolve(), { once: true }));
+      return list();
+    };
+  });
+  await page.getByTestId('new-orchestration-session').click();
+  await expect(runOnButton(page)).toHaveText('Loading machines…');
+  await expect(dialog(page).getByTestId('create-new-submit')).toBeDisabled();
+  await page.evaluate(() => window.dispatchEvent(new Event('release-machines')));
+  await expect(runOnButton(page)).toHaveText('build-box');
+  await to(page).fill('business');
+  const profileRow = toList(page).getByRole('option', { name: /Business/ });
+  await expect(profileRow).toHaveAttribute('aria-disabled', 'true');
+  await expect(profileRow).toContainText('on build-box');
+  await page.keyboard.press('Escape');
+  await expect(dialog(page).getByTestId('create-new-submit')).toBeEnabled();
+});
+
+test('changing To drops the previous agent’s custom command', async ({ page }) => {
+  await openApp(page);
+  await page.getByTestId('new-orchestration-session').click();
+  await expect(to(page)).toHaveValue('Claude');
+  await dialog(page).getByRole('button', { name: 'More options', exact: true }).click();
+  await dialog(page).getByLabel('Custom command and arguments').fill('claude --verbose');
+  await dialog(page).getByRole('button', { name: 'Back', exact: true }).click();
+  await to(page).fill('codex');
+  await toList(page).getByRole('option', { name: /^Codex/ }).click();
+  await dialog(page).getByTestId('create-new-submit').click();
+  await expect(dialog(page)).toHaveCount(0);
+  const [input] = await createInputs(page);
+  expect(input.agent).toBe('codex');
+  expect(input).not.toHaveProperty('launchCommand');
+});
+
 test('Run on stays on the machine the draft was shown with: one that drops offline holds Create until it is back (F-1)', async ({ page }) => {
   await openApp(page, {
     machineConnections: {
@@ -796,15 +850,15 @@ test('the New Session page places actions and send inside the composer, To above
   await expect(send).toHaveAccessibleName('Create session');
   await expect(send).toHaveText('');
   await expect(dialog(page).getByText('Create session')).toHaveCount(0);
-  const [sendBg, primaryBg] = await send.evaluate(node => {
+  const primaryBg = await send.evaluate(() => {
     const probe = document.createElement('div');
     probe.style.background = 'var(--color-interactive-primary)';
     document.body.append(probe);
     const colour = getComputedStyle(probe).backgroundColor;
     probe.remove();
-    return [getComputedStyle(node).backgroundColor, colour];
+    return colour;
   });
-  expect(sendBg).toBe(primaryBg);
+  await expect(send).toHaveCSS('background-color', primaryBg);
   const sendBox = await layoutBox(send);
   expect(sendBox.width).toBeLessThanOrEqual(36);
   // The model is a readout beside the arrow. The actions sit at the left of the same row.

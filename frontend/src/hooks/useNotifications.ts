@@ -26,6 +26,8 @@ interface NotificationSettings {
   enabled: boolean;
 }
 
+let chimeContext: AudioContext | undefined;
+
 /** Pane's short two-tone beep, for desktop alerts and Notify questions. */
 function playBeep(): void {
   try {
@@ -35,7 +37,9 @@ function playBeep(): void {
       console.warn('AudioContext not supported');
       return;
     }
-    const audioContext = new AudioContextClass();
+    if (!chimeContext || chimeContext.state === 'closed') chimeContext = new AudioContextClass();
+    const audioContext = chimeContext;
+    if (audioContext.state === 'suspended') void audioContext.resume().catch(error => console.warn('Could not resume notification audio:', error));
     const oscillator = audioContext.createOscillator();
     const gainNode = audioContext.createGain();
 
@@ -287,6 +291,7 @@ export function useNotifications() {
         return;
       }
       if (state.lastFinish && state.lastFinish !== previousState.lastFinish) maybeNotifyPanelIdle(state.lastFinish.panelId);
+      if (state.agentStatus === previousState.agentStatus) return;
       const agentStatus = state.agentStatus;
       const prev = prevAgentStatusRef.current;
       for (const [panelId, status] of Object.entries(agentStatus)) {

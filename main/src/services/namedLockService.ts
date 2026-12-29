@@ -153,16 +153,20 @@ export class NamedLockService implements PaneEventSink {
 
   release(input: NamedLockReleaseInput): RunpaneLockReleaseResult {
     this.ensureLoaded();
+    // Expiry can hand a lock to a waiter. Only release locks held when this call began.
+    const before = this.locks;
     this.pruneExpired(this.now());
     const scopedKey = namedLockKey(input.name, input.sessionId);
-    const scoped = this.locks.get(scopedKey);
+    let scoped = this.locks.get(scopedKey);
+    if (scoped !== before.get(scopedKey)) scoped = undefined;
     // A lock taken before its Pane joined a Session keeps its original scope;
     // let the owner release it without naming that scope, also when someone
     // else has since taken the name in the scope the owner moved to.
     const scopedIsTheirs = scoped !== undefined && sameOwner(scoped.owner, input.owner);
     const ownedElsewhere = scopedIsTheirs || input.force
       ? undefined
-      : [...this.locks.entries()].find(([, lock]) => lock.name === input.name && sameOwner(lock.owner, input.owner));
+      : [...this.locks.entries()].find(([key, lock]) =>
+        lock.name === input.name && before.get(key) === lock && sameOwner(lock.owner, input.owner));
     const [key, lock] = ownedElsewhere ?? [scopedKey, scoped];
     if (!lock) return { ok: true, released: false, forced: false };
     const owned = sameOwner(lock.owner, input.owner);
@@ -241,8 +245,15 @@ export class NamedLockService implements PaneEventSink {
   }
 
   private grant(input: NamedLockAcquireInput, startedAt: number, held: RunpaneLockRecord | undefined): RunpaneLockAcquireResult {
+    const result = this.prepareGrant(input, startedAt, held);
+    const next = new Map(this.locks);
+    next.set(namedLockKey(input.name, input.sessionId), result.lock);
+    this.commit(next);
+    return { ...result, lock: cloneLock(result.lock) };
+  }
+
+  private prepareGrant(input: NamedLockAcquireInput, startedAt: number, held?: RunpaneLockRecord) {
     const now = this.now();
-    const key = namedLockKey(input.name, input.sessionId);
     const lock: RunpaneLockRecord = {
       name: input.name,
       scope: input.sessionId ? 'session' : 'global',
@@ -255,10 +266,7 @@ export class NamedLockService implements PaneEventSink {
     };
     if (lock.sessionId === undefined) delete lock.sessionId;
     if (lock.note === undefined) delete lock.note;
-    const next = new Map(this.locks);
-    next.set(key, lock);
-    this.commit(next);
-    return { ok: true, acquired: true, renewed: held !== undefined, waitedMs: now - startedAt, lock: cloneLock(lock) };
+    return { ok: true, acquired: true, renewed: held !== undefined, waitedMs: now - startedAt, lock } as const;
   }
 
   private cancelWaiters(matches: (owner: RunpaneLockOwner) => boolean): void {
@@ -297,26 +305,25 @@ export class NamedLockService implements PaneEventSink {
     return mine?.place;
   }
 
-  /** Drop locks, save, then hand each freed lock to whoever has waited longest. */
+  /** Save each release and handoff together. A failed write leaves both owner and queue intact. */
   private removeLocks(keys: readonly string[]): void {
     const next = new Map(this.locks);
-    for (const key of keys) next.delete(key);
+    const handoffs = [];
+    for (const key of keys) {
+      const waiter = this.waiters.get(key)?.[0];
+      if (!waiter) {
+        next.delete(key);
+        continue;
+      }
+      const result = this.prepareGrant(waiter.input, waiter.startedAt);
+      next.set(key, result.lock);
+      handoffs.push({ key, waiter, result });
+    }
     this.commit(next);
-    for (const key of keys) this.grantNextWaiter(key);
-  }
-
-  private grantNextWaiter(key: string): void {
-    const queue = this.waiters.get(key);
-    const waiter = queue?.shift();
-    if (queue?.length === 0) this.waiters.delete(key);
-    if (!waiter) return;
-    clearTimeout(waiter.timer);
-    try {
-      waiter.resolve(this.grant(waiter.input, waiter.startedAt, undefined));
-    } catch (error) {
-      const failure = error instanceof Error ? error : new Error(String(error));
-      this.options.log?.('[NamedLocks] Failed to grant a waiting lock', failure);
-      waiter.reject(failure);
+    for (const { key, waiter, result } of handoffs) {
+      this.removeWaiter(key, waiter);
+      clearTimeout(waiter.timer);
+      waiter.resolve({ ...result, lock: cloneLock(result.lock) });
     }
   }
 
@@ -343,17 +350,19 @@ export class NamedLockService implements PaneEventSink {
     this.scheduleExpiry();
   }
 
-  private scheduleExpiry(): void {
+  private scheduleExpiry(minDelayMs = 0): void {
     if (this.expiryTimer) clearTimeout(this.expiryTimer);
     this.expiryTimer = undefined;
     if (this.locks.size === 0) return;
     const nextExpiry = Math.min(...[...this.locks.values()].map(lock => Date.parse(lock.expiresAt)));
-    const delay = Math.min(Math.max(0, nextExpiry - this.now()), MAX_TIMER_DELAY_MS);
+    const delay = Math.min(Math.max(minDelayMs, nextExpiry - this.now()), MAX_TIMER_DELAY_MS);
     this.expiryTimer = setTimeout(() => {
       this.expiryTimer = undefined;
       try {
         this.pruneExpired(this.now());
       } catch (error) {
+        // The expired owner is still on disk. Give the store time to recover.
+        this.scheduleExpiry(1000);
         this.options.log?.('[NamedLocks] Failed to expire locks', error instanceof Error ? error : new Error(String(error)));
       }
       if (!this.expiryTimer) this.scheduleExpiry();

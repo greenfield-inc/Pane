@@ -42,7 +42,10 @@ function normalizeBaseUrl(baseUrl: string): string {
   return url.toString().replace(/\/$/, '');
 }
 
+/**
+ * A saved computer's id follows the computer, so pairing it again replaces it. It reaches links, widgets
+ * and push messages, so it holds nothing of the token.
+ */
 function createProfileId(payload: PaneRemoteConnectionImportPayload): string {
-  const tokenTail = payload.token.slice(-8);
-  return `${payload.label}:${normalizeBaseUrl(payload.baseUrl)}:${tokenTail}`;
+  return `${payload.label}:${normalizeBaseUrl(payload.baseUrl)}`;
 }

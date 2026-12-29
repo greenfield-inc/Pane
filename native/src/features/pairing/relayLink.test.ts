@@ -46,6 +46,15 @@ describe('pairing QR links', () => {
     expect(parseRelayPairingLink('pane-remote://eyJ2IjoxfQ')).toBeNull();
   });
 
+  it('accepts only a hostname and optional numeric port for the relay', () => {
+    const rest = '#s=x&c=6cphy4hwgmwpp4nl&n=Box';
+    for (const domain of ['guest@relay.test', 'relay.test:port', 'relay.test/path', 'relay.test?query']) {
+      expect(parseRelayPairingLink(`https://${domain}/pair${rest}`)).toBeNull();
+      expect(parseRelayPairingLink(`pane://pair${rest}&d=${encodeURIComponent(domain)}`)).toBeNull();
+    }
+    expect(parseRelayPairingLink(`pane://pair${rest}&d=`)).toBeNull();
+  });
+
   it('opens the pairing screen for a QR link and a pane://pair link, keeping the secret out of the route', () => {
     expect(redirectPairingLink(QR)).toBe('/pair');
     expect(takePendingPairingCode()).toBe(QR);

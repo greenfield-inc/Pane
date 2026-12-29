@@ -1,11 +1,15 @@
 import { EventEmitter } from 'events';
-import { BrowserWindow } from 'electron';
+import { BrowserWindow, session } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ToolPanel } from '../../../../shared/types/panels';
 import { resetPaneRuntimeForTests, setPaneRuntime, type PaneRuntime, type PaneWebviewContext } from '../../core/runtime';
 import { PaneCommandRegistry } from '../../daemon/commandRegistry';
 import { panelManager } from '../panelManager';
+import { SHARED_BROWSER_PARTITION } from '../../../../shared/constants/browserPartitions';
 import { closeHostedPagesWithWindow, electronBrowserHost, isBrowserPageHost, popupTabFor, reportWindowMounts, resumeHostingPages, setBrowserTabsQuitting } from './browserHost';
+
+type PermissionRule = Parameters<Electron.Session['setPermissionRequestHandler']>[0];
+type AskedPermission = Parameters<NonNullable<PermissionRule>>[1];
 
 interface HeldTab { panelId: string; hosted: boolean }
 
@@ -25,6 +29,7 @@ class FakeWindow extends EventEmitter {
     isDestroyed: () => this.gone,
     isCrashed: () => false,
     getURL: () => 'about:blank',
+    getType: () => 'window',
     setWindowOpenHandler: () => undefined,
     setBackgroundThrottling: () => undefined,
     send: (channel: string, payload: { tabs: HeldTab[] }) => { if (channel === 'browser-panel:held') this.held.push(payload.tabs.map(({ panelId, hosted }) => ({ panelId, hosted }))); },
@@ -92,6 +97,21 @@ describe('the pages main hosts for browser tabs (#1961)', () => {
     expect(host.page('mine')).toBe(page);
     expect(host.hosts('mine')).toBe(true);
     expect(isBrowserPageHost(FakeWindow.made[0].asWindow())).toBe(true);
+  });
+
+  it('gives a hidden page the browser tabs\' permission rules, though no tab was open in the window yet', () => {
+    let rule: PermissionRule = null;
+    vi.mocked(session.fromPartition).mockReturnValue(partial<Electron.Session>({ setPermissionRequestHandler: given => { rule = given; }, setPermissionCheckHandler: () => undefined }));
+    const { host } = hostBesideWindow();
+    const page = host.mount(tab);
+    expect(session.fromPartition).toHaveBeenCalledWith(SHARED_BROWSER_PARTITION);
+    const granted = (permission: AskedPermission) => {
+      const answer = vi.fn();
+      if (page) rule?.(page, permission, answer, { isMainFrame: true, requestingUrl: 'http://localhost:4173/' });
+      return answer.mock.calls;
+    };
+    for (const permission of ['media', 'geolocation', 'clipboard-read', 'notifications', 'openExternal'] as const) expect(granted(permission)).toEqual([[false]]);
+    expect(granted('fullscreen')).toEqual([[true]]);
   });
 
   it.each(['win32', 'linux'] as const)("closes the pages it hosts when Pane's window closes on %s, so Pane quits and can open again", (platform) => {

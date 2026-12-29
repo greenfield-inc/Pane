@@ -64,9 +64,9 @@ import {
   reconcile,
   removePanelFromLayout,
   restorePanelToLayout,
-  showPageBeside,
   showPanelInSplit,
   showWaitingPages,
+  activateRequestedPanel,
   splitGroup,
   updateSizes,
   type DropZone,
@@ -582,12 +582,9 @@ export function SessionWorkspacePanels({
     // A plain shell beside the dock's gets a tab when asked for; it shows nowhere until then.
     const shell = panel.type === 'terminal' && !agentPanelIdsRef.current.has(panel.id);
     if (panel.id !== agentPanelId && !shell && !isStagePanel(panel, agentPanelIdsRef.current, layoutPanelIds(current))) return;
-    if (activationRequest.placement === 'split') {
-      showPages(showPageBeside(current, panel, agentPanelId));
-      return;
-    }
-    const focused = findGroup(current.root, current.focusedGroupId ?? '') ?? primaryGroup(current.root);
-    applyLayout(activatePanelInLayout({ ...current, root: addPanelToGroup(current.root, focused.id, panel.id) }, panel.id));
+    const next = activateRequestedPanel(current, activationRequest, panel, agentPanelId);
+    if (activationRequest.placement === 'split') showPages(next);
+    else applyLayout(next);
   }, [activationRequest, loaded, sessionId, agentPanelId, dockId, todosId, applyLayout, showPages, openSidebar, showStage]);
 
   // A computer's tab made a small picture leaves its split; clicked, it goes back where it was.

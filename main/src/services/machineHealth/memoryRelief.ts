@@ -57,7 +57,12 @@ export class MemoryRelief {
     }
     if (this.deps.settings()?.autoPauseUnderPressure === true && !this.pausedThisEpisode) {
       this.pausedThisEpisode = true;
-      await this.pauseIdle('schedule');
+      try {
+        await this.pauseIdle('schedule');
+      } catch (error) {
+        this.pausedThisEpisode = false;
+        throw error;
+      }
     }
   }
 

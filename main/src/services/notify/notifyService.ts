@@ -31,7 +31,7 @@ import {
   type NotifyWindowSize,
   type NotifyTodoLink,
 } from '../../../../shared/types/notify';
-import type { CardFields } from './cardCheck';
+import { htmlPagePath, type CardFields } from './cardCheck';
 import type { QuestionEvent } from '../../daemon/mobilePushSender';
 import { type NotifyQueueEnvironment, NotifyQueue, type MoveStayed } from './notifyQueue';
 import { PaneError, paneErrorText, reasonOf } from '../../../../shared/paneError';
@@ -248,7 +248,7 @@ export class NotifyService {
       this.followReaders();
     });
     this.queue.on('chime', () => this.sendToMainWindow('notify:chime'));
-    deps.configManager.on('config-updated', (config: AppConfig) => {
+    const onConfigUpdated = (config: AppConfig) => {
       const homeSkill = isPaneHomeSkillEnabled(config);
       const homeSkillChanged = homeSkill !== this.homeSkill;
       this.homeSkill = homeSkill;
@@ -265,7 +265,9 @@ export class NotifyService {
       this.lastAppearance = appearance;
       this.windows.destroy();
       this.scheduleBroadcast();
-    });
+    };
+    deps.configManager.on('config-updated', onConfigUpdated);
+    this.stoppers.push(() => deps.configManager.off('config-updated', onConfigUpdated));
     this.applyShortcut(this.lastSettings);
     this.syncInstructions(this.lastSettings.enabled);
     if (deps.inbox) {
@@ -941,7 +943,11 @@ export class NotifyService {
   }
 
   private broadcast(): void {
-    this.publishShared();
+    try {
+      this.publishShared();
+    } catch (error) {
+      console.warn('[Notify] Could not publish shared state:', error);
+    }
     const unannounced = this.queue.takeUnannounced();
     if (this.deps.headless) return;
     const snapshot = this.queue.snapshot();
@@ -996,19 +1002,24 @@ export class NotifyService {
     // The revision also rises on changes that never reach the shared state, such as another
     // machine's questions arriving; publishing those would echo between two machines forever.
     const key = JSON.stringify({ ...state, revision: undefined });
-    if (key === this.lastShared) return;
-    const previous = this.lastStates;
-    this.lastShared = key;
-    this.lastStates = new Map(state.items.map(item => [item.id, item]));
-    this.deps.publish(state);
-    this.followPush(state, previous);
+    try {
+      if (key !== this.lastShared) {
+        this.deps.publish(state);
+        this.lastShared = key;
+      }
+    } finally {
+      // Local phone timers must follow the queue even when another screen misses an update.
+      this.followPush(state);
+    }
   }
 
   /**
    * The machine holding an item pushes the phone (it can't wake itself) as the item starts ringing;
    * the push waits while the person is active (`MobilePushSender`). Quiet and stale items never push.
    */
-  private followPush(state: NotifySharedState, previous: Map<string, NotifyItem>): void {
+  private followPush(state: NotifySharedState): void {
+    const previous = this.lastStates;
+    this.lastStates = new Map(state.items.map(item => [item.id, item]));
     const troubled = new Set(state.items.filter(item => this.queue.cameBackInTrouble(previous.get(item.id), item)).map(item => item.id));
     if (!this.deps.onQuestion) return;
     const onQuestion = this.deps.onQuestion;
@@ -1030,6 +1041,9 @@ export class NotifyService {
       if (before && open === ringing(before)) continue;
       if (!open) onQuestion({ item, open: false });
       else if (troubled.has(item.id) || (!item.pushed && !readWithoutReply(item))) ask(item);
+    }
+    for (const id of previous.keys()) {
+      if (!this.lastStates.has(id)) this.readyAgainSeen.delete(id);
     }
   }
 
@@ -1068,10 +1082,12 @@ export interface WorkerSummaryFiles {
 }
 
 export function summaryFiles(summaryPath: string | undefined, needsYouPage: string | undefined): WorkerSummaryFiles {
-  if (summaryPath && /\.html?$/iu.test(summaryPath)) return { summaryPage: summaryPath };
+  const summaryPage = htmlPagePath(summaryPath);
+  if (summaryPage) return { summaryPage };
   const files: WorkerSummaryFiles = {};
   if (summaryPath) files.statusFile = summaryPath;
-  if (needsYouPage) files.summaryPage = path.isAbsolute(needsYouPage) || !summaryPath ? needsYouPage : besideStatusFile(summaryPath, needsYouPage);
+  const page = htmlPagePath(needsYouPage);
+  if (page) files.summaryPage = path.isAbsolute(page) || !summaryPath ? page : besideStatusFile(summaryPath, page);
   return files;
 }
 

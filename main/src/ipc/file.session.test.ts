@@ -29,6 +29,30 @@ beforeEach(async () => {
 afterEach(async () => { await fs.rm(directory, { recursive: true, force: true }); });
 
 describe('private Session files without a project', () => {
+  it('reuses literal listings until a fresh search and caps the result size', async () => {
+    const request = { sessionId: '__orchestration_session_test__terminal__', pattern: 'notes', limit: 10000, fresh: false };
+    const reads = vi.spyOn(fs, 'readdir');
+    try {
+      await registry.invoke('file:search', [request]);
+      await registry.invoke('file:search', [request]);
+      expect.soft(reads).toHaveBeenCalledTimes(1);
+      await Promise.all(Array.from({ length: 201 }, (_, i) => fs.writeFile(path.join(directory, `notes-${i}`), '')));
+      const fresh = await registry.invoke('file:search', [{ ...request, fresh: true }]);
+      expect(fresh).toMatchObject({ success: true, files: { length: 200 } });
+    } finally {
+      reads.mockRestore();
+    }
+  });
+
+  it('finds new files when a phone repeats its search without a freshness flag', async () => {
+    const request = { sessionId: '__orchestration_session_test__terminal__', pattern: 'notes', limit: 200 };
+    await registry.invoke('file:search', [request]);
+    await fs.writeFile(path.join(directory, 'notes-new.md'), '');
+    await expect(registry.invoke('file:search', [request])).resolves.toMatchObject({
+      success: true, files: expect.arrayContaining([expect.objectContaining({ path: 'notes-new.md' })]),
+    });
+  });
+
   it('uses the same nested path for sidebar search, tree listings and rename on every platform', async () => {
     const sessionId = '__orchestration_session_test__terminal__';
     await fs.mkdir(path.join(directory, 'Project.API'));
