@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem, type NotifySnapshot } from '../../../../shared/types/notify';
 import { useNotifyStore } from '../../stores/notifyStore';
+import { closeImageViewer, openImageViewer } from './imageViewer/imageViewerStore';
 import { HIDDEN_PAGE_MS, holdCardPageSlot, MAX_CARD_PAGES, refreshCardPages, useCardWebPages } from './cardWebPages';
 
 const url = (id: string) => `https://${id}.example/`;
@@ -75,4 +76,19 @@ it('gives two places showing one card a single page, over the newest, and back w
   leaveSecond();
   expect(useCardWebPages.getState().pages[0]).toMatchObject({ id, slot });
   leaveFirst();
+});
+
+it('hides a page under the image viewer of its own card', () => {
+  const leave = open('q-0');
+  const shown = () => useCardWebPages.getState().pages.map((page) => page.slot !== undefined);
+  openImageViewer({ itemId: 'q-1', tabKey: 'qa', src: 'data:image/png;base64,' });
+  refreshCardPages();
+  expect(shown()).toEqual([true]);
+  openImageViewer({ itemId: 'q-0', tabKey: 'qa', src: 'data:image/png;base64,' });
+  refreshCardPages();
+  expect(shown()).toEqual([false]);
+  closeImageViewer();
+  refreshCardPages();
+  expect(shown()).toEqual([true]);
+  leave();
 });

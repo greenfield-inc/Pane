@@ -162,13 +162,15 @@ test('⌘F opens over the web page, and not for one left hidden', async ({ page 
   await expect(bar).toContainText('0 of 0');
 });
 
-/** Maximizes or restores the region with focus: ⌘K ⌘M, with ⌘ held, as a terminal needs. */
-async function maximize(page: Page) {
+/** ⌘K, then ⌘ and a key, with ⌘ held, as a terminal needs. */
+async function pressAfterK(page: Page, key: string) {
   await page.keyboard.down('ControlOrMeta');
   await page.keyboard.press('k');
-  await page.keyboard.press('m');
+  await page.keyboard.press(key);
   await page.keyboard.up('ControlOrMeta');
 }
+/** Maximizes or restores the region with focus. */
+const maximize = (page: Page) => pressAfterK(page, 'm');
 /** Maximizes the Session's own sidebar, which is open. */
 async function maximizeAside(page: Page) {
   await page.locator('aside[data-focus-region="right-panel"]').getByRole('tab').first().focus();
@@ -220,22 +222,6 @@ test('another Session\'s maximized tile covers the web page', async ({ page }) =
   await expectHidden(page);
 });
 
-test('the image viewer opens over the web page', async ({ page }) => {
-  await start(page);
-  await openBesideSession(page);
-  await page.evaluate(async (itemId) => {
-    // As from another place that shows this card.
-    const viewer = '/src/components/approvals/imageViewer/imageViewerStore.ts';
-    const { openImageViewer } = await import(viewer);
-    const image = { tabKey: 'qa', src: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' };
-    openImageViewer({ itemId, ...image, list: [{ ...image, caption: 'Shot', tab: '' }] });
-  }, first.id);
-  await expect(page.getByTestId('approval-image-viewer')).toBeVisible();
-  await expectHidden(page);
-  await page.getByTestId('approval-image-close').click();
-  await expect(web(page)).toHaveAttribute('data-shown', 'true');
-});
-
 test('⌥⌘A in the web page goes back to the chat', async ({ page }) => {
   await start(page);
   await page.getByTestId(`orchestration-session-${release.id}`).click();
@@ -246,6 +232,7 @@ test('⌥⌘A in the web page goes back to the chat', async ({ page }) => {
   const webview = web(page).locator('webview');
   await webview.evaluate((element) => { element.tabIndex = -1; element.focus(); });
   await expect(webview).toBeFocused();
-  await page.keyboard.press('ControlOrMeta+Alt+a');
+  if (process.platform === 'darwin') await page.keyboard.press('Meta+Alt+a');
+  else await pressAfterK(page, 'a');
   await expect(chat).toBeFocused();
 });
