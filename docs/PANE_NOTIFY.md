@@ -566,7 +566,7 @@ In the desktop app a card's web link (`url`) shows its page under a bar with Bac
 Forward and the page's title and host. The page stays open while the person is
 elsewhere, so a sign-in that lives in the open page lasts: one app-level layer holds
 it (`CardWebPageLayer`, on the pattern of `BrowserLayer`) and every place the card is
-open shows that same page. At most five are kept. One left hidden goes after 15
+open shows that same page. At most five are kept. One left hidden goes after 30
 minutes, or once its card is answered, gone or links another address
 (`frontend/src/components/approvals/cardWebPages.ts`).
 

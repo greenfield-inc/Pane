@@ -25,8 +25,8 @@ const BUSY_EVENT = 'browser-panel:busy';
  * DOM or unmounts, so every browser tab's page renders here, in one layer that stays mounted across
  * tab and Pane switches. A tab's slot in its Pane only says where it is; the layer draws the page
  * over the slot when the tab is in view and hides it with CSS otherwise. A page mounts only while
- * its tab is in view or main holds it (an agent acted on it, or a screen showed it in the last 15
- * minutes), so tabs nobody uses cost nothing when hidden.
+ * its tab is in view or main holds it (an agent acted on it in the last 15 minutes, or a screen
+ * showed it in the last 30), so tabs nobody uses cost nothing when hidden.
  */
 interface Slot { panel: ToolPanel; element: HTMLElement; active: boolean }
 

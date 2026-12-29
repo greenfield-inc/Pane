@@ -383,8 +383,8 @@ same time.
   and its note says so; selecting the tab yourself reloads it too.
 - **When the agent goes.** Closing the agent's tab, or archiving its Pane, puts its held tabs to
   sleep at once.
-- **Tabs you watched stay 15 minutes.** A tab any of your screens showed (this computer's window,
-  another desktop) stays alive while it shows it and for 15 minutes after the last one moves away,
+- **Tabs you watched stay 30 minutes.** A tab any of your screens showed (this computer's window,
+  another desktop) stays alive while it shows it and for 30 minutes after the last one moves away,
   then sleeps the same way. At most 8 tabs stay alive this way, not counting agent holds; a ninth
   puts to sleep the one off screen longest. A screen that stops reporting for 15 seconds (a
   computer that slept or lost its connection) counts as gone.
