@@ -3,6 +3,7 @@ import { blockedPromptKey } from './agentStatus/manifestEngine';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PaneError } from '../../../shared/paneError';
+import { NO_FILE, fileStamp } from '../utils/fileStamp';
 import { workspaceEntrySchema, type JournalEntry } from './workspaceJournalSchema';
 import type { PaneEventArgument, PaneEventSink } from '../core/eventSink';
 import type { AgentState } from '../../../shared/types/agentStatus';
@@ -242,6 +243,11 @@ export class WorkspaceJournal implements PaneEventSink {
    */
   private logId?: string;
   private logBytes = 0;
+  /**
+   * Both files as this instance last read or wrote them. Another Pane can open the same journal, and
+   * files can be moved: once either differs, only a whole snapshot from memory is safe to write.
+   */
+  private stamps = { snapshot: NO_FILE, log: NO_FILE };
 
   constructor(options: WorkspaceJournalOptions = {}) {
     this.filePath = options.filePath;
@@ -276,6 +282,8 @@ export class WorkspaceJournal implements PaneEventSink {
   }
 
   private load(filePath: string): void {
+    // Taken before reading, so a change made meanwhile shows as a difference.
+    this.stamps = { snapshot: fileStamp(filePath), log: fileStamp(`${filePath}.log`) };
     const saved = decodeBoundary(JSON.parse(fs.readFileSync(filePath, 'utf8')), savedJournalSchema);
     this.epoch = saved.epoch;
     this.logId = saved.log;
@@ -304,10 +312,14 @@ export class WorkspaceJournal implements PaneEventSink {
     if (this.ring.length > this.capacity) this.ring.splice(0, this.ring.length - this.capacity);
   }
 
+  private filesUnchanged(filePath: string): boolean {
+    return this.stamps.snapshot === fileStamp(filePath) && this.stamps.log === fileStamp(`${filePath}.log`);
+  }
+
   private persist(added: JournalEntry[], generation: number, githubState?: JsonObject): void {
     if (!this.filePath) return;
     const logId = this.logId;
-    if (!logId || this.logBytes >= MAX_LOG_BYTES) {
+    if (!logId || this.logBytes >= MAX_LOG_BYTES || !this.filesUnchanged(this.filePath)) {
       this.writeSnapshot(this.filePath, [...this.ring, ...added].slice(-this.capacity), generation, githubState ?? this.githubState);
       return;
     }
@@ -316,8 +328,12 @@ export class WorkspaceJournal implements PaneEventSink {
     // A failed append may leave part of a line, so the next write is a snapshot unless this one finishes.
     this.logId = undefined;
     fs.writeFileSync(`${this.filePath}.log`, text, { flag: this.logBytes ? 'a' : 'w', mode: 0o600 });
-    this.logId = logId;
     this.logBytes += Buffer.byteLength(text);
+    const stamp = fileStamp(`${this.filePath}.log`);
+    // Any other size means another Pane wrote to the log at the same moment.
+    if (!stamp.endsWith(`:${this.logBytes}`)) return;
+    this.logId = logId;
+    this.stamps.log = stamp;
   }
 
   private writeSnapshot(filePath: string, entries: JournalEntry[], generation: number, githubState: JsonObject): void {
@@ -326,7 +342,10 @@ export class WorkspaceJournal implements PaneEventSink {
     const log = randomUUID();
     try {
       fs.writeFileSync(temporary, JSON.stringify({ epoch: this.epoch, generation, githubState, log, entries: entries.map(withoutHeldInput) }), { mode: 0o600 });
+      // Taken before the rename, which keeps the stamp: a file another Pane writes after it is never taken for this one.
+      const stamps = { snapshot: fileStamp(temporary), log: fileStamp(`${filePath}.log`) };
       fs.renameSync(temporary, filePath);
+      this.stamps = stamps;
     } finally {
       if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
     }
@@ -578,7 +597,7 @@ export class WorkspaceJournal implements PaneEventSink {
       waiter.resolve({ ...this.readAfter(waiter.cursor, waiter.filter, waiter.limit), timedOut: true });
     }
     this.waiters.clear();
-    if (this.filePath && this.logBytes) {
+    if (this.filePath && this.logBytes && this.filesUnchanged(this.filePath)) {
       try {
         this.writeSnapshot(this.filePath, this.ring, this.nextGeneration, this.githubState);
       } catch (error) {

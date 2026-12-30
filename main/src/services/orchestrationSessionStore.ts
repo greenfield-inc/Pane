@@ -1,5 +1,6 @@
 import { PaneError } from '../../../shared/paneError';
 import { getAppDirectory } from '../utils/appDirectory';
+import { NO_FILE, fileStamp } from '../utils/fileStamp';
 import { SESSION_INSTRUCTION_MODES } from '../../../shared/types/sessionProfile';
 import { customCommandResumeSchema } from '../../../shared/types/customCommandResume';
 import { sessionAgentProfileSchema } from '../../../shared/types/agentFarmProfiles';
@@ -584,14 +585,6 @@ function sessionText(session: OrchestrationSessionRecord): string {
   // Every line break in the text is JSON's own layout: one inside a string is written as \n.
   // Joined, not `replaceAll`: that leaves V8 a string of thousands of pieces, which takes far more memory while kept.
   return `    ${JSON.stringify(local, null, 2).split('\n').join('\n    ')}`;
-}
-
-const NO_FILE = 'none';
-
-/** What tells one saved version of a file from the next: each save is a new file, renamed into place. */
-function fileStamp(filePath: string): string {
-  const stat = fs.statSync(filePath, { bigint: true, throwIfNoEntry: false });
-  return stat ? `${stat.ino}:${stat.mtimeNs}:${stat.size}` : NO_FILE;
 }
 
 /**

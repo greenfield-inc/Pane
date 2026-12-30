@@ -33,7 +33,6 @@ describe('durable PR event delivery', () => {
   it('retries agent and exit transitions after a failed durable write', () => {
     const directory = mkdtempSync(path.join(tmpdir(), 'pane-journal-'));
     const filePath = path.join(directory, 'journal.json');
-    const logPath = `${filePath}.log`;
     try {
       const journal = new WorkspaceJournal({ filePath,
         resolvePane: () => ({ paneId: 'worker', paneName: 'Worker' }),
@@ -41,16 +40,16 @@ describe('durable PR event delivery', () => {
       });
       const status = { panelId: 'panel', sessionId: 'worker', state: 'working' };
       journal.send('panel:agentStatus', status);
-      rmSync(logPath, { force: true }); mkdirSync(logPath);
+      rmSync(filePath); mkdirSync(filePath);
       expect(() => journal.send('panel:agentStatus', { ...status, state: 'idle' })).toThrow();
       expect(journal.readySince('panel')).toBeUndefined();
-      rmSync(logPath, { recursive: true });
+      rmSync(filePath, { recursive: true });
       journal.send('panel:agentStatus', { ...status, state: 'idle' });
       expect(journal.readAfter(0, { kinds: ['agent.ready'] }).entries).toHaveLength(1);
       const exit = { type: 'terminal:exit', source: { panelId: 'panel', sessionId: 'worker' }, data: { exitCode: 0 } };
-      rmSync(logPath, { force: true }); mkdirSync(logPath);
+      rmSync(filePath); mkdirSync(filePath);
       expect(() => journal.send('panel:event', exit)).toThrow();
-      rmSync(logPath, { recursive: true });
+      rmSync(filePath, { recursive: true });
       journal.send('panel:event', exit);
       expect(journal.readAfter(0, { kinds: ['panel.exited'] }).entries).toHaveLength(1);
     } finally { rmSync(directory, { recursive: true, force: true }); }
@@ -205,6 +204,30 @@ describe('the log beside the snapshot', () => {
     const saved = new WorkspaceJournal({ filePath, capacity: 3 });
     expect(saved.generation).toBe(12);
     expect(saved.readAfter(9).entries.map(entry => [entry.gen, entry.reason?.replace(large, '')])).toEqual([[10, '10'], [11, '11'], [12, '12']]);
+  });
+
+  it('keeps delivered events when a second instance opens, polls and closes', () => {
+    const journal = new WorkspaceJournal({ filePath });
+    append(journal, 'a');
+    append(journal, 'b');
+    const second = new WorkspaceJournal({ filePath });
+    second.commitGithubState({}, []);
+    append(journal, 'c');
+    second.dispose();
+    expect(reopened()).toEqual({ generation: 3, entries: [[1, 'a'], [2, 'b'], [3, 'c']] });
+    append(journal, 'd');
+    expect(reopened()).toEqual({ generation: 4, entries: [[1, 'a'], [2, 'b'], [3, 'c'], [4, 'd']] });
+  });
+
+  it.each(['journal.json', 'journal.json.log'])('has the next event on disk before a watcher wakes after %s is moved aside', name => {
+    const journal = new WorkspaceJournal({ filePath });
+    append(journal, 'a');
+    append(journal, 'b');
+    fs.renameSync(path.join(directory, name), path.join(directory, `${name}.aside`));
+    const seen: Array<ReturnType<typeof reopened>> = [];
+    journal.subscribe(() => seen.push(reopened()));
+    append(journal, 'c');
+    expect(seen).toEqual([{ generation: 3, entries: [[1, 'a'], [2, 'b'], [3, 'c']] }]);
   });
 
   it('never writes held input text to the log or the snapshot', () => {
