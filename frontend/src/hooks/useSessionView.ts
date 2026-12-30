@@ -60,12 +60,10 @@ export const useSessionView = (
   const [showGitErrorDialog, setShowGitErrorDialog] = useState(false);
   const [gitErrorDetails, setGitErrorDetails] = useState<GitErrorDetails | null>(null);
   const [shouldSquash, setShouldSquash] = useState(true);
-  const [isWaitingForFirstOutput, setIsWaitingForFirstOutput] = useState(false);
   const [elapsedTime, setElapsedTime] = useState(0);
   const [isOpeningIDE, setIsOpeningIDE] = useState(false);
   const [contextCompacted, setContextCompacted] = useState(false);
   const [compactedContext, setCompactedContext] = useState<string | null>(null);
-  const [hasConversationHistory, setHasConversationHistory] = useState(false);
 
   // Archive confirm dialog state (triggered by Ctrl+Shift+W)
 
@@ -82,12 +80,8 @@ export const useSessionView = (
   const watchOutput = useCallback((session: Session | undefined) => {
     setLoadError(null);
     setOutputLoadState('idle');
-    setHasConversationHistory(false);
-    setIsWaitingForFirstOutput(false);
     if (!session) return;
     const id = session.id;
-    setIsWaitingForFirstOutput(session.status === 'initializing'
-      || (session.status === 'running' && !session.output?.length && !session.jsonMessages?.length));
 
     let live = true;
     let latest: { moreOutput: boolean } | undefined;
@@ -115,7 +109,6 @@ export const useSessionView = (
         const outputs = response.data ?? [];
         useSessionStore.getState().setSessionOutputs(id, outputs);
         setOutputLoadState('loaded');
-        if (outputs.length) setIsWaitingForFirstOutput(false);
       } catch (error) {
         if (!live || request !== latest) return;
         if (error instanceof Error && error.name === 'AbortError') {
@@ -151,11 +144,6 @@ export const useSessionView = (
       else void read();
     };
     void read();
-    void API.sessions.getConversationMessageCount(id).then(response => {
-      if (live && response.success) setHasConversationHistory((response.data ?? 0) > 0);
-    }).catch(error => {
-      if (live) console.error('Failed to check conversation history:', error);
-    });
 
     const onOutput = (event: Event) => {
       if (live && event instanceof CustomEvent && event.detail?.sessionId === id) scheduleRead();
@@ -1235,7 +1223,6 @@ export const useSessionView = (
     gitErrorDetails,
     shouldSquash,
     setShouldSquash,
-    isWaitingForFirstOutput,
     elapsedTime,
     textareaRef,
     handleSendInput,
@@ -1267,7 +1254,6 @@ export const useSessionView = (
     handleClearTerminal,
     handleCompactContext,
     contextCompacted,
-    hasConversationHistory,
     compactedContext,
     // Archive confirm dialog (Ctrl+Shift+W)
     // Folder archive dialog

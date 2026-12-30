@@ -60,7 +60,6 @@ beforeEach(() => {
     },
     sessions: {
       getOutput: async () => ({ success: true, data: [] }),
-      getConversationMessageCount: async () => ({ success: true, data: 0 }),
       getGitCommands: async () => ({ success: false }),
       hasChangesToRebase: async () => ({ success: false }),
       hasStash: async () => ({ success: false }),
