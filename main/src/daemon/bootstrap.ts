@@ -858,6 +858,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     const endpoint = paneDaemonServer.getEndpoint();
     logger.info(`[Pane daemon] Starting local daemon server on ${endpoint.transport}:${endpoint.path}`);
     await paneDaemonServer.start();
+    workspaceJournal.startAppending();
     logger.info(`[Pane daemon] Local daemon server listening on ${endpoint.transport}:${endpoint.path}`);
   } catch (error) {
     logger.error(

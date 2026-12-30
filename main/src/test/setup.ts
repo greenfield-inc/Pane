@@ -136,7 +136,9 @@ export const BrowserWindow = Object.assign(vi.fn(), { getAllWindows: vi.fn(() =>
 
 export const webContents = { fromId: vi.fn() };
 
-export const session = { fromPartition: vi.fn(() => ({ setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn() })) };
+export const protocol = { handle: vi.fn() };
+
+export const session = { fromPartition: vi.fn(() => ({ setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn(), cookies: { on: vi.fn(), off: vi.fn() } })) };
 
 export const WebContentsView = vi.fn();
 

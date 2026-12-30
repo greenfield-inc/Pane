@@ -243,6 +243,7 @@ export class WorkspaceJournal implements PaneEventSink {
    */
   private logId?: string;
   private logBytes = 0;
+  private appending = false;
   /**
    * Both files as this instance last read or wrote them. Another Pane can open the same journal, and
    * files can be moved: once either differs, only a whole snapshot from memory is safe to write.
@@ -264,6 +265,14 @@ export class WorkspaceJournal implements PaneEventSink {
         throw new PaneError('ERR_WATCH_JOURNAL_READ', 'The saved watch journal could not be read. Watching did not start.', 'Restore workspace-journal.json from backup, or move it aside to explicitly reset watch cursors.');
       }
     }
+  }
+
+  /**
+   * Appends events to the log from now on. Only the Pane holding the data directory's daemon socket may:
+   * two writers of one log lose or repeat events. Until then every event writes a whole snapshot.
+   */
+  startAppending(): void {
+    this.appending = true;
   }
 
   /** Baseline and emitted transitions share one log line or snapshot, on disk before any waiter wakes. */
@@ -319,7 +328,7 @@ export class WorkspaceJournal implements PaneEventSink {
   private persist(added: JournalEntry[], generation: number, githubState?: JsonObject): void {
     if (!this.filePath) return;
     const logId = this.logId;
-    if (!logId || this.logBytes >= MAX_LOG_BYTES || !this.filesUnchanged(this.filePath)) {
+    if (!this.appending || !logId || this.logBytes >= MAX_LOG_BYTES || !this.filesUnchanged(this.filePath)) {
       this.writeSnapshot(this.filePath, [...this.ring, ...added].slice(-this.capacity), generation, githubState ?? this.githubState);
       return;
     }
@@ -597,13 +606,15 @@ export class WorkspaceJournal implements PaneEventSink {
       waiter.resolve({ ...this.readAfter(waiter.cursor, waiter.filter, waiter.limit), timedOut: true });
     }
     this.waiters.clear();
-    if (this.filePath && this.logBytes && this.filesUnchanged(this.filePath)) {
+    if (this.appending && this.filePath && this.logBytes && this.filesUnchanged(this.filePath)) {
       try {
         this.writeSnapshot(this.filePath, this.ring, this.nextGeneration, this.githubState);
       } catch (error) {
         console.warn('[WorkspaceJournal] Could not fold the log on close; the next start reads it:', error);
       }
     }
+    // The socket is released after this, so a late event must not append.
+    this.appending = false;
   }
 
   private consumeAgentStatus(payload: AgentStatusPayload): void {

@@ -67,6 +67,7 @@ try {
   console.log(`node ${process.version}  snapshot ${(fs.statSync(filePath).size / 1e6).toFixed(1)} MB  source ${SRC}`);
   console.log('ms per call'.padEnd(15), 'calls'.padStart(7), ...['p50', 'p95', 'max', 'mean'].map(name => name.padStart(9)), 'folds'.padStart(6));
   const journal = new WorkspaceJournal({ filePath });
+  journal.startAppending?.(); // Absent in checkouts from before the log.
   measure('agent entry', APPENDS, (index) => journal.append({ ...pane(index), ...entry(index) }));
   const states = [githubState(1), githubState(2)];
   measure('github commit', COMMITS, (index) => journal.commitGithubState(states[index % 2], []));
