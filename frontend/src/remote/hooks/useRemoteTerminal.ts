@@ -242,7 +242,11 @@ export function useRemoteTerminal({
     try {
       if (await hydrateTerminal(terminal, owns) && owns()) setStatus({ kind: 'ready' });
     } catch (error) {
-      if (owns()) setStatus({ kind: 'problem', message: error instanceof Error ? error.message : 'Terminal snapshot failed; reconnect to retry.' });
+      if (owns()) {
+        setStatus({ kind: 'problem', message: error instanceof Error ? error.message : 'Terminal snapshot failed; reconnect to retry.' });
+        // Live output still shows behind the message, though a request failed before the host was told of this terminal.
+        void adapter.setTerminalVisibility(panel.id, true, TERMINAL_VIEWER_ID).catch(() => {});
+      }
     } finally {
       // Input waits on a claim until its resize is answered. One the newest replay never sent lets
       // the input go, so it never waits forever; one on its way is let go by its answer.
