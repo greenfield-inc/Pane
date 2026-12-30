@@ -126,8 +126,11 @@ export const SessionView = memo(() => {
   useEffect(() => {
     projectViewShownRef.current = projectViewShown;
   }, [projectViewShown]);
-  const { projects, error: projectError } = useProjectList();
+  const { projects, error: projectReadError } = useProjectList();
   const projectData = activeView === 'project' ? projects?.find(project => project.id === activeProjectId) : undefined;
+  const projectError = projectReadError ?? (projectViewShown && projects && !projectData
+    ? `Pane could not find project ${activeProjectId} on this machine.`
+    : undefined);
   const [showSetTrackingDialog, setShowSetTrackingDialog] = useState(false);
   const [remoteBranches, setRemoteBranches] = useState<string[]>([]);
   const [currentUpstream, setCurrentUpstream] = useState<string | null>(null);

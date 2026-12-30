@@ -128,14 +128,17 @@ it('shares one project read across views and ignores older settings and hosts', 
   expect(container.textContent).toBe('IncomingIncoming');
 });
 
-it('lets a project retry the first shared read when the host failed', async () => {
+it.each([
+  { reason: 'the host disconnected', reply: { success: false, error: 'Host disconnected' }, message: 'Host disconnected' },
+  { reason: 'the list omitted the project', reply: { success: true, data: [] }, message: 'could not find project 1' },
+])('lets a project retry the first shared read when $reason', async ({ reply, message }) => {
   const getAll = vi.spyOn(API.projects, 'getAll')
-    .mockResolvedValueOnce({ success: false, error: 'Host disconnected' })
+    .mockResolvedValueOnce(reply)
     .mockResolvedValueOnce({ success: true, data: [{ id: 1, name: 'Shop' }] });
   useNavigationStore.getState().navigateToProject(1);
   try {
     await act(async () => root.render(<ThemeProvider><SessionView /><ProjectName /></ThemeProvider>));
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Host disconnected');
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(message);
     await click('Retry');
     expect(getAll).toHaveBeenCalledTimes(2);
     expect(container.querySelector('output')?.textContent).toBe('Shop');
