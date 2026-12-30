@@ -1113,14 +1113,14 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     return run;
   }, [unmaskSizeChanges]);
 
-  const handleRefreshTerminal = useCallback((activation: ActivationReplay) => runRefresh(() => refreshTerminalNow(activation)), [runRefresh, refreshTerminalNow]);
-
-  const handleManualRefresh = useCallback(() => runRefresh(async () => {
+  // A blur can end the activation while its snapshot is still in flight. Each replay
+  // keeps its own claim until the write has painted, even on a light refocus.
+  const handleRefreshTerminal = useCallback((activation?: ActivationReplay) => runRefresh(async () => {
     const releaseMask = refreshMask.acquire();
     try {
-      await refreshTerminalNow();
+      await refreshTerminalNow(activation);
       await waitForNextPaint();
-      await new Promise(resolve => setTimeout(resolve, TERMINAL_ACTIVATION_MASK_AFTER_PAINT_MS));
+      if (!activation) await new Promise(resolve => setTimeout(resolve, TERMINAL_ACTIVATION_MASK_AFTER_PAINT_MS));
     } finally {
       releaseMask();
     }
@@ -1128,8 +1128,8 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
 
   /** Replays the terminal at its new size behind the mask. */
   const redrawAtNewSize = useCallback(() => {
-    void handleManualRefresh().catch(() => {});
-  }, [handleManualRefresh]);
+    void handleRefreshTerminal().catch(() => {});
+  }, [handleRefreshTerminal]);
 
   const redrawAtNewSizeRef = useRef(redrawAtNewSize);
   useEffect(() => {
@@ -1186,26 +1186,26 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     needsFullActivationRefreshRef.current = true;
     if (!effectiveVisible) return;
     void window.electronAPI.invoke('terminal:setVisibility', panel.id, true, TERMINAL_VISIBILITY_VIEWER_ID)
-      .then(() => { if (activationVisible) return handleManualRefresh(); })
+      .then(() => { if (activationVisible) return handleRefreshTerminal(); })
       .catch(error => console.warn('[TerminalPanel] Could not redraw the relaunched terminal:', error));
-  }), [panel.id, effectiveVisible, activationVisible, handleManualRefresh]);
+  }), [panel.id, effectiveVisible, activationVisible, handleRefreshTerminal]);
 
   useEffect(() => registerRemoteTerminalRestore(panel.id, async () => {
     if (!isRemoteMode) return;
     needsFullActivationRefreshRef.current = true;
     if (!activationVisible) return;
-    await handleManualRefresh();
-  }), [panel.id, isRemoteMode, activationVisible, handleManualRefresh]);
+    await handleRefreshTerminal();
+  }), [panel.id, isRemoteMode, activationVisible, handleRefreshTerminal]);
 
   // The owner's window decides a watched terminal's size. A host from before `terminal:size` says nothing when it changes: check while shown.
   useEffect(() => {
     if (!readOnly || !activationVisible || !isInitialized) return;
     const timer = setInterval(() => {
       const terminal = xtermRef.current;
-      if (terminal && !sizesAnnouncedRef.current) void ownerGridChanged(panel.id, terminal).then((changed) => { if (changed && xtermRef.current === terminal) return handleManualRefresh(); });
+      if (terminal && !sizesAnnouncedRef.current) void ownerGridChanged(panel.id, terminal).then((changed) => { if (changed && xtermRef.current === terminal) return handleRefreshTerminal(); });
     }, OWNER_GRID_CHECK_MS);
     return () => clearInterval(timer);
-  }, [readOnly, activationVisible, isInitialized, panel.id, handleManualRefresh]);
+  }, [readOnly, activationVisible, isInitialized, panel.id, handleRefreshTerminal]);
 
   // Light repaint for pure-refocus activations (buffer is live, only pixels are
   // stale). Pattern: the theme effect's guarded refresh minus its unconditional
@@ -2035,7 +2035,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     if (!isInitialized || !fitAddonRef.current || !xtermRef.current) return;
     if (!activationVisible) {
       // A new window on a second monitor can be visible before it ever has focus.
-      if (panelVisible && !restoredRef.current) void handleManualRefresh();
+      if (panelVisible && !restoredRef.current) void handleRefreshTerminal();
       // Battery saver gates output, so refocus must rebuild from main. Panel
       // hides may retain a hot-path candidate captured by the WebGL policy effect
       // when this exact xterm stayed live.
@@ -2101,7 +2101,8 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       xtermRef.current?.focus();
     };
 
-    const fitAndRefresh = () => {
+    const fitAndRefresh = async () => {
+      await document.fonts.ready;
       if (cancelled || !fitAddonRef.current || !xtermRef.current || !terminalRef.current) return;
 
       const containerWidth = terminalRef.current.clientWidth;
@@ -2120,46 +2121,42 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       }
       resumeActivationRef.current = null;
 
-      void document.fonts.ready.then(async () => {
-        if (cancelled || !fitAddonRef.current || !xtermRef.current) return;
+      const depth = fullRefresh ? 'full' : hotActivation ? 'hot' : 'light';
+      forwardToMainLog('info', `[TerminalPanel] Activation depth for panel ${panel.id}: ${depth}`);
 
-        const depth = fullRefresh ? 'full' : hotActivation ? 'hot' : 'light';
-        forwardToMainLog('info', `[TerminalPanel] Activation depth for panel ${panel.id}: ${depth}`);
-
-        if (fullRefresh) {
-          await handleRefreshTerminal(activation);
-          if (cancelled) return;
-          needsFullActivationRefreshRef.current = !restoredRef.current;
-          hotActivationEligibleRef.current = restoredRef.current && !useBatterySaverTerminalVisibility;
-        } else if (hotActivation) {
-          await reconcileHot(false);
-        } else {
-          repaintTerminal();
-        }
-        await waitForNextPaint();
+      if (fullRefresh) {
+        await handleRefreshTerminal(activation);
         if (cancelled) return;
-        // Masked activations report from the overlay linger timer when the mask lifts.
-        if (!masked) markPaneTerminalShown(panel.sessionId);
+        needsFullActivationRefreshRef.current = !restoredRef.current;
+        hotActivationEligibleRef.current = restoredRef.current && !useBatterySaverTerminalVisibility;
+      } else if (hotActivation) {
+        await reconcileHot(false);
+      } else {
+        repaintTerminal();
+      }
+      if (!fullRefresh) await waitForNextPaint();
+      if (cancelled) return;
+      // Masked activations report from the overlay linger timer when the mask lifts.
+      if (!masked) markPaneTerminalShown(panel.sessionId);
 
-        if (fullRefresh || hotActivation) focusAfterActivation();
+      if (fullRefresh || hotActivation) focusAfterActivation();
 
-        // Check the settled screen at the end of the full activation's paint hold.
-        delayedRefreshTimer = setTimeout(() => {
-          void (async () => {
-            if (cancelled || !fitAddonRef.current || !xtermRef.current || !terminalRef.current) return;
-            forwardToMainLog('info', `[TerminalPanel] Delayed activation refresh for panel ${panel.id}`);
-            if (fullRefresh) {
-              await handleRefreshTerminal(activation);
-              activation.normal = undefined;
-            } else if (hotActivation) await reconcileHot(true);
-            else repaintTerminal();
-            if (!masked) return;
-            await waitForNextPaint();
-            if (cancelled) return;
-            releaseMask();
-          })();
-        }, fullRefresh ? TERMINAL_ACTIVATION_MASK_AFTER_PAINT_MS : REFOCUS_DELAYED_REFRESH_MS);
-      });
+      // Check the settled screen at the end of the full activation's paint hold.
+      delayedRefreshTimer = setTimeout(() => {
+        void (async () => {
+          if (cancelled || !fitAddonRef.current || !xtermRef.current || !terminalRef.current) return;
+          forwardToMainLog('info', `[TerminalPanel] Delayed activation refresh for panel ${panel.id}`);
+          if (fullRefresh) {
+            await handleRefreshTerminal(activation);
+            activation.normal = undefined;
+          } else if (hotActivation) await reconcileHot(true);
+          else repaintTerminal();
+          if (!masked) return;
+          if (!fullRefresh) await waitForNextPaint();
+          if (cancelled) return;
+          releaseMask();
+        })();
+      }, fullRefresh ? TERMINAL_ACTIVATION_MASK_AFTER_PAINT_MS : REFOCUS_DELAYED_REFRESH_MS);
     };
 
     const animationFrame = requestAnimationFrame(fitAndRefresh);
@@ -2172,7 +2169,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       resumeActivationRef.current = null;
       releaseMask();
     };
-  }, [activationVisible, panelVisible, useBatterySaverTerminalVisibility, panel.id, panel.sessionId, isInitialized, autoFocus, handleRefreshTerminal, handleManualRefresh, reconcileMountedTerminal, repaintTerminal, forwardToMainLog, refreshMask]);
+  }, [activationVisible, panelVisible, useBatterySaverTerminalVisibility, panel.id, panel.sessionId, isInitialized, autoFocus, handleRefreshTerminal, reconcileMountedTerminal, repaintTerminal, forwardToMainLog, refreshMask]);
 
   useEffect(() => {
     const terminal = xtermRef.current;
@@ -2230,7 +2227,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
         {!readOnly && <TerminalDictationLine dictation={dictation} />}
         {refreshError && <div role="status" className="bg-surface-secondary px-3 py-2 text-xs text-text-secondary">
           Terminal restoration needs attention: {refreshError}
-          <button type="button" className="ml-3 text-text-primary" onClick={() => void handleManualRefresh()}>Retry snapshot</button>
+          <button type="button" className="ml-3 text-text-primary" onClick={() => void handleRefreshTerminal()}>Retry snapshot</button>
         </div>}
       </div>
 
@@ -2266,7 +2263,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           </button>
           <button
             type="button"
-            onClick={() => { void handleManualRefresh(); }}
+            onClick={() => { void handleRefreshTerminal(); }}
             className={TERMINAL_TOOLBAR_BUTTON}
             title="Refresh terminal"
           >

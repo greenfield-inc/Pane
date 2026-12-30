@@ -522,22 +522,38 @@ test('session remount retains full recovery', async ({ page }) => {
   expect(new Set(reports.map(call => call.args[1]))).toEqual(new Set([columns]));
 });
 
-test('a remount that stays narrow restores its history on the first usable resize', async ({ page }) => {
-  const { panel } = await bootFixture(page);
-  await page.getByRole('button', { name: otherSession.name, exact: true }).click();
-  await expect(panel).toHaveCount(0);
-  const narrow = await page.addStyleTag({ content: '[data-terminal-panel-id="blur-primary"] { width: 64px !important; }' });
-  await pauseClock(page);
-  await page.getByRole('button', { name: session.name, exact: true }).click();
-  await expect(panel.locator('.xterm-screen')).toBeAttached();
-  await advanceActivation(page);
-  const mask = panel.getByTestId('terminal-activation-mask');
-  await expect(mask).toBeVisible();
-  await narrow.evaluate(style => style.remove());
-  await advanceActivation(page);
-  await expect(mask).toHaveCount(0);
-  expect((await readSnapshot(panel)).lines).toContain('primary-79');
-});
+for (const timing of ['at mount', 'while fonts load']) {
+  test(`a terminal that is narrow ${timing} restores its history on the first usable resize`, async ({ page }) => {
+    const { panel } = await bootFixture(page);
+    await page.getByRole('button', { name: otherSession.name, exact: true }).click();
+    await expect(panel).toHaveCount(0);
+    await pauseClock(page);
+    const mount = async () => {
+      await page.getByRole('button', { name: session.name, exact: true }).click();
+      await expect(panel.locator('.xterm-screen')).toBeAttached();
+      await advanceActivation(page);
+    };
+    if (timing === 'while fonts load') {
+      await page.evaluate(() => {
+        const ready = new Promise<void>(resolve => { window.__resumeTerminalRequest = resolve; });
+        Object.defineProperty(document.fonts, 'ready', { value: ready, configurable: true });
+      });
+      await mount();
+    }
+    const narrow = await page.addStyleTag({ content: '[data-terminal-panel-id="blur-primary"] { width: 64px !important; }' });
+    if (timing === 'at mount') await mount();
+    else {
+      await page.evaluate(() => { window.__resumeTerminalRequest?.(); });
+      await advanceActivation(page);
+    }
+    const mask = panel.getByTestId('terminal-activation-mask');
+    await expect(mask).toBeVisible();
+    await narrow.evaluate(style => style.remove());
+    await advanceActivation(page);
+    await expect(mask).toHaveCount(0);
+    expect((await readSnapshot(panel)).lines).toContain('primary-79');
+  });
+}
 
 test('an unchanged remount snapshot keeps text selected during the delayed read', async ({ page }) => {
   const { panel } = await bootFixture(page);
@@ -609,6 +625,10 @@ test('a terminal that prints as you come back stays on the same lines', async ({
   await expect(panel.locator('.xterm-screen')).toBeAttached();
   await advanceActivation(page);
   expect(await page.evaluate(() => window.__resumeTerminalRequest !== undefined)).toBe(true);
+  await expect(panel.getByTestId('terminal-activation-mask')).toBeVisible();
+  // Refocusing a live terminal repaints it. The pending replay still owns the mask.
+  await blurFor(page, 1_000);
+  await refocus(page);
   await expect(panel.getByTestId('terminal-activation-mask')).toBeVisible();
   await page.evaluate(() => { window.__resumeTerminalRequest?.(); });
   await advanceActivation(page);
