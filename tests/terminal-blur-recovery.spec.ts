@@ -349,7 +349,14 @@ test('panel hide and show at an unchanged size shows the hot activation without 
   await expect(secondary).toBeVisible();
   await expect(secondary.getByTestId('terminal-activation-mask')).toHaveCount(0);
   await resetMaskAppearances(page);
+  const sizes = async () => (await mockEvaluate(page, mock => mock.getInvokeCalls('terminal:resize')))
+    .filter(call => call.args[0] === primaryPanel.id);
+  await pauseClock(page);
+  const prior = (await sizes()).length;
   await page.getByRole('tab', { name: primaryPanel.title, exact: true }).click();
+  await advanceActivation(page);
+  // A showing still claims the size. With the same grid, that one report suffices.
+  expect((await sizes()).slice(prior).map(call => call.args[3])).toEqual([expect.objectContaining({ claim: true, force: false })]);
   await expect.poll(() => lifecycleLogs(page).then((logs) => logs.some((line) => (
     line.includes(`Activation depth for panel ${primaryPanel.id}: hot`)
   )))).toBe(true);
@@ -502,6 +509,33 @@ test('session remount retains full recovery', async ({ page }) => {
     logs.filter((line) => line.includes(`Activation depth for panel ${primaryPanel.id}: full`)).length
   ))).toBeGreaterThan(1);
   expect(await maskAppearances(page, panel)).not.toEqual([]);
+});
+
+test('an unchanged remount snapshot keeps text selected during the delayed read', async ({ page }) => {
+  const { panel } = await bootFixture(page);
+  await page.getByRole('button', { name: otherSession.name, exact: true }).click();
+  await expect(page.getByRole('tabpanel', { name: otherPanel.title }).locator('.xterm-screen')).toBeVisible();
+  await pauseClock(page);
+  await page.evaluate(panelId => {
+    const invoke = window.electronAPI.invoke;
+    let delayed = false;
+    window.electronAPI.invoke = async (channel, ...args) => {
+      if (channel === 'console:log' && JSON.stringify(args).includes(`Delayed activation refresh for panel ${panelId}`)) delayed = true;
+      if (channel === 'terminal:getState' && args[0] === panelId && delayed) {
+        await new Promise<void>(resolve => { window.__resumeTerminalRequest = resolve; });
+      }
+      return invoke(channel, ...args);
+    };
+  }, primaryPanel.id);
+  await page.getByRole('button', { name: session.name, exact: true }).click();
+  await expect(panel.locator('.xterm-screen')).toBeAttached();
+  await advanceActivation(page);
+  expect(await page.evaluate(() => window.__resumeTerminalRequest !== undefined)).toBe(true);
+  await xtermEvaluate(panel, terminal => terminal.select(0, 79, 10));
+  expect((await readSnapshot(panel)).selection).toBe('primary-79');
+  await page.evaluate(() => { window.__resumeTerminalRequest?.(); });
+  await advanceActivation(page);
+  expect((await readSnapshot(panel)).selection).toBe('primary-79');
 });
 
 test('a terminal left scrolled up comes back to the same lines from another Pane', async ({ page }) => {
