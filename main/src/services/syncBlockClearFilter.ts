@@ -22,6 +22,9 @@ const STATE_MARKERS: ReadonlyArray<readonly [string, (state: SyncBlockClearFilte
   ['\x1b[?1049l', state => { state.filterInAltScreen = false; }],
 ];
 const MARKER_LENGTH = SYNC_END.length;
+/** Every state marker, and the clear-screen. */
+// oxlint-disable-next-line no-control-regex -- ESC starts the sequences this finds
+const SCANNED = /\x1b\[(?:2J|\?(?:2026|1049)[hl])/g;
 
 /**
  * Strips \x1b[2J (clear-screen) sequences that appear inside DEC Mode 2026
@@ -66,22 +69,21 @@ export function filterSyncBlockClears(terminal: SyncBlockClearFilterState, data:
     return data;
   }
 
-  let result = data.slice(0, i);
-
-  while (i < data.length) {
-    const marker = data[i] === '\x1b' ? STATE_MARKERS.find(([m]) => data.startsWith(m, i)) : undefined;
-    if (marker) {
-      marker[1](terminal);
-      result += marker[0];
-      i += marker[0].length;
-    } else if (terminal.inSyncBlock && !terminal.filterInAltScreen && data.startsWith(CLEAR, i)) {
+  // Copy whole runs between clears, never character by character: this runs on
+  // the main process for every chunk of an agent's redraw.
+  let result = '';
+  let kept = 0;
+  SCANNED.lastIndex = i;
+  for (let match = SCANNED.exec(data); match; match = SCANNED.exec(data)) {
+    const [sequence] = match;
+    if (sequence !== CLEAR) {
+      STATE_MARKERS.find(([marker]) => marker === sequence)?.[1](terminal);
+    } else if (terminal.inSyncBlock && !terminal.filterInAltScreen) {
       // Strip the clear-screen — scroll position preserved in xterm.js
-      i += CLEAR.length;
-    } else {
-      result += data[i];
-      i++;
+      result += data.slice(kept, match.index);
+      kept = SCANNED.lastIndex;
     }
   }
 
-  return result;
+  return kept === 0 ? data : result + data.slice(kept);
 }

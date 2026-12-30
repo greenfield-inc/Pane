@@ -45,6 +45,15 @@ describe('filterSyncBlockClears', () => {
     expect(state.filterInAltScreen).toBe(true);
   });
 
+  it('strips every clear in a chunk and keeps the text and other escapes between them', () => {
+    const state = fresh();
+    expect(filterSyncBlockClears(
+      state,
+      'a\x1b[2Jb\x1b[?2026hc\x1b[2Jd\x1b[2K\x1b[?25le\x1b[2J\x1b[2Jf\x1b[?2026lg\x1b[2Jh',
+    )).toBe('a\x1b[2Jb\x1b[?2026hcd\x1b[2K\x1b[?25lef\x1b[?2026lg\x1b[2Jh');
+    expect(state.inSyncBlock).toBe(false);
+  });
+
   it('keeps clears inside sync blocks while the alternate screen is active', () => {
     const state = fresh();
     filterSyncBlockClears(state, ALT_ENTER);
@@ -59,6 +68,14 @@ describe('filterSyncBlockClears', () => {
     const chunk = `${SYNC_START}${CLEAR}${ALT_ENTER}${CLEAR}ui${SYNC_END}`;
     expect(filterSyncBlockClears(state, chunk)).toBe(`${SYNC_START}${ALT_ENTER}${CLEAR}ui${SYNC_END}`);
     expect(state.filterInAltScreen).toBe(true);
+  });
+
+  it('follows the alternate screen on and off within one sync block', () => {
+    const state = fresh();
+    expect(filterSyncBlockClears(
+      state,
+      '\x1b[?2026h\x1b[2Jone\x1b[?1049h\x1b[2Jtwo\x1b[?1049l\x1b[2Jthree\x1b[?2026l',
+    )).toBe('\x1b[?2026hone\x1b[?1049h\x1b[2Jtwo\x1b[?1049lthree\x1b[?2026l');
   });
 
   it('resumes stripping after leaving the alternate screen', () => {

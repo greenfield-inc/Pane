@@ -131,6 +131,17 @@ node --expose-gc scripts/benchmark-session-output.js
 
 Results and measurement limits are in the PR that added it (#592).
 
+## benchmark-sync-block-clear-filter.mjs
+
+Times `filterSyncBlockClears`, which the main process runs on every chunk of
+terminal output, on agent redraws of 165 B to 72 KB. Pass a commit to compare it
+with the working tree. That also checks that both versions give the same output
+and state on 20,000 random streams cut into random chunks.
+
+```bash
+node scripts/benchmark-sync-block-clear-filter.mjs origin/main
+```
+
 ## benchmark-terminal-emulation.js
 
 Streams full-screen agent-style frames into 8 headless terminal models at
