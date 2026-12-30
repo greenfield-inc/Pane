@@ -172,6 +172,24 @@ describe('Session order', () => {
     expect(ids(store.getState().sessions)).toEqual(['a', 'd', 'c', 'b']);
   });
 
+  it('keeps the last move when an earlier click and a failed move return late', async () => {
+    const store = await orderStore();
+    const clicking = deferred<ReturnType<typeof reply>>();
+    const first = deferred<{ success: false; error: string }>();
+    select.mockReturnValueOnce(clicking.promise);
+    reorder.mockReturnValueOnce(first.promise).mockResolvedValueOnce({ success: true, data: { sessions: [four[3], four[1], four[2], four[0]] } });
+    const click = store.getState().select({ sessionId: 'b' });
+    const saving = store.getState().reorder(['b', 'a', 'd']);
+    await store.getState().reorder(['d', 'b', 'a']);
+    first.resolve({ success: false, error: 'disk full' });
+    await expect(saving).rejects.toThrow('disk full');
+    expect(ids(store.getState().sessions)).toEqual(['d', 'b', 'c', 'a']);
+    clicking.resolve({ success: true, data: { sessions: four, selectedSessionId: 'b' } });
+    await click;
+    expect(ids(store.getState().sessions)).toEqual(['d', 'b', 'c', 'a']);
+    expect(store.getState().selectedSessionId).toBe('b');
+  });
+
   it('puts the order back and reports the failure when the host does not save it', async () => {
     reorder.mockResolvedValue({ success: false, error: 'disk full' });
     list.mockResolvedValue({ success: true, data: { sessions: four, selectedSessionId: 'a' } });
@@ -310,7 +328,7 @@ describe('landing on the Session pressed on another machine (T-128)', () => {
     store.getState().landOn('b');
     store.getState().invalidateHost();
     store.setState({ sessions });
-    const layout = store.getState().select({ sessionId: 'a' });
+    const layout = store.getState().select({ sessionId: 'a' }, { automatic: true });
     await store.getState().refresh({ adoptServerSelection: true });
     store.getState().preferSelection('b');
     layoutSelect.resolve(reply('a'));
@@ -330,6 +348,18 @@ describe('landing on the Session pressed on another machine (T-128)', () => {
 
     expect(store.getState().selectedSessionId).toBe('b');
     expect(store.getState().selectionRevision).toBeGreaterThan(0);
+  });
+
+  it('a click on the new host wins when the pressed Session first appears in the click reply', async () => {
+    const store = await setup();
+    list.mockResolvedValueOnce({ success: true, data: { sessions: [sessions[0]] } });
+    select.mockResolvedValueOnce(reply('a'));
+    store.getState().landOn('b');
+    store.getState().invalidateHost();
+    await store.getState().load();
+    store.getState().settleLanding();
+    await store.getState().select({ sessionId: 'a' });
+    expect(store.getState().selectedSessionId).toBe('a');
   });
 
   it('lands only once, so a later click on the new host is not undone', async () => {
@@ -591,6 +621,22 @@ describe('creating a Session', () => {
     });
     // The page that asked for it reads this as its own doing, not as the person moving on.
     expect(store.getState().personSelections).toBe(0);
+  });
+
+  it('shows the other Sessions even when Send finishes before the first list and saving the selection fails', async () => {
+    const { store, reply } = await creating();
+    const initial = deferred<ReturnType<typeof listed>>();
+    list.mockReturnValueOnce(initial.promise).mockResolvedValueOnce(listed('a', 'new', 'b'));
+    select.mockRejectedValueOnce(new Error('disk full'));
+    store.getState().invalidateHost();
+    const loading = store.getState().load();
+    const creatingSession = store.getState().create({ name: 'New' });
+    reply.resolve(made('new'));
+    expect(await creatingSession).toMatchObject({ kind: 'opened' });
+    initial.resolve(listed('a', 'b'));
+    await loading;
+    await vi.waitFor(() => expect(store.getState().sessions.map(session => session.id)).toEqual(['a', 'new', 'b']));
+    expect(store.getState().selectedSessionId).toBe('new');
   });
 
   it('keeps the new row when a click during Send returns an older list', async () => {

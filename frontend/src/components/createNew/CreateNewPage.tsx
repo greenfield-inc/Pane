@@ -220,10 +220,10 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   // Opened from a maximized sidebar, the page can take focus only once the main area is back (QA #1809 F-6).
   const sidebarMaximized = useNavigationStore(state => state.maximizedRegion === 'sidebar');
   useEffect(() => {
-    if (sidebarMaximized || document.activeElement?.closest('[data-testid="create-new-page"]')) return;
+    if (busy || sidebarMaximized || document.activeElement?.closest('[data-testid="create-new-page"]')) return;
     if (mode === 'session' && screen === 'main') toRef.current?.focus();
     else pageRef.current?.focus({ preventScroll: true });
-  }, [mode, screen, sidebarMaximized]);
+  }, [busy, mode, request, screen, sidebarMaximized]);
   const leave = () => {
     currentSubmission.current = { kind: 'left' };
     onClose();
@@ -424,8 +424,10 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
       if (onOtherMachine) {
         const sessionName = typedName || nextOrchestrationSessionName(await readSessionNames(machine));
         const sessionId = await createSessionOn(machine, { ...input, name: sessionName, nameFromFirstMessage: !typedName, groupId: chosenGroupIdNow() ?? undefined });
-        rememberNewMachine(machine.id);
-        rememberTo(to.key);
+        if (ownsPage()) {
+          rememberNewMachine(machine.id);
+          rememberTo(to.key);
+        }
         if (opens()) await rememberOnMachine(machine.id, { kind: 'session', id: sessionId, name: sessionName }).catch(() => undefined);
         if (opens()) void openAfterSwitch(machine, entries, onSwitchMachine, () => openCreatedSession(sessionId));
         if (ownsPage()) onClose();
@@ -447,15 +449,16 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
         return;
       }
       const { view } = result;
-      rememberNewMachine(machine.id);
-      rememberTo(to.key);
-      // As the old dialog did: an agent picked on its own, and launch settings you changed, become the defaults.
-      const defaults: Partial<AppConfig> = {};
-      if (!to.profileRef && input.agent && config?.defaultOrchestratorAgent !== input.agent) defaults.defaultOrchestratorAgent = input.agent;
-      // The command and the template it started with are saved together (#1762 F-1).
-      const launch = editedCommand !== undefined && !to.profileRef ? rememberedLaunchDefaults(config, editedCommand, input.customResume ?? null) : null;
-      if (launch) Object.assign(defaults, launch);
-      if (Object.keys(defaults).length > 0) void updateConfig(defaults).catch(() => undefined);
+      if (ownsPage()) {
+        rememberNewMachine(machine.id);
+        rememberTo(to.key);
+        const defaults: Partial<AppConfig> = {};
+        if (!to.profileRef && input.agent && config?.defaultOrchestratorAgent !== input.agent) defaults.defaultOrchestratorAgent = input.agent;
+        // The command and the template it started with are saved together (#1762 F-1).
+        const launch = editedCommand !== undefined && !to.profileRef ? rememberedLaunchDefaults(config, editedCommand, input.customResume ?? null) : null;
+        if (launch) Object.assign(defaults, launch);
+        if (Object.keys(defaults).length > 0) void updateConfig(defaults).catch(() => undefined);
+      }
       if (sendImages) {
         const chat = window.electronAPI.chatTab;
         try {

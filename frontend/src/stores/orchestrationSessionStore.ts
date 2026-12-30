@@ -255,6 +255,8 @@ async function saveSelection(selector: OrchestrationSessionSelector, generation:
     if (generation !== operationGeneration) return;
     if (source === 'create') {
       showActionError('Session created, but Pane could not save the selection', error);
+      // Send can finish before the initial list. Fetch the missing rows without moving the selection.
+      void useOrchestrationSessionStore.getState().refresh();
       return;
     }
     const message = error instanceof Error ? error.message : 'Failed to select Session';
@@ -318,6 +320,7 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
       set({ cursorSessionId: undefined });
       return get().select({ sessionId });
     }
+    landing = undefined;
     const generation = ++operationGeneration;
     pendingSelectionGeneration = generation;
     const resume = options?.resume !== false;
@@ -450,8 +453,8 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
       const id = get().sessions.find(session => session.id === selector.sessionId || session.name === selector.name)?.id ?? selector.sessionId;
       if (landingHolds(id)) return;
     } else {
-      // The person chose: the landing has done its job.
-      if (landing?.kind === 'held') landing = undefined;
+      // A click replaces even a landing still waiting for its row.
+      landing = undefined;
     }
     const generation = ++operationGeneration;
     pendingSelectionGeneration = generation;
@@ -529,7 +532,7 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
     const orchestrationApi = getOrchestrationApi();
     if (!orchestrationApi) throw new Error('Sessions are unavailable in this Pane runtime');
     const generation = operationGeneration;
-    const listsBefore = listsApplied;
+    const move = ++listsApplied;
     const listed = new Set(sessionIds);
     const previous = get().sessions.flatMap(session => listed.has(session.id) ? [session.id] : []);
     // A list read before this move must not briefly put the old order back.
@@ -537,11 +540,13 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
     set(state => ({ sessions: moveWithinOwnPlaces(state.sessions, sessionIds, session => session.id) }));
     try {
       const data = ensureSuccess(await API.orchestrationSessions.reorder(sessionIds), 'Failed to save the Session order');
-      if (generation !== operationGeneration || listsBefore !== listsApplied) return;
+      if (generation !== operationGeneration || move !== listsApplied) return;
       refreshSequence += 1;
+      listsApplied += 1;
       set(state => ({ sessions: data.sessions, selectedSessionId: activeSessionIdFromList(data.sessions, state.selectedSessionId) }));
     } catch (error) {
-      if (generation === operationGeneration) {
+      if (generation === operationGeneration && move === listsApplied) {
+        listsApplied += 1;
         set(state => ({ sessions: moveWithinOwnPlaces(state.sessions, previous, session => session.id) }));
       }
       throw error;

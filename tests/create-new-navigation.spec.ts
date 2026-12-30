@@ -418,7 +418,10 @@ test.describe('while the Session is being created', () => {
     await newButton(page).click();
     await expect(message(page)).toBeEditable();
     await expect(message(page)).toHaveValue('');
-    await message(page).fill('Check delivery times');
+    await expect(newPage(page).getByRole('combobox', { name: 'To', exact: true })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(message(page)).toBeFocused();
+    await page.keyboard.type('Check delivery times');
     await finishAndExpectListed(page);
     await expect(newButton(page)).toHaveAttribute('aria-current', 'page');
     await expect(message(page)).toHaveValue('Check delivery times');
