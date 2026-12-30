@@ -136,8 +136,7 @@ it('lets a project retry the first shared read when the host failed', async () =
   try {
     await act(async () => root.render(<ThemeProvider><SessionView /><ProjectName /></ThemeProvider>));
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Host disconnected');
-    const retry = [...container.querySelectorAll('button')].find(button => button.textContent === 'Retry');
-    await act(async () => retry?.click());
+    await click('Retry');
     expect(getAll).toHaveBeenCalledTimes(2);
     expect(container.querySelector('output')?.textContent).toBe('Shop');
     expect(container.querySelector('[role="alert"]')).toBeNull();
@@ -212,6 +211,25 @@ it('shows a slow output read and coalesces notifications received while it was p
     expect(read).toHaveBeenCalledTimes(2);
     await act(async () => trailing.resolve({ success: true, data: [{ type: 'stdout', data: 'complete' }] }));
     expect(useSessionStore.getState().getActiveSession()?.output).toEqual(['complete']);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('drops a pending read and its queued follow-up when the active Pane closes', async () => {
+  vi.useFakeTimers();
+  try {
+    const initial = deferredOutput();
+    const read = vi.spyOn(API.sessions, 'getOutput').mockReturnValueOnce(initial.promise);
+    await act(async () => root.render(<ThemeProvider><OutputStatus /></ThemeProvider>));
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('session-output-available', { detail: { sessionId: 's' } }));
+      useSessionStore.getState().deleteSession(useSessionStore.getState().sessions[0]);
+      initial.resolve({ success: false, error: 'closed' });
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(container.textContent).toBe('idle');
+    expect(read).toHaveBeenCalledTimes(1);
   } finally {
     vi.useRealTimers();
   }

@@ -77,7 +77,13 @@ export const useSessionView = (
   const lastProcessedScriptOutputLength = useRef(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  const watchOutput = useCallback((session: Session | undefined) => {
+  const startVisit = useCallback((session: Session | undefined) => {
+    previousSessionIdRef.current = session?.id ?? null;
+    // An open commit dialog must never follow a switch to a different Pane.
+    setShowCommitMessageDialog(false);
+    setMergeError(null);
+    setContextCompacted(false);
+    setCompactedContext(null);
     setLoadError(null);
     setOutputLoadState('idle');
     if (!session) return;
@@ -132,7 +138,7 @@ export const useSessionView = (
     // A slow host may take longer than the throttle interval to answer. Show that
     // snapshot and read once more for the whole burst of notifications.
     const scheduleRead = () => {
-      if (timer) return;
+      if (!live || timer) return;
       if (latest) {
         latest.moreOutput = true;
         return;
@@ -145,9 +151,6 @@ export const useSessionView = (
     };
     void read();
 
-    const onOutput = (event: Event) => {
-      if (live && event instanceof CustomEvent && event.detail?.sessionId === id) scheduleRead();
-    };
     let status = session.status;
     const onStatus = (next: Session['status']) => {
       if (status === next) return;
@@ -155,32 +158,21 @@ export const useSessionView = (
       status = next;
       if ((previous === 'stopped' && next === 'initializing') || (previous === 'initializing' && next === 'running')) void read();
     };
-    const cancel = () => {
+    const stop = () => {
       live = false;
       clearTimeout(timer);
     };
-    const onDeleted = (event: Event) => {
-      if (event instanceof CustomEvent && event.detail?.id === id) {
-        cancel();
-        setOutputLoadState('idle');
-      }
-    };
-    window.addEventListener('session-output-available', onOutput);
-    window.addEventListener('session-deleted', onDeleted);
-    return {
-      id, onStatus,
-      stop() {
-        cancel();
-        window.removeEventListener('session-output-available', onOutput);
-        window.removeEventListener('session-deleted', onDeleted);
-      },
-    };
+    return { id, onStatus, scheduleRead, stop };
   }, []);
 
   // Start IPC as soon as the store selects the Pane, before rendering its tabs.
   // Each move ends the previous visit, even when React batches A -> B -> A.
   useEffect(() => {
-    let visit = watchOutput(useSessionStore.getState().getActiveSession());
+    let visit = startVisit(useSessionStore.getState().getActiveSession());
+    const onOutput = (event: Event) => {
+      if (visit && event instanceof CustomEvent && event.detail?.sessionId === visit.id) visit.scheduleRead();
+    };
+    window.addEventListener('session-output-available', onOutput);
     const unsubscribe = useSessionStore.subscribe((state, previous) => {
       if (state.activeSessionId === previous.activeSessionId && state.sessions === previous.sessions) return;
       const session = state.getActiveSession();
@@ -189,23 +181,14 @@ export const useSessionView = (
         return;
       }
       visit?.stop();
-      visit = watchOutput(session);
+      visit = startVisit(session);
     });
     return () => {
+      window.removeEventListener('session-output-available', onOutput);
       unsubscribe();
       visit?.stop();
     };
-  }, [watchOutput]);
-
-  useEffect(() => {
-    previousSessionIdRef.current = activeSessionId ?? null;
-    // An open commit dialog must never follow a switch to a different Pane.
-    setShowCommitMessageDialog(false);
-    setMergeError(null);
-    setContextCompacted(false);
-    setCompactedContext(null);
-    lastProcessedScriptOutputLength.current = 0;
-  }, [activeSessionId]);
+  }, [startVisit]);
 
   const failedCommit = useFailedCommit(activeSession, setMergeError);
 
@@ -296,6 +279,7 @@ export const useSessionView = (
   useEffect(() => () => {
     scriptTerminalInstance.current?.dispose();
     scriptTerminalInstance.current = null;
+    lastProcessedScriptOutputLength.current = 0;
   }, [activeSessionId]);
 
   useEffect(() => {
