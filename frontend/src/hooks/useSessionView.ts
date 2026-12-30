@@ -31,7 +31,6 @@ export const useSessionView = (
   const { theme, themeRevision } = useTheme();
   const activeSessionId = activeSession?.id;
   const activeSessionStatus = activeSession?.status;
-  const selectionRevision = useSessionStore(state => state.selectionRevision);
   const activeSessionRunStartedAt = activeSession?.runStartedAt;
   const isRemoteMode = useConfigStore((state) => state.config?.remoteDaemon?.client.mode === 'remote');
 
@@ -80,15 +79,12 @@ export const useSessionView = (
   const lastProcessedScriptOutputLength = useRef(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  // Each visit owns its requests. The revision catches A -> B -> A even when
-  // React batches the switches. A retry or a status change can supersede a read.
-  useEffect(() => {
+  const watchOutput = useCallback((session: Session | undefined) => {
     setLoadError(null);
     setOutputLoadState('idle');
     setHasConversationHistory(false);
     setIsWaitingForFirstOutput(false);
-    const session = useSessionStore.getState().getActiveSession();
-    if (!session || session.id !== activeSessionId) return;
+    if (!session) return;
     const id = session.id;
     setIsWaitingForFirstOutput(session.status === 'initializing'
       || (session.status === 'running' && !session.output?.length && !session.jsonMessages?.length));
@@ -97,12 +93,8 @@ export const useSessionView = (
     let latest: { moreOutput: boolean } | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let lastRead = 0;
-    const current = () => {
-      const state = useSessionStore.getState();
-      return live && state.activeSessionId === id && state.selectionRevision === selectionRevision;
-    };
     const read = async (retry = 0) => {
-      if (!current()) return;
+      if (!live) return;
       clearTimeout(timer);
       timer = undefined;
       const request = { moreOutput: false };
@@ -112,7 +104,7 @@ export const useSessionView = (
       setLoadError(null);
       try {
         const response = await API.sessions.getOutput(id);
-        if (!current() || request !== latest) return;
+        if (!live || request !== latest) return;
         if (!response.success) {
           if (response.error?.includes('not found')) {
             setOutputLoadState('idle');
@@ -125,7 +117,7 @@ export const useSessionView = (
         setOutputLoadState('loaded');
         if (outputs.length) setIsWaitingForFirstOutput(false);
       } catch (error) {
-        if (!current() || request !== latest) return;
+        if (!live || request !== latest) return;
         if (error instanceof Error && error.name === 'AbortError') {
           setOutputLoadState('idle');
           return;
@@ -139,7 +131,7 @@ export const useSessionView = (
       } finally {
         if (request === latest) {
           latest = undefined;
-          if (request.moreOutput && current()) scheduleRead();
+          if (request.moreOutput && live) scheduleRead();
         }
       }
     };
@@ -160,23 +152,21 @@ export const useSessionView = (
     };
     void read();
     void API.sessions.getConversationMessageCount(id).then(response => {
-      if (current() && response.success) setHasConversationHistory((response.data ?? 0) > 0);
+      if (live && response.success) setHasConversationHistory((response.data ?? 0) > 0);
     }).catch(error => {
-      if (current()) console.error('Failed to check conversation history:', error);
+      if (live) console.error('Failed to check conversation history:', error);
     });
 
     const onOutput = (event: Event) => {
-      if (event instanceof CustomEvent && event.detail?.sessionId === id && current()) scheduleRead();
+      if (live && event instanceof CustomEvent && event.detail?.sessionId === id) scheduleRead();
     };
     let status = session.status;
-    const unsubscribe = useSessionStore.subscribe(state => {
-      if (!current()) return;
-      const next = state.getActiveSession()?.status;
-      if (!next || status === next) return;
+    const onStatus = (next: Session['status']) => {
+      if (status === next) return;
       const previous = status;
       status = next;
       if ((previous === 'stopped' && next === 'initializing') || (previous === 'initializing' && next === 'running')) void read();
-    });
+    };
     const cancel = () => {
       live = false;
       clearTimeout(timer);
@@ -189,13 +179,35 @@ export const useSessionView = (
     };
     window.addEventListener('session-output-available', onOutput);
     window.addEventListener('session-deleted', onDeleted);
-    return () => {
-      cancel();
-      unsubscribe();
-      window.removeEventListener('session-output-available', onOutput);
-      window.removeEventListener('session-deleted', onDeleted);
+    return {
+      id, onStatus,
+      stop() {
+        cancel();
+        window.removeEventListener('session-output-available', onOutput);
+        window.removeEventListener('session-deleted', onDeleted);
+      },
     };
-  }, [activeSessionId, selectionRevision]);
+  }, []);
+
+  // Start IPC as soon as the store selects the Pane, before rendering its tabs.
+  // Each move ends the previous visit, even when React batches A -> B -> A.
+  useEffect(() => {
+    let visit = watchOutput(useSessionStore.getState().getActiveSession());
+    const unsubscribe = useSessionStore.subscribe((state, previous) => {
+      if (state.activeSessionId === previous.activeSessionId && state.sessions === previous.sessions) return;
+      const session = state.getActiveSession();
+      if (visit?.id === session?.id) {
+        if (session) visit?.onStatus(session.status);
+        return;
+      }
+      visit?.stop();
+      visit = watchOutput(session);
+    });
+    return () => {
+      unsubscribe();
+      visit?.stop();
+    };
+  }, [watchOutput]);
 
   useEffect(() => {
     previousSessionIdRef.current = activeSessionId ?? null;

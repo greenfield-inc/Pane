@@ -147,8 +147,11 @@ it('requests output on selection and keeps B loading when A fails late', async (
   const first = useSessionStore.getState().sessions[0];
   useSessionStore.setState({ sessions: [first, { ...first, id: 'b', status: 'initializing' }] });
   await act(async () => root.render(<ThemeProvider><OutputStatus /></ThemeProvider>));
-  await act(async () => { useSessionStore.setState({ activeSessionId: 'b' }); });
-  expect(read.mock.calls).toEqual([['s'], ['b']]);
+  await act(async () => {
+    const selected = useSessionStore.getState().setActiveSession('b');
+    expect(read.mock.calls).toEqual([['s'], ['b']]);
+    await selected;
+  });
   await act(async () => a.resolve({ success: false, error: 'stale failure' }));
   expect(container.textContent).toBe('loading');
   await act(async () => b.resolve({ success: true, data: [{ type: 'stdout', data: 'new' }] }));
@@ -164,8 +167,10 @@ it('keeps the second visit to A when the first read returns last', async () => {
   const first = useSessionStore.getState().sessions[0];
   useSessionStore.setState({ sessions: [first, { ...first, id: 'b' }] });
   await act(async () => root.render(<ThemeProvider><OutputStatus /></ThemeProvider>));
-  await act(async () => { useSessionStore.setState({ activeSessionId: 'b' }); });
-  await act(async () => { useSessionStore.setState({ activeSessionId: 's' }); });
+  await act(async () => {
+    const { setActiveSession } = useSessionStore.getState();
+    await Promise.all([setActiveSession('b'), setActiveSession('s')]);
+  });
   await act(async () => latest.resolve({ success: true, data: [{ type: 'stdout', data: 'current' }] }));
   await act(async () => old.resolve({ success: true, data: [{ type: 'stdout', data: 'stale' }] }));
   expect(useSessionStore.getState().getActiveSession()?.output).toEqual(['current']);
