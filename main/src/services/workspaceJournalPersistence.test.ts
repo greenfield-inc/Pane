@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceJournal } from './workspaceJournal';
 
 describe('durable PR event delivery', () => {
@@ -40,19 +40,17 @@ describe('durable PR event delivery', () => {
       });
       const status = { panelId: 'panel', sessionId: 'worker', state: 'working' };
       journal.send('panel:agentStatus', status);
-      rmSync(filePath); mkdirSync(filePath);
+      vi.spyOn(fs, 'writeSync').mockImplementationOnce(() => { throw new Error('disk failure'); });
       expect(() => journal.send('panel:agentStatus', { ...status, state: 'idle' })).toThrow();
       expect(journal.readySince('panel')).toBeUndefined();
-      rmSync(filePath, { recursive: true });
       journal.send('panel:agentStatus', { ...status, state: 'idle' });
       expect(journal.readAfter(0, { kinds: ['agent.ready'] }).entries).toHaveLength(1);
       const exit = { type: 'terminal:exit', source: { panelId: 'panel', sessionId: 'worker' }, data: { exitCode: 0 } };
-      rmSync(filePath); mkdirSync(filePath);
+      vi.spyOn(fs, 'writeSync').mockImplementationOnce(() => { throw new Error('disk failure'); });
       expect(() => journal.send('panel:event', exit)).toThrow();
-      rmSync(filePath, { recursive: true });
       journal.send('panel:event', exit);
       expect(journal.readAfter(0, { kinds: ['panel.exited'] }).entries).toHaveLength(1);
-    } finally { rmSync(directory, { recursive: true, force: true }); }
+    } finally { vi.restoreAllMocks(); rmSync(directory, { recursive: true, force: true }); }
   });
 
   it('reloads missing reports and blocked prompts with their output and screen lines', () => {
@@ -123,4 +121,187 @@ it('counts meaningful activity even when output filters hide it', () => {
   journal.appendPaneEntry('other', { kind: 'agent.report', source: 'agent' });
   journal.appendPaneEntry('worker', { kind: 'agent.idle', source: 'agent' });
   expect(journal.activityGeneration({ paneIds: ['worker'], kinds: ['agent.report'] })).toBe(1);
+});
+
+describe('append log', () => {
+  let directory: string;
+  let filePath: string;
+  let logPath: string;
+  beforeEach(() => {
+    directory = mkdtempSync(path.join(tmpdir(), 'pane-journal-log-'));
+    filePath = path.join(directory, 'journal.json');
+    logPath = `${filePath}.log`;
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const save = (journal: WorkspaceJournal, reason: string) => journal.appendPaneEntry('worker', { kind: 'agent.busy', source: 'agent', reason });
+  const saved = (journal: WorkspaceJournal) => journal.readAfter(0).entries.map(entry => `${entry.gen}:${entry.reason}`);
+  const reopened = () => saved(new WorkspaceJournal({ filePath }));
+  const snapshot = () => JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  /** A journal whose snapshot holds `1:a` and whose log holds the other reasons. */
+  const journalWith = (...reasons: string[]) => {
+    const journal = new WorkspaceJournal({ filePath });
+    for (const reason of ['a', ...reasons]) save(journal, reason);
+    return journal;
+  };
+  /** The next log write puts `keep` bytes (default: all) on disk, then fails. */
+  const failNextWrite = (keep?: number) => {
+    const write = fs.writeSync;
+    // SAFETY: the journal only calls the buffer form of writeSync, whose parameters these are.
+    vi.spyOn(fs, 'writeSync').mockImplementationOnce(((fd: number, data: Buffer, offset: number, length: number, position: number) => {
+      write(fd, data, offset, keep ?? length, position);
+      throw new Error('disk full');
+    }) as typeof fs.writeSync);
+  };
+  const failNextUndo = () => vi.spyOn(fs, 'ftruncateSync').mockImplementationOnce(() => { throw new Error('disk gone'); });
+
+  it('has an entry on disk before a listener or a waiter sees it, without rewriting the snapshot', async () => {
+    const journal = journalWith();
+    const before = fs.readFileSync(filePath, 'utf8');
+    const seen: string[][] = [];
+    journal.subscribe(() => seen.push(reopened()));
+    const wake = journal.waitAfter(1, {}, 1000).then(() => reopened());
+    save(journal, 'b');
+    expect(seen).toEqual([['1:a', '2:b']]);
+    expect(await wake).toEqual(['1:a', '2:b']);
+    expect(fs.readFileSync(filePath, 'utf8')).toBe(before);
+  });
+
+  it.each([['part of a line', 20], ['a whole line', undefined]])('undoes an append that failed after writing %s, and a retry succeeds', (_name, keep) => {
+    for (const reasons of [[], ['b']]) {
+      rmSync(logPath, { force: true });
+      rmSync(filePath, { force: true });
+      const journal = journalWith(...reasons);
+      const before = saved(journal);
+      const heard = vi.fn();
+      journal.subscribe(heard);
+      const size = reasons.length ? fs.statSync(logPath).size : 0;
+      failNextWrite(keep);
+      expect(() => save(journal, 'lost')).toThrow('disk full');
+      expect(heard).not.toHaveBeenCalled();
+      expect(journal.generation).toBe(before.length);
+      expect(fs.statSync(logPath).size).toBe(size);
+      expect(reopened()).toEqual(before);
+      save(journal, 'retry');
+      expect(reopened()).toEqual([...before, `${before.length + 1}:retry`]);
+    }
+  });
+
+  it('saves a full snapshot after an append that could not be undone', () => {
+    const journal = journalWith('b');
+    failNextWrite(20);
+    failNextUndo();
+    expect(() => save(journal, 'lost')).toThrow('disk full');
+    save(journal, 'c');
+    expect(snapshot().generation).toBe(3);
+    save(journal, 'd');
+    expect(reopened()).toEqual(['1:a', '2:b', '3:c', '4:d']);
+  });
+
+  it.each([
+    ['a GitHub commit without entries', (journal: WorkspaceJournal) => journal.commitGithubState({ head: 'new' }, [])],
+    ['dispose', (journal: WorkspaceJournal) => journal.dispose()],
+  ])('never brings back a failed entry left in the log after %s', (_name, finish) => {
+    const journal = journalWith();
+    failNextWrite();
+    failNextUndo();
+    expect(() => save(journal, 'lost')).toThrow('disk full');
+    finish(journal);
+    expect(reopened()).toEqual(['1:a']);
+  });
+
+  it('neither repeats nor loses entries when a crash leaves the old log beside a new snapshot', () => {
+    const journal = journalWith('b', 'c');
+    const oldLog = fs.readFileSync(logPath);
+    journal.commitGithubState({ head: 'new' }, []);
+    fs.writeFileSync(logPath, oldLog);
+    const next = new WorkspaceJournal({ filePath });
+    expect(saved(next)).toEqual(['1:a', '2:b', '3:c']);
+    expect(next.githubState).toEqual({ head: 'new' });
+    save(next, 'd');
+    expect(reopened()).toEqual(['1:a', '2:b', '3:c', '4:d']);
+  });
+
+  it('ignores a log whose snapshot is gone or was reset', () => {
+    journalWith('b');
+    const oldLog = fs.readFileSync(logPath);
+    rmSync(filePath);
+    const fresh = new WorkspaceJournal({ filePath });
+    expect(fresh.generation).toBe(0);
+    save(fresh, 'x');
+    fs.writeFileSync(logPath, oldLog); // The same generation, under another epoch.
+    expect(reopened()).toEqual(['1:x']);
+  });
+
+  it('ignores an unfinished last line and replaces it with the next entry', () => {
+    journalWith('b');
+    const [header, line] = fs.readFileSync(logPath, 'utf8').split('\n');
+    const unfinished = `${header}\n${line}\n${'x'.repeat(2000)}`;
+    fs.writeFileSync(logPath, unfinished);
+    const next = new WorkspaceJournal({ filePath });
+    expect(saved(next)).toEqual(['1:a', '2:b']);
+    expect(fs.readFileSync(logPath, 'utf8')).toBe(unfinished); // Loading writes nothing.
+    save(next, 'c');
+    expect(reopened()).toEqual(['1:a', '2:b', '3:c']);
+    expect(fs.readFileSync(logPath, 'utf8')).not.toContain('xx');
+  });
+
+  it('refuses a complete line it cannot read', () => {
+    journalWith('b');
+    fs.appendFileSync(logPath, '{"gen":3,"kind"\n');
+    expect(() => new WorkspaceJournal({ filePath })).toThrow(expect.objectContaining({ code: 'ERR_WATCH_JOURNAL_READ' }));
+  });
+
+  it('skips a retired kind in the log but counts its generation', () => {
+    journalWith('b');
+    fs.appendFileSync(logPath, `${JSON.stringify({ gen: 3, at: '2026-10-18T09:00:00.000Z', paneId: 'worker', paneName: 'worker', kind: 'panel.resumed', source: 'session' })}\n`);
+    const next = new WorkspaceJournal({ filePath });
+    expect(next.generation).toBe(3);
+    save(next, 'd');
+    expect(reopened()).toEqual(['1:a', '2:b', '4:d']);
+  });
+
+  it('keeps composer text out of the log, and the log private to its user', () => {
+    const journal = journalWith();
+    journal.appendPaneEntry('worker', { kind: 'agent.ready', source: 'agent', heldInput: 'my secret draft' });
+    expect(fs.readFileSync(logPath, 'utf8')).not.toContain('my secret draft');
+    expect(new WorkspaceJournal({ filePath }).readAfter(1, { includeHeldInputPresence: true }).entries).toMatchObject([{ heldInputPresent: true }]);
+    if (process.platform !== 'win32') expect(fs.statSync(logPath).mode & 0o777).toBe(0o600);
+  });
+
+  it('leaves everything in the snapshot after dispose, for an older Pane', () => {
+    const journal = journalWith('b', 'c');
+    journal.dispose();
+    expect(fs.existsSync(logPath)).toBe(false);
+    expect(snapshot()).toMatchObject({ epoch: journal.epoch, generation: 3, entries: [{ gen: 1 }, { gen: 2 }, { gen: 3 }] });
+    save(journal, 'late');
+    expect(snapshot().generation).toBe(4);
+  });
+
+  it('finishes dispose and keeps the log when the last snapshot fails', async () => {
+    const journal = journalWith('b');
+    const wake = journal.waitAfter(2, {}, 60_000);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('disk failure'); });
+    journal.dispose();
+    expect((await wake).timedOut).toBe(true);
+    expect(reopened()).toEqual(['1:a', '2:b']);
+  });
+
+  it('keeps capacity, dropped counts and the epoch across a restart, with a bounded log', () => {
+    const journal = new WorkspaceJournal({ filePath, capacity: 3 });
+    let longest = 0;
+    for (let i = 1; i <= 1200; i++) {
+      save(journal, 'x');
+      if (fs.existsSync(logPath)) longest = Math.max(longest, fs.statSync(logPath).size);
+    }
+    expect(longest).toBeLessThan(513 * 200); // 512 entries and the header, under 200 bytes each.
+    const next = new WorkspaceJournal({ filePath, capacity: 3 });
+    expect(next.epoch).toBe(journal.epoch);
+    expect(next.readAfter(0)).toEqual(journal.readAfter(0));
+    expect(next.readAfter(0)).toMatchObject({ generation: 1200, dropped: 1197, entries: [{ gen: 1198 }, { gen: 1199 }, { gen: 1200 }] });
+  });
 });

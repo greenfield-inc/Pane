@@ -106,6 +106,8 @@ export interface WorkspaceAgentStatus {
 export type WorkspaceAgentStatusListener = (status: WorkspaceAgentStatus) => void;
 
 const DEFAULT_CAPACITY = 4096;
+/** Entries the append log holds before the next one is saved by rewriting the snapshot. */
+const MAX_LOGGED_ENTRIES = 512;
 /**
  * Long enough that a prompt-like line flashing past in normal output never becomes
  * `agent.blocked`, short enough that a real question surfaces within seconds.
@@ -141,10 +143,18 @@ const EXPLICIT_ONLY_KINDS: readonly RunpaneWorkspaceEntryKind[] = [
 /** Kinds an older build wrote and this one no longer emits; a saved journal skips them instead of failing to load. */
 const RETIRED_KINDS: readonly string[] = ['panel.resumed', 'item.created', 'item.answered', 'session.created', 'session.archived', 'orchestrator.turn_ended'];
 const savedEntryKindSchema = boundary.object({ kind: boundary.string });
+const logHeaderSchema = boundary.object({ epoch: boundary.string, generation: boundary.number });
+const loggedGenerationSchema = boundary.object({ gen: boundary.number });
 
 function isRetiredEntry(entry: JsonValue): boolean {
   const kind = decodeOptionalBoundary(entry, savedEntryKindSchema)?.kind;
   return kind !== undefined && RETIRED_KINDS.includes(kind);
+}
+
+/** An entry as saved: composer text remains ephemeral; durable watches retain only its presence. */
+function savedEntry({ heldInput, ...entry }: RunpaneWorkspaceEntry): RunpaneWorkspaceEntry {
+  if (heldInput) entry.heldInputPresent = true;
+  return entry;
 }
 
 /** Kinds only a consumer that asks for them (by `kinds`, or a Session scope) receives, so older clients never see them. */
@@ -190,6 +200,12 @@ const panelExitEventSchema = boundary.object({
   }),
 });
 
+/**
+ * Saved as a complete snapshot (`filePath`) plus an append log beside it, so one entry costs one
+ * line. The log's first line names the snapshot it extends (epoch and generation), and a log that
+ * names any other snapshot is ignored. Every MAX_LOGGED_ENTRIES entries, on a GitHub commit and on
+ * dispose, a new snapshot takes the log's entries in.
+ */
 export class WorkspaceJournal implements PaneEventSink {
   epoch: string = randomUUID();
   githubState: JsonObject = {};
@@ -214,6 +230,14 @@ export class WorkspaceJournal implements PaneEventSink {
   private readonly resolvePanel?: WorkspaceJournalOptions['resolvePanel'];
   private readonly resolveSessionMembership?: WorkspaceJournalOptions['resolveSessionMembership'];
   private nextGeneration = 0;
+  /** Length of the log up to its last saved entry; 0 when it holds none, so the next one starts it over. */
+  private logBytes = 0;
+  private loggedEntries = 0;
+  /** Kept open between entries: opening a file to write can cost milliseconds on Windows (virus scans). */
+  private logFd?: number;
+  /** No snapshot to extend yet, or a failed append is still in the log. */
+  private needsSnapshot = true;
+  private disposed = false;
 
   constructor(options: WorkspaceJournalOptions = {}) {
     this.filePath = options.filePath;
@@ -229,10 +253,12 @@ export class WorkspaceJournal implements PaneEventSink {
           epoch: boundary.string, generation: boundary.number, githubState: boundary.jsonObject,
           entries: boundary.array(boundary.json),
         }));
-        const entries = decodeBoundary(saved.entries.filter((entry) => !isRetiredEntry(entry)), boundary.array(workspaceEntrySchema));
         this.epoch = saved.epoch;
         this.nextGeneration = saved.generation;
         this.githubState = saved.githubState;
+        this.needsSnapshot = false;
+        const logged = this.loadLog(`${this.filePath}.log`);
+        const entries = decodeBoundary([...saved.entries, ...logged].filter((entry) => !isRetiredEntry(entry)), boundary.array(workspaceEntrySchema));
         this.ring.push(...entries.slice(-this.capacity));
       } catch {
         throw new PaneError('ERR_WATCH_JOURNAL_READ', 'The saved watch journal could not be read. Watching did not start.', 'Restore workspace-journal.json from backup, or move it aside to explicitly reset watch cursors.');
@@ -256,20 +282,92 @@ export class WorkspaceJournal implements PaneEventSink {
     if (full.length) this.resolveWaiters(generation);
   }
 
+  /** Entries logged after the loaded snapshot. Reads only: another journal may be appending. */
+  private loadLog(logPath: string): JsonValue[] {
+    if (!fs.existsSync(logPath)) return [];
+    const bytes = fs.readFileSync(logPath);
+    // A last line without its newline was never acknowledged.
+    const length = bytes.lastIndexOf('\n') + 1;
+    const [header, ...lines] = bytes.toString('utf8', 0, length).split('\n').slice(0, -1);
+    if (!lines.length) return [];
+    const snapshot = decodeBoundary(JSON.parse(header), logHeaderSchema);
+    if (snapshot.epoch !== this.epoch || snapshot.generation !== this.nextGeneration) return [];
+    const entries = lines.map(line => decodeBoundary(JSON.parse(line), boundary.json));
+    this.nextGeneration = decodeBoundary(entries.at(-1), loggedGenerationSchema).gen;
+    this.logBytes = length;
+    this.loggedEntries = entries.length;
+    return entries;
+  }
+
+  /** Saves one entry as a line in the log, or throws with the log as it was. */
+  private appendToLog(logPath: string, entry: RunpaneWorkspaceEntry): void {
+    const header = this.logBytes ? '' : `${JSON.stringify({ epoch: this.epoch, generation: this.nextGeneration })}\n`;
+    const line = Buffer.from(`${header}${JSON.stringify(savedEntry(entry))}\n`);
+    try {
+      if (this.logFd === undefined) {
+        this.logFd = fs.openSync(logPath, this.logBytes ? 'r+' : 'w', 0o600);
+        // Drops an unfinished line that a crash left after the last saved entry.
+        if (this.logBytes) fs.ftruncateSync(this.logFd, this.logBytes);
+      }
+      for (let written = 0; written < line.length;) {
+        written += fs.writeSync(this.logFd, line, written, line.length - written, this.logBytes + written);
+      }
+    } catch (error) {
+      try {
+        if (this.logFd === undefined) throw error;
+        fs.ftruncateSync(this.logFd, this.logBytes);
+      } catch {
+        this.closeLog();
+        this.needsSnapshot = true;
+      }
+      throw error;
+    }
+    this.logBytes += line.length;
+    this.loggedEntries += 1;
+  }
+
+  private clearLog(logPath: string): void {
+    try {
+      if (this.logFd === undefined) fs.rmSync(logPath, { force: true });
+      else fs.ftruncateSync(this.logFd, 0);
+    } catch (error) {
+      this.closeLog();
+      throw error;
+    }
+  }
+
+  private closeLog(): void {
+    const fd = this.logFd;
+    this.logFd = undefined;
+    try {
+      if (fd !== undefined) fs.closeSync(fd);
+    } catch {
+      // Every saved line is already written.
+    }
+  }
+
   private persist(entries: RunpaneWorkspaceEntry[], generation: number, githubState = this.githubState): void {
     if (!this.filePath) return;
+    const logPath = `${this.filePath}.log`;
+    // Without saved entries, a leftover log could name this very generation: clear it first.
+    if (!this.logBytes) this.clearLog(logPath);
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
     const temporary = `${this.filePath}.tmp-${randomUUID()}`;
     try {
-      // Composer text remains ephemeral; durable watches retain only its presence.
-      const safeEntries = entries.map(({ heldInput, ...entry }) => {
-        if (heldInput) entry.heldInputPresent = true;
-        return entry;
-      });
-      fs.writeFileSync(temporary, JSON.stringify({ epoch: this.epoch, generation, githubState, entries: safeEntries }), { mode: 0o600 });
+      fs.writeFileSync(temporary, JSON.stringify({ epoch: this.epoch, generation, githubState, entries: entries.map(savedEntry) }), { mode: 0o600 });
       fs.renameSync(temporary, this.filePath);
     } finally {
       if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
+    }
+    const hadLog = this.logBytes > 0;
+    this.logBytes = 0;
+    this.loggedEntries = 0;
+    this.needsSnapshot = false;
+    if (!hadLog) return;
+    try {
+      this.clearLog(logPath);
+    } catch {
+      // It names an older snapshot, so loading ignores it and the next append starts it over.
     }
   }
 
@@ -517,6 +615,16 @@ export class WorkspaceJournal implements PaneEventSink {
       waiter.resolve({ ...this.readAfter(waiter.cursor, waiter.filter, waiter.limit), timedOut: true });
     }
     this.waiters.clear();
+    this.disposed = true;
+    if (!this.filePath) return;
+    this.closeLog();
+    try {
+      // An older Pane reads only the snapshot. A log without saved entries can hold only a failed one.
+      if (this.logBytes) this.persist(this.ring, this.nextGeneration);
+      else this.clearLog(`${this.filePath}.log`);
+    } catch (error) {
+      console.error('[WorkspaceJournal] Could not fold the append log into the snapshot; the next start reads both:', error);
+    }
   }
 
   private consumeAgentStatus(payload: AgentStatusPayload): void {
@@ -631,7 +739,11 @@ export class WorkspaceJournal implements PaneEventSink {
       gen: this.nextGeneration + 1,
       at: new Date(this.now()).toISOString(),
     };
-    this.persist([...this.ring, full].slice(-this.capacity), full.gen);
+    if (!this.filePath || this.needsSnapshot || this.disposed || this.loggedEntries >= MAX_LOGGED_ENTRIES) {
+      this.persist([...this.ring, full].slice(-this.capacity), full.gen);
+    } else {
+      this.appendToLog(`${this.filePath}.log`, full);
+    }
     this.nextGeneration = full.gen;
     this.ring.push(full);
     if (this.ring.length > this.capacity) this.ring.shift();
