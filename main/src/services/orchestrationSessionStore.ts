@@ -589,7 +589,7 @@ function sessionText(session: OrchestrationSessionRecord): string {
 const NO_FILE = 'none';
 
 /** What tells one saved version of a file from the next: each save is a new file, renamed into place. */
-function fileStamp(filePath: string): string {
+export function fileStamp(filePath: string): string {
   const stat = fs.statSync(filePath, { bigint: true, throwIfNoEntry: false });
   return stat ? `${stat.ino}:${stat.mtimeNs}:${stat.size}` : NO_FILE;
 }
