@@ -148,20 +148,20 @@ they do not launch Electron or use a Pane data directory. Install Chromium with
 ### Native modules
 
 `better-sqlite3-multiple-ciphers` is compiled for one runtime at a time.
-Vitest runs on Node and the app runs on Electron, so switch between them:
+Vitest runs on Node and the app runs on Electron. Switch runtimes from the repository root.
 
 ```bash
-pnpm rebuild better-sqlite3-multiple-ciphers  # before main unit tests
-pnpm electron:rebuild                         # before running the app again
+pnpm node:rebuild      # before main unit tests
+pnpm electron:rebuild  # before running the app again
 ```
 
-`pnpm run setup` leaves the module built for Electron, so run the `pnpm rebuild`
-before your first main test run. It downloads a ready build; `npm rebuild`
-often compiles one from source instead. `pnpm dev` rebuilds for Electron only on its
-first run or after `package.json` changes; it doesn't notice a `pnpm rebuild`, so
-run `pnpm electron:rebuild` yourself before starting the app again. A batch of
-main tests failing with `NODE_MODULE_VERSION` means the module is built for the
-wrong runtime, not that your change broke something.
+`pnpm run setup` leaves SQLite built for Electron. Before the first main test
+run, use `pnpm node:rebuild` to run the SQLite package's install script directly.
+It uses a prebuilt binary when available and compiles from source otherwise.
+You can run more tests until you switch back. Run `pnpm electron:rebuild` before
+starting the app again because `pnpm dev` checks native modules only on its first
+run or after `package.json` changes. A `NODE_MODULE_VERSION` error means the
+installed binary belongs to a different runtime.
 
 The build for Electron is compiled from source, because none can be downloaded
 for this Electron version. That takes minutes, so it happens once per computer:
@@ -538,8 +538,7 @@ Thank you for contributing to Pane! 🎉
 `pnpm electron:rebuild` uses `--only better-sqlite3-multiple-ciphers` to avoid
 rebuilding unrelated transitive modules such as `msgpackr-extract`.
 `@lydell/node-pty` uses prebuilt N-API binaries and needs no Electron rebuild.
-The rebuild targets the host architecture. Use `pnpm rebuild
-better-sqlite3-multiple-ciphers` for Node tests, then `pnpm electron:rebuild`
-before running Electron again; only one ABI can be installed at a time.
+The rebuild targets the host architecture. See [Native modules](#native-modules)
+for switching between Node and Electron.
 
 For native update/reconnect QA, set `PANE_DISABLE_OS_INTEGRATION=1` as well as an isolated `PANE_DIR` and `--user-data-dir`. This disables login-item, URL-protocol, MCP-registration, and managed home-skill writes (including removal when the setting is off). It does not stop Tailscale discovery: a test build on a Mac with Tailscale still lists and probes your real machines unless `PANE_DISABLE_TAILSCALE=1` is set too, which makes the app and both `runpane` CLIs (npm and Python) find no Tailscale (`tests/isolatedPane.ts` sets both). Use an isolated app/install target; it does not make a real user installation a safe test target. Close every test app and supervisor after collecting evidence.
