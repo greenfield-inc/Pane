@@ -176,7 +176,9 @@ A new Electron or SQLite version, or other compiler flags, get their own copy.
 pnpm typecheck
 pnpm lint
 pnpm --filter frontend test
+pnpm node:rebuild
 pnpm --filter main exec vitest run
+pnpm electron:rebuild
 pnpm test:ci:minimal
 ```
 
