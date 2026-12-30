@@ -18,6 +18,8 @@ export interface ClipboardContent {
 }
 
 export interface TerminalPasteTarget {
+  /** A new terminal learns the program's paste mode from its first snapshot. */
+  whenModesReady?(send: () => void): void;
   /** xterm's paste: wraps the text in bracketed-paste markers when the program asked for them. */
   paste(text: string): void;
   /** Raw input to the PTY. */
@@ -173,7 +175,11 @@ export async function pasteIntoTerminal(content: ClipboardContent, target: Termi
  * paste as one "[Pasted text]" badge only when the markers arrive (#1222).
  */
 export function pasteTextIntoTerminal(text: string, target: TerminalPasteTarget): void {
-  const typeAsLines = target.isCliPanel() && !target.isTuiActive() && !target.isBracketedPaste() && /[\r\n]/.test(text);
-  if (typeAsLines) target.sendInput(toAgentPasteInput(text));
-  else target.paste(text);
+  const send = () => {
+    const typeAsLines = target.isCliPanel() && !target.isTuiActive() && !target.isBracketedPaste() && /[\r\n]/.test(text);
+    if (typeAsLines) target.sendInput(toAgentPasteInput(text));
+    else target.paste(text);
+  };
+  if (target.whenModesReady) target.whenModesReady(send);
+  else send();
 }

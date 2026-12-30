@@ -522,6 +522,23 @@ test('session remount retains full recovery', async ({ page }) => {
   expect(new Set(reports.map(call => call.args[1]))).toEqual(new Set([columns]));
 });
 
+test('a remount that stays narrow restores its history on the first usable resize', async ({ page }) => {
+  const { panel } = await bootFixture(page);
+  await page.getByRole('button', { name: otherSession.name, exact: true }).click();
+  await expect(panel).toHaveCount(0);
+  const narrow = await page.addStyleTag({ content: '[data-terminal-panel-id="blur-primary"] { width: 64px !important; }' });
+  await pauseClock(page);
+  await page.getByRole('button', { name: session.name, exact: true }).click();
+  await expect(panel.locator('.xterm-screen')).toBeAttached();
+  await advanceActivation(page);
+  const mask = panel.getByTestId('terminal-activation-mask');
+  await expect(mask).toBeVisible();
+  await narrow.evaluate(style => style.remove());
+  await advanceActivation(page);
+  await expect(mask).toHaveCount(0);
+  expect((await readSnapshot(panel)).lines).toContain('primary-79');
+});
+
 test('an unchanged remount snapshot keeps text selected during the delayed read', async ({ page }) => {
   const { panel } = await bootFixture(page);
   await page.getByRole('button', { name: otherSession.name, exact: true }).click();
@@ -574,21 +591,32 @@ test('a terminal that prints as you come back stays on the same lines', async ({
   await page.getByRole('button', { name: otherSession.name, exact: true }).click();
   await expect(page.getByRole('tabpanel', { name: otherPanel.title }).getByTestId('terminal-activation-mask')).toHaveCount(0);
   // Coming back replays the terminal more than once; eight more lines came in each time.
+  await pauseClock(page);
   await page.evaluate(panelId => {
     const invoke = window.electronAPI.invoke;
     let printed = '';
     window.electronAPI.invoke = async (channel, ...args) => {
       const answer = await invoke(channel, ...args);
       if (channel !== 'terminal:getState' || args[0] !== panelId) return answer;
+      if (printed && !window.__resumeTerminalRequest) {
+        await new Promise<void>(resolve => { window.__resumeTerminalRequest = resolve; });
+      }
       printed += Array.from({ length: 8 }, (_, line) => `printed-${printed.length}-${line}\r\n`).join('');
       return { ...answer, scrollbackBuffer: answer.scrollbackBuffer + printed };
     };
   }, primaryPanel.id);
   await page.getByRole('button', { name: session.name, exact: true }).click();
+  await expect(panel.locator('.xterm-screen')).toBeAttached();
+  await advanceActivation(page);
+  expect(await page.evaluate(() => window.__resumeTerminalRequest !== undefined)).toBe(true);
+  await expect(panel.getByTestId('terminal-activation-mask')).toBeVisible();
+  await page.evaluate(() => { window.__resumeTerminalRequest?.(); });
+  await advanceActivation(page);
+  await expect(panel.getByTestId('terminal-activation-mask')).toHaveCount(0);
   await expect.poll(async () => (await readSnapshot(panel)).lines.filter(line => line.startsWith('printed-')).length).toBeGreaterThanOrEqual(16);
   await expect.poll(async () => { const now = await readSnapshot(panel); return now.lines[now.viewportY]; }).toBe(topRow);
   // It stays there.
-  await page.waitForTimeout(600);
+  await page.clock.runFor(600);
   const after = await readSnapshot(panel);
   expect(after.lines[after.viewportY]).toBe(topRow);
 });

@@ -75,8 +75,7 @@ interface DropdownPosition {
   y: number;
 }
 
-// Hold the mask this long past ready so the terminal underneath finishes
-// painting, and the activation's delayed refresh starts, before it is revealed.
+// Leave the mask over the final paint while the compositor presents it.
 const TERMINAL_OVERLAY_LINGER_MS = 150;
 const TERMINAL_LOADING_TIMEOUT_MS = 30_000;
 
@@ -274,6 +273,8 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   const pendingReplayWritesRef = useRef(0);
   // A hidden or quickly closed mount may have received only the tail of a running shell.
   const restoredRef = useRef(false);
+  // A paste needs the program's restored modes. Keep any following keys behind it.
+  const pendingInputRef = useRef<Array<() => void>>([]);
   // Unicode 11 widths and the inline-image protocols, shared with every other
   // renderer of the same PTY. See `terminalCapabilities`.
   const capabilitiesRef = useRef<LoadedTerminalCapabilities | null>(null);
@@ -334,6 +335,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   // Do not remove it from the retained triggers without an offline repro of
   // the renderer-swap artifacts.
   const needsFullActivationRefreshRef = useRef(true);
+  const resumeActivationRef = useRef<(() => void) | null>(null);
   // Fast activation is only safe after this exact mounted xterm has completed a
   // full refresh and has remained on the ungated performance-mode output path.
   // A fresh mount starts false so it cannot skip its initial reset/replay.
@@ -369,6 +371,10 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   const dictation = usePanelDictation(panel.id, false);
   /** Input that Pane sends itself, past the terminal's own: the @ picker still has to know what is on the line. */
   const sendOwnInput = useCallback((data: string) => {
+    if (pendingInputRef.current.length) {
+      pendingInputRef.current.push(() => sendOwnInput(data));
+      return;
+    }
     interceptorRef.current?.noteSentByPane(data);
     sendTerminalInput(panel.id, data);
   }, [panel.id]);
@@ -522,8 +528,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       setMaskFading(true);
       fadeTimer = setTimeout(finish, REVEAL_MS);
     };
-    // The mask lingers past ready (a skeleton's hold counts toward it), so the
-    // activation's delayed full refresh starts behind it, then lifts or fades.
+    // A skeleton's hold counts toward the linger.
     const linger = Math.max(0, readyAt.current + TERMINAL_OVERLAY_LINGER_MS - performance.now());
     const lingerTimer = setTimeout(lift, linger);
     return () => { clearTimeout(lingerTimer); clearTimeout(fadeTimer); };
@@ -991,6 +996,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       const left = terminalPlace(panel.id) ?? (scrollSnapshot.wasNearBottom ? undefined : placeOf(terminal));
       const restoreScrollPosition = () => {
         restoredRef.current = true;
+        for (const send of pendingInputRef.current.splice(0)) send();
         forgetTerminalPlace(panel.id);
         if (left && terminal.buffer.active.type === 'normal') {
           terminal.scrollToLine(lineOfPlace(terminal, left));
@@ -1383,6 +1389,10 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
         const initialFontFamily = buildTerminalFontFamily(terminalFontFamily);
         // Pasting, from the paste key and from a browser paste event alike (terminalPaste.ts).
         const pasteTarget: TerminalPasteTarget = {
+          whenModesReady: send => {
+            if (restoredRef.current) send();
+            else pendingInputRef.current.push(send);
+          },
           paste: text => terminal?.paste(text),
           sendInput: sendOwnInput,
           pasteFiles: files => pasteFilesRef.current?.(files),
@@ -1733,6 +1743,10 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
 
           const resizeIfNeeded = () => {
             if (disposed || !terminal || !fitAddon) return;
+            if (resumeActivationRef.current) {
+              resumeActivationRef.current();
+              return;
+            }
             // Showing a kept tab also wakes the observer. Its activation already reported this grid.
             if (hotActivationEligibleRef.current && !claimSizeRef.current
               && !sizeOwnerRef.current && !isReadOnlyHost() && gridFits(terminal, fitAddon)) return;
@@ -1853,6 +1867,10 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
 
           // Handle terminal input — route through interceptor first
           const handleInput = (data: string) => {
+            if (pendingInputRef.current.length) {
+              pendingInputRef.current.push(() => handleInput(data));
+              return;
+            }
             if (data === '\r' && isCliPanelRef.current) startSendPrompt(panel.id);
             // Skip interception for AltGr-produced @ (e.g. German keyboard)
             if (skipNextInterceptRef.current) {
@@ -1912,6 +1930,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       disposed = true;
       // Initialization can still be waiting for the first paint.
       pasteListeners.abort();
+      pendingInputRef.current = [];
       pasteFilesRef.current = null;
       pasteTextRef.current = null;
       if (toastClearTimer) clearTimeout(toastClearTimer);
@@ -2074,7 +2093,6 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let delayedRefreshTimer: ReturnType<typeof setTimeout> | null = null;
-    let hideOverlayTimer: ReturnType<typeof setTimeout> | null = null;
 
     const focusAfterActivation = () => {
       if (!autoFocus || findBarHasFocus(panel.id)) return;
@@ -2095,14 +2113,12 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
         return;
       }
 
-      // Never settled at a viable size — bail; the ResizeObserver finishes the job
-      // once layout settles. Leave the ref armed so the next activation retries full.
+      // Keep this activation's mask and first fit pending until the observer sees a usable width.
       if (containerWidth < MIN_VIABLE_RECT_PX) {
-        forwardToMainLog('warn', `[TerminalPanel] Activation refresh bailed for panel ${panel.id}: container ${containerWidth}px`);
-        releaseMask();
-        if (fullRefresh) focusAfterActivation();
+        resumeActivationRef.current = fitAndRefresh;
         return;
       }
+      resumeActivationRef.current = null;
 
       void document.fonts.ready.then(async () => {
         if (cancelled || !fitAddonRef.current || !xtermRef.current) return;
@@ -2111,13 +2127,10 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
         forwardToMainLog('info', `[TerminalPanel] Activation depth for panel ${panel.id}: ${depth}`);
 
         if (fullRefresh) {
-          // Consume the flag only when the full refresh actually executes, so a
-          // bail or an activate-then-blur cancellation leaves it armed.
-          needsFullActivationRefreshRef.current = false;
           await handleRefreshTerminal(activation);
           if (cancelled) return;
+          needsFullActivationRefreshRef.current = !restoredRef.current;
           hotActivationEligibleRef.current = restoredRef.current && !useBatterySaverTerminalVisibility;
-          if (!restoredRef.current) needsFullActivationRefreshRef.current = true;
         } else if (hotActivation) {
           await reconcileHot(false);
         } else {
@@ -2130,6 +2143,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
 
         if (fullRefresh || hotActivation) focusAfterActivation();
 
+        // Check the settled screen at the end of the full activation's paint hold.
         delayedRefreshTimer = setTimeout(() => {
           void (async () => {
             if (cancelled || !fitAddonRef.current || !xtermRef.current || !terminalRef.current) return;
@@ -2139,21 +2153,12 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
               activation.normal = undefined;
             } else if (hotActivation) await reconcileHot(true);
             else repaintTerminal();
-            if (!hotActivation) return;
+            if (!masked) return;
             await waitForNextPaint();
             if (cancelled) return;
-            // The overlay lingers through the final paint.
             releaseMask();
           })();
-        }, REFOCUS_DELAYED_REFRESH_MS);
-
-        if (fullRefresh) {
-          // Full refresh keeps the historical mask timing. Hot activation keeps
-          // the mask through its delayed fit/reconcile/refresh backstop above.
-          hideOverlayTimer = setTimeout(() => {
-            if (!cancelled) releaseMask();
-          }, TERMINAL_ACTIVATION_MASK_AFTER_PAINT_MS);
-        }
+        }, fullRefresh ? TERMINAL_ACTIVATION_MASK_AFTER_PAINT_MS : REFOCUS_DELAYED_REFRESH_MS);
       });
     };
 
@@ -2164,7 +2169,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       cancelAnimationFrame(animationFrame);
       if (retryTimer) clearTimeout(retryTimer);
       if (delayedRefreshTimer) clearTimeout(delayedRefreshTimer);
-      if (hideOverlayTimer) clearTimeout(hideOverlayTimer);
+      resumeActivationRef.current = null;
       releaseMask();
     };
   }, [activationVisible, panelVisible, useBatterySaverTerminalVisibility, panel.id, panel.sessionId, isInitialized, autoFocus, handleRefreshTerminal, handleManualRefresh, reconcileMountedTerminal, repaintTerminal, forwardToMainLog, refreshMask]);
