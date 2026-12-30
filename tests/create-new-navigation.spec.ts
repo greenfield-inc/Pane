@@ -558,6 +558,16 @@ test.describe('while the Pane is being set up', () => {
   });
 });
 
+test('Send opens and saves the new Session before the first list arrives', async ({ page }) => {
+  await openApp(page, { lateSessions: true });
+  await writeSession(page);
+  await send(page).click();
+  await expect(sessionRow(page, 'created-session-1')).toHaveAttribute('aria-current', 'page');
+  await expect.poll(() => host(page, controls => controls.getOrchestrationSelectedSessionId())).toBe('created-session-1');
+  await host(page, controls => controls.releaseOrchestrationLists());
+  await expectOnSession(page, 'created-session-1');
+});
+
 test.describe('what the app moves by itself leaves New open', () => {
   test('the Session list landing', async ({ page }) => {
     await openApp(page, { lateSessions: true });
