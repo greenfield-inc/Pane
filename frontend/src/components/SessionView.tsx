@@ -16,6 +16,7 @@ import { PaneChatView } from './PaneChatView';
 import { SshView } from './SshView';
 import { SetTrackingBranchDialog } from './session/SetTrackingBranchDialog';
 import { LiveRegion } from './ui/LiveRegion';
+import { Button } from './ui/Button';
 import '@xterm/xterm/css/xterm.css';
 import { useSessionView } from '../hooks/useSessionView';
 import { DetailPanel } from './DetailPanel';
@@ -74,7 +75,7 @@ import { useChatAgents } from '../stores/chatAgentsStore';
 import { menuChatAgents } from '../../../shared/chatAgentMenu';
 import { requestOpenSettings } from '../utils/openSettings';
 import { visibleAgentPresets } from '../utils/agentPresets';
-import { refreshProjects, useProjects } from '../hooks/useProjects';
+import { refreshProjects, useProjectList } from '../hooks/useProjects';
 import { devLog, renderLog } from '../utils/console';
 import { isChatTabsEnabled, isMissionControlEnabled, isProfilesEnabled, isTodosEnabled, useConfigStore } from '../stores/configStore';
 import { leaveTodos } from './todos/todosNavigation';
@@ -108,6 +109,13 @@ function isInspectorPanelType(type: ToolPanel['type']): boolean {
   return type === 'explorer' || type === 'diff';
 }
 
+function LoadFailure({ message, retry }: { message: string; retry: () => void }) {
+  return <div className="p-6 text-text-secondary">
+    <p role="alert">{message}</p>
+    <Button type="button" size="sm" className="mt-3" onClick={retry}>Retry</Button>
+  </div>;
+}
+
 export const SessionView = memo(() => {
   const activeView = useNavigationStore(state => state.activeView);
   const activeProjectId = useNavigationStore(state => state.activeProjectId);
@@ -118,7 +126,7 @@ export const SessionView = memo(() => {
   useEffect(() => {
     projectViewShownRef.current = projectViewShown;
   }, [projectViewShown]);
-  const projects = useProjects();
+  const { projects, error: projectError } = useProjectList();
   const projectData = activeView === 'project' ? projects?.find(project => project.id === activeProjectId) : undefined;
   const [showSetTrackingDialog, setShowSetTrackingDialog] = useState(false);
   const [remoteBranches, setRemoteBranches] = useState<string[]>([]);
@@ -1801,7 +1809,7 @@ export const SessionView = memo(() => {
   // The tab the Pane's stage showed last; a revisited terminal there makes the Pane's skeleton quiet.
   const stagePanelId = usePanelStore(state => (selectedPaneId ? state.activePanels[selectedPaneId] : undefined));
   // The project view's skeleton waits 150 ms, stays 300 ms once shown, then the view fades in.
-  const projectHold = useSkeletonHold(activeView === 'project' && Boolean(activeProjectId) && !projectData);
+  const projectHold = useSkeletonHold(projectViewShown && !projectData && !projectError);
 
   // Live grid of every agent pane — spans all projects.
   if (activeView === 'mission-control' && missionControlEnabled) {
@@ -1810,6 +1818,7 @@ export const SessionView = memo(() => {
 
   // Show project view if navigation is set to project
   if (activeView === 'project' && activeProjectId) {
+    if (!projectData && projectError) return <LoadFailure message={projectError} retry={refreshProjects} />;
     if (!projectData || projectHold.holding) {
       // ProjectView's own shape: its tab bar over the primary checkout's terminal.
       return (
@@ -1864,11 +1873,10 @@ export const SessionView = memo(() => {
   const loadError = selectionError ?? (ownsPanelLoad ? panelLoad?.error : null);
   const paneLoading = selectedPaneId && (!activeSession || !ownsPanelLoad || loadError)
     ? <div className="flex flex-1 flex-col bg-bg-primary">
-      {loadError ? <div className="p-6 text-text-secondary"><p role="alert">{loadError}</p>
-        <button type="button" className="mt-3 rounded bg-surface-secondary px-3 py-2 text-text-primary" onClick={() => {
-          if (selectionError) void useSessionStore.getState().setActiveSession(selectedPaneId);
-          else { setPanelLoad(null); setPanelRetry(value => value + 1); }
-        }}>Retry</button></div> : <PaneWorkspaceSkeleton name={activeSession?.name ?? selectedPaneId} swapped={layoutSwapped && !immersiveMode}
+      {loadError ? <LoadFailure message={loadError} retry={() => {
+        if (selectionError) void useSessionStore.getState().setActiveSession(selectedPaneId);
+        else { setPanelLoad(null); setPanelRetry(value => value + 1); }
+      }} /> : <PaneWorkspaceSkeleton name={activeSession?.name ?? selectedPaneId} swapped={layoutSwapped && !immersiveMode}
           dockHeight={immersiveMode ? 0 : isTerminalCollapsed ? 32 : terminalResize.renderedPx || terminalResize.effectivePx}
           inspectorWidth={detailVisible && !immersiveMode ? detailResize.renderedPx || detailResize.effectivePx : 0}
           railWidth={rightTerminalResize.renderedPx || rightTerminalResize.effectivePx}

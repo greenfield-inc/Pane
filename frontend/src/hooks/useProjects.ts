@@ -1,20 +1,21 @@
 import { useSyncExternalStore } from 'react';
 import type { Project } from '../types/project';
 import { API } from '../utils/api';
+import { ipcErrorMessage } from '../utils/ipcErrorMessage';
 
 // The window has one project list. Home distinguishes the first read from an empty list.
 export const EMPTY_PROJECTS: Project[] = [];
-let projects: Project[] | null = null;
+let list: { projects: Project[] | null; error?: string } = { projects: null };
 let revision = 0;
 const listeners = new Set<() => void>();
 
 export function currentProjects() {
-  return projects;
+  return list.projects;
 }
 
-function publish(next: Project[] | null) {
+function publish(projects: Project[] | null, error?: string) {
   revision += 1;
-  projects = next;
+  list = { projects, error };
   listeners.forEach(listener => listener());
 }
 
@@ -23,19 +24,22 @@ export function clearProjects() {
 }
 
 export function updateProjects(update: (rows: Project[]) => Project[]) {
-  publish(update(projects ?? []));
+  publish(update(list.projects ?? []));
 }
 
 export async function refreshProjects() {
+  if (list.error) publish(list.projects);
   const request = ++revision;
   // A restore emits both project events in one turn. Read once, after the last one.
   await Promise.resolve();
   if (request !== revision) return;
   try {
     const result = await API.projects.getAll();
-    if (request === revision && result.success && result.data) publish(result.data);
+    if (request !== revision) return;
+    if (!result.success || !result.data) throw new Error(result.error);
+    publish(result.data);
   } catch (error) {
-    if (request === revision) console.error('Failed to load projects', error);
+    if (request === revision) publish(list.projects, ipcErrorMessage(error, 'Pane could not load the projects.'));
   }
 }
 
@@ -57,4 +61,9 @@ function subscribe(listener: () => void) {
 
 export function useProjects() {
   return useSyncExternalStore(subscribe, currentProjects, currentProjects);
+}
+
+const snapshot = () => list;
+export function useProjectList() {
+  return useSyncExternalStore(subscribe, snapshot, snapshot);
 }

@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SessionPanelLayout, ToolPanel } from '../../../shared/types/panels';
 import { ThemeProvider } from '../contexts/ThemeContext';
 import { useConfigStore } from '../stores/configStore';
+import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useSessionView } from '../hooks/useSessionView';
 import { clearProjects, useProjects } from '../hooks/useProjects';
@@ -125,6 +126,24 @@ it('shares one project read across views and ignores older settings and hosts', 
   expect(answer).toHaveLength(4);
   await act(async () => answer[3]('Incoming'));
   expect(container.textContent).toBe('IncomingIncoming');
+});
+
+it('lets a project retry the first shared read when the host failed', async () => {
+  const getAll = vi.spyOn(API.projects, 'getAll')
+    .mockResolvedValueOnce({ success: false, error: 'Host disconnected' })
+    .mockResolvedValueOnce({ success: true, data: [{ id: 1, name: 'Shop' }] });
+  useNavigationStore.getState().navigateToProject(1);
+  try {
+    await act(async () => root.render(<ThemeProvider><SessionView /><ProjectName /></ThemeProvider>));
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Host disconnected');
+    const retry = [...container.querySelectorAll('button')].find(button => button.textContent === 'Retry');
+    await act(async () => retry?.click());
+    expect(getAll).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('output')?.textContent).toBe('Shop');
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    act(() => useNavigationStore.getState().navigateToSessions());
+  }
 });
 
 function OutputStatus() {
