@@ -3,7 +3,6 @@ import { useSessionStore } from '../stores/sessionStore';
 import { usePanelStore } from '../stores/panelStore';
 import { currentProjects } from './useProjects';
 import { useConfigStore } from '../stores/configStore';
-import { ToolPanel } from '../../../shared/types/panels';
 import type { AgentState } from '../../../shared/types/agentStatus';
 import { isDesktopAlertHandedOff } from './desktopAlertHandoff';
 import { countsAsWaiting, useNotifyStore } from '../stores/notifyStore';
@@ -57,6 +56,25 @@ function playBeep(): void {
   } catch (error) {
     console.warn('Could not play notification sound:', error);
   }
+}
+
+function findPanelContext(panelId: string) {
+  for (const [sessionId, panels] of Object.entries(usePanelStore.getState().panels)) {
+    const panel = panels.find(p => p.id === panelId);
+    if (!panel) continue;
+    const session = useSessionStore.getState().sessions.find(s => s.id === sessionId);
+    if (!session) return null;
+    const projectName = session.projectId
+      ? currentProjects()?.find(project => project.id === session.projectId)?.name
+      : undefined;
+    return {
+      session,
+      panelTarget: { paneId: session.id, panelId },
+      panelName: panel.title || 'Terminal',
+      body: projectName ? `${session.name} · ${projectName}` : session.name,
+    };
+  }
+  return null;
 }
 
 export function useNotifications() {
@@ -176,35 +194,6 @@ export function useNotifications() {
   ) => {
     fireNotification(title, body, icon, tag);
   }, [fireNotification]);
-
-  /** Resolve a panel to its session + display names, or null when unknown. */
-  function findPanelContext(panelId: string) {
-    const panelStoreState = usePanelStore.getState();
-    let foundSessionId: string | undefined;
-    let foundPanel: ToolPanel | undefined;
-    for (const [sessionId, panels] of Object.entries(panelStoreState.panels)) {
-      const panel = panels.find((p) => p.id === panelId);
-      if (panel) {
-        foundSessionId = sessionId;
-        foundPanel = panel;
-        break;
-      }
-    }
-    if (!foundSessionId || !foundPanel) return null;
-
-    const session = useSessionStore.getState().sessions.find((s) => s.id === foundSessionId);
-    if (!session) return null;
-
-    const projectName = session.projectId
-      ? currentProjects()?.find(project => project.id === session.projectId)?.name ?? ''
-      : '';
-    return {
-      session,
-      panelTarget: { paneId: session.id, panelId },
-      panelName: foundPanel.title || 'Terminal',
-      body: projectName ? `${session.name} · ${projectName}` : session.name,
-    };
-  }
 
   function maybeNotifyPanelIdle(panelId: string) {
     const currentSettings = settingsRef.current;
