@@ -518,10 +518,9 @@ test('an unchanged remount snapshot keeps text selected during the delayed read'
   await pauseClock(page);
   await page.evaluate(panelId => {
     const invoke = window.electronAPI.invoke;
-    let delayed = false;
+    let reads = 0;
     window.electronAPI.invoke = async (channel, ...args) => {
-      if (channel === 'console:log' && JSON.stringify(args).includes(`Delayed activation refresh for panel ${panelId}`)) delayed = true;
-      if (channel === 'terminal:getState' && args[0] === panelId && delayed) {
+      if (channel === 'terminal:getState' && args[0] === panelId && ++reads === 2) {
         await new Promise<void>(resolve => { window.__resumeTerminalRequest = resolve; });
       }
       return invoke(channel, ...args);
