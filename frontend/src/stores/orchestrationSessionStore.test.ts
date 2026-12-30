@@ -573,6 +573,7 @@ describe('creating a Session', () => {
     const store = await setup();
     vi.stubGlobal('window', { electronAPI: { orchestrationSessions: { select, list, create } } });
     list.mockResolvedValue(listed('new', 'a', 'b'));
+    select.mockImplementation(({ sessionId }: { sessionId: string }) => Promise.resolve(listed(sessionId, 'a', 'b')));
     const reply = deferred<ReturnType<typeof made>>();
     create.mockReturnValueOnce(reply.promise);
     return { store, reply };
@@ -583,12 +584,43 @@ describe('creating a Session', () => {
     store.setState({ selectionError: 'B could not be opened', cursorSessionId: 'b', quietSessionId: 'a' });
     const done = store.getState().create({ name: 'New' });
     reply.resolve(made('new'));
-    await done;
+    expect(await done).toMatchObject({ kind: 'opened' });
+    expect(select).toHaveBeenCalledWith({ sessionId: 'new' });
     expect(store.getState()).toMatchObject({
       selectedSessionId: 'new', selectionRevision: 1, selectionVisits: { new: 1 }, selectionError: null, cursorSessionId: undefined, quietSessionId: undefined,
     });
     // The page that asked for it reads this as its own doing, not as the person moving on.
     expect(store.getState().personSelections).toBe(0);
+  });
+
+  it('keeps the new row when a click during Send returns an older list', async () => {
+    const { store, reply } = await creating();
+    const click = deferred<ReturnType<typeof listed>>();
+    select.mockReturnValueOnce(click.promise);
+    const sending = store.getState().create({ name: 'New' });
+    const selecting = store.getState().select({ sessionId: 'b' });
+    reply.resolve(made('new'));
+    const result = await sending;
+    click.resolve(listed('b', 'a'));
+    await selecting;
+    expect(store.getState().sessions.map(session => session.id)).toContain('new');
+    expect(store.getState().selectedSessionId).toBe('b');
+    expect(result.kind).toBe('listed');
+    expect(select).toHaveBeenCalledExactlyOnceWith({ sessionId: 'b' });
+  });
+
+  it('opens Send when an earlier machine press finishes restoring under New', async () => {
+    const { store, reply } = await creating();
+    store.getState().landOn('b');
+    store.getState().invalidateHost();
+    list.mockResolvedValueOnce(listed('a', 'b'));
+    const sending = store.getState().create({ name: 'New' });
+    await store.getState().refresh({ adoptServerSelection: true });
+    expect(store.getState().selectedSessionId).toBe('b');
+    reply.resolve(made('new'));
+    await sending;
+    expect(store.getState().selectedSessionId).toBe('new');
+    expect(select).toHaveBeenCalledExactlyOnceWith({ sessionId: 'new' });
   });
 
   it('keeps it through a list, a rename and an automatic select that were already on their way', async () => {
@@ -648,7 +680,8 @@ describe('creating a Session', () => {
     const done = store.getState().create({ name: 'New' });
     store.getState().invalidateHost();
     reply.resolve(made('new'));
-    await done;
+    expect(await done).toMatchObject({ kind: 'host-changed' });
+    expect(select).not.toHaveBeenCalled();
     expect(store.getState()).toMatchObject({ sessions: [], selectedSessionId: undefined });
   });
 });

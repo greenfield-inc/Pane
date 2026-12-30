@@ -3,6 +3,8 @@ import { isReadOnlyHost, useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { useActiveMachineStore } from '../stores/activeMachineStore';
 import { clearSidebarRowSelection } from '../hooks/useRowSelection';
 import { NewDialog } from './NewDialog';
+import { dropSessionCursor } from '../services/sessionCursor';
+import { cancelRemoteEngage } from '../services/remoteEngage';
 import { onOpenNewDialogRequest } from '../utils/openNewDialog';
 import { onOpenNewPaneRequest, onOpenNewSessionRequest } from '../utils/openNewSession';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
@@ -405,6 +407,9 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
   const [newDialogRequest, setNewDialogRequest] = useState(0);
   /** Every way into New says what it asks for, so nothing is left over from the last time it was open. */
   const openNew = useCallback(({ mode, projectId }: { mode?: 'session' | 'pane'; projectId?: number } = {}) => {
+    // Focusing To would otherwise settle the previous sidebar preview underneath New.
+    cancelRemoteEngage();
+    dropSessionCursor();
     clearSidebarRowSelection();
     setNewDialogMode(mode);
     setNewDialogProjectId(projectId);

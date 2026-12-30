@@ -51,6 +51,7 @@ interface MockControls {
   emitMachineEvent: (event: JsonObject) => void;
   getMachineRuns: () => Array<{ command: MachineCommand }>;
   getOrchestrationCreateInputs: () => JsonObject[];
+  getOrchestrationSelectedSessionId: () => string | undefined;
 }
 
 async function openApp(page: Page, options: SessionFixtureOptions & { sessions?: UiSessionFixture[]; panes?: JsonObject[]; lateSessions?: boolean; held?: HeldCall } = {}) {
@@ -390,7 +391,7 @@ test.describe('while the Session is being created', () => {
     await own(page, controls => controls.release('create-session'));
     await expect(sessionRow(page, 'created-session-1')).toBeVisible();
     await expect(sessionRow(page, 'created-session-1')).not.toHaveAttribute('aria-current', 'page');
-    await expect(current(page)).toHaveCount(1);
+    expect(await host(page, controls => controls.getOrchestrationSelectedSessionId())).not.toBe('created-session-1');
   }
 
   test('two presses of Send before the page can redraw make one Session', async ({ page }) => {
@@ -412,6 +413,30 @@ test.describe('while the Session is being created', () => {
     await expectOnSession(page, 'created-session-1');
   });
 
+  test('pressing New again during Send leaves the next draft editable and on screen', async ({ page }) => {
+    await sendAndHold(page);
+    await newButton(page).click();
+    await expect(message(page)).toBeEditable();
+    await expect(message(page)).toHaveValue('');
+    await message(page).fill('Check delivery times');
+    await finishAndExpectListed(page);
+    await expect(newButton(page)).toHaveAttribute('aria-current', 'page');
+    await expect(message(page)).toHaveValue('Check delivery times');
+    await send(page).click();
+    await expectOnSession(page, 'created-session-2');
+  });
+
+  test('a link during Send followed by New keeps the draft on the reopened page', async ({ page }) => {
+    await sendAndHold(page);
+    await host(page, controls => controls.emitPaneOpenLink({ kind: 'session', sessionId: 'busy' }));
+    await expectOnSession(page, 'busy');
+    await writeSession(page, 'Next draft');
+    await finishAndExpectListed(page);
+    await expect(message(page)).toHaveValue('Next draft');
+    await newPage(page).getByRole('button', { name: 'Close', exact: true }).click();
+    await expectOnSession(page, 'busy');
+  });
+
   for (const { where, go, stays } of [
     { where: 'the Session you were already on', go: (page: Page) => sessionRow(page, 'quiet').click(), stays: (page: Page) => sessionRow(page, 'quiet') },
     { where: 'another Session', go: (page: Page) => sessionRow(page, 'busy').click(), stays: (page: Page) => sessionRow(page, 'busy') },
@@ -424,6 +449,7 @@ test.describe('while the Session is being created', () => {
       await go(page);
       await expect(newPage(page)).toHaveCount(0);
       await finishAndExpectListed(page);
+      await expect(current(page)).toHaveCount(1);
       await expect(stays(page)).toHaveAttribute('aria-current', 'page');
     });
   }
