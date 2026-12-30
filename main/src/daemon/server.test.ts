@@ -163,6 +163,28 @@ describe('PaneDaemonServer', () => {
     });
   });
 
+  it('answers with an error when a result has no JSON form, and with no result when there is none', async () => {
+    const cyclic: object[] = [];
+    cyclic.push(cyclic);
+    const results = [cyclic, { count: 1n }, () => 1, undefined];
+    const registry = new PaneCommandRegistry();
+    registry.register('sessions:get-all', async () => results.shift());
+    const server = new PaneDaemonServer(registry, createTempAppDirectory());
+    activeServers.push(server);
+    await server.start();
+    const client = await connectClient(server);
+    const ask = (id: number) => {
+      client.socket.write(encodePaneDaemonFrame({ type: 'request', id, channel: 'sessions:get-all', args: [] }));
+      return client.nextFrame();
+    };
+
+    const refused = (message: string) => ({ ok: false, error: { code: 'ERR_DAEMON_REQUEST_FAILED', message: expect.stringContaining(message) } });
+    await expect(ask(1)).resolves.toMatchObject({ id: 1, ...refused('circular') });
+    await expect(ask(2)).resolves.toMatchObject({ id: 2, ...refused('BigInt') });
+    await expect(ask(3)).resolves.toMatchObject({ id: 3, ...refused('JSON transport value is not serializable') });
+    await expect(ask(4)).resolves.toStrictEqual({ type: 'response', id: 4, ok: true });
+  });
+
   it('keeps the code and next step a handler reports', async () => {
     const registry = new PaneCommandRegistry();
     registry.register('sessions:get-all', () => {
@@ -194,13 +216,14 @@ describe('PaneDaemonServer', () => {
     await server.start();
 
     const client = await connectClient(server);
-    server.getEventSink().send('session:created', { id: 'session-1' });
+    server.getEventSink().send('session:created', { id: 'session-1', gone: undefined, at: new Date(0) }, undefined);
 
-    await expect(client.nextFrame()).resolves.toEqual({
+    await expect(client.nextFrame()).resolves.toStrictEqual({
       type: 'event',
       channel: 'session:created',
-      args: [{ id: 'session-1' }],
+      args: [{ id: 'session-1', at: '1970-01-01T00:00:00.000Z' }, null],
     });
+    expect(() => server.getEventSink().send('session:created', { count: 1n })).toThrow('BigInt');
 
     server.getEventSink().send('version:update-available', { version: '1.2.3' });
     await expect(client.nextFrame(100)).rejects.toThrow('Timed out waiting for Pane daemon frame');

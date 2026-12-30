@@ -48,6 +48,8 @@ export function formatBoundaryPath(path: DecodePath): string {
 export interface BoundaryCursor {
   readonly value: unknown;
   readonly path: DecodePath;
+  /** Levels below the root; `path` does not grow while failures are silent. */
+  readonly depth: number;
   child(key: string | number, value: unknown): BoundaryCursor;
   fail(message: string): never;
   /**
@@ -72,12 +74,13 @@ type InferObject<Fields extends ObjectFields> = {
 
 const SILENT_FAIL = Symbol("boundary.silentFail");
 
-function cursor(value: unknown, path: DecodePath = [], issues?: BoundaryIssue[], silent = false): BoundaryCursor {
+function cursor(value: unknown, path: DecodePath = [], issues?: BoundaryIssue[], silent = false, depth = path.length): BoundaryCursor {
   return {
     value,
     path,
+    depth,
     child(key, childValue) {
-      return cursor(childValue, silent ? path : [...path, key], issues, silent);
+      return cursor(childValue, silent ? path : [...path, key], issues, silent, depth + 1);
     },
     fail(message) {
       if (silent) throw SILENT_FAIL;
@@ -89,7 +92,7 @@ function cursor(value: unknown, path: DecodePath = [], issues?: BoundaryIssue[],
       return true;
     },
     strict() {
-      return cursor(value, path, undefined, silent);
+      return cursor(value, path, undefined, silent, depth);
     },
   };
 }
@@ -128,18 +131,20 @@ function primitive<T extends string | number | boolean>(
   };
 }
 
-function materializeObject<Fields extends ObjectFields>(
-  entries: Array<[string, unknown]>,
-): InferObject<Fields>;
-function materializeObject(entries: Array<[string, unknown]>): ObjectValue {
-  return Object.fromEntries(entries.filter(([, value]) => value !== undefined));
+/** Sets an own property, even for a key named `__proto__`, which plain assignment would take as the prototype. */
+function setOwn(target: InferObject<ObjectFields>, key: string, value: unknown): void {
+  if (key === "__proto__") {
+    Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
+  } else {
+    target[key] = value;
+  }
 }
 
 function decodeUnion<Schemas extends readonly BoundarySchema<unknown>[]>(
   schemas: Schemas,
   current: BoundaryCursor,
 ): InferSchema<Schemas[number]> {
-  const probe = cursor(current.value, current.path, undefined, true);
+  const probe = cursor(current.value, current.path, undefined, true, current.depth);
   for (const schema of schemas) {
     try {
       // SAFETY: Schemas[number] is the schema being decoded in this iteration.
@@ -154,8 +159,42 @@ function decodeUnion<Schemas extends readonly BoundarySchema<unknown>[]>(
 /** Past this nesting a JSON value fails to decode, rather than overflowing the stack. */
 const MAX_JSON_DEPTH = 512;
 
+/** Copies a JSON value without tracking where it is; undefined when any part of it does not decode. */
+function copyJsonValue(value: unknown, depth: number): JsonValue | undefined {
+  if (depth > MAX_JSON_DEPTH) return undefined;
+  if (value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean") return value;
+  if (typeof value !== "object") return undefined;
+  if (Array.isArray(value)) {
+    const items: JsonValue[] = [];
+    for (let index = 0; index < value.length; index += 1) {
+      const item = copyJsonValue(value[index], depth + 1);
+      if (item === undefined) return undefined;
+      items.push(item);
+    }
+    return items;
+  }
+  // SAFETY: The null and array branches above leave only indexable JSON objects.
+  const source = value as ObjectValue;
+  const copy: JsonObject = {};
+  for (const key of Object.keys(source)) {
+    const property = source[key];
+    // Match JSON.stringify: an undefined property is an absent key, not an invalid value.
+    if (property === undefined) continue;
+    const item = copyJsonValue(property, depth + 1);
+    if (item === undefined) return undefined;
+    setOwn(copy, key, item);
+  }
+  return copy;
+}
+
 function decodeJsonValue(current: BoundaryCursor): JsonValue {
-  if (current.path.length > MAX_JSON_DEPTH) return current.fail(`JSON nesting is deeper than ${MAX_JSON_DEPTH} levels`);
+  const copy = copyJsonValue(current.value, current.depth);
+  return copy === undefined ? decodeJsonValueWithPath(current) : copy;
+}
+
+/** The same decode one cursor at a time: slower, but its failure names the path. */
+function decodeJsonValueWithPath(current: BoundaryCursor): JsonValue {
+  if (current.depth > MAX_JSON_DEPTH) return current.fail(`JSON nesting is deeper than ${MAX_JSON_DEPTH} levels`);
   if (
     current.value === null ||
     typeof current.value === "string" ||
@@ -165,17 +204,14 @@ function decodeJsonValue(current: BoundaryCursor): JsonValue {
     return current.value;
   }
   if (Array.isArray(current.value)) {
-    return current.value.map((value, index) => decodeJsonValue(current.child(index, value)));
+    return current.value.map((value, index) => decodeJsonValueWithPath(current.child(index, value)));
   }
   if (typeof current.value === "object") {
     // SAFETY: The null and array branches above leave only indexable JSON objects.
     const source = current.value as ObjectValue;
-    const decoded: { [key: string]: JsonValue } = {};
+    const decoded: JsonObject = {};
     for (const [key, value] of Object.entries(source)) {
-      // Match JSON.stringify: an undefined property is an absent key, not an invalid value.
-      if (value === undefined) continue;
-      // Define, not assign: a JSON key named __proto__ must stay an own key, not set the prototype.
-      Object.defineProperty(decoded, key, { value: decodeJsonValue(current.child(key, value)), enumerable: true, writable: true, configurable: true });
+      if (value !== undefined) setOwn(decoded, key, decodeJsonValueWithPath(current.child(key, value)));
     }
     return decoded;
   }
@@ -249,6 +285,7 @@ export const boundary = {
     };
   },
   object<const Fields extends ObjectFields>(fields: Fields): BoundarySchema<InferObject<Fields>> {
+    const entries = Object.entries(fields);
     return {
       decode(current) {
         if (typeof current.value !== "object" || current.value === null || Array.isArray(current.value)) {
@@ -256,13 +293,14 @@ export const boundary = {
         }
         // SAFETY: The object/null/array checks above establish an indexable plain object.
         const source = current.value as ObjectValue;
-        const decoded: Array<[string, unknown]> = [];
-        for (const key of Object.keys(fields)) {
-          const schema = fields[key];
+        // SAFETY: The loop below fills in every field with its own schema's value; an undefined one stays absent.
+        const decoded = {} as InferObject<Fields>;
+        for (const [key, schema] of entries) {
           if (schema === undefined) current.fail(`missing schema for ${key}`);
-          decoded.push([key, decodeChild(current, key, Object.prototype.hasOwnProperty.call(source, key) ? source[key] : undefined, schema)]);
+          const value = decodeChild(current, key, Object.prototype.hasOwnProperty.call(source, key) ? source[key] : undefined, schema);
+          if (value !== undefined) setOwn(decoded, key, value);
         }
-        return materializeObject<Fields>(decoded);
+        return decoded;
       },
     };
   },

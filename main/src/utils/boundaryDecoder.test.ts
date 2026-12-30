@@ -5,6 +5,7 @@ import {
   BoundaryDecodeIssues,
   decodeBoundary,
   decodeBoundaryAll,
+  decodeOptionalBoundary,
 } from '../../../shared/validation/boundaryDecoder';
 
 const itemSchema = boundary.object({
@@ -96,5 +97,37 @@ describe('decodeBoundaryAll', () => {
     expect(() => decodeBoundary(deep, boundary.jsonObject)).toThrow(BoundaryDecodeError);
     const fine = JSON.parse(`{"x":${'['.repeat(100)}0${']'.repeat(100)}}`);
     expect(JSON.stringify(decodeBoundary(fine, boundary.jsonObject))).toBe(JSON.stringify(fine));
+  });
+
+  it('accepts 512 levels of JSON and names the path of the 513th, also inside a union', () => {
+    const nested = (levels: number) => JSON.parse(`${'['.repeat(levels)}0${']'.repeat(levels)}`);
+    expect(JSON.stringify(decodeBoundary(nested(512), boundary.json))).toBe('['.repeat(512) + '0' + ']'.repeat(512));
+    expect(() => decodeBoundary(nested(513), boundary.json))
+      .toThrow(`input.${Array(513).fill('0').join('.')}: JSON nesting is deeper than 512 levels`);
+
+    const either = boundary.union(boundary.object({ data: boundary.json }), boundary.object({ other: boundary.string }));
+    expect(() => decodeBoundary({ data: nested(511) }, either)).not.toThrow();
+    expect(() => decodeBoundary({ data: nested(512) }, either)).toThrow('input: did not match any allowed shape');
+    expect(() => decodeBoundary({ data: nested(20_000) }, either)).toThrow(BoundaryDecodeError);
+  });
+
+  it('rejects values JSON cannot hold, naming where they are', () => {
+    for (const value of [undefined, () => 1, Symbol('x'), 1n]) {
+      expect(() => decodeBoundary(value, boundary.json)).toThrow('input: expected JSON value');
+      expect(() => decodeBoundary({ rows: [1, value] }, boundary.json)).toThrow('input.rows.1: expected JSON value');
+      expect(decodeOptionalBoundary([value], boundary.json)).toBeUndefined();
+    }
+    const cyclic: object[] = [];
+    cyclic.push(cyclic);
+    expect(() => decodeBoundary(cyclic, boundary.json)).toThrow('JSON nesting is deeper than 512 levels');
+  });
+
+  it('copies JSON without touching the input, leaving out undefined properties', () => {
+    const input = { rows: [{ id: 1, gone: undefined }], none: null };
+    const decoded = decodeBoundary(input, boundary.json);
+    expect(decoded).toStrictEqual({ rows: [{ id: 1 }], none: null });
+    decodeBoundary(decoded, boundary.object({ rows: boundary.array(boundary.json) })).rows.push('added');
+    expect(decoded).toStrictEqual({ rows: [{ id: 1 }], none: null });
+    expect(Object.keys(input.rows[0])).toEqual(['id', 'gone']);
   });
 });
