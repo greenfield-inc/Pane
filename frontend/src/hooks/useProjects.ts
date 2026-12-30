@@ -56,5 +56,5 @@ function subscribe(listener: () => void) {
 }
 
 export function useProjects() {
-  return useSyncExternalStore(subscribe, currentProjects);
+  return useSyncExternalStore(subscribe, currentProjects, currentProjects);
 }
