@@ -6,6 +6,7 @@ import type { SessionPanelLayout, ToolPanel } from '../../../shared/types/panels
 import { ThemeProvider } from '../contexts/ThemeContext';
 import { useConfigStore } from '../stores/configStore';
 import { useSessionStore } from '../stores/sessionStore';
+import { useSessionView } from '../hooks/useSessionView';
 import { usePanelStore } from '../stores/panelStore';
 import { allGroups } from '../utils/panelLayout';
 import { API } from '../utils/api';
@@ -52,10 +53,12 @@ beforeEach(() => {
     setBackgroundColor: async () => {},
     setTitleBarOverlay: async () => {},
     projects: {
+      getAll: async () => ({ success: true, data: [] }),
       resolveRunScript: async () => ({ success: true, data: null }),
       detectBranch: async () => ({ success: true, data: 'main' }),
     },
     sessions: {
+      getOutput: async () => ({ success: true, data: [] }),
       getConversationMessageCount: async () => ({ success: true, data: 0 }),
       getGitCommands: async () => ({ success: false }),
       hasChangesToRebase: async () => ({ success: false }),
@@ -93,6 +96,69 @@ afterEach(() => {
 });
 
 const render = () => act(async () => root.render(<ThemeProvider><SessionView /></ThemeProvider>));
+
+function OutputStatus() {
+  const session = useSessionStore(state => state.getActiveSession());
+  const { outputLoadState, loadError } = useSessionView(session);
+  return <output>{loadError ?? outputLoadState}</output>;
+}
+
+function deferredOutput() {
+  let resolve!: (result: { success: boolean; data?: { type: string; data: string }[]; error?: string }) => void;
+  const promise = new Promise<Parameters<typeof resolve>[0]>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+it('requests output on selection and keeps B loading when A fails late', async () => {
+  const a = deferredOutput();
+  const b = deferredOutput();
+  const read = vi.spyOn(API.sessions, 'getOutput').mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise);
+  const first = useSessionStore.getState().sessions[0];
+  useSessionStore.setState({ sessions: [first, { ...first, id: 'b', status: 'initializing' }] });
+  await act(async () => root.render(<ThemeProvider><OutputStatus /></ThemeProvider>));
+  await act(async () => { useSessionStore.setState({ activeSessionId: 'b' }); });
+  expect(read.mock.calls).toEqual([['s'], ['b']]);
+  await act(async () => a.resolve({ success: false, error: 'stale failure' }));
+  expect(container.textContent).toBe('loading');
+  await act(async () => b.resolve({ success: true, data: [{ type: 'stdout', data: 'new' }] }));
+  expect(container.textContent).toBe('loaded');
+  expect(useSessionStore.getState().getActiveSession()?.output).toEqual(['new']);
+});
+
+it('keeps the second visit to A when the first read returns last', async () => {
+  const old = deferredOutput();
+  const latest = deferredOutput();
+  vi.spyOn(API.sessions, 'getOutput').mockReturnValueOnce(old.promise)
+    .mockResolvedValueOnce({ success: true, data: [] }).mockReturnValueOnce(latest.promise);
+  const first = useSessionStore.getState().sessions[0];
+  useSessionStore.setState({ sessions: [first, { ...first, id: 'b' }] });
+  await act(async () => root.render(<ThemeProvider><OutputStatus /></ThemeProvider>));
+  await act(async () => { useSessionStore.setState({ activeSessionId: 'b' }); });
+  await act(async () => { useSessionStore.setState({ activeSessionId: 's' }); });
+  await act(async () => latest.resolve({ success: true, data: [{ type: 'stdout', data: 'current' }] }));
+  await act(async () => old.resolve({ success: true, data: [{ type: 'stdout', data: 'stale' }] }));
+  expect(useSessionStore.getState().getActiveSession()?.output).toEqual(['current']);
+});
+
+it('cancels an initializing retry when the running Pane supplies fresh output', async () => {
+  vi.useFakeTimers();
+  try {
+    const read = vi.spyOn(API.sessions, 'getOutput')
+      .mockResolvedValueOnce({ success: false, error: 'starting' })
+      .mockResolvedValueOnce({ success: true, data: [{ type: 'stdout', data: 'ready' }] });
+    const first = useSessionStore.getState().sessions[0];
+    useSessionStore.setState({ sessions: [{ ...first, status: 'initializing' }] });
+    await act(async () => root.render(<ThemeProvider><OutputStatus /></ThemeProvider>));
+    expect(container.textContent).toBe('error');
+    await act(async () => { useSessionStore.setState({ sessions: [{ ...first, status: 'running' }] }); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(useSessionStore.getState().getActiveSession()?.output).toEqual(['ready']);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 const click = (label: string) => act(async () => {
   const button = Array.from(document.querySelectorAll<HTMLElement>('button, [role="tab"], [role="menuitem"]'))
     .find(item => item.getAttribute('aria-label') === label || item.textContent?.trim() === label);
