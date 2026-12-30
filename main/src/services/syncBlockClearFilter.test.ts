@@ -77,4 +77,21 @@ describe('filterSyncBlockClears', () => {
     expect(filterSyncBlockClears(state, `${ALT_LEAVE}${CLEAR}done${SYNC_END}`))
       .toBe(`${ALT_LEAVE}done${SYNC_END}`);
   });
+
+  it.each([SYNC_START, SYNC_END, ALT_ENTER, ALT_LEAVE])('applies %j wherever it is split between two chunks', marker => {
+    const inSyncBlock = marker === SYNC_START;
+    for (let at = 1; at < marker.length; at += 1) {
+      const state: SyncBlockClearFilterState = { inSyncBlock: marker === SYNC_END, filterInAltScreen: marker === ALT_LEAVE };
+      expect(filterSyncBlockClears(state, `a${marker.slice(0, at)}`)).toBe(`a${marker.slice(0, at)}`);
+      expect(filterSyncBlockClears(state, `${marker.slice(at)}b`)).toBe(`${marker.slice(at)}b`);
+      expect(state).toEqual({ inSyncBlock, filterInAltScreen: marker === ALT_ENTER, filterSequenceTail: '' });
+    }
+  });
+
+  it('strips only the clears that are in a sync block on the normal buffer at that point in the stream', () => {
+    const state = fresh();
+    const chunk = `${CLEAR}1${SYNC_START}\x1b[1;32m${CLEAR}2${CLEAR}\x1b[0m${ALT_ENTER}${CLEAR}3${ALT_LEAVE}${CLEAR}4${SYNC_END}${CLEAR}5`;
+    expect(filterSyncBlockClears(state, chunk))
+      .toBe(`${CLEAR}1${SYNC_START}\x1b[1;32m2\x1b[0m${ALT_ENTER}${CLEAR}3${ALT_LEAVE}4${SYNC_END}${CLEAR}5`);
+  });
 });

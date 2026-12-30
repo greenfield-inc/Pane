@@ -78,11 +78,12 @@ const STATE_PUSH_MS = 50;
 const HOST_MARKER = 'pane-terminal-emulators';
 
 function readState(emulator: TerminalStateEmulator): ScreenState {
+  const screen = emulator.getScreenTexts();
   return {
-    screenText: emulator.getScreenText(),
+    screenText: screen.all,
     shellPromptRow: emulator.shellPromptRow,
-    inputScreenText: emulator.getScreenText({ cells: 'typed' }),
-    ghostScreenText: emulator.getScreenText({ cells: 'ghost' }),
+    inputScreenText: screen.typed,
+    ghostScreenText: screen.ghost,
     isAlternateScreen: emulator.isAlternateScreen,
     oscTitle: emulator.getOscTitle(),
     oscProgress: emulator.getOscProgress(),
