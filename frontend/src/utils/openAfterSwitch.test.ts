@@ -33,6 +33,12 @@ it('ignores another host finishing first and opens only after the destination re
 
 it('checks the active host again when the switch finishes after the restore', async () => {
   const build = { ...local, id: 'build', name: 'Build box' };
+  Object.assign(window.electronAPI, { remoteDaemon: {
+    onConnectionStateChanged: (notify: (state: { activeProfileId: string; status: string }) => void) => {
+      notify({ activeProfileId: 'build', status: 'connected' });
+      return () => {};
+    },
+  } });
   const open = vi.fn(async () => {});
   await openAfterSwitch(build, [build], async () => {
     restored('build');
@@ -54,7 +60,8 @@ it('leaves a newer machine choice alone even when the old host restored', async 
 it('keeps the newly created Session over saved layout focus when only the host selected it', async () => {
   const store = useOrchestrationSessionStore;
   const sessions = [{ id: 'new', name: 'New' }];
-  Object.assign(window.electronAPI, { orchestrationSessions: { list: async () => ({ success: true, data: { sessions, selectedSessionId: 'new' } }) } });
+  const listed = async () => ({ success: true, data: { sessions, selectedSessionId: 'new' } });
+  Object.assign(window.electronAPI, { orchestrationSessions: { list: listed, select: listed } });
   await store.getState().load();
   expect(store.getState().selectionRevision).toBe(0);
   await openCreatedSession('new');

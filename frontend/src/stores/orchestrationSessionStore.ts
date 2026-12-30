@@ -30,6 +30,8 @@ type SessionCreation =
   | { kind: 'listed'; view: OrchestrationSessionView<Session> }
   | { kind: 'host-changed' };
 
+type SelectionSource = 'person' | 'restore' | 'create';
+
 interface OrchestrationSessionState {
   sessions: OrchestrationSessionSummary[];
   selectedSessionId?: string;
@@ -93,11 +95,8 @@ interface OrchestrationSessionState {
   showKeptList: () => boolean;
   /** This desktop's remembered Session for the current host, preferred over the host's last-used one. */
   preferSelection: (sessionId: string | undefined) => void;
-  /**
-   * Selects a Session. `automatic` marks a select the person didn't make (the restored layout, or
-   * "something must be selected"): it never replaces a landing held through a host switch.
-   */
-  select: (selector: OrchestrationSessionSelector, options?: { automatic?: boolean }) => Promise<void>;
+  /** A click or link supersedes a pending switch. Restoring the layout respects its destination. */
+  select: (selector: OrchestrationSessionSelector, source?: SelectionSource) => Promise<void>;
   /** The host switch's restore ended: a landing it took stays held one more second, then lets go. */
   settleLanding: () => void;
   /**
@@ -236,20 +235,25 @@ function applyList(data: OrchestrationSessionListResult<OrchestrationSessionSumm
   });
 }
 
-async function saveSelection(selector: OrchestrationSessionSelector, generation: number, source: 'select' | 'create'): Promise<void> {
+async function saveSelection(selector: OrchestrationSessionSelector, generation: number, source: SelectionSource): Promise<void> {
   const listsBefore = listsApplied;
   try {
     // Read-only hosts keep their own last-used Session.
     const data = ensureSuccess(await (isReadOnlyHost() ? API.orchestrationSessions.list() : API.orchestrationSessions.select(selector)), 'Failed to select Session');
     if (generation !== operationGeneration) return;
     // A newer list (including a background creation) owns the rows. The click still owns the selection.
-    const sessions = listsBefore === listsApplied ? data.sessions : useOrchestrationSessionStore.getState().sessions;
-    const intended = sessions.find(session => session.id === selector.sessionId || session.name === selector.name);
+    const intended = data.sessions.find(session => session.id === selector.sessionId || session.name === selector.name);
     if (listsBefore === listsApplied) {
       refreshSequence += 1;
       applyList(data, intended?.id);
-    } else if (intended && !isArchivedOrchestrationSession(intended)) {
-      useOrchestrationSessionStore.setState({ selectedSessionId: intended.id });
+    } else if (intended) {
+      // A link can name a Session missing from the rows being moved. Read its
+      // current position without putting the old order back or reviving an archive.
+      const current = useOrchestrationSessionStore.getState();
+      if (!current.sessions.some(row => row.id === intended.id)) await current.refresh();
+      if (generation === operationGeneration && activeSessionIdFromList(useOrchestrationSessionStore.getState().sessions, intended.id)) {
+        useOrchestrationSessionStore.setState({ selectedSessionId: intended.id });
+      }
     }
   } catch (error) {
     if (generation !== operationGeneration) return;
@@ -446,29 +450,28 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
     }
   },
 
-  select: async (selector, options) => {
+  select: async (selector, source = 'person') => {
     const orchestrationApi = getOrchestrationApi();
     if (!orchestrationApi) throw new Error('Sessions are unavailable in this Pane runtime');
-    if (options?.automatic) {
-      const id = get().sessions.find(session => session.id === selector.sessionId || session.name === selector.name)?.id ?? selector.sessionId;
-      if (landingHolds(id)) return;
+    const intended = get().sessions.find(session => session.id === selector.sessionId || session.name === selector.name);
+    if (source === 'restore') {
+      if (landingHolds(intended?.id ?? selector.sessionId)) return;
     } else {
       // A click replaces even a landing still waiting for its row.
       landing = undefined;
     }
     const generation = ++operationGeneration;
     pendingSelectionGeneration = generation;
-    const intended = get().sessions.find(session => session.id === selector.sessionId || session.name === selector.name);
     set(state => ({
       selectionRevision: state.selectionRevision + 1,
-      personSelections: state.personSelections + (options?.automatic ? 0 : 1),
+      personSelections: state.personSelections + (source === 'person' ? 1 : 0),
       selectionError: null, cursorSessionId: undefined, quietSessionId: undefined,
       ...(intended && !isArchivedOrchestrationSession(intended) && {
         selectedSessionId: intended.id, availability: 'ready' as const, error: null,
         selectionVisits: { ...state.selectionVisits, [intended.id]: (state.selectionVisits[intended.id] ?? 0) + 1 },
       }),
     }));
-    await saveSelection(selector, generation, 'select');
+    await saveSelection(selector, generation, source);
   },
 
   create: async (input, options) => {

@@ -42,6 +42,7 @@ interface TestControls {
 type HeldCall = 'layout' | 'create-session' | 'create-pane' | 'create-folder' | 'repository-pane' | 'machine-run' | 'switch' | 'launch-chat';
 interface MockControls {
   emitRemoteDaemonResyncRequested: (event: { hostChanged: boolean }) => void;
+  emitRemoteConnectionState: (updates: { status: 'restoring' | 'connected' }) => void;
   addSession: (session: JsonObject) => void;
   archiveSession: (id: string) => void;
   emitPaneFocusRequested: (paneId: string) => void;
@@ -317,6 +318,51 @@ async function finishRestore(page: Page) {
     controls.releaseOrchestrationLists();
   }));
 }
+
+test('a new draft survives remote Send finishing without a remembered destination', async ({ page }) => {
+  await openApp(page, REMOTE);
+  await sessionRow(page, 'quiet').click();
+  await expectOnSession(page, 'quiet');
+  await page.evaluate(() => { window.electronAPI.uiState.saveNavigationMemory = async () => ({ success: false }); });
+  await writeSession(page);
+  await runOnBuild(page);
+  await send(page).click();
+  await startRestore(page);
+  await writeSession(page, 'Follow up tomorrow');
+  await finishRestore(page);
+  await expect(message(page)).toHaveValue('Follow up tomorrow');
+  await expect(send(page)).toBeEnabled();
+  expect(await host(page, controls => controls.getOrchestrationSelectedSessionId())).toBe('quiet');
+});
+
+test('a Session link followed while a remote Send restores keeps its destination', async ({ page }) => {
+  await openApp(page, REMOTE);
+  await writeSession(page);
+  await runOnBuild(page);
+  await send(page).click();
+  await startRestore(page);
+  await host(page, controls => controls.emitPaneOpenLink({ kind: 'session', sessionId: 'quiet' }));
+  await finishRestore(page);
+  await expect(sessionRow(page, 'quiet')).toHaveAttribute('aria-current', 'page');
+  expect(await host(page, controls => controls.getOrchestrationSelectedSessionId())).toBe('quiet');
+});
+
+test('a remote Send saves the restored Session once the machine accepts writes', async ({ page }) => {
+  await openApp(page, REMOTE);
+  await sessionRow(page, 'quiet').click();
+  await expectOnSession(page, 'quiet');
+  await writeSession(page);
+  await runOnBuild(page);
+  await send(page).click();
+  await startRestore(page);
+  await host(page, controls => controls.emitRemoteConnectionState({ status: 'restoring' }));
+  await finishRestore(page);
+  await expect(sessionRow(page, 'busy')).toHaveAttribute('aria-current', 'page');
+  const selected = () => host(page, controls => controls.getOrchestrationSelectedSessionId());
+  expect(await selected()).toBe('quiet');
+  await host(page, controls => controls.emitRemoteConnectionState({ status: 'connected' }));
+  await expect.poll(selected).toBe('busy');
+});
 
 for (const destination of ['Pane', 'Main']) {
   test(`a ${destination} row clicked while the destination restores stays open after remote Send`, async ({ page }) => {

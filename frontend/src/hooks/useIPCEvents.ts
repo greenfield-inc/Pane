@@ -14,6 +14,7 @@ import { useSessionWorkspaceLayoutStore } from '../stores/sessionWorkspaceLayout
 import { panelApi } from '../services/panelApi';
 import { openPaneTarget } from '../components/terminal/openPaneLink';
 import { restoreHostNavigation, withHostNavigationWritesPaused } from '../utils/hostNavigationMemory';
+import { notePageOpened } from '../utils/personPlace';
 import { API } from '../utils/api';
 import { rememberPaneLayout } from '../utils/paneLayoutMemory';
 import { switchTodosHost } from '../stores/todosStore';
@@ -38,18 +39,28 @@ type ValidatedEventData = SessionEventData | SessionOutput;
 /** Fired once the window shows a machine it just switched to: that machine's lists, config and place are loaded. */
 const HOST_RESTORED_EVENT = 'pane:host-restored';
 
-/** Resolves true when the requested machine has finished loading, or false after `timeoutMs`. */
+/** A remote host accepts writes only after every window has acknowledged its restore. */
 export function nextHostRestored(machineId: string, timeoutMs: number, signal: AbortSignal): Promise<boolean> {
   return new Promise(resolve => {
+    let loaded = false;
+    let connected = machineId === LOCAL_MACHINE_ID;
     const finish = (restored: boolean) => {
+      stop?.();
       window.removeEventListener(HOST_RESTORED_EVENT, onRestored);
       signal.removeEventListener('abort', cancel);
       window.clearTimeout(timer);
       resolve(restored);
     };
     const onRestored = (event: Event) => {
-      if (event instanceof CustomEvent && event.detail === machineId) finish(true);
+      if (!(event instanceof CustomEvent) || event.detail !== machineId) return;
+      loaded = true;
+      if (connected) finish(true);
     };
+    const stop = connected ? undefined : API.remoteDaemon.onConnectionStateChanged(state => {
+      if (state.activeProfileId !== machineId) return;
+      connected = state.status === 'connected';
+      if (loaded && connected) finish(true);
+    });
     const cancel = () => finish(false);
     signal.addEventListener('abort', cancel);
     const timer = window.setTimeout(cancel, timeoutMs);
@@ -394,6 +405,7 @@ export function useIPCEvents() {
       // A pane:// link that launched Pane can arrive before config has loaded.
       const config = useConfigStore.getState().config ?? await useConfigStore.getState().fetchConfig().catch(() => null);
       if (!config || getActiveRemoteHostId(config.remoteDaemon) !== null) return;
+      notePageOpened();
       // Same as clicking the Pane in the sidebar, which also leaves a repository or Sessions view.
       useNavigationStore.getState().navigateToSessions();
       // The Pane view applies the tab once its layout has loaded, over this
@@ -405,6 +417,7 @@ export function useIPCEvents() {
 
     // pane:// links. A host sends Pane links as pane:focus-requested; a remote-mode client sends them here.
     const unsubscribePaneOpenLink = window.electronAPI.events.onPaneOpenLink((target) => {
+      notePageOpened();
       if (target.kind === 'pane') {
         void openPaneTarget(target).catch(error => console.error('[useIPCEvents] Failed to open Pane link:', error));
         return;

@@ -8,7 +8,7 @@ import { shownHostId, useConfigStore } from '../stores/configStore';
 import type { MachineEntry } from './machineList';
 import { isSidebarDestination } from '../hooks/useMainAreaPage';
 import { machineOpenPressCount, openHere } from './machineRowActions';
-import { personPlace } from './personPlace';
+import { explicitDestination, personPlace } from './personPlace';
 
 /** A machine switch reloads every list first; give a slow machine this long to restore its workspace. */
 const SWITCH_RESTORE_TIMEOUT_MS = 60_000;
@@ -34,7 +34,8 @@ export async function openAfterSwitch(
   });
   const entry = entries.find(candidate => candidate.id === id);
   if (!entry) return failed('the machine menu does not list it yet.');
-  // Restoring the host moves the stores itself. A sidebar click during that restore still wins.
+  // A switch moves the stores itself. Only a newer page, link or row press cancels the open.
+  const destination = explicitDestination();
   const listener = new AbortController();
   window.addEventListener('click', event => {
     if (isSidebarDestination(event)) listener.abort();
@@ -43,15 +44,16 @@ export async function openAfterSwitch(
     const restored = nextHostRestored(id, SWITCH_RESTORE_TIMEOUT_MS, listener.signal);
     const switching = select(entry);
     const ticket = latestMachineSwitchTicket();
+    const moved = () => listener.signal.aborted || ticket !== latestMachineSwitchTicket() || destination !== explicitDestination();
     const outcome = await switching;
-    if (listener.signal.aborted || ticket !== latestMachineSwitchTicket()) return;
+    if (moved()) return;
     if (!outcome.ok) {
       if (outcome.needsPassword) return failed('it needs its password.');
       if (!outcome.cancelled) failed(outcome.error);
       return;
     }
     const ready = await restored;
-    if (listener.signal.aborted || ticket !== latestMachineSwitchTicket()) return;
+    if (moved()) return;
     if (!ready) return failed('its workspace took too long to load.');
     const config = useConfigStore.getState().config;
     if (!config || shownHostId(config) !== id) return;
@@ -63,21 +65,12 @@ export async function openAfterSwitch(
   }
 }
 
-/**
- * Opens the new Session once the switch has landed. The switch restores the Session
- * New left in the machine's memory, so it is normally open already; selecting it
- * then would reach a machine that is still restoring and be refused.
- */
+/** Remembering the row on this desktop does not save the selection on its host. */
 export async function openCreatedSession(sessionId: string): Promise<void> {
   const store = useOrchestrationSessionStore.getState();
-  if (store.selectedSessionId === sessionId) {
-    store.preferSelection(sessionId);
-  } else {
-    const selecting = store.select({ sessionId });
-    const stayed = watchCreateDestination();
-    await selecting;
-    if (!stayed() || useOrchestrationSessionStore.getState().selectedSessionId !== sessionId) return;
-  }
+  const stayed = watchCreateDestination();
+  await store.select({ sessionId }, 'create');
+  if (!stayed() || useOrchestrationSessionStore.getState().selectedSessionId !== sessionId) return;
   if (useSessionStore.getState().activeSessionId !== null) void useSessionStore.getState().setActiveSession(null);
   useNavigationStore.getState().navigateToPaneChat();
 }
