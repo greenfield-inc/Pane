@@ -798,14 +798,19 @@ export function registerPanelHandlers(
       throw new Error(`Panel ${panelId} not found`);
     }
 
-    // Mark panel as viewed
-    if (!panel.state.hasBeenViewed) {
+    const markViewed = async () => {
+      if (panel.state.hasBeenViewed) return;
       panel.state.hasBeenViewed = true;
-      await panelManager.updatePanel(panelId, { state: panel.state });
-    }
+      try {
+        await panelManager.updatePanel(panelId, { state: panel.state });
+      } catch (error) {
+        panel.state.hasBeenViewed = false;
+        throw error;
+      }
+    };
 
-    // Initialize based on panel type
-    if (panel.type === 'terminal') {
+    const initialize = async () => {
+      if (panel.type !== 'terminal') return;
       const cwd = resolveTerminalInitializationCwd(panel, options?.cwd);
 
       // Get WSL context from project for terminal shell spawning
@@ -820,8 +825,10 @@ export function registerPanelHandlers(
 
       const initialDimensions = (options?.cols && options?.rows) ? { cols: options.cols, rows: options.rows } : undefined;
       await terminalPanelManager.initializeTerminal(panel, cwd, wslContext, undefined, initialDimensions);
-    }
+    };
 
+    // Startup reads the in-memory panel and shares an in-flight launch for the same tab.
+    await Promise.all([markViewed(), initialize()]);
     return true;
   });
   
