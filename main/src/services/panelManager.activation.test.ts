@@ -155,23 +155,28 @@ describe('panel activation', () => {
     }
   });
 
-  it('starts a first terminal while the viewed flag saves and reports a failed save', async () => {
+  it('starts the shell during the first save and retries a failed save without another launch', async () => {
     const panel = await panelManager.createPanel({ sessionId, type: 'terminal' });
     let fail!: (cause: Error) => void;
     const saving = new Promise<void>((_, reject) => { fail = reject; });
     const save = vi.spyOn(panelManager, 'updatePanel').mockReturnValueOnce(saving);
     const launch = vi.spyOn(terminalPanelManager, 'initializeTerminal').mockResolvedValue(undefined);
+    const running = vi.spyOn(terminalPanelManager, 'isTerminalInitialized').mockImplementation(() => launch.mock.calls.length > 0);
     try {
       const opening = registry.invoke('panels:initialize', [panel.id, { cols: 90, rows: 30 }]);
       const started = launch.mock.calls.length;
       fail(new Error('disk full'));
       await expect(opening).rejects.toThrow('disk full');
       expect(started).toBe(1);
+      expect(await registry.invoke('panels:checkInitialized', [panel.id])).toBe(false);
       await registry.invoke('panels:initialize', [panel.id]);
       expect(databaseService.getPanel(panel.id)?.state.hasBeenViewed).toBe(true);
+      expect(await registry.invoke('panels:checkInitialized', [panel.id])).toBe(true);
+      expect(launch).toHaveBeenCalledTimes(1);
     } finally {
       save.mockRestore();
       launch.mockRestore();
+      running.mockRestore();
     }
   });
 

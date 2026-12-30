@@ -810,7 +810,7 @@ export function registerPanelHandlers(
     };
 
     const initialize = async () => {
-      if (panel.type !== 'terminal') return;
+      if (panel.type !== 'terminal' || terminalPanelManager.isTerminalInitialized(panelId)) return;
       const cwd = resolveTerminalInitializationCwd(panel, options?.cwd);
 
       // Get WSL context from project for terminal shell spawning
@@ -837,10 +837,13 @@ export function registerPanelHandlers(
     if (!panel) return false;
 
     if (panel.type === 'terminal') {
-      if (!commandOf(panel)) return terminalPanelManager.isTerminalInitialized(panelId);
       // A finished command has nothing to start: its saved output is all a client shows.
-      await terminalPanelManager.settleLostCommand(panelId);
-      return terminalPanelManager.isTerminalInitialized(panelId) || Boolean(commandOf(panel)?.finishedAt);
+      if (commandOf(panel)) {
+        await terminalPanelManager.settleLostCommand(panelId);
+        if (commandOf(panel)?.finishedAt) return true;
+      }
+      // A shell can already be running when the first view failed to save. Retry just that write.
+      return panel.state.hasBeenViewed !== false && terminalPanelManager.isTerminalInitialized(panelId);
     }
 
     if (panel.type === 'diff') {
