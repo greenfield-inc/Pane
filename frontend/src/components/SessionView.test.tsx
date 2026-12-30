@@ -171,6 +171,29 @@ it('keeps the second visit to A when the first read returns last', async () => {
   expect(useSessionStore.getState().getActiveSession()?.output).toEqual(['current']);
 });
 
+it('shows a slow output read and coalesces notifications received while it was pending', async () => {
+  vi.useFakeTimers();
+  try {
+    const initial = deferredOutput();
+    const trailing = deferredOutput();
+    const read = vi.spyOn(API.sessions, 'getOutput').mockReturnValueOnce(initial.promise).mockReturnValueOnce(trailing.promise);
+    await act(async () => root.render(<ThemeProvider><OutputStatus /></ThemeProvider>));
+    await act(async () => {
+      for (let i = 0; i < 3; i++) {
+        window.dispatchEvent(new CustomEvent('session-output-available', { detail: { sessionId: 's' } }));
+        await vi.advanceTimersByTimeAsync(1100);
+      }
+      initial.resolve({ success: true, data: [{ type: 'stdout', data: 'first' }] });
+    });
+    expect(useSessionStore.getState().getActiveSession()?.output).toEqual(['first']);
+    expect(read).toHaveBeenCalledTimes(2);
+    await act(async () => trailing.resolve({ success: true, data: [{ type: 'stdout', data: 'complete' }] }));
+    expect(useSessionStore.getState().getActiveSession()?.output).toEqual(['complete']);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('cancels an initializing retry when the running Pane supplies fresh output', async () => {
   vi.useFakeTimers();
   try {

@@ -94,7 +94,7 @@ export const useSessionView = (
       || (session.status === 'running' && !session.output?.length && !session.jsonMessages?.length));
 
     let live = true;
-    let latest = 0;
+    let latest: { moreOutput: boolean } | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let lastRead = 0;
     const current = () => {
@@ -105,7 +105,8 @@ export const useSessionView = (
       if (!current()) return;
       clearTimeout(timer);
       timer = undefined;
-      const request = ++latest;
+      const request = { moreOutput: false };
+      latest = request;
       lastRead = Date.now();
       setOutputLoadState('loading');
       setLoadError(null);
@@ -135,9 +136,28 @@ export const useSessionView = (
         } else {
           setLoadError(error instanceof Error ? error.message : 'Failed to load output content');
         }
+      } finally {
+        if (request === latest) {
+          latest = undefined;
+          if (request.moreOutput && current()) scheduleRead();
+        }
       }
     };
 
+    // A slow host may take longer than the throttle interval to answer. Show that
+    // snapshot and read once more for the whole burst of notifications.
+    const scheduleRead = () => {
+      if (timer) return;
+      if (latest) {
+        latest.moreOutput = true;
+        return;
+      }
+      const size = useSessionStore.getState().getActiveSession()?.output?.length ?? 0;
+      const interval = size > 2000 ? 3000 : size > 1000 ? 2000 : size > 500 ? 1500 : 1000;
+      const remaining = lastRead + interval - Date.now();
+      if (remaining > 0) timer = setTimeout(() => void read(), remaining);
+      else void read();
+    };
     void read();
     void API.sessions.getConversationMessageCount(id).then(response => {
       if (current() && response.success) setHasConversationHistory((response.data ?? 0) > 0);
@@ -145,15 +165,8 @@ export const useSessionView = (
       if (current()) console.error('Failed to check conversation history:', error);
     });
 
-    // Only live notifications are throttled. Keep a trailing read even when
-    // output arrived during the initial snapshot.
     const onOutput = (event: Event) => {
-      if (!(event instanceof CustomEvent) || event.detail?.sessionId !== id || !current() || timer) return;
-      const size = useSessionStore.getState().getActiveSession()?.output?.length ?? 0;
-      const interval = size > 2000 ? 3000 : size > 1000 ? 2000 : size > 500 ? 1500 : 1000;
-      const remaining = lastRead + interval - Date.now();
-      if (remaining > 0) timer = setTimeout(() => void read(), remaining);
-      else void read();
+      if (event instanceof CustomEvent && event.detail?.sessionId === id && current()) scheduleRead();
     };
     let status = session.status;
     const unsubscribe = useSessionStore.subscribe(state => {

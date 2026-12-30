@@ -3,6 +3,7 @@ import type { Project } from '../types/project';
 import { API } from '../utils/api';
 
 // The window has one project list. Home distinguishes the first read from an empty list.
+export const EMPTY_PROJECTS: Project[] = [];
 let projects: Project[] | null = null;
 let revision = 0;
 const listeners = new Set<() => void>();

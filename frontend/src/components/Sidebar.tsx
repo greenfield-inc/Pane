@@ -36,7 +36,7 @@ import { PANE_CHAT_SESSION_ID } from '../../../shared/types/paneChat';
 import { API } from '../utils/api';
 import { showActionError } from '../stores/errorStore';
 import type { Project } from '../types/project';
-import { refreshProjects, updateProjects, useProjects } from '../hooks/useProjects';
+import { EMPTY_PROJECTS, refreshProjects, updateProjects, useProjects } from '../hooks/useProjects';
 import type { Session } from '../types/session';
 import { useSessionNavigationHotkeys } from '../hooks/useSessionNavigationHotkeys';
 import { useRemoteRuntimeState } from '../hooks/useRemoteRuntimeState';
@@ -398,7 +398,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
     });
   }, []);
 
-  const projects = useProjects() ?? [];
+  const projects = useProjects() ?? EMPTY_PROJECTS;
   const [showNewDialog, setShowNewDialog] = useState(false);
   // Profiles on (T-63): New Session (the + beside Sessions, Search, the shortcut) opens Create New as a Session.
   const [newDialogMode, setNewDialogMode] = useState<'session' | 'pane' | undefined>(undefined);

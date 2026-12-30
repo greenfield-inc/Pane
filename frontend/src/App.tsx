@@ -112,7 +112,7 @@ import { useExpandHotkeys } from './components/expand/useExpandHotkeys';
 import { useApprovalHotkeys } from './hooks/useApprovalHotkeys';
 import { useSidebarDock } from './hooks/useSidebarDock';
 import { SIDEBAR_RAIL_WIDTH } from './utils/sidebarDock';
-import { useProjects } from './hooks/useProjects';
+import { EMPTY_PROJECTS, useProjects } from './hooks/useProjects';
 import type { SettingsCategoryId, SettingsOpenRequest, SettingsTarget } from './types/settings';
 import type {
   PanePermissionRequest,
@@ -165,7 +165,7 @@ function App() {
   const [isDocsOpen, setIsDocsOpen] = useState(false);
   const [showCreateSessionDialog, setShowCreateSessionDialog] = useState(false);
   const [showAddProjectDialog, setShowAddProjectDialog] = useState(false);
-  const projects = useProjects() ?? [];
+  const projects = useProjects() ?? EMPTY_PROJECTS;
   const activeProjectId = useNavigationStore(s => s.activeProjectId);
   const navigateToProject = useNavigationStore(s => s.navigateToProject);
   const sidebarCollapsed = useNavigationStore(s => s.sidebarCollapsed);
