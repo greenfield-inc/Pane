@@ -285,8 +285,8 @@ test('CLI panel alternate-screen refresh restores ?1049h and ?2004h so splash re
       if (channel === 'terminal:resize' && args[0] === panelId && args[3] instanceof Object && 'force' in args[3] && args[3].force === true) {
         mock.emitPanelTerminalOutput(sessionId, panelId, 'SPLASH_LINE_1\r\nSPLASH_LINE_2\r\n');
       }
-      if (channel === 'terminal:getAltScreenState') return Promise.resolve({ isAlternateScreen: false });
-      if (channel === 'terminal:clipboard-paste-image') return Promise.resolve(null);
+      if (channel === 'terminal:getAltScreenState') return { isAlternateScreen: false };
+      if (channel === 'terminal:clipboard-paste-image') return null;
       if (channel === 'terminal:input') window.__terminalInputMessages.push(String(args[1]));
       return invoke(channel, ...args);
     };

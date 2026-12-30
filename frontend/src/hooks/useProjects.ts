@@ -5,7 +5,11 @@ import { ipcErrorMessage } from '../utils/ipcErrorMessage';
 
 // The window has one project list. Home distinguishes the first read from an empty list.
 export const EMPTY_PROJECTS: Project[] = [];
-let list: { projects: Project[] | null; error?: string } = { projects: null };
+interface ProjectList {
+  projects: Project[] | null;
+  error?: string;
+}
+let list: ProjectList = { projects: null };
 let revision = 0;
 const listeners = new Set<() => void>();
 
