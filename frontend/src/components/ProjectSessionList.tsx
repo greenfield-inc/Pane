@@ -259,14 +259,12 @@ export const ProjectSessionList = memo(function ProjectSessionList({
   };
 
   const handleProjectUpdated = () => {
-    onProjectsRefresh();
     window.dispatchEvent(new Event('project-changed'));
   };
 
   const handleProjectSettingsDeleted = () => {
     setShowProjectSettings(false);
     setSettingsProject(null);
-    onProjectsRefresh();
     window.dispatchEvent(new Event('project-changed'));
   };
 
@@ -284,7 +282,6 @@ export const ProjectSessionList = memo(function ProjectSessionList({
   const handleDeleteProject = async (projectId: number) => {
     try {
       await deleteProject(projectId);
-      onProjectsRefresh();
       window.dispatchEvent(new Event('project-changed'));
     } catch (e) {
       console.error('Failed to delete project:', e);

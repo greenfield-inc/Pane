@@ -74,7 +74,7 @@ import { useChatAgents } from '../stores/chatAgentsStore';
 import { menuChatAgents } from '../../../shared/chatAgentMenu';
 import { requestOpenSettings } from '../utils/openSettings';
 import { visibleAgentPresets } from '../utils/agentPresets';
-import type { Project } from '../types/project';
+import { refreshProjects, useProjects } from '../hooks/useProjects';
 import { devLog, renderLog } from '../utils/console';
 import { isChatTabsEnabled, isMissionControlEnabled, isProfilesEnabled, isTodosEnabled, useConfigStore } from '../stores/configStore';
 import { leaveTodos } from './todos/todosNavigation';
@@ -118,9 +118,8 @@ export const SessionView = memo(() => {
   useEffect(() => {
     projectViewShownRef.current = projectViewShown;
   }, [projectViewShown]);
-  const [projectData, setProjectData] = useState<Project | null>(null);
-  const [isProjectLoading, setIsProjectLoading] = useState(false);
-  const [sessionProject, setSessionProject] = useState<Project | null>(null);
+  const projects = useProjects();
+  const projectData = activeView === 'project' ? projects?.find(project => project.id === activeProjectId) : undefined;
   const [showSetTrackingDialog, setShowSetTrackingDialog] = useState(false);
   const [remoteBranches, setRemoteBranches] = useState<string[]>([]);
   const [currentUpstream, setCurrentUpstream] = useState<string | null>(null);
@@ -166,9 +165,8 @@ export const SessionView = memo(() => {
     return state.sessions.find(session => session.id === state.activeSessionId);
   });
   const ownsPanelLoad = panelLoad?.id === selectedPaneId && panelLoad?.revision === selectionRevision && panelLoad?.hostId === hostId;
-  const activeProjectEnvironment = sessionProject && sessionProject.id === activeSession?.projectId
-    ? sessionProject.environment
-    : undefined;
+  const sessionProject = projects?.find(project => project.id === activeSession?.projectId);
+  const activeProjectEnvironment = sessionProject?.environment;
   const agentPresets = useMemo(
     () => visibleAgentPresets(activeProjectEnvironment),
     [activeProjectEnvironment],
@@ -1410,28 +1408,6 @@ export const SessionView = memo(() => {
     return () => { ids.forEach(id => unregisterHotkey(id)); };
   }, [customCommands, handlePanelCreateRef, isInSessionViewRef, registerHotkey, unregisterHotkey]);
 
-  // Load project data for active session
-  useEffect(() => {
-    const loadSessionProject = async () => {
-      if (activeSession?.projectId) {
-        try {
-          const response = await API.projects.getAll();
-          if (response.success && response.data) {
-            const project = response.data.find((p: Project) => p.id === activeSession.projectId);
-            if (project) {
-              setSessionProject(project);
-            }
-          }
-        } catch (error) {
-          console.error('Failed to load session project:', error);
-        }
-      } else {
-        setSessionProject(null);
-      }
-    };
-    loadSessionProject();
-  }, [activeSession?.projectId]);
-
   // Fetch upstream tracking branch for display
   useEffect(() => {
     if (!activeSession?.id || activeSession.isMainRepo) {
@@ -1447,48 +1423,6 @@ export const SessionView = memo(() => {
     });
     return () => { cancelled = true; };
   }, [activeSession?.id, activeSession?.isMainRepo]);
-
-  // Load project data when activeProjectId changes
-  useEffect(() => {
-    if (activeView === 'project' && activeProjectId) {
-      const loadProjectData = async () => {
-        setIsProjectLoading(true);
-        try {
-          // Get all projects and find the one we need
-          const response = await API.projects.getAll();
-          if (response.success && response.data) {
-            const project = response.data.find((p: Project) => p.id === activeProjectId);
-            if (project) {
-              setProjectData(project);
-            }
-          }
-        } catch (error) {
-          console.error('Failed to load project data:', error);
-        } finally {
-          setIsProjectLoading(false);
-        }
-      };
-      loadProjectData();
-    } else {
-      setProjectData(null);
-    }
-  }, [activeView, activeProjectId]);
-
-  // Project Settings saved anywhere (this window, another window, runpane, MCP) replace the
-  // loaded project in place, without the loading state a first load shows.
-  useEffect(() => {
-    const reload = () => {
-      void API.projects.getAll().then(response => {
-        if (!response.success || !response.data) return;
-        const projects: Project[] = response.data;
-        const fresh = (current: Project | null) => (current ? projects.find(project => project.id === current.id) ?? current : current);
-        setSessionProject(fresh);
-        setProjectData(fresh);
-      });
-    };
-    window.addEventListener('project-changed', reload);
-    return () => window.removeEventListener('project-changed', reload);
-  }, []);
 
   const hook = useSessionView(activeSession);
 
@@ -1867,7 +1801,7 @@ export const SessionView = memo(() => {
   // The tab the Pane's stage showed last; a revisited terminal there makes the Pane's skeleton quiet.
   const stagePanelId = usePanelStore(state => (selectedPaneId ? state.activePanels[selectedPaneId] : undefined));
   // The project view's skeleton waits 150 ms, stays 300 ms once shown, then the view fades in.
-  const projectHold = useSkeletonHold(activeView === 'project' && Boolean(activeProjectId) && (isProjectLoading || !projectData));
+  const projectHold = useSkeletonHold(activeView === 'project' && Boolean(activeProjectId) && !projectData);
 
   // Live grid of every agent pane — spans all projects.
   if (activeView === 'mission-control' && missionControlEnabled) {
@@ -1876,7 +1810,7 @@ export const SessionView = memo(() => {
 
   // Show project view if navigation is set to project
   if (activeView === 'project' && activeProjectId) {
-    if (isProjectLoading || !projectData || projectHold.holding) {
+    if (!projectData || projectHold.holding) {
       // ProjectView's own shape: its tab bar over the primary checkout's terminal.
       return (
         <div className="flex flex-1 flex-col overflow-hidden bg-bg-primary">
@@ -1900,14 +1834,7 @@ export const SessionView = memo(() => {
           project={projectData}
           isOpen={showProjectSettings}
           onClose={() => setShowProjectSettings(false)}
-          onUpdate={() => {
-            API.projects.getAll().then(response => {
-              if (response.success && response.data) {
-                const project = response.data.find((candidate: Project) => candidate.id === activeProjectId);
-                if (project) setProjectData(project);
-              }
-            });
-          }}
+          onUpdate={refreshProjects}
           onDelete={() => setShowProjectSettings(false)}
         />
       </div>
@@ -2236,17 +2163,7 @@ export const SessionView = memo(() => {
           project={sessionProject}
           isOpen={showProjectSettings}
           onClose={() => setShowProjectSettings(false)}
-          onUpdate={() => {
-            // Refresh session project data
-            if (activeSession?.projectId) {
-              API.projects.getAll().then(response => {
-                if (response.success && response.data) {
-                  const project = response.data.find((p: Project) => p.id === activeSession.projectId);
-                  if (project) setSessionProject(project);
-                }
-              });
-            }
-          }}
+          onUpdate={refreshProjects}
           onDelete={() => setShowProjectSettings(false)}
         />
       )}

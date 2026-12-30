@@ -5,6 +5,7 @@ import { useErrorStore } from '../stores/errorStore';
 import { usePanelStore } from '../stores/panelStore';
 import { shownHostId, useConfigStore } from '../stores/configStore';
 import { useNavigationStore } from '../stores/navigationStore';
+import { clearProjects } from './useProjects';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { showSessionViewsOf } from '../stores/sessionViewCache';
 import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
@@ -83,6 +84,7 @@ async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => v
     // takes back what is being typed there before the reset clears it (build 12).
     noteWindowHostReset();
     // Invalidate outgoing Session requests and tile memory before any host read.
+    clearProjects();
     useOrchestrationSessionStore.getState().invalidateHost();
     // The window has been on this machine before: its config, views and Sessions as last shown are
     // drawn now, and the reads below replace them (D-658).

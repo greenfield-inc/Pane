@@ -7,6 +7,7 @@ import { ThemeProvider } from '../contexts/ThemeContext';
 import { useConfigStore } from '../stores/configStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useSessionView } from '../hooks/useSessionView';
+import { clearProjects, useProjects } from '../hooks/useProjects';
 import { usePanelStore } from '../stores/panelStore';
 import { allGroups } from '../utils/panelLayout';
 import { API } from '../utils/api';
@@ -96,6 +97,36 @@ afterEach(() => {
 });
 
 const render = () => act(async () => root.render(<ThemeProvider><SessionView /></ThemeProvider>));
+
+function ProjectName() {
+  return <output>{useProjects()?.[0]?.name}</output>;
+}
+
+it('shares one project read across views and ignores older settings and hosts', async () => {
+  const answer: Array<(name: string) => void> = [];
+  vi.spyOn(API.projects, 'getAll').mockImplementation(() => new Promise(resolve => {
+    answer.push(name => resolve({ success: true, data: [{ id: 1, name }] }));
+  }));
+  await act(async () => root.render(<><ProjectName /><ProjectName /></>));
+  expect(answer).toHaveLength(1);
+  await act(async () => { window.dispatchEvent(new Event('project-changed')); });
+  expect(answer).toHaveLength(2);
+  await act(async () => answer[1]('Renamed'));
+  await act(async () => answer[0]('Original'));
+  expect(container.textContent).toBe('RenamedRenamed');
+
+  await act(async () => { window.dispatchEvent(new Event('project-changed')); });
+  await act(async () => clearProjects());
+  await act(async () => answer[2]('Previous host'));
+  expect(container.textContent).toBe('');
+  await act(async () => {
+    window.dispatchEvent(new Event('project-changed'));
+    window.dispatchEvent(new Event('project-sessions-refresh'));
+  });
+  expect(answer).toHaveLength(4);
+  await act(async () => answer[3]('Incoming'));
+  expect(container.textContent).toBe('IncomingIncoming');
+});
 
 function OutputStatus() {
   const session = useSessionStore(state => state.getActiveSession());
