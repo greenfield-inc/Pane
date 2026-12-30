@@ -22,6 +22,11 @@ describe('filterSyncBlockClears', () => {
       .toBe(`${SYNC_START}frame${SYNC_END}`);
   });
 
+  it('keeps the text and other escapes around several clears', () => {
+    expect(filterSyncBlockClears(fresh(), `a${CLEAR}${SYNC_START}b${CLEAR}\x1b[31mc${CLEAR}${CLEAR}d${SYNC_END}e${CLEAR}`))
+      .toBe(`a${CLEAR}${SYNC_START}b\x1b[31mcd${SYNC_END}e${CLEAR}`);
+  });
+
   it('tracks sync block state across chunks', () => {
     const state = fresh();
     filterSyncBlockClears(state, SYNC_START);

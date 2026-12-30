@@ -66,22 +66,25 @@ export function filterSyncBlockClears(terminal: SyncBlockClearFilterState, data:
     return data;
   }
 
-  let result = data.slice(0, i);
-
-  while (i < data.length) {
-    const marker = data[i] === '\x1b' ? STATE_MARKERS.find(([m]) => data.startsWith(m, i)) : undefined;
+  // Only an escape can change state or be stripped, so jump between them and
+  // copy the text in between in one slice.
+  let result = '';
+  let copied = 0;
+  while ((i = data.indexOf('\x1b', i)) !== -1) {
+    const at = i;
+    const marker = data[i + 2] === '?' ? STATE_MARKERS.find(([m]) => data.startsWith(m, at)) : undefined;
     if (marker) {
       marker[1](terminal);
-      result += marker[0];
       i += marker[0].length;
     } else if (terminal.inSyncBlock && !terminal.filterInAltScreen && data.startsWith(CLEAR, i)) {
       // Strip the clear-screen — scroll position preserved in xterm.js
+      result += data.slice(copied, i);
       i += CLEAR.length;
+      copied = i;
     } else {
-      result += data[i];
       i++;
     }
   }
 
-  return result;
+  return result + data.slice(copied);
 }
