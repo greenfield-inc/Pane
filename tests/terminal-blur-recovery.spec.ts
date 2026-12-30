@@ -498,6 +498,11 @@ test('a resize while visible does not mask the next hot activation', async ({ pa
 });
 
 test('session remount retains full recovery', async ({ page }) => {
+  // Let the DOM renderer paint before WebGL arrives. Their cell widths can differ.
+  await page.route('**/*addon-webgl*.js*', async route => {
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await route.continue();
+  });
   const { panel } = await bootFixture(page);
   await page.getByRole('button', { name: otherSession.name, exact: true }).click();
   const other = page.getByRole('tabpanel', { name: otherPanel.title });
@@ -509,6 +514,12 @@ test('session remount retains full recovery', async ({ page }) => {
     logs.filter((line) => line.includes(`Activation depth for panel ${primaryPanel.id}: full`)).length
   ))).toBeGreaterThan(1);
   expect(await maskAppearances(page, panel)).not.toEqual([]);
+  await expect(panel.getByTestId('terminal-activation-mask')).toHaveCount(0);
+  // Even a brief resize to the DOM renderer's grid can cost Git Bash the first key after a switch.
+  const reports = (await mockEvaluate(page, mock => mock.getInvokeCalls('terminal:resize')))
+    .filter(call => call.args[0] === primaryPanel.id);
+  const columns = await xtermEvaluate(panel, terminal => terminal.cols);
+  expect(new Set(reports.map(call => call.args[1]))).toEqual(new Set([columns]));
 });
 
 test('an unchanged remount snapshot keeps text selected during the delayed read', async ({ page }) => {

@@ -266,6 +266,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   const [terminalFontObservation, setTerminalFontObservation] = useState<string>();
   const fitAddonRef = useRef<FitAddon | null>(null);
   const webglAddonRef = useRef<WebglAddon | null>(null);
+  const rendererReadyRef = useRef<Promise<void> | null>(null);
   const webLinksAddonRef = useRef<WebLinksAddon | null>(null);
   const paneLinksAddonRef = useRef<WebLinksAddon | null>(null);
   const serializeAddonRef = useRef<SerializeAddon | null>(null);
@@ -766,7 +767,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     keptHiddenWebglRenderers.delete(panel.id);
   }, [panel.id]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isInitialized || !xtermRef.current) return;
     if (!webglAllowed) {
       disposeWebglRenderer(panelVisible ? 'webgl-not-allowed' : 'panel-hidden');
@@ -778,9 +779,10 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     let disposed = false;
     // short-app-blur means the renderer attached while the window was blurred
     // (for example, mount or context-loss recovery), not that blur is time-limited.
-    void loadWebglRenderer(xtermRef.current, () => disposed, windowFocused ? 'visible' : 'short-app-blur');
+    rendererReadyRef.current = loadWebglRenderer(xtermRef.current, () => disposed, windowFocused ? 'visible' : 'short-app-blur');
     return () => {
       disposed = true;
+      rendererReadyRef.current = null;
     };
   }, [webglAllowed, panelVisible, windowFocused, isInitialized, disposeWebglRenderer, loadWebglRenderer]);
 
@@ -880,13 +882,16 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
    * True when the grid changed to another screen's size, so what it shows must be replayed.
    */
   const resizePtyToFit = useCallback(async (force = false): Promise<boolean> => {
-    if (!fitAddonRef.current || !terminalRef.current) return false;
+    // DOM and WebGL round cell widths differently. Wait for the renderer (or its DOM fallback)
+    // before telling the shell its size, even when the container is already stable.
+    const terminal = xtermRef.current;
+    await rendererReadyRef.current;
+    if (terminal !== xtermRef.current || !fitAddonRef.current || !terminalRef.current) return false;
     // Guard before fit(): the renderer grid is the damage point, not just the IPC.
     // Width only: wrap junk is a cols problem, and a stacked pane at Allotment's
     // 120px minSize minus tab-bar chrome leaves a legitimately <100px-tall container.
     const rect = terminalRef.current.getBoundingClientRect();
     if (rect.width < MIN_VIABLE_RECT_PX) return false;
-    const terminal = xtermRef.current;
     const prevCols = terminal?.cols;
     const prevRows = terminal?.rows;
     if (isReadOnlyHost()) {
