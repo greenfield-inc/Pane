@@ -141,10 +141,31 @@ const EXPLICIT_ONLY_KINDS: readonly RunpaneWorkspaceEntryKind[] = [
 /** Kinds an older build wrote and this one no longer emits; a saved journal skips them instead of failing to load. */
 const RETIRED_KINDS: readonly string[] = ['panel.resumed', 'item.created', 'item.answered', 'session.created', 'session.archived', 'orchestrator.turn_ended'];
 const savedEntryKindSchema = boundary.object({ kind: boundary.string });
+/** Appends rewrite the snapshot once the log reaches this size, which bounds disk use and load time. */
+const MAX_LOG_BYTES = 4 * 1024 * 1024;
+const savedJournalSchema = boundary.object({
+  epoch: boundary.string, generation: boundary.number, githubState: boundary.jsonObject,
+  entries: boundary.array(boundary.json),
+  log: boundary.optional(boundary.string),
+});
+const savedLogLineSchema = boundary.object({
+  generation: boundary.number, githubState: boundary.optional(boundary.jsonObject),
+  entries: boundary.array(boundary.json),
+});
 
 function isRetiredEntry(entry: JsonValue): boolean {
   const kind = decodeOptionalBoundary(entry, savedEntryKindSchema)?.kind;
   return kind !== undefined && RETIRED_KINDS.includes(kind);
+}
+
+function decodeSavedEntries(entries: JsonValue[]): JournalEntry[] {
+  return decodeBoundary(entries.filter(entry => !isRetiredEntry(entry)), boundary.array(workspaceEntrySchema));
+}
+
+/** Composer text remains ephemeral; durable watches retain only its presence. */
+function withoutHeldInput({ heldInput, ...entry }: JournalEntry): JournalEntry {
+  if (heldInput) entry.heldInputPresent = true;
+  return entry;
 }
 
 /** Kinds only a consumer that asks for them (by `kinds`, or a Session scope) receives, so older clients never see them. */
@@ -214,6 +235,13 @@ export class WorkspaceJournal implements PaneEventSink {
   private readonly resolvePanel?: WorkspaceJournalOptions['resolvePanel'];
   private readonly resolveSessionMembership?: WorkspaceJournalOptions['resolveSessionMembership'];
   private nextGeneration = 0;
+  /**
+   * The snapshot at `filePath` names the log that continues it, and the log's first line repeats that
+   * name. Every snapshot picks a new one, so a log left from an earlier snapshot is ignored, including
+   * after an older build (which knows no logs) rewrote the snapshot. Undefined: write a snapshot next.
+   */
+  private logId?: string;
+  private logBytes = 0;
 
   constructor(options: WorkspaceJournalOptions = {}) {
     this.filePath = options.filePath;
@@ -225,52 +253,85 @@ export class WorkspaceJournal implements PaneEventSink {
     this.blockedDebounceMs = options.blockedDebounceMs ?? BLOCKED_DEBOUNCE_MS;
     if (this.filePath && fs.existsSync(this.filePath)) {
       try {
-        const saved = decodeBoundary(JSON.parse(fs.readFileSync(this.filePath, 'utf8')), boundary.object({
-          epoch: boundary.string, generation: boundary.number, githubState: boundary.jsonObject,
-          entries: boundary.array(boundary.json),
-        }));
-        const entries = decodeBoundary(saved.entries.filter((entry) => !isRetiredEntry(entry)), boundary.array(workspaceEntrySchema));
-        this.epoch = saved.epoch;
-        this.nextGeneration = saved.generation;
-        this.githubState = saved.githubState;
-        this.ring.push(...entries.slice(-this.capacity));
+        this.load(this.filePath);
       } catch {
         throw new PaneError('ERR_WATCH_JOURNAL_READ', 'The saved watch journal could not be read. Watching did not start.', 'Restore workspace-journal.json from backup, or move it aside to explicitly reset watch cursors.');
       }
     }
   }
 
-  /** Baseline and emitted transitions share an atomic file replacement, before any waiter wakes. */
+  /** Baseline and emitted transitions share one log line or snapshot, on disk before any waiter wakes. */
   commitGithubState(state: JsonObject, entries: Array<Omit<RunpaneWorkspaceEntry, 'gen' | 'at' | 'paneName'>>): void {
     const full = entries.map((entry, index) => ({
       ...(this.lookupPane(entry.paneId) ?? { paneName: entry.paneId }), ...entry,
       gen: this.nextGeneration + index + 1, at: new Date(this.now()).toISOString(),
     }));
-    const ring = [...this.ring, ...full].slice(-this.capacity);
     const generation = this.nextGeneration + full.length;
-    this.persist(ring, generation, state);
+    this.persist(full, generation, state);
     this.githubState = state;
-    this.ring.splice(0, this.ring.length, ...ring);
+    this.remember(full);
     this.nextGeneration = generation;
     this.notify(full);
     if (full.length) this.resolveWaiters(generation);
   }
 
-  private persist(entries: RunpaneWorkspaceEntry[], generation: number, githubState = this.githubState): void {
+  private load(filePath: string): void {
+    const saved = decodeBoundary(JSON.parse(fs.readFileSync(filePath, 'utf8')), savedJournalSchema);
+    this.epoch = saved.epoch;
+    this.logId = saved.log;
+    this.githubState = saved.githubState;
+    this.nextGeneration = saved.generation;
+    this.remember(decodeSavedEntries(saved.entries));
+
+    if (!saved.log || !fs.existsSync(`${filePath}.log`)) return;
+    const text = fs.readFileSync(`${filePath}.log`, 'utf8');
+    const [id, ...lines] = text.split('\n');
+    // Without its newline the last line is torn: its append never returned, so nobody saw the entry.
+    const torn = lines.pop();
+    if (id !== saved.log || torn === undefined) return;
+    for (const line of lines) {
+      const added = decodeBoundary(JSON.parse(line), savedLogLineSchema);
+      this.githubState = added.githubState ?? this.githubState;
+      this.nextGeneration = added.generation;
+      this.remember(decodeSavedEntries(added.entries));
+    }
+    this.logBytes = Buffer.byteLength(text);
+    if (torn) this.logId = undefined;
+  }
+
+  private remember(entries: JournalEntry[]): void {
+    this.ring.push(...entries);
+    if (this.ring.length > this.capacity) this.ring.splice(0, this.ring.length - this.capacity);
+  }
+
+  private persist(added: JournalEntry[], generation: number, githubState?: JsonObject): void {
     if (!this.filePath) return;
-    fs.mkdirSync(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
-    const temporary = `${this.filePath}.tmp-${randomUUID()}`;
+    const logId = this.logId;
+    if (!logId || this.logBytes >= MAX_LOG_BYTES) {
+      this.writeSnapshot(this.filePath, [...this.ring, ...added].slice(-this.capacity), generation, githubState ?? this.githubState);
+      return;
+    }
+    const line = `${JSON.stringify({ generation, githubState, entries: added.map(withoutHeldInput) })}\n`;
+    const text = this.logBytes ? line : `${logId}\n${line}`;
+    // A failed append may leave part of a line, so the next write is a snapshot unless this one finishes.
+    this.logId = undefined;
+    fs.writeFileSync(`${this.filePath}.log`, text, { flag: this.logBytes ? 'a' : 'w', mode: 0o600 });
+    this.logId = logId;
+    this.logBytes += Buffer.byteLength(text);
+  }
+
+  private writeSnapshot(filePath: string, entries: JournalEntry[], generation: number, githubState: JsonObject): void {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+    const temporary = `${filePath}.tmp-${randomUUID()}`;
+    const log = randomUUID();
     try {
-      // Composer text remains ephemeral; durable watches retain only its presence.
-      const safeEntries = entries.map(({ heldInput, ...entry }) => {
-        if (heldInput) entry.heldInputPresent = true;
-        return entry;
-      });
-      fs.writeFileSync(temporary, JSON.stringify({ epoch: this.epoch, generation, githubState, entries: safeEntries }), { mode: 0o600 });
-      fs.renameSync(temporary, this.filePath);
+      fs.writeFileSync(temporary, JSON.stringify({ epoch: this.epoch, generation, githubState, log, entries: entries.map(withoutHeldInput) }), { mode: 0o600 });
+      fs.renameSync(temporary, filePath);
     } finally {
       if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
     }
+    this.logId = log;
+    this.logBytes = 0;
   }
 
   /** Calls `listener` with every appended entry; returns the unsubscribe function. */
@@ -517,6 +578,13 @@ export class WorkspaceJournal implements PaneEventSink {
       waiter.resolve({ ...this.readAfter(waiter.cursor, waiter.filter, waiter.limit), timedOut: true });
     }
     this.waiters.clear();
+    if (this.filePath && this.logBytes) {
+      try {
+        this.writeSnapshot(this.filePath, this.ring, this.nextGeneration, this.githubState);
+      } catch (error) {
+        console.warn('[WorkspaceJournal] Could not fold the log on close; the next start reads it:', error);
+      }
+    }
   }
 
   private consumeAgentStatus(payload: AgentStatusPayload): void {
@@ -631,10 +699,9 @@ export class WorkspaceJournal implements PaneEventSink {
       gen: this.nextGeneration + 1,
       at: new Date(this.now()).toISOString(),
     };
-    this.persist([...this.ring, full].slice(-this.capacity), full.gen);
+    this.persist([full], full.gen);
     this.nextGeneration = full.gen;
-    this.ring.push(full);
-    if (this.ring.length > this.capacity) this.ring.shift();
+    this.remember([full]);
     if (full.kind === 'agent.report' && full.panelId && !full.machine) {
       const state = this.stateByPanel.get(full.panelId);
       if (state === 'working' || state === 'blocked') this.reportedTurn.add(full.panelId);
