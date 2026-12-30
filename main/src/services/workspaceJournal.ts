@@ -106,6 +106,8 @@ export interface WorkspaceAgentStatus {
 export type WorkspaceAgentStatusListener = (status: WorkspaceAgentStatus) => void;
 
 const DEFAULT_CAPACITY = 4096;
+/** Entries the append log holds before a full snapshot replaces it. */
+const LOG_COMPACTION_APPENDS = 512;
 /**
  * Long enough that a prompt-like line flashing past in normal output never becomes
  * `agent.blocked`, short enough that a real question surfaces within seconds.
@@ -141,10 +143,18 @@ const EXPLICIT_ONLY_KINDS: readonly RunpaneWorkspaceEntryKind[] = [
 /** Kinds an older build wrote and this one no longer emits; a saved journal skips them instead of failing to load. */
 const RETIRED_KINDS: readonly string[] = ['panel.resumed', 'item.created', 'item.answered', 'session.created', 'session.archived', 'orchestrator.turn_ended'];
 const savedEntryKindSchema = boundary.object({ kind: boundary.string });
+const logLineSchema = boundary.object({ epoch: boundary.string, entry: boundary.json });
+const logEntryGenSchema = boundary.object({ gen: boundary.number });
 
 function isRetiredEntry(entry: JsonValue): boolean {
   const kind = decodeOptionalBoundary(entry, savedEntryKindSchema)?.kind;
   return kind !== undefined && RETIRED_KINDS.includes(kind);
+}
+
+/** An entry as it is saved: composer text remains ephemeral, and durable watches retain only its presence. */
+function toSavedEntry({ heldInput, ...entry }: JournalEntry): JournalEntry {
+  if (heldInput) entry.heldInputPresent = true;
+  return entry;
 }
 
 /** Kinds only a consumer that asks for them (by `kinds`, or a Session scope) receives, so older clients never see them. */
@@ -214,6 +224,13 @@ export class WorkspaceJournal implements PaneEventSink {
   private readonly resolvePanel?: WorkspaceJournalOptions['resolvePanel'];
   private readonly resolveSessionMembership?: WorkspaceJournalOptions['resolveSessionMembership'];
   private nextGeneration = 0;
+  /** Entries in the append log that the snapshot may not hold yet. */
+  private loggedEntries = 0;
+  /**
+   * The next append must write a full snapshot, because the log may be missing its snapshot or end
+   * in a half-written line, and replay stops at the first line it cannot read.
+   */
+  private needsFullSnapshot = true;
 
   constructor(options: WorkspaceJournalOptions = {}) {
     this.filePath = options.filePath;
@@ -233,10 +250,32 @@ export class WorkspaceJournal implements PaneEventSink {
         this.epoch = saved.epoch;
         this.nextGeneration = saved.generation;
         this.githubState = saved.githubState;
-        this.ring.push(...entries.slice(-this.capacity));
+        this.ring.push(...entries);
+        this.replayLog(`${this.filePath}.log`);
+        this.ring.splice(0, this.ring.length - this.capacity);
       } catch {
         throw new PaneError('ERR_WATCH_JOURNAL_READ', 'The saved watch journal could not be read. Watching did not start.', 'Restore workspace-journal.json from backup, or move it aside to explicitly reset watch cursors.');
       }
+    }
+  }
+
+  /**
+   * Adds the entries logged after the snapshot, up to the first torn line or gap. A log that does
+   * not start right after the snapshot belongs to an earlier one (a crash before its removal, or an
+   * older build that ignored it), so none of it is read.
+   */
+  private replayLog(logPath: string): void {
+    if (!fs.existsSync(logPath)) return;
+    // The last piece follows the final newline: empty, or a line a crash cut short.
+    for (const line of fs.readFileSync(logPath, 'utf8').split('\n').slice(0, -1)) {
+      let parsed: JsonValue;
+      try { parsed = JSON.parse(line); } catch { return; }
+      const { epoch, entry } = decodeBoundary(parsed, logLineSchema);
+      const { gen } = decodeBoundary(entry, logEntryGenSchema);
+      if (epoch !== this.epoch || gen !== this.nextGeneration + 1) return;
+      if (!isRetiredEntry(entry)) this.ring.push(decodeBoundary(entry, workspaceEntrySchema));
+      this.nextGeneration = gen;
+      this.loggedEntries += 1;
     }
   }
 
@@ -261,15 +300,35 @@ export class WorkspaceJournal implements PaneEventSink {
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
     const temporary = `${this.filePath}.tmp-${randomUUID()}`;
     try {
-      // Composer text remains ephemeral; durable watches retain only its presence.
-      const safeEntries = entries.map(({ heldInput, ...entry }) => {
-        if (heldInput) entry.heldInputPresent = true;
-        return entry;
-      });
-      fs.writeFileSync(temporary, JSON.stringify({ epoch: this.epoch, generation, githubState, entries: safeEntries }), { mode: 0o600 });
+      fs.writeFileSync(temporary, JSON.stringify({ epoch: this.epoch, generation, githubState, entries: entries.map(toSavedEntry) }), { mode: 0o600 });
       fs.renameSync(temporary, this.filePath);
     } finally {
       if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
+    }
+    this.needsFullSnapshot = true;
+    try {
+      fs.rmSync(`${this.filePath}.log`, { force: true });
+      this.loggedEntries = 0;
+      this.needsFullSnapshot = false;
+    } catch (error) {
+      // The snapshot is saved, and later appends rewrite it until the old log is gone.
+      console.warn('[WorkspaceJournal] The old journal log could not be removed:', error);
+    }
+  }
+
+  /** Saves one entry: a line in the log, or a full snapshot when the log is full or not safe to extend. */
+  private persistAppend(entry: RunpaneWorkspaceEntry): void {
+    if (!this.filePath) return;
+    if (this.needsFullSnapshot || this.loggedEntries >= LOG_COMPACTION_APPENDS) {
+      this.persist([...this.ring, entry].slice(-this.capacity), entry.gen);
+      return;
+    }
+    try {
+      fs.appendFileSync(`${this.filePath}.log`, `${JSON.stringify({ epoch: this.epoch, entry: toSavedEntry(entry) })}\n`, { mode: 0o600 });
+      this.loggedEntries += 1;
+    } catch (error) {
+      this.needsFullSnapshot = true;
+      throw error;
     }
   }
 
@@ -512,6 +571,14 @@ export class WorkspaceJournal implements PaneEventSink {
     this.pendingBlocked.clear();
     this.listeners.clear();
     this.agentStatusListeners.clear();
+    if (this.loggedEntries > 0) {
+      try {
+        this.persist(this.ring, this.nextGeneration);
+      } catch (error) {
+        // The log still holds these entries.
+        console.error('[WorkspaceJournal] The last snapshot could not be written:', error);
+      }
+    }
     for (const waiter of this.waiters) {
       clearTimeout(waiter.timer);
       waiter.resolve({ ...this.readAfter(waiter.cursor, waiter.filter, waiter.limit), timedOut: true });
@@ -631,7 +698,7 @@ export class WorkspaceJournal implements PaneEventSink {
       gen: this.nextGeneration + 1,
       at: new Date(this.now()).toISOString(),
     };
-    this.persist([...this.ring, full].slice(-this.capacity), full.gen);
+    this.persistAppend(full);
     this.nextGeneration = full.gen;
     this.ring.push(full);
     if (this.ring.length > this.capacity) this.ring.shift();
