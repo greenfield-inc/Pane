@@ -1530,7 +1530,7 @@ describe('OrchestrationSessionManager', () => {
     });
   });
 
-  it('starts a Session created by a phone app too old for chat tabs in a terminal (D-203)', async () => {
+  it('honors the creating client’s tab support and waits for desktop navigation before saving its selection', async () => {
     const fixture = createFixture();
     fixture.manager.attachChatTabs({ ensure: vi.fn(async () => undefined), isRunning: () => false, agentState: () => 'unknown' });
     Object.assign(fixture.configManager.getConfig(), { chatTabsEnabled: true });
@@ -1545,6 +1545,15 @@ describe('OrchestrationSessionManager', () => {
       // Apps released before chat tabs send no options, and crash on a tab kind they do not know.
       expect(await panelType([{ name: 'From an old phone', agent: 'claude' }])).toBe('terminal');
       expect(await panelType([{ name: 'From a current client', agent: 'claude' }, { chatTabs: true }])).toBe('chat');
+      const selectedName = () => {
+        const { sessions, selectedSessionId } = fixture.store.look();
+        return sessions.find(session => session.id === selectedSessionId)?.name;
+      };
+      expect(selectedName()).toBe('From a current client');
+      expect(await panelType([{ name: 'From desktop', agent: 'claude' }, { chatTabs: true, select: false }])).toBe('chat');
+      expect(selectedName()).toBe('From a current client');
+      await registry.invoke('orchestration-sessions:select', [{ name: 'From desktop' }]);
+      expect(selectedName()).toBe('From desktop');
     } finally {
       Object.assign(fixture.configManager.getConfig(), { chatTabsEnabled: false });
     }

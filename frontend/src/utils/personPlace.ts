@@ -3,11 +3,16 @@ import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStor
 import { useSessionStore } from '../stores/sessionStore';
 import { setMoveWatcher } from './ownPaneCreations';
 
-/** Pages opened over the main area (New, a Session Group), each one a place of its own. */
+/** Pages opened over the main area (New, a Session Group) and links from outside the window. */
 let pagesOpened = 0;
 
 export function notePageOpened(): void {
   pagesOpened += 1;
+}
+
+/** These choices survive a machine switch. Restoring the host's own view changes neither count. */
+export function explicitDestination(): string {
+  return [pagesOpened, useOrchestrationSessionStore.getState().personSelections].join('|');
 }
 
 /**
@@ -18,9 +23,9 @@ export function notePageOpened(): void {
  */
 export function personPlace(): string {
   const { activeView, activeProjectId } = useNavigationStore.getState();
-  const { hostRevision, personSelections } = useOrchestrationSessionStore.getState();
+  const { hostRevision } = useOrchestrationSessionStore.getState();
   const pane = activeView === 'project' ? 'repository' : useSessionStore.getState().selectionRevision;
-  return [pagesOpened, hostRevision, activeView, activeProjectId, pane, personSelections].join('|');
+  return [explicitDestination(), hostRevision, activeView, activeProjectId, pane].join('|');
 }
 
 setMoveWatcher(() => {

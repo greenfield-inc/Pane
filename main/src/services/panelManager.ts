@@ -69,7 +69,7 @@ class PanelManager {
   private archivedSessionIds = new Set<string>();
   private analyticsManager: AnalyticsManager | null = null;
 
-  setAnalyticsManager(analyticsManager: AnalyticsManager): void {
+  setAnalyticsManager(analyticsManager: AnalyticsManager | null): void {
     this.analyticsManager = analyticsManager;
   }
 
@@ -138,8 +138,10 @@ class PanelManager {
         return existingPanel;
       }
       
-      // Auto-generate title if not provided
-      const title = request.title || this.generatePanelTitle(request.sessionId, request.type);
+      // No await between this read and the insert. The same rows back the cached active flags.
+      const existing = this.getPanelsForSession(request.sessionId);
+      const typeCount = existing.filter(panel => panel.type === request.type).length + 1;
+      const title = request.title || `${request.type.charAt(0).toUpperCase()}${request.type.slice(1)} ${typeCount}`;
       
       // Create initial state
       // Handle both formats: { customState: {...} } and direct panel state {...}
@@ -194,7 +196,7 @@ class PanelManager {
       const metadata: ToolPanelMetadata = {
         createdAt: new Date().toISOString(),
         lastActiveAt: new Date().toISOString(),
-        position: this.getNextPosition(request.sessionId),
+        position: existing.length ? Math.max(...existing.map(panel => panel.metadata.position)) + 1 : 0,
         ...request.metadata, // Apply any metadata overrides (like permanent flag)
         // A caller may add the teammate tag (Switch to chat keeps the terminal's), never clear one.
         teammate: teammatePaneCaller() ?? request.metadata?.teammate,
@@ -210,43 +212,17 @@ class PanelManager {
         metadata
       };
       
-      const panelRecord = {
-        id: panel.id,
-        sessionId: panel.sessionId,
-        type: panel.type,
-        title: panel.title,
-        state: panel.state,
-        metadata: panel.metadata
-      };
-
       const shouldActivate = request.activate !== false;
       if (shouldActivate) {
-        // Save to database and set as active in a single transaction
-        databaseService.createPanelAndSetActive(panelRecord);
-
-        // Update the panel state to reflect it's now active
+        databaseService.createPanelAndSetActive(panel);
+        for (const previous of existing) previous.state.isActive = false;
         panel.state.isActive = true;
-        panel.metadata.lastActiveAt = new Date().toISOString();
       } else {
-        databaseService.createPanel(panelRecord);
+        databaseService.createPanel(panel);
       }
-      
-      // Cache in memory
+      // As on a database read, terminal bytes stay in panel_buffers.
+      panel.state = splitPanelBufferState(panel.state).state;
       this.panels.set(panelId, panel);
-      
-      if (shouldActivate) {
-        // Update panel states to reflect the new active panel
-        const panels = this.getPanelsForSession(request.sessionId);
-        panels.forEach(p => {
-          const isActive = p.id === panelId;
-          if (p.state.isActive !== isActive) {
-            p.state.isActive = isActive;
-            if (isActive) {
-              p.metadata.lastActiveAt = new Date().toISOString();
-            }
-          }
-        });
-      }
       
       // Emit IPC event to notify frontend
       this.sendRendererEvent('panel:created', panel);
@@ -256,10 +232,9 @@ class PanelManager {
 
       // Track terminal panel creation analytics (only for new panels, not restoration)
       if (request.type === 'terminal' && this.analyticsManager) {
-        const terminalCount = this.getPanelsBySessionAndType(request.sessionId, 'terminal').length;
         this.analyticsManager.track('terminal_panel_created', {
           session_id_hash: this.analyticsManager.hashSessionId(request.sessionId),
-          terminal_count: terminalCount
+          terminal_count: typeCount
         });
       }
 
@@ -629,24 +604,6 @@ class PanelManager {
     this.sendRendererEvent('panel:event', event);
   }
   
-  private generatePanelTitle(sessionId: string, type: string): string {
-    const existingPanels = this.getPanelsForSession(sessionId);
-    const samePType = existingPanels.filter(p => p.type === type);
-    const nextNumber = samePType.length + 1;
-    
-    // Capitalize first letter of type
-    const capitalizedType = type.charAt(0).toUpperCase() + type.slice(1);
-    
-    return `${capitalizedType} ${nextNumber}`;
-  }
-  
-  private getNextPosition(sessionId: string): number {
-    const panels = this.getPanelsForSession(sessionId);
-    if (panels.length === 0) return 0;
-    
-    const maxPosition = Math.max(...panels.map(p => p.metadata.position));
-    return maxPosition + 1;
-  }
   
   // Clean up all panels for a session (called when session is deleted)
   async cleanupSessionPanels(sessionId: string): Promise<void> {

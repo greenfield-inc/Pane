@@ -42,6 +42,7 @@ interface TestControls {
 type HeldCall = 'layout' | 'create-session' | 'create-pane' | 'create-folder' | 'repository-pane' | 'machine-run' | 'switch' | 'launch-chat';
 interface MockControls {
   emitRemoteDaemonResyncRequested: (event: { hostChanged: boolean }) => void;
+  emitRemoteConnectionState: (updates: { status: 'restoring' | 'connected' }) => void;
   addSession: (session: JsonObject) => void;
   archiveSession: (id: string) => void;
   emitPaneFocusRequested: (paneId: string) => void;
@@ -51,6 +52,7 @@ interface MockControls {
   emitMachineEvent: (event: JsonObject) => void;
   getMachineRuns: () => Array<{ command: MachineCommand }>;
   getOrchestrationCreateInputs: () => JsonObject[];
+  getOrchestrationSelectedSessionId: () => string | undefined;
 }
 
 async function openApp(page: Page, options: SessionFixtureOptions & { sessions?: UiSessionFixture[]; panes?: JsonObject[]; lateSessions?: boolean; held?: HeldCall } = {}) {
@@ -317,6 +319,51 @@ async function finishRestore(page: Page) {
   }));
 }
 
+test('a new draft survives remote Send finishing without a remembered destination', async ({ page }) => {
+  await openApp(page, REMOTE);
+  await sessionRow(page, 'quiet').click();
+  await expectOnSession(page, 'quiet');
+  await page.evaluate(() => { window.electronAPI.uiState.saveNavigationMemory = async () => ({ success: false }); });
+  await writeSession(page);
+  await runOnBuild(page);
+  await send(page).click();
+  await startRestore(page);
+  await writeSession(page, 'Follow up tomorrow');
+  await finishRestore(page);
+  await expect(message(page)).toHaveValue('Follow up tomorrow');
+  await expect(send(page)).toBeEnabled();
+  expect(await host(page, controls => controls.getOrchestrationSelectedSessionId())).toBe('quiet');
+});
+
+test('a Session link followed while a remote Send restores keeps its destination', async ({ page }) => {
+  await openApp(page, REMOTE);
+  await writeSession(page);
+  await runOnBuild(page);
+  await send(page).click();
+  await startRestore(page);
+  await host(page, controls => controls.emitPaneOpenLink({ kind: 'session', sessionId: 'quiet' }));
+  await finishRestore(page);
+  await expect(sessionRow(page, 'quiet')).toHaveAttribute('aria-current', 'page');
+  expect(await host(page, controls => controls.getOrchestrationSelectedSessionId())).toBe('quiet');
+});
+
+test('a remote Send saves the restored Session once the machine accepts writes', async ({ page }) => {
+  await openApp(page, REMOTE);
+  await sessionRow(page, 'quiet').click();
+  await expectOnSession(page, 'quiet');
+  await writeSession(page);
+  await runOnBuild(page);
+  await send(page).click();
+  await startRestore(page);
+  await host(page, controls => controls.emitRemoteConnectionState({ status: 'restoring' }));
+  await finishRestore(page);
+  await expect(sessionRow(page, 'busy')).toHaveAttribute('aria-current', 'page');
+  const selected = () => host(page, controls => controls.getOrchestrationSelectedSessionId());
+  expect(await selected()).toBe('quiet');
+  await host(page, controls => controls.emitRemoteConnectionState({ status: 'connected' }));
+  await expect.poll(selected).toBe('busy');
+});
+
 for (const destination of ['Pane', 'Main']) {
   test(`a ${destination} row clicked while the destination restores stays open after remote Send`, async ({ page }) => {
     await openApp(page, REMOTE);
@@ -390,7 +437,7 @@ test.describe('while the Session is being created', () => {
     await own(page, controls => controls.release('create-session'));
     await expect(sessionRow(page, 'created-session-1')).toBeVisible();
     await expect(sessionRow(page, 'created-session-1')).not.toHaveAttribute('aria-current', 'page');
-    await expect(current(page)).toHaveCount(1);
+    expect(await host(page, controls => controls.getOrchestrationSelectedSessionId())).not.toBe('created-session-1');
   }
 
   test('two presses of Send before the page can redraw make one Session', async ({ page }) => {
@@ -412,6 +459,33 @@ test.describe('while the Session is being created', () => {
     await expectOnSession(page, 'created-session-1');
   });
 
+  test('pressing New again during Send leaves the next draft editable and on screen', async ({ page }) => {
+    await sendAndHold(page);
+    await newButton(page).click();
+    await expect(message(page)).toBeEditable();
+    await expect(message(page)).toHaveValue('');
+    await expect(newPage(page).getByRole('combobox', { name: 'To', exact: true })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(message(page)).toBeFocused();
+    await page.keyboard.type('Check delivery times');
+    await finishAndExpectListed(page);
+    await expect(newButton(page)).toHaveAttribute('aria-current', 'page');
+    await expect(message(page)).toHaveValue('Check delivery times');
+    await send(page).click();
+    await expectOnSession(page, 'created-session-2');
+  });
+
+  test('a link during Send followed by New keeps the draft on the reopened page', async ({ page }) => {
+    await sendAndHold(page);
+    await host(page, controls => controls.emitPaneOpenLink({ kind: 'session', sessionId: 'busy' }));
+    await expectOnSession(page, 'busy');
+    await writeSession(page, 'Next draft');
+    await finishAndExpectListed(page);
+    await expect(message(page)).toHaveValue('Next draft');
+    await newPage(page).getByRole('button', { name: 'Close', exact: true }).click();
+    await expectOnSession(page, 'busy');
+  });
+
   for (const { where, go, stays } of [
     { where: 'the Session you were already on', go: (page: Page) => sessionRow(page, 'quiet').click(), stays: (page: Page) => sessionRow(page, 'quiet') },
     { where: 'another Session', go: (page: Page) => sessionRow(page, 'busy').click(), stays: (page: Page) => sessionRow(page, 'busy') },
@@ -424,6 +498,7 @@ test.describe('while the Session is being created', () => {
       await go(page);
       await expect(newPage(page)).toHaveCount(0);
       await finishAndExpectListed(page);
+      await expect(current(page)).toHaveCount(1);
       await expect(stays(page)).toHaveAttribute('aria-current', 'page');
     });
   }
@@ -530,6 +605,16 @@ test.describe('while the Pane is being set up', () => {
     expect(await own(page, controls => controls.switches)).toEqual([]);
     await expect(alerts(page)).toHaveCount(0);
   });
+});
+
+test('Send opens and saves the new Session before the first list arrives', async ({ page }) => {
+  await openApp(page, { lateSessions: true });
+  await writeSession(page);
+  await send(page).click();
+  await expect(sessionRow(page, 'created-session-1')).toHaveAttribute('aria-current', 'page');
+  await expect.poll(() => host(page, controls => controls.getOrchestrationSelectedSessionId())).toBe('created-session-1');
+  await host(page, controls => controls.releaseOrchestrationLists());
+  await expectOnSession(page, 'created-session-1');
 });
 
 test.describe('what the app moves by itself leaves New open', () => {

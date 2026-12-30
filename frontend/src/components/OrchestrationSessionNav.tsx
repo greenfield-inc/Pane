@@ -19,6 +19,7 @@ import { TriggerMark } from './triggers/TriggerMark';
 import { useTriggerSheet } from './triggers/triggerView';
 import { useSnoozeBox } from './sessionSnooze/SnoozeBox';
 import { SnoozedSection } from './sessionSnooze/SnoozedSection';
+import { watchCreateDestination } from '../utils/openAfterSwitch';
 import { onOpenNewSessionRequest } from '../utils/openNewSession';
 import {
   useOrchestrationSessionStore,
@@ -378,13 +379,15 @@ export function OrchestrationSessionNav({
   const setSectionExpanded = onSessionsSectionExpandedChange ?? setLocalSectionExpanded;
 
   const createSession = useCallback(async ({ name: requestedName, ...input }: SessionCreateRequest) => {
-    await load();
+    const stayed = watchCreateDestination();
     const name = requestedName || nextOrchestrationSessionName(useOrchestrationSessionStore.getState().sessions);
-    await create({ ...input, name, nameFromFirstMessage: !requestedName });
+    const result = await create({ ...input, name, nameFromFirstMessage: !requestedName }, { opens: stayed });
     setShowCreate(false);
-    setActiveSession(null);
-    navigateToPaneChat();
-  }, [create, load, navigateToPaneChat, setActiveSession]);
+    if (result.kind === 'opened' && stayed()) {
+      setActiveSession(null);
+      navigateToPaneChat();
+    }
+  }, [create, navigateToPaneChat, setActiveSession]);
 
   useEffect(() => {
     void load();

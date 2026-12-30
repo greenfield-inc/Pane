@@ -390,8 +390,8 @@ export async function installSessionsFixture(
         // As main does (T-63): a named profile, else Claude or Codex on its own; other agents start directly.
         if (input.agentProfile) record.agentProfile = { ref: input.agentProfile, hash: 'fixture' };
         else if (record.agent === 'claude' || record.agent === 'codex') record.agentProfile = { ref: `pane/${record.agent}`, hash: 'fixture' };
+        // The desktop selects separately, once it knows the person still wants the new row.
         sessions = [...sessions, record];
-        selectedSessionId = id;
         persistState();
         changed();
         return success(view(record));

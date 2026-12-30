@@ -46,6 +46,9 @@ test('OpenCode creation sends the API payload and keeps the named Session agent 
   await resolve(page, 'get', 'b');
   await resolve(page, 'panels', 'internal-b');
   await resolve(page, 'layout', 'internal-b');
+  // The first open saves the selection separately from creation. Let it reply after the click on B.
+  await resolve(page, 'select', 'created');
+  expect(await state(page)).toMatchObject({ route: 'pane-chat', session: 'b', pane: null });
   await expect(page.getByRole('tab', { name: 'Agent b', exact: true })).toHaveAttribute('id', /codex-b/);
   await page.getByRole('button', { name: 'Open Session OpenCode review', exact: true }).click();
   await expect(page.locator('[data-session-content-id="b"]')).toHaveCount(0);
@@ -57,7 +60,9 @@ test('OpenCode creation sends the API payload and keeps the named Session agent 
   await expect(page.getByRole('tab', { name: 'Agent created', exact: true })).toHaveAttribute('id', /opencode-created/);
   await expect(page.locator('[data-session-content-id="created"]')).toBeVisible();
   await expect(page).toHaveTitle(/OpenCode review/);
-  expect(await page.evaluate(() => window.selectionTest.transportCalls().filter(call => call.method === 'orchestrationSessions.select').map(call => call.payload))).toEqual([{ sessionId: 'b' }, { sessionId: 'created' }]);
+  expect(await page.evaluate(() => window.selectionTest.transportCalls().filter(call => call.method === 'orchestrationSessions.select').map(call => call.payload))).toEqual([
+    { sessionId: 'created' }, { sessionId: 'b' }, { sessionId: 'created' },
+  ]);
 });
 
 test('an OpenCode Session is created without app launch defaults it cannot use, which stay saved', async ({ page }) => {

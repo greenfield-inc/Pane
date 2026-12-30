@@ -6,10 +6,8 @@ import { DEVICE_ATTRIBUTES_REPLY, DEVICE_STATUS_REPLY, SECONDARY_DEVICE_ATTRIBUT
 
 const HEADLESS_SCROLLBACK_LINES = 2500;
 
-// A pane switch reads the same idle terminal's restore serialization several
-// times (mount, activation refresh, its delayed backstop), and serializing 2500
-// rows is the costliest step of each read. Keep each serialization until its emulator next changes,
-// for the most recently read few emulators only, so memory stays bounded.
+// Activation and its delayed check both read the screen. Serializing 2500 rows is
+// the costliest step, so keep the last few serializations until their emulators change.
 const RESTORE_CACHE_LIMIT = 4;
 const restoreCache = new Map<TerminalStateEmulator, { includeScrollback: boolean; serialized: string }>();
 

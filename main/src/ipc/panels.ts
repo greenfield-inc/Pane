@@ -798,14 +798,19 @@ export function registerPanelHandlers(
       throw new Error(`Panel ${panelId} not found`);
     }
 
-    // Mark panel as viewed
-    if (!panel.state.hasBeenViewed) {
+    const markViewed = async () => {
+      if (panel.state.hasBeenViewed) return;
       panel.state.hasBeenViewed = true;
-      await panelManager.updatePanel(panelId, { state: panel.state });
-    }
+      try {
+        await panelManager.updatePanel(panelId, { state: panel.state });
+      } catch (error) {
+        panel.state.hasBeenViewed = false;
+        throw error;
+      }
+    };
 
-    // Initialize based on panel type
-    if (panel.type === 'terminal') {
+    const initialize = async () => {
+      if (panel.type !== 'terminal' || terminalPanelManager.isTerminalInitialized(panelId)) return;
       const cwd = resolveTerminalInitializationCwd(panel, options?.cwd);
 
       // Get WSL context from project for terminal shell spawning
@@ -820,8 +825,10 @@ export function registerPanelHandlers(
 
       const initialDimensions = (options?.cols && options?.rows) ? { cols: options.cols, rows: options.rows } : undefined;
       await terminalPanelManager.initializeTerminal(panel, cwd, wslContext, undefined, initialDimensions);
-    }
+    };
 
+    // Startup reads the in-memory panel and shares an in-flight launch for the same tab.
+    await Promise.all([markViewed(), initialize()]);
     return true;
   });
   
@@ -830,10 +837,13 @@ export function registerPanelHandlers(
     if (!panel) return false;
 
     if (panel.type === 'terminal') {
-      if (!commandOf(panel)) return terminalPanelManager.isTerminalInitialized(panelId);
       // A finished command has nothing to start: its saved output is all a client shows.
-      await terminalPanelManager.settleLostCommand(panelId);
-      return terminalPanelManager.isTerminalInitialized(panelId) || Boolean(commandOf(panel)?.finishedAt);
+      if (commandOf(panel)) {
+        await terminalPanelManager.settleLostCommand(panelId);
+        if (commandOf(panel)?.finishedAt) return true;
+      }
+      // A shell can already be running when the first view failed to save. Retry just that write.
+      return panel.state.hasBeenViewed !== false && terminalPanelManager.isTerminalInitialized(panelId);
     }
 
     if (panel.type === 'diff') {
