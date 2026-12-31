@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// Windows only: how long the first window waits for Pane's host when WSL is stopped.
+// Windows only: how long the first window waits for Pane's host when the WSL distro is stopped.
 //
 // Times createPaneDaemonHost (the window opens when it resolves) in built checkouts (`pnpm build:main`),
 // base and head in alternating pairs. Everything is synthetic and removed afterwards: PANE_DIR, the home
 // folder, 31 Windows and 25 WSL repositories. The two startup steps that write to the real WSL (its
 // inotify limits and the home skill) are replaced with ones that only read the same places.
-// It never stops WSL: before each launch it waits for WSL to stop by itself, over a minute each time,
-// so close anything that uses WSL first.
+// It never stops WSL: before each launch it waits for the distro to stop by itself, so close anything
+// that uses it first. WSL's virtual machine may stay up; after a reboot the wait would be longer.
 //
 //   BASE=../base-checkout [HEAD=.] [PAIRS=5] [DISTRO=Ubuntu-24.04] node scripts/benchmark-wsl-cold-launch.mjs
 //
@@ -121,10 +121,12 @@ async function compare() {
     };
     const stopped = async () => {
       for (const deadline = Date.now() + 15 * 60_000; Date.now() < deadline; await sleep(2_000)) {
-        const processes = execFileSync(path.join(system32, 'tasklist.exe'), ['/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true, maxBuffer: 1e8 });
-        if (!/^"vmmem(WSL)?"/im.test(processes)) return;
+        // Exits non-zero when nothing runs, so the list decides.
+        const running = spawnSync(wsl, ['-l', '--running', '-q'], { encoding: 'utf16le', windowsHide: true });
+        if (running.error) throw running.error;
+        if (!running.stdout.split(/\r?\n/).includes(distro)) return;
       }
-      throw new Error('WSL did not stop by itself in 15 minutes; something is using it');
+      throw new Error(`${distro} did not stop by itself in 15 minutes; something is using it`);
     };
 
     start('base', { BENCH_SEED: JSON.stringify([windowsRepos, wslRepos]) });
