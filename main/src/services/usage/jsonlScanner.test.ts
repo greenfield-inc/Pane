@@ -176,6 +176,39 @@ describe('scanJsonlFile', () => {
     expect(result.events.map(e => e.event.messageId)).toEqual(['a', 'b']);
   });
 
+  it('counts entries whose type is written with JSON escapes', async () => {
+    // Both spellings are the same JSON string: \\u0061 is "a" and \\u005f is "_".
+    const claude = assistantLine('a', 10).replace('"assistant"', '"\\u0061ssistant"');
+    const codex = JSON.stringify({
+      type: 'event_msg',
+      payload: { type: 'token_count', info: { last_token_usage: { input_tokens: 7, output_tokens: 1 } } },
+    }).replace('"token_count"', '"token\\u005fcount"');
+    await writeFile(file, `${claude}\n${codex}\n`, 'utf8');
+
+    const asClaude = await scanJsonlFile(file, 'claude', 0, FALLBACK_MS);
+    const asCodex = await scanJsonlFile(file, 'codex', 0, FALLBACK_MS);
+
+    expect(asClaude.events.map(e => e.event.inputTokens)).toEqual([10]);
+    expect(asCodex.events.map(e => e.event.inputTokens)).toEqual([7]);
+  });
+
+  it('reads lines far longer than one read, and the lines after them', async () => {
+    const toolResult = JSON.stringify({ type: 'user', message: { content: '工作'.repeat(200_000) } });
+    const longAnswer = JSON.stringify({
+      type: 'assistant',
+      cwd: '/工作'.repeat(400_000),
+      message: { id: 'long', model: 'claude-sonnet-5', usage: { input_tokens: 30, output_tokens: 1 } },
+    });
+    await writeFile(file, `${toolResult}\n${longAnswer}\n${assistantLine('b', 20)}\n`, 'utf8');
+
+    const result = await scanJsonlFile(file, 'claude', 0, FALLBACK_MS);
+
+    expect(result.linesRead).toBe(3);
+    expect(result.events.map(e => [e.event.messageId, e.event.inputTokens])).toEqual([['long', 30], ['b', 20]]);
+    expect(result.events[0].event.cwd).toBe('/工作'.repeat(400_000));
+    expect(result.events[1].byteOffset).toBe(Buffer.byteLength(`${toolResult}\n${longAnswer}\n`, 'utf8'));
+  });
+
   it('reports byte offsets that point at the start of each line', async () => {
     const lineA = assistantLine('a', 10);
     await writeFile(file, `${lineA}\n${assistantLine('b', 20)}\n`, 'utf8');
