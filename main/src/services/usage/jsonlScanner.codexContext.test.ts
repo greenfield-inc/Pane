@@ -154,6 +154,19 @@ describe('scanJsonlFile carries Codex attribution across passes', () => {
     });
   });
 
+  it('follows a model and cwd stated by a world_state line', async () => {
+    const worldState = JSON.stringify({ type: 'world_state', payload: { model: 'gpt-6-sol', cwd: '/repo/gamma' } });
+    await writeFile(
+      file,
+      `${meta('gpt-5.1-codex', 'sess-1', '/repo/alpha')}\n${worldState}\n${tokenCount(10, '2026-05-01T10:00:00.000Z')}\n`,
+      'utf8'
+    );
+
+    expect(attribution(await scanJsonlFile(file, 'codex', 0, FALLBACK_MS))).toEqual([
+      { model: 'gpt-6-sol', agentSessionId: 'sess-1', cwd: '/repo/gamma', inputTokens: 10 },
+    ]);
+  });
+
   it('lets the file overrule a stale seed when it is read from the top again', async () => {
     await writeFile(
       file,
