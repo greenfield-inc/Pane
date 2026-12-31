@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, memo, Profiler } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SessionPanelLayout, ToolPanel } from '../../../shared/types/panels';
@@ -8,6 +8,8 @@ import { useConfigStore } from '../stores/configStore';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useSessionView } from '../hooks/useSessionView';
+import { SessionProvider } from '../contexts/SessionProvider';
+import { useSession } from '../contexts/SessionContext';
 import { clearProjects, useProjects } from '../hooks/useProjects';
 import { usePanelStore } from '../stores/panelStore';
 import { allGroups } from '../utils/panelLayout';
@@ -388,4 +390,68 @@ it('keeps keyboard focus inside Set Tracking until Escape closes it', async () =
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   closeTab();
   expect(deletePanel).toHaveBeenCalledWith('first');
+});
+
+it('draws nothing again for another Pane\'s tabs, and still follows its own', async () => {
+  const drawn = vi.fn();
+  await act(async () => root.render(<ThemeProvider><Profiler id="view" onRender={drawn}><SessionView /></Profiler></ThemeProvider>));
+  drawn.mockClear();
+  const other = { ...tab('elsewhere'), sessionId: 'other' };
+  await act(async () => {
+    const store = usePanelStore.getState();
+    store.setPanels('other', [other]);
+    store.setActivePanel('other', 'elsewhere');
+    store.setLayout('other', { version: 1, focusedGroupId: 'only', root: { type: 'group', id: 'only', panelIds: ['elsewhere'], activePanelId: 'elsewhere' } });
+    store.setFocusedGroup('other', 'only');
+    store.updatePanelState({ ...other, title: 'Renamed elsewhere' });
+  });
+  expect(drawn).not.toHaveBeenCalled();
+
+  await act(async () => updated({ ...tab('first'), title: 'Renamed here' }));
+  expect(drawn).toHaveBeenCalled();
+  expect(container.textContent).toContain('Renamed here');
+});
+
+it('does not draw again as time passes', async () => {
+  vi.useFakeTimers();
+  try {
+    const drawn = vi.fn();
+    const running = { ...useSessionStore.getState().sessions[0], status: 'running' as const };
+    useSessionStore.setState({ sessions: [running] });
+    function View() {
+      useSessionView(running);
+      return null;
+    }
+    await act(async () => root.render(<ThemeProvider><Profiler id="view" onRender={drawn}><View /></Profiler></ThemeProvider>));
+    drawn.mockClear();
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(drawn).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('opens no terminal in a Pane whose tabs were not read because a repository shows', async () => {
+  vi.spyOn(API.projects, 'getAll').mockResolvedValue({ success: true, data: [{ id: 1, name: 'Shop' }] });
+  usePanelStore.setState({ panels: { s: [{ ...tab('shell'), type: 'terminal' }] } });
+  useNavigationStore.getState().navigateToProject(1);
+  try {
+    await render();
+    expect(createPanel).not.toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's', type: 'terminal' }));
+  } finally {
+    act(() => useNavigationStore.getState().navigateToSessions());
+  }
+});
+
+it('gives views of the Pane the same value until something in it changes', () => {
+  const drawn = vi.fn();
+  const Reader = memo(() => { drawn(useSession()?.trackingBranch); return null; });
+  const session = useSessionStore.getState().sessions[0];
+  const reader = <Reader />;
+  const show = (branch: string) => act(() => root.render(<SessionProvider session={session} trackingBranch={branch}>{reader}</SessionProvider>));
+  show('origin/main');
+  show('origin/main');
+  expect(drawn.mock.calls).toEqual([['origin/main']]);
+  show('origin/next');
+  expect(drawn.mock.calls).toEqual([['origin/main'], ['origin/next']]);
 });

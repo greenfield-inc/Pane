@@ -206,16 +206,12 @@ describe('sessionStore', () => {
       terminalOutput: {},
       deletingSessionIds: new Set(),
       gitStatusLoading: new Set(),
-      pendingGitStatusLoading: new Map(),
-      pendingGitStatusUpdates: new Map(),
-      gitStatusBatchTimer: null,
       activeSpotlights: new Map(),
     });
   });
 
   afterEach(() => {
-    const timer = useSessionStore.getState().gitStatusBatchTimer;
-    if (timer) clearTimeout(timer);
+    useSessionStore.getState().invalidateHost();
     vi.useRealTimers();
   });
 
@@ -329,46 +325,76 @@ describe('sessionStore', () => {
     }
   });
 
-  it('queues and flushes git status updates without mutating map snapshots', () => {
-    const originalQueue = useSessionStore.getState().pendingGitStatusUpdates;
-    const gitStatus: GitStatus = { state: 'modified', filesChanged: 2 };
-    useSessionStore.setState({ sessions: [session({ id: 'session-status' })] });
+  describe('git status batches', () => {
+    const changes = vi.fn();
+    let unsubscribe: () => void;
+    const shown = () => useSessionStore.getState().sessions.map(item => [item.id, item.gitStatus?.state]);
 
-    useSessionStore.getState().updateSessionGitStatus('session-status', gitStatus);
+    beforeEach(() => {
+      useSessionStore.setState({ sessions: [session({ id: 'a' }), session({ id: 'b' })] });
+      changes.mockReset();
+      unsubscribe = useSessionStore.subscribe(changes);
+    });
+    afterEach(() => unsubscribe());
 
-    const queuedState = useSessionStore.getState();
-    expect(originalQueue.size).toBe(0);
-    expect(queuedState.pendingGitStatusUpdates).not.toBe(originalQueue);
-    expect(queuedState.pendingGitStatusUpdates.get('session-status')).toBe(gitStatus);
+    it('tells subscribers once about statuses and loading marks that arrive together', () => {
+      const store = useSessionStore.getState();
+      store.setGitStatusLoading('a', true);
+      store.setGitStatusLoading('b', true);
+      store.updateSessionGitStatus('a', { state: 'clean' });
+      store.updateSessionGitStatus('a', { state: 'modified' });
+      vi.advanceTimersByTime(49);
+      expect(changes).not.toHaveBeenCalled();
 
-    const queuedSnapshot = queuedState.pendingGitStatusUpdates;
-    vi.advanceTimersByTime(50);
+      vi.advanceTimersByTime(1);
+      expect(changes).toHaveBeenCalledOnce();
+      expect(shown()).toEqual([['a', 'modified'], ['b', undefined]]);
+      // A status ends its own Pane's loading.
+      expect([...useSessionStore.getState().gitStatusLoading]).toEqual(['b']);
+    });
 
-    const flushedState = useSessionStore.getState();
-    expect(queuedSnapshot.get('session-status')).toBe(gitStatus);
-    expect(flushedState.pendingGitStatusUpdates).not.toBe(queuedSnapshot);
-    expect(flushedState.pendingGitStatusUpdates.size).toBe(0);
-    expect(flushedState.sessions[0].gitStatus).toEqual(gitStatus);
-  });
+    it('waits 50 ms from the latest status', () => {
+      const store = useSessionStore.getState();
+      store.updateSessionGitStatus('a', { state: 'clean' });
+      vi.advanceTimersByTime(40);
+      store.updateSessionGitStatus('b', { state: 'clean' });
+      vi.advanceTimersByTime(40);
+      expect(changes).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(10);
+      expect(shown()).toEqual([['a', 'clean'], ['b', 'clean']]);
+    });
 
-  it('queues and flushes loading updates without mutating map snapshots', () => {
-    const originalQueue = useSessionStore.getState().pendingGitStatusLoading;
+    it('drops what the last host sent when the host changes, and works for the next one', () => {
+      const store = useSessionStore.getState();
+      store.updateSessionGitStatus('a', { state: 'conflict' });
+      store.setGitStatusLoading('b', true);
+      store.invalidateHost();
+      useSessionStore.setState({ sessions: [session({ id: 'a' }), session({ id: 'b' })] });
+      store.updateSessionGitStatus('b', { state: 'clean' });
+      vi.advanceTimersByTime(1000);
+      expect(shown()).toEqual([['a', undefined], ['b', 'clean']]);
+      expect(useSessionStore.getState().gitStatusLoading.size).toBe(0);
+    });
 
-    useSessionStore.getState().setGitStatusLoading('session-loading', true);
+    it('applies a batch from the host at once, over an older status still waiting', () => {
+      const store = useSessionStore.getState();
+      store.updateSessionGitStatus('a', { state: 'modified' });
+      store.setGitStatusLoadingBatch([{ sessionId: 'a', loading: true }, { sessionId: 'b', loading: true }]);
+      store.updateSessionGitStatusBatch([{ sessionId: 'a', status: { state: 'clean' } }]);
+      expect(shown()).toEqual([['a', 'clean'], ['b', undefined]]);
+      vi.advanceTimersByTime(1000);
+      expect(shown()).toEqual([['a', 'clean'], ['b', undefined]]);
+      expect([...useSessionStore.getState().gitStatusLoading]).toEqual(['b']);
+    });
 
-    const queuedState = useSessionStore.getState();
-    expect(originalQueue.size).toBe(0);
-    expect(queuedState.pendingGitStatusLoading).not.toBe(originalQueue);
-    expect(queuedState.pendingGitStatusLoading.get('session-loading')).toBe(true);
-
-    const queuedSnapshot = queuedState.pendingGitStatusLoading;
-    vi.advanceTimersByTime(50);
-
-    const flushedState = useSessionStore.getState();
-    expect(queuedSnapshot.get('session-loading')).toBe(true);
-    expect(flushedState.pendingGitStatusLoading).not.toBe(queuedSnapshot);
-    expect(flushedState.pendingGitStatusLoading.size).toBe(0);
-    expect(flushedState.gitStatusLoading.has('session-loading')).toBe(true);
+    it('tells nobody when a batch changes nothing', () => {
+      const store = useSessionStore.getState();
+      store.updateSessionGitStatusBatch([{ sessionId: 'a', status: { state: 'clean', lastChecked: '1' } }]);
+      changes.mockReset();
+      store.updateSessionGitStatusBatch([{ sessionId: 'a', status: { state: 'clean', lastChecked: '2' } }]);
+      store.setGitStatusLoadingBatch([]);
+      expect(changes).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -379,8 +405,7 @@ describe('the open repository Pane across a new Pane list', () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
-    useSessionStore.setState({ sessions: [main, session({ id: 'a' })], activeSessionId: 'main', gitStatusLoading: new Set(),
-      pendingGitStatusLoading: new Map(), pendingGitStatusUpdates: new Map(), gitStatusBatchTimer: null });
+    useSessionStore.setState({ sessions: [main, session({ id: 'a' })], activeSessionId: 'main', gitStatusLoading: new Set() });
   });
 
   afterEach(() => vi.useRealTimers());

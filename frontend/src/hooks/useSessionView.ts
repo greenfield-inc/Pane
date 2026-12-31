@@ -8,7 +8,6 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { Session, GitCommands, GitErrorDetails, AttachedImage, AttachedText } from '../types/session';
 import { getScriptTerminalTheme } from '../utils/terminalTheme';
-import { createVisibilityAwareInterval } from '../utils/performanceUtils';
 import { commitAll, useFailedCommit } from './useFailedCommit';
 import { useHotkey } from './useHotkey';
 import { useConfigStore } from '../stores/configStore';
@@ -30,8 +29,6 @@ export const useSessionView = (
 ) => {
   const { theme, themeRevision } = useTheme();
   const activeSessionId = activeSession?.id;
-  const activeSessionStatus = activeSession?.status;
-  const activeSessionRunStartedAt = activeSession?.runStartedAt;
   const isRemoteMode = useConfigStore((state) => state.config?.remoteDaemon?.client.mode === 'remote');
 
   // Terminal instances
@@ -60,7 +57,6 @@ export const useSessionView = (
   const [showGitErrorDialog, setShowGitErrorDialog] = useState(false);
   const [gitErrorDetails, setGitErrorDetails] = useState<GitErrorDetails | null>(null);
   const [shouldSquash, setShouldSquash] = useState(true);
-  const [elapsedTime, setElapsedTime] = useState(0);
   const [isOpeningIDE, setIsOpeningIDE] = useState(false);
   const [contextCompacted, setContextCompacted] = useState(false);
   const [compactedContext, setCompactedContext] = useState<string | null>(null);
@@ -303,23 +299,6 @@ export const useSessionView = (
     
     return () => clearTimeout(timer);
   }, [themeRevision]);
-
-  useEffect(() => {
-    if (!activeSessionStatus) return;
-    if (['running', 'initializing'].includes(activeSessionStatus)) {
-      const sessionStartTime = activeSessionRunStartedAt ? new Date(activeSessionRunStartedAt).getTime() : Date.now();
-      setElapsedTime(Math.floor((Date.now() - sessionStartTime) / 1000));
-      // Use visibility-aware interval that slows down when tab is not visible
-      const cleanup = createVisibilityAwareInterval(
-        () => setElapsedTime(Math.floor((Date.now() - sessionStartTime) / 1000)),
-        5000, // 5 seconds when visible
-        30000 // 30 seconds when not visible
-      );
-      return cleanup;
-    } else {
-      setElapsedTime(0);
-    }
-  }, [activeSessionStatus, activeSessionRunStartedAt, activeSessionId]);
 
   useEffect(() => {
     if (!activeSessionId) {
@@ -1058,13 +1037,6 @@ export const useSessionView = (
     }
   };
 
-  const formatElapsedTime = (seconds: number): string => {
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    const s = seconds % 60;
-    return h > 0 ? `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}` : `${m}:${s.toString().padStart(2, '0')}`;
-  };
-
   const handleStartEditName = () => {
     if (!activeSession) return;
     setEditName(activeSession.name);
@@ -1207,7 +1179,6 @@ export const useSessionView = (
     gitErrorDetails,
     shouldSquash,
     setShouldSquash,
-    elapsedTime,
     textareaRef,
     handleSendInput,
     handleContinueConversation,
@@ -1228,7 +1199,6 @@ export const useSessionView = (
     performSquashWithCommitMessageAndArchive,
     handleOpenIDE,
     isOpeningIDE,
-    formatElapsedTime,
     handleStartEditName,
     handleSaveEditName,
     handleCancelEditName,

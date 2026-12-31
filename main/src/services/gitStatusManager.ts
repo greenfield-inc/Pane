@@ -1235,12 +1235,12 @@ export class GitStatusManager extends EventEmitter {
           this.emit('git-status-updated-batch', updatedEvents);
         }
         
-        // Also emit individual events for backward compatibility
+        // One event per Pane too, marked as already in the batch above: other computers follow these
         eventsToEmit.forEach((event, id) => {
           if (event.type === 'loading') {
-            this.emit('git-status-loading', id);
+            this.emit('git-status-loading', id, true);
           } else if (event.type === 'updated' && event.data) {
-            this.emit('git-status-updated', id, event.data);
+            this.emit('git-status-updated', id, event.data, true);
           }
         });
       }, this.EVENT_THROTTLE_MS);

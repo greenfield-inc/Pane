@@ -598,7 +598,6 @@ export type PanelEventType =
   | 'explorer:file_changed'      // When file content changes in explorer
   // Logs panel events
   | 'process:started'            // When a script process starts
-  | 'process:output'             // When process produces output
   | 'process:ended'              // When process exits
   // Git operation events
   | 'git:operation_started'      // When a git operation begins
@@ -682,7 +681,7 @@ export const PANEL_CAPABILITIES: PanelCapabilityRegistry = {
     canAppearInWorktrees: true
   },
   logs: {
-    canEmit: ['process:started', 'process:output', 'process:ended'],
+    canEmit: ['process:started', 'process:ended'],
     canConsume: [],                  // Logs doesn't listen to other panels
     requiresProcess: true,           // Manages script processes
     singleton: true,                 // ONLY ONE logs panel per session
