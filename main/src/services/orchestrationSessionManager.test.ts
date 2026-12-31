@@ -31,7 +31,7 @@ import type {
   OrchestrationSessionStoreData,
   OrchestrationSessionUpdateInput,
 } from '../../../shared/types/orchestrationSession';
-import { LEGACY_ORCHESTRATION_SESSION_ID, SESSION_LIST_SUMMARY } from '../../../shared/types/orchestrationSession';
+import { LEGACY_ORCHESTRATION_SESSION_ID, ORCHESTRATION_SESSION_STORE_VERSION, SESSION_LIST_SUMMARY } from '../../../shared/types/orchestrationSession';
 import { getPaneChatPanelId, PANE_CHAT_SESSION_ID, type PaneChatAgent } from '../../../shared/types/paneChat';
 import { OrchestrationSessionStore } from './orchestrationSessionStore';
 import { terminalPanelManager, TerminalPanelManager } from './terminalPanelManager';
@@ -152,7 +152,19 @@ function createFixture(
 
   const sessionManager = serviceStub<SessionManager>({
     emit: vi.fn(),
-    getSession: vi.fn((sessionId: string) => sessions.get(sessionId)),
+    getSession: vi.fn((sessionId: string) => {
+      const pane = sessions.get(sessionId);
+      // As the real one, which reads the row each time.
+      if (pane) pane.worktreePath = databaseService.getSession(sessionId)?.worktree_path ?? pane.worktreePath;
+      return pane;
+    }),
+    paneStates: (ids: readonly string[]) => new Map(ids.flatMap(id => {
+      const pane = sessions.get(id);
+      return pane ? [[id, {
+        archived: pane.archived === true, lastViewedAt: pane.lastViewedAt, worktreePath: pane.worktreePath, paused: pane.paused,
+        hasTerminals: databaseService.getPanelTypesForSessions([id]).some(panel => panel.type === 'terminal'),
+      }] as const] : [];
+    })),
     createSessionWithId: vi.fn((id: string, name: string, worktreePath: string, prompt: string): Session => {
       const session = createSession(id, name, { worktreePath, prompt, isHidden: true });
       sessions.set(id, session);
@@ -4400,6 +4412,91 @@ describe('OrchestrationSessionManager', () => {
     expect(listed.sessions).toHaveLength(1);
     expect(listed.selectedSessionId).toBeUndefined();
     expect(fixture.paneChatManager.getOrCreate).not.toHaveBeenCalled();
+  });
+
+  describe('Sessions already on disk at launch', () => {
+    /** An open and an archived Session, each with its Pane and lead tab as an earlier run saved them. */
+    function savedSessions(prefix: string) {
+      const open = { ...orchestrationRecord(`${prefix}-open`, `${prefix} open`), launchCommand: '', profile: 'Coordinate.' };
+      const shelved = { ...orchestrationRecord(`${prefix}-shelved`, `${prefix} shelved`), launchCommand: '', profile: 'Coordinate.', archived: true };
+      const fixture = createFixture('codex', { version: ORCHESTRATION_SESSION_STORE_VERSION, sessions: [open, shelved] });
+      for (const record of [open, shelved]) {
+        paneFixture(fixture, record.internalSessionId, { archived: record.archived === true, isHidden: true, worktreePath: sessionWorkspacePath(record.id) });
+        databaseService.createPanel({ id: record.panelIds.claude, sessionId: record.internalSessionId, type: 'terminal', title: 'Claude', state: { customState: { agentType: 'claude' } } });
+      }
+      return { fixture, open, shelved };
+    }
+
+    it('lists them without keeping an archived one\'s tabs in memory, or reading any Pane on its own', async () => {
+      const { fixture, open, shelved } = savedSessions('cold');
+      await fixture.manager.initialize();
+      vi.mocked(fixture.sessionManager.getSession).mockClear();
+      const { sessions } = await fixture.manager.list({ summary: true });
+      expect(sessions.map(session => [session.id, session.archived ?? false])).toEqual(expect.arrayContaining([[open.id, false], [shelved.id, true]]));
+      expect(fixture.manager.activityMembers().map(member => [member.sessionId, member.orchestratorPanelIds])).toContainEqual([open.id, [open.panelIds.claude]]);
+      expect(fixture.sessionManager.getSession).not.toHaveBeenCalled();
+
+      const reads = vi.spyOn(databaseService, 'getPanel');
+      panelManager.getPanel(open.panelIds.claude);
+      expect(reads).not.toHaveBeenCalled();
+      panelManager.getPanel(shelved.panelIds.claude);
+      expect(reads).toHaveBeenCalledTimes(1);
+    });
+
+    it('restores an open Session\'s folder, never an archived one\'s, even when its Pane is gone', async () => {
+      const { fixture, open, shelved } = savedSessions('folders');
+      fixture.sessions.delete(shelved.internalSessionId);
+      databaseService.getDb().prepare('DELETE FROM sessions WHERE id = ?').run(shelved.internalSessionId);
+      await fixture.manager.initialize();
+      expect(fs.existsSync(path.join(sessionWorkspacePath(open.id), 'AGENTS.md'))).toBe(true);
+      expect(fs.existsSync(sessionWorkspacePath(shelved.id))).toBe(false);
+      expect(databaseService.getSession(shelved.internalSessionId)?.worktree_path).toBe(sessionWorkspacePath(shelved.id));
+    });
+
+    it('saves the store only when the launch changed a record', async () => {
+      const { fixture, open } = savedSessions('unchanged');
+      await fixture.manager.initialize();
+      const restart = async () => {
+        const save = vi.spyOn(fixture.store, 'save');
+        await new OrchestrationSessionManager(fixture.configManager, fixture.sessionManager, fixture.skillCacheManager, fixture.paneChatManager, undefined, fixture.store).initialize();
+        const saves = save.mock.calls.length;
+        save.mockRestore();
+        return saves;
+      };
+      expect(await restart()).toBe(0);
+      const data = fixture.store.read();
+      fixture.store.write({ ...data, sessions: data.sessions.map(record => record.id === open.id ? { ...record, profile: undefined } : record) });
+      expect(await restart()).toBe(1);
+      expect(fixture.store.read().sessions.find(record => record.id === open.id)?.profile).toMatch(/^You are the user's coordination/);
+    });
+  });
+
+  it('takes the later pause of a Session\'s chat and its terminal tabs, and none while one still runs', async () => {
+    const fixture = createFixture();
+    fixture.manager.attachChatTabs({ ensure: vi.fn(async () => undefined), isRunning: () => false, agentState: () => 'unknown' });
+    Object.assign(fixture.configManager.getConfig(), { chatTabsEnabled: true });
+    try {
+      const created = await fixture.manager.create({ name: 'Two pauses', agent: 'claude' });
+      await panelManager.createPanel({ sessionId: created.session.internalSessionId, type: 'terminal', title: 'Shell', activate: false });
+      const pane = fixture.sessions.get(created.session.internalSessionId);
+      const state = decodeChatPanelState(panelManager.getPanel(created.panel.id)?.state.customState);
+      if (!pane || !state) throw new Error('The Session has no Pane or chat state');
+      const early = { at: '2026-12-16T20:00:00.000Z', by: 'auto' as const };
+      const late = { at: '2026-12-16T21:00:00.000Z', by: 'manual' as const };
+      const paused = async (terminals: typeof early | typeof late | undefined, chat: typeof early | typeof late | undefined, resumedAt?: string) => {
+        pane.paused = terminals;
+        panelManager.commitChatTab(created.panel.id, { ...state, paused: chat, resumedAt });
+        return (await fixture.manager.list()).sessions.find(session => session.id === created.session.id)?.paused;
+      };
+      expect(await paused(early, late)).toEqual(late);
+      expect(await paused(late, early)).toEqual(late);
+      expect(await paused(undefined, late)).toBeUndefined();
+      // Woken before the terminal tabs paused: their pause stands. Woken after: the Session is awake.
+      expect(await paused(late, undefined, early.at)).toEqual(late);
+      expect(await paused(early, undefined, late.at)).toBeUndefined();
+    } finally {
+      Object.assign(fixture.configManager.getConfig(), { chatTabsEnabled: false });
+    }
   });
 });
 

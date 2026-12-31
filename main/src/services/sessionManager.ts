@@ -22,6 +22,16 @@ import { resolveAgentTypeFromCommand } from './agents/agentIdentity';
 import { resolveResumeId } from './agents/agentResume';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 
+/** What a list of Sessions reads of a Pane (`paneStates`). */
+export interface PaneState {
+  archived: boolean;
+  lastViewedAt?: string;
+  worktreePath: string;
+  paused?: TerminalPausedMark;
+  /** It has a terminal tab, paused or not. */
+  hasTerminals: boolean;
+}
+
 interface CreateSessionOptions {
   detached?: boolean;
   hidden?: boolean;
@@ -347,9 +357,9 @@ export class SessionManager extends EventEmitter {
    * Each Pane's paused mark: set when the Pane has terminal tabs and every one is paused, as the
    * latest of their marks. Read from the marks alone, so no tab state is parsed.
    */
-  private pausedMarks(sessionId?: string): Map<string, TerminalPausedMark | null> {
+  private pausedMarks(sessionIds?: readonly string[]): Map<string, TerminalPausedMark | null> {
     const marks = new Map<string, TerminalPausedMark | null>();
-    for (const row of this.db.getTerminalPauseMarks(sessionId)) {
+    for (const row of this.db.getTerminalPauseMarks(sessionIds)) {
       const previous = marks.get(row.session_id);
       if (previous === null) continue;
       const mark = row.paused === null ? undefined : decodeOptionalBoundary(JSON.parse(row.paused), pausedMarkSchema);
@@ -393,7 +403,7 @@ export class SessionManager extends EventEmitter {
       // Model is now managed at panel level
       toolType: normalizedToolType,
       archived: Boolean(dbSession.archived),
-      paused: (pausedMarks ?? this.pausedMarks(dbSession.id)).get(dbSession.id) ?? undefined,
+      paused: (pausedMarks ?? this.pausedMarks([dbSession.id])).get(dbSession.id) ?? undefined,
       isHidden: !!dbSession.is_hidden,
       baseCommit: dbSession.base_commit,
       baseBranch: dbSession.base_branch,
@@ -504,6 +514,18 @@ export class SessionManager extends EventEmitter {
   getSession(id: string): Session | undefined {
     const dbSession = this.db.getSession(id);
     return dbSession ? this.convertDbSessionToSession(dbSession) : undefined;
+  }
+
+  /**
+   * What a list of Sessions needs of these Panes, as `getSession` would answer it now, in two queries for
+   * them all. A Pane that is gone has no entry.
+   */
+  paneStates(ids: readonly string[]): Map<string, PaneState> {
+    const marks = this.pausedMarks(ids);
+    return new Map(this.db.getPaneStates(ids).map(row => [row.id, {
+      archived: Boolean(row.archived), lastViewedAt: row.last_viewed_at ?? undefined, worktreePath: row.worktree_path,
+      paused: marks.get(row.id) ?? undefined, hasTerminals: marks.has(row.id),
+    }]));
   }
 
   async createSession(
@@ -1163,6 +1185,7 @@ export class SessionManager extends EventEmitter {
                 agentSessionId: sessionIdFromMsg // Use new generic field (deprecated fields kept for read fallback only)
               }
             };
+            panelManager.forgetPanelList(panel.sessionId);
             this.db.updatePanel(panelId, { state: updatedState });
           }
         }

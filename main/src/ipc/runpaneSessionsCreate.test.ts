@@ -46,6 +46,13 @@ async function startPane(chatTabsEnabled: boolean) {
   const sessionManager = stub<SessionManager>(Object.assign(new EventEmitter(), {
     getAllSessions: () => [],
     getSession: (id: string) => panes.get(id),
+    paneStates: (ids: readonly string[]) => new Map(ids.flatMap(id => {
+      const pane = panes.get(id);
+      return pane ? [[id, {
+        archived: pane.archived === true, lastViewedAt: pane.lastViewedAt, worktreePath: pane.worktreePath, paused: pane.paused,
+        hasTerminals: databaseService.getPanelTypesForSessions([id]).some(panel => panel.type === 'terminal'),
+      }] as const] : [];
+    })),
     createSessionWithId: (id: string, name: string, worktreePath: string, prompt: string) => {
       const pane: Session = {
         id, name, worktreePath, prompt, status: 'stopped', createdAt: new Date(), lastActivity: new Date(), output: [], jsonMessages: [],
