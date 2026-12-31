@@ -27,7 +27,7 @@ export function FileChip({ name, size, disabled = false, onRemove }: { name: str
 // The thumbnails' height and X (ChatTabComposer, NewComposer), so a row of both lines up.
 const styles = StyleSheet.create({
   frame: { height: 64, paddingRight: 8 },
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 8, height: 56, maxWidth: 200, marginTop: 8, paddingLeft: 10, paddingRight: 14, borderRadius: 8 },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 8, height: 56, maxWidth: 200, marginTop: 8, paddingLeft: 10, paddingRight: 22, borderRadius: 8 },
   words: { flexShrink: 1 },
   remove: { position: 'absolute', top: -4, right: -6, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   badge: { width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
