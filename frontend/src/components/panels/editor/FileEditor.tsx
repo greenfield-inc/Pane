@@ -146,7 +146,7 @@ export function HeadlessFileTree({
   const newItemInputRef = useRef<HTMLInputElement>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [dragOverPath, setDragOverPath] = useState<string | null>(null);
-  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+  const [uploadsLeft, setUploadsLeft] = useState(0);
   const [selectedItems, setSelectedItems] = useState<string[]>([]);
   const [clipboard, setClipboard] = useState<{ paths: string[]; mode: 'copy' | 'cut' } | null>(null);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
@@ -653,30 +653,23 @@ export function HeadlessFileTree({
       return;
     }
 
-    setUploadStatus(`Uploading ${validFiles.length} file${validFiles.length > 1 ? 's' : ''}...`);
-
-    try {
-      const results: { success: boolean; name: string; error?: string; filePath?: string }[] = [];
-      for (const file of validFiles) {
-        results.push(await uploadFile(file, targetDir));
+    // A second drop can start while the first is still writing.
+    setUploadsLeft(count => count + validFiles.length);
+    const failed: string[] = [];
+    for (const file of validFiles) {
+      try {
+        const result = await uploadFile(file, targetDir);
+        if (!result.success) failed.push(result.error ? `${file.name} (${result.error})` : file.name);
+      } catch {
+        failed.push(`${file.name} (Failed to read file)`);
       }
-      const failed = results.filter(r => !r.success);
-
-      const errors: string[] = [];
-      if (oversized.length > 0) {
-        errors.push(`Too large (max 15MB): ${oversized.map(f => f.name).join(', ')}`);
-      }
-      if (failed.length > 0) {
-        errors.push(`Failed: ${failed.map(r => `${r.name}${r.error ? ` (${r.error})` : ''}`).join(', ')}`);
-      }
-      if (errors.length > 0) setError(errors.join('. '));
-
-      if (results.some(r => r.success)) {
-        refreshDirectory(targetDir);
-      }
-    } finally {
-      setUploadStatus(null);
+      setUploadsLeft(count => count - 1);
     }
+    const errors: string[] = [];
+    if (oversized.length) errors.push(`Too large (max 15MB): ${oversized.map(f => f.name).join(', ')}`);
+    if (failed.length) errors.push(`Failed: ${failed.join(', ')}`);
+    if (errors.length) setError(errors.join('. '));
+    if (failed.length < validFiles.length) refreshDirectory(targetDir);
   }, [refreshDirectory, uploadFile]);
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -840,10 +833,12 @@ export function HeadlessFileTree({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      <LiveRegion>{uploadStatus ?? ''}</LiveRegion>
-      <div className="flex items-center justify-between p-2 border-b border-border-primary">
+      <div role="group" aria-label="Files" className="flex items-center gap-2 p-2 border-b border-border-primary">
         <span className="text-sm font-medium text-text-primary">Files</span>
-        <div className="flex gap-1">
+        <LiveRegion visuallyHidden={false} className="min-w-0 flex-1 truncate text-xs tabular-nums text-text-secondary">
+          {uploadsLeft > 0 ? `${uploadsLeft} upload${uploadsLeft === 1 ? '' : 's'} left` : ''}
+        </LiveRegion>
+        <div className="flex shrink-0 gap-1">
           <button
             onClick={() => setShowSearch(prev => !prev)}
             className={`p-1 rounded text-text-tertiary hover:text-text-primary ${showSearch ? 'bg-surface-tertiary' : 'hover:bg-surface-hover'}`}
@@ -948,11 +943,6 @@ export function HeadlessFileTree({
       {error && (
         <div role="alert" className="px-3 py-2 bg-status-error/20 text-text-primary text-sm border-b border-status-error/30">
           {error}
-        </div>
-      )}
-      {uploadStatus && (
-        <div className="px-3 py-2 bg-interactive/20 text-text-primary text-sm border-b border-interactive/30">
-          {uploadStatus}
         </div>
       )}
       {pattern && (
