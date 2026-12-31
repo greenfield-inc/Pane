@@ -38,7 +38,7 @@ test('dark local pages follow Pane in a browser tab and an approval', async ({ b
   try {
     await dismissDialogs(page);
     await expect.poll(() => runpane(pane, ['sessions', 'list', '--json']).then(() => true, () => false), { timeout: 30_000 }).toBe(true);
-    const setTheme = (theme: string) => runpane(pane, ['theme', 'set', '--theme', theme, '--json']);
+    const setTheme = (theme: 'dusk' | 'light-rounded') => page.evaluate(choice => window.electronAPI.config.update({ appearanceMode: 'fixed', theme: choice }), theme);
     /** The scheme the browser's own parts use in the newest page at `start`. */
     const scheme = (start: string) => evaluateInMain(app, async ({ webContents }, address) => {
       const guest = webContents.getAllWebContents().filter(contents => contents.getType() === 'webview' && contents.getURL().startsWith(address)).sort((a, b) => b.id - a.id)[0];
