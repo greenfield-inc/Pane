@@ -82,7 +82,7 @@ export async function readablePhotos(assets: ImagePicker.ImagePickerAsset[]): Pr
 }
 
 /** A photo or video from the library or camera, ready to upload. */
-export function assetFile(asset: ImagePicker.ImagePickerAsset): PickedFile {
+function assetFile(asset: ImagePicker.ImagePickerAsset): PickedFile {
   return toPickedFile(
     asset.uri,
     asset.fileName ?? defaultName(asset.uri, asset.type),
