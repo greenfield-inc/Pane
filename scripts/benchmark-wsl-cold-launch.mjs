@@ -4,12 +4,13 @@
 // Times createPaneDaemonHost (the window opens when it resolves) in built checkouts (`pnpm build:main`),
 // base and head in alternating pairs. Everything is synthetic and removed afterwards: PANE_DIR, the home
 // folder, 31 Windows and 25 WSL repositories. The two startup steps that write to the real WSL (its
-// inotify limits and the home skill) are replaced with ones that only read the same places.
+// inotify limits and the home skill) are replaced with ones that only read, the skill from a synthetic home.
 // It never stops WSL: before each launch it waits for the distro to stop by itself, so close anything
 // that uses it first. WSL's virtual machine may stay up; after a reboot the wait would be longer.
 //
-//   BASE=../base-checkout [HEAD=.] [PAIRS=5] [DISTRO=Ubuntu-24.04] node scripts/benchmark-wsl-cold-launch.mjs
+//   BASE=../base-checkout [HEAD=.] [PAIRS=5] [DISTRO=Ubuntu-24.04] [SKILL_CHANGED=1] node scripts/benchmark-wsl-cold-launch.mjs
 //
+// SKILL_CHANGED=1 reports the Windows skill copies as just updated, as on the first launch after a skill change.
 // SQLITE=<better_sqlite3.node built for Electron> is needed when node_modules holds the Node build.
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -54,13 +55,13 @@ async function launch() {
       for (const name of new Set(distros)) {
         // Like the real one, gives a distro 5 seconds to answer, then skips it.
         try {
-          const { stdout } = await run(wsl, ['-d', name, '--', 'bash', '-lc', 'printf "%s\\n%s\\n" "$HOME" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"'], { timeout: 5000, windowsHide: true });
-          const [home, claude] = stdout.trim().split(/\r?\n/);
-          for (const dir of homeSkill.paneWslHomeSkillDirs(name, home, claude)) await read(dir);
+          await run(wsl, ['-d', name, '--', 'bash', '-lc', 'printf "%s\\n%s\\n" "$HOME" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"'], { timeout: 5000, windowsHide: true });
+          const home = process.env.BENCH_WSL_HOME;
+          for (const dir of homeSkill.paneWslHomeSkillDirs(name, home, `${home}/.claude`)) await read(dir);
         } catch { skipped = true; }
         wslSkill.resolve();
       }
-      return [];
+      return process.env.SKILL_CHANGED ? dirs.map(skillPath => ({ skillPath, outcome: 'written' })) : [];
     });
     return queue;
   };
@@ -115,6 +116,7 @@ async function compare() {
       TEMP: path.join(work, 'tmp'), TMP: path.join(work, 'tmp'), PANE_DISABLE_OS_INTEGRATION: '1', PANE_DISABLE_TAILSCALE: '1', PANE_TEST_NO_ACTIVATE: '1',
       BENCH_OUT: path.join(work, 'out.json'),
     });
+    env.BENCH_WSL_HOME = `${wslRepos}/home`;
     if (process.env.SQLITE) env.SQLITE = path.resolve(process.env.SQLITE);
     const start = (label, extra = {}) => {
       fs.rmSync(env.BENCH_OUT, { force: true });

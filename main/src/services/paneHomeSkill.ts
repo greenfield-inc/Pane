@@ -7,7 +7,6 @@ import { promisify } from 'util';
 import type { AppConfig } from '../types/config';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { getAppDirectory } from '../utils/appDirectory';
-import { withTimeoutFallback } from '../utils/withTimeout';
 import { linuxToUNCPath } from '../utils/wslUtils';
 import { APPROVALS_RULES } from './approvalsRules';
 import { agentsIntroForInstructions, scratchRule } from '../../../packages/runpane/src/paneIntro';
@@ -104,11 +103,6 @@ export function syncPaneHomeSkill(
   const result = syncQueue.then(() => syncPaneHomeSkillNow(config, dirs, wslDistros));
   syncQueue = result.then(() => {}, () => {});
   return result;
-}
-
-/** Resolves once no sync is running, or after 5 seconds. */
-export function paneHomeSkillSynced(): Promise<void> {
-  return withTimeoutFallback(syncQueue, 5_000, undefined);
 }
 
 async function syncPaneHomeSkillNow(

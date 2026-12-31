@@ -213,7 +213,11 @@ describe('Pane home skill', () => {
     for (const dir of dirs) expect(await fs.readFile(path.join(dir, 'SKILL.md'), 'utf8')).not.toMatch(/to-do|todos|--todo/i);
   });
 
-  it.each([true, false])('does not hold startup for a WSL distro that is still booting (skill on: %s)', async homeSkill => {
+  it.each([
+    { change: 'updated', installed: `an older skill\n${PANE_MANAGED_SKILL_MARKER}`, homeSkill: true, waits: true },
+    { change: 'switched off', installed: buildPaneHomeSkill(), homeSkill: false, waits: true },
+    { change: 'unchanged', installed: buildPaneHomeSkill(), homeSkill: true, waits: false },
+  ])('startup waits for a booting WSL distro: $waits when the skill is $change', async ({ installed, homeSkill, waits }) => {
     vi.stubEnv('HOME', home);
     vi.stubEnv('USERPROFILE', home);
     vi.stubEnv('CLAUDE_CONFIG_DIR', '');
@@ -221,7 +225,7 @@ describe('Pane home skill', () => {
     vi.stubEnv('PANE_DIR', path.join(home, 'pane-data'));
     await fs.mkdir(path.join(home, 'pane-data', 'skills'), { recursive: true });
     await fs.writeFile(path.join(home, 'pane-data', 'skills', 'wsl-distros.json'), '["pane-test-no-such-distro"]');
-    if (!homeSkill) await installPaneHomeSkill(dirs);
+    await installPaneHomeSkill(dirs, installed);
     const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
     // The WSL half starts by reading that record, so holding the read holds it as a booting distro would.
     const boot = Promise.withResolvers<string>();
@@ -229,8 +233,14 @@ describe('Pane home skill', () => {
     const readRecord = vi.spyOn(fs, 'readFile').mockImplementation((file, options) =>
       String(file).endsWith('wsl-distros.json') ? boot.promise : readFile(file, options));
     try {
-      await new SkillCacheManager().syncHomeSkill({ agentContext: { homeSkill } }, [{ wsl_enabled: true, wsl_distribution: 'pane-test-no-such-distro' }]);
+      let ready = false;
+      const startup = new SkillCacheManager().syncHomeSkill({ agentContext: { homeSkill } }, []).then(() => { ready = true; });
+      await vi.waitFor(() => expect(readRecord.mock.calls.some(([file]) => String(file).endsWith('wsl-distros.json'))).toBe(true));
+      await new Promise(resolve => setImmediate(resolve));
+      expect(ready).toBe(!waits);
       for (const dir of dirs) expect(await fs.access(skillPath(dir)).then(() => true, () => false)).toBe(homeSkill);
+      boot.resolve('[]');
+      await startup;
     } finally {
       boot.resolve('[]');
       readRecord.mockRestore();
