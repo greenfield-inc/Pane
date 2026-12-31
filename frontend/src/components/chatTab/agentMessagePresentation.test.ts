@@ -277,6 +277,10 @@ describe('own workers and retried sends (T-133)', () => {
     expect([...folded].sort()).toEqual(['M-16', 'M-17']);
     expect(attempts.get('M-18')?.map(item => item.ref)).toEqual(['M-16', 'M-17']);
     expect(attempts.has('M-17')).toBe(false);
+    // With no delivered retry, the newest failed send keeps its card and gathers the rest.
+    const failing = retriedAttempts(chain.slice(0, 2), 'orch');
+    expect([...failing.folded]).toEqual(['M-16']);
+    expect(failing.attempts.get('M-17')?.map(item => item.ref)).toEqual(['M-16']);
     // Different text, a different tab, or a send from another tab is not a retry.
     expect(retriedAttempts([sent(1, { state: 'undelivered' }), sent(2, { text: 'Something else' })], 'orch').folded.size).toBe(0);
     expect(retriedAttempts([sent(1, { state: 'undelivered' }), sent(2, { receiver: party('w2', 'Other') })], 'orch').folded.size).toBe(0);

@@ -244,6 +244,44 @@ describe('streaming', () => {
   });
 });
 
+describe('a turn built before, read again', () => {
+  const summary = (turns: ChatTurn[]) => turns.map(turn => [turn.id, turn.running, turn.endedAt !== undefined, ...turn.items.map(item => item.type === 'text' ? item.text : item.type)]);
+  const marker = end('x', 5).parts[0];
+  const divider = { type: 'content' as const, content: { type: 'pane_divider', text: 'Switched', at: '2026-11-25T10:00:00.000Z' } };
+
+  it('keeps every turn of a message that ends one turn and starts others', () => {
+    const split: AgentChatMessage = { id: 'm', role: 'assistant', parts: [{ type: 'text', text: 'One.' }, marker, { type: 'text', text: 'Own.' }, divider, { type: 'text', text: 'After.' }] };
+    const messages = [user('u1', 'one'), split, user('u2', 'two')];
+    const expected = [
+      ['turn:u1', false, true, 'One.'], ['turn:start:m', false, false, 'Own.'], ['divider:m:3', false, true],
+      ['turn:start:m', false, false, 'After.'], ['turn:u2', false, false],
+    ];
+    expect(summary(chatTurns(messages, { running: false }))).toEqual(expected);
+    expect(summary(chatTurns(messages, { running: false }))).toEqual(expected);
+  });
+
+  it('goes on with an open turn when a reply or a steered message arrives, and closes it at the next prompt', () => {
+    const open = [user('u1', 'one'), say('a1', 'First.')];
+    expect(summary(chatTurns(open, { running: false }))).toEqual([['turn:u1', false, false, 'First.']]);
+    const more = [...open, user(steeredMessageId('s'), 'also'), say('a2', 'Second.')];
+    expect(summary(chatTurns(more, { running: true }))).toEqual([['turn:u1', true, false, 'First.', 'user', 'Second.']]);
+    // The same messages, no longer the last turn: it is not running any more.
+    expect(summary(chatTurns([...more, user('u2', 'two')], { running: true }))).toEqual([['turn:u1', false, false, 'First.', 'user', 'Second.'], ['turn:u2', true, false]]);
+  });
+
+  it('drops the turn a stray end marker made once the turn it belongs to is loaded above it', () => {
+    const stray = end('t2', 9);
+    expect(summary(chatTurns([stray, user('u2', 'two')], { running: false }))).toEqual([['turn:start:t2', false, true], ['turn:u2', false, false]]);
+    expect(summary(chatTurns([user('u1', 'one'), end('t1', 5), stray, user('u2', 'two')], { running: false }))).toEqual([['turn:u1', false, true], ['turn:u2', false, false]]);
+  });
+
+  it('shows a changed message in the middle of a finished turn', () => {
+    const [first, last] = [user('u1', 'one'), end('t1', 5)];
+    chatTurns([first, say('a1', 'Old.'), last, user('u2', 'two')], { running: false });
+    expect(summary(chatTurns([first, say('a1', 'New.'), last, user('u2', 'two')], { running: false }))[0]).toEqual(['turn:u1', false, true, 'New.']);
+  });
+});
+
 describe('time order (D-193)', () => {
   it('starts a turn of its own for what the agent does after a turn ended, before the next message', () => {
     const turns = chatTurns([

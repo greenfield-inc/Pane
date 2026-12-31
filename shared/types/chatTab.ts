@@ -1,5 +1,5 @@
 import type { JsonValue } from '../validation/boundaryDecoder';
-import type { AgentChatConfigOption, AgentChatMessage, AgentChatPart, AgentChatPermission, AgentChatReceipt } from './agentChat';
+import { withStreamedPart, type AgentChatConfigOption, type AgentChatMessage, type AgentChatPart, type AgentChatPermission, type AgentChatReceipt } from './agentChat';
 import type { TerminalAgentReport, TerminalPausedMark } from './panels';
 
 /**
@@ -495,18 +495,14 @@ export function applyChatTabEvent(transcript: ChatTabTranscript, event: ChatTabE
   const existing = messages[local];
   if (change.type === 'replace') messages[local] = structuredClone(change.message);
   else if (change.type === 'append') {
-    const message: AgentChatMessage = existing ? structuredClone(existing) : { id: change.id, role: change.role, parts: [] };
-    const last = message.parts.at(-1);
-    if ((change.part.type === 'text' || change.part.type === 'thought') && last?.type === change.part.type) last.text += change.part.text;
-    else message.parts.push(structuredClone(change.part));
-    messages[local] = message;
+    messages[local] = withStreamedPart(existing ?? { id: change.id, role: change.role, parts: [] }, change.part);
   } else {
     if (!existing) return { transcript, resync: true };
-    const message = structuredClone(existing);
-    const part = message.parts[0];
-    if (part?.type !== 'tool') return { transcript, resync: true };
+    const [step, ...others] = existing.parts;
+    if (step?.type !== 'tool') return { transcript, resync: true };
+    const part = { ...step };
     patchTool(part, change.patch);
-    messages[local] = message;
+    messages[local] = { ...existing, parts: [part, ...others] };
   }
   return { transcript: { ...next, messages }, resync: false };
 }

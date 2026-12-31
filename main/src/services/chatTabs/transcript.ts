@@ -16,6 +16,11 @@ import { contentTexts } from './skillDispatch';
 import type { SentMessage } from './sentMessages';
 import { patchTool, type ChatDivider, type ChatDividerContent, type ChatTabChange, type ChatTabEvent, type ChatTabTranscript, type ChatToolPatch, type ChatTurnTime } from '../../../../shared/types/chatTab';
 
+/** While history replays, older messages leave memory in batches this far past the window, so a long conversation is not one file write per message. */
+const REPLAY_SLACK = { messages: 256, bytes: 2 * 1024 * 1024 };
+/** The most messages one spool write holds. */
+const SPOOL_BATCH = 256;
+
 export interface ChatTranscriptOptions {
   /** Where messages that leave the memory window are kept for paging. */
   spoolFile: string;
@@ -57,6 +62,9 @@ export class ChatTranscript {
   private spoolBytes = 0;
   /** The spool file could not be repaired after a failed write; messages stay in memory until the next start. */
   private spoolBroken = false;
+  /** The last spool write failed: the next one tries a single message, so a full disk doesn't serialize the whole backlog on every update. */
+  private spoolFailing = false;
+  private replaying = false;
   private readonly indexes = new Map<string, number>();
   private chunk?: { id: string; role: AgentChatMessage['role']; agentId?: string };
   private echo?: { text: string; received: string };
@@ -195,8 +203,13 @@ export class ChatTranscript {
     return this.commitDivider(divider);
   }
 
+  /** The agent is about to replay the conversation's history; `replayed` ends it. */
+  startReplay(): void { this.replaying = true; }
+
   /** History replay finished (or a new conversation began): the last replayed turn's time row goes in now, and dividers left over. */
   replayed(): void {
+    this.replaying = false;
+    this.evict();
     this.showAsTyped();
     this.anchor = undefined;
     this.insertRestored();
@@ -354,6 +367,7 @@ export class ChatTranscript {
     let index = this.indexes.get(id);
     if (index !== undefined && index < this.base) return undefined; // Already paged out; the agent's store keeps it.
     let message: AgentChatMessage;
+    let size: number | undefined;
     if (index === undefined) {
       if (change.type === 'tool') return undefined;
       if ((this.restore || this.restoreDividers.length) && !id.startsWith('turn:')) this.insertRestored();
@@ -374,23 +388,31 @@ export class ChatTranscript {
     } else {
       const local = index - this.base;
       message = this.residentMessages[local];
+      const before = this.residentSizes[local];
       if (change.type === 'replace') message = structuredClone(change.message);
       else if (change.type === 'append') {
         const last = message.parts.at(-1);
+        size = before + partSize(change.part);
         if ((change.part.type === 'text' || change.part.type === 'thought') && last?.type === change.part.type) last.text += change.part.text;
         else message.parts.push(structuredClone(change.part));
       } else {
         const part = message.parts[0];
-        if (part?.type === 'tool') patchTool(part, change.patch);
+        if (part?.type === 'tool') {
+          const terminal = part.terminal?.length ?? 0;
+          patchTool(part, change.patch);
+          // Live command output changes only the terminal text; anything else measures the step again.
+          if (Object.keys(change.patch).every(key => key === 'terminalAppend')) size = before + ((part.terminal?.length ?? 0) - terminal) * 2;
+        }
       }
       this.residentMessages[local] = message;
     }
     const local = index - this.base;
-    const size = estimateSize(message);
+    size ??= estimateSize(message);
     this.residentBytes += size - this.residentSizes[local];
     this.residentSizes[local] = size;
     this.revision++;
-    const event: ChatTabEvent = { panelId: this.panelId, generation: this.generation, revision: this.revision, index, change: structuredClone(change) };
+    // The transcript keeps its own copy of everything in `change`, so the event can carry it as it is.
+    const event: ChatTabEvent = { panelId: this.panelId, generation: this.generation, revision: this.revision, index, change };
     this.evict();
     return event;
   }
@@ -439,23 +461,35 @@ export class ChatTranscript {
   }
 
   private evict(): void {
-    // Keep at least the newest message resident, so a streaming reply is never paged out mid-turn.
-    while (!this.spoolBroken && this.residentMessages.length > 1 && (this.residentMessages.length > this.windowMessages || this.residentBytes > this.windowBytes)) {
-      const line = `${JSON.stringify(this.residentMessages[0])}\n`;
-      const length = Buffer.byteLength(line);
-      // Written before it leaves memory: a failed write keeps the message resident and the indexes unchanged.
-      try { appendFileSync(this.options.spoolFile, line, { mode: 0o600 }); }
+    if (this.replaying && this.residentMessages.length <= this.windowMessages + REPLAY_SLACK.messages && this.residentBytes <= this.windowBytes + REPLAY_SLACK.bytes) return;
+    while (!this.spoolBroken) {
+      const lines: string[] = [];
+      let bytes = this.residentBytes;
+      // Keep at least the newest message resident, so a streaming reply is never paged out mid-turn.
+      for (let left = this.residentMessages.length; left > 1 && (left > this.windowMessages || bytes > this.windowBytes) && lines.length < (this.spoolFailing ? 1 : SPOOL_BATCH); left--) {
+        bytes -= this.residentSizes[lines.length];
+        lines.push(`${JSON.stringify(this.residentMessages[lines.length])}\n`);
+      }
+      if (!lines.length) return;
+      // Written before they leave memory: a failed write keeps every message resident and the indexes unchanged.
+      try { appendFileSync(this.options.spoolFile, lines.join(''), { mode: 0o600 }); }
       catch (error) { this.spoolFailed(error instanceof Error ? error.message : String(error)); return; }
-      this.residentMessages.shift();
-      this.residentBytes -= this.residentSizes.shift()!;
-      this.offsets.push({ at: this.spoolBytes, length });
-      this.spoolBytes += length;
-      this.base++;
+      this.spoolFailing = false;
+      this.residentMessages.splice(0, lines.length);
+      this.residentSizes.splice(0, lines.length);
+      this.residentBytes = bytes;
+      this.base += lines.length;
+      for (const line of lines) {
+        const length = Buffer.byteLength(line);
+        this.offsets.push({ at: this.spoolBytes, length });
+        this.spoolBytes += length;
+      }
     }
   }
 
   /** Cuts a partly written line off, then tries again on the next eviction; holds everything in memory if even that fails. */
   private spoolFailed(reason: string): void {
+    this.spoolFailing = true;
     console.warn(`[ChatTabs] Older messages of ${this.panelId} could not be written to disk; they stay in memory: ${reason}`);
     try { truncateSync(this.options.spoolFile, this.spoolBytes); }
     catch { this.spoolBroken = true; }
@@ -494,7 +528,13 @@ export class ChatTranscript {
 }
 
 function estimateSize(message: AgentChatMessage): number {
-  let size = 64;
-  for (const part of message.parts) size += part.type === 'text' || part.type === 'thought' ? part.text.length * 2 : JSON.stringify(part).length * 2;
-  return size;
+  return message.parts.reduce((size, part) => size + partSize(part), 64);
+}
+
+function partSize(part: AgentChatPart): number {
+  if (part.type === 'tool') {
+    const { terminal = '', ...step } = part;
+    return (JSON.stringify(step).length + terminal.length) * 2;
+  }
+  return (part.type === 'content' ? JSON.stringify(part).length : part.text.length) * 2;
 }
