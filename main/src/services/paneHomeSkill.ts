@@ -95,7 +95,7 @@ async function writeWslDistroRecord(distros: string[]): Promise<void> {
 export function syncPaneHomeSkill(
   config: Pick<AppConfig, 'agentContext'>,
   dirs: string[] = paneHomeSkillDirs(),
-  wslDistros: string[] = [],
+  wslDistros?: string[], // left out: WSL is not touched
 ): Promise<PaneHomeSkillResult[]> {
   // PANE_DIR isolates app data, not the user's agent configuration. Test/dev
   // runtimes that disable OS integration must also leave these home files alone.
@@ -108,7 +108,7 @@ export function syncPaneHomeSkill(
 async function syncPaneHomeSkillNow(
   config: Pick<AppConfig, 'agentContext'>,
   dirs: string[],
-  wslDistros: string[],
+  wslDistros: string[] | undefined,
 ): Promise<PaneHomeSkillResult[]> {
   const enabled = isPaneHomeSkillEnabled(config);
   // To-dos is removed, so this takes out the pane-todos skill an earlier version installed.
@@ -123,7 +123,7 @@ async function syncPaneHomeSkillNow(
     // The plugin carries no To-dos skill, so pane-todos stays beside a retired Claude copy too.
     results.push(...await syncPaneTodosSkill(dir, todos));
   }
-  if (process.platform !== 'win32') return results;
+  if (process.platform !== 'win32' || !wslDistros) return results;
 
   const recorded = await readWslDistroRecord();
   const distros = [...new Set(enabled ? wslDistros : [...recorded, ...wslDistros])];

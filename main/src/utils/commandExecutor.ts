@@ -1,11 +1,10 @@
-import { exec, execFile, ExecOptions, ExecFileOptions } from 'child_process';
+import { exec, ExecOptions, ExecFileOptions } from 'child_process';
 import { promisify } from 'util';
-import { PaneError } from '../../../shared/paneError';
 import { shellPathWhenReady } from './shellPath';
 import { WSLContext, buildWSLENV, escapeForBash, getWSLExecArgs } from './wslUtils';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { windowsProgramToStart, windowsShellCommand, windowsSystemProgram } from './windowsProgram';
-import { createWindowsJob } from './windowsJobObject';
+import { execFileStoppingTree, type FileExecutor } from './commandThread';
 
 const nodeExecAsync = promisify(exec);
 /**
@@ -13,61 +12,6 @@ const nodeExecAsync = promisify(exec);
  * output fits (a verbose build, git status on a huge worktree); past it the command fails loudly.
  */
 export const COMMAND_OUTPUT_LIMIT = 256 * 1024 * 1024;
-const nodeExecFileAsync = promisify(execFile);
-
-type FileExecutor = (file: string, args: readonly string[], options: ExecFileOptions) => Promise<{ stdout: string | Buffer; stderr: string | Buffer }>;
-
-/**
- * `execFile` whose timeout stops the whole process tree. Node's own timeout
- * stops only the direct child, and on Windows that is often a launcher (Git for
- * Windows' cmd\git.exe runs the real git as its child): the real program kept
- * running in its folder, which Windows then could not delete (EBUSY).
- */
-const execFileStoppingTree: FileExecutor = (file, args, options) => {
-  if (process.platform !== 'win32') return nodeExecFileAsync(file, args, options);
-  const { timeout, ...rest } = options;
-  return new Promise((resolve, reject) => {
-    let timedOut = false;
-    let timer: NodeJS.Timeout | undefined;
-    const job = createWindowsJob();
-    const complete = (error: Error | null, stdout: string | Buffer, stderr: string | Buffer) => {
-      clearTimeout(timer);
-      if (!error && !timedOut) {
-        job?.release();
-        resolve({ stdout, stderr });
-        return;
-      }
-      job?.close();
-      // Match Node's timeout failure, which callers read as `killed`.
-      const failure = error ?? new PaneError('COMMAND_TIMEOUT', 'The command timed out.', 'Retry with a longer timeout.');
-      reject(Object.assign(failure, { stdout, stderr }, timedOut ? { killed: true, signal: 'SIGTERM' } : {}));
-    };
-    let child;
-    try {
-      child = execFile(file, args, rest, complete);
-    } catch (error) {
-      job?.close();
-      throw error;
-    }
-    const assigned = job?.assign(child.pid);
-    if (!assigned) job?.close();
-    // A failed command's descendants can hold the callback's pipes open.
-    child.once('exit', code => { if (code !== 0) job?.close(); });
-    if (!timeout) return;
-    timer = setTimeout(() => {
-      timedOut = true;
-      if (assigned) {
-        job?.close();
-        return;
-      }
-      if (child.pid === undefined) {
-        child.kill();
-        return;
-      }
-      execFile(windowsSystemProgram('taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => child.kill());
-    }, timeout);
-  });
-};
 
 /**
  * On native Windows every program is started by a full path found on the PATH, never by a name
@@ -171,7 +115,7 @@ export class CommandExecutor {
       };
 
       try {
-        const result = await execFileStoppingTree(wslProgram(file), args, wslOptions);
+        const result = await this.fileExecutor(wslProgram(file), args, wslOptions);
 
         if (result.stdout && !silentMode) {
           const stdout = String(result.stdout);
@@ -224,7 +168,7 @@ export class CommandExecutor {
 
     try {
       const result = startsWindowsPrograms()
-        ? await execFileStoppingTree(commandLine, [], enhancedOptions)
+        ? await this.fileExecutor(commandLine, [], enhancedOptions)
         : await nodeExecAsync(commandLine, enhancedOptions);
 
       if (result.stdout && !silentMode) {

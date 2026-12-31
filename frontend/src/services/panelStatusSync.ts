@@ -92,6 +92,7 @@ export function subscribePanelStatus(source: PanelStatusSource = desktopStatusSo
     const store = usePanelStore.getState();
     const prevState = store.agentStatus[data.panelId];
     store.setAgentStatus(data.panelId, data.sessionId, data.state, data.reason, data.couldNotStart);
+    if (data.state === 'working' && prevState !== 'working') useAttentionInboxStore.getState().clearMark(data.sessionId);
     // Visible work before idle is a real turn. Startup, stray output and a plain command are not,
     // though they read as working while they print (#1028).
     if (data.state === 'idle' && data.workedVisibly) {

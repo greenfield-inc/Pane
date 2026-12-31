@@ -16,6 +16,8 @@ export interface GitIndexStatus {
   hasStaged: boolean;
   hasUntracked: boolean;
   hasConflicts: boolean;
+  /** The commit checked out; absent when git couldn't answer or the branch has none. */
+  head?: string;
 }
 
 export interface GitAheadBehind {
@@ -68,12 +70,13 @@ export async function fastCheckWorkingDirectory(cwd: string, wslContext?: WSLCon
 
   try {
     const { stdout } = await commandExecutor.execFileAsync(
-      'git', ['status', '--porcelain=v2', '-z', '--untracked-files=normal', '--ignore-submodules=all', '--no-renames'],
+      'git', ['status', '--porcelain=v2', '-z', '--untracked-files=normal', '--ignore-submodules=all', '--no-renames', '--branch', '--no-ahead-behind'],
       // Without the optional lock, git leaves the index alone; a write would wake the file watcher for another refresh.
       { cwd, silent: true, env: { GIT_OPTIONAL_LOCKS: '0' } }, wslContext,
     );
     // Without renames, each entry is one field: "1 XY ..." changed (X staged, Y not), "u ..." conflicted, "? path" untracked.
     const entries = stdout.split('\0');
+    const head = entries.find(entry => entry.startsWith('# branch.oid '))?.slice('# branch.oid '.length);
     const changed = entries.filter(entry => entry.startsWith('1 '));
     const hasConflicts = entries.some(entry => entry.startsWith('u '));
     return {
@@ -81,6 +84,7 @@ export async function fastCheckWorkingDirectory(cwd: string, wslContext?: WSLCon
       hasStaged: hasConflicts || changed.some(entry => entry[2] !== '.'),
       hasUntracked: entries.some(entry => entry.startsWith('? ')),
       hasConflicts,
+      head: head === '(initial)' ? undefined : head,
     };
   } catch {
     // If any unexpected error, return safe defaults
@@ -94,39 +98,60 @@ export async function fastCheckWorkingDirectory(cwd: string, wslContext?: WSLCon
 }
 
 /**
- * Fast-path reading the checked-out branch directly from `<worktreePath>/.git/HEAD`
- * (or the linked worktree's `gitdir:` target). Returns undefined on detached HEAD,
- * reftable (`.invalid`), or any read error so callers fall back to `git branch --show-current`.
- * A WSL worktree and its `gitdir:` target are Linux paths, read through the distribution's Windows share.
+ * The text of `<worktreePath>/.git/HEAD` (or of the linked worktree's `gitdir:` target) and the
+ * git folder it is in, or undefined on any read error. A WSL worktree and its `gitdir:` target are
+ * Linux paths, read through the distribution's Windows share.
  */
-export async function readBranchFromGitHead(worktreePath: string, resolver?: PathResolver): Promise<string | undefined> {
+async function readGitHead(worktreePath: string, resolver?: PathResolver): Promise<{ gitDir: string; head: string } | undefined> {
   const wsl = resolver?.environment === 'wsl' ? resolver : undefined;
   const paths = wsl ? path.posix : path;
   const readText = (file: string) => fs.promises.readFile(wsl ? wsl.toFileSystem(file) : file, 'utf8');
   const dotGitPath = paths.join(worktreePath, '.git');
-  let headPath: string;
+  let gitDir = dotGitPath;
   try {
     const pointer = (await readText(dotGitPath)).trim();
     if (!pointer.startsWith('gitdir:')) return undefined;
-    const gitDir = pointer.slice('gitdir:'.length).trim();
-    if (!gitDir) return undefined;
-    headPath = paths.resolve(worktreePath, gitDir, 'HEAD');
+    const target = pointer.slice('gitdir:'.length).trim();
+    if (!target) return undefined;
+    gitDir = paths.resolve(worktreePath, target);
   } catch (error) {
     // SAFETY: Node filesystem errors carry the optional errno code.
     const code = (error as NodeJS.ErrnoException)?.code;
     if (code !== 'EISDIR' && code !== 'EPERM') return undefined;
-    headPath = paths.join(dotGitPath, 'HEAD');
   }
 
   try {
-    const head = (await readText(headPath)).trim();
-    if (!head.startsWith('ref: refs/heads/')) return undefined;
-    const branch = head.slice('ref: refs/heads/'.length).trim();
-    if (!branch || branch === '.invalid') return undefined;
-    return branch;
+    return { gitDir, head: (await readText(paths.join(gitDir, 'HEAD'))).trim() };
   } catch {
     return undefined;
   }
+}
+
+/** The checked-out branch, or undefined on a detached HEAD, reftable (`.invalid`) or a read error. */
+export async function readBranchFromGitHead(worktreePath: string, resolver?: PathResolver): Promise<string | undefined> {
+  const head = (await readGitHead(worktreePath, resolver))?.head;
+  if (!head?.startsWith('ref: refs/heads/')) return undefined;
+  const branch = head.slice('ref: refs/heads/'.length).trim();
+  return !branch || branch === '.invalid' ? undefined : branch;
+}
+
+/** The checked-out commit, or undefined when it is not in HEAD or a loose branch file (packed refs, reftable). */
+async function readCommitFromGitHead(worktreePath: string): Promise<string | undefined> {
+  const found = await readGitHead(worktreePath);
+  if (!found) return undefined;
+  let commit = found.head;
+  if (commit.startsWith('ref: refs/heads/')) {
+    // A linked worktree's branches are in the repository's git folder, which `commondir` names.
+    const commonDir = await fs.promises.readFile(path.join(found.gitDir, 'commondir'), 'utf8').then(text => text.trim(), () => '.');
+    commit = await fs.promises.readFile(path.resolve(found.gitDir, commonDir, commit.slice('ref: '.length)), 'utf8').then(text => text.trim(), () => '');
+  }
+  return /^[0-9a-f]{40,}$/.test(commit) ? commit : undefined;
+}
+
+/** The commit checked out in `cwd`, read from the worktree's git files when they name it and from git otherwise. Rejects when git can't answer. */
+export async function currentCommit(cwd: string, runner: Pick<CommandRunner, 'execFile' | 'wslContext'>): Promise<string> {
+  const known = runner.wslContext ? undefined : await readCommitFromGitHead(cwd);
+  return known ?? (await runner.execFile('git', ['rev-parse', '--verify', 'HEAD'], cwd, { silent: true })).stdout.trim();
 }
 
 /**

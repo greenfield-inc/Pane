@@ -181,6 +181,7 @@ test('a Session created on R from New opens there once the switch lands, with no
 
   expect(await f.state()).toEqual({ activeMachine: 'R', selectedSessionId: 'n', selectionError: null, availability: 'ready', highlighted: ['Session Doozy on Remote R'], shownError: null });
   expect(await f.memory('R'), 'R remembers the new Session').toBe('n');
+  expect(await f.sharedPick('R'), 'the host saved the new Session after connecting').toBe('n');
   expect((await f.calls()).filter(call => call.method === 'select' && call.refused)).toEqual([]);
   expect((await f.storedLayout('R'))?.root).toMatchObject({ type: 'session', sessionId: 'n' });
 });

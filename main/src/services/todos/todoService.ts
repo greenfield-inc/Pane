@@ -86,6 +86,10 @@ export interface TodoHost {
   /** Creates the to-do's own hidden Session; `prompted` says the opening prompt rode on its launch (else Pane types it once ready). */
   createSession(input: { name: string; projectId: number | null; agent: string | null; openingPrompt: string; todoNumber: number }): Promise<CreatedTodoSession>;
   session(sessionId: string): TodoSessionInfo | null;
+  /** `session` for many Sessions in one read. One that is gone has no entry. */
+  sessionsById(sessionIds: readonly string[]): ReadonlyMap<string, TodoSessionInfo>;
+  /** The agent of each of these tabs that exists and is its Session's orchestrator (`panel().agentId`), in one read. */
+  orchestratorAgents(panelIds: readonly string[]): ReadonlyMap<string, string>;
   panel(panelId: string): TodoPanelInfo | null;
   projectName(projectId: number): string | null;
   /** The tab's agent is mid-turn now (raw; TodoService settles it). */
@@ -125,6 +129,13 @@ export interface ReportTodoCheck {
   todoNumber?: number;
   /** Set when this machine left the number to the Session's machine: nothing is recorded here. */
   warning?: string;
+}
+
+/** What a list of to-dos reads from the rest of Pane, once for all of them. */
+interface ListReads {
+  sessions: ReadonlyMap<string, TodoSessionInfo>;
+  agents: ReadonlyMap<string, string>;
+  projectNames: ReadonlyMap<number, string | null>;
 }
 
 interface OutboxEntry {
@@ -311,8 +322,30 @@ export class TodoService extends EventEmitter {
   }
 
   /** The tab that orchestrates a to-do: its Session's orchestrator. */
-  orchestratorOf(todo: TodoRecord): string | null {
-    return todo.sessionId ? this.host.session(todo.sessionId)?.orchestratorPanelId ?? null : null;
+  orchestratorOf(todo: TodoRecord, sessions?: ReadonlyMap<string, TodoSessionInfo>): string | null {
+    if (!todo.sessionId) return null;
+    return (sessions ? sessions.get(todo.sessionId) : this.host.session(todo.sessionId))?.orchestratorPanelId ?? null;
+  }
+
+  /** These to-dos by number, with the parents they lack: a sub-to-do can stay open after its parent closed. */
+  private withParents(todos: readonly TodoRecord[]): Map<number, TodoRecord> {
+    const byNumber = new Map(todos.map(todo => [todo.number, todo]));
+    for (const { parentNumber } of todos) {
+      if (parentNumber === null || byNumber.has(parentNumber)) continue;
+      const parent = this.store.get(parentNumber);
+      if (parent) byNumber.set(parentNumber, parent);
+    }
+    return byNumber;
+  }
+
+  private readsFor(todos: readonly TodoRecord[]): ListReads {
+    const present = <Value>(values: Array<Value | null | undefined>) => [...new Set(values)].filter(value => value !== null && value !== undefined);
+    const sessions = this.host.sessionsById(present(todos.flatMap(todo => [todo.sessionId, todo.requester.sessionId])));
+    return {
+      sessions,
+      agents: this.host.orchestratorAgents(present(todos.map(todo => workingTabOf(todo, this.orchestratorOf(todo, sessions))))),
+      projectNames: new Map(present(todos.map(todo => todo.projectId)).map(projectId => [projectId, this.host.projectName(projectId)])),
+    };
   }
 
   /** Mid-turn, settled for 10 s like the Session spinner, in both directions. */
@@ -327,10 +360,10 @@ export class TodoService extends EventEmitter {
     return byTodo;
   }
 
-  private statusOf(todo: TodoRecord, all: Map<number, TodoRecord[]>, waiting: Map<number, LinkedApproval[]>): TodoStatus {
+  private statusOf(todo: TodoRecord, all: Map<number, TodoRecord[]>, waiting: Map<number, LinkedApproval[]>, { sessions }: ListReads): TodoStatus {
     const openChildren = (all.get(todo.number) ?? []).filter(child => isOpenTodoState(child.state));
     const linked = [...(waiting.get(todo.number) ?? []), ...openChildren.flatMap(child => waiting.get(child.number) ?? [])].sort((a, b) => a.createdAt - b.createdAt);
-    const orchestrator = this.orchestratorOf(todo);
+    const orchestrator = this.orchestratorOf(todo, sessions);
     const tab = workingTabOf(todo, orchestrator);
     return deriveTodoStatus({
       todo, openChildren, waiting: linked, orchestratorPanelId: orchestrator, isMidTurn: panelId => this.isWorkingTab(panelId),
@@ -344,20 +377,22 @@ export class TodoService extends EventEmitter {
     return index;
   }
 
-  private rowOf(todo: TodoRecord, children: Map<number, TodoRecord[]>, waiting: Map<number, LinkedApproval[]>, byNumber: Map<number, TodoRecord>): TodoListRow {
-    const owner = todo.parentNumber !== null ? byNumber.get(todo.parentNumber) ?? this.store.get(todo.parentNumber) : todo;
-    const session = owner?.sessionId ? this.host.session(owner.sessionId) : null;
+  private rowOf(todo: TodoRecord, children: Map<number, TodoRecord[]>, waiting: Map<number, LinkedApproval[]>, byNumber: Map<number, TodoRecord>, reads: ListReads): TodoListRow {
+    const { sessions, agents, projectNames } = reads;
+    const owner = todo.parentNumber !== null ? byNumber.get(todo.parentNumber) : todo;
+    const session = owner?.sessionId ? sessions.get(owner.sessionId) : undefined;
     const subs = children.get(todo.number) ?? [];
-    const tab = workingTabOf(todo, this.orchestratorOf(todo));
+    const tab = workingTabOf(todo, this.orchestratorOf(todo, sessions));
     const projectId = todo.projectId ?? owner?.projectId ?? null;
-    const agentId = (tab ? this.host.panel(tab)?.agentId : undefined) ?? todo.agent ?? session?.agentId;
+    const agentId = (tab ? agents.get(tab) : undefined) ?? todo.agent ?? session?.agentId;
     const pr = session ? this.host.prOf(todo.assignee?.paneId ? [todo.assignee.paneId] : session.paneIds) : undefined;
-    const requesterSession = todo.requester.kind === 'orchestrator' && todo.requester.sessionId ? this.host.session(todo.requester.sessionId) : undefined;
-    const shown = requesterSession === null || requesterSession?.archived ? { ...todo, requester: { ...todo.requester, gone: true } } : todo;
+    const requesterId = todo.requester.kind === 'orchestrator' ? todo.requester.sessionId : undefined;
+    const requesterGone = !!requesterId && sessions.get(requesterId)?.archived !== false;
+    const shown = requesterGone ? { ...todo, requester: { ...todo.requester, gone: true } } : todo;
     return {
-      todo: shown, status: this.statusOf(todo, children, waiting), machine: this.host.machineName(),
+      todo: shown, status: this.statusOf(todo, children, waiting, reads), machine: this.host.machineName(),
       sessionName: session?.name,
-      projectName: projectId !== null ? this.host.projectName(projectId) ?? undefined : undefined,
+      projectName: projectId !== null ? projectNames.get(projectId) ?? undefined : undefined,
       subCounts: subs.length > 0 ? { done: subs.filter(sub => sub.state === 'done').length, total: subs.filter(sub => sub.state !== 'dropped').length } : undefined,
       pr,
       agentId: agentId ?? undefined,
@@ -383,8 +418,9 @@ export class TodoService extends EventEmitter {
     const todos = this.store.list({ closedSince: options.closedSince ?? this.now() - 7 * 24 * HOUR });
     const children = this.childrenIndex(todos);
     const waiting = this.waitingByTodo();
-    const byNumber = new Map(todos.map(todo => [todo.number, todo]));
-    const rows = todos.map(todo => this.rowOf(todo, children, waiting, byNumber));
+    const byNumber = this.withParents(todos);
+    const reads = this.readsFor([...byNumber.values()]);
+    const rows = todos.map(todo => this.rowOf(todo, children, waiting, byNumber, reads));
     // Snoozed: soonest first.
     const wakesAt = (row: TodoListRow) => row.status.status === 'snoozed' ? row.todo.snooze?.until ?? 0 : 0;
     rows.sort((a, b) => STATUS_ORDER[a.status.status] - STATUS_ORDER[b.status.status] || wakesAt(a) - wakesAt(b) || b.todo.updatedAt - a.todo.updatedAt);
@@ -442,8 +478,9 @@ export class TodoService extends EventEmitter {
     if (parent) family.push(parent, ...this.store.children(parent.number).filter(sibling => sibling.number !== todo.number));
     const children = this.childrenIndex(family);
     const waiting = this.waitingByTodo();
-    const byNumber = new Map(family.map(item => [item.number, item]));
-    const row = this.rowOf(todo, children, waiting, byNumber);
+    const byNumber = this.withParents(family);
+    const reads = this.readsFor([...byNumber.values()]);
+    const row = this.rowOf(todo, children, waiting, byNumber, reads);
     const orchestratorPanelId = this.orchestratorOf(todo);
     const orchestratorInfo = orchestratorPanelId ? this.host.panel(orchestratorPanelId) : null;
     const target = this.chatTarget(todo);
@@ -452,8 +489,8 @@ export class TodoService extends EventEmitter {
     const quietMinutes = Math.max(0, Math.round((this.now() - lastMoved) / MINUTE));
     return {
       ...row,
-      subTodos: (children.get(todo.number) ?? []).map(child => this.rowOf(child, children, waiting, byNumber)),
-      parent: parent ? this.rowOf(parent, children, waiting, byNumber) : undefined,
+      subTodos: (children.get(todo.number) ?? []).map(child => this.rowOf(child, children, waiting, byNumber, reads)),
+      parent: parent ? this.rowOf(parent, children, waiting, byNumber, reads) : undefined,
       attachments: this.attachmentGroups(todo),
       activity: this.store.activity(todo.number),
       approvalIds: this.store.approvalIds(family.filter(item => item.number === todo.number || item.parentNumber === todo.number).map(item => item.number)),
@@ -1341,15 +1378,23 @@ export class TodoService extends EventEmitter {
 
   // ── Timers ──────────────────────────────────────────────────────────────
 
-  private trackedTabs(open: readonly TodoRecord[]): Set<string> {
+  /** The tab working on each open to-do, and every tab whose turns count: those and the to-dos' orchestrators. */
+  private trackedTabs(open: readonly TodoRecord[]) {
+    const byNumber = this.withParents(open);
+    const sessions = this.host.sessionsById([...new Set([...byNumber.values()].flatMap(todo => todo.sessionId ?? []))]);
+    const working = new Map<TodoRecord, string>();
     const tabs = new Set<string>();
     for (const todo of open) {
-      const tab = workingTabOf(todo, this.orchestratorOf(todo.parentNumber !== null ? this.store.get(todo.parentNumber) ?? todo : todo));
-      if (tab) tabs.add(tab);
-      const orchestrator = this.orchestratorOf(todo);
+      const owner = todo.parentNumber !== null ? byNumber.get(todo.parentNumber) ?? todo : todo;
+      const tab = workingTabOf(todo, this.orchestratorOf(owner, sessions));
+      if (tab) {
+        tabs.add(tab);
+        working.set(todo, tab);
+      }
+      const orchestrator = this.orchestratorOf(todo, sessions);
       if (orchestrator) tabs.add(orchestrator);
     }
-    return tabs;
+    return { tabs, working };
   }
 
   /** Every 2 s: settle mid-turn into Working, count work time, deliver, and announce status changes. */
@@ -1359,7 +1404,7 @@ export class TodoService extends EventEmitter {
     const elapsed = this.lastFastTick === 0 ? 0 : Math.min(now - this.lastFastTick, 10_000);
     this.lastFastTick = now;
     const open = this.store.listOpen();
-    const tabs = this.trackedTabs(open);
+    const { tabs, working } = this.trackedTabs(open);
     for (const tab of tabs) {
       const raw = this.host.isMidTurn(tab);
       const seen = this.activity.get(tab) ?? { since: null, lastSeen: null };
@@ -1376,7 +1421,7 @@ export class TodoService extends EventEmitter {
     for (const tab of [...this.activity.keys()]) if (!tabs.has(tab)) { this.activity.delete(tab); this.settled.delete(tab); }
     for (const todo of open) {
       if (todo.state !== 'in_progress' || elapsed === 0) continue;
-      const tab = workingTabOf(todo, this.orchestratorOf(todo.parentNumber !== null ? this.store.get(todo.parentNumber) ?? todo : todo));
+      const tab = working.get(todo);
       if (tab && this.host.isMidTurn(tab)) this.pendingWork.set(todo.number, (this.pendingWork.get(todo.number) ?? 0) + elapsed);
     }
     await this.flush();

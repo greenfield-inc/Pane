@@ -54,6 +54,13 @@ import { ensureAgentMessagesSchema } from "./agentMessagesSchema";
  */
 export const PANEL_STATE_CEILING_BYTES = 256 * 1024;
 
+/**
+ * The `PRAGMA user_version` of a database every migration has run on; a start that finds it skips runMigrations().
+ * Raise it with every change to runMigrations() or a schema it ensures, or existing databases never get the change.
+ * Version 1 is the terminal-buffer move alone (PANEL_BUFFER_SCHEMA_VERSION).
+ */
+export const DATABASE_SCHEMA_VERSION = 2;
+
 const loadDatabaseDependency = createRequire(__filename);
 
 // Interface for legacy claude_panel_settings during migration
@@ -67,6 +74,12 @@ interface ClaudePanelSetting {
   temperature?: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface PanelTypeRow {
+  id: string;
+  type: string;
+  session_id: string;
 }
 
 // Interface for tool panel database rows
@@ -334,7 +347,8 @@ export class DatabaseService {
 
   initialize(): void {
     this.initializeSchema();
-    this.runMigrations();
+    const current = this.pragmaNumber("user_version") >= DATABASE_SCHEMA_VERSION;
+    const migrated = !current && this.migrateUntilSettled();
     // Runs before any pane opens: services/database.ts initializes at module
     // load. A failure here must not keep the app from starting, so it is
     // captured and logged by the daemon bootstrap instead of thrown.
@@ -349,6 +363,30 @@ export class DatabaseService {
         error: error instanceof Error ? error : new Error(String(error)),
       };
     }
+    // Last, since the terminal-buffer move is skipped from version 1 on. Anything that failed is tried again next start.
+    if (migrated && !this.panelBufferMigration.error) this.db.pragma(`user_version = ${DATABASE_SCHEMA_VERSION}`);
+  }
+
+  private pragmaNumber(name: "user_version" | "schema_version"): number {
+    return decodeBoundary(this.db.pragma(name, { simple: true }), boundary.number);
+  }
+
+  /** Changes when another connection, such as a second Pane on this data directory, has written to the database. */
+  externalWriteMark(): number {
+    return decodeBoundary(this.fixed("PRAGMA data_version").get(), boundary.object({ data_version: boundary.number })).data_version;
+  }
+
+  /**
+   * Runs the migrations until a pass changes nothing: a legacy table rebuild drops columns that only the
+   * next pass adds back. False when one failed or they never settled.
+   */
+  private migrateUntilSettled(): boolean {
+    for (let pass = 0; pass < 3; pass += 1) {
+      const before = this.pragmaNumber("schema_version");
+      if (!this.runMigrations()) return false;
+      if (this.pragmaNumber("schema_version") === before) return true;
+    }
+    return false;
   }
 
   /** Outcome of the startup terminal-buffer migration, for the bootstrap logger. */
@@ -371,7 +409,9 @@ export class DatabaseService {
     });
   }
 
-  private runMigrations(): void {
+  /** Every migration, each a no-op once applied. Returns whether all of them succeeded. Raise DATABASE_SCHEMA_VERSION with any change. */
+  private runMigrations(): boolean {
+    let succeeded = true;
     ensureApprovalsSchema(this.db);
     ensureTodosSchema(this.db);
     ensureFileVersionsSchema(this.db);
@@ -1124,6 +1164,7 @@ export class DatabaseService {
           "[Database] Timestamp normalization migration completed successfully",
         );
       } catch (error) {
+        succeeded = false;
         console.error("[Database] Failed to normalize timestamps:", error);
         // Don't throw - allow app to continue with TEXT fields
       }
@@ -1864,6 +1905,7 @@ export class DatabaseService {
           .run();
         console.log("[Database] Added commit_mode column to sessions table");
       } catch (error) {
+        succeeded = false;
         console.error("[Database] Error adding commit_mode column:", error);
       }
     }
@@ -1877,6 +1919,7 @@ export class DatabaseService {
           "[Database] Added commit_mode_settings column to sessions table",
         );
       } catch (error) {
+        succeeded = false;
         console.error(
           "[Database] Error adding commit_mode_settings column:",
           error,
@@ -2220,6 +2263,7 @@ export class DatabaseService {
           .run();
         console.log("[Database] Completed Claude panels migration 004");
       } catch (error) {
+        succeeded = false;
         console.error(
           "[Database] Failed to run Claude panels migration:",
           error,
@@ -2298,6 +2342,7 @@ export class DatabaseService {
           .run();
         console.log("[Database] Completed diff panels migration 005");
       } catch (error) {
+        succeeded = false;
         console.error("[Database] Failed to run diff panels migration:", error);
         // Don't throw - allow app to continue
       }
@@ -2390,6 +2435,7 @@ export class DatabaseService {
           "[Database] Completed unified panel settings migration 006",
         );
       } catch (error) {
+        succeeded = false;
         console.error(
           "[Database] Failed to run unified panel settings migration:",
           error,
@@ -2571,6 +2617,7 @@ export class DatabaseService {
           );
         }
       } catch (error) {
+        succeeded = false;
         console.error(
           "[Database] Failed to fix folder/session ordering:",
           error,
@@ -2653,6 +2700,16 @@ export class DatabaseService {
     this.db.prepare(
       "CREATE INDEX IF NOT EXISTS idx_sessions_worktree_ownership ON sessions(worktree_ownership, project_id)",
     ).run();
+
+    this.db.exec("CREATE INDEX IF NOT EXISTS idx_prompt_markers_session_time ON prompt_markers(session_id, timestamp, id)");
+    // Migration 004 adds panel_id to these tables, so they lack it while that migration keeps failing.
+    if (succeeded) {
+      this.db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_session_outputs_panel_time ON session_outputs(panel_id, timestamp, id);
+        CREATE INDEX IF NOT EXISTS idx_prompt_markers_panel_time ON prompt_markers(panel_id, timestamp, id);
+      `);
+    }
+    return succeeded;
   }
 
   // Project operations
@@ -5134,23 +5191,46 @@ export class DatabaseService {
   // Panel rows never carry terminal bytes (see panel_buffers), so one query
   // serves both startup summaries and full restoration reads.
   /**
-   * Each terminal tab's pause mark (its JSON, or null when running), read with one indexed query
-   * instead of parsing every tab's state. One Pane when `sessionId` is given, else every Pane.
+   * The pause mark of each terminal tab in the given Panes (its JSON, or null when running), read
+   * with one indexed query instead of parsing every tab's state.
    */
-  getTerminalPauseMarks(sessionId?: string): Array<{ session_id: string; paused: string | null }> {
+  getTerminalPauseMarks(sessionIds: readonly string[]): Array<{ session_id: string; paused: string | null }> {
+    if (sessionIds.length === 0) return [];
     // json_valid keeps one tab with unreadable state from failing every Pane read.
     const columns = "SELECT session_id, CASE WHEN json_valid(state) THEN json_extract(state, '$.customState.paused') END AS paused";
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    return (sessionId === undefined
-      ? this.db.prepare(`${columns} FROM tool_panels WHERE type = 'terminal'`).all()
-      // `+type` keeps the planner off the type index, which would read every terminal tab ever created.
-      : this.fixed(`${columns} FROM tool_panels WHERE session_id = ? AND +type = 'terminal'`).all(sessionId)) as Array<{ session_id: string; paused: string | null }>;
+    // `+type` keeps the planner off the type index, which would read every terminal tab ever created.
+    return (sessionIds.length === 1
+      // Looking one id up directly is cheaper than going through json_each.
+      ? this.fixed(`${columns} FROM tool_panels WHERE session_id = ? AND +type = 'terminal'`).all(sessionIds[0])
+      : this.fixed(`${columns} FROM tool_panels WHERE session_id IN (SELECT value FROM json_each(?)) AND +type = 'terminal'`).all(JSON.stringify(sessionIds))) as Array<{ session_id: string; paused: string | null }>;
   }
 
-  /** A Pane's tabs as ids and types only, for hot reads that need nothing else (the Session row's activity). */
-  getPanelTypesForSession(sessionId: string): Array<{ id: string; type: string }> {
+  /** These tabs' types and Panes, for hot reads that need nothing else (the Session row's activity). */
+  getPanelTypes(panelIds: readonly string[]): PanelTypeRow[] {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    return this.fixed("SELECT id, type FROM tool_panels WHERE session_id = ?").all(sessionId) as Array<{ id: string; type: string }>;
+    return this.fixed("SELECT id, type, session_id FROM tool_panels WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(panelIds)) as PanelTypeRow[];
+  }
+
+  /** Every tab of these Panes, as `getPanelTypes`, in the order they were added. */
+  getPanelTypesForSessions(sessionIds: readonly string[]): PanelTypeRow[] {
+    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
+    return this.fixed("SELECT id, type, session_id FROM tool_panels WHERE session_id IN (SELECT value FROM json_each(?)) ORDER BY rowid").all(JSON.stringify(sessionIds)) as PanelTypeRow[];
+  }
+
+  /** What a list of Sessions reads of each of these Panes, in one query. A Pane that is gone has no row. */
+  getPaneStates(sessionIds: readonly string[]): Array<{ id: string; archived: number | null; last_viewed_at: string | null; worktree_path: string }> {
+    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
+    return this.fixed("SELECT id, archived, last_viewed_at, worktree_path FROM sessions WHERE id IN (SELECT value FROM json_each(?))")
+      .all(JSON.stringify(sessionIds)) as Array<{ id: string; archived: number | null; last_viewed_at: string | null; worktree_path: string }>;
+  }
+
+  /** `getPanel` for many tabs, in one query. */
+  getPanelsById(panelIds: readonly string[]): ToolPanel[] {
+    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
+    const rows = this.fixed(`SELECT tp.*, s.active_panel_id FROM tool_panels tp LEFT JOIN sessions s ON s.id = tp.session_id
+      WHERE tp.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(panelIds)) as Array<ToolPanelRow & { active_panel_id: string | null }>;
+    return rows.map(row => this.panelFromRow(row, row.active_panel_id));
   }
 
   /** Whether a Pane is archived, or undefined when there is no such Pane. */

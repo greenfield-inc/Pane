@@ -91,6 +91,7 @@ it('upgrades legacy permissions and resolves Pane overrides before repository de
       ALTER TABLE sessions DROP COLUMN permission_mode;
       ALTER TABLE sessions ADD COLUMN permission_mode TEXT DEFAULT 'ignore' CHECK(permission_mode IN ('approve', 'ignore'));
       UPDATE sessions SET permission_mode = 'approve' WHERE id = 'second';
+      PRAGMA user_version = 1;
     `);
     db.close();
     db = new DatabaseService(file);

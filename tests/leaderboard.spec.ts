@@ -76,7 +76,8 @@ test('leaderboard tab shows join banner and table before opt-in', async ({ page 
 
   // Join banner is visible
   await expect(page.getByRole('heading', { name: 'Join the leaderboard' })).toBeVisible();
-  await expect(page.getByText('Pane sends')).toBeVisible();
+  await expect(page.getByText("Pane sends only this computer's usage")).toBeVisible();
+  await expect(page.getByText('Pane sends', { exact: true })).toBeVisible();
   await expect(page.getByText('Pane never sends')).toBeVisible();
 
   // Table is rendered (read-only, before consent)
@@ -125,6 +126,7 @@ test('leaderboard tab shows joined banner when opted in', async ({ page }, testI
   const banner = page.getByText("You're on the leaderboard");
   await expect(banner).toBeVisible();
   await expect(page.getByText('ranked #3')).toBeVisible();
+  await expect(page.getByText("Pane sends only this computer's usage")).toBeVisible();
 
   // Send now and Leave buttons
   await expect(page.getByRole('button', { name: 'Send now' })).toBeVisible();

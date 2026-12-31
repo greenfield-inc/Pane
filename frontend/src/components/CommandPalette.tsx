@@ -293,7 +293,8 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
   const activePaneId = useSessionStore(s => s.activeSessionId);
   const sessions = useOrchestrationSessionStore(s => isOpen ? s.sessions : NO_SESSION_ROWS);
   const selectedSessionId = useOrchestrationSessionStore(s => s.selectedSessionId);
-  const hotkeys = useHotkeyStore(s => s.hotkeys);
+  const hotkeys = useHotkeyStore(s => isOpen ? s.hotkeys : null);
+  const hotkeyLabels = useHotkeyStore(s => isOpen ? s.labelRevision : 0);
   const isRemote = useConfigStore(s => s.config?.remoteDaemon?.client.mode === 'remote');
 
   // Change key… records in place (P7, D-240), with the same recorder and
@@ -384,7 +385,7 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
     })
     : [],
   // oxlint-disable-next-line react/exhaustive-deps -- getAll reads the hotkeys registry
-  [isOpen, panes, sessions, projects, hotkeys, activePaneId, selectedSessionId]);
+  [isOpen, panes, sessions, projects, hotkeys, hotkeyLabels, activePaneId, selectedSessionId]);
   const items = useMemo(() => isOpen && allMachines
     ? [...buildMachineSearchItems(machineViews), ...localItems.filter(item => item.kind === 'command')]
     : localItems,

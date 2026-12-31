@@ -56,6 +56,20 @@ import {
   mainSessionIdsByProject,
 } from '../utils/sessionOrdering';
 
+function projectChanged() {
+  window.dispatchEvent(new Event('project-changed'));
+}
+
+async function handleDeleteProject(projectId: number) {
+  try {
+    await deleteProject(projectId);
+    projectChanged();
+  } catch (e) {
+    console.error('Failed to delete project:', e);
+    showActionError('Could not delete the project', e);
+  }
+}
+
 interface ProjectSessionListProps {
   projects: Project[];
   onProjectsChange: (update: (projects: Project[]) => Project[]) => void;
@@ -258,16 +272,10 @@ export const ProjectSessionList = memo(function ProjectSessionList({
     setShowProjectSettings(true);
   };
 
-  const handleProjectUpdated = () => {
-    onProjectsRefresh();
-    window.dispatchEvent(new Event('project-changed'));
-  };
-
   const handleProjectSettingsDeleted = () => {
     setShowProjectSettings(false);
     setSettingsProject(null);
-    onProjectsRefresh();
-    window.dispatchEvent(new Event('project-changed'));
+    projectChanged();
   };
 
   const handleTogglePinnedSession = useCallback(async (sessionId: string) => {
@@ -279,18 +287,6 @@ export const ProjectSessionList = memo(function ProjectSessionList({
       showActionError('Could not pin or unpin the Pane', e);
     }
   }, []);
-
-  // Project operations
-  const handleDeleteProject = async (projectId: number) => {
-    try {
-      await deleteProject(projectId);
-      onProjectsRefresh();
-      window.dispatchEvent(new Event('project-changed'));
-    } catch (e) {
-      console.error('Failed to delete project:', e);
-      showActionError('Could not delete the project', e);
-    }
-  };
 
   // Drag-to-reorder handlers
   const handleProjectDragStart = (e: React.DragEvent, projectId: number) => {
@@ -334,7 +330,7 @@ export const ProjectSessionList = memo(function ProjectSessionList({
     if (payload.length > 0) {
       try {
         await API.projects.reorder(payload);
-        window.dispatchEvent(new Event('project-changed'));
+        projectChanged();
       } catch (err) {
         console.error('Failed to reorder projects:', err);
         onProjectsRefresh();
@@ -720,7 +716,7 @@ export const ProjectSessionList = memo(function ProjectSessionList({
             setShowProjectSettings(false);
             setSettingsProject(null);
           }}
-          onUpdate={handleProjectUpdated}
+          onUpdate={projectChanged}
           onDelete={handleProjectSettingsDeleted}
         />
       )}

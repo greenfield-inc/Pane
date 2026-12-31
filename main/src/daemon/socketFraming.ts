@@ -1,6 +1,5 @@
 import { StringDecoder } from 'string_decoder';
 import { parsePaneDaemonFrame, type PaneDaemonFrame } from '../../../shared/types/daemon';
-import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import type { JsonValue } from '../../../shared/validation/boundaryDecoder';
 
 const FRAME_DELIMITER = '\n';
@@ -17,17 +16,22 @@ export class PaneDaemonFrameDecoder {
     this.buffer += Buffer.isBuffer(chunk) ? this.decoder.write(chunk) : chunk;
 
     const frames: PaneDaemonFrame[] = [];
-    let delimiterIndex = this.buffer.indexOf(FRAME_DELIMITER);
+    let offset = 0;
+    try {
+      let delimiterIndex = this.buffer.indexOf(FRAME_DELIMITER);
+      while (delimiterIndex !== -1) {
+        const rawFrame = this.buffer.slice(offset, delimiterIndex);
+        offset = delimiterIndex + FRAME_DELIMITER.length;
 
-    while (delimiterIndex !== -1) {
-      const rawFrame = this.buffer.slice(0, delimiterIndex);
-      this.buffer = this.buffer.slice(delimiterIndex + FRAME_DELIMITER.length);
+        if (rawFrame.trim().length > 0) {
+          frames.push(this.parseFrame(rawFrame));
+        }
 
-      if (rawFrame.trim().length > 0) {
-        frames.push(this.parseFrame(rawFrame));
+        delimiterIndex = this.buffer.indexOf(FRAME_DELIMITER, offset);
       }
-
-      delimiterIndex = this.buffer.indexOf(FRAME_DELIMITER);
+    } finally {
+      // A bad frame is consumed too, so the frames after it can still be read.
+      this.buffer = this.buffer.slice(offset);
     }
 
     return frames;
@@ -51,7 +55,7 @@ export class PaneDaemonFrameDecoder {
   private parseFrame(rawFrame: string): PaneDaemonFrame {
     let parsed: JsonValue;
     try {
-      parsed = decodeBoundary(JSON.parse(rawFrame), boundary.json);
+      parsed = JSON.parse(rawFrame);
     } catch (error) {
       throw new Error(
         `Failed to parse Pane daemon frame: ${error instanceof Error ? error.message : String(error)}`,

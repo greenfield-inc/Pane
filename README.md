@@ -541,13 +541,13 @@ Archived Session folders are also kept 14 days. Agent logs inside either are
 moved to `<pane-dir>/agent-logs/` for Usage & Limits. See
 [The scratch folder](docs/SESSIONS.md#the-scratch-folder).
 
-Leaderboard submissions use the selected runtime's last 30 days of agent usage,
-split by UTC day and model, with a one-way hash that names the machine the usage is
-from, so each machine counts once however many Pane installs read it. Pane submits after
-a usage scan, at most every 15 minutes. When connected to a remote backend, it submits
-that backend's usage under the desktop app's existing leaderboard identity. If the
-backend is unavailable or older than this, the submission fails rather than using desktop
-usage. The server prices every submission from one table, so ranks compare like with like.
+Leaderboard submissions use this computer's last 30 days of agent usage, split by UTC
+day and model, with a one-way hash that names the computer, so each one counts once
+however many Pane installs read it. Pane submits after a usage scan, at most every 15
+minutes. While Pane is connected to a remote host it still sends only this computer's
+usage: other computers join from their own Pane. A host that runs only the headless
+daemon has no leaderboard and sends nothing. The server prices every submission from one
+table, so ranks compare like with like.
 
 ---
 

@@ -157,6 +157,7 @@ export const panelManager = {
   commitPaused: vi.fn(),
   updateCommand: vi.fn(),
   commitProgramResume: vi.fn(async () => {}),
+  forgetPanelList: vi.fn(),
   onPanelDeleted: vi.fn((_listener: (panelId: string) => void) => () => {}),
 };
 

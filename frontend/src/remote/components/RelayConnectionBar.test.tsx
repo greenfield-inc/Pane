@@ -9,6 +9,7 @@ const RELAY: RemotePaneConnectionProfile = {
   relay: { computerId: 'abc', fingerprint: 'fp' },
 };
 const noop = () => undefined;
+const CONNECTION = { getStatus: () => ({ status: 'error' as const, lastError: null, lastSeenAt: null }), onStatus: () => noop };
 
 describe('the browser app after its computer removed it', () => {
   // What a read in flight reports when the client stops on the refused token.
@@ -21,7 +22,7 @@ describe('the browser app after its computer removed it', () => {
 
   it('keeps the raw reason and Retry out of the header', () => {
     const markup = renderToStaticMarkup(
-      <RemoteStatusBar profile={RELAY} openName="fix-login" status="error" lastError={lastError} lastSeenAt={null}
+      <RemoteStatusBar profile={RELAY} openName="fix-login" status="error" lastError={lastError} connection={CONNECTION}
         onDisconnect={noop} onRetry={noop} onOpenSidebar={noop} />,
     );
     expect(markup).not.toContain(lastError);

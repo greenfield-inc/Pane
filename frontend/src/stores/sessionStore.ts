@@ -29,11 +29,6 @@ interface SessionStore {
   deletingSessionIds: Set<string>; // Track sessions currently being deleted
   gitStatusLoading: Set<string>; // Track sessions currently loading git status
   
-  // Batching for git status updates
-  gitStatusBatchTimer: NodeJS.Timeout | null;
-  pendingGitStatusLoading: Map<string, boolean>; // sessionId -> loading state
-  pendingGitStatusUpdates: Map<string, GitStatus>; // sessionId -> GitStatus
-  
   setSessions: (sessions: Session[]) => void;
   loadSessions: (sessions: Session[]) => void;
   /** Lists a new Pane; `opens` opens it too (`opensWhenCreated` in utils/ownPaneCreations.ts decides). */
@@ -86,6 +81,23 @@ interface SessionStore {
 let selectionVersion = 0;
 let pendingSelectionFetch: { sessionId: string; promise: ReturnType<typeof API.sessions.get> } | null = null;
 
+// Git statuses waiting for the next batch. Nothing shows them, so they stay out of the store's state.
+let gitStatusBatchTimer: ReturnType<typeof setTimeout> | undefined;
+let pendingGitStatusLoading = new Map<string, boolean>();
+let pendingGitStatusUpdates = new Map<string, GitStatus>();
+
+function clearPendingGitStatus(): void {
+  clearTimeout(gitStatusBatchTimer);
+  gitStatusBatchTimer = undefined;
+  pendingGitStatusLoading = new Map();
+  pendingGitStatusUpdates = new Map();
+}
+
+function scheduleGitStatusBatch(): void {
+  clearTimeout(gitStatusBatchTimer);
+  gitStatusBatchTimer = setTimeout(() => useSessionStore.getState().processPendingGitStatusUpdates(), 50);
+}
+
 type PaneOrders = Map<string, number | undefined>;
 
 /**
@@ -96,6 +108,30 @@ type PaneOrders = Map<string, number | undefined>;
 function showsTheSame<Shown extends Partial<Session> | GitStatus | undefined>(current: Shown, next: Shown): boolean {
   const text = (value: Shown) => JSON.stringify(value, (key, field) => key === 'lastChecked' ? undefined : field);
   return current === next || text(current) === text(next);
+}
+
+/** `state` with these loading marks and then these statuses, which end their Pane's loading; `state` itself when neither changes it. */
+function withGitStatus(state: SessionStore, loading: ReadonlyMap<string, boolean>, statuses: ReadonlyMap<string, GitStatus>): Pick<SessionStore, 'sessions' | 'gitStatusLoading'> {
+  const gitStatusLoading = new Set(state.gitStatusLoading);
+  let changed = false;
+  for (const [sessionId, isLoading] of loading) {
+    if (isLoading === gitStatusLoading.has(sessionId)) continue;
+    if (isLoading) gitStatusLoading.add(sessionId);
+    else gitStatusLoading.delete(sessionId);
+    changed = true;
+  }
+  for (const sessionId of statuses.keys()) changed = gitStatusLoading.delete(sessionId) || changed;
+
+  let sessions = state.sessions;
+  state.sessions.forEach((session, index) => {
+    const gitStatus = statuses.get(session.id);
+    if (!gitStatus || showsTheSame(session.gitStatus, gitStatus)) return;
+    if (sessions === state.sessions) sessions = state.sessions.slice();
+    sessions[index] = { ...session, gitStatus };
+  });
+  return changed || sessions !== state.sessions
+    ? { sessions, gitStatusLoading: changed ? gitStatusLoading : state.gitStatusLoading }
+    : state;
 }
 
 /**
@@ -124,11 +160,6 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   deletingSessionIds: new Set(),
   gitStatusLoading: new Set(),
   
-  // Batching state
-  gitStatusBatchTimer: null,
-  pendingGitStatusLoading: new Map(),
-  pendingGitStatusUpdates: new Map(),
-
   activeSpotlights: new Map(),
   
   setSessions: (sessions) => set((state) => ({ sessions: withOpenRepositoryPane(state, normalizeSessions(sessions)) })),
@@ -165,12 +196,10 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   invalidateHost: () => {
     selectionVersion += 1;
     pendingSelectionFetch = null;
-    const timer = get().gitStatusBatchTimer;
-    if (timer) clearTimeout(timer);
+    clearPendingGitStatus();
     set({ sessions: [], activeSessionId: null,
       selectionRevision: selectionVersion, selectionError: null, isLoaded: false,
-      terminalOutput: {}, deletingSessionIds: new Set(), activeSpotlights: new Map(), gitStatusLoading: new Set(),
-      pendingGitStatusLoading: new Map(), pendingGitStatusUpdates: new Map(), gitStatusBatchTimer: null });
+      terminalOutput: {}, deletingSessionIds: new Set(), activeSpotlights: new Map(), gitStatusLoading: new Set() });
   },
   
   loadSessions: (sessions) => set((state) => ({ sessions: withOpenRepositoryPane(state, normalizeSessions(sessions)), isLoaded: true })),
@@ -501,39 +530,13 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   },
 
   updateSessionGitStatus: (sessionId, gitStatus) => {
-    const state = get();
-    const pendingGitStatusUpdates = new Map(state.pendingGitStatusUpdates);
     pendingGitStatusUpdates.set(sessionId, gitStatus);
-    
-    // Clear existing timer
-    if (state.gitStatusBatchTimer) {
-      clearTimeout(state.gitStatusBatchTimer);
-    }
-    
-    // Set new timer to process pending updates
-    const timer = setTimeout(() => {
-      get().processPendingGitStatusUpdates();
-    }, 50); // 50ms batch window
-    
-    set({ pendingGitStatusUpdates, gitStatusBatchTimer: timer });
+    scheduleGitStatusBatch();
   },
   
   setGitStatusLoading: (sessionId, loading) => {
-    const state = get();
-    const pendingGitStatusLoading = new Map(state.pendingGitStatusLoading);
     pendingGitStatusLoading.set(sessionId, loading);
-    
-    // Clear existing timer
-    if (state.gitStatusBatchTimer) {
-      clearTimeout(state.gitStatusBatchTimer);
-    }
-    
-    // Set new timer to process pending updates
-    const timer = setTimeout(() => {
-      get().processPendingGitStatusUpdates();
-    }, 50); // 50ms batch window
-    
-    set({ pendingGitStatusLoading, gitStatusBatchTimer: timer });
+    scheduleGitStatusBatch();
   },
   
   isGitStatusLoading: (sessionId) => {
@@ -572,106 +575,25 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   
   // Batch update methods
   setGitStatusLoadingBatch: (updates) => {
-    set((state) => {
-      const newLoadingSet = new Set(state.gitStatusLoading);
-      
-      updates.forEach(({ sessionId, loading }) => {
-        if (loading) {
-          newLoadingSet.add(sessionId);
-        } else {
-          newLoadingSet.delete(sessionId);
-        }
-      });
-      
-      return { gitStatusLoading: newLoadingSet };
-    });
+    // A batch is newer than anything still waiting for the same Panes.
+    for (const { sessionId } of updates) pendingGitStatusLoading.delete(sessionId);
+    set((state) => withGitStatus(state, new Map(updates.map(({ sessionId, loading }) => [sessionId, loading])), new Map()));
   },
   
   updateSessionGitStatusBatch: (updates) => {
-    set((state) => {
-      // Build maps for efficient lookup
-      const statusUpdates = new Map(updates.map(u => [u.sessionId, u.status]));
-      
-      // Remove updated sessions from loading set
-      const newLoadingSet = new Set(state.gitStatusLoading);
-      updates.forEach(({ sessionId }) => {
-        newLoadingSet.delete(sessionId);
-      });
-      
-      // Performance: Only clone sessions array if updates affect sessions
-      let sessions = state.sessions;
-      let sessionsModified = false;
-      
-      for (let i = 0; i < state.sessions.length; i++) {
-        const newStatus = statusUpdates.get(state.sessions[i].id);
-        if (newStatus && !showsTheSame(state.sessions[i].gitStatus, newStatus)) {
-          if (!sessionsModified) {
-            sessions = state.sessions.slice();
-            sessionsModified = true;
-          }
-          sessions[i] = { ...state.sessions[i], gitStatus: newStatus };
-        }
-      }
-      
-      return { sessions, gitStatusLoading: newLoadingSet };
-    });
+    for (const { sessionId } of updates) {
+      pendingGitStatusLoading.delete(sessionId);
+      pendingGitStatusUpdates.delete(sessionId);
+    }
+    set((state) => withGitStatus(state, new Map(), new Map(updates.map(({ sessionId, status }) => [sessionId, status]))));
   },
   
   processPendingGitStatusUpdates: () => {
-    const state = get();
-
-    if (state.gitStatusBatchTimer) {
-      clearTimeout(state.gitStatusBatchTimer);
-    }
-
-    const loadingUpdates = state.pendingGitStatusLoading;
-    const statusUpdates = state.pendingGitStatusUpdates;
-    const hasLoading = loadingUpdates.size > 0;
-    const hasStatus = statusUpdates.size > 0;
-
-    // Consolidate queue reset + loading + status updates into one atomic store update
-    // instead of three consecutive set() calls per batch tick.
-    set((current) => {
-      let nextLoadingSet = current.gitStatusLoading;
-      if (hasLoading || hasStatus) {
-        let loadingChanged = false;
-        const copy = new Set(current.gitStatusLoading);
-        loadingUpdates.forEach((loading, sessionId) => {
-          if (loading) {
-            if (!copy.has(sessionId)) { copy.add(sessionId); loadingChanged = true; }
-          } else if (copy.delete(sessionId)) {
-            loadingChanged = true;
-          }
-        });
-        statusUpdates.forEach((_status, sessionId) => {
-          if (copy.delete(sessionId)) loadingChanged = true;
-        });
-        if (loadingChanged) nextLoadingSet = copy;
-      }
-
-      let nextSessions = current.sessions;
-      if (hasStatus) {
-        let sessionsModified = false;
-        for (let i = 0; i < current.sessions.length; i++) {
-          const newStatus = statusUpdates.get(current.sessions[i].id);
-          if (newStatus && !showsTheSame(current.sessions[i].gitStatus, newStatus)) {
-            if (!sessionsModified) {
-              nextSessions = current.sessions.slice();
-              sessionsModified = true;
-            }
-            nextSessions[i] = { ...current.sessions[i], gitStatus: newStatus };
-          }
-        }
-      }
-
-      return {
-        gitStatusBatchTimer: null,
-        pendingGitStatusLoading: new Map(),
-        pendingGitStatusUpdates: new Map(),
-        gitStatusLoading: nextLoadingSet,
-        sessions: nextSessions,
-      };
-    });
+    const loading = pendingGitStatusLoading;
+    const statuses = pendingGitStatusUpdates;
+    clearPendingGitStatus();
+    // One store update for the loading marks and the statuses together.
+    set((state) => withGitStatus(state, loading, statuses));
   },
   
   cleanupInactiveSessions: () => set((state) => {

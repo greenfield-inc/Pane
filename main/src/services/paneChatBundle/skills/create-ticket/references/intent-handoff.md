@@ -23,7 +23,7 @@ Fictional follow-up D-18: “The finance team imports these into a tool that exp
 - **Updated acceptance criteria:** A 1,250-cent refund appears as `12.50` in the refund column; a normal sale appears in the sale column; missing amounts stay blank.
 - **Inputs Needed:** Confirm how to represent the other column. A blank cell is a proposed convention, pending confirmation.
 - **Decision history:** D-17 requested signed amounts. D-18 supersedes that format because the receiving tool expects separate columns. The reconciliation goal remains current.
-- **Handoff:** Update the existing issue and the same published brief, replacing superseded acceptance criteria and retaining this short history.
+- **Handoff:** Update the existing issue and the same brief, replacing superseded acceptance criteria and retaining this short history.
 
 Apply this treatment when the motivation or intended outcome changes too: label the earlier goal as superseded, cite the new decision, and refresh scope and success criteria.
 
@@ -43,7 +43,7 @@ Fictional source D-19: “I changed one sentence, clicked Save, and saw the whol
 
 ## One or several outcomes
 
-For “capture this discussion as a brief,” save the brief in the document destination. For “give support the copy change and engineering the export fix,” create separate delegation artifacts with their own outcomes and link the shared rationale. Choose ticket-only, brief-only, or combined delivery from the request.
+For “capture this discussion as a brief,” save the brief as a page in the Session folder when you are its orchestrator, otherwise in the work's page bundle. For “give support the copy change and engineering the export fix,” create separate delegation artifacts with their own outcomes and link the shared rationale. Choose ticket-only, brief-only, or combined delivery from the request.
 
 ## Refine with the human
 

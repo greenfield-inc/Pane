@@ -231,7 +231,7 @@ function SessionWorkspace() {
     const current = useOrchestrationSessionStore.getState();
     if (current.hostRevision !== hostRevision || current.selectionRevision !== selectionRevision) return;
     if (sessionId === current.selectedSessionId) return;
-    void select({ sessionId }, { automatic: true }).catch(() => undefined);
+    void select({ sessionId }, 'restore').catch(() => undefined);
   }, [hostRevision, select, selectionRevision]);
 
   useReadWhileShown(sessions.find(session => session.id === selectedSessionId));

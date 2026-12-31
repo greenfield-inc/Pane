@@ -1315,6 +1315,210 @@ describe('PaneRemoteHttpApiServer', () => {
     stream.close();
   });
 
+  it('never serializes terminal output that no connected client is viewing', async () => {
+    const registry = new PaneCommandRegistry();
+    registry.register('terminal:setVisibility', async () => true);
+    const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(createEnabledRemoteConfig()));
+    activeServers.push(server);
+    await server.start();
+    const stream = await openEventStream(server, 'secret-token', { 'X-Pane-Remote-Runtime-Id': 'phone' });
+    await stream.nextEvent();
+    await stream.nextEvent();
+    const output = (panelId: string) => {
+      const toJSON = vi.fn(() => ({ panelId, output: 'x' }));
+      server.getEventSink().send('terminal:output', { panelId, toJSON });
+      return toJSON;
+    };
+
+    expect(output('panel-hidden')).toHaveBeenCalledTimes(1);
+    expect(JSON.parse((await stream.nextEvent()).data.join('\n'))).toMatchObject({ args: [{ panelId: 'panel-hidden' }] });
+
+    await requestJson(server, 'POST', '/invoke', { channel: 'terminal:setVisibility', args: ['panel-visible', true, 'v1'], runtimeId: 'phone' }, 'secret-token');
+    expect(output('panel-hidden')).not.toHaveBeenCalled();
+    expect(output('panel-visible')).toHaveBeenCalledTimes(1);
+    expect(JSON.parse((await stream.nextEvent()).data.join('\n'))).toMatchObject({ args: [{ panelId: 'panel-visible' }] });
+    stream.close();
+  });
+
+  it('sends each access level its own form of an event, and drops a revoked client without sending it', async () => {
+    const config = createEnabledRemoteConfig();
+    const createdAt = '2026-12-01T00:00:00.000Z';
+    config.host.clients.push(
+      { id: 'reader', label: 'Reader', createdAt, access: 'read', tokenHash: hashDeviceToken('pane_read_reader', 'read') },
+      { id: 'revoked', label: 'Revoked', createdAt, tokenHash: hashRemoteDaemonToken('revoked-token') },
+    );
+    const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), createConfigManagerStub(config));
+    activeServers.push(server);
+    await server.start();
+    const full = await openEventStream(server, 'secret-token');
+    const reader = await openEventStream(server, 'pane_read_reader');
+    const revoked = await openEventStream(server, 'revoked-token');
+    for (const stream of [full, reader, revoked]) {
+      expect((await stream.nextEvent()).event).toBe('ready');
+      expect((await stream.nextEvent()).event).toBe('heartbeat');
+    }
+    config.host.clients.pop();
+
+    const sink = server.getEventSink();
+    sink.send('notes:changed', { note: 'private' });
+    sink.send('terminal:size', { panelId: 'panel-1', cols: 80, rows: 24, viewerId: 'someone', at: new Date(0), gone: undefined }, undefined);
+
+    const envelope = (channel: string, args: JsonValue[]) => ({ channel, args, timestamp: expect.any(String) });
+    expect(JSON.parse((await full.nextEvent()).data.join('\n'))).toStrictEqual(envelope('notes:changed', [{ note: 'private' }]));
+    expect(JSON.parse((await full.nextEvent()).data.join('\n')))
+      .toStrictEqual(envelope('terminal:size', [{ panelId: 'panel-1', cols: 80, rows: 24, viewerId: 'someone', at: '1970-01-01T00:00:00.000Z' }, null]));
+    expect(JSON.parse((await reader.nextEvent()).data.join('\n')))
+      .toStrictEqual(envelope('terminal:size', [{ panelId: 'panel-1', cols: 80, rows: 24, viewerId: '' }]));
+    await revoked.ended;
+    await expect(revoked.nextEvent(50)).rejects.toThrow('Timed out');
+    expect(server.getConnectedClients()).toHaveLength(2);
+
+    const cyclic: object[] = [];
+    cyclic.push(cyclic);
+    expect(() => sink.send('notes:changed', cyclic)).toThrow('circular');
+    expect(() => sink.send('notes:changed', { count: 1n })).toThrow('BigInt');
+    sink.send('notes:changed', { note: 'after' });
+    expect(JSON.parse((await full.nextEvent()).data.join('\n'))).toStrictEqual(envelope('notes:changed', [{ note: 'after' }]));
+  });
+
+  it('never serializes an event whose only client may not see it or was revoked', async () => {
+    const config = createEnabledRemoteConfig();
+    config.host.clients = [
+      { id: 'reader', label: 'Reader', createdAt: '2026-12-01T00:00:00.000Z', access: 'read', tokenHash: hashDeviceToken('pane_read_reader', 'read') },
+    ];
+    const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), createConfigManagerStub(config));
+    activeServers.push(server);
+    await server.start();
+    const reader = await openEventStream(server, 'pane_read_reader');
+    await reader.nextEvent();
+    await reader.nextEvent();
+    const toJSON = vi.fn(() => ({ panelId: 'panel-1', output: 'x' }));
+
+    server.getEventSink().send('notes:changed', { toJSON });
+    expect(toJSON).not.toHaveBeenCalled();
+    expect(server.getConnectedClients()).toHaveLength(1);
+
+    server.getEventSink().send('terminal:output', { panelId: 'panel-1', toJSON });
+    expect(toJSON).toHaveBeenCalledTimes(1);
+    expect(JSON.parse((await reader.nextEvent()).data.join('\n'))).toMatchObject({ channel: 'terminal:output' });
+
+    config.host.clients.pop();
+    server.getEventSink().send('terminal:output', { panelId: 'panel-1', toJSON });
+    expect(toJSON).toHaveBeenCalledTimes(1);
+    expect(server.getConnectedClients()).toHaveLength(0);
+    await reader.ended;
+    await expect(reader.nextEvent(50)).rejects.toThrow('Timed out');
+  });
+
+  describe('terminal output for several viewers', () => {
+    const DESK = { token: 'secret-token', runtime: 'desk' };
+    const PHONE = { token: 'secret-token', runtime: 'phone' };
+    const READER = { token: 'pane_read_reader', runtime: 'reader' };
+
+    async function startViewers() {
+      const registry = new PaneCommandRegistry();
+      registry.register('terminal:setVisibility', async () => true);
+      const remoteConfig = createEnabledRemoteConfig();
+      remoteConfig.host.clients.push({ ...remoteConfig.host.clients[0], id: 'reader', access: 'read', tokenHash: hashDeviceToken('pane_read_reader', 'read') });
+      const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(remoteConfig));
+      activeServers.push(server);
+      await server.start();
+
+      return {
+        remoteConfig,
+        server,
+        async open({ token, runtime }: typeof DESK) {
+          const stream = await openEventStream(server, token, { 'X-Pane-Remote-Runtime-Id': runtime });
+          expect((await stream.nextEvent()).event).toBe('ready');
+          expect((await stream.nextEvent()).event).toBe('heartbeat');
+          return stream;
+        },
+        async show({ token, runtime }: typeof DESK, panelId: string, visible: boolean, viewer = 'v1') {
+          const answer = await requestJson(server, 'POST', '/invoke', { channel: 'terminal:setVisibility', args: [panelId, visible, viewer], runtimeId: runtime }, token);
+          expect(answer.statusCode).toBe(200);
+        },
+        print(panelId: string, output: string) {
+          server.getEventSink().send('terminal:output', { sessionId: 's1', panelId, output });
+        },
+        /** Every stream receives output that names no panel, so it marks the end of what came before. */
+        printWithoutPanel(data: string) {
+          server.getEventSink().send('terminal:output', { sessionId: 's1', data });
+        },
+      };
+    }
+
+    const eventSchema = boundary.object({
+      channel: boundary.literal('terminal:output'),
+      args: boundary.array(boundary.object({ output: boundary.optional(boundary.string), data: boundary.optional(boundary.string) })),
+    });
+
+    async function receivedUntilEnd(stream: TestEventStream): Promise<string[]> {
+      const received: string[] = [];
+      for (;;) {
+        const [{ output, data }] = decodeBoundary(JSON.parse((await stream.nextEvent()).data.join('\n')), eventSchema).args;
+        if (data === 'end') return received;
+        received.push(output ?? data ?? '');
+      }
+    }
+
+    it('sends each stream the panels it shows, and everything to a stream with no reported panels', async () => {
+      const { open, show, print, printWithoutPanel } = await startViewers();
+      const desk = await open(DESK);
+      const phone = await open(PHONE);
+      const reader = await open(READER);
+      const legacy = await open({ token: 'secret-token', runtime: 'legacy' });
+      await show(DESK, 'one', true);
+      await show(PHONE, 'two', true);
+      await show(READER, 'two', true);
+
+      print('one', 'first');
+      print('two', 'second');
+      print('nobody', 'third');
+      printWithoutPanel('script');
+      printWithoutPanel('end');
+
+      expect(await receivedUntilEnd(desk)).toEqual(['first', 'script']);
+      expect(await receivedUntilEnd(phone)).toEqual(['second', 'script']);
+      // A read-only device's reports are answered without being recorded, so it gets every panel.
+      expect(await receivedUntilEnd(reader)).toEqual(['first', 'second', 'third', 'script']);
+      expect(await receivedUntilEnd(legacy)).toEqual(['first', 'second', 'third', 'script']);
+    });
+
+    it('follows a second view of the same runtime as it opens and closes', async () => {
+      const { open, show, print, printWithoutPanel } = await startViewers();
+      const desk = await open(DESK);
+      await show(DESK, 'one', true);
+
+      print('two', 'before');
+      await show(DESK, 'two', true, 'v2');
+      print('two', 'open');
+      print('one', 'still shown');
+      await show(DESK, 'two', false, 'v2');
+      print('two', 'closed');
+      await show(DESK, 'one', false);
+      print('one', 'closed too');
+      printWithoutPanel('end');
+
+      expect(await receivedUntilEnd(desk)).toEqual(['open', 'still shown']);
+    });
+
+    it('ends a revoked stream at the next output it would have received', async () => {
+      const { server, remoteConfig, open, show, print, printWithoutPanel } = await startViewers();
+      const desk = await open(DESK);
+      const reader = await open(READER);
+      await show(DESK, 'one', true);
+      remoteConfig.host.clients = remoteConfig.host.clients.filter(client => client.id !== 'reader');
+
+      print('one', 'private');
+      printWithoutPanel('end');
+
+      await reader.ended;
+      await expect(reader.nextEvent(50)).rejects.toThrow('Timed out waiting for SSE event');
+      expect(await receivedUntilEnd(desk)).toEqual(['private']);
+      expect(server.getConnectedClients()).toHaveLength(1);
+    });
+  });
+
   it('keeps a runtime\'s terminal viewers when its stale stream closes after it reconnected', async () => {
     const clearViewers = vi.spyOn(terminalPanelManager, 'clearVisibilityViewersByPrefix').mockImplementation(() => undefined);
     const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), createConfigManagerStub(createEnabledRemoteConfig()));

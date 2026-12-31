@@ -10,7 +10,7 @@ import type { CommandRunner } from '../utils/commandRunner';
 import type { DatabaseService } from '../database/database';
 import { GitStatusLogger } from './gitStatusLogger';
 import { GitFileWatcher } from './gitFileWatcher';
-import { currentBranch, fastCheckWorkingDirectory, fastGetAheadBehind, fastGetDiffStats } from './gitPlumbingCommands';
+import { currentBranch, currentCommit, fastCheckWorkingDirectory, fastGetAheadBehind, fastGetDiffStats } from './gitPlumbingCommands';
 import { lastBaseFetchedAt, recordFetchHead } from './worktreeBaseRefresh';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { PaneError } from '../../../shared/paneError';
@@ -36,6 +36,8 @@ interface GitStatusCache {
   [sessionId: string]: {
     status: GitStatus;
     lastChecked: number;
+    /** The commit a full scan computed `status` at; absent when it came from anywhere else. */
+    head?: string;
   };
 }
 
@@ -69,6 +71,8 @@ const defaultGitStatusManagerDependencies: GitStatusManagerDependencies = {
 
 export class GitStatusManager extends EventEmitter {
   private cache: GitStatusCache = {};
+  /** The commit each scan result was computed at, until `updateCache` stores it with the entry. */
+  private scannedHeads = new WeakMap<GitStatus, string>();
   // Smart visibility-aware polling for active sessions only
   private readonly CACHE_TTL_MS = 5000; // 5 seconds cache
   private refreshDebounceTimers: Map<string, NodeJS.Timeout> = new Map();
@@ -93,11 +97,10 @@ export class GitStatusManager extends EventEmitter {
   // Cancellation support
   private abortControllers: Map<string, AbortController> = new Map();
 
-  // Initial load management
-  private isInitialLoadInProgress = false;
-  private initialLoadQueue: Array<{ sessionId: string; projectPath?: string }> = [];
-  private readonly INITIAL_LOAD_DELAY_MS = 200; // Increased to 200ms for better staggering
-  private readonly INITIAL_LOAD_JITTER_MS = 2500;
+  // Initial load management: Panes queued or being scanned, with their repository
+  private initialLoads = new Map<string, string | undefined>();
+  // Scanned Panes that want a PR lookup, held until their repository's last scan lands
+  private initialPrLookups = new Map<string, string[]>();
 
   // Track active session and window visibility for optimized refreshes
   private activeSessionId: string | null = null;
@@ -332,34 +335,68 @@ export class GitStatusManager extends EventEmitter {
   }
 
   /**
-   * One Pane after a fetch: its whole status recomputed when its ahead/behind moved, so state and
-   * "Ready to merge" follow; only the fetched time when nothing else moved.
+   * One Pane after a fetch. A fetch moves the base, not the Pane's own commits or files, so what
+   * depends on `behind` is updated in place. The whole status is recomputed when `ahead` or HEAD
+   * moved, or when a running scan may have compared against the old base.
    */
   private async refreshAfterFetch(session: Session): Promise<void> {
+    const before = this.cache[session.id];
+    // A refresh already asked for or running goes first: scanning over it would leave its callers without a status.
+    const requested = this.refreshDebounceTimers.has(session.id);
+    if (requested) {
+      if (!await this.refreshSessionGitStatus(session.id, false, 0)) return;
+    } else {
+      await this.runningRefreshes.get(session.id)?.catch(() => null);
+    }
     const cached = this.cache[session.id];
+    if (before && !cached) return; // The Pane was removed meanwhile.
     const ctx = this.sessionManager.getProjectContext(session.id);
     if (!cached || !ctx || !session.worktreePath) {
-      await this.refreshSessionGitStatus(session.id, false);
+      await this.refreshSessionGitStatus(session.id, false, 0);
       return;
     }
     try {
       const comparisonBranch = await this.worktreeManager.getSessionComparisonBranch(session, ctx);
-      const { ahead, behind } = await this.dependencies.fastGetAheadBehind(session.worktreePath, comparisonBranch, ctx.commandRunner.wslContext);
+      // A refresh that was asked for has just counted them. A status leaves out a count of 0.
+      const { ahead, behind } = requested ? { ahead: cached.status.ahead ?? 0, behind: cached.status.behind ?? 0 } : await this.dependencies.fastGetAheadBehind(session.worktreePath, comparisonBranch, ctx.commandRunner.wslContext);
       if (this.cache[session.id] !== cached) return;
-      if (ahead !== cached.status.ahead || behind !== cached.status.behind) {
+      const sameCommits = cached.head !== undefined && ahead === (cached.status.ahead ?? 0) && cached.status.state !== 'unknown'
+        && cached.head === await currentCommit(session.worktreePath, ctx.commandRunner);
+      if (this.cache[session.id] !== cached) return;
+      if (!sameCommits || this.abortControllers.has(session.id)) {
         // Not refreshSessionGitStatus: the change is already known, so nothing is left to debounce.
-        const status = await this.fetchGitStatus(session.id);
-        if (status && this.cache[session.id] === cached) this.emitThrottled(session.id, 'updated', this.updateCache(session.id, status));
+        // Nothing may run between the last check and the scan, or two scans could start.
+        while (this.runningRefreshes.has(session.id)) await this.runningRefreshes.get(session.id)?.catch(() => null);
+        if (this.cache[session.id] !== cached) return;
+        await this.trackRefresh(session.id, this.fetchGitStatus(session.id).then(status => {
+          if (!status || this.cache[session.id] !== cached) return status;
+          const updated = this.updateCache(session.id, status);
+          this.emitThrottled(session.id, 'updated', updated);
+          return updated;
+        }));
         return;
       }
       const fetchedAt = await lastBaseFetchedAt(ctx.project.path, comparisonBranch, ctx.commandRunner);
       const lastFetchedAt = fetchedAt === undefined ? undefined : new Date(fetchedAt).toISOString();
-      if (this.cache[session.id] !== cached || lastFetchedAt === cached.status.lastFetchedAt) return;
-      const updatedStatus = { ...cached.status, lastFetchedAt };
-      this.updateCache(session.id, updatedStatus);
+      if (this.cache[session.id] !== cached) return;
+      const { status } = cached;
+      if (behind === (status.behind ?? 0) && lastFetchedAt === status.lastFetchedAt) return;
+      const updatedStatus: GitStatus = {
+        ...status,
+        behind: behind > 0 ? behind : undefined,
+        lastFetchedAt,
+        ...mergeState({
+          ahead,
+          behind,
+          hasMergeConflicts: status.state === 'conflict',
+          hasUncommittedChanges: status.hasUncommittedChanges ?? false,
+          hasUntrackedFiles: status.hasUntrackedFiles ?? false,
+        }),
+      };
+      this.updateCache(session.id, updatedStatus, cached.head);
       this.emitThrottled(session.id, 'updated', updatedStatus);
     } catch {
-      await this.refreshSessionGitStatus(session.id, false);
+      await this.refreshSessionGitStatus(session.id, false, 0);
     }
   }
 
@@ -554,8 +591,9 @@ export class GitStatusManager extends EventEmitter {
    * Force refresh git status for a specific session (with debouncing)
    * @param sessionId - The session ID to refresh
    * @param isUserInitiated - Whether this refresh was triggered by user action (shows loading spinner)
+   * @param delayMs - Debounce before the scan; 0 when the change is known to be complete
    */
-  async refreshSessionGitStatus(sessionId: string, isUserInitiated = false): Promise<GitStatus | null> {
+  async refreshSessionGitStatus(sessionId: string, isUserInitiated = false, delayMs = this.DEBOUNCE_MS): Promise<GitStatus | null> {
     // Immediately emit loading state so user sees refresh is happening
     // This provides immediate visual feedback
     this.emitThrottled(sessionId, 'loading');
@@ -593,7 +631,7 @@ export class GitStatusManager extends EventEmitter {
           });
         const status = await this.trackRefresh(sessionId, scan);
         waiters.forEach(settle => settle(status));
-      }, this.DEBOUNCE_MS);
+      }, delayMs);
 
       this.refreshDebounceTimers.set(sessionId, timer);
     });
@@ -625,8 +663,8 @@ export class GitStatusManager extends EventEmitter {
   }
 
   /**
-   * Queue a session for initial git status loading with staggered execution
-   * This prevents UI lock when many sessions load at once
+   * Queue a session for initial git status loading. Scans share the
+   * MAX_CONCURRENT_OPERATIONS slots, so many sessions loading at once don't lock the UI.
    */
   async queueInitialLoad(sessionId: string): Promise<GitStatus | null> {
     // Check cache first
@@ -635,86 +673,47 @@ export class GitStatusManager extends EventEmitter {
       return cached.status;
     }
 
-    // Add to initial load queue if not already there. Return stale status
+    // Queue it unless it is already queued or being scanned. Return stale status
     // immediately so startup can render from the persisted cache while the
     // authoritative refresh happens in the background.
-    if (!this.initialLoadQueue.some(item => item.sessionId === sessionId)) {
-      this.initialLoadQueue.push({ sessionId, projectPath: this.sessionManager.getProjectForSession(sessionId)?.path });
+    if (!this.initialLoads.has(sessionId)) {
+      const projectPath = this.sessionManager.getProjectForSession(sessionId)?.path;
+      this.initialLoads.set(sessionId, projectPath);
       if (!cached) {
         this.emitThrottled(sessionId, 'loading');
       }
-    }
-
-    // Start processing queue if not already running
-    if (!this.isInitialLoadInProgress) {
-      this.processInitialLoadQueue();
+      void this.executeWithLimit(() => this.runInitialLoad(sessionId, projectPath));
     }
 
     // Return cached status immediately (UI will update when fresh data arrives via events)
     return cached?.status || null;
   }
 
-  /**
-   * Process the initial load queue with staggering to prevent UI lock
-   */
-  private async processInitialLoadQueue(): Promise<void> {
-    if (this.isInitialLoadInProgress || this.initialLoadQueue.length === 0) {
-      return;
-    }
-
-    this.isInitialLoadInProgress = true;
-    const background = new Map<string, string[]>();
-    
-    while (this.initialLoadQueue.length > 0) {
-      // Take a batch of sessions to process
-      const batchSize = Math.min(this.MAX_CONCURRENT_OPERATIONS, this.initialLoadQueue.length);
-      const batch = this.initialLoadQueue.splice(0, batchSize);
-      
-      // Process batch concurrently
-      const promises = batch.map(({ sessionId, projectPath }) =>
-        this.executeWithLimit(async () => {
-          try {
-            if (sessionId !== this.activeSessionId) {
-              await new Promise(resolve => setTimeout(
-                resolve,
-                Math.floor(Math.random() * this.INITIAL_LOAD_JITTER_MS),
-              ));
-            }
-            const status = await this.fetchGitStatus(sessionId);
-            if (status) {
-              const cachedStatus = this.updateCache(sessionId, status);
-              this.emitThrottled(sessionId, 'updated', cachedStatus);
-              if (projectPath && this.shouldSchedulePrEnrichment(cachedStatus)) {
-                const ids = background.get(projectPath) ?? [];
-                ids.push(sessionId);
-                background.set(projectPath, ids);
-              }
-            }
-          } catch (error) {
-            this.logger?.error(`[GitStatus] Error fetching status for session ${sessionId}:`, error instanceof Error ? error : new Error(String(error)));
-          }
-        })
-      );
-      
-      await Promise.allSettled(promises);
-
-      // Start each repository as soon as its last status lands. A busy launch can
-      // spend over a minute draining the remaining repositories.
-      for (const [path, ids] of background) {
-        if (this.initialLoadQueue.some(item => item.projectPath === path)) continue;
-        background.delete(path);
-        void this.lookupPrsForPanes(ids).catch(error => {
-          this.logger?.warn(`[GitStatus] Initial PR discovery failed: ${String(error)}`);
-        });
+  private async runInitialLoad(sessionId: string, projectPath: string | undefined): Promise<void> {
+    try {
+      const status = await this.fetchGitStatus(sessionId);
+      if (status) {
+        const cachedStatus = this.updateCache(sessionId, status);
+        this.emitThrottled(sessionId, 'updated', cachedStatus);
+        if (projectPath && this.shouldSchedulePrEnrichment(cachedStatus)) {
+          const ids = this.initialPrLookups.get(projectPath) ?? [];
+          ids.push(sessionId);
+          this.initialPrLookups.set(projectPath, ids);
+        }
       }
-
-      // Small delay between batches to keep UI responsive
-      if (this.initialLoadQueue.length > 0) {
-        await new Promise(resolve => setTimeout(resolve, this.INITIAL_LOAD_DELAY_MS));
-      }
+    } catch (error) {
+      this.logger?.error(`[GitStatus] Error fetching status for session ${sessionId}:`, error instanceof Error ? error : new Error(String(error)));
     }
-    
-    this.isInitialLoadInProgress = false;
+    this.initialLoads.delete(sessionId);
+
+    // Look up a repository's PRs together, as soon as its last status lands, without waiting for the others.
+    if (!projectPath || [...this.initialLoads.values()].includes(projectPath)) return;
+    const ids = this.initialPrLookups.get(projectPath);
+    if (!ids) return;
+    this.initialPrLookups.delete(projectPath);
+    void this.lookupPrsForPanes(ids).catch(error => {
+      this.logger?.warn(`[GitStatus] Initial PR discovery failed: ${String(error)}`);
+    });
   }
 
   async fetchPrForSession(branchName: string, projectPath: string, commandRunner: CommandRunner): Promise<PrData> {
@@ -1062,51 +1061,19 @@ export class GitStatusManager extends EventEmitter {
         }
       }
 
-      // Determine the overall state and secondary states
-      let state: GitStatus['state'] = 'clean';
-      const secondaryStates: GitStatus['secondaryStates'] = [];
-      
-      // Priority order for primary state: conflict > diverged > modified > ahead > behind > untracked > clean
-      if (hasMergeConflicts) {
-        state = 'conflict';
-      } else if (ahead > 0 && behind > 0) {
-        state = 'diverged';
-      } else if (hasUncommittedChanges) {
-        state = 'modified';
-        if (ahead > 0) secondaryStates.push('ahead');
-        if (behind > 0) secondaryStates.push('behind');
-      } else if (ahead > 0) {
-        state = 'ahead';
-        if (hasUntrackedFiles) secondaryStates.push('untracked');
-      } else if (behind > 0) {
-        state = 'behind';
-        if (hasUncommittedChanges) secondaryStates.push('modified');
-        if (hasUntrackedFiles) secondaryStates.push('untracked');
-      } else if (hasUntrackedFiles) {
-        state = 'untracked';
-      }
-      
-      // IMPORTANT: Even if state is 'clean', we still want to show commit count
-      // A 'clean' branch can still have commits not in main!
-
-      // Determine if ready to merge (ahead with no uncommitted changes or untracked files)
-      const isReadyToMerge = ahead > 0 && !hasUncommittedChanges && !hasUntrackedFiles && behind === 0;
-
       // `ahead` from `rev-list --left-right --count <base>...HEAD` is identical to `rev-list --count <base>..HEAD`.
       const totalCommits = ahead;
 
-      const result = {
-        state,
+      const result: GitStatus = {
+        ...mergeState({ ahead, behind, hasMergeConflicts, hasUncommittedChanges, hasUntrackedFiles }),
         ahead: ahead > 0 ? ahead : undefined,
         behind: behind > 0 ? behind : undefined,
         additions: uncommittedDiff.stats.additions > 0 ? uncommittedDiff.stats.additions : undefined,
         deletions: uncommittedDiff.stats.deletions > 0 ? uncommittedDiff.stats.deletions : undefined,
         filesChanged: uncommittedDiff.stats.filesChanged > 0 ? uncommittedDiff.stats.filesChanged : undefined,
         lastChecked: new Date().toISOString(),
-        isReadyToMerge,
         hasUncommittedChanges,
         hasUntrackedFiles,
-        secondaryStates: secondaryStates.length > 0 ? secondaryStates : undefined,
         // Include commit statistics if ahead of main
         commitAdditions: totalCommitAdditions > 0 ? totalCommitAdditions : undefined,
         commitDeletions: totalCommitDeletions > 0 ? totalCommitDeletions : undefined,
@@ -1117,6 +1084,7 @@ export class GitStatusManager extends EventEmitter {
       };
       
       if (abortController.signal.aborted) return null;
+      if (quickStatus.head) this.scannedHeads.set(result, quickStatus.head);
       this.gitLogger.logSessionSuccess(sessionId);
       return result;
     } catch (error) {
@@ -1142,7 +1110,7 @@ export class GitStatusManager extends EventEmitter {
   /**
    * Update cache with new status
    */
-  private updateCache(sessionId: string, status: GitStatus): GitStatus {
+  private updateCache(sessionId: string, status: GitStatus, head = this.scannedHeads.get(status)): GitStatus {
     const statusToStore = this.mergePreservedPrFields(sessionId, status);
     const previousStatus = this.cache[sessionId]?.status;
     const hasChanged = !previousStatus || JSON.stringify(previousStatus) !== JSON.stringify(statusToStore);
@@ -1150,7 +1118,8 @@ export class GitStatusManager extends EventEmitter {
     
     this.cache[sessionId] = {
       status: statusToStore,
-      lastChecked
+      lastChecked,
+      head,
     };
     this.persistCachedStatus(sessionId, statusToStore, lastChecked);
 
@@ -1284,12 +1253,12 @@ export class GitStatusManager extends EventEmitter {
           this.emit('git-status-updated-batch', updatedEvents);
         }
         
-        // Also emit individual events for backward compatibility
+        // One event per Pane too, marked as already in the batch above: other computers follow these
         eventsToEmit.forEach((event, id) => {
           if (event.type === 'loading') {
-            this.emit('git-status-loading', id);
+            this.emit('git-status-loading', id, true);
           } else if (event.type === 'updated' && event.data) {
-            this.emit('git-status-updated', id, event.data);
+            this.emit('git-status-updated', id, event.data, true);
           }
         });
       }, this.EVENT_THROTTLE_MS);
@@ -1349,6 +1318,40 @@ export class GitStatusManager extends EventEmitter {
       }
     }
   }
+}
+
+/** The parts of a status that follow from its counts and flags. */
+function mergeState({ ahead, behind, hasMergeConflicts, hasUncommittedChanges, hasUntrackedFiles }: {
+  ahead: number; behind: number; hasMergeConflicts: boolean; hasUncommittedChanges: boolean; hasUntrackedFiles: boolean;
+}): Pick<GitStatus, 'state' | 'secondaryStates' | 'isReadyToMerge'> {
+  let state: GitStatus['state'] = 'clean';
+  const secondaryStates: NonNullable<GitStatus['secondaryStates']> = [];
+
+  // Priority order for primary state: conflict > diverged > modified > ahead > behind > untracked > clean
+  if (hasMergeConflicts) {
+    state = 'conflict';
+  } else if (ahead > 0 && behind > 0) {
+    state = 'diverged';
+  } else if (hasUncommittedChanges) {
+    state = 'modified';
+    if (ahead > 0) secondaryStates.push('ahead');
+    if (behind > 0) secondaryStates.push('behind');
+  } else if (ahead > 0) {
+    state = 'ahead';
+    if (hasUntrackedFiles) secondaryStates.push('untracked');
+  } else if (behind > 0) {
+    state = 'behind';
+    if (hasUntrackedFiles) secondaryStates.push('untracked');
+  } else if (hasUntrackedFiles) {
+    state = 'untracked';
+  }
+
+  return {
+    state,
+    secondaryStates: secondaryStates.length > 0 ? secondaryStates : undefined,
+    // Ahead with no uncommitted changes or untracked files.
+    isReadyToMerge: ahead > 0 && !hasUncommittedChanges && !hasUntrackedFiles && behind === 0,
+  };
 }
 
 async function listBranchPrs(branches: string[], path: string, runner: CommandRunner) {

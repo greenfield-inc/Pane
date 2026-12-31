@@ -97,16 +97,13 @@ describe('ExpectedReportTracker', () => {
     let tracker = new ExpectedReportTracker({ ...options, journal });
     tracker.arm('panel-1', '2026-10-15T10:00:00.000Z');
     journal.appendPaneEntry('pane-1', { kind: 'agent.ready', panelId: 'panel-1', source: 'agent', worked: true });
-    // Fail the outcome's rename, after READY was committed and before output resolves.
-    fs.mkdirSync(journalPath + '.saved');
-    fs.renameSync(journalPath, path.join(journalPath + '.saved', 'state.json'));
-    fs.mkdirSync(journalPath);
+    // Fail the outcome's append, after READY was committed and before output resolves.
+    fs.mkdirSync(journalPath + '.log');
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(tracker.expectation('panel-1')).toEqual({ since: '2026-10-15T10:00:00.000Z' });
     tracker.dispose();
     journal.dispose();
-    fs.rmdirSync(journalPath);
-    fs.renameSync(path.join(journalPath + '.saved', 'state.json'), journalPath);
+    fs.rmdirSync(journalPath + '.log');
     journal = new WorkspaceJournal({ filePath: journalPath });
     tracker = new ExpectedReportTracker({ ...options, journal });
     await new Promise(resolve => setTimeout(resolve, 0));

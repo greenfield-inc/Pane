@@ -291,7 +291,8 @@ older Pane saving here names no base, so the last text any older Pane read is us
   at startup (`gitStatusManager.ts`).
   `worktreePoolManager.ts` keeps
   empty reserve worktrees on `_reserve/<hex>` branches so new panes open fast;
-  a reserve is only claimed while its base ref still points at its commit.
+  a claim updates one that is over 30 minutes old or behind its base in place, and
+  discards it when it might differ from a fresh worktree.
 - Archive cleanup intents live in SQLite's `archive_cleanup_jobs`, atomically
   committed with the session archive flag. `ArchiveCleanupManager` resumes only
   those intents, validates physical directory/Git identity, and serializes work

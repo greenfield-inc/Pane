@@ -582,7 +582,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // The renderer's list reads summaries (T-127); a Session's activity log and profile come with `get`.
     list: (): Promise<IPCResponse> => invokeIpc('orchestration-sessions:list', SESSION_LIST_SUMMARY),
     select: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:select', selector, SESSION_LIST_SUMMARY),
-    create: (input: OrchestrationSessionCreateInput): Promise<IPCResponse> => invokeIpc('orchestration-sessions:create', input, { chatTabs: true, chatAgents: true }),
+    create: (input: OrchestrationSessionCreateInput): Promise<IPCResponse> => invokeIpc('orchestration-sessions:create', input, { chatTabs: true, chatAgents: true, select: false }),
     get: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:get', selector, { chatTabs: true, chatAgents: true, computerTabs: true }),
     peek: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:peek', selector, { chatTabs: true, chatAgents: true, computerTabs: true }),
     open: (selector: OrchestrationSessionSelector, options?: { select?: boolean }): Promise<IPCResponse> => invokeIpc('orchestration-sessions:open', selector, { chatTabs: true, chatAgents: true, computerTabs: true }, options ?? {}),
@@ -1038,8 +1038,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onSessionFilesChanged: on<[data: { sessionId: string; paths: string[] | null }]>('session:files-changed'),
     onGitStatusUpdated: on<[data: GitStatusUpdateData]>('git-status-updated'),
     onGitStatusLoading: on<[data: { sessionId: string }]>('git-status-loading'),
+    onGitStatusUpdatedBatch: on<[updates: Array<{ sessionId: string; status: GitStatusUpdateData['gitStatus'] }>]>('git-status-updated-batch'),
+    onGitStatusLoadingBatch: on<[sessionIds: string[]]>('git-status-loading-batch'),
     onSessionOutput: on<[output: SessionOutputData]>('session:output'),
+    /** One line from a connected computer. This computer's own lines come in batches. */
     onSessionLog: on<[data: LogEntry]>('session-log'),
+    onSessionLogBatch: on<[data: { sessionId: string; entries: LogEntry[]; replace?: boolean }]>('session-log-batch'),
     onSessionLogsCleared: on<[data: { sessionId: string }]>('session-logs-cleared'),
     onSessionOutputAvailable: on<[info: { sessionId: string; hasNewOutput: boolean }]>('session:output-available'),
     onOrchestrationSessionsChanged: on<[change: { sessionId: string; kind: string; selectionChanged?: boolean }]>('orchestration-sessions:changed'),

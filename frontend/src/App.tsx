@@ -118,7 +118,7 @@ import { useExpandHotkeys } from './components/expand/useExpandHotkeys';
 import { useApprovalHotkeys } from './hooks/useApprovalHotkeys';
 import { useSidebarDock } from './hooks/useSidebarDock';
 import { SIDEBAR_RAIL_WIDTH } from './utils/sidebarDock';
-import type { Project } from './types/project';
+import { EMPTY_PROJECTS, useProjects } from './hooks/useProjects';
 import type { SettingsCategoryId, SettingsOpenRequest, SettingsTarget } from './types/settings';
 import type {
   PanePermissionRequest,
@@ -171,7 +171,7 @@ function App() {
   const [isDocsOpen, setIsDocsOpen] = useState(false);
   const [showCreateSessionDialog, setShowCreateSessionDialog] = useState(false);
   const [showAddProjectDialog, setShowAddProjectDialog] = useState(false);
-  const [projects, setProjects] = useState<Project[]>([]);
+  const projects = useProjects() ?? EMPTY_PROJECTS;
   const activeProjectId = useNavigationStore(s => s.activeProjectId);
   const navigateToProject = useNavigationStore(s => s.navigateToProject);
   const sidebarCollapsed = useNavigationStore(s => s.sidebarCollapsed);
@@ -459,22 +459,6 @@ function App() {
       }
     }).catch(error => console.error('Failed to read startup notice:', error));
   }, [showNotification]);
-
-  // Fetch projects for global shortcuts
-  useEffect(() => {
-    const fetchProjects = async () => {
-      const res = await API.projects.getAll();
-      if (res.success && res.data) setProjects(res.data);
-    };
-    fetchProjects();
-    const handle = () => fetchProjects();
-    window.addEventListener('project-changed', handle);
-    window.addEventListener('project-sessions-refresh', handle);
-    return () => {
-      window.removeEventListener('project-changed', handle);
-      window.removeEventListener('project-sessions-refresh', handle);
-    };
-  }, []);
 
   const handleNewPaneInProject = useCallback((projectId: number) => {
     navigateToProject(projectId);

@@ -52,9 +52,9 @@ start linked agents with the command its Launch links give (one whole command pe
 link, or one command for all with `NAME` to replace, depending on the Agent Farm
 version); a `PROFILE.md`
 Pane didn't write (it marks its own on the first line) is left alone, and the
-`AGENTS.md` section alone carries the profile. Codex reads only the first 32 KiB of
-`AGENTS.md` by default, so Pane starts every Codex in a Session's folder with
-`project_doc_max_bytes` raised. That replaces the value in Codex's `config.toml`, lower
+`AGENTS.md` section alone carries the profile. Codex reads that file whole: on its own
+it stops after 32 KiB, so Pane starts every Codex in a Session's folder with
+`project_doc_max_bytes` raised to 2,147,483,647 bytes. That replaces the value in Codex's `config.toml`, lower
 or higher; a value in the tab's own command or the chat's `CODEX_CONFIG` wins. This makes
 Codex run without its shared background server. When Pane can't raise it and the file
 is longer, Pane logs a warning. Sessions created before this, Sessions that
@@ -1755,8 +1755,9 @@ reports what it closed or archived. It never forces cleanup.
 
 The Standard Session instructions have their own short "Keep the Session tidy"
 section with the hard limits; the full rules are in the bundled
-`pane-orchestration` skill and the generated `pane-orchestrator` skill
-(`main/src/services/sessionTidyRules.ts`). The orchestrator cleans up
+`pane-orchestration` guide, and the generated `pane-orchestrator` skill points
+there (it carries them itself, from `main/src/services/sessionTidyRules.ts`, only
+when the guide failed to install). The orchestrator cleans up
 as it goes without asking, and says in one line what it closed or archived.
 
 - It keeps one status document at `session/index.html` in the Session folder,
@@ -2395,12 +2396,12 @@ The code is in `main/src/services/autoContinue/`.
 
 ## Session watcher
 
-When monitoring is authorized, use one durable, named watcher per Session. Do not start it merely because a Session opens. `--session` takes the Session ID
-or exact name, and the daemon follows every Pane associated with it:
-
-```text
-runpane watch --session <session-id> --follow --json
-```
+When monitoring is authorized, use one durable, named watcher per Session. Do not start it merely because a Session opens. An orchestrator waits with a watch that
+ends on each event, and arms it again after each one; the
+[orchestrator guide](#orchestrator-guide) has the command and what each line means.
+`runpane watch --session <session-id> --follow --json` is a live feed, for a
+harness monitor that delivers each line as it is printed. `--session` takes the
+Session ID or exact name, and the daemon follows every Pane associated with it.
 
 The daemon resolves the Session once per request and re-reads its
 associations on every journal read. A Pane associated after the watcher
@@ -2567,7 +2568,7 @@ name itself, such as this default or the `PANE_PANEL_ID` fallback, it shortens
 one longer than 64 characters (or one with other characters) to
 `<prefix>-<first 12 hex characters of its sha256>`.
 
-A discussion-only Session has no follow watcher. On restart, retain the
+A discussion-only Session has no watcher. On restart, retain the
 `session-<uuid>` cursor and capture a fresh output baseline before
 interpreting notifications. After a reset (`_reset`), the baseline restates
 current state: those JSON entries carry `replay: true` (and
@@ -2598,7 +2599,11 @@ runpane watch --pane <pane-id> --until-event --json
 ```
 
 Session membership changes need no re-arm. Named cursors survive daemon
-restarts; the journal and PR baselines are saved together. RESET/DROPPED mean
+restarts; the journal and PR baselines are saved together in Pane's data folder,
+as `workspace-journal.json` and the entries added since, in
+`workspace-journal.json.log`. Starting Pane with `PANE_JOURNAL_APPEND_LOG=0`
+folds that log into the journal and saves without one, so an older Pane can read
+every entry. RESET/DROPPED mean
 refresh the overview; replayed baseline entries never mean a new READY.
 `--until-event` waits for REPORT, BLOCKED, EXIT or GONE by default and exits 0
 when one arrives, immediately without follow settling or batching. A harness
@@ -2621,9 +2626,10 @@ Do not pipe follow through `head` or `grep -m1` to wait. Run `--until-event` as
 a supported background task, act on its events, then re-arm with its cursor
 (the [orchestrator guide](#orchestrator-guide) has the one wait command and
 what to do on each wake, timeout, reset and error).
-Never sleep-poll your own background task output. WATCH ERROR/nonzero exit
-means failure: re-read every worker's status, then re-arm once; a second
-failure goes to `runpane doctor --report`. A superseded cursor means keep the
+Never sleep-poll your own background task output. A nonzero exit means
+failure: re-read every worker's status, then re-arm once; a second failure goes
+to `runpane doctor --report`. A `WATCH ERROR` from a watch that is still running
+is a retry, so leave it alone. A superseded cursor means keep the
 replacement; a watch's own retries and reconnects never supersede it. A normal
 expiry means re-arm with the next dispatch.
 
@@ -2999,9 +3005,11 @@ without replacing unrelated user skills.
 `shared/types/sessionProfile.ts` defines the generic default profile. A Session's
 own `AGENTS.md` is composed in `main/src/services/sessionWorkspace.ts` from the
 core rules every mode shares (`sessionCoreRules.ts`); it directs Standard
-orchestrators to the full guide. Codex reads at most 32 KB of instruction files,
-so add detail to the guide and keep `AGENTS.md` short:
-`sessionInstructions.test.ts` checks its size and each safety rule. Cursor uses
+orchestrators to the full guide. Every agent reads `AGENTS.md` in full at each
+start, so add detail to the guide and keep `AGENTS.md` short:
+`sessionInstructions.test.ts` checks its size and each safety rule. Codex on its own
+stops after 32 KiB; Pane raises that limit for the Codex it starts
+(`agents/codexInstructionLimit.ts`). Cursor uses
 the generated rule on demand. User-selected profiles
 and workflows determine behavior after the user supplies a task.
 
