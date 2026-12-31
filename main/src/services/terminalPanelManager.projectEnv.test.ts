@@ -15,6 +15,7 @@ import { terminalPanelManager, TerminalPanelManager } from './terminalPanelManag
 import { ProjectEnvService } from './projectEnvVars';
 import { FakeKeychain } from '../test/fakeKeychain';
 import { memorySecretStore } from '../test/memorySecretStore';
+import { ShellDetector } from '../utils/shellDetector';
 import * as wslUtils from '../utils/wslUtils';
 import { SessionManager } from './sessionManager';
 
@@ -266,7 +267,8 @@ describe('terminal panels and project environment variables', () => {
       const started = start(panelIn('cura', 'agent', state), wsl);
       // More tabs than Pane starts at once: a waiting agent must not hold up the others.
       for (let i = 0; i < 6; i++) await start(panelIn('cura', `shell-${i}`), wsl);
-      await start(panelIn('cura', 'windows-agent', claude));
+      vi.spyOn(ShellDetector, 'getDefaultShell').mockReturnValue({ path: 'cmd.exe', name: 'cmd', args: [] });
+      await start(panelIn('cura', 'windows-agent', claude), null, 'C:\\repos\\cura');
       expect(ptyHost.spawnOptions).toHaveLength(7);
 
       await finishCopy();
