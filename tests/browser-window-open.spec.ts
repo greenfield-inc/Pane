@@ -117,7 +117,7 @@ test('a page keeps the window it opens, and its tab prints and closes', async ({
     expect.soft(await inShop('receipt.focus(), true'), 'focus() does not throw').toBe(true);
     expect.soft(referrers.get('/receipt')).toBe(`${site}/`);
     expect.soft(await windows(), 'a tab, not a window').toBe(visible);
-    await testInfo.attach('receipt-tab', { body: await page.screenshot(), contentType: 'image/png' });
+    await page.screenshot({ path: testInfo.outputPath('receipt-tab.png') });
 
     // Opened again by name: the same tab comes back to the front.
     await showShop();
@@ -157,7 +157,7 @@ test('a page keeps the window it opens, and its tab prints and closes', async ({
     await expect(picture(pdf.id)).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => evaluateInMain(app, ({ webContents }, url) => webContents.getAllWebContents().find(contents => contents.getURL() === url)?.mainFrame.framesInSubtree.some(frame => frame.url.startsWith('chrome-extension:')), `${site}/receipt.pdf`), { message: 'the PDF viewer runs', timeout: 15_000 }).toBe(true);
     await page.waitForTimeout(1_500);
-    await testInfo.attach('pdf-tab', { body: await page.screenshot(), contentType: 'image/png' });
+    await page.screenshot({ path: testInfo.outputPath('pdf-tab.png') });
     await watchPrints();
     await choosePrint(pdf.id);
     await expect.poll(prints).toEqual([`${site}/receipt.pdf`]);
@@ -170,7 +170,7 @@ test('a page keeps the window it opens, and its tab prints and closes', async ({
     await expect.poll(prints).toEqual([`${site}/shop`]);
     await inShop(`addEventListener('keydown', event => { globalThis.own = event.key; event.preventDefault(); }, { once: true })`);
     await pressPrint(`${site}/shop`);
-    await expect.poll(() => inShop('own?.toLowerCase()')).toBe('p');
+    await expect.poll(() => inShop('globalThis.own?.toLowerCase()')).toBe('p');
     await page.waitForTimeout(500);
     expect.soft(await prints(), 'the page took the key').toEqual([]);
 
@@ -183,7 +183,7 @@ test('a page keeps the window it opens, and its tab prints and closes', async ({
     await inShop(`document.getElementById('link').click()`);
     const link = await tabAt(`${other}/linked`);
     await expect.soft(inFront(link.id).locator('webview'), 'a link opens in front').toBeVisible({ timeout: 15_000 });
-    await expect.poll(() => inPage(`${other}/linked`, 'linked')).toBe(false);
+    await expect.poll(() => inPage(`${other}/linked`, 'globalThis.linked').catch(() => undefined)).toBe(false);
 
     // What the agent's own call opens is the agent's, link or window, and it may close it.
     // A click of the person's counts as theirs for a few seconds.
