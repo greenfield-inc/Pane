@@ -3,7 +3,6 @@ import { blockedPromptKey } from './agentStatus/manifestEngine';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PaneError } from '../../../shared/paneError';
-import { NO_FILE, fileStamp } from '../utils/fileStamp';
 import { workspaceEntrySchema, type JournalEntry } from './workspaceJournalSchema';
 import type { PaneEventArgument, PaneEventSink } from '../core/eventSink';
 import type { AgentState } from '../../../shared/types/agentStatus';
@@ -164,6 +163,25 @@ function decodeSavedEntries(entries: JsonValue[]): JournalEntry[] {
   return decodeBoundary(entries.filter(entry => !isRetiredEntry(entry)), boundary.array(workspaceEntrySchema));
 }
 
+function truncateLog(file: string, bytes: number): void {
+  try { fs.truncateSync(file, bytes); } catch { /* Another Pane deleted it, or nothing was appended. */ }
+}
+
+/** What a snapshot naming this log starts with. No two snapshots share an id, so this tells them apart. */
+const snapshotStart = (logId: string) => `{"log":"${logId}"`;
+/** Matches only names Pane generated, so clean-up leaves a person's own copies alone. */
+const LOG_NAME_END = /^\.[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.log$/;
+
+function readSnapshotStart(filePath: string): string {
+  const file = fs.openSync(filePath, 'r');
+  try {
+    const start = Buffer.alloc(snapshotStart(randomUUID()).length);
+    return start.toString('utf8', 0, fs.readSync(file, start, 0, start.length, 0));
+  } finally {
+    fs.closeSync(file);
+  }
+}
+
 /** A log no snapshot names is only litter, so one that is locked waits for the next start. */
 function deleteLog(file: string): void {
   try { fs.rmSync(file, { force: true }); } catch { /* Deleted by the next load. */ }
@@ -245,10 +263,9 @@ export class WorkspaceJournal implements PaneEventSink {
   /**
    * The snapshot at `filePath` names the log that continues it. An instance only ever appends to a log
    * named by a snapshot it wrote itself, so two Panes on one journal never share a log, and the last
-   * snapshot written wins. This is that log, once this instance has written a snapshot, with the
-   * `fileStamp` of both files as it left them.
+   * snapshot written wins. This is that log, once this instance has written a snapshot.
    */
-  private log?: { id: string; bytes: number; lines: number; stamp: string; snapshotStamp: string };
+  private log?: { id: string; bytes: number; lines: number };
   private disposed = false;
 
   constructor(options: WorkspaceJournalOptions = {}) {
@@ -263,7 +280,7 @@ export class WorkspaceJournal implements PaneEventSink {
       try {
         this.load(this.filePath);
       } catch {
-        throw new PaneError('ERR_WATCH_JOURNAL_READ', 'The saved watch journal could not be read. Watching did not start.', 'Restore workspace-journal.json from backup, or move it aside to explicitly reset watch cursors.');
+        throw new PaneError('ERR_WATCH_JOURNAL_READ', 'The saved watch journal could not be read. Watching did not start.', 'Quit Pane, then restore workspace-journal.json together with its workspace-journal.json.<id>.log from the same backup, or move both aside to explicitly reset watch cursors.');
       }
     }
   }
@@ -290,18 +307,22 @@ export class WorkspaceJournal implements PaneEventSink {
   private load(filePath: string): void {
     // Listed first: a log is created only after a snapshot names it, so one the snapshot read next does not name is dead.
     const directory = path.dirname(filePath);
-    const logs = fs.readdirSync(directory).filter(name => name.startsWith(`${path.basename(filePath)}.`) && name.endsWith('.log'));
-    const stamp = fileStamp(filePath);
-    const saved = decodeBoundary(JSON.parse(fs.readFileSync(filePath, 'utf8')), savedJournalSchema);
+    const base = path.basename(filePath);
+    const logs = fs.readdirSync(directory).filter(name => name.startsWith(base) && LOG_NAME_END.test(name.slice(base.length)));
+    const snapshot = fs.readFileSync(filePath, 'utf8');
+    const saved = decodeBoundary(JSON.parse(snapshot), savedJournalSchema);
     const log = saved.log && this.logPath(saved.log);
     let text = '';
+    let failure: unknown;
     try {
       if (log) text = fs.readFileSync(log, 'utf8');
     } catch (error) {
-      // Another Pane replaced the snapshot and deleted this log meanwhile.
-      if (stamp !== fileStamp(filePath)) return this.load(filePath);
-      if (log && fs.existsSync(log)) throw error;
+      // A snapshot has no log until its first append.
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) failure = error;
     }
+    // Another Pane replaced the snapshot meanwhile, so this log may be deleted or incomplete.
+    if (!snapshot.startsWith(readSnapshotStart(filePath))) return this.load(filePath);
+    if (failure) throw failure;
     // Without its newline the last line is torn: its append never returned, so nobody saw the entry.
     const lines = text.split('\n').slice(0, -1).map(line => decodeBoundary(JSON.parse(line), savedLogLineSchema));
     this.epoch = saved.epoch;
@@ -324,24 +345,31 @@ export class WorkspaceJournal implements PaneEventSink {
   private persist(added: JournalEntry[], generation: number, githubState?: JsonObject): void {
     if (!this.filePath) return;
     if (this.appendToLog(this.filePath, { generation, githubState, entries: added.map(withoutHeldInput) })) return;
-    this.writeSnapshot(this.filePath, [...this.ring, ...added].slice(-this.capacity), generation, githubState ?? this.githubState);
+    try {
+      this.writeSnapshot(this.filePath, [...this.ring, ...added].slice(-this.capacity), generation, githubState ?? this.githubState);
+    } catch (error) {
+      // The event failed, so its line must not stay readable. This log is not used again.
+      if (this.log) truncateLog(this.logPath(this.log.id), this.log.bytes);
+      this.log = undefined;
+      throw error;
+    }
   }
 
-  /** False when the event still needs a snapshot: the log is full or cannot be written, or either file is not as this instance left it. */
+  /** False when the event still needs a snapshot: the log is full or cannot be written, or either file is not the one this instance wrote. */
   private appendToLog(filePath: string, line: { generation: number; githubState?: JsonObject; entries: JournalEntry[] }): boolean {
     const log = this.log;
     if (!log || this.disposed || log.bytes >= MAX_LOG_BYTES || log.lines >= MAX_LOG_LINES) return false;
     const file = this.logPath(log.id);
-    if (log.stamp !== fileStamp(file)) return false;
     const text = `${JSON.stringify(line)}\n`;
     try {
+      if ((fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0) !== log.bytes) return false;
       fs.writeFileSync(file, text, { flag: 'a', mode: 0o600 });
+      // Checked after the append: if another Pane replaced the snapshot by now, nobody will read this line.
+      if (readSnapshotStart(filePath) !== snapshotStart(log.id)) return false;
     } catch {
       return false;
     }
-    // Checked after the append: if another Pane replaced the snapshot by now, nobody will read this line.
-    if (log.snapshotStamp !== fileStamp(filePath)) return false;
-    this.log = { ...log, bytes: log.bytes + Buffer.byteLength(text), lines: log.lines + 1, stamp: fileStamp(file) };
+    this.log = { id: log.id, bytes: log.bytes + Buffer.byteLength(text), lines: log.lines + 1 };
     return true;
   }
 
@@ -351,13 +379,11 @@ export class WorkspaceJournal implements PaneEventSink {
     const id = randomUUID();
     const previous = this.log;
     try {
-      fs.writeFileSync(temporary, JSON.stringify({ epoch: this.epoch, generation, githubState, log: id, entries: entries.map(withoutHeldInput) }), { mode: 0o600 });
-      // Taken before the rename, which keeps the stamp: a file another Pane writes after it is never taken for this one.
-      const snapshotStamp = fileStamp(temporary);
+      fs.writeFileSync(temporary, JSON.stringify({ log: id, epoch: this.epoch, generation, githubState, entries: entries.map(withoutHeldInput) }), { mode: 0o600 });
       // Closing adds no event, so it must not replace what another Pane wrote. Last thing before the rename.
-      if (closing && previous?.snapshotStamp !== fileStamp(filePath)) return;
+      if (closing && previous && readSnapshotStart(filePath) !== snapshotStart(previous.id)) return;
       fs.renameSync(temporary, filePath);
-      this.log = { id, bytes: 0, lines: 0, stamp: NO_FILE, snapshotStamp };
+      this.log = { id, bytes: 0, lines: 0 };
     } finally {
       if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
     }

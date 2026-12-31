@@ -131,7 +131,7 @@ describe('the log beside the snapshot', () => {
   /** What a restart after a crash reads: every generation with the reason it was appended with. */
   const reopened = () => contents(open());
   const snapshot = () => JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  const logs = () => fs.readdirSync(path.dirname(filePath)).filter(name => name.endsWith('.log')).map(name => path.join(directory, name));
+  const logs = () => fs.readdirSync(path.dirname(filePath)).filter(name => name.endsWith('.log')).map(name => path.join(path.dirname(filePath), name));
   /** Runs `action` once, just before (or after) the first `method` call on a file whose name contains `name`. */
   const during = (method: 'readFileSync' | 'writeFileSync', name: string, when: 'before' | 'after', action: () => void) => {
     const original: (...args: unknown[]) => ReturnType<typeof fs.readFileSync | typeof fs.writeFileSync> = fs[method];
@@ -166,8 +166,10 @@ describe('the log beside the snapshot', () => {
     const { epoch, githubState, entries } = snapshot();
     const older = [2, 3].map(gen => ({ ...entries[0], gen, reason: `older ${gen}` }));
     fs.writeFileSync(filePath, JSON.stringify({ epoch, generation: 3, githubState, entries: [...entries, ...older] }));
+    const backup = `${filePath}.backup.log`;
+    fs.writeFileSync(backup, 'a copy the person made');
     expect(reopened()).toEqual({ generation: 3, entries: [[1, 'a'], [2, 'older 2'], [3, 'older 3']] });
-    expect(logs()).toEqual([]);
+    expect(logs()).toEqual([backup]);
   });
 
   it('folds a log into the snapshot at 4 MB, keeping the newest entries up to capacity', () => {
@@ -236,15 +238,20 @@ describe('the log beside the snapshot', () => {
 
   /**
    * The model is the journal before it had a log: every event replaces the whole file with the writer's
-   * memory, opening copies the file, and closing or crashing writes nothing.
+   * memory, opening copies the file, and closing or crashing writes nothing. Before every file operation of
+   * an action, other Panes may act (and be interrupted themselves), the operation may fail, or the Pane may crash.
    */
   it('reads back what whole-file writes would have left, over random histories of several Panes', () => {
     interface Saved { epoch: string; generation: number; head: number; entries: Array<Array<string | number | null | undefined>> }
     interface Pane { name: string; journal: WorkspaceJournal; memory: Saved }
+    interface Action { pane?: Pane; closing?: boolean; next?: Saved; fault?: 'error' | 'crash' | 'disk full' | 'snapshot locked'; faultAt: number; interruptions: number; crashed?: boolean; failed?: boolean }
     const capacity = 12;
     const read = (journal: WorkspaceJournal): Saved => ({ epoch: journal.epoch, head: Number(journal.githubState.head ?? 0), ...contents(journal) });
+    const operations = ['statSync', 'mkdirSync', 'readdirSync', 'readFileSync', 'writeFileSync', 'openSync', 'readSync', 'closeSync', 'existsSync', 'renameSync', 'unlinkSync', 'rmSync', 'truncateSync'] as const;
+    const real = Object.fromEntries(operations.map(name => [name, fs[name]]));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-    for (let seed = 1; seed <= 8; seed++) {
+    const history = (seed: number) => {
       let state = seed * 7_919;
       /** A repeatable number from 0 up to, not including, `below`. */
       const random = (below: number) => {
@@ -252,86 +259,170 @@ describe('the log beside the snapshot', () => {
         return state % below;
       };
       filePath = path.join(directory, String(seed), 'journal.json');
-      let file: Saved | undefined;
-      let writer: Pane | undefined;
       const panes = new Set<Pane>();
-      const history = [`seed ${seed}`];
-      let count = 0;
+      const steps = [`seed ${seed}`];
+      const actions: Action[] = [];
+      /** Every state the file has had; the last is the current one. */
+      const versions: Saved[] = [];
+      let count = 1000;
+      let quiet = true;
+      const log = (text: string) => steps.push(`${'  '.repeat(actions.length)}${text}`);
+      const quietly = <T>(call: () => T): T => {
+        const before = quiet;
+        quiet = true;
+        try { return call(); } finally { quiet = before; }
+      };
 
-      const write = (pane: Pane) => {
+      const interrupt = (current: Action, name: string) => {
+        // Windows lets nobody replace a file while it is open. A close has one known gap: its last check, then the rename.
+        const open = name === 'readSync' || name === 'closeSync';
+        if (open && process.platform === 'win32') return;
+        if (current.closing && (open || name === 'renameSync')) return;
+        while (current.interruptions > 0 && actions.length < 4 && random(4) === 0) {
+          current.interruptions--;
+          log(`before ${name}:`);
+          act([...panes].filter(pane => !actions.some(action => action.pane === pane)));
+        }
+      };
+      const operation = <T>(name: typeof operations[number], call: (...args: unknown[]) => T, args: unknown[]): T => {
+        const current = actions.at(-1);
+        if (quiet || !current) return call(...args);
+        if (!current.crashed) interrupt(current, name);
+        const lasting = { 'disk full': ['writeFileSync'], 'snapshot locked': ['openSync', 'renameSync'] };
+        const due = current.fault === 'disk full' || current.fault === 'snapshot locked'
+          ? lasting[current.fault].includes(name)
+          : current.faultAt-- === 0 && name !== 'existsSync';
+        const fault = due && !current.crashed && current.fault;
+        if (fault) {
+          log(`${fault} at ${name}`);
+          current.failed = true;
+          current.crashed = fault === 'crash';
+          const text = String(args[1]);
+          if (name === 'writeFileSync') quietly(() => call(args[0], text.slice(0, random(text.length)), args[2]));
+        }
+        if (name === 'closeSync' || !(fault || current.crashed)) {
+          const result = quietly(() => call(...args));
+          // As on a disk with coarse times: a snapshot's time never tells it from another.
+          if (name === 'writeFileSync' && String(args[0]).includes('.tmp-')) fs.utimesSync(String(args[0]), 1, 1);
+          if (!fault && !current.crashed) return result;
+        }
+        throw new Error('injected');
+      };
+
+      /** Checks the file holds one of `allowed`, or an event another Pane is in the middle of writing. */
+      const settle = (allowed: Saved[]) => {
+        // Half the time without deleting dead logs, which would hide what one of them can do to a load.
+        const { rmSync } = fs;
+        if (random(2)) fs.rmSync = () => {};
+        const actual = quietly(() => read(open(capacity)));
+        fs.rmSync = rmSync;
+        expect(allowed, steps.join('\n')).toContainEqual(actual);
+        versions.push(actual);
+      };
+      const unfinished = () => actions.flatMap(action => action.next ?? []);
+      const perform = (action: Partial<Action>, call: () => void): Action => {
+        const fault = quiet ? undefined : (['error', 'crash'] as const)[random(4)];
+        const current: Action = { fault, faultAt: random(8), interruptions: quiet ? 0 : actions.length ? 1 : 3, ...action };
+        actions.push(current);
+        try {
+          call();
+        } catch (error) {
+          if (!current.failed) throw new Error(steps.join('\n'), { cause: error });
+          current.next = undefined;
+        } finally {
+          actions.pop();
+        }
+        return current;
+      };
+      const write = (pane: Pane, fault?: Action['fault']) => {
         const before = pane.memory;
         const reasons = Array.from({ length: random(3) }, () => `event ${++count}`);
-        history.push(`${pane.name} writes ${reasons.join(' and ') || 'state'}`);
-        let { head } = before;
-        if (reasons.length === 1) {
-          append(pane.journal, reasons[0]);
-        } else {
-          head = ++count;
-          pane.journal.commitGithubState({ head }, reasons.map(reason => ({ paneId: 'worker', kind: 'agent.busy', source: 'agent', reason })));
-        }
+        const head = reasons.length === 1 ? before.head : ++count;
         const entries = [...before.entries, ...reasons.map((reason, index) => [before.generation + index + 1, reason])].slice(-capacity);
-        pane.memory = { epoch: before.epoch, generation: before.generation + reasons.length, head, entries };
-        file = pane.memory;
-        writer = pane;
+        const next = { epoch: before.epoch, generation: before.generation + reasons.length, head, entries };
+        log(`${pane.name} writes ${reasons.join(' and ') || 'state'}`);
+        const started = versions.length;
+        const done = perform(fault ? { pane, next, fault, interruptions: 0 } : { pane, next }, () => {
+          if (reasons.length === 1) append(pane.journal, reasons[0]);
+          else pane.journal.commitGithubState({ head }, reasons.map(reason => ({ paneId: 'worker', kind: 'agent.busy', source: 'agent', reason })));
+        });
+        if (done.crashed) panes.delete(pane);
+        else if (done.next) pane.memory = next;
+        const file = versions.slice(-1);
+        if (done.crashed) settle([next, ...file, ...unfinished()]);
+        else if (!done.next) settle([...file, ...unfinished()]);
+        else settle(versions.length === started ? [next] : [next, ...file]);
       };
-      /** Half the time, runs `action` with another Pane writing in the middle of it. */
-      const interrupted = (pane: Pane | undefined, method: 'readFileSync' | 'writeFileSync', name: string, action: () => void) => {
-        const others = [...panes].filter(other => other !== pane);
-        if (others.length && random(2)) during(method, name, random(2) ? 'before' : 'after', () => write(others[random(others.length)]));
-        action();
-        vi.restoreAllMocks();
+      const close = (pane: Pane) => {
+        log(`${pane.name} closes`);
+        perform({ pane, closing: true }, () => pane.journal.dispose());
+        panes.delete(pane);
+        settle([...versions.slice(-1), ...unfinished()]);
+      };
+      const start = () => {
+        const name = `Pane ${++count}`;
+        log(`${name} opens`);
+        const started = versions.length - 1;
+        let journal: WorkspaceJournal | undefined;
+        const done = perform({}, () => { journal = open(capacity); });
+        settle([...versions.slice(-1), ...unfinished()]);
+        if (!journal || done.crashed) return;
+        const memory = read(journal);
+        expect([...versions.slice(started), ...unfinished()], steps.join('\n')).toContainEqual(memory);
+        panes.add({ name, journal, memory });
+      };
+      const act = (free: Pane[]) => {
+        const action = random(8);
+        const pane = free[random(Math.max(1, free.length))];
+        if (!pane || (action < 2 && panes.size < 4)) start();
+        else if (action === 2) close(pane);
+        else write(pane);
       };
 
+      Object.assign(fs, Object.fromEntries(operations.map(name => [name, (...args: unknown[]) => operation(name, real[name], args)])));
+      const first = open(capacity);
+      const founder = { name: 'Pane 1', journal: first, memory: read(first) };
+      panes.add(founder);
+      write(founder);
+      quiet = false;
       for (let step = 0; step < 40; step++) {
         const action = random(12);
         const pane = [...panes][random(Math.max(1, panes.size))];
-        if (!pane || (action === 0 && panes.size < 3)) {
-          const before = file;
-          const name = `Pane ${step}`;
-          history.push(`${name} opens`);
-          interrupted(undefined, 'readFileSync', random(2) ? '.log' : 'journal.json', () => {
-            const journal = open(capacity);
-            panes.add({ name, journal, memory: read(journal) });
-          });
-          // An event written during the load may or may not be in what it read.
-          if (before) expect([before, file], history.join('\n')).toContainEqual([...panes].at(-1)?.memory);
-        } else if (action === 1) {
-          history.push(`${pane.name} closes`);
-          interrupted(pane, 'writeFileSync', '.tmp-', () => pane.journal.dispose());
-          panes.delete(pane);
-        } else if (action === 2) {
-          history.push(`${pane.name} crashes`);
-          // Part way through an append, which leaves an unfinished line in its log.
-          if (writer === pane && random(2)) fs.appendFileSync(`${filePath}.${snapshot().log}.log`, '{"generation":99,"entr');
-          panes.delete(pane);
-        } else if (action === 3) {
-          // Only the log fails, or the whole disk does. Either way part of the text lands first.
-          const target = random(2) ? '.log' : '';
-          history.push(`${pane.name} cannot fully write ${target || 'anything'}`);
-          const original = fs.writeFileSync;
-          vi.spyOn(fs, 'writeFileSync').mockImplementation((name, text, options) => {
-            if (!String(name).endsWith(target)) return original(name, text, options);
-            original(name, String(text).slice(0, random(String(text).length)), options);
-            throw new Error('disk full');
-          });
-          if (target) write(pane);
-          else expect(() => append(pane.journal, 'not delivered')).toThrow('disk full');
-          vi.restoreAllMocks();
-        } else if (action === 4 && writer) {
+        if (pane && action === 0) {
+          write(pane, random(2) ? 'disk full' : 'snapshot locked');
+        } else if (pane && action === 1) {
           // Its next event brings back everything the Pane knows.
-          const name = writer === pane && random(2) ? `${filePath}.${snapshot().log}.log` : filePath;
-          history.push(`${path.basename(name)} is moved aside`);
-          fs.rmSync(name, { force: true });
-          write(pane);
+          const name = random(2) ? `${filePath}.${snapshot().log}.log` : filePath;
+          log(`${path.basename(name)} is moved aside`);
+          quietly(() => { fs.rmSync(name, { force: true }); write(pane); });
+        } else if (pane && action === 2) {
+          // The snapshot and its log are restored in place, times included, from a copy made before the Pane wrote.
+          const saved = versions[versions.length - 1];
+          const files = [filePath, `${filePath}.${snapshot().log}.log`].filter(name => fs.existsSync(name)).map(name => ({ name, text: fs.readFileSync(name) }));
+          quietly(() => {
+            write(pane);
+            for (const name of logs()) fs.rmSync(name);
+            for (const { name, text } of files) fs.writeFileSync(name, text);
+            fs.utimesSync(filePath, 1, 1);
+          });
+          log('the copy is restored');
+          settle([saved]);
+          quietly(() => write(pane));
         } else {
-          interrupted(pane, 'writeFileSync', '', () => write(pane));
+          act([...panes]);
         }
-        if (file && random(2)) expect(read(open(capacity)), history.join('\n')).toEqual(file);
       }
-      if (file) expect(read(open(capacity)), history.join('\n')).toEqual(file);
-      expect(logs().length).toBeLessThanOrEqual(1);
+      open(capacity);
+      expect(logs().length, steps.join('\n')).toBeLessThanOrEqual(1);
+    };
+
+    try {
+      // Together these catch each check in the journal going missing.
+      for (const seed of [10, 16, 18]) history(seed);
+    } finally {
+      Object.assign(fs, real);
     }
-  }, 20_000);
+  }, 60_000);
 });
 
 it('counts meaningful activity even when output filters hide it', () => {
