@@ -1261,6 +1261,23 @@ describe('worktreeFileSyncService', () => {
       expect(await syncRealTree(files, [envEntry, custom('packages/*/node_modules/.cache')])).toEqual(['.env', 'packages/app/node_modules/.cache/data.json']);
     });
 
+    it('finds a path inside every node_modules for an entry that starts with **/', async () => {
+      const copied = await syncRealTree([
+        'node_modules/.prisma/client/index.js', 'packages/app/node_modules/.prisma/client/index.js', 'node_modules/other/index.js',
+        'worktrees/other/node_modules/.prisma/client/index.js', 'vendor/.git/node_modules/.prisma/client/index.js',
+      ], [custom('**/node_modules/.prisma')]);
+
+      expect(copied).toEqual(['node_modules/.prisma/client/index.js', 'packages/app/node_modules/.prisma/client/index.js']);
+    });
+
+    it('stays out of node_modules for an entry whose folder name only ends in node_modules', async () => {
+      const copied = await syncRealTree([
+        'old_node_modules/config/a.json', 'packages/app/old_node_modules/config/a.json', 'node_modules/pkg/old_node_modules/config/a.json',
+      ], [custom('**/old_node_modules/config')]);
+
+      expect(copied).toEqual(['old_node_modules/config/a.json', 'packages/app/old_node_modules/config/a.json']);
+    });
+
     it('leaves out .git and worktrees folders at any depth', async () => {
       const copied = await syncRealTree([
         'app/.env', '.git/.env', 'vendor/lib/.git/.env', 'worktrees/other/.env', '.claude/worktrees/other/.env', 'worktrees/other/node_modules/a/index.js',

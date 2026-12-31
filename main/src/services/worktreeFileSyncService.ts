@@ -125,6 +125,11 @@ function isExplicitGeneratedWorkspaceEntry(entryPath: string): boolean {
   return lastSegment !== undefined && isGeneratedWorkspaceSegment(lastSegment);
 }
 
+/** Whether an entry names a path inside a node_modules folder, such as `node_modules/.prisma`. */
+function namesPathInNodeModules(entryPath: string): boolean {
+  return /(^|\/)node_modules\/[^/]/.test(entryPath);
+}
+
 function buildMatchPatterns(entryPath: string, recursive: boolean): string[] {
   if (!recursive || entryPath.includes('/')) {
     return [entryPath];
@@ -553,10 +558,11 @@ async function isFilePath(
 async function findRecursiveMatches(run: SyncRun, pattern: string, recursive: boolean): Promise<string[]> {
   // A listing that fails is thrown, so the caller reports it: swallowed, it looks like "nothing to copy".
   const matchPatterns = buildMatchPatterns(pattern, recursive);
+  const insideNodeModules = namesPathInNodeModules(pattern);
   if (run.environment === 'windows') {
-    return findRecursiveMatchesWindows(run, matchPatterns);
+    return findRecursiveMatchesWindows(run, matchPatterns, insideNodeModules);
   }
-  const listing = /node_modules.*\//.test(pattern) ? listUnix(run, true) : run.prunedListing ??= listUnix(run, false);
+  const listing = insideNodeModules ? listUnix(run, true) : run.prunedListing ??= listUnix(run, false);
   const matches = globMatcher(matchPatterns);
   return (await listing).filter((absolutePath) => {
     const relativePath = path.posix.relative(run.mainRepoPath, absolutePath);
@@ -575,7 +581,7 @@ async function listUnix(run: SyncRun, insideNodeModules: boolean): Promise<strin
   return stdout.trim().split('\n').filter(Boolean);
 }
 
-async function findRecursiveMatchesWindows(run: SyncRun, patterns: string[]): Promise<string[]> {
+async function findRecursiveMatchesWindows(run: SyncRun, patterns: string[], insideNodeModules: boolean): Promise<string[]> {
   // Checked by name, which is far cheaper than ignore patterns. The checkout itself may have any name.
   const below = (item: { name: string; relative(): string }, name: string) => item.name === name && item.relative() !== '';
   const leftOut = (item: { name: string; relative(): string }) => below(item, '.git') || below(item, 'worktrees');
@@ -589,8 +595,8 @@ async function findRecursiveMatchesWindows(run: SyncRun, patterns: string[]): Pr
     follow: false,
     ignore: {
       ignored: leftOut,
-      // node_modules itself still matches, and glob still opens one that a pattern names.
-      childrenIgnored: (folder) => leftOut(folder) || below(folder, 'node_modules'),
+      // node_modules itself still matches.
+      childrenIgnored: (folder) => leftOut(folder) || (!insideNodeModules && below(folder, 'node_modules')),
     },
   });
   run.scurry = search.scurry;
