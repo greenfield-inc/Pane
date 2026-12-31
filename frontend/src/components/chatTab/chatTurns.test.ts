@@ -282,6 +282,105 @@ describe('a turn built before, read again', () => {
   });
 });
 
+describe('turns kept across updates', () => {
+  const content = (id: string, ...values: Extract<AgentChatMessage['parts'][number], { type: 'content' }>['content'][]): AgentChatMessage => ({ id, role: 'assistant', parts: values.map(value => ({ type: 'content', content: value })) });
+  /** Builds the turns, and checks them against a build of copied messages, which has no earlier turn to reuse. */
+  const build = (messages: AgentChatMessage[], running = false) => {
+    const turns = chatTurns(messages, { running });
+    expect(turns).toEqual(chatTurns(structuredClone(messages), { running }));
+    return turns;
+  };
+
+  it.each([
+    ['a row Pane drew names both profiles', 'divider:m', { profile: 'lab/two', previous: 'lab/one' }, 'lab/three'],
+    ['an agent\'s own message names none', 'm', {}, undefined],
+  ])('splits a message at a divider in its middle: %s', (_who, id, profiles, changed) => {
+    const at = '2026-11-25T10:00:00.000Z';
+    const split = (previous: string): AgentChatMessage => ({ id, role: 'assistant', parts: [
+      { type: 'text', text: 'Before.' }, { type: 'content', content: { type: 'pane_divider', text: 'Switched', at, profile: 'lab/two', previous } }, { type: 'text', text: 'After.' },
+    ] });
+    const ask = user('u1', 'one');
+    const first = split('lab/one');
+    for (const messages of [[ask, first], [ask, first], [ask, first, user('u2', 'two')]]) {
+      const turns = build(messages);
+      expect(turns.slice(0, 3).map(turn => turn.id)).toEqual(['turn:u1', `divider:${id}:1`, `turn:start:${id}`]);
+      expect(turns[1].divider).toEqual({ text: 'Switched', at, ...profiles });
+      expect(turns[2].items).toEqual([{ type: 'text', id: `${id}:2`, text: 'After.' }]);
+    }
+    expect(build([ask, split('lab/three')])[1].divider?.previous).toBe(changed);
+  });
+
+  it('keeps a steered message in the turn it reached, and gives one sent after the end its own turn', () => {
+    const steer = (id: string) => user(steeredMessageId(id), 'also');
+    const inside = steer('in');
+    const late = steer('late');
+    const messages = [user('u1', 'one'), say('a1', 'First.'), inside, end('t1', 5), late, say('a2', 'Second.'), user('u2', 'two')];
+    const turns = build(messages);
+    expect(turns.map(turn => turn.id)).toEqual(['turn:u1', `turn:${late.id}`, 'turn:u2']);
+    expect(turns[0].items.at(-1)).toEqual({ type: 'user', id: inside.id, message: inside });
+    expect(turns[1].user).toBe(late);
+    const again = build([...messages, say('a3', 'Third.')]);
+    expect(again[0]).toBe(turns[0]);
+    expect(again[1]).toBe(turns[1]);
+  });
+
+  it('shows the current step only while the turn runs, and never changes a turn it handed out', () => {
+    const messages = [user('u1', 'one'), tool('s1', 'read'), tool('s2', 'execute')];
+    const running = build(messages, true)[0];
+    const kept = structuredClone(running);
+    expect(running.current?.id).toBe('s2');
+    const stopped = build(messages, false)[0];
+    expect([stopped.running, stopped.current]).toEqual([false, undefined]);
+    const resumed = build([...messages, tool('s3', 'edit')], true)[0];
+    expect([resumed.running, resumed.current?.id]).toEqual([true, 's3']);
+    // An end marker stops the turn, whatever the tab says.
+    const ended = build([...messages, end('t1', 5)], true)[0];
+    expect([ended.running, ended.current]).toEqual([false, undefined]);
+    expect(running).toEqual(kept);
+  });
+
+  it.each([
+    ['a turn end without times', { type: 'pane_turn', stopReason: 'end_turn' }],
+    ['a divider without a time', { type: 'pane_divider', text: 'Switched' }],
+    ['a to-do list without a list', { type: 'plan', entries: 3 }],
+    ['a picture without data', { type: 'image', mimeType: 'image/png' }],
+    ['a type that is not text', { type: 5 }],
+    ['no type', { detail: 'x' }],
+    ['null', null], ['a string', 'pane_turn'], ['a list', [{ type: 'pane_turn' }]],
+  ])('shows malformed content as a plain item that neither ends nor splits the turn: %s', (_name, value) => {
+    const [turn, ...others] = build([user('u1', 'one'), content('c', value), say('a1', 'Done.')], true);
+    expect(others).toEqual([]);
+    expect(turn.items).toEqual([{ type: 'content', id: 'c:0', content: value }, { type: 'text', id: 'a1:0', text: 'Done.' }]);
+    expect([turn.running, turn.endedAt]).toEqual([true, undefined]);
+  });
+
+  it('hands back every turn an update did not touch, wherever the update lands', () => {
+    const turn = (n: number) => [user(`u${n}`, 'Go'), tool(`s${n}`, 'read'), say(`a${n}`, `Reply ${n}.`), end(`t${n}`, n)];
+    const [one, two, three] = [turn(1), turn(2), turn(3)];
+    const open = [user('u4', 'Go'), say('a4', 'Rep')];
+    const first = build([...one, ...two, ...three, ...open], true);
+    /** Where each turn was in the build before; -1 for a new object. */
+    const from = (before: ChatTurn[], after: ChatTurn[]) => after.map(item => before.indexOf(item));
+    // The open turn streams.
+    const streamed = [open[0], say('a4', 'Reply 4.')];
+    const second = build([...one, ...two, ...three, ...streamed], true);
+    expect(from(first, second)).toEqual([0, 1, 2, -1]);
+    // A finished turn in the middle changes.
+    const changed = [two[0], two[1], say('a2', 'Reply two.'), two[3]];
+    const third = build([...one, ...changed, ...three, ...streamed], true);
+    expect(from(second, third)).toEqual([0, -1, 2, 3]);
+    // Older messages load above, and the oldest shown leave.
+    const fourth = build([...turn(0), ...one, ...changed, ...three, ...streamed], true);
+    expect(from(third, fourth)).toEqual([-1, 0, 1, 2, 3]);
+    const fifth = build([...changed, ...three, ...streamed], true);
+    expect(from(fourth, fifth)).toEqual([2, 3, 4]);
+    // The open turn ends and the next one starts.
+    const sixth = build([...changed, ...three, ...streamed, end('t4', 4), user('u5', 'Go')], true);
+    expect(from(fifth, sixth)).toEqual([0, 1, -1, -1]);
+    expect(sixth.map(item => item.running)).toEqual([false, false, false, true]);
+  });
+});
+
 describe('time order (D-193)', () => {
   it('starts a turn of its own for what the agent does after a turn ended, before the next message', () => {
     const turns = chatTurns([
