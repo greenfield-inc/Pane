@@ -6,12 +6,15 @@ import { boundary, decodeOptionalBoundary } from '@shared/validation/boundaryDec
 import { useHostsStore } from '@/auth/hostsStore';
 
 import type { ChatDraftImage } from '../chatTab/chatComposer';
+import type { PickedFile } from '../upload/pickFiles';
 import { composerDraftStore } from '../composer/composerDrafts';
 
 /** What the person has written and picked for a Session. It outlives a change of machine, and New itself. */
 export interface SessionDraft {
   text: string;
   images: ChatDraftImage[];
+  /** Files still on the phone: they are copied to the computer once the Session exists. */
+  files: PickedFile[];
   readingImages: boolean;
   /** Who it is to (a `SessionChoice` key); null follows the last Session made. */
   toKey: string | null;
@@ -26,13 +29,13 @@ export interface SessionDraft {
   wsl: { machineKey: string; distribution: string } | null;
 }
 
-export const newSessionDraft = (): SessionDraft => ({ text: '', images: [], readingImages: false, toKey: null, name: '', goal: '', launch: null, wsl: null });
+export const newSessionDraft = (): SessionDraft => ({ text: '', images: [], files: [], readingImages: false, toKey: null, name: '', goal: '', launch: null, wsl: null });
 
 /** Whether leaving New would lose something the person wrote or attached, rather than only picks. */
 const written = (draft: SessionDraft) =>
-  [draft.text, draft.name, draft.goal].some(text => text.trim().length > 0) || draft.images.length > 0 || draft.readingImages || draft.behavior !== undefined;
+  [draft.text, draft.name, draft.goal].some(text => text.trim().length > 0) || draft.images.length > 0 || draft.files.length > 0 || draft.readingImages || draft.behavior !== undefined;
 
-/** What was typed, as it is kept with the composers' drafts for the next start of the app. Pictures and picks are not. */
+/** What was typed, as it is kept with the composers' drafts for the next start of the app. Pictures, files and picks are not. */
 const SAVED_WORDS = 'new-session';
 const savedWordsSchema = boundary.object({
   text: boundary.string, name: boundary.string, goal: boundary.string, behavior: boundary.optional(boundary.string),
@@ -175,7 +178,7 @@ useNewDrafts.subscribe(({ session, sending, restored, demo, problem, machineKey,
   // The demo keeps nothing.
   if (!restored || demo || useHostsStore.getState().demo) return;
   // On its way, it may be a Session already: an app that ends now doesn't offer it again. A create that failed saves it back.
-  const kept = !sending && written({ ...session, images: [], readingImages: false });
+  const kept = !sending && written({ ...session, images: [], files: [], readingImages: false });
   const { text, name, goal, behavior } = session;
   const words = { text, name, goal, behavior, machineKey: machineKey ?? shownKey ?? undefined, mayExistOn: problem?.unconfirmed ? problem.machineKey : undefined };
   composerDraftStore.update(SAVED_WORDS, kept ? JSON.stringify(words) : '');

@@ -12,6 +12,7 @@ vi.mock('../composer/composerDrafts', async () => {
 });
 vi.mock('@/auth/hostsStore', () => ({ useHostsStore: { getState: () => ({ demo: phone.demo, profiles: phone.computers.map(id => ({ id, label: `the ${id}` })) }) } }));
 
+import type { PickedFile } from '../upload/pickFiles';
 import { withAttempt } from './attempt';
 import { newBack, newSessionDraft, oneAtATime, savedBehavior, shownProblem, useNewDrafts } from './newDrafts';
 
@@ -36,6 +37,16 @@ describe('the Session being written', () => {
       drafts().left('a');
       expect(drafts()).toMatchObject({ session: change, machineKey: 'mini' });
     }
+  });
+
+  it('keeps attached files for the next New, and lets them go once sent', () => {
+    // SAFETY: the draft only holds the file.
+    const pdf = { name: 'spec.pdf' } as PickedFile;
+    write({ files: [pdf] });
+    drafts().left('a');
+    expect(drafts().session.files).toEqual([pdf]);
+    drafts().sent(drafts().session);
+    expect(drafts().session.files).toEqual([]);
   });
 
   it('drops picks alone when New closes', () => {

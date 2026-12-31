@@ -91,7 +91,7 @@ const box = ({ working = false, phase = 'idle' }: { working?: boolean; phase?: '
   };
   return createElement(ChatTabComposer, {
     agent: 'Claude', placeholder: '', disabled: false, pending: false, working, canStop: true, canAttach: true, canConfigure: true, marks: [], voice,
-    onDraft: () => undefined, onCaret: () => undefined, onAttach: () => undefined, onRemoveImage: () => undefined, onSettings: () => undefined, onSubmit: () => void phone.did.push('send'), onSetupVoice: () => undefined,
+    onDraft: () => undefined, onCaret: () => undefined, onAttach: () => undefined, onRemoveAttachment: () => undefined, onSettings: () => undefined, onSubmit: () => void phone.did.push('send'), onSetupVoice: () => undefined,
     onStop: () => void phone.did.push('stop'), onVoiceOptions: () => void phone.did.push('voice options'),
   });
 };

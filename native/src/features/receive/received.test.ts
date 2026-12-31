@@ -1,34 +1,54 @@
 import { describe, expect, it } from 'vitest';
 
-import { chatImagesFrom, isReceivedCopy, plainSharedText, sharedLabel } from './received';
+import type { PickedFile } from '../upload/pickFiles';
+import { chatAttachmentsFrom, isReceivedCopy, plainSharedText, sharedLabel } from './received';
 
-const png = { uri: 'file:///cache/pane-received/a/shot.png', name: 'shot.png', mimeType: 'image/png', size: 2048 };
+const file = (name: string, mimeType: string, size = 2048): PickedFile => ({ uri: `file:///cache/pane-received/a/${name}`, name, mimeType, size, md5: '', isImage: mimeType.startsWith('image/'), read: async () => '' });
+const png = file('shot.png', 'image/png');
+const MiB = 1024 * 1024;
 
-describe('chatImagesFrom', () => {
-  it('turns a received image into a draft image carrying its bytes', async () => {
-    const result = await chatImagesFrom([png], async uri => `bytes-of:${uri}`, 1700);
-    expect(result).toEqual({ images: [{ key: 'file:///cache/pane-received/a/shot.png-1700-0', uri: png.uri, mimeType: 'image/png', data: `bytes-of:${png.uri}` }] });
+describe('chatAttachmentsFrom', () => {
+  const all = { images: true, files: true };
+  const names = (files: readonly PickedFile[]) => files.map(({ name }) => name);
+
+  it('puts an image an agent reads in the message, carrying its bytes', async () => {
+    expect(await chatAttachmentsFrom([png], all, async uri => `bytes-of:${uri}`, 1700)).toEqual({
+      images: [{ key: 'file:///cache/pane-received/a/shot.png-1700-0', uri: png.uri, mimeType: 'image/png', data: `bytes-of:${png.uri}` }], files: [],
+    });
   });
 
-  it('leaves out a file an agent cannot read as an image and says which', async () => {
-    const pdf = { uri: 'file:///cache/pane-received/b/spec.pdf', name: 'spec.pdf', mimeType: 'application/pdf', size: 10 };
-    const result = await chatImagesFrom([pdf, png], async () => 'AAAA', 5);
-    expect(result.images.map(image => image.uri)).toEqual([png.uri]);
-    expect(result.problem).toBe('spec.pdf was not attached. Choose a PNG, JPEG, WebP or GIF image.');
+  it.each([
+    file('spec.pdf', 'application/pdf'), file('notes.txt', 'text/plain'), file('data.json', 'application/json'), file('site.zip', 'application/zip'), file('Makefile', 'application/octet-stream'),
+    file('clip.mov', 'video/quicktime'), file('IMG_1.HEIC', 'image/heic'), file('huge.png', 'image/png', 5 * MiB + 1), file('empty.png', 'image/png', 0),
+  ])('copies $name as a file, beside the images', async other => {
+    const sorted = await chatAttachmentsFrom([other, png], all, async () => 'AAAA');
+    expect(names(sorted.files)).toEqual([other.name]);
+    expect(sorted.images.map(image => image.uri)).toEqual([png.uri]);
+    expect(sorted.problem).toBeUndefined();
   });
 
-  it('leaves out an image over 5 MiB without reading it', async () => {
-    const reads: string[] = [];
-    const result = await chatImagesFrom([{ ...png, name: 'huge.png', size: 5 * 1024 * 1024 + 1 }], async uri => { reads.push(uri); return ''; });
-    expect(result).toEqual({ images: [], problem: 'huge.png was not attached. Choose an image smaller than 5 MiB.' });
-    expect(reads).toEqual([]);
+  it('keeps an image of exactly 5 MiB in the message', async () => {
+    expect((await chatAttachmentsFrom([file('full.png', 'image/png', 5 * MiB)], all, async () => 'AAAA')).images).toHaveLength(1);
+  });
+
+  it('copies images too for an agent that takes none, and says so where files can\'t be copied', async () => {
+    expect(names((await chatAttachmentsFrom([png], { images: false, files: true }, async () => 'AAAA')).files)).toEqual(['shot.png']);
+    expect(await chatAttachmentsFrom([png], { images: false, files: false }, async () => 'AAAA')).toEqual({ images: [], files: [], problem: 'shot.png was not attached. This agent can’t take images.' });
+  });
+
+  it('refuses the rest where files can\'t be copied, and keeps the images', async () => {
+    const imagesOnly = { images: true, files: false };
+    const pdf = await chatAttachmentsFrom([file('spec.pdf', 'application/pdf'), png], imagesOnly, async () => 'AAAA');
+    expect(pdf.images.map(image => image.uri)).toEqual([png.uri]);
+    expect(pdf).toMatchObject({ files: [], problem: 'spec.pdf was not attached. Choose a PNG, JPEG, WebP or GIF image.' });
+    expect(await chatAttachmentsFrom([file('huge.png', 'image/png', 5 * MiB + 1)], imagesOnly, async () => 'AAAA')).toEqual({ images: [], files: [], problem: 'huge.png was not attached. Choose an image smaller than 5 MiB.' });
   });
 
   it('says so when an image cannot be read, and keeps the others', async () => {
-    const other = { ...png, uri: 'file:///cache/pane-received/c/gone.png', name: 'gone.png' };
-    const result = await chatImagesFrom([other, png], async uri => { if (uri === other.uri) throw new Error('ENOENT'); return 'AAAA'; }, 1);
-    expect(result.images.map(image => image.uri)).toEqual([png.uri]);
-    expect(result.problem).toBe('gone.png was not attached. Pane could not read it: try again, or attach it with the + button.');
+    const gone = file('gone.png', 'image/png');
+    const sorted = await chatAttachmentsFrom([gone, png], all, async uri => { if (uri === gone.uri) throw new Error('ENOENT'); return 'AAAA'; });
+    expect(sorted.images.map(image => image.uri)).toEqual([png.uri]);
+    expect(sorted.problem).toBe('gone.png was not attached. Pane could not read it: try again, or attach it with the + button.');
   });
 });
 

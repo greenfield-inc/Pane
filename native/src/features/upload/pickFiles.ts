@@ -20,7 +20,7 @@ export async function pickFiles(source: AttachSource): Promise<PickedFile[]> {
   if (source === 'files') {
     const picked = await File.pickFileAsync({ multipleFiles: true });
     if (picked.canceled) return [];
-    return picked.result.map(file => toPickedFile(file.uri, file.name, file.type || 'application/octet-stream'));
+    return picked.result.map(file => toPickedFile(file.uri, file.name, file.type));
   }
   if (source === 'camera') {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
@@ -90,13 +90,13 @@ export function assetFile(asset: ImagePicker.ImagePickerAsset): PickedFile {
   );
 }
 
-/** A file on the phone, by its `file://` path, ready to upload. */
+/** A file on the phone, by its `file://` path, ready to upload. A type the phone doesn't know (`''`) goes as plain bytes. */
 export function toPickedFile(uri: string, name: string, mimeType: string): PickedFile {
   const file = new File(uri);
   return {
     uri,
     name,
-    mimeType,
+    mimeType: mimeType || 'application/octet-stream',
     size: file.size,
     md5: file.md5 ?? '',
     isImage: mimeType.startsWith('image/'),

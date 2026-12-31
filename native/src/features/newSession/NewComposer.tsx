@@ -12,7 +12,9 @@ import { insertAtSelection } from '../composer/insertText';
 import { useHardwareKeyboard } from '../composer/useHardwareKeyboard';
 import { Focusable } from '../controller/Focusable';
 import { ContentReceiver } from '../receive/ContentReceiver';
-import { IMAGES_ONLY } from '../receive/received';
+import { ANY_FILE, IMAGES_ONLY } from '../receive/received';
+import { FileChip } from '../upload/FileChip';
+import type { AttachSource, PickedFile } from '../upload/pickFiles';
 import type { ReceivedContent } from '../../../modules/pane-content';
 import { DictationKeys } from '../voice/DictationKeys';
 import { DictationMic, RecordingTime } from '../voice/DictationMic';
@@ -33,9 +35,13 @@ export interface NewComposerProps {
   onFinished: (message: boolean) => void;
   images: readonly ChatDraftImage[];
   onRemoveImage: (key: string) => void;
-  /** Images are still being read from the library. */
+  files: readonly PickedFile[];
+  onRemoveFile: (file: PickedFile) => void;
+  /** What was picked is still being read. */
   readingImages: boolean;
-  onAttach: () => void;
+  /** Any file can go with the message, not only images. */
+  takesFiles: boolean;
+  onAttach: (source: AttachSource) => void;
   onReceive: (content: ReceivedContent) => void;
   pinned: boolean;
   onPinned: (pinned: boolean) => void;
@@ -56,7 +62,7 @@ export interface NewComposerProps {
  * New Session's message box, in the chat composer's shape (ChatTabComposer.tsx draws that one, which
  * belongs to a running chat). An empty message is fine: the Session then waits for its first one.
  */
-export function NewComposer({ text, onText, onDictated, onDictating, finishing, onFinished, images, onRemoveImage, readingImages, onAttach, onReceive, pinned, onPinned, model, opensModel = false, onModel, busy, blocked, onSubmit }: NewComposerProps) {
+export function NewComposer({ text, onText, onDictated, onDictating, finishing, onFinished, images, onRemoveImage, files, onRemoveFile, readingImages, takesFiles, onAttach, onReceive, pinned, onPinned, model, opensModel = false, onModel, busy, blocked, onSubmit }: NewComposerProps) {
   const theme = useTheme();
   const { chat, colors } = theme;
   const autocorrect = useAutocorrectInputProps();
@@ -85,16 +91,20 @@ export function NewComposer({ text, onText, onDictated, onDictating, finishing, 
   const openPlus = () => showActionMenu({
     title: 'Add to this Session',
     actions: [
-      { label: 'Attach images', icon: { ios: 'photo', android: 'image' }, onPress: onAttach },
+      ...(takesFiles ? [
+        { label: 'Photos', icon: { ios: 'photo.on.rectangle', android: 'photo_library' }, onPress: () => onAttach('photos') },
+        { label: 'Camera', icon: { ios: 'camera', android: 'photo_camera' }, onPress: () => onAttach('camera') },
+        { label: 'Files', icon: { ios: 'folder', android: 'folder' }, onPress: () => onAttach('files') },
+      ] as const : [{ label: 'Attach images', icon: { ios: 'photo', android: 'image' }, onPress: () => onAttach('photos') }] as const),
       { label: pinned ? 'Don’t pin on start' : 'Pin on start', icon: { ios: pinned ? 'pin.slash' : 'pin', android: 'keep' }, onPress: () => onPinned(!pinned) },
     ],
   });
   return (
-    <ContentReceiver accepts={IMAGES_ONLY} enabled={!busy} radius={24} onReceive={onReceive}>
+    <ContentReceiver accepts={takesFiles ? ANY_FILE : IMAGES_ONLY} enabled={!busy} radius={24} onReceive={onReceive}>
       {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
       {voice.error ? <VoiceMessage testID="new-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}
       <View style={[styles.box, { backgroundColor: chat.card, borderColor: chat.border }]}>
-        {images.length > 0 || readingImages ? (
+        {images.length > 0 || files.length > 0 || readingImages ? (
           <ScrollView horizontal testID="new-images" keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbs}>
             {images.map((image, index) => (
               <View key={image.key} style={styles.thumb}>
@@ -104,6 +114,7 @@ export function NewComposer({ text, onText, onDictated, onDictating, finishing, 
                 </Pressable>
               </View>
             ))}
+            {files.map((file, index) => <FileChip key={`${file.uri}-${index}`} name={file.name} size={file.size} disabled={busy} onRemove={() => onRemoveFile(file)} />)}
             {readingImages ? <View testID="new-image-reading" style={[styles.thumbImage, styles.reading, { backgroundColor: chat.muted }]}><ActivityIndicator size="small" color={chat.mutedForeground} /></View> : null}
           </ScrollView>
         ) : null}
@@ -127,7 +138,7 @@ export function NewComposer({ text, onText, onDictated, onDictating, finishing, 
         <View style={styles.actions}>
           {recording ? <View style={styles.time}><RecordingTime startedAt={voice.startedAt} /></View> : (
             <Focusable enabled={!busy} onActivate={openPlus}>
-              <Pressable testID="new-plus" accessibilityRole="button" accessibilityLabel="Attach images or pin" disabled={busy} onPress={openPlus} android_ripple={ripple}
+              <Pressable testID="new-plus" accessibilityRole="button" accessibilityLabel={takesFiles ? 'Attach photos or files, or pin' : 'Attach images or pin'} disabled={busy} onPress={openPlus} android_ripple={ripple}
                 style={({ pressed }) => [styles.target, { opacity: busy ? 0.5 : pressedOpacity(pressed) }]}>
                 <Icon ios="plus" android="add" size={20} color={chat.foreground} />
               </Pressable>

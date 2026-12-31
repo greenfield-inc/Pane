@@ -35,8 +35,10 @@ export interface UploadTarget {
   card: string;
   box: string;
   paneId: string;
+  /** The file keeps its own name on the host, in a folder of its own (a chat attachment). */
+  keepName?: boolean;
   /** Called for each file as it starts. Its `land` gets the path; `end` says none will come; `again` is a Retry. */
-  start: () => FileLanding;
+  start: (file: PickedFile) => FileLanding;
 }
 
 interface FileLanding {
@@ -88,6 +90,7 @@ export function useUploads() {
         file: job.file,
         sessionId: job.target.paneId,
         uploadId: id,
+        keepName: job.target.keepName,
         signal: job.controller.signal,
         wait: (ms, signal) => new Promise<void>(resolve => {
           const timer = setTimeout(done, ms);
@@ -106,6 +109,8 @@ export function useUploads() {
           paused: progress.retrying && Date.now() - progress.lastProgressAt >= PAUSED_AFTER_MS,
         }),
       });
+      // Cancelled as the last answer came in.
+      if (job.controller.signal.aborted) return;
       update(id, { state: 'done', receivedBytes: job.file.size, paused: false });
       job.landing.land(path);
       setTimeout(() => remove(id), DONE_VISIBLE_MS);
@@ -137,7 +142,7 @@ export function useUploads() {
   const attachFiles = (files: readonly PickedFile[], target: UploadTarget) => {
     for (const file of files) {
       const id = createUploadId();
-      jobs.current.set(id, { file, controller: new AbortController(), nudge: null, target, landing: target.start() });
+      jobs.current.set(id, { file, controller: new AbortController(), nudge: null, target, landing: target.start(file) });
       setReceipts(current => [...current, {
         id,
         name: file.name,

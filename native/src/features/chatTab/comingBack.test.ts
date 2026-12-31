@@ -96,6 +96,7 @@ vi.mock('@/features/demo/demoHost', () => ({ isDemoProfile: () => false }));
 vi.mock('@/features/upload/UploadReceipts', () => ({ UploadReceipts: Nothing }));
 vi.mock('@/features/receive/ContentReceiver', () => ({ ContentReceiver: Children }));
 vi.mock('@/features/receive/received', () => ({ IMAGES_ONLY: [] }));
+vi.mock('@/features/upload/pickFiles', () => ({}));
 vi.mock('@/features/receive/useTakeShare', () => ({ useTakeShare: () => undefined }));
 vi.mock('../../../modules/pane-menu', () => ({ nativeMenus: false }));
 vi.mock('./ChatCommandList', () => ({ ChatCommandList: Nothing }));
@@ -103,7 +104,7 @@ vi.mock('./ChatTabComposer', () => ({ ChatTabComposer: Nothing }));
 vi.mock('./ChatTabSettings', () => ({ ChatTabSettings: Nothing, settingsSheetGroups: () => [] }));
 vi.mock('./MessageTextSheet', () => ({ MessageTextSheet: Nothing }));
 vi.mock('./pickChatImages', () => ({}));
-vi.mock('./chatThread', () => ({ restorableAttachments: () => [] }));
+vi.mock('./chatThread', () => ({ chatFileAttachment: () => undefined, chatImageAttachment: () => undefined, restorableAttachments: () => [] }));
 vi.mock('./chatDraftFiles', () => ({ chatDrafts: { takePhotos: () => [], keepPhotos: () => undefined } }));
 vi.mock('./useChatTab', () => ({
   useChatAgents: () => undefined,

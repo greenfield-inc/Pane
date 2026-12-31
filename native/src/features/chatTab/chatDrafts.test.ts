@@ -335,10 +335,11 @@ it('brings back a first message New couldn’t send, after text already in the b
   const { client } = computer();
   const viewer = files.launch().viewer('mac', 'chat', client);
   viewer.setDraft('typed here');
-  addToChatDraft('chat', { text: 'fix the login', images: [] });
-  expect(takeChatDraftAddition(viewer, 'chat')).toEqual({ draft: 'typed here fix the login ', images: [] });
+  const [copied, unsent] = [{ name: 'spec.pdf', mimeType: 'application/pdf', size: 1, path: '/files/spec.pdf' }, { name: 'site.zip', mimeType: 'application/zip', size: 1, md5: '', uri: 'file:///site.zip', isImage: false, read: async () => '' }];
+  addToChatDraft('chat', { text: 'fix the login', images: [], files: [copied], uploads: [unsent] });
+  expect(takeChatDraftAddition(viewer, 'chat')).toEqual({ draft: 'typed here fix the login ', images: [], files: [copied], uploads: [unsent] });
   // Taken once: the next look adds nothing.
-  expect(takeChatDraftAddition(viewer, 'chat')).toEqual({ images: [] });
+  expect(takeChatDraftAddition(viewer, 'chat')).toEqual({ images: [], files: [], uploads: [] });
   vi.advanceTimersByTime(200);
   expect(files.launch().viewer('mac', 'chat', client).snapshot().draft).toBe('typed here fix the login ');
 });
@@ -347,5 +348,5 @@ it('says when the box should open for typing, as Ask about a file wants', () => 
   const { client } = computer();
   const viewer = phone().launch().viewer('mac', 'chat', client);
   addToChatDraft('chat', { text: 'plan.html', images: [], focus: true });
-  expect(takeChatDraftAddition(viewer, 'chat')).toEqual({ draft: 'plan.html ', images: [], focus: true });
+  expect(takeChatDraftAddition(viewer, 'chat')).toMatchObject({ draft: 'plan.html ', focus: true });
 });

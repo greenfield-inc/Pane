@@ -15,8 +15,8 @@ const SOURCES: { source: AttachSource; label: string; ios: SFSymbol; android: An
   { source: 'files', label: 'Files', ios: 'folder', android: 'folder' },
 ];
 
-/** Photos, Camera or Files. Each picked file is copied to the host and its path goes into the draft. */
-export function AttachSheet({ visible, onClose, onPick }: { visible: boolean; onClose: () => void; onPick: (source: AttachSource) => void }) {
+/** Photos, Camera or Files. `note` says what becomes of a picked file; by default its path goes into the draft. */
+export function AttachSheet({ visible, onClose, onPick, note = 'Each file\'s host path goes into your message.' }: { visible: boolean; onClose: () => void; onPick: (source: AttachSource) => void; note?: string }) {
   const theme = useTheme();
   const { colors } = theme;
   const { profile } = useDaemon();
@@ -50,7 +50,7 @@ export function AttachSheet({ visible, onClose, onPick }: { visible: boolean; on
         ))}
       </View>
       <Text variant="footnote" tone="muted" style={styles.note}>
-        Any file type and size, several at once. Each file's host path goes into your message.
+        {`Any file type and size, several at once. ${note}`}
       </Text>
     </ComposerSheet>
   );

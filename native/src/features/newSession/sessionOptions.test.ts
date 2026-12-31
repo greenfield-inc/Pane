@@ -13,11 +13,18 @@ const machine: SessionMachine = {
 };
 const options = (change: Partial<SessionMachine> = {}, rest = {}) =>
   sessionOptions({ machine: { ...machine, ...change }, toKey: null, wslDistribution: '', launchCommand: null, hasMessage: false, ...rest });
-const blocked = (made: ReturnType<typeof options>, has: { hasImages?: boolean; hasText?: boolean }) => createBlockedReason({
+const blocked = (made: ReturnType<typeof options>, has: { hasImages?: boolean; hasFiles?: boolean; hasText?: boolean }) => createBlockedReason({
   machineUnavailable: undefined, readingImages: false, hasImages: false, hasText: false, ...has, to: made.to, launch: made.launch, target: made.target,
 });
 
 describe('New Session on the phone', () => {
+  it('takes files where the Session opens in a chat, and holds Create where it runs in a terminal', () => {
+    const files = { hasFiles: true, hasText: true };
+    expect(blocked(options({}, { hasMessage: true }), files)).toBeUndefined();
+    expect(blocked(options({ agents: { agents: ['pi'], defaultAgent: 'pi' } }, { hasMessage: true }), files)).toContain('takes no files');
+    expect(blocked(options({ runtimes: { data: { distributions: [], promptAtLaunch: true, chatTabs: false } } }, { hasMessage: true }), files)).toMatch(/^Files go to a chat tab/);
+  });
+
   it('lists that computer\'s agents and profiles, starting with its default agent', () => {
     expect(options().choices.map(choice => choice.key)).toEqual(['agent:claude', 'agent:codex', 'profile:acme/writer', 'other:cursor']);
     expect(options().to?.key).toBe('agent:codex');

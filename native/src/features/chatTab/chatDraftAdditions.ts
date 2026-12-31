@@ -1,26 +1,35 @@
 import type { ChatTabViewer } from '@shared/chatTabViewer';
 
 import { insertAtSelection } from '../composer/insertText';
-import type { ChatDraftImage } from './chatComposer';
+import type { PickedFile } from '../upload/pickFiles';
+import type { ChatDraftFile, ChatDraftImage } from './chatComposer';
 
 /** What another screen adds to a chat's unsent draft. */
 export interface ChatDraftAddition {
   /** A first message that couldn't be sent (New Session). */
   text?: string;
   images: ChatDraftImage[];
+  /** Files already copied to the chat's computer. */
+  files?: ChatDraftFile[];
+  /** Files still on the phone, for the chat's screen to copy. */
+  uploads?: PickedFile[];
   /** Open the keyboard on the box, for the person to go on typing (Ask about a file). */
   focus?: boolean;
 }
 
-/** Text and images other screens (the device tab's Screenshot to chat, New Session) added to a chat, waiting for its composer. */
+/** What other screens (the device tab's Screenshot to chat, New Session) and finished uploads added to a chat, waiting for its composer. */
 const waiting = new Map<string, ChatDraftAddition>();
 const listeners = new Set<() => void>();
 
 /** Adds to a chat's unsent draft: its composer takes it when shown, now or later. */
-export function addToChatDraft(chatPanelId: string, { text, images, focus }: ChatDraftAddition): void {
+export function addToChatDraft(chatPanelId: string, { text, images, files = [], uploads = [], focus }: ChatDraftAddition): void {
   const before = waiting.get(chatPanelId);
   const words = [before?.text, text].filter(Boolean).join('\n');
-  waiting.set(chatPanelId, { ...(words ? { text: words } : null), images: [...(before?.images ?? []), ...images], ...(focus || before?.focus ? { focus: true } : null) });
+  waiting.set(chatPanelId, {
+    ...(words ? { text: words } : null), images: [...(before?.images ?? []), ...images],
+    files: [...(before?.files ?? []), ...files], uploads: [...(before?.uploads ?? []), ...uploads],
+    ...(focus || before?.focus ? { focus: true } : null),
+  });
   for (const listener of listeners) listener();
 }
 
@@ -30,15 +39,15 @@ export function addChatImage(chatPanelId: string, image: ChatDraftImage): void {
 
 /**
  * Takes what waits for `chatPanelId`. Its text goes to the end of the viewer's draft, which is saved
- * on the phone; the composer still has to show that `draft`, and take the images.
+ * on the phone; the composer still has to show that `draft`, and take the images and files.
  */
-export function takeChatDraftAddition(viewer: Pick<ChatTabViewer, 'snapshot' | 'setDraft'>, chatPanelId: string): { draft?: string; images: ChatDraftImage[]; focus?: boolean } {
-  const { text, images, focus } = waiting.get(chatPanelId) ?? { images: [] };
+export function takeChatDraftAddition(viewer: Pick<ChatTabViewer, 'snapshot' | 'setDraft'>, chatPanelId: string): { draft?: string } & Required<Pick<ChatDraftAddition, 'images' | 'files' | 'uploads'>> & Pick<ChatDraftAddition, 'focus'> {
+  const { text, images, files = [], uploads = [], focus } = waiting.get(chatPanelId) ?? { images: [] };
   waiting.delete(chatPanelId);
-  if (!text) return { images, focus };
+  if (!text) return { images, files, uploads, focus };
   const draft = insertAtSelection(viewer.snapshot().draft, null, text).text;
   viewer.setDraft(draft);
-  return { draft, images, focus };
+  return { draft, images, files, uploads, focus };
 }
 
 /** Calls `listener` whenever something is added; returns the unsubscribe. */

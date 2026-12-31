@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { queuedLabel } from './chatComposer';
-import { attachmentPreview, chatImageAdapter, chatImageAttachment, chatSendFromComposer, composedText, restorableAttachments } from './chatThread';
+import { attachmentPreview, attachmentSize, chatFileAttachment, chatImageAttachment, chatSendFromComposer, composedText, restorableAttachments } from './chatThread';
 
 const picked = { key: 'asset-1', uri: 'file:///photos/IMG_1.jpg', mimeType: 'image/jpeg', data: 'AAAA' };
 
@@ -18,9 +18,6 @@ describe('chatImageAttachment', () => {
     const attachment = chatImageAttachment(picked);
     expect(attachment).toEqual({ id: 'asset-1', type: 'image', name: 'IMG_1.jpg', contentType: 'image/jpeg', content: [{ type: 'image', image: 'data:image/jpeg;base64,AAAA' }] });
     expect(attachmentPreview(attachment)).toBe('data:image/jpeg;base64,AAAA');
-  });
-  it('is one of the types the runtime adapter accepts', () => {
-    expect(chatImageAdapter.accept.split(',')).toEqual(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
   });
 });
 
@@ -43,6 +40,30 @@ describe('chatSendFromComposer', () => {
     const message = composed('look', [picked]);
     message.attachments[0].content = [{ type: 'image', image: 'file:///photos/IMG_1.heic' }];
     expect(() => chatSendFromComposer('op-5', message)).toThrow('An attached image could not be read. Remove it and attach it again.');
+  });
+});
+
+describe('a file attached to a message', () => {
+  const pdf = { name: 'spec.pdf', mimeType: 'application/pdf', size: 2048, path: '/panes/files/1/spec.pdf' };
+  const zip = { name: 'site.zip', mimeType: 'application/zip', size: 0, path: '/panes/files/2/site.zip' };
+  const files = (...attached: typeof pdf[]) => attached.map(file => ({ ...chatFileAttachment(file), id: file.path, type: 'file', status: { type: 'complete' as const } }));
+
+  it('sends its path under the text, beside the images', () => {
+    const message = composed('look', [picked]);
+    expect(chatSendFromComposer('op-6', { ...message, attachments: [...files(pdf), ...message.attachments, ...files(zip)] })).toEqual({
+      operationId: 'op-6', text: 'look\n/panes/files/1/spec.pdf\n/panes/files/2/site.zip', images: [{ mimeType: 'image/jpeg', data: 'AAAA' }],
+    });
+  });
+  it('sends alone, as its path', () => {
+    expect(chatSendFromComposer('op-7', { ...composed(' '), attachments: files(pdf) })).toEqual({ operationId: 'op-7', text: '/panes/files/1/spec.pdf' });
+  });
+  it('is not part of what was typed, and comes back whole when the message can\'t go', () => {
+    const message = { ...composed('look'), attachments: files(pdf) };
+    expect(composedText(message)).toBe('look');
+    const [back] = restorableAttachments(message);
+    expect(back).toMatchObject({ type: 'file', name: 'spec.pdf' });
+    expect(attachmentSize(back)).toBe(2048);
+    expect(attachmentPreview(back)).toBeUndefined();
   });
 });
 

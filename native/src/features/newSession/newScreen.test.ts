@@ -10,6 +10,7 @@ import { drawn, drawTouchable, finger } from '@/testing/touch';
 
 import type { ListRowProps } from '@/ui/ListRow';
 
+import type { PickedFile } from '../upload/pickFiles';
 import type { NewComposerProps } from './NewComposer';
 import type { PickerSheetProps } from './PickerSheet';
 
@@ -25,6 +26,8 @@ const phone = vi.hoisted(() => ({
   insets: {} as object, screen: {} as ViewStyle,
   /** The words of an unsent Session in the phone's file. */
   kept: '',
+  /** What the phone's own pickers answer. */
+  picks: [] as PickedFile[],
   /** A sheet's list: its height, and what scrolls at its end. */
   list: {} as { height?: number; below?: ViewProps },
   /** Every line of text New drew, and the style each was last drawn with. */
@@ -99,7 +102,9 @@ vi.mock('@/features/panes/PaneKit', () => ({ Notice: () => null }));
 vi.mock('@/features/sessions/hooks', () => ({ useSessions: () => ({}), sessionsUnavailable: () => false }));
 vi.mock('../chatTab/chatDraftAdditions', () => ({ addToChatDraft: () => undefined }));
 vi.mock('../chatTab/pickChatImages', () => ({}));
-vi.mock('../receive/received', () => ({}));
+vi.mock('../demo/demoHost', () => ({ isDemoProfile: () => false }));
+vi.mock('../receive/discard', () => ({ discardReceived: () => undefined }));
+vi.mock('../upload/pickFiles', () => ({ pickFiles: async () => phone.picks }));
 vi.mock('../composer/ComposerSheet', () => ({ ComposerSheet: ({ visible, children }: { visible: boolean; children: ReactNode }) => (visible ? children : null) }));
 vi.mock('../home/homeSessions', () => ({ rowTime: () => 'now' }));
 vi.mock('./ProfileAvatar', () => ({ ProfileAvatar: () => null }));
@@ -176,6 +181,26 @@ it('leaves the window\'s sides to the frame around it, which keeps clear of the 
   phone.insets = {};
   expect(phone.screen).toMatchObject({ paddingTop: 50 });
   expect([phone.screen.paddingLeft, phone.screen.paddingRight]).toEqual([undefined, undefined]);
+});
+
+it('copies attached files to the Session it made, and sends their paths with the message', async () => {
+  const file = (name: string): PickedFile => ({ uri: `file:///${name}`, name, mimeType: 'application/pdf', size: 3, md5: '', isImage: false, read: async () => 'AAAA' });
+  phone.picks = [file('spec.pdf'), file('plan.pdf')];
+  Object.assign(phone.reads, { 'terminal:upload-start': { receivedBytes: 0 }, 'terminal:upload-chunk': { receivedBytes: 3 }, 'terminal:upload-commit': { filePath: '/files/1/spec.pdf' } });
+  open('session');
+  composer().onText('Build this');
+  composer().onAttach('files');
+  await settle();
+  expect(composer().files.map(({ name }) => name)).toEqual(['spec.pdf', 'plan.pdf']);
+  composer().onRemoveFile(composer().files[1]);
+  await settle();
+  finger('new-session-create', tap);
+  await settle();
+  const [create] = sent('orchestration-sessions:create');
+  expect(create.args[0]).not.toHaveProperty('openingPrompt');
+  create.answer({ session: { id: 's1' }, panel: { id: 'chat-1', type: 'chat', sessionId: 'pane-1' } });
+  await settle();
+  expect(sent('chat-tab:send').map(({ args }) => args)).toEqual([['chat-1', expect.objectContaining({ text: 'Build this\n/files/1/spec.pdf' })]]);
 });
 
 it('starts a Session in the group New was opened from', async () => {

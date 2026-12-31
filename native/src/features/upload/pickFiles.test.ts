@@ -2,6 +2,9 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 const phone = vi.hoisted(() => ({
   picked: [] as Record<string, unknown>[],
+  /** What the document picker answers. */
+  documents: { canceled: true, result: null } as { canceled: boolean; result: { uri: string; name: string; type: string }[] | null },
+  cameraAllowed: true,
   converted: [] as string[],
   undecodable: false,
   released: [] as string[],
@@ -9,7 +12,9 @@ const phone = vi.hoisted(() => ({
 
 vi.mock('expo-image-picker', () => ({
   UIImagePickerPreferredAssetRepresentationMode: { Automatic: 'automatic', Compatible: 'compatible', Current: 'current' },
-  launchImageLibraryAsync: () => Promise.resolve({ canceled: false, assets: phone.picked }),
+  launchImageLibraryAsync: () => Promise.resolve(phone.picked.length ? { canceled: false, assets: phone.picked } : { canceled: true, assets: null }),
+  requestCameraPermissionsAsync: () => Promise.resolve({ granted: phone.cameraAllowed }),
+  launchCameraAsync: () => Promise.resolve({ canceled: false, assets: [{ uri: 'file:///camera/1.jpg', mimeType: 'image/jpeg', type: 'image' }] }),
 }));
 vi.mock('expo-image-manipulator', () => ({
   SaveFormat: { JPEG: 'jpeg' },
@@ -29,6 +34,7 @@ vi.mock('expo-image-manipulator', () => ({
 }));
 vi.mock('expo-file-system', () => ({
   File: class {
+    static pickFileAsync = () => Promise.resolve(phone.documents);
     size = 1000;
     md5 = 'md5';
     constructor(readonly uri: string) {}
@@ -63,13 +69,13 @@ it('attaches a HEIC photo as a JPEG and leaves videos and PNGs as picked', async
 });
 
 it('puts a 12 MB HEIC photo in a chat message as its JPEG, sized by the JPEG', async () => {
-  const picked = await pickChatImages({ videos: true });
+  phone.picked = [heic, png];
+  const picked = await pickChatImages();
   expect(picked.problem).toBeUndefined();
   expect(picked.images.map(image => [image.uri, image.mimeType])).toEqual([
     ['file:///cache/converted.jpg', 'image/jpeg'],
     ['file:///picker/shot.png', 'image/png'],
   ]);
-  expect(picked.videos?.map(file => file.name)).toEqual(['IMG_4821.MOV']);
 });
 
 it('sends a photo that will not convert as picked, keeping the rest of the pick', async () => {
@@ -80,4 +86,35 @@ it('sends a photo that will not convert as picked, keeping the rest of the pick'
     ['IMG_4823.HEIC', 'image/heic'],
     ['shot.png', 'image/png'],
   ]);
+});
+
+it('takes any document under its own name, one of a type the phone does not know as plain bytes', async () => {
+  phone.documents = { canceled: false, result: [
+    { uri: 'file:///docs/spec.pdf', name: 'spec.pdf', type: 'application/pdf' },
+    { uri: 'file:///docs/notes.txt', name: 'notes.txt', type: 'text/plain' },
+    { uri: 'file:///docs/data.json', name: 'data.json', type: 'application/json' },
+    { uri: 'file:///docs/site.zip', name: 'site.zip', type: 'application/zip' },
+    { uri: 'file:///docs/Makefile', name: 'Makefile', type: '' },
+  ] };
+  expect((await pickFiles('files')).map(file => [file.name, file.mimeType, file.isImage])).toEqual([
+    ['spec.pdf', 'application/pdf', false],
+    ['notes.txt', 'text/plain', false],
+    ['data.json', 'application/json', false],
+    ['site.zip', 'application/zip', false],
+    ['Makefile', 'application/octet-stream', false],
+  ]);
+});
+
+it('resolves to nothing when the person cancels', async () => {
+  phone.documents = { canceled: true, result: null };
+  phone.picked = [];
+  expect(await pickFiles('files')).toEqual([]);
+  expect(await pickFiles('photos')).toEqual([]);
+});
+
+it('takes a photo with the camera, or says how to allow it', async () => {
+  phone.cameraAllowed = true;
+  expect((await pickFiles('camera')).map(file => [file.name, file.mimeType])).toEqual([['1.jpg', 'image/jpeg']]);
+  phone.cameraAllowed = false;
+  await expect(pickFiles('camera')).rejects.toThrow('Allow camera access in Settings');
 });

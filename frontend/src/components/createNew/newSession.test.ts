@@ -59,7 +59,7 @@ describe('what holds Create', () => {
   const base = { machineUnavailable: undefined, readingImages: false, hasImages: false, hasText: false, to: choices[0], launch: {}, target };
   it('names the machine first, then images still being read', () => {
     expect(createBlockedReason({ ...base, machineUnavailable: 'Mac mini is offline.', readingImages: true })).toBe('Mac mini is offline.');
-    expect(createBlockedReason({ ...base, readingImages: true })).toBe('Reading the attached images…');
+    expect(createBlockedReason({ ...base, readingImages: true })).toBe('Reading the attachments…');
   });
   it('allows an empty message, and holds one a custom resume can\'t take', () => {
     expect(createBlockedReason(base)).toBeUndefined();

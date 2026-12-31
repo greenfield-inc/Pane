@@ -16,6 +16,19 @@ export interface ChatDraftImage {
   data: string;
 }
 
+/** A file on the chat's computer, attached to the draft: the message carries its path. */
+export interface ChatDraftFile {
+  name: string;
+  mimeType: string;
+  size: number;
+  path: string;
+}
+
+/** The message's text with the paths of its files under it, as the desktop sends them. */
+export function textWithPaths(text: string, paths: readonly string[]): string {
+  return [text.trim() ? text : '', ...paths].filter(Boolean).join('\n');
+}
+
 /** Why an image can't be attached, or undefined when it can. */
 export function chatImageProblem(image: { mimeType: string; size: number }): string | undefined {
   if (!(CHAT_IMAGE_TYPES as readonly string[]).includes(image.mimeType)) return 'Choose a PNG, JPEG, WebP or GIF image.';

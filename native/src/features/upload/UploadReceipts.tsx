@@ -13,19 +13,21 @@ export interface UploadReceiptsProps {
   receipts: readonly UploadReceipt[];
   onCancel: (id: string) => void;
   onRetry: (id: string) => void;
+  /** What a finished upload says it did with the file. */
+  landed?: string;
 }
 
 /** One line per upload above the input: progress the host has confirmed, then done, paused or failed. */
-export function UploadReceipts({ receipts, onCancel, onRetry }: UploadReceiptsProps) {
+export function UploadReceipts({ receipts, onCancel, onRetry, landed = 'Path inserted at the cursor' }: UploadReceiptsProps) {
   if (receipts.length === 0) return null;
   return (
     <View style={styles.list} testID="upload-receipts">
-      {receipts.map(receipt => <Receipt key={receipt.id} receipt={receipt} onCancel={onCancel} onRetry={onRetry} />)}
+      {receipts.map(receipt => <Receipt key={receipt.id} receipt={receipt} onCancel={onCancel} onRetry={onRetry} landed={landed} />)}
     </View>
   );
 }
 
-function Receipt({ receipt, onCancel, onRetry }: { receipt: UploadReceipt; onCancel: (id: string) => void; onRetry: (id: string) => void }) {
+function Receipt({ receipt, onCancel, onRetry, landed }: { receipt: UploadReceipt } & Required<Omit<UploadReceiptsProps, 'receipts'>>) {
   const theme = useTheme();
   const { colors } = theme;
   const { profile } = useDaemon();
@@ -59,7 +61,7 @@ function Receipt({ receipt, onCancel, onRetry }: { receipt: UploadReceipt; onCan
           {receipt.state === 'done' ? <Text variant="footnote" tone="muted">{` · ${detail}`}</Text> : null}
         </Text>
         {receipt.state === 'done' ? (
-          <Text variant="footnote" tone="muted">Path inserted at the cursor</Text>
+          <Text variant="footnote" tone="muted">{landed}</Text>
         ) : (
           <Text variant="footnote" tone={receipt.state === 'failed' ? 'danger' : 'muted'} numberOfLines={receipt.state === 'failed' ? 2 : 1}>{detail}</Text>
         )}

@@ -508,7 +508,7 @@ composer marks it in amber like a mode that never asks.
   and their names. Pane groups them by ACP category (`mode`, `model`,
   `thought_level`) or by id when the agent sends no category.
   Narrow panels shorten the labels, then show just the icons. The model
-  button still opens all settings. The phone app keeps its photo picker,
+  button still opens all settings. The phone app keeps its attach sheet,
   permission warning, model and effort sheet, mic and send button.
 - On desktop the **mic** beside Send dictates into the box with this computer's
   voice keys (Settings › Integrations), as the phone app's mic does. While it listens the words heard
@@ -627,7 +627,7 @@ composer marks it in amber like a mode that never asks.
   draft's chip picks it up again when you come back (or takes the path of a copy
   that finished meanwhile). Closing the chat tab stops its copies. The host refuses a file only when it would leave less free space than
   Machine health's critical level. Every refusal says why, and nothing is attached for it.
-  The phone app's paperclip opens its photo picker.
+  The phone app's **+** opens Photos, Camera and Files, and treats what is picked the same way.
 - **Pictures in a sent message**, on the desktop and the phone: one is shown whole,
   several as equal square thumbnails in rows that wrap (`shared/chatPictures.ts`). Pressing
   one opens the approvals' picture viewer, over the chat on the desktop and over the whole

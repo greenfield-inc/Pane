@@ -3,11 +3,11 @@ import type { AppendMessage, Attachment, AttachmentAdapter, CreateAttachment } f
 import type { AgentChatMessage } from '@shared/types/agentChat';
 import type { ChatTabSend } from '@shared/types/chatTab';
 
-import { CHAT_IMAGE_TYPES, chatSendRequest, type ChatDraftImage } from './chatComposer';
+import { chatSendRequest, textWithPaths, type ChatDraftFile, type ChatDraftImage } from './chatComposer';
 
 /**
  * The bridge between a chat and assistant-ui's external-store runtime. The host owns the
- * conversation; the runtime only owns the composer (text and attached images) until a
+ * conversation; the runtime only owns the composer (text and attachments) until a
  * message is confirmed.
  */
 
@@ -22,6 +22,19 @@ export function chatImageAttachment(image: ChatDraftImage): CreateAttachment {
   };
 }
 
+const FILE_SIZE = 'size';
+
+/** A file already on the chat's computer as a ready composer attachment: its path travels with the message. */
+export function chatFileAttachment({ name, mimeType, size, path }: ChatDraftFile): CreateAttachment {
+  return { id: path, type: 'file', name, contentType: mimeType, content: [{ type: 'text', text: path }, { type: 'data', name: FILE_SIZE, data: size }] };
+}
+
+/** A file attachment's size in bytes. */
+export function attachmentSize(attachment: Pick<Attachment, 'content'>): number | undefined {
+  for (const part of attachment.content ?? []) if (part.type === 'data' && part.name === FILE_SIZE && typeof part.data === 'number') return part.data;
+  return undefined;
+}
+
 /** The image a composer attachment shows as its thumbnail. */
 export function attachmentPreview(attachment: Pick<Attachment, 'content'>): string | undefined {
   for (const part of attachment.content ?? []) if (part.type === 'image') return part.image;
@@ -29,39 +42,40 @@ export function attachmentPreview(attachment: Pick<Attachment, 'content'>): stri
 }
 
 /**
- * The runtime's attachment adapter. React Native has no File: the photo picker adds
- * ready attachments (chatImageAttachment), so this only declares the accepted types,
- * which the runtime checks on every attachment added.
+ * The runtime's attachment adapter. React Native has no File: the screen adds ready
+ * attachments (chatImageAttachment, chatFileAttachment) and refuses what the chat can't
+ * take in Pane's own words, so this accepts every type.
  */
-export const chatImageAdapter: AttachmentAdapter = {
-  accept: CHAT_IMAGE_TYPES.join(','),
-  add: () => Promise.reject(new Error('Attach an image with the + button.')),
+export const chatAttachmentAdapter: AttachmentAdapter = {
+  accept: '*',
+  add: () => Promise.reject(new Error('Attach it with the + button.')),
   remove: () => Promise.resolve(),
-  send: () => Promise.reject(new Error('Attach an image with the + button.')),
+  send: () => Promise.reject(new Error('Attach it with the + button.')),
 };
 
 type ComposedMessage = Pick<AppendMessage, 'content' | 'attachments'>;
 
 const DATA_URL = /^data:(image\/(?:png|jpeg|webp|gif));base64,(.+)$/s;
 
-/** The text the composer sent, as one string. */
+/** The text typed in the composer, without its files' paths, as one string. */
 export function composedText(message: ComposedMessage): string {
   return message.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n');
 }
 
 /**
  * The host request for a message the composer sent, or undefined when it holds
- * neither text nor an image. Throws when an attached image cannot be read.
+ * nothing. A file's path goes under the text. Throws when an attached image cannot be read.
  */
 export function chatSendFromComposer(operationId: string, message: ComposedMessage): ChatTabSend | undefined {
-  const parts = [...message.content, ...(message.attachments ?? []).flatMap(attachment => attachment.content ?? [])];
+  const attached = (message.attachments ?? []).flatMap(attachment => attachment.content ?? []);
+  const parts = [...message.content, ...attached];
   const images = parts.flatMap(part => {
     if (part.type !== 'image') return [];
     const match = DATA_URL.exec(part.image);
     if (!match) throw new Error('An attached image could not be read. Remove it and attach it again.');
     return [{ mimeType: match[1], data: match[2] }];
   });
-  return chatSendRequest(operationId, composedText(message), images);
+  return chatSendRequest(operationId, textWithPaths(composedText(message), attached.flatMap(part => part.type === 'text' ? [part.text] : [])), images);
 }
 
 /** The attachments to put back in a composer: one that detached them for a message that can't be sent, or a new one for the same chat. */
