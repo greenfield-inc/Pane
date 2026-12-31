@@ -164,7 +164,11 @@ function decodeSavedEntries(entries: JsonValue[]): JournalEntry[] {
 }
 
 function truncateLog(file: string, bytes: number): void {
-  try { fs.truncateSync(file, bytes); } catch { /* Another Pane deleted it, or nothing was appended. */ }
+  try {
+    // Unlike truncateSync, this asks for no read access, which a program holding the file open may refuse.
+    const opened = fs.openSync(file, fs.constants.O_WRONLY);
+    try { fs.ftruncateSync(opened, bytes); } finally { fs.closeSync(opened); }
+  } catch { /* Another Pane deleted it, or nothing was appended. */ }
 }
 
 /** What a snapshot naming this log starts with. No two snapshots share an id, so this tells them apart. */
@@ -363,8 +367,8 @@ export class WorkspaceJournal implements PaneEventSink {
     const text = `${JSON.stringify(line)}\n`;
     try {
       if ((fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0) !== log.bytes) return false;
-      // Only the first line may create the log, so a moved one fails. Truncating needs read access, so ask for it here.
-      const opened = fs.openSync(file, log.bytes ? fs.constants.O_RDWR | fs.constants.O_APPEND : 'a', 0o600);
+      // Only the first line may create the log, so a moved one fails. Write-only: on Windows, read access made this about 50 times slower.
+      const opened = fs.openSync(file, log.bytes ? fs.constants.O_WRONLY | fs.constants.O_APPEND : 'a', 0o600);
       try { fs.writeFileSync(opened, text); } finally { fs.closeSync(opened); }
       // Checked after the append: if another Pane replaced the snapshot by now, nobody will read this line.
       if (readSnapshotStart(filePath) !== snapshotStart(log.id)) return false;

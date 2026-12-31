@@ -256,7 +256,7 @@ describe('the log beside the snapshot', () => {
     interface Action { pane?: Pane; closing?: boolean; next?: Saved; fault?: 'error' | 'crash' | 'disk full' | 'snapshot locked'; faultAt: number; interruptions: number; crashed?: boolean; failed?: boolean }
     const capacity = 12;
     const read = (journal: WorkspaceJournal): Saved => ({ epoch: journal.epoch, head: Number(journal.githubState.head ?? 0), ...contents(journal) });
-    const operations = ['statSync', 'mkdirSync', 'readdirSync', 'readFileSync', 'writeFileSync', 'openSync', 'readSync', 'closeSync', 'existsSync', 'renameSync', 'unlinkSync', 'rmSync', 'truncateSync'] as const;
+    const operations = ['statSync', 'mkdirSync', 'readdirSync', 'readFileSync', 'writeFileSync', 'openSync', 'readSync', 'closeSync', 'existsSync', 'renameSync', 'unlinkSync', 'rmSync', 'ftruncateSync'] as const;
     const real = Object.fromEntries(operations.map(name => [name, fs[name]]));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
 
