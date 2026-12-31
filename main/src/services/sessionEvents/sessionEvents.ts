@@ -330,7 +330,8 @@ export class SessionEvents {
     const from = worker ?? (kind === 'answer' ? undefined : message.sender.name);
     if (from) event.from = from;
     if (message.replyTo !== null) event.replyTo = messageRef(message.replyTo);
-    return shortened(event);
+    const shown = shortened(event);
+    return message.expectsReply ? { ...shown, text: `${shown.text}\nIt asks for an answer: runpane reply ${event.id} '…'` } : shown;
   }
 
   private settle(messages: readonly StoredMessage[]): void {

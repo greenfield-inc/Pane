@@ -2090,7 +2090,7 @@ const CONTRACT_SECTION_11 = [
     "name": "reply",
     "summary": "Answer a message another agent sent you: Pane types the reply into the sender's tab.",
     "usage": [
-      "runpane reply <message> <text> [--input-file <path|->] [--json] [--pane-dir <path>]"
+      "runpane reply <message> <text> [--input-file <path|->] [--expect-reply] [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "additive": true,
@@ -4711,7 +4711,7 @@ const CONTRACT_SECTION_12 = {
     },
     {
       "name": "--expect-reply",
-      "description": "send only: ask the worker for an answer, and expect a report."
+      "description": "send: ask the worker for an answer, and expect a report; reply: ask for an answer to this reply."
     },
     {
       "name": "--all",
@@ -4889,7 +4889,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane panels input --panel <panel-id> (--text <text>|--keys <name,...>|--input-file <path|->) --yes [--json]",
       "  runpane panels submit --panel <panel-id> (--text <text>|--input-file <path|->) --yes [--json]",
       "  runpane panels submit-composer --panel <panel-id> [--strategy auto|codex-ctrl-enter|enter|tab] --yes [--json]",
-      "  runpane reply <message> (<text>|--input-file <path|->) [--json]",
+      "  runpane reply <message> (<text>|--input-file <path|->) [--expect-reply] [--json]",
       "  runpane messages list [--panel <panel-id>] [--all] | show <message> | wait <message> [--timeout <duration>] [--json]",
       "  runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text|exit] [--json]",
       "  runpane panels resume (--panel <panel-id>|--session <id|name>|--all-stopped) [--wait-ready] --yes [--json]",
@@ -7633,19 +7633,20 @@ const CONTRACT_SECTION_13 = {
     ],
     "reply": [
       "Usage:",
-      "  runpane reply <message> (<text>|--input-file <path|->) [--json] [--pane-dir <path>]",
+      "  runpane reply <message> (<text>|--input-file <path|->) [--expect-reply] [--json] [--pane-dir <path>]",
       "",
       "Answer a message another agent sent you: Pane types the reply into the sender's tab.",
       "Its tab shows `reply: M-12 → \"<text>\" (from <you>)`. Pane resumes a tab that is down, waits for a busy one, and",
       "follows a Session's orchestrator to its current tab, even when the sender's --await-reply call also returned it.",
       "",
       "Rules:",
-      "  - A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13).",
+      "  - A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13). Don't answer a reply or a message only to confirm or thank; add `--expect-reply` when your own reply needs an answer.",
       "",
       "Options:",
       "  <message>                      The message id from its reply line, such as M-12.",
       "  <text>                         The reply; at most 8,000 characters.",
       "  --input-file <path|->          Read the reply from a file or stdin.",
+      "  --expect-reply                 This reply needs an answer: only then does it carry the command that answers it.",
       "  --json                         Print machine-readable output.",
       "  --pane-dir <path>              Connect to a specific Pane data directory.",
       "",
@@ -8048,7 +8049,7 @@ const CONTRACT_SECTION_13 = {
       "  runpane panels input --panel <panel-id> (--text <text>|--keys <name,...>|--input-file <path|->) --yes [--json]",
       "  runpane panels submit --panel <panel-id> (--text <text>|--input-file <path|->) --yes [--json]",
       "  runpane panels submit-composer --panel <panel-id> [--strategy auto|codex-ctrl-enter|enter|tab] --yes [--json]",
-      "  python -m runpane reply <message> (<text>|--input-file <path|->) [--json]",
+      "  python -m runpane reply <message> (<text>|--input-file <path|->) [--expect-reply] [--json]",
       "  python -m runpane messages list [--panel <panel-id>] [--all] | show <message> | wait <message> [--timeout <duration>] [--json]",
       "  runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text|exit] [--json]",
       "  runpane panels resume (--panel <panel-id>|--session <id|name>|--all-stopped) [--wait-ready] --yes [--json]",
@@ -10460,19 +10461,20 @@ const CONTRACT_SECTION_13 = {
     ],
     "reply": [
       "Usage:",
-      "  python -m runpane reply <message> (<text>|--input-file <path|->) [--json] [--pane-dir <path>]",
+      "  python -m runpane reply <message> (<text>|--input-file <path|->) [--expect-reply] [--json] [--pane-dir <path>]",
       "",
       "Answer a message another agent sent you: Pane types the reply into the sender's tab.",
       "Its tab shows `reply: M-12 → \"<text>\" (from <you>)`. Pane resumes a tab that is down, waits for a busy one, and",
       "follows a Session's orchestrator to its current tab, even when the sender's --await-reply call also returned it.",
       "",
       "Rules:",
-      "  - A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13).",
+      "  - A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13). Don't answer a reply or a message only to confirm or thank; add `--expect-reply` when your own reply needs an answer.",
       "",
       "Options:",
       "  <message>                      The message id from its reply line, such as M-12.",
       "  <text>                         The reply; at most 8,000 characters.",
       "  --input-file <path|->          Read the reply from a file or stdin.",
+      "  --expect-reply                 This reply needs an answer: only then does it carry the command that answers it.",
       "  --json                         Print machine-readable output.",
       "  --pane-dir <path>              Connect to a specific Pane data directory.",
       "",
@@ -24656,7 +24658,7 @@ const CONTRACT_SECTION_17 = {
     "Pane: one per feature (one worktree, one branch). Before creating one, find the feature's Pane (`runpane panes list --json`, match the branch) and create one only when none exists.",
     "Tab: reviews, review reruns, QA, fixes and follow-ups for a feature go in new tabs in its Pane (`runpane panels create --pane <id>`), never a new Pane or a plain `git worktree`.",
     "Scratch: in Pane, put temporary files, clones, captures, downloads, logs and test instances (an isolated PANE_DIR and HOME for QA) in `$PANE_SCRATCH_DIR`, not /tmp or your tool's own scratchpad. When the feature is done, archive the Pane and Pane cleans it up.",
-    "Messages: a message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply M-12 \"…\"`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13)."
+    "Messages: a message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply M-12 \"…\"`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13). Don't answer a reply or a message only to confirm or thank; add `--expect-reply` when your own reply needs an answer."
   ],
   "brief": {
     "title": "Pane agent context",
@@ -33468,7 +33470,7 @@ const CONTRACT_SECTION_17 = {
     "reply": {
       "name": "reply",
       "summary": "Answer a message another agent sent you: Pane types the reply into the sender's tab.",
-      "details": "A message one agent sends another through Pane (`panels submit`, `agents send`, a Session-to-Session message) ends with `Reply with runpane reply M-12 \"…\"`. The reply reaches the sender's tab as `reply: M-12 → \"<text>\" (from <you>) [M-13; …]`, wherever that tab is now: Pane resumes it when it is down, waits for its prompt when it is busy, and follows a Session's orchestrator to its current tab. It is typed there even when the sender's `--await-reply` or `messages wait` call also returned it; the sender acts on it once. The original is marked answered.",
+      "details": "A message one agent sends another through Pane (`panels submit`, `agents send`, a Session-to-Session message) ends with `Reply with runpane reply M-12 \"…\"`. The reply reaches the sender's tab as `reply: M-12 → \"<text>\" (from <you>) [M-13]`, wherever that tab is now: Pane resumes it when it is down, waits for its prompt when it is busy, and follows a Session's orchestrator to its current tab. It is typed there even when the sender's `--await-reply` or `messages wait` call also returned it; the sender acts on it once. The original is marked answered.",
       "requiresPaneDaemon": true,
       "mutates": true,
       "arguments": [
@@ -33489,6 +33491,11 @@ const CONTRACT_SECTION_17 = {
           "description": "Read the reply from a file or stdin."
         },
         {
+          "name": "--expect-reply",
+          "required": false,
+          "description": "This reply needs an answer: only then does it carry the command that answers it."
+        },
+        {
           "name": "--json",
           "required": false,
           "description": "Print machine-readable output."
@@ -33507,7 +33514,7 @@ const CONTRACT_SECTION_17 = {
         "replyResult"
       ],
       "notes": [
-        "A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13)."
+        "A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13). Don't answer a reply or a message only to confirm or thank; add `--expect-reply` when your own reply needs an answer."
       ]
     },
     "messages list": {
@@ -33553,7 +33560,7 @@ const CONTRACT_SECTION_17 = {
         "messageListResult"
       ],
       "notes": [
-        "A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13)."
+        "A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13). Don't answer a reply or a message only to confirm or thank; add `--expect-reply` when your own reply needs an answer."
       ]
     },
     "messages show": {
@@ -33587,7 +33594,7 @@ const CONTRACT_SECTION_17 = {
         "messageShowResult"
       ],
       "notes": [
-        "A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13)."
+        "A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13). Don't answer a reply or a message only to confirm or thank; add `--expect-reply` when your own reply needs an answer."
       ]
     },
     "messages wait": {
@@ -33627,7 +33634,7 @@ const CONTRACT_SECTION_17 = {
         "messageWaitResult"
       ],
       "notes": [
-        "A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13)."
+        "A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13). Don't answer a reply or a message only to confirm or thank; add `--expect-reply` when your own reply needs an answer."
       ]
     },
     "sessions snooze": {

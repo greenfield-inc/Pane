@@ -195,7 +195,7 @@ export interface ParsedArgs {
    * Unset leaves it to the daemon, which expects one for work an agent sent.
    */
   expectReport?: boolean;
-  /** `send --expect-reply`: the sender waits for an answer. */
+  /** `send|reply --expect-reply`: the sender needs an answer. */
   expectReply?: boolean;
   /** `sessions switch-profile` (T-171): the Agent Farm profile, its variant, the new-conversation consent and the stale-read guard. */
   switchProfile?: string;
@@ -364,7 +364,7 @@ const GROUP_VALUE_FLAGS = new Map<string, 'at' | 'why' | 'description' | 'icon' 
 const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--profile', ['sessions switch-profile', 'start']],
   ['--brief', ['start']],
-  ['--expect-reply', ['send']],
+  ['--expect-reply', ['send', 'reply']],
   ['--variant', ['sessions switch-profile']],
   ['--new-conversation', ['sessions switch-profile']],
   ['--expect-revision', ['sessions switch-profile']],

@@ -206,6 +206,7 @@ FLAG_OWNERS = {
     "--no-start": ("todos create",),
     "--escalate": ("todos comment",),
     "--await-reply": ("panels submit",),
+    "--expect-reply": ("send", "reply"),
     "--no-attachments": ("todos review",),
     "--person-said": ("todos done",),
     "--until": ("todos snooze", "sessions snooze", "sessions add-trigger"),
@@ -446,6 +447,7 @@ class ParsedArgs:
     # `runpane reply` and `runpane messages <verb>`: the message id, then reply's text.
     message_args: List[str] = field(default_factory=list)
     await_reply: bool = False
+    expect_reply: bool = False
     # todos create|update --done-when, repeatable; a JSON array of lines also works (the MCP tool's input).
     done_when: Optional[List[str]] = None
     todo_parent: Optional[str] = None
@@ -1345,6 +1347,9 @@ def parse_local_boolean_flag(parsed: ParsedArgs, flag: str) -> None:
         return
     if flag == "--escalate":
         parsed.escalate = True
+        return
+    if flag == "--expect-reply":
+        parsed.expect_reply = True
         return
     if flag == "--await-reply":
         parsed.await_reply = True

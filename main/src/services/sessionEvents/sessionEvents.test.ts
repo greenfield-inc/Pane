@@ -2,7 +2,7 @@ import Database from 'better-sqlite3-multiple-ciphers';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { commandsChangedLine } from '../../../../shared/paneNotice';
 import type { AgentMessageParty } from '../../../../shared/types/agentMessages';
-import { AgentMessageStore } from '../agentMessages/agentMessageStore';
+import { AgentMessageStore, REPLY_EXPECTED } from '../agentMessages/agentMessageStore';
 import { AGAIN_MS, GROUP_MS, HANDED_MS, MAX_BYTES, NOTICE, SessionEvents, TAKEN_MS, type SessionEventsHost } from './sessionEvents';
 
 const SHOP = 'shop';
@@ -198,6 +198,13 @@ describe('SessionEvents', () => {
       { id: 'M-1', from: 'search', replyTo: undefined, text: 'one' }, { id: 'M-3', from: 'cart', replyTo: 'M-2', text: 'The blue one.' }]);
     expect(events.repeatsReply(SHOP, 'cart-tab', 'The blue one.')).toBe(true);
     expect(events.repeatsReply(SHOP, 'cart-tab', 'Another.')).toBe(false);
+  });
+
+  it('says how to answer a reply only when the reply asks for an answer', async () => {
+    const reply = (requestKey?: string) => store.create({ kind: 'reply', replyTo: 1, sender: worker('search'), receiver: host.orchestrator(), body: 'Which one?', state: 'queued', now: clock, requestKey });
+    reply();
+    reply(REPLY_EXPECTED);
+    expect(await texts()).toEqual(['Which one?', "Which one?\nIt asks for an answer: runpane reply M-2 '…'"]);
   });
 
   it('presses Enter again on a line left in the box, and tells the person once after three tries', async () => {

@@ -43,8 +43,9 @@ Reply with runpane reply M-12 "…": it reaches the "Omni Chat" Session orchestr
 ```
 
 `runpane send` words it `No reply is needed; runpane reply M-12 "…" reaches the
-"Omni Chat" Session orchestrator, who never sees your own chat.`, unless it is
-given `--expect-reply`.
+"Omni Chat" Session orchestrator (only for an answer or a problem, never to
+confirm or say thanks), who never sees your own chat.`, unless it is given
+`--expect-reply`.
 
 The submit result carries `messageId: "M-12"`. If the submit fails, or sends
 nothing (`blocked`), the message is recorded as `undelivered` with the reason.
@@ -85,8 +86,19 @@ toolset. A reply can be up to 8,000 characters. Pane records it as message `M-13
 into the original sender's tab:
 
 ```text
-reply: M-12 → "Yes: the API is frozen until Friday." (from the "Billing" Session orchestrator) [M-13; answer it with runpane reply M-13 "…"] — if a waiting command already returned this reply, act on it once.
+reply: M-12 → "Yes: the API is frozen until Friday." (from the "Billing" Session orchestrator) [M-13] — if a waiting command already returned this reply, act on it once.
 ```
+
+Don't answer a reply or a message only to confirm or thank. The line gives no
+command for that, because agents run any command it gives, and two of them can
+answer each other without end. `runpane reply M-13 "…"` still works on any reply.
+A reply that needs an answer says so with `--expect-reply`, and only then does
+its line end `[M-13; answer it with runpane reply M-13 "…"] — if a waiting …`. In
+a Session with events, `runpane next` adds the command to that reply instead.
+
+An older Pane can show this chat from a linked computer, and it reads these lines
+by their shape. Keep new wording inside the shape that
+`agentMessagePresentation.property.test.ts` holds.
 
 Delivery reuses the path that owed answers take
 (`typeIntoLocalTab`):
