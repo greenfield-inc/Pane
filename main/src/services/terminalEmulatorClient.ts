@@ -198,7 +198,11 @@ export class RemoteTerminalEmulator {
   /** Output replayed on a new host is being parsed: what it asks was answered when it first arrived. */
   private replaying = false;
   private stopWatchingHost: (() => void) | undefined;
-  private cached: ScreenState = EMPTY_STATE;
+  private cached: ScreenState | RestoreSnapshot = EMPTY_STATE;
+  /** Moves before anything that can change the model is sent, and when the host is replaced. */
+  private revision = 0;
+  /** The revision at which the last full restore was asked for: it holds everything sent up to then. */
+  private restoredRevision = -1;
   private final: Promise<RestoreSnapshot | null> | null = null;
   /** Answers a program's `OSC 7501 ; ? ST` feature-detection query. */
   onProgramStatusQuery: (() => void) | undefined;
@@ -230,6 +234,7 @@ export class RemoteTerminalEmulator {
   private recover(): void {
     // A host that died before it finished a replay may have died of it, so it is not tried again.
     if (!this.recovery || this.final || this.replaying) return;
+    this.revision += 1;
     this.host = this.recovery.reconnect();
     this.id = this.register();
     this.replaying = true;
@@ -252,18 +257,23 @@ export class RemoteTerminalEmulator {
   }
 
   write(data: string): void {
-    if (data && !this.final) this.host.post({ op: 'write', id: this.id, data });
+    if (!data || this.final) return;
+    this.revision += 1;
+    this.host.post({ op: 'write', id: this.id, data });
   }
 
   resize(cols: number, rows: number): void {
     if (this.final) return;
     this.cols = cols;
     this.rows = rows;
+    this.revision += 1;
     this.host.post({ op: 'resize', id: this.id, cols, rows });
   }
 
   clearScrollback(): void {
-    if (!this.final) this.host.post({ op: 'clear', id: this.id });
+    if (this.final) return;
+    this.revision += 1;
+    this.host.post({ op: 'clear', id: this.id });
   }
 
   /**
@@ -272,6 +282,7 @@ export class RemoteTerminalEmulator {
    */
   dropProgramStatus(which: 'running' | 'finished'): void {
     if (this.final) return;
+    this.revision += 1;
     this.host.post({ op: 'dropProgramStatus', id: this.id, which });
     const state = this.cached.programStatus?.state;
     const finished = state === 'done' || state === 'error';
@@ -286,9 +297,21 @@ export class RemoteTerminalEmulator {
     return this.cached;
   }
 
+  /**
+   * Showing a Pane reads this twice per terminal, and rebuilding it is the worker's costliest read.
+   * While nothing was sent since the last full restore was asked for, that one is returned.
+   * `PANE_REUSE_EMULATOR_RESTORE=0` asks the worker every time.
+   */
   async restoreSnapshot(): Promise<RestoreSnapshot | null> {
+    // Not the revision when the reply arrives: output sent while it was on its way is not in it.
+    const { revision } = this;
+    if (this.restoredRevision === revision && this.isLive && 'serialized' in this.cached
+      && process.env.PANE_REUSE_EMULATOR_RESTORE !== '0') return this.cached;
     const snapshot = await (this.final ?? this.host.readRestore(this.id));
-    if (snapshot) this.cached = snapshot;
+    if (snapshot) {
+      this.cached = snapshot;
+      this.restoredRevision = revision;
+    }
     return snapshot;
   }
 

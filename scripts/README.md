@@ -146,6 +146,21 @@ ELECTRON_RUN_AS_NODE=1 node_modules/.bin/electron scripts/benchmark-terminal-emu
 
 `PANES` and `SECONDS` override the defaults (8 and 10).
 
+## benchmark-terminal-restore-reuse.mjs
+
+Times the two screen reads Pane makes each time it shows a terminal, across the
+emulator worker thread: 6 quiet terminals of 1,600 lines and 8 of 2,400, plus
+two controls that must read the worker, terminals that all write before every
+visit and terminals visited for the first time. Pass a commit to compare it
+with the working tree. That also checks that every snapshot is byte-identical
+between them. It does not include drawing in the renderer.
+
+```bash
+node scripts/benchmark-terminal-restore-reuse.mjs origin/main
+```
+
+`PANE_REUSE_EMULATOR_RESTORE=0` turns the reuse off, here and in the app.
+
 ## benchmark-webgl-atlas.js
 
 Opens one xterm with the WebGL renderer and prints GPU and renderer memory,
