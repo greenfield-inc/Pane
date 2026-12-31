@@ -16,10 +16,10 @@ import { contentTexts } from './skillDispatch';
 import type { SentMessage } from './sentMessages';
 import { patchTool, type ChatDivider, type ChatDividerContent, type ChatTabChange, type ChatTabEvent, type ChatTabTranscript, type ChatToolPatch, type ChatTurnTime } from '../../../../shared/types/chatTab';
 
-/** While history replays, older messages leave memory in batches this far past the window, so a long conversation is not one file write per message. */
-const REPLAY_SLACK = { messages: 256, bytes: 2 * 1024 * 1024 };
 /** The most messages one spool write holds. */
 const SPOOL_BATCH = 256;
+/** While history replays, updates evict only once memory is this far past the window, so a long conversation is not one file write per message. Reads evict first. */
+const REPLAY_SLACK = { messages: SPOOL_BATCH, bytes: 2 * 1024 * 1024 };
 
 export interface ChatTranscriptOptions {
   /** Where messages that leave the memory window are kept for paging. */
@@ -113,6 +113,7 @@ export class ChatTranscript {
   currentRevision(): number { return this.revision; }
 
   snapshot(limit: number): ChatTabTranscript {
+    this.evict();
     const count = Math.min(limit, this.residentMessages.length);
     const messages = this.residentMessages.slice(this.residentMessages.length - count);
     return { panelId: this.panelId, generation: this.generation, revision: this.revision, start: this.count() - count, messages: structuredClone(messages) };
@@ -120,6 +121,7 @@ export class ChatTranscript {
 
   /** Messages in [before - limit, before), oldest first. */
   history(before: number, limit: number): AgentChatMessage[] {
+    this.evict();
     const end = Math.max(0, Math.min(before, this.count()));
     const start = Math.max(0, end - Math.max(0, limit));
     const result: AgentChatMessage[] = [];
@@ -136,6 +138,7 @@ export class ChatTranscript {
 
   /** Every message's text, for runpane screen/output. Reads spooled messages one page at a time. */
   *all(): Generator<AgentChatMessage> {
+    this.evict();
     for (let start = 0; start < this.base; start += 200) yield* this.readSpool(start, Math.min(this.base, start + 200));
     yield* this.residentMessages;
   }
@@ -413,7 +416,7 @@ export class ChatTranscript {
     this.revision++;
     // The transcript keeps its own copy of everything in `change`, so the event can carry it as it is.
     const event: ChatTabEvent = { panelId: this.panelId, generation: this.generation, revision: this.revision, index, change };
-    this.evict();
+    if (!this.replaying || this.residentMessages.length >= this.windowMessages + REPLAY_SLACK.messages || this.residentBytes >= this.windowBytes + REPLAY_SLACK.bytes) this.evict();
     return event;
   }
 
@@ -461,7 +464,6 @@ export class ChatTranscript {
   }
 
   private evict(): void {
-    if (this.replaying && this.residentMessages.length <= this.windowMessages + REPLAY_SLACK.messages && this.residentBytes <= this.windowBytes + REPLAY_SLACK.bytes) return;
     while (!this.spoolBroken) {
       const lines: string[] = [];
       let bytes = this.residentBytes;
@@ -522,6 +524,7 @@ export class ChatTranscript {
 
   /** Best-effort: a spool file left behind is only wasted space, and the next start replaces it, so it never stops a tab from closing. */
   dispose(): void {
+    this.evict();
     try { rmSync(this.options.spoolFile, { force: true }); }
     catch (error) { console.warn(`[ChatTabs] A chat tab's transcript spool was not deleted (${this.options.spoolFile}): ${error instanceof Error ? error.message : String(error)}.`); }
   }

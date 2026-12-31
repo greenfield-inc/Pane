@@ -178,6 +178,29 @@ describe('chat tab transcript', () => {
     expect(existsSync(file)).toBe(false);
   });
 
+  describe.each([
+    // Each reply counts 264 bytes: 100 characters at two bytes, plus 64 for the message.
+    ['messages', { windowMessages: 2 }],
+    ['bytes', { windowBytes: 600 }],
+  ])('a read while history is still replaying, with a window of 2 by %s', (_unit, limits) => {
+    const ids = ['m0', 'm1', 'm2', 'm3', 'm4'];
+    it.each<[string, (transcript: ChatTranscript) => string[], string[]]>([
+      ['snapshot', transcript => transcript.snapshot(5).messages.map(message => message.id), ['m3', 'm4']],
+      ['history', transcript => transcript.history(5, 5).map(message => message.id), ids],
+      ['all', transcript => [...transcript.all()].map(message => message.id), ids],
+    ])('%s writes the backlog to disk and leaves only the window in memory', (_read, read, expected) => {
+      const file = spool();
+      const transcript = new ChatTranscript('panel', 1, { spoolFile: file, ...limits });
+      transcript.startReplay();
+      for (const id of ids) transcript.accept({ sessionUpdate: 'agent_message_chunk', messageId: id, content: { type: 'text', text: 'x'.repeat(100) } });
+      expect(existsSync(file)).toBe(false);
+      expect(read(transcript)).toEqual(expected);
+      expect(transcript.resident()).toBe(2);
+      expect(transcript.residentSize()).toBe(528);
+      expect(readFileSync(file, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line).id)).toEqual(['m0', 'm1', 'm2']);
+    });
+  });
+
   it('writes replayed history in batches, stays bounded, and reads the same during and after the replay', () => {
     const transcript = new ChatTranscript('panel', 1, { spoolFile: spool(), windowMessages: 10 });
     transcript.startReplay();
@@ -189,6 +212,8 @@ describe('chat tab transcript', () => {
     }
     const ids = Array.from({ length: 1000 }, (_, index) => `m${index}`);
     expect(most).toBeLessThanOrEqual(300);
+    // Whole batches of 256, with no write of a single message after each.
+    expect(writes.mock.calls.map(([, data]) => String(data).trimEnd().split('\n').length)).toEqual([256, 256, 256]);
     expect(transcript.history(1000, 1000).map(message => message.id)).toEqual(ids);
     expect([...transcript.all()].map(message => message.id)).toEqual(ids);
     transcript.replayed();
