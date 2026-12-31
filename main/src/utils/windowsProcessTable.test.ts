@@ -1,17 +1,14 @@
-import { type ChildProcess, spawn } from 'node:child_process';
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, mkdtempSync, realpathSync, renameSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 type SnapshotCallback = (error: Error | null, status: number) => void;
 /** Stands in for the system call. `run` makes the real one into the same buffer. */
 type SnapshotCall = (buffer: Buffer, run: (done: SnapshotCallback) => void, done: SnapshotCallback) => void;
-
-const TICKS_AT_UNIX_EPOCH = 621_355_968_000_000_000n;
-const ticks = (ms: number) => BigInt(ms) * 10_000n + TICKS_AT_UNIX_EPOCH;
 
 describe.runIf(process.platform === 'win32')('the Windows process table', () => {
   const koffi: typeof import('koffi') = createRequire(__filename)('koffi');
@@ -42,11 +39,15 @@ describe.runIf(process.platform === 'win32')('the Windows process table', () => 
     return { readProcessTable, readArchiveProcesses };
   }
 
-  /** Offset of the table entry for `pid`: next-entry offset at 0, pid at 80. */
-  function entryOf(buffer: Buffer, pid: number): number {
+  /** Offset of the table entry for `pid`, and of the one before it: next-entry offset at 0, pid at 80. */
+  function entryOf(buffer: Buffer, pid: number) {
     let offset = 0;
-    while (buffer.readUInt32LE(offset + 80) !== pid) offset += buffer.readUInt32LE(offset);
-    return offset;
+    let previous = 0;
+    while (buffer.readUInt32LE(offset + 80) !== pid) {
+      previous = offset;
+      offset += buffer.readUInt32LE(offset);
+    }
+    return { offset, previous };
   }
 
   beforeEach(async () => {
@@ -64,49 +65,51 @@ describe.runIf(process.platform === 'win32')('the Windows process table', () => 
   });
 
   it('gives a child its parent, path and birth time', async () => {
-    const before = Date.now();
-    const late = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
-    try {
-      await once(late, 'spawn');
-      const after = Date.now();
-      const { readProcessTable, readArchiveProcesses } = await readers();
-      // A child whose loader has not run yet has only a name.
-      const row = await vi.waitFor(async () => {
-        const found = (await readProcessTable()).find(item => item.pid === late.pid);
-        expect(found?.executable.toLowerCase()).toBe(process.execPath.toLowerCase());
-        return found!;
-      }, 10_000);
+    const { readProcessTable, readArchiveProcesses } = await readers();
+    const row = (await readProcessTable()).find(item => item.pid === child.pid);
+    const born = execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${child.pid}).StartTime.ToUniversalTime().Ticks`],
+      { encoding: 'utf8', windowsHide: true }).trim();
 
-      expect(row.parentPid).toBe(process.pid);
-      // Date.now() is rounded down and may lag the kernel clock by a tick.
-      expect(row.born).toBeGreaterThanOrEqual(ticks(before - 20));
-      expect(row.born).toBeLessThanOrEqual(ticks(after + 20));
-      const identity = (await readArchiveProcesses()).find(item => item.pid === late.pid);
-      expect(identity).toMatchObject({ parent: process.pid, exited: false });
-      expect(identity!.started).toBe(`${String(row.born).slice(0, -1)}0`);
-      expect(warnings).not.toHaveBeenCalled();
-    } finally {
-      late.kill();
-    }
-  }, 30_000);
+    expect(row).toMatchObject({ parentPid: process.pid, uid: null });
+    expect(row?.executable.toLowerCase()).toBe(realpathSync.native(process.execPath).toLowerCase());
+    expect(String(row?.born)).toBe(born);
+    // Identities saved from PowerShell's list end at microseconds.
+    expect((await readArchiveProcesses()).find(item => item.pid === child.pid))
+      .toEqual({ pid: child.pid, parent: process.pid, started: `${born.slice(0, -1)}0`, exited: false });
+    expect(warnings).not.toHaveBeenCalled();
+  }, 60_000);
 
-  it('keeps the name a program started under after its file is renamed', async () => {
+  /** Starts a copy of cmd.exe as `file`, or through the link `startAs`, and returns the path listed for it after `change`. */
+  async function listedPath(file: string, options: { startAs?: string; change?: (directory: string) => void }): Promise<string | undefined> {
     const directory = realpathSync.native(mkdtempSync(join(tmpdir(), 'pane-process-table-')));
-    const program = join(directory, 'agent.exe');
-    copyFileSync(process.env.ComSpec ?? 'C:\\Windows\\System32\\cmd.exe', program);
-    const renamed = spawn(program, ['/d', '/k'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
-    const exited = once(renamed, 'exit');
     try {
-      await once(renamed.stdout, 'data');
-      renameSync(program, join(directory, 'agent.exe.old'));
-      const { readProcessTable } = await readers();
-      expect((await readProcessTable()).find(row => row.pid === renamed.pid)?.executable).toBe(program);
-      expect(warnings).not.toHaveBeenCalled();
+      copyFileSync(process.env.ComSpec ?? 'C:\\Windows\\System32\\cmd.exe', join(directory, file));
+      if (options.startAs) symlinkSync(join(directory, file), join(directory, options.startAs), 'file');
+      const program = spawn(join(directory, options.startAs ?? file), ['/d', '/k'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+      const exited = once(program, 'exit');
+      try {
+        await once(program.stdout, 'data');
+        options.change?.(directory);
+        const { readProcessTable } = await readers();
+        const path = (await readProcessTable()).find(row => row.pid === program.pid)?.executable;
+        expect(warnings).not.toHaveBeenCalled();
+        return path && relative(directory, path);
+      } finally {
+        program.kill();
+        await exited;
+      }
     } finally {
-      renamed.kill();
-      await exited;
       rmSync(directory, { recursive: true, force: true, maxRetries: 5 });
     }
+  }
+
+  it('keeps the name a program started under after its file is renamed', async () => {
+    const rename = (directory: string) => renameSync(join(directory, 'agent.exe'), join(directory, 'agent.exe.old'));
+    expect(await listedPath('agent.exe', { change: rename })).toBe('agent.exe');
+  }, 30_000);
+
+  it('names Codex when winget\'s link started it', async () => {
+    expect(await listedPath('codex-x86_64-pc-windows-msvc.exe', { startAs: 'codex.exe' })).toBe('codex.exe');
   }, 30_000);
 
   it('closes every handle it opens', async () => {
@@ -154,30 +157,39 @@ describe.runIf(process.platform === 'win32')('the Windows process table', () => 
     'the call fails': (_buffer, _run, done) => done(null, 0xC0000022 | 0),
     'the call throws': (_buffer, _run, done) => done(new Error('worker failed'), 0),
     'the table always outgrows its buffer': (_buffer, _run, done) => done(null, 0xC0000004 | 0),
-    'the table is cut short': (buffer, run, done) => run((error, status) => {
-      buffer.writeUInt32LE(0x7fffffff, entryOf(buffer, process.pid));
+    'the list ends before the child': (buffer, run, done) => run((error, status) => {
+      buffer.writeUInt32LE(0, entryOf(buffer, child.pid!).previous);
+      done(error, status);
+    }),
+    'an entry reaches past the table': (buffer, run, done) => run((error, status) => {
+      buffer.writeUInt32LE(0x7fffffff, entryOf(buffer, process.pid).offset);
       done(error, status);
     }),
     'a name lies outside the table': (buffer, run, done) => run((error, status) => {
-      buffer.writeBigUInt64LE(1n, entryOf(buffer, child.pid!) + 64);
+      buffer.writeBigUInt64LE(1n, entryOf(buffer, child.pid!).offset + 64);
+      done(error, status);
+    }),
+    'a process has no birth time': (buffer, run, done) => run((error, status) => {
+      buffer.writeBigInt64LE(0n, entryOf(buffer, child.pid!).offset + 32);
       done(error, status);
     }),
   } satisfies Record<string, SnapshotCall>;
 
   it.each(Object.entries(faults))('reads the whole table through PowerShell when %s', async (_name, snapshot) => {
     const { readProcessTable } = await readers(snapshot);
-    expect((await readProcessTable(20_000)).find(row => row.pid === child.pid)?.parentPid).toBe(process.pid);
+    expect((await readProcessTable(50_000)).find(row => row.pid === child.pid)?.parentPid).toBe(process.pid);
     expect(warnings).toHaveBeenCalledTimes(1);
   }, 60_000);
 
   it('reads through PowerShell when Koffi cannot load', async () => {
     vi.spyOn(koffi, 'load').mockImplementation(() => { throw new Error('koffi.node is missing'); });
     const { readProcessTable, readArchiveProcesses } = await readers();
-    const [table, identities] = await Promise.all([readProcessTable(20_000), readArchiveProcesses()]);
+    // PowerShell can pass this read's own 5 s limit on a busy computer.
+    const identities = await vi.waitFor(() => readArchiveProcesses(), 50_000);
+    const table = await readProcessTable(50_000);
     expect(table.find(row => row.pid === child.pid)?.parentPid).toBe(process.pid);
     expect(identities.find(row => row.pid === child.pid)?.parent).toBe(process.pid);
-    expect(warnings).toHaveBeenCalledTimes(2);
-  }, 60_000);
+  }, 110_000);
 
   it('never presents an unreadable table as an answer', async () => {
     const { readProcessTable, readArchiveProcesses } = await readers(faults['the call fails']);

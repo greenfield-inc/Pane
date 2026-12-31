@@ -1,4 +1,6 @@
 import { createRequire } from 'node:module';
+import { win32 } from 'node:path';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import type { ProcessTableRow } from './processTree';
 
 function loadApi() {
@@ -9,12 +11,10 @@ function loadApi() {
   return {
     address: koffi.address,
     querySystem: nt.func('int NtQuerySystemInformation(int, void *, uint32_t, _Out_ uint32_t *)'),
-    queryProcess: nt.func('int NtQueryInformationProcess(void *, int, void *, uint32_t, void *)'),
     open: kernel.func('void *OpenProcess(uint32_t, int, uint32_t)'),
     close: kernel.func('int CloseHandle(void *)'),
     times: kernel.func('int GetProcessTimes(void *, void *, void *, void *, void *)'),
-    readMemory: kernel.func('int ReadProcessMemory(void *, uint64_t, void *, size_t, void *)'),
-    moduleFileName: kernel.func('uint32_t K32GetModuleFileNameExW(void *, void *, void *, uint32_t)'),
+    imageName: kernel.func('int QueryFullProcessImageNameW(void *, uint32_t, void *, _Inout_ uint32_t *)'),
   };
 }
 
@@ -23,73 +23,62 @@ let loaded: Api | undefined;
 
 const SystemProcessInformation = 5;
 const STATUS_INFO_LENGTH_MISMATCH = 0xC0000004 | 0;
-/** Size of SYSTEM_PROCESS_INFORMATION on Windows x64 and arm64, before its threads. */
+/** Sizes of SYSTEM_PROCESS_INFORMATION and of each SYSTEM_THREAD_INFORMATION after it, on Windows x64 and arm64. */
 const ENTRY_BYTES = 256;
+const THREAD_BYTES = 80;
 const MAX_ATTEMPTS = 5;
 /** FILETIME counts 100 ns from 1601, .NET ticks from year 1. */
 const FILETIME_TO_TICKS = 504_911_232_000_000_000n;
-// Exactly what CIM needs to report a path, so the same processes keep theirs hidden.
-const PROCESS_QUERY_INFORMATION_AND_VM_READ = 0x0410;
+/** Shows a program's path and birth time, never its memory: security software flags programs that ask for that. */
+const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 const MAX_PATH_CHARS = 32_768;
-const PATH_READERS = 4;
+/** Longest run of path lookups before other work on this thread gets a turn. */
+const LOOKUP_SLICE_MS = 2;
+/** winget starts Codex through a link named `codex.exe`, but Windows lists the linked file, `codex-x86_64-pc-windows-msvc.exe`. */
+const BUILD_TARGET = /-(?:x86_64|aarch64)-pc-windows-msvc(?=\.exe$)/iu;
 
-/** Runs a call on a Koffi worker thread. The caller must still use the buffers it passes after awaiting this. */
-function onWorker(call: Api['readMemory'], ...args: unknown[]): Promise<number> {
-  return new Promise((resolve, reject) => {
-    call.async(...args, (error: Error | null, result: number) => {
-      if (error) reject(error);
-      else resolve(result);
-    });
-  });
-}
-
-function parseSnapshot(buffer: Buffer, address: bigint): ProcessTableRow[] {
+/**
+ * Each entry is a header, its threads, sometimes more data, then its name, which
+ * ends the entry. Checking that to the last returned byte catches a list cut short.
+ */
+function parseSnapshot(table: Buffer, address: bigint): ProcessTableRow[] {
   const rows: ProcessTableRow[] = [];
-  for (let offset = 0; ;) {
-    const next = buffer.readUInt32LE(offset);
-    const created = buffer.readBigInt64LE(offset + 32);
-    const nameBytes = buffer.readUInt16LE(offset + 56);
-    const namePointer = buffer.readBigUInt64LE(offset + 64);
-    let executable = 'System Idle Process'; // The one entry Windows leaves unnamed.
-    if (namePointer) {
-      const start = Number(namePointer - address);
-      if (start < 0 || start + nameBytes > buffer.length) throw new Error('Process name lies outside the process table');
-      executable = buffer.toString('utf16le', start, start + nameBytes);
-    }
-    const row: ProcessTableRow = { pid: buffer.readUInt32LE(offset + 80), parentPid: buffer.readUInt32LE(offset + 88), uid: null, executable };
+  for (let offset = 0, next = -1; next !== 0; offset += next) {
+    next = table.readUInt32LE(offset);
+    const pid = table.readUInt32LE(offset + 80);
+    const created = table.readBigInt64LE(offset + 32);
+    const row: ProcessTableRow = { pid, parentPid: table.readUInt32LE(offset + 88), uid: null, executable: 'System Idle Process' };
+    const end = next === 0 ? table.length : offset + next;
+    const threadsEnd = offset + ENTRY_BYTES + table.readUInt32LE(offset + 4) * THREAD_BYTES;
     if (created > 0n) row.born = created + FILETIME_TO_TICKS;
+    if (pid === 0) { // The one entry without a name, always first.
+      if (next === 0 || threadsEnd > end) throw new Error('The process table is cut short');
+    } else {
+      const nameBytes = table.readUInt16LE(offset + 56);
+      const nameStart = Number(table.readBigUInt64LE(offset + 64) - address);
+      const padding = end - nameStart - table.readUInt16LE(offset + 58);
+      if (nameStart < threadsEnd || padding < 0 || padding >= 8) throw new Error(`The process table entry for ${pid} does not end with its name`);
+      if (row.born === undefined) throw new Error(`Process ${pid} has no birth time`);
+      row.executable = table.toString('utf16le', nameStart, nameStart + nameBytes).replace(BUILD_TARGET, '');
+    }
     rows.push(row);
-    if (next === 0) break;
-    if (next < ENTRY_BYTES) throw new Error('Process table entries overlap');
-    offset += next;
   }
-  if (!rows.some(row => row.pid === process.pid)) throw new Error('Process table does not list this process');
+  if (!rows.some(row => row.pid === process.pid)) throw new Error('The process table does not list this process');
   return rows;
 }
 
-/**
- * The path the process was started from, as CIM reports it. QueryFullProcessImageName
- * is one call fewer but follows a rename: an agent that replaced its own file while
- * running would be listed as `claude.exe.old`. The two calls that read the other
- * process's memory can stall for over 100 ms, so they leave this thread free.
- */
-async function readPath(api: Api, row: ProcessTableRow, path: Buffer): Promise<string | undefined> {
-  // Security software flags programs that ask to read this one's memory.
-  if (row.executable.toLowerCase() === 'lsass.exe') return undefined;
-  const handle: bigint | null = api.open(PROCESS_QUERY_INFORMATION_AND_VM_READ, 0, row.pid);
+/** The folder Windows gives, with the name from the table: Windows' own path follows a rename, so an agent that updated itself while running would be `claude.exe.old`. */
+function readPath(api: Api, row: ProcessTableRow, path: Buffer): string | undefined {
+  const handle: bigint | null = api.open(PROCESS_QUERY_LIMITED_INFORMATION, 0, row.pid);
   if (!handle) return undefined;
   try {
     const created = Buffer.alloc(8);
     const unused = Buffer.alloc(8);
     // Another process may have taken the pid since the snapshot.
     if (!api.times(handle, created, unused, unused, unused) || created.readBigInt64LE() + FILETIME_TO_TICKS !== row.born) return undefined;
-    const basicInformation = Buffer.alloc(48);
-    if (api.queryProcess(handle, 0, basicInformation, basicInformation.length, null) < 0) return undefined;
-    const imageBase = Buffer.alloc(8);
-    const processEnvironmentBlock = basicInformation.readBigUInt64LE(8);
-    if (!await onWorker(api.readMemory, handle, processEnvironmentBlock + 16n, imageBase, imageBase.length, null)) return undefined;
-    const chars = await onWorker(api.moduleFileName, handle, imageBase.readBigUInt64LE(), path, MAX_PATH_CHARS);
-    return chars > 0 ? path.toString('utf16le', 0, chars * 2) : undefined;
+    const chars = [MAX_PATH_CHARS];
+    if (!api.imageName(handle, 0, path, chars)) return undefined;
+    return win32.join(win32.dirname(path.toString('utf16le', 0, chars[0] * 2)), row.executable);
   } finally {
     api.close(handle);
   }
@@ -101,18 +90,28 @@ async function readTable(): Promise<ProcessTableRow[]> {
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const buffer = Buffer.alloc(size);
     const needed = [0];
-    const status = await onWorker(api.querySystem, SystemProcessInformation, buffer, buffer.length, needed);
+    // On a worker thread. `buffer` is used below, so it outlives the call.
+    const status = await new Promise<number>((resolve, reject) => {
+      api.querySystem.async(SystemProcessInformation, buffer, buffer.length, needed, (error: Error | null, result: number) => {
+        if (error) reject(error);
+        else resolve(result);
+      });
+    });
     if (status === STATUS_INFO_LENGTH_MISMATCH) {
       size = Math.max(size, needed[0]) + 256 * 1024; // Processes may start before the next attempt.
       continue;
     }
     if (status < 0) throw new Error(`NtQuerySystemInformation failed with 0x${(status >>> 0).toString(16)}`);
-    const rows = parseSnapshot(buffer, api.address(buffer));
-    const queue = rows.values();
-    await Promise.all(Array.from({ length: PATH_READERS }, async () => {
-      const path = Buffer.alloc(MAX_PATH_CHARS * 2);
-      for (const row of queue) row.executable = await readPath(api, row, path) ?? row.executable;
-    }));
+    const rows = parseSnapshot(buffer.subarray(0, needed[0]), api.address(buffer));
+    const path = Buffer.alloc(MAX_PATH_CHARS * 2);
+    let sliceStart = performance.now();
+    for (const row of rows) {
+      if (performance.now() - sliceStart > LOOKUP_SLICE_MS) {
+        await nextTurn();
+        sliceStart = performance.now();
+      }
+      row.executable = readPath(api, row, path) ?? row.executable;
+    }
     return rows;
   }
   throw new Error('The process table kept outgrowing its buffer');
