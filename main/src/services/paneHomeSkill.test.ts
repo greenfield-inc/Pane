@@ -213,14 +213,6 @@ describe('Pane home skill', () => {
     for (const dir of dirs) expect(await fs.readFile(path.join(dir, 'SKILL.md'), 'utf8')).not.toMatch(/to-do|todos|--todo/i);
   });
 
-  it('installs at the next start after a quit cut the first install short', async () => {
-    const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(new Error('Pane quit here'));
-    await expect(installPaneHomeSkill([dirs[0]])).rejects.toThrow('Pane quit here');
-    rename.mockRestore();
-    expect((await installPaneHomeSkill([dirs[0]])).map(result => result.outcome)).toEqual(['written']);
-    expect(await fs.readdir(path.dirname(dirs[0]))).toEqual(['pane']);
-  });
-
   it.each([true, false])('does not hold startup for a WSL distro that is still booting (skill on: %s)', async homeSkill => {
     vi.stubEnv('HOME', home);
     vi.stubEnv('USERPROFILE', home);

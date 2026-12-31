@@ -46,14 +46,18 @@ async function launch() {
   const wslSkill = Promise.withResolvers();
   // The real function, reading instead of writing: one queue, the Windows home, then each distro's.
   let queue = Promise.resolve();
+  let skipped = false;
   homeSkill.syncPaneHomeSkill = (_config, dirs = homeSkill.paneHomeSkillDirs(), distros = []) => {
     const read = async dir => { for (const file of [dir, path.join(dir, 'SKILL.md')]) await fs.promises.lstat(file).catch(() => {}); };
     queue = queue.then(async () => {
       for (const dir of dirs) await read(dir);
       for (const name of new Set(distros)) {
-        const { stdout } = await run(wsl, ['-d', name, '--', 'bash', '-lc', 'printf "%s\\n%s\\n" "$HOME" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"'], { windowsHide: true });
-        const [home, claude] = stdout.trim().split(/\r?\n/);
-        for (const dir of homeSkill.paneWslHomeSkillDirs(name, home, claude)) await read(dir);
+        // Like the real one, gives a distro 5 seconds to answer, then skips it.
+        try {
+          const { stdout } = await run(wsl, ['-d', name, '--', 'bash', '-lc', 'printf "%s\\n%s\\n" "$HOME" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"'], { timeout: 5000, windowsHide: true });
+          const [home, claude] = stdout.trim().split(/\r?\n/);
+          for (const dir of homeSkill.paneWslHomeSkillDirs(name, home, claude)) await read(dir);
+        } catch { skipped = true; }
         wslSkill.resolve();
       }
       return [];
@@ -84,7 +88,7 @@ async function launch() {
     await Promise.race([Promise.all([wslSkill.promise, allChecked.promise]), sleep(120_000).then(() => { throw new Error(`background work unfinished: ${checked} repositories checked`); })]);
     background = performance.now() - started;
   }
-  fs.writeFileSync(process.env.BENCH_OUT, JSON.stringify({ ready, background }));
+  fs.writeFileSync(process.env.BENCH_OUT, JSON.stringify({ ready, background, skipped }));
   await Promise.race([host.shutdown(), sleep(8_000)]);
   app.exit(0);
 }
@@ -142,7 +146,7 @@ async function compare() {
         now[label] = start(label);
         results[label].push(now[label].ready);
       }
-      const show = label => `${label} ${now[label].ready.toFixed(0)} ms (background done at ${now[label].background.toFixed(0)})`;
+      const show = label => `${label} ${now[label].ready.toFixed(0)} ms (background done at ${now[label].background.toFixed(0)}${now[label].skipped ? ', skill lookup timed out' : ''})`;
       console.log(`pair ${pair}, ${order[0]} first: ${show('base')}, ${show('head')}, ${(now.base.ready / now.head.ready).toFixed(1)}x`);
     }
     const middle = values => { const v = [...values].sort((a, b) => a - b); return (v[(v.length - 1) >> 1] + v[v.length >> 1]) / 2; };

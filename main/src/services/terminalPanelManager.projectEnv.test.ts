@@ -10,6 +10,7 @@ import { ConfigManager } from './configManager';
 import { databaseService } from './database';
 import { panelManager as panelManagerMock } from '../test/setup';
 import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
+import { syncPaneHomeSkill } from './paneHomeSkill';
 import { terminalPanelManager, TerminalPanelManager } from './terminalPanelManager';
 import { ProjectEnvService } from './projectEnvVars';
 import { FakeKeychain } from '../test/fakeKeychain';
@@ -235,6 +236,55 @@ describe('terminal panels and project environment variables', () => {
     });
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('Ubuntu'), error);
     expect(spawned.args).toEqual(['-d', 'Ubuntu', '--exec', 'bash', '-c', expect.stringContaining("cd '/repos/cura' &&")]);
+  });
+
+  describe('while the Pane skill is still being copied into WSL', () => {
+    const wsl = { enabled: true, distribution: 'Ubuntu', linuxPath: '/repos/cura' };
+    const claude = { agentType: 'claude' as const, initialCommand: 'claude' };
+    let finishCopy: () => Promise<void>;
+
+    beforeEach(() => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+      vi.stubEnv('PANE_DISABLE_OS_INTEGRATION', '');
+      // The WSL half starts by reading its distro record; with no distro listed it never reaches WSL.
+      const record = Promise.withResolvers<string>();
+      const readFile = fs.promises.readFile;
+      vi.spyOn(fs.promises, 'readFile').mockImplementation((file, options) =>
+        String(file).endsWith('wsl-distros.json') ? record.promise : readFile(file, options));
+      const sync = syncPaneHomeSkill({}, [], []);
+      finishCopy = async () => { record.resolve('[]'); await sync; };
+    });
+    afterEach(async () => {
+      vi.useRealTimers();
+      await finishCopy();
+    });
+
+    it.each([
+      { name: 'launched', state: claude },
+      { name: 'typed by the person and resumed', state: { programResume: { argv: ['claude', '--resume', 'x'], pid: 1, time: 1, user: os.userInfo().username } } },
+    ])('holds an agent $name in WSL until the copy ends', async ({ state }) => {
+      const started = start(panelIn('cura', 'agent', state), wsl);
+      // More tabs than Pane starts at once: a waiting agent must not hold up the others.
+      for (let i = 0; i < 6; i++) await start(panelIn('cura', `shell-${i}`), wsl);
+      await start(panelIn('cura', 'windows-agent', claude));
+      expect(ptyHost.spawnOptions).toHaveLength(7);
+
+      await finishCopy();
+      await started;
+      expect(ptyHost.spawnOptions).toHaveLength(8);
+    });
+
+    it('starts the agent after 5 seconds when the copy hangs', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const started = start(panelIn('cura', 'agent', claude), wsl);
+      while (vi.getTimerCount() === 0) await new Promise(resolve => setImmediate(resolve));
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(ptyHost.spawnOptions).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      vi.useRealTimers();
+      await started;
+      expect(ptyHost.spawnOptions).toHaveLength(1);
+    });
   });
 
   it.each([

@@ -387,7 +387,7 @@ export class SkillCacheManager {
     const distros = projects.flatMap(project => project.wsl_enabled && project.wsl_distribution
       ? [project.wsl_distribution] : []);
     const home = this.reportHomeSkill(syncPaneHomeSkill(config));
-    void this.reportHomeSkill(syncPaneHomeSkill(config, [], distros)); // Not awaited: it can boot WSL.
+    void this.reportHomeSkill(syncPaneHomeSkill(config, [], distros)); // Not awaited: it can boot WSL. An agent starting there waits for it.
     await home;
   }
 

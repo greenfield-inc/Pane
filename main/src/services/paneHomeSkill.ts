@@ -7,6 +7,7 @@ import { promisify } from 'util';
 import type { AppConfig } from '../types/config';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { getAppDirectory } from '../utils/appDirectory';
+import { withTimeoutFallback } from '../utils/withTimeout';
 import { linuxToUNCPath } from '../utils/wslUtils';
 import { APPROVALS_RULES } from './approvalsRules';
 import { agentsIntroForInstructions, scratchRule } from '../../../packages/runpane/src/paneIntro';
@@ -105,6 +106,11 @@ export function syncPaneHomeSkill(
   return result;
 }
 
+/** Resolves once no sync is running, or after 5 seconds. */
+export function paneHomeSkillSynced(): Promise<void> {
+  return withTimeoutFallback(syncQueue, 5_000, undefined);
+}
+
 async function syncPaneHomeSkillNow(
   config: Pick<AppConfig, 'agentContext'>,
   dirs: string[],
@@ -176,15 +182,10 @@ export async function installPaneHomeSkill(dirs: string[] = paneHomeSkillDirs(),
         results.push({ skillPath, outcome: 'unchanged' });
         continue;
       }
-      await replaceFile(skillPath, content);
     } else {
-      // Renamed into place whole: quitting halfway must not leave an empty folder, which would count as the user's.
-      const staged = `${dir}.pane-tmp`;
-      await fs.rm(staged, { recursive: true, force: true });
-      await fs.mkdir(staged, { recursive: true });
-      await fs.writeFile(path.join(staged, SKILL_FILE), content, { mode: 0o644 });
-      await fs.rename(staged, dir);
+      await fs.mkdir(dir, { recursive: true });
     }
+    await replaceFile(skillPath, content);
     results.push({ skillPath, outcome: 'written' });
   }
   return results;

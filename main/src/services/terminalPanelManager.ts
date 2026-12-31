@@ -36,6 +36,7 @@ import { getShellPath, warmShellPath } from '../utils/shellPath';
 import { terminalTiming } from '../utils/terminalTiming';
 import { appendAnsiSafe, trimAnsiSafe } from '../utils/ansiTrim';
 import { databaseService } from './database';
+import { paneHomeSkillSynced } from './paneHomeSkill';
 import { paneScratchDirectory } from './paneScratch';
 import { ProjectEnvService, type ResolvedProjectEnv } from './projectEnvVars';
 import { ShellDetector } from '../utils/shellDetector';
@@ -2689,6 +2690,12 @@ export class TerminalPanelManager extends EventEmitter {
           projectEnv.warnings.push('Pane shares read-only folder paths through PANE_EXTRA_DIRECTORIES. Pane cannot enforce read-only access for this agent.');
         }
       }
+    }
+
+    // Pane's skill reaches WSL in the background, so an agent starting there waits for it. Without a slot: other tabs don't wait.
+    if (process.platform === 'win32' && (wslContext || cwd.startsWith('/')) && !commandOf(panel)
+      && (paneStartsAgent(sessionState, Boolean(resolveAgentTypeFromCommand(sessionState.initialCommand))) || resolveAgentTypeFromProcessName(sessionState.programResume?.argv[0]))) {
+      await paneHomeSkillSynced();
     }
 
     // Wait for a spawn slot (caps concurrent PTY spawns to prevent CPU spikes)
