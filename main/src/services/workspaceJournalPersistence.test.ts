@@ -18,7 +18,7 @@ describe('durable PR event delivery', () => {
         expect(disk.readAfter(0, { kinds: ['pr.head'] }).entries).toEqual(result.entries);
         return result;
       });
-      const write = vi.spyOn(fs, 'writeFileSync').mockImplementationOnce(() => { throw new Error('disk failure'); });
+      const write = vi.spyOn(fs, 'writeFileSync').mockImplementation(() => { throw new Error('disk failure'); });
       expect(() => journal.commitGithubState({ head: 'new' }, [{ paneId: 'worker', kind: 'pr.head', source: 'github' }])).toThrow('disk failure');
       write.mockRestore();
       expect(journal.generation).toBe(0);
@@ -119,147 +119,110 @@ describe('durable PR event delivery', () => {
 describe('the log beside the snapshot', () => {
   let directory: string;
   let filePath: string;
-  let logPath: string;
   beforeEach(() => {
     directory = mkdtempSync(path.join(tmpdir(), 'pane-journal-'));
     filePath = path.join(directory, 'journal.json');
-    logPath = `${filePath}.log`;
   });
   afterEach(() => { vi.restoreAllMocks(); rmSync(directory, { recursive: true, force: true }); });
 
-  /** The journal of the Pane that holds the daemon socket. */
-  const owner = (capacity?: number) => {
-    const journal = new WorkspaceJournal({ filePath, capacity });
-    journal.startAppending();
-    return journal;
-  };
+  const open = (capacity?: number) => new WorkspaceJournal({ filePath, capacity });
   const append = (journal: WorkspaceJournal, reason: string) => journal.append({ paneId: 'worker', paneName: 'Worker', kind: 'agent.busy', source: 'agent', reason });
+  const contents = (journal: WorkspaceJournal) => ({ generation: journal.generation, entries: journal.readAfter(0).entries.map(entry => [entry.gen, entry.reason]) });
   /** What a restart after a crash reads: every generation with the reason it was appended with. */
-  const reopened = () => {
-    const journal = new WorkspaceJournal({ filePath });
-    return { generation: journal.generation, entries: journal.readAfter(0).entries.map(entry => [entry.gen, entry.reason]) };
+  const reopened = () => contents(open());
+  const snapshot = () => JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  const logs = () => fs.readdirSync(path.dirname(filePath)).filter(name => name.endsWith('.log')).map(name => path.join(directory, name));
+  /** Runs `action` once, just before (or after) the first `method` call on a file whose name contains `name`. */
+  const during = (method: 'readFileSync' | 'writeFileSync', name: string, when: 'before' | 'after', action: () => void) => {
+    const original: (...args: unknown[]) => ReturnType<typeof fs.readFileSync | typeof fs.writeFileSync> = fs[method];
+    const spy = vi.spyOn(fs, method).mockImplementation((...args: unknown[]) => {
+      if (!path.basename(String(args[0])).includes(name)) return original(...args);
+      spy.mockRestore();
+      if (when === 'before') action();
+      const result = original(...args);
+      if (when === 'after') action();
+      return result;
+    });
   };
 
-  it('drops a torn last line and keeps every later append', () => {
-    const first = owner();
-    for (const reason of ['a', 'b', 'c']) append(first, reason);
-    fs.writeFileSync(logPath, fs.readFileSync(logPath).subarray(0, -20));
-    expect(reopened()).toEqual({ generation: 2, entries: [[1, 'a'], [2, 'b']] });
-
-    const second = owner();
-    append(second, 'd');
-    append(second, 'e');
-    expect(reopened()).toEqual({ generation: 4, entries: [[1, 'a'], [2, 'b'], [3, 'd'], [4, 'e']] });
-  });
-
-  it('retries after a partial append without repeating or losing a generation', () => {
-    const journal = owner();
+  it('delivers an event as a snapshot when its log line lands only in part', () => {
+    const journal = open();
     append(journal, 'a');
     append(journal, 'b');
-    const seen: number[] = [];
-    journal.subscribe(entry => seen.push(entry.gen));
     vi.spyOn(fs, 'writeFileSync').mockImplementationOnce(file => {
       fs.appendFileSync(String(file), '{"generation":3,"entr');
-      throw new Error('disk full');
+      throw new Error('log locked');
     });
-    expect(() => append(journal, 'c')).toThrow('disk full');
-    expect(seen).toEqual([]);
-    expect(reopened()).toEqual({ generation: 2, entries: [[1, 'a'], [2, 'b']] });
-
     append(journal, 'c');
     append(journal, 'd');
-    expect(seen).toEqual([3, 4]);
     expect(reopened()).toEqual({ generation: 4, entries: [[1, 'a'], [2, 'b'], [3, 'c'], [4, 'd']] });
   });
 
-  it('ignores the old log after a crash between writing the snapshot and starting the next log', () => {
-    const journal = owner();
-    journal.commitGithubState({ head: 'old' }, []);
-    journal.commitGithubState({ head: 'logged' }, []);
-    append(journal, 'a');
-    const oldLog = fs.readFileSync(logPath);
-    journal.dispose();
-    fs.writeFileSync(logPath, oldLog);
-    expect(reopened()).toEqual({ generation: 1, entries: [[1, 'a']] });
-
-    const next = owner();
-    expect(next.githubState).toEqual({ head: 'logged' });
-    append(next, 'b');
-    expect(reopened()).toEqual({ generation: 2, entries: [[1, 'a'], [2, 'b']] });
-  });
-
-  it('ignores a log left behind when an older build rewrote the snapshot', () => {
-    const journal = owner();
+  it('ignores and deletes a log left behind when an older build rewrote the snapshot', () => {
+    const journal = open();
     append(journal, 'a');
     append(journal, 'logged only');
     // An older build reads the snapshot alone, then replaces it without naming a log.
-    const { epoch, githubState, entries } = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    const { epoch, githubState, entries } = snapshot();
     const older = [2, 3].map(gen => ({ ...entries[0], gen, reason: `older ${gen}` }));
     fs.writeFileSync(filePath, JSON.stringify({ epoch, generation: 3, githubState, entries: [...entries, ...older] }));
     expect(reopened()).toEqual({ generation: 3, entries: [[1, 'a'], [2, 'older 2'], [3, 'older 3']] });
-
-    append(owner(), 'b');
-    expect(reopened()).toEqual({ generation: 4, entries: [[1, 'a'], [2, 'older 2'], [3, 'older 3'], [4, 'b']] });
+    expect(logs()).toEqual([]);
   });
 
-  it('folds a full log into the snapshot, keeping the newest entries up to capacity', () => {
-    const journal = owner(3);
+  it('folds a log into the snapshot at 4 MB, keeping the newest entries up to capacity', () => {
+    const journal = open(3);
     const large = 'x'.repeat(1024 * 1024);
     for (let index = 1; index <= 12; index++) append(journal, `${index}${large}`);
-    expect(fs.statSync(logPath).size).toBeLessThan(6 * 1024 * 1024);
-    const saved = new WorkspaceJournal({ filePath, capacity: 3 });
+    expect(logs()).toHaveLength(1);
+    expect(fs.statSync(logs()[0]).size).toBeLessThan(6 * 1024 * 1024);
+    const saved = open(3);
     expect(saved.generation).toBe(12);
     expect(saved.readAfter(9).entries.map(entry => [entry.gen, entry.reason?.replace(large, '')])).toEqual([[10, '10'], [11, '11'], [12, '12']]);
   });
 
-  it('keeps delivered events when a second instance opens, polls and closes', () => {
-    const journal = owner();
+  it('leaves an older build, which reads only the snapshot, at most 500 events behind after a crash, and none after a close', () => {
+    const journal = open();
+    for (let index = 1; index <= 900; index++) append(journal, 'event');
+    expect(snapshot().generation).toBeGreaterThanOrEqual(400);
+    journal.dispose();
+    expect(snapshot().generation).toBe(900);
+    // Other services can still raise events while Pane shuts down.
+    append(journal, 'late');
+    append(journal, 'later');
+    expect(snapshot().generation).toBe(902);
+  });
+
+  it.each(['before', 'after'] as const)('keeps an event whose snapshot another Pane replaces just %s its log line lands', when => {
+    const journal = open();
     append(journal, 'a');
     append(journal, 'b');
-    const second = new WorkspaceJournal({ filePath });
-    second.commitGithubState({}, []);
+    const other = open();
+    during('writeFileSync', '.log', when, () => append(other, 'other'));
     append(journal, 'c');
-    second.dispose();
     expect(reopened()).toEqual({ generation: 3, entries: [[1, 'a'], [2, 'b'], [3, 'c']] });
-    append(journal, 'd');
-    expect(reopened()).toEqual({ generation: 4, entries: [[1, 'a'], [2, 'b'], [3, 'c'], [4, 'd']] });
   });
 
-  it('writes whole snapshots, no log and nothing on close in a Pane without the socket', () => {
-    const journal = owner();
+  it('does not close over an event another Pane wrote meanwhile', () => {
+    const journal = open();
     append(journal, 'a');
     append(journal, 'b');
-    const files = () => [filePath, logPath].map(file => fs.readFileSync(file, 'utf8'));
-    const before = files();
-    const other = new WorkspaceJournal({ filePath });
-    other.dispose();
-    expect(files()).toEqual(before);
-
-    const writer = new WorkspaceJournal({ filePath });
-    fs.rmSync(logPath);
-    for (const reason of ['c', 'd']) {
-      append(writer, reason);
-      expect(JSON.parse(fs.readFileSync(filePath, 'utf8')).entries.at(-1).reason).toBe(reason);
-    }
-    const written = fs.readFileSync(filePath, 'utf8');
-    writer.dispose();
-    expect(fs.readFileSync(filePath, 'utf8')).toBe(written);
-    expect(fs.existsSync(logPath)).toBe(false);
+    const other = open();
+    during('writeFileSync', '.tmp-', 'after', () => append(other, 'c'));
+    journal.dispose();
+    expect(reopened()).toEqual({ generation: 3, entries: [[1, 'a'], [2, 'b'], [3, 'c']] });
   });
 
-  it.each(['journal.json', 'journal.json.log'])('has the next event on disk before a watcher wakes after %s is moved aside', name => {
-    const journal = owner();
+  it('reads the new snapshot when another Pane folds and deletes the log during a load', () => {
+    const journal = open();
     append(journal, 'a');
     append(journal, 'b');
-    fs.renameSync(path.join(directory, name), path.join(directory, `${name}.aside`));
-    const seen: Array<ReturnType<typeof reopened>> = [];
-    journal.subscribe(() => seen.push(reopened()));
-    append(journal, 'c');
-    expect(seen).toEqual([{ generation: 3, entries: [[1, 'a'], [2, 'b'], [3, 'c']] }]);
+    during('readFileSync', '.log', 'before', () => journal.dispose());
+    expect(reopened()).toEqual({ generation: 2, entries: [[1, 'a'], [2, 'b']] });
   });
 
   it('never writes held input text to the log or the snapshot', () => {
-    const journal = owner();
+    const journal = open();
     append(journal, 'a');
     const heldInput = 'secret draft';
     journal.append({ paneId: 'worker', paneName: 'Worker', kind: 'agent.ready', source: 'agent', heldInput });
@@ -270,6 +233,105 @@ describe('the log beside the snapshot', () => {
     journal.dispose();
     expect(written()).not.toContain('secret draft');
   });
+
+  /**
+   * The model is the journal before it had a log: every event replaces the whole file with the writer's
+   * memory, opening copies the file, and closing or crashing writes nothing.
+   */
+  it('reads back what whole-file writes would have left, over random histories of several Panes', () => {
+    interface Saved { epoch: string; generation: number; head: number; entries: Array<Array<string | number | null | undefined>> }
+    interface Pane { name: string; journal: WorkspaceJournal; memory: Saved }
+    const capacity = 12;
+    const read = (journal: WorkspaceJournal): Saved => ({ epoch: journal.epoch, head: Number(journal.githubState.head ?? 0), ...contents(journal) });
+
+    for (let seed = 1; seed <= 8; seed++) {
+      let state = seed * 7_919;
+      /** A repeatable number from 0 up to, not including, `below`. */
+      const random = (below: number) => {
+        state = (state * 48_271) % 2_147_483_647;
+        return state % below;
+      };
+      filePath = path.join(directory, String(seed), 'journal.json');
+      let file: Saved | undefined;
+      let writer: Pane | undefined;
+      const panes = new Set<Pane>();
+      const history = [`seed ${seed}`];
+      let count = 0;
+
+      const write = (pane: Pane) => {
+        const before = pane.memory;
+        const reasons = Array.from({ length: random(3) }, () => `event ${++count}`);
+        history.push(`${pane.name} writes ${reasons.join(' and ') || 'state'}`);
+        let { head } = before;
+        if (reasons.length === 1) {
+          append(pane.journal, reasons[0]);
+        } else {
+          head = ++count;
+          pane.journal.commitGithubState({ head }, reasons.map(reason => ({ paneId: 'worker', kind: 'agent.busy', source: 'agent', reason })));
+        }
+        const entries = [...before.entries, ...reasons.map((reason, index) => [before.generation + index + 1, reason])].slice(-capacity);
+        pane.memory = { epoch: before.epoch, generation: before.generation + reasons.length, head, entries };
+        file = pane.memory;
+        writer = pane;
+      };
+      /** Half the time, runs `action` with another Pane writing in the middle of it. */
+      const interrupted = (pane: Pane | undefined, method: 'readFileSync' | 'writeFileSync', name: string, action: () => void) => {
+        const others = [...panes].filter(other => other !== pane);
+        if (others.length && random(2)) during(method, name, random(2) ? 'before' : 'after', () => write(others[random(others.length)]));
+        action();
+        vi.restoreAllMocks();
+      };
+
+      for (let step = 0; step < 40; step++) {
+        const action = random(12);
+        const pane = [...panes][random(Math.max(1, panes.size))];
+        if (!pane || (action === 0 && panes.size < 3)) {
+          const before = file;
+          const name = `Pane ${step}`;
+          history.push(`${name} opens`);
+          interrupted(undefined, 'readFileSync', random(2) ? '.log' : 'journal.json', () => {
+            const journal = open(capacity);
+            panes.add({ name, journal, memory: read(journal) });
+          });
+          // An event written during the load may or may not be in what it read.
+          if (before) expect([before, file], history.join('\n')).toContainEqual([...panes].at(-1)?.memory);
+        } else if (action === 1) {
+          history.push(`${pane.name} closes`);
+          interrupted(pane, 'writeFileSync', '.tmp-', () => pane.journal.dispose());
+          panes.delete(pane);
+        } else if (action === 2) {
+          history.push(`${pane.name} crashes`);
+          // Part way through an append, which leaves an unfinished line in its log.
+          if (writer === pane && random(2)) fs.appendFileSync(`${filePath}.${snapshot().log}.log`, '{"generation":99,"entr');
+          panes.delete(pane);
+        } else if (action === 3) {
+          // Only the log fails, or the whole disk does. Either way part of the text lands first.
+          const target = random(2) ? '.log' : '';
+          history.push(`${pane.name} cannot fully write ${target || 'anything'}`);
+          const original = fs.writeFileSync;
+          vi.spyOn(fs, 'writeFileSync').mockImplementation((name, text, options) => {
+            if (!String(name).endsWith(target)) return original(name, text, options);
+            original(name, String(text).slice(0, random(String(text).length)), options);
+            throw new Error('disk full');
+          });
+          if (target) write(pane);
+          else expect(() => append(pane.journal, 'not delivered')).toThrow('disk full');
+          vi.restoreAllMocks();
+        } else if (action === 4 && writer) {
+          // Its next event brings back everything the Pane knows.
+          const name = writer === pane && random(2) ? `${filePath}.${snapshot().log}.log` : filePath;
+          history.push(`${path.basename(name)} is moved aside`);
+          fs.rmSync(name, { force: true });
+          write(pane);
+        } else {
+          interrupted(pane, 'writeFileSync', '', () => write(pane));
+        }
+        if (file && random(2)) expect(read(open(capacity)), history.join('\n')).toEqual(file);
+      }
+      if (file) expect(read(open(capacity)), history.join('\n')).toEqual(file);
+      expect(logs().length).toBeLessThanOrEqual(1);
+    }
+  }, 20_000);
 });
 
 it('counts meaningful activity even when output filters hide it', () => {

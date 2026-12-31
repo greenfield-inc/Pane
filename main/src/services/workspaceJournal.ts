@@ -142,8 +142,9 @@ const EXPLICIT_ONLY_KINDS: readonly RunpaneWorkspaceEntryKind[] = [
 /** Kinds an older build wrote and this one no longer emits; a saved journal skips them instead of failing to load. */
 const RETIRED_KINDS: readonly string[] = ['panel.resumed', 'item.created', 'item.answered', 'session.created', 'session.archived', 'orchestrator.turn_ended'];
 const savedEntryKindSchema = boundary.object({ kind: boundary.string });
-/** Appends rewrite the snapshot once the log reaches this size, which bounds disk use and load time. */
+/** A log this full is folded into a new snapshot. The bytes bound disk use and load time, the lines what an older build misses. */
 const MAX_LOG_BYTES = 4 * 1024 * 1024;
+const MAX_LOG_LINES = 500;
 const savedJournalSchema = boundary.object({
   epoch: boundary.string, generation: boundary.number, githubState: boundary.jsonObject,
   entries: boundary.array(boundary.json),
@@ -161,6 +162,11 @@ function isRetiredEntry(entry: JsonValue): boolean {
 
 function decodeSavedEntries(entries: JsonValue[]): JournalEntry[] {
   return decodeBoundary(entries.filter(entry => !isRetiredEntry(entry)), boundary.array(workspaceEntrySchema));
+}
+
+/** A log no snapshot names is only litter, so one that is locked waits for the next start. */
+function deleteLog(file: string): void {
+  try { fs.rmSync(file, { force: true }); } catch { /* Deleted by the next load. */ }
 }
 
 /** Composer text remains ephemeral; durable watches retain only its presence. */
@@ -237,18 +243,13 @@ export class WorkspaceJournal implements PaneEventSink {
   private readonly resolveSessionMembership?: WorkspaceJournalOptions['resolveSessionMembership'];
   private nextGeneration = 0;
   /**
-   * The snapshot at `filePath` names the log that continues it, and the log's first line repeats that
-   * name. Every snapshot picks a new one, so a log left from an earlier snapshot is ignored, including
-   * after an older build (which knows no logs) rewrote the snapshot. Undefined: write a snapshot next.
+   * The snapshot at `filePath` names the log that continues it. An instance only ever appends to a log
+   * named by a snapshot it wrote itself, so two Panes on one journal never share a log, and the last
+   * snapshot written wins. This is that log, once this instance has written a snapshot, with the
+   * `fileStamp` of both files as it left them.
    */
-  private logId?: string;
-  private logBytes = 0;
-  private appending = false;
-  /**
-   * Both files as this instance last read or wrote them. Another Pane can open the same journal, and
-   * files can be moved: once either differs, only a whole snapshot from memory is safe to write.
-   */
-  private stamps = { snapshot: NO_FILE, log: NO_FILE };
+  private log?: { id: string; bytes: number; lines: number; stamp: string; snapshotStamp: string };
+  private disposed = false;
 
   constructor(options: WorkspaceJournalOptions = {}) {
     this.filePath = options.filePath;
@@ -267,14 +268,6 @@ export class WorkspaceJournal implements PaneEventSink {
     }
   }
 
-  /**
-   * Appends events to the log from now on. Only the Pane holding the data directory's daemon socket may:
-   * two writers of one log lose or repeat events. Until then every event writes a whole snapshot.
-   */
-  startAppending(): void {
-    this.appending = true;
-  }
-
   /** Baseline and emitted transitions share one log line or snapshot, on disk before any waiter wakes. */
   commitGithubState(state: JsonObject, entries: Array<Omit<RunpaneWorkspaceEntry, 'gen' | 'at' | 'paneName'>>): void {
     const full = entries.map((entry, index) => ({
@@ -290,30 +283,37 @@ export class WorkspaceJournal implements PaneEventSink {
     if (full.length) this.resolveWaiters(generation);
   }
 
+  private logPath(id: string): string {
+    return `${this.filePath}.${id}.log`;
+  }
+
   private load(filePath: string): void {
-    // Taken before reading, so a change made meanwhile shows as a difference.
-    this.stamps = { snapshot: fileStamp(filePath), log: fileStamp(`${filePath}.log`) };
+    // Listed first: a log is created only after a snapshot names it, so one the snapshot read next does not name is dead.
+    const directory = path.dirname(filePath);
+    const logs = fs.readdirSync(directory).filter(name => name.startsWith(`${path.basename(filePath)}.`) && name.endsWith('.log'));
+    const stamp = fileStamp(filePath);
     const saved = decodeBoundary(JSON.parse(fs.readFileSync(filePath, 'utf8')), savedJournalSchema);
+    const log = saved.log && this.logPath(saved.log);
+    let text = '';
+    try {
+      if (log) text = fs.readFileSync(log, 'utf8');
+    } catch (error) {
+      // Another Pane replaced the snapshot and deleted this log meanwhile.
+      if (stamp !== fileStamp(filePath)) return this.load(filePath);
+      if (log && fs.existsSync(log)) throw error;
+    }
+    // Without its newline the last line is torn: its append never returned, so nobody saw the entry.
+    const lines = text.split('\n').slice(0, -1).map(line => decodeBoundary(JSON.parse(line), savedLogLineSchema));
     this.epoch = saved.epoch;
-    this.logId = saved.log;
     this.githubState = saved.githubState;
     this.nextGeneration = saved.generation;
     this.remember(decodeSavedEntries(saved.entries));
-
-    if (!saved.log || !fs.existsSync(`${filePath}.log`)) return;
-    const text = fs.readFileSync(`${filePath}.log`, 'utf8');
-    const [id, ...lines] = text.split('\n');
-    // Without its newline the last line is torn: its append never returned, so nobody saw the entry.
-    const torn = lines.pop();
-    if (id !== saved.log || torn === undefined) return;
     for (const line of lines) {
-      const added = decodeBoundary(JSON.parse(line), savedLogLineSchema);
-      this.githubState = added.githubState ?? this.githubState;
-      this.nextGeneration = added.generation;
-      this.remember(decodeSavedEntries(added.entries));
+      this.githubState = line.githubState ?? this.githubState;
+      this.nextGeneration = line.generation;
+      this.remember(decodeSavedEntries(line.entries));
     }
-    this.logBytes = Buffer.byteLength(text);
-    if (torn) this.logId = undefined;
+    for (const name of logs) if (path.join(directory, name) !== log) deleteLog(path.join(directory, name));
   }
 
   private remember(entries: JournalEntry[]): void {
@@ -321,45 +321,47 @@ export class WorkspaceJournal implements PaneEventSink {
     if (this.ring.length > this.capacity) this.ring.splice(0, this.ring.length - this.capacity);
   }
 
-  private filesUnchanged(filePath: string): boolean {
-    return this.stamps.snapshot === fileStamp(filePath) && this.stamps.log === fileStamp(`${filePath}.log`);
-  }
-
   private persist(added: JournalEntry[], generation: number, githubState?: JsonObject): void {
     if (!this.filePath) return;
-    const logId = this.logId;
-    if (!this.appending || !logId || this.logBytes >= MAX_LOG_BYTES || !this.filesUnchanged(this.filePath)) {
-      this.writeSnapshot(this.filePath, [...this.ring, ...added].slice(-this.capacity), generation, githubState ?? this.githubState);
-      return;
-    }
-    const line = `${JSON.stringify({ generation, githubState, entries: added.map(withoutHeldInput) })}\n`;
-    const text = this.logBytes ? line : `${logId}\n${line}`;
-    // A failed append may leave part of a line, so the next write is a snapshot unless this one finishes.
-    this.logId = undefined;
-    fs.writeFileSync(`${this.filePath}.log`, text, { flag: this.logBytes ? 'a' : 'w', mode: 0o600 });
-    this.logBytes += Buffer.byteLength(text);
-    const stamp = fileStamp(`${this.filePath}.log`);
-    // Any other size means another Pane wrote to the log at the same moment.
-    if (!stamp.endsWith(`:${this.logBytes}`)) return;
-    this.logId = logId;
-    this.stamps.log = stamp;
+    if (this.appendToLog(this.filePath, { generation, githubState, entries: added.map(withoutHeldInput) })) return;
+    this.writeSnapshot(this.filePath, [...this.ring, ...added].slice(-this.capacity), generation, githubState ?? this.githubState);
   }
 
-  private writeSnapshot(filePath: string, entries: JournalEntry[], generation: number, githubState: JsonObject): void {
+  /** False when the event still needs a snapshot: the log is full or cannot be written, or either file is not as this instance left it. */
+  private appendToLog(filePath: string, line: { generation: number; githubState?: JsonObject; entries: JournalEntry[] }): boolean {
+    const log = this.log;
+    if (!log || this.disposed || log.bytes >= MAX_LOG_BYTES || log.lines >= MAX_LOG_LINES) return false;
+    const file = this.logPath(log.id);
+    if (log.stamp !== fileStamp(file)) return false;
+    const text = `${JSON.stringify(line)}\n`;
+    try {
+      fs.writeFileSync(file, text, { flag: 'a', mode: 0o600 });
+    } catch {
+      return false;
+    }
+    // Checked after the append: if another Pane replaced the snapshot by now, nobody will read this line.
+    if (log.snapshotStamp !== fileStamp(filePath)) return false;
+    this.log = { ...log, bytes: log.bytes + Buffer.byteLength(text), lines: log.lines + 1, stamp: fileStamp(file) };
+    return true;
+  }
+
+  private writeSnapshot(filePath: string, entries: JournalEntry[], generation: number, githubState: JsonObject, closing = false): void {
     fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
     const temporary = `${filePath}.tmp-${randomUUID()}`;
-    const log = randomUUID();
+    const id = randomUUID();
+    const previous = this.log;
     try {
-      fs.writeFileSync(temporary, JSON.stringify({ epoch: this.epoch, generation, githubState, log, entries: entries.map(withoutHeldInput) }), { mode: 0o600 });
+      fs.writeFileSync(temporary, JSON.stringify({ epoch: this.epoch, generation, githubState, log: id, entries: entries.map(withoutHeldInput) }), { mode: 0o600 });
       // Taken before the rename, which keeps the stamp: a file another Pane writes after it is never taken for this one.
-      const stamps = { snapshot: fileStamp(temporary), log: fileStamp(`${filePath}.log`) };
+      const snapshotStamp = fileStamp(temporary);
+      // Closing adds no event, so it must not replace what another Pane wrote. Last thing before the rename.
+      if (closing && previous?.snapshotStamp !== fileStamp(filePath)) return;
       fs.renameSync(temporary, filePath);
-      this.stamps = stamps;
+      this.log = { id, bytes: 0, lines: 0, stamp: NO_FILE, snapshotStamp };
     } finally {
       if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
     }
-    this.logId = log;
-    this.logBytes = 0;
+    if (previous) deleteLog(this.logPath(previous.id));
   }
 
   /** Calls `listener` with every appended entry; returns the unsubscribe function. */
@@ -606,15 +608,15 @@ export class WorkspaceJournal implements PaneEventSink {
       waiter.resolve({ ...this.readAfter(waiter.cursor, waiter.filter, waiter.limit), timedOut: true });
     }
     this.waiters.clear();
-    if (this.appending && this.filePath && this.logBytes && this.filesUnchanged(this.filePath)) {
+    if (this.filePath && this.log?.lines) {
       try {
-        this.writeSnapshot(this.filePath, this.ring, this.nextGeneration, this.githubState);
+        this.writeSnapshot(this.filePath, this.ring, this.nextGeneration, this.githubState, true);
       } catch (error) {
         console.warn('[WorkspaceJournal] Could not fold the log on close; the next start reads it:', error);
       }
     }
-    // The socket is released after this, so a late event must not append.
-    this.appending = false;
+    // A late event writes a snapshot, which an older build can read.
+    this.disposed = true;
   }
 
   private consumeAgentStatus(payload: AgentStatusPayload): void {
