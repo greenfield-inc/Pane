@@ -153,6 +153,8 @@ const FORCED_REDRAW_TRANSITION_MS = 50;
 const FORCED_REDRAW_SETTLE_MS = 80;
 const SHELL_PROMPT_SETTLE_MS = 300;
 const SHELL_PROMPT_FALLBACK_MS = 5000;
+/** Ctrl-U: clears the shell's input line. */
+const CLEAR_INPUT_LINE = '\x15';
 /** A launcher's `AGENT_FARM_SESSION_ID=<id>` or `PANE_AGENT_SESSION_ID=<id>` line, on a line of its own. */
 const REPORTED_SESSION_ID_LINE = reportedSessionIdLinePattern();
 // Held initial input for an agent is staged, then submitted with its own
@@ -1674,8 +1676,21 @@ export class TerminalPanelManager extends EventEmitter {
   private releaseHeldInput(terminal: TerminalProcess, first?: string): void {
     const held = terminal.heldInput ?? [];
     terminal.heldInput = undefined;
-    if (first) this.writeToTerminal(terminal.panelId, first);
-    if (held.length > 0) this.writeToTerminal(terminal.panelId, held.join(''));
+    if (first) this.writeToShellPrompt(terminal, first);
+    if (held.length > 0) {
+      if (first) this.writeToTerminal(terminal.panelId, held.join(''));
+      else this.writeToShellPrompt(terminal, held.join(''));
+    }
+  }
+
+  /**
+   * Type `line` at the shell's empty prompt. After a resize, Git Bash's MSYS runtime can drop the first byte it
+   * reads next, however much later that arrives. So the line starts with a Ctrl-U: a dropped one costs nothing,
+   * and one that arrives clears an empty line. It goes in the same write, so no resize can come between the two.
+   */
+  private writeToShellPrompt(terminal: TerminalProcess, line: string): void {
+    const gitBash = process.platform === 'win32' && !terminal.isWSL && terminal.shellProcessName === 'bash';
+    this.writeToTerminal(terminal.panelId, gitBash ? CLEAR_INPUT_LINE + line : line);
   }
 
   private scheduleAfterShellPrompt(ptyProcess: pty.IPty, callback: () => void): void {
@@ -2310,7 +2325,9 @@ export class TerminalPanelManager extends EventEmitter {
   }
 
   async stageInitialCommand(panelId: string, initialCommand: string): Promise<void> {
-    this.writeToTerminal(panelId, (await this.resolveLaunchInShell(panelId, initialCommand)).commandToRun);
+    const { commandToRun } = await this.resolveLaunchInShell(panelId, initialCommand);
+    const terminal = this.terminals.get(panelId);
+    if (terminal) this.writeToShellPrompt(terminal, commandToRun);
   }
 
   /**
@@ -2364,7 +2381,7 @@ export class TerminalPanelManager extends EventEmitter {
     if (this.terminals.get(panelId) !== terminal || terminal.destroying) {
       throw new Error(`Panel ${panelId} closed before its launch command could run again`);
     }
-    this.writeToTerminal(panelId, `${this.bindRelaunch(terminal, launch, launch.commandToRun)}\r`);
+    this.writeToShellPrompt(terminal, `${this.bindRelaunch(terminal, launch, launch.commandToRun)}\r`);
     terminal.launchCommandWrittenAt = Date.now();
     terminal.launchedCommand = launch.commandToRun;
     this.watchRelaunch(terminal);

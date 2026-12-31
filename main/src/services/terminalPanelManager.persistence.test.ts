@@ -188,6 +188,8 @@ describe('terminal panel persistence', () => {
     vi.spyOn(processTree, 'isProcessAlive').mockReturnValue(false);
     // Launch resolution checks Claude transcripts on disk; keep the developer's ~/.claude out of it.
     vi.spyOn(claudeTranscripts, 'canReadClaudeTranscripts').mockReturnValue(false);
+    // One shell on every machine: what Pane types depends on it (Git Bash on Windows gets a leading Ctrl-U).
+    vi.spyOn(ShellDetector, 'getDefaultShell').mockReturnValue({ path: '/bin/zsh', name: 'zsh', args: ['-i'] });
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-terminal-persistence-'));
     ptyHost = new FakePtyHost();
     events = [];
@@ -553,6 +555,90 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
       const saved = databaseService.getPanel('wrapper-tab')?.state.customState;
       expect(saved?.agentLaunch).toBe('my-launcher run');
       expect(await startedOnBundledConpty('wrapper-tab-restarted', { ...saved, agentDetection: 'process' })).toBe(true);
+    });
+  });
+
+  describe('a command typed into a shell whose terminal was resized', () => {
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => { vi.clearAllTimers(); });
+
+    /**
+     * The line Git Bash holds after a resize, as seen on real ConPTYs: MSYS drops
+     * the first byte of the next write, and Ctrl-U clears what was typed before it.
+     */
+    function lineAfterResizes(writes: string[]): string {
+      return writes.map(write => write.slice(1)).join('').split('\x15').at(-1) ?? '';
+    }
+
+    async function startIn(platform: NodeJS.Platform, shell: { path: string; name: string }, customState: TerminalPanelState, wsl = false) {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+      vi.spyOn(ShellDetector, 'getDefaultShell').mockReturnValue({ ...shell, args: [] });
+      vi.spyOn(wslUtils, 'listWSLDistributions').mockResolvedValue(['Ubuntu']);
+      const panel = makePanel(`resized-${platform}-${shell.name}-${wsl}-${customState.initialCommand ?? 'plain'}`);
+      panel.state.customState = customState;
+      const manager = new TerminalPanelManager(inProcessEmulatorHost);
+      managers.push(manager);
+      panelManagerMock.getPanel.mockReturnValue(panel);
+      if (!databaseService.getPanel(panel.id)) {
+        databaseService.createPanel({ id: panel.id, sessionId: panel.sessionId, type: 'terminal', title: panel.title, state: panel.state });
+      }
+      await manager.initializeTerminal(panel, tempDir, wsl ? { enabled: true, distribution: 'Ubuntu', linuxPath: '/home/me' } : null);
+      return { manager, panel, handle: ptyHost.latest() };
+    }
+
+    async function showPrompt(handle: FakePtyHandle) {
+      handle.emit('$ ');
+      await vi.advanceTimersByTimeAsync(500);
+    }
+
+    const GIT_BASH = { path: String.raw`C:\Program Files\Git\bin\bash.exe`, name: 'gitbash' };
+
+    it('reaches Git Bash whole at launch and when run again in the same shell', async () => {
+      const { manager, panel, handle } = await startIn('win32', GIT_BASH, { initialCommand: 'my-agent --go' });
+      await showPrompt(handle);
+      expect(lineAfterResizes(handle.written)).toBe('my-agent --go\r');
+
+      handle.written.length = 0;
+      await manager.relaunchInShell(panel.id);
+      expect(lineAfterResizes(handle.written)).toBe('my-agent --go\r');
+    });
+
+    it('reaches Git Bash whole when staged for the person to run', async () => {
+      const { manager, panel, handle } = await startIn('win32', GIT_BASH, {});
+      await showPrompt(handle);
+      await manager.stageInitialCommand(panel.id, 'my-agent --go');
+      expect(lineAfterResizes(handle.written)).toBe('my-agent --go');
+    });
+
+    it('keeps the first key a person typed while Git Bash was starting, and leaves later typing alone', async () => {
+      const { manager, panel, handle } = await startIn('win32', GIT_BASH, {});
+      manager.writeToTerminal(panel.id, 'ls\r');
+      await showPrompt(handle);
+      expect(lineAfterResizes(handle.written)).toBe('ls\r');
+
+      handle.written.length = 0;
+      manager.writeToTerminal(panel.id, 'p');
+      manager.writeToTerminal(panel.id, 'wd\r');
+      expect(handle.written).toEqual(['p', 'wd\r']);
+    });
+
+    it('sends Git Bash nothing when there is nothing to type', async () => {
+      const { handle } = await startIn('win32', GIT_BASH, {});
+      await showPrompt(handle);
+      expect(handle.written).toEqual([]);
+    });
+
+    it.each([
+      ['PowerShell', 'win32', { path: 'powershell.exe', name: 'powershell' }, false],
+      ['cmd', 'win32', { path: 'cmd.exe', name: 'cmd' }, false],
+      ['WSL', 'win32', GIT_BASH, true],
+      ['bash on Linux', 'linux', { path: '/bin/bash', name: 'bash' }, false],
+      ['bash on macOS', 'darwin', { path: '/bin/bash', name: 'bash' }, false],
+    ] as const)('types only the command in %s', async (_name, platform, shell, wsl) => {
+      const { manager, panel, handle } = await startIn(platform, shell, { initialCommand: 'my-agent --go' }, wsl);
+      await showPrompt(handle);
+      await manager.relaunchInShell(panel.id);
+      expect(handle.written).toEqual(['my-agent --go\r', 'my-agent --go\r']);
     });
   });
 
