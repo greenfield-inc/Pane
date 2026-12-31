@@ -5,6 +5,7 @@ import ChatTabPanel from './chatTab/ChatTabPanel';
 import { LoadingStatus } from './ui/Skeleton';
 import { cn } from '../utils/cn';
 import { chatTabViewer, firstPaintWindow } from '../../../shared/chatTabViewer';
+import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { switchMark } from '../../../shared/switchMarks';
 import { useAllMachinesStore } from '../stores/allMachinesStore';
 import { machineMirrorApi, useMachineMirrorStore } from '../stores/machineMirrorStore';
@@ -83,8 +84,7 @@ export function RemoteSessionPanel({ target, entry, listing, machine, row, earli
   const selectedPanelId = active.activePanelId;
   const activeTab = active.activeTab;
   const terminal = active.isTerminalActive;
-  const rawCustomState = activeTab?.state?.customState;
-  const terminalCwd = rawCustomState && 'cwd' in rawCustomState && typeof rawCustomState.cwd === 'string' ? rawCustomState.cwd : undefined;
+  const terminalCwd = decodeOptionalBoundary(activeTab?.state?.customState, boundary.object({ cwd: boundary.string }))?.cwd;
   const terminalTabTitle = activeTab?.title ?? (entry?.read?.view?.panel.type === 'terminal' ? entry.read.view.panel.title : undefined);
   // Not known yet, which is not empty: the host restarted and has no saved window for this chat.
   const unknown = !chat?.transcript && entry?.snapshot?.transcriptUnknown === true;

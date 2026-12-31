@@ -1011,6 +1011,7 @@ describe('active terminal tab continuity during remote Session engage', () => {
       entries: {
         [remote.remoteSessionKey('build', 'b')]: {
           readAt: 0,
+          // SAFETY: engaging reads only the mirror copy's session, chat, tabs, and layout.
           snapshot: {
             session: { id: 'b', name: 'Release' },
             chat: { panelId: 'panel-b', generation: 1, transcript: { panelId: 'panel-b', generation: 1, revision: 1, start: 0, messages: [] } },

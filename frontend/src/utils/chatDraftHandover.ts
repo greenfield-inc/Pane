@@ -160,8 +160,13 @@ export interface TerminalDraft {
   sendBy?: number;
 }
 
+interface WaitingTerminalDraft {
+  draft: TerminalDraft;
+  expiry?: ReturnType<typeof setTimeout>;
+}
+
 const terminalTakers = new Map<string, (draft: TerminalDraft) => void>();
-const terminalWaiting = new Map<string, { draft: TerminalDraft; expiry?: ReturnType<typeof setTimeout> }>();
+const terminalWaiting = new Map<string, WaitingTerminalDraft>();
 const terminalShownListeners = new Set<(panelId: string) => void>();
 const terminalTakerListeners = new Set<(panelId: string) => void>();
 
@@ -201,7 +206,7 @@ export function handOverTerminalDraft(panelId: string, draft: TerminalDraft): vo
     taker(draft);
     return;
   }
-  const entry: { draft: TerminalDraft; expiry?: ReturnType<typeof setTimeout> } = { draft };
+  const entry: WaitingTerminalDraft = { draft };
   if (draft.send && draft.sendBy !== undefined) {
     entry.expiry = setTimeout(() => {
       if (terminalWaiting.get(panelId) !== entry) return;
