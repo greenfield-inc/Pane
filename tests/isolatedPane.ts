@@ -140,6 +140,8 @@ export async function launchIsolated(pane: IsolatedPane, baseURL: string | undef
   const app = await electron.launch({
     args: [path.resolve('main/dist/main/src/index.js'), `--user-data-dir=${path.join(pane.root, 'electron')}`, '--use-mock-keychain', '--password-store=basic'],
     env,
+    // Playwright tells every page the system is light unless told not to; pages follow Pane.
+    colorScheme: null,
   });
   // The app's own log, for a journey that fails: PANE_QA_LOG names a file to append it to.
   const logFile = process.env.PANE_QA_LOG;
