@@ -2,6 +2,7 @@ import { execFile } from 'child_process';
 import { readFile } from 'fs/promises';
 import { promisify } from 'util';
 import { cLocaleEnv, isProcessAlive, readControllingTerminals } from '../utils/processTree';
+import { readWindowsProcessTable } from '../utils/windowsProcessTable';
 
 const execFileAsync = promisify(execFile);
 
@@ -67,6 +68,15 @@ export async function attachKernelStarts(
 
 /** A failed snapshot must never be interpreted as an empty process table. */
 export async function readArchiveProcesses(): Promise<ArchiveProcessObservation[]> {
+  if (process.platform === 'win32') {
+    try {
+      // CIM reports microseconds, and identities saved from it are compared as text.
+      return (await readWindowsProcessTable(5000)).flatMap(({ pid, parentPid, born }) =>
+        born === undefined ? [] : [{ pid, parent: parentPid, started: String(born - born % 10n), exited: false }]);
+    } catch (error) {
+      console.warn('[ArchiveProcessTracker] native_snapshot_failed:', error);
+    }
+  }
   // LC_ALL=C: lstart is compared as text with machine health's process table, and other locales reorder it.
   const options = { encoding: 'utf8' as const, timeout: 5000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' }, windowsHide: true };
   const { stdout } = process.platform === 'win32'
@@ -217,7 +227,7 @@ export class ArchiveProcessTracker {
         if (!selected.has(record.parent) || selected.has(record.pid)) continue;
         const parent = observed.get(record.parent);
         // Windows retains a dead parent's PID; a newer process with that PID
-        // is not this child's parent. Both values came from the same CIM rows.
+        // is not this child's parent. Both values came from the same snapshot.
         const validEdge = parent && (process.platform === 'win32'
           ? BigInt(parent.started) <= BigInt(record.started)
           : Date.parse(parent.started) <= Date.parse(record.started));
