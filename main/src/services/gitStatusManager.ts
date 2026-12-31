@@ -340,23 +340,40 @@ export class GitStatusManager extends EventEmitter {
    * moved, or when a running scan may have compared against the old base.
    */
   private async refreshAfterFetch(session: Session): Promise<void> {
+    const before = this.cache[session.id];
+    // A refresh already asked for or running goes first: scanning over it would leave its callers without a status.
+    const requested = this.refreshDebounceTimers.has(session.id);
+    if (requested) {
+      if (!await this.refreshSessionGitStatus(session.id, false, 0)) return;
+    } else {
+      await this.runningRefreshes.get(session.id)?.catch(() => null);
+    }
     const cached = this.cache[session.id];
+    if (before && !cached) return; // The Pane was removed meanwhile.
     const ctx = this.sessionManager.getProjectContext(session.id);
     if (!cached || !ctx || !session.worktreePath) {
-      await this.refreshSessionGitStatus(session.id, false);
+      await this.refreshSessionGitStatus(session.id, false, 0);
       return;
     }
     try {
       const comparisonBranch = await this.worktreeManager.getSessionComparisonBranch(session, ctx);
-      const { ahead, behind } = await this.dependencies.fastGetAheadBehind(session.worktreePath, comparisonBranch, ctx.commandRunner.wslContext);
+      // A refresh that was asked for has just counted them. A status leaves out a count of 0.
+      const { ahead, behind } = requested ? { ahead: cached.status.ahead ?? 0, behind: cached.status.behind ?? 0 } : await this.dependencies.fastGetAheadBehind(session.worktreePath, comparisonBranch, ctx.commandRunner.wslContext);
       if (this.cache[session.id] !== cached) return;
       const sameCommits = cached.head !== undefined && ahead === (cached.status.ahead ?? 0) && cached.status.state !== 'unknown'
         && cached.head === await currentCommit(session.worktreePath, ctx.commandRunner);
       if (this.cache[session.id] !== cached) return;
       if (!sameCommits || this.abortControllers.has(session.id)) {
         // Not refreshSessionGitStatus: the change is already known, so nothing is left to debounce.
-        const status = await this.fetchGitStatus(session.id);
-        if (status && this.cache[session.id] === cached) this.emitThrottled(session.id, 'updated', this.updateCache(session.id, status));
+        // Nothing may run between the last check and the scan, or two scans could start.
+        while (this.runningRefreshes.has(session.id)) await this.runningRefreshes.get(session.id)?.catch(() => null);
+        if (this.cache[session.id] !== cached) return;
+        await this.trackRefresh(session.id, this.fetchGitStatus(session.id).then(status => {
+          if (!status || this.cache[session.id] !== cached) return status;
+          const updated = this.updateCache(session.id, status);
+          this.emitThrottled(session.id, 'updated', updated);
+          return updated;
+        }));
         return;
       }
       const fetchedAt = await lastBaseFetchedAt(ctx.project.path, comparisonBranch, ctx.commandRunner);
@@ -379,7 +396,7 @@ export class GitStatusManager extends EventEmitter {
       this.updateCache(session.id, updatedStatus, cached.head);
       this.emitThrottled(session.id, 'updated', updatedStatus);
     } catch {
-      await this.refreshSessionGitStatus(session.id, false);
+      await this.refreshSessionGitStatus(session.id, false, 0);
     }
   }
 
@@ -574,8 +591,9 @@ export class GitStatusManager extends EventEmitter {
    * Force refresh git status for a specific session (with debouncing)
    * @param sessionId - The session ID to refresh
    * @param isUserInitiated - Whether this refresh was triggered by user action (shows loading spinner)
+   * @param delayMs - Debounce before the scan; 0 when the change is known to be complete
    */
-  async refreshSessionGitStatus(sessionId: string, isUserInitiated = false): Promise<GitStatus | null> {
+  async refreshSessionGitStatus(sessionId: string, isUserInitiated = false, delayMs = this.DEBOUNCE_MS): Promise<GitStatus | null> {
     // Immediately emit loading state so user sees refresh is happening
     // This provides immediate visual feedback
     this.emitThrottled(sessionId, 'loading');
@@ -613,7 +631,7 @@ export class GitStatusManager extends EventEmitter {
           });
         const status = await this.trackRefresh(sessionId, scan);
         waiters.forEach(settle => settle(status));
-      }, this.DEBOUNCE_MS);
+      }, delayMs);
 
       this.refreshDebounceTimers.set(sessionId, timer);
     });
