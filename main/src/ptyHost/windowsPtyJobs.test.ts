@@ -5,7 +5,8 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildSync } from 'esbuild';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { builtCommandThread } from '../test/builtCommandThread';
 import { CommandExecutor } from '../utils/commandExecutor';
 import { isProcessAlive, waitForProcessesToExit } from '../utils/processTree';
 import { createWindowsJob } from '../utils/windowsJobObject';
@@ -18,6 +19,8 @@ it.skipIf(process.platform === 'win32')('leaves other systems alone', () => {
 });
 
 describe.runIf(process.platform === 'win32')('Windows job lifetime', () => {
+  const thread = builtCommandThread();
+  afterAll(() => thread.stop());
   const cleanup: Array<() => void | Promise<void>> = [];
   afterEach(async () => { for (const stop of cleanup.splice(0).reverse()) await stop(); });
 
@@ -102,7 +105,7 @@ describe.runIf(process.platform === 'win32')('Windows job lifetime', () => {
 
   it('ends the shell and detached descendants on command timeout', async () => {
     const { cwd, read, command } = tree();
-    const timedOut = new CommandExecutor().execAsync(command, { cwd, silent: true, timeout: 3000 });
+    const timedOut = new CommandExecutor(thread.execute).execAsync(command, { cwd, silent: true, timeout: 3000 });
     const check = expect(timedOut).rejects.toMatchObject({ killed: true });
     const pids = await read();
     await check;
@@ -111,7 +114,7 @@ describe.runIf(process.platform === 'win32')('Windows job lifetime', () => {
 
   it('allows a successful command to leave its detached server running', async () => {
     const { cwd, read, command } = tree();
-    const result = new CommandExecutor().execAsync(command, { cwd, silent: true });
+    const result = new CommandExecutor(thread.execute).execAsync(command, { cwd, silent: true });
     const [, , server] = await read();
     writeFileSync(join(cwd, 'finish'), '');
     await result;
