@@ -133,8 +133,8 @@ describe('the log beside the snapshot', () => {
   const snapshot = () => JSON.parse(fs.readFileSync(filePath, 'utf8'));
   const logs = () => fs.readdirSync(path.dirname(filePath)).filter(name => name.endsWith('.log')).map(name => path.join(path.dirname(filePath), name));
   /** Runs `action` once, just before (or after) the first `method` call on a file whose name contains `name`. */
-  const during = (method: 'readFileSync' | 'writeFileSync', name: string, when: 'before' | 'after', action: () => void) => {
-    const original: (...args: unknown[]) => ReturnType<typeof fs.readFileSync | typeof fs.writeFileSync> = fs[method];
+  const during = (method: 'readFileSync' | 'writeFileSync' | 'openSync', name: string, when: 'before' | 'after', action: () => void) => {
+    const original: (...args: unknown[]) => ReturnType<typeof fs.readFileSync | typeof fs.writeFileSync | typeof fs.openSync> = fs[method];
     const spy = vi.spyOn(fs, method).mockImplementation((...args: unknown[]) => {
       if (!path.basename(String(args[0])).includes(name)) return original(...args);
       spy.mockRestore();
@@ -150,7 +150,7 @@ describe('the log beside the snapshot', () => {
     append(journal, 'a');
     append(journal, 'b');
     vi.spyOn(fs, 'writeFileSync').mockImplementationOnce(file => {
-      fs.appendFileSync(String(file), '{"generation":3,"entr');
+      fs.appendFileSync(file, '{"generation":3,"entr');
       throw new Error('log locked');
     });
     append(journal, 'c');
@@ -200,7 +200,16 @@ describe('the log beside the snapshot', () => {
     append(journal, 'a');
     append(journal, 'b');
     const other = open();
-    during('writeFileSync', '.log', when, () => append(other, 'other'));
+    during('writeFileSync', '', when, () => append(other, 'other'));
+    append(journal, 'c');
+    expect(reopened()).toEqual({ generation: 3, entries: [[1, 'a'], [2, 'b'], [3, 'c']] });
+  });
+
+  it('keeps earlier events when the log is moved away just before a line lands', () => {
+    const journal = open();
+    append(journal, 'a');
+    append(journal, 'b');
+    during('openSync', '.log', 'before', () => fs.renameSync(logs()[0], `${filePath}.old`));
     append(journal, 'c');
     expect(reopened()).toEqual({ generation: 3, entries: [[1, 'a'], [2, 'b'], [3, 'c']] });
   });
@@ -290,7 +299,7 @@ describe('the log beside the snapshot', () => {
         if (!current.crashed) interrupt(current, name);
         const lasting = { 'disk full': ['writeFileSync'], 'snapshot locked': ['openSync', 'renameSync'] };
         const due = current.fault === 'disk full' || current.fault === 'snapshot locked'
-          ? lasting[current.fault].includes(name)
+          ? lasting[current.fault].includes(name) && !String(args[0]).endsWith('.log')
           : current.faultAt-- === 0 && name !== 'existsSync';
         const fault = due && !current.crashed && current.fault;
         if (fault) {
@@ -418,7 +427,7 @@ describe('the log beside the snapshot', () => {
 
     try {
       // Together these catch each check in the journal going missing.
-      for (const seed of [10, 16, 18]) history(seed);
+      for (const seed of [1, 20, 208]) history(seed);
     } finally {
       Object.assign(fs, real);
     }

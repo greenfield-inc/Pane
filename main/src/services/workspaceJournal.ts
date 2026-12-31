@@ -363,7 +363,9 @@ export class WorkspaceJournal implements PaneEventSink {
     const text = `${JSON.stringify(line)}\n`;
     try {
       if ((fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0) !== log.bytes) return false;
-      fs.writeFileSync(file, text, { flag: 'a', mode: 0o600 });
+      // Only the first line may create the log, so a moved one fails. Truncating needs read access, so ask for it here.
+      const opened = fs.openSync(file, log.bytes ? fs.constants.O_RDWR | fs.constants.O_APPEND : 'a', 0o600);
+      try { fs.writeFileSync(opened, text); } finally { fs.closeSync(opened); }
       // Checked after the append: if another Pane replaced the snapshot by now, nobody will read this line.
       if (readSnapshotStart(filePath) !== snapshotStart(log.id)) return false;
     } catch {
