@@ -58,10 +58,17 @@ test('a page keeps the window it opens, and its tab prints and closes', async ({
     const shop = webContents.getAllWebContents().find(contents => contents.getURL() === url);
     for (const type of ['mouseDown', 'mouseUp'] as const) shop?.sendInputEvent({ type, x: 20, y: 20, button: 'left', clickCount: 1 });
   }, `${site}/shop`);
-  const pressPrint = (url: string) => evaluateInMain(app, ({ webContents }, url) => {
-    const contents = webContents.getAllWebContents().find(candidate => candidate.getURL() === url);
-    for (const type of ['keyDown', 'keyUp'] as const) contents?.sendInputEvent({ type, keyCode: 'P', modifiers: [process.platform === 'darwin' ? 'meta' : 'control'] });
-  }, url);
+  const pressPrint = async (url: string) => {
+    await evaluateInMain(app, ({ webContents }, url) => {
+      const contents = webContents.getAllWebContents().find(candidate => candidate.getURL() === url);
+      for (const type of ['mouseDown', 'mouseUp'] as const) contents?.sendInputEvent({ type, x: 200, y: 500, button: 'left', clickCount: 1 });
+    }, url);
+    await expect.poll(() => evaluateInMain(app, ({ webContents }, url) => Boolean(webContents.getAllWebContents().find(candidate => candidate.getURL() === url)?.focusedFrame), url), { message: 'the page has focus' }).toBe(true);
+    await evaluateInMain(app, ({ webContents }, url) => {
+      const contents = webContents.getAllWebContents().find(candidate => candidate.getURL() === url);
+      for (const type of ['keyDown', 'keyUp'] as const) contents?.sendInputEvent({ type, keyCode: 'P', modifiers: [process.platform === 'darwin' ? 'meta' : 'control'] });
+    }, url);
+  };
   /** Every page prints into this list instead of the computer's dialog, which no test can answer. */
   const watchPrints = () => evaluateInMain(app, ({ webContents }) => {
     for (const contents of webContents.getAllWebContents()) {
@@ -194,6 +201,16 @@ test('a page keeps the window it opens, and its tab prints and closes', async ({
     await runpane(pane, ['browser', 'close', '--tab', agents.id, '--json'], agent);
     await runpane(pane, ['browser', 'evaluate', '--tab', shop, '--expression', `document.getElementById('link').click()`, '--json'], agent);
     await expect.poll(async () => (await tabs()).filter(tab => tab.url === `${other}/linked`).map(tab => tab.openedBy).sort(), { timeout: 15_000 }).toEqual(['person', 'you']);
+
+    // The key on a PDF in an ordinary tab, whose viewer never says whether it used it.
+    await close(pdf.id);
+    await showShop();
+    await inShop(`location.href = '/receipt.pdf'`);
+    const viewer = () => evaluateInMain(app, ({ webContents }, url) => webContents.getAllWebContents().find(contents => contents.getURL() === url)?.mainFrame.framesInSubtree.some(frame => frame.url.startsWith('chrome-extension:')), `${site}/receipt.pdf`);
+    await expect.poll(viewer, { timeout: 15_000 }).toBe(true);
+    await page.waitForTimeout(1_500);
+    await pressPrint(`${site}/receipt.pdf`);
+    await expect.poll(prints).toEqual([`${site}/receipt.pdf`]);
   } finally {
     await app.close().catch(() => undefined);
     server.close();

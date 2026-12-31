@@ -1009,7 +1009,7 @@ async function createWindow() {
         }
         // A page has the key first and says when it leaves it (browserPagePreload.ts). A PDF's viewer, which
         // runs none of Pane's code, never does.
-        if (isBrowserTab && isPrintKey(input, configManager.getConfig()) && !/^(https?|file):/i.test(wvContents.focusedFrame?.url ?? '')) {
+        if (isBrowserTab && isPrintKey(input, configManager.getConfig()) && wvContents.focusedFrame && !/^(https?|file):/i.test(wvContents.focusedFrame.url)) {
           event.preventDefault();
           printKeyPressed(wvContents);
           return;
