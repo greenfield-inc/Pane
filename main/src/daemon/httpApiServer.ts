@@ -47,7 +47,6 @@ import {
   NATIVE_APP_WEBSOCKET_ORIGIN,
   type RemoteDaemonConnectedClient,
   type RemoteDaemonConfig,
-  type RemoteDaemonEventEnvelope,
   type RemoteDaemonHeartbeatPayload,
   type RemoteInvokeRequest,
 } from '../../../shared/types/remoteDaemon';
@@ -55,7 +54,7 @@ import { remoteHostRuntimeStateStore } from './remoteHostRuntimeState';
 import { getRemotePwaAssetResponse } from './pwaStaticAssets';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import type { BoundarySchema, JsonValue } from '../../../shared/validation/boundaryDecoder';
-import { serializeJsonTransport } from './jsonTransport';
+import { serializeJsonTransport, stringifyJsonTransport } from './jsonTransport';
 import { PaneError, toPaneDaemonError } from '../../../shared/paneError';
 import { DEEPGRAM_LISTEN_ENDPOINT } from '../../../shared/voice/deepgramLive';
 import { relayDeepgramLive, savedDeepgramKey } from '../services/voiceStreamRelay';
@@ -428,16 +427,13 @@ export class PaneRemoteHttpApiServer {
             return;
           }
 
-          const eventArgs = serializeJsonTransport(args, boundary.array(boundary.json));
-          const payload: RemoteDaemonEventEnvelope = {
-            channel,
-            args: eventArgs,
-            timestamp: new Date().toISOString(),
-          };
-
-          // Pre-serialize once per broadcast instead of once per connected client.
-          const terminalOutputPanelId = channel === 'terminal:output' ? extractTerminalOutputPanelId(eventArgs[0]) : null;
-          const fullFrame = formatSseEvent('daemon-event', payload);
+          const terminalOutputPanelId = channel === 'terminal:output'
+            ? decodeOptionalBoundary(args[0], terminalOutputPanelIdSchema)?.panelId ?? null
+            : null;
+          // Serialized once per broadcast, and only when some client receives the event.
+          let argsJson: string | undefined;
+          let timestamp = '';
+          let fullFrame: string | undefined;
           let readFrame: string | null | undefined;
 
           for (const [clientConnectionId, client] of this.eventClients) {
@@ -447,19 +443,25 @@ export class PaneRemoteHttpApiServer {
             if (terminalOutputPanelId !== null && !this.isPanelVisibleToClient(client.visibilityPrefix, terminalOutputPanelId)) {
               continue;
             }
-            let frame: string | null = fullFrame;
-            if (client.access === 'read') {
-              if (readFrame === undefined) {
-                const readArgs = readableEvent(channel, eventArgs);
-                readFrame = readArgs ? formatSseEvent('daemon-event', { ...payload, args: readArgs }) : null;
-              }
-              frame = readFrame;
-            }
-            if (!frame) continue;
             if (!this.isStillAdmitted(client)) {
               this.dropEventClient(clientConnectionId);
               continue;
             }
+            if (argsJson === undefined) {
+              argsJson = stringifyJsonTransport(args);
+              timestamp = new Date().toISOString();
+            }
+            let frame: string | null;
+            if (client.access === 'read') {
+              if (readFrame === undefined) {
+                const readArgs = readableEvent(channel, decodeBoundary(JSON.parse(argsJson), boundary.array(boundary.json)));
+                readFrame = readArgs ? formatDaemonEvent(channel, JSON.stringify(readArgs), timestamp) : null;
+              }
+              frame = readFrame;
+            } else {
+              frame = fullFrame ??= formatDaemonEvent(channel, argsJson, timestamp);
+            }
+            if (!frame) continue;
 
             try {
               writeRawSseFrame(client.stream, frame);
@@ -2221,10 +2223,6 @@ const terminalOutputPanelIdSchema = boundary.object({
   panelId: boundary.nonEmptyString,
 });
 
-function extractTerminalOutputPanelId(arg: JsonValue | undefined): string | null {
-  return decodeOptionalBoundary(arg, terminalOutputPanelIdSchema)?.panelId ?? null;
-}
-
 const terminalStateCompactionSchema = boundary.object({
   isAlternateScreen: boundary.optional(boundary.boolean),
   serializedBuffer: boundary.optional(boundary.string),
@@ -2342,9 +2340,14 @@ interface FlushableSseStream extends Writable {
 
 function formatSseEvent(
   eventName: string,
-  payload: RemoteReadyEventPayload | RemoteDaemonEventEnvelope | RemoteDaemonHeartbeatPayload,
+  payload: RemoteReadyEventPayload | RemoteDaemonHeartbeatPayload,
 ): string {
   return `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+}
+
+/** The `daemon-event` SSE frame for a `RemoteDaemonEventEnvelope` whose args are already JSON. */
+function formatDaemonEvent(channel: string, argsJson: string, timestamp: string): string {
+  return `event: daemon-event\ndata: {"channel":${JSON.stringify(channel)},"args":${argsJson},"timestamp":"${timestamp}"}\n\n`;
 }
 
 function writeRawSseFrame(stream: FlushableSseStream, frame: string): void {
@@ -2355,7 +2358,7 @@ function writeRawSseFrame(stream: FlushableSseStream, frame: string): void {
 function writeSseEvent(
   stream: FlushableSseStream,
   eventName: string,
-  payload: RemoteReadyEventPayload | RemoteDaemonEventEnvelope | RemoteDaemonHeartbeatPayload,
+  payload: RemoteReadyEventPayload | RemoteDaemonHeartbeatPayload,
 ): void {
   writeRawSseFrame(stream, formatSseEvent(eventName, payload));
 }
