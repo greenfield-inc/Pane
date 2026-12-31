@@ -22,7 +22,8 @@ describe('chat attachments (D-139)', () => {
   });
 
   describe.each([
-    ['with the engine\'s own base64 encoder', function (this: Uint8Array) { return Buffer.from(this.buffer, this.byteOffset, this.byteLength).toString('base64'); }],
+    // Like V8 in Node 24 behind --js-base-64, which encodes from the start of the buffer whatever the view's offset.
+    ['with the engine\'s own base64 encoder', function (this: Uint8Array) { return Buffer.from(this.buffer, 0, this.byteLength).toString('base64'); }],
     ['on an engine without one', undefined],
   ])('image data URLs %s', (_name, toBase64) => {
     const original = Object.getOwnPropertyDescriptor(Uint8Array.prototype, 'toBase64');
