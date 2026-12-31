@@ -94,17 +94,18 @@ vi.mock('@/features/layout/floating', async () => ({ FloatTop: (await import('re
 vi.mock('@/features/pages/PictureViewer', () => ({ PictureViewer: Nothing }));
 vi.mock('@/features/links/LinkMenu', () => ({ MessageLongPress: Children, SidewaysScroll: Children, useLinkRenderer: () => undefined }));
 vi.mock('@/features/demo/demoHost', () => ({ isDemoProfile: () => false }));
+vi.mock('@/features/upload/AttachSheet', () => ({ AttachSheet: Nothing }));
+vi.mock('./useChatAttachments', () => ({ useChatAttachments: () => ({ receipts: [], waiting: false }) }));
 vi.mock('@/features/upload/UploadReceipts', () => ({ UploadReceipts: Nothing }));
 vi.mock('@/features/receive/ContentReceiver', () => ({ ContentReceiver: Children }));
-vi.mock('@/features/receive/received', () => ({ IMAGES_ONLY: [] }));
+vi.mock('@/features/receive/received', () => ({ ANY_FILE: [] }));
 vi.mock('@/features/receive/useTakeShare', () => ({ useTakeShare: () => undefined }));
 vi.mock('../../../modules/pane-menu', () => ({ nativeMenus: false }));
 vi.mock('./ChatCommandList', () => ({ ChatCommandList: Nothing }));
 vi.mock('./ChatTabComposer', () => ({ ChatTabComposer: Nothing }));
 vi.mock('./ChatTabSettings', () => ({ ChatTabSettings: Nothing, settingsSheetGroups: () => [] }));
 vi.mock('./MessageTextSheet', () => ({ MessageTextSheet: Nothing }));
-vi.mock('./pickChatImages', () => ({}));
-vi.mock('./chatThread', () => ({ restorableAttachments: () => [] }));
+vi.mock('./chatThread', () => ({ chatAttachmentAdapter: {}, restorableAttachments: () => [] }));
 vi.mock('./chatDraftFiles', () => ({ chatDrafts: { takePhotos: () => [], keepPhotos: () => undefined } }));
 vi.mock('./useChatTab', () => ({
   useChatAgents: () => undefined,
@@ -155,7 +156,7 @@ let open = false;
 function Phone() {
   const [, setDraws] = useState(0);
   phone.redraw = () => setDraws(draws => draws + 1);
-  return open ? createElement(ChatTabScreen, { panelId: 'chat' }) : null;
+  return open ? createElement(ChatTabScreen, { panelId: 'chat', paneId: 'pane-1', uploads: { receipts: [], attach: async () => undefined, attachFiles: () => undefined, cancel: () => undefined, retry: () => undefined, pickError: null, setPickError: () => undefined, clearPickError: () => undefined } }) : null;
 }
 const settle = () => vi.advanceTimersByTimeAsync(1_000);
 const show = async (what: boolean) => { open = what; phone.redraw(); await settle(); };

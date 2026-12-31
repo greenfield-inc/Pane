@@ -8,7 +8,9 @@ import { decodeChatMessages, decodeChatTabEvent, decodeChatTabView } from '../..
 import type { AgentChatMessage } from '../../../shared/types/agentChat';
 import type { OrchestrationSessionOpenResult } from '../../../shared/types/orchestrationSession';
 import type { SessionSnapshot } from '../../../shared/types/sessionSnapshot';
+import type { ToolPanel } from '../../../shared/types/panels';
 import { firstPaintWindow } from '../../../shared/chatTabViewer';
+import { findGroup, primaryGroup } from '../utils/panelLayout';
 import type { Session } from '../types/session';
 
 /**
@@ -64,6 +66,34 @@ export function remoteSessionKey(machineId: string, sessionId: string): string {
 
 export function cachedRemoteSession(machineId: string, sessionId: string): RemoteSessionEntry | undefined {
   return useRemoteSessionView.getState().entries[remoteSessionKey(machineId, sessionId)];
+}
+
+export interface ActiveRemoteTab {
+  /** Panel id selected in the remote Session's layout or tab list (falls back to its agent/chat panel). */
+  activePanelId: string | undefined;
+  /** Matching tab entry when known from the mirror snapshot or host read. */
+  activeTab: ToolPanel | undefined;
+  /** True when the last active view in this Session is a chat tab (or no non-chat active tab is known). */
+  isChatActive: boolean;
+  /** True when the last active view in this Session is a terminal tab. */
+  isTerminalActive: boolean;
+}
+
+/**
+ * Resolves which tab the person was last looking at in a remote Session so previews and switch holds
+ * keep continuity instead of flashing a hidden chat tab when a terminal or other tab was active.
+ */
+export function activeRemoteTab(entry: RemoteSessionEntry | undefined): ActiveRemoteTab {
+  const tabs = entry?.read?.panels ?? entry?.snapshot?.tabs ?? [];
+  const layout = entry?.read?.layout ?? entry?.snapshot?.layout ?? null;
+  const chatPanelId = entry?.read?.view?.panel.id ?? entry?.read?.chat?.panelId ?? entry?.snapshot?.chat?.panelId;
+  const focusedGroup = layout ? ((layout.focusedGroupId ? findGroup(layout.root, layout.focusedGroupId) : null) ?? primaryGroup(layout.root)) : null;
+  const focusedId = focusedGroup?.activePanelId;
+  const activeTab = (focusedId ? tabs.find(tab => tab.id === focusedId) : undefined) ?? tabs.find(tab => tab.state?.isActive === true);
+  const activePanelId = activeTab?.id ?? chatPanelId;
+  const isTerminalActive = activeTab ? activeTab.type === 'terminal' : (entry?.read?.view ? entry.read.view.panel.type !== 'chat' : false);
+  const isChatActive = activeTab ? activeTab.type === 'chat' : !isTerminalActive;
+  return { activePanelId, activeTab, isChatActive, isTerminalActive };
 }
 
 const order: string[] = [];

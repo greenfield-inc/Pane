@@ -20,6 +20,7 @@ import {
 } from '../../utils/terminalPaste';
 import { copyTerminalText, decodeOsc52Write } from '../../utils/terminalClipboard';
 import { sendTerminalInput } from '../../utils/terminalInput';
+import { acceptTerminalDraft, terminalPanelShown } from '../../utils/chatDraftHandover';
 import { noteSendConfirmed, terminalKeyBytes, useControllerTarget } from '../../controller/controllerTargets';
 import { isReadOnlyHost, useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import { adoptOwnerGrid, OWNER_GRID_CHECK_MS, ownerGridChanged, proposeOwnGrid, scrollOverOwnerGrid, typesInto } from '../../utils/ownerTerminalGrid';
@@ -381,6 +382,16 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     interceptorRef.current?.noteSentByPane(data);
     sendTerminalInput(panel.id, data);
   }, [panel.id]);
+  // Accept keystrokes typed into the remote terminal continuity preview while switching to this tab.
+  useEffect(() => acceptTerminalDraft(panel.id, draft => {
+    const deliver = () => {
+      if (isReadOnlyHost()) return;
+      sendOwnInput(draft.send ? `${draft.text}\r` : draft.text);
+      xtermRef.current?.focus();
+    };
+    if (restoredRef.current) deliver();
+    else pendingInputRef.current.push(deliver);
+  }), [panel.id, sendOwnInput]);
   // Dictation, Send (Y), a game controller's key pad and jump to bottom (frontend/src/controller).
   useControllerTarget(terminalRef, {
     panelId: panel.id,
@@ -1000,6 +1011,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       const restoreScrollPosition = () => {
         restoredRef.current = true;
         for (const send of pendingInputRef.current.splice(0)) send();
+        terminalPanelShown(panel.id);
         forgetTerminalPlace(panel.id);
         if (left && terminal.buffer.active.type === 'normal') {
           terminal.scrollToLine(lineOfPlace(terminal, left));
@@ -1598,6 +1610,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           }
           capabilitiesRef.current = capabilities;
           setTerminalInstance(terminal);
+          terminalPanelShown(panel.id);
 
           // Track scroll position with direction-based sticky behaviour.
           // Also snap to true bottom when the user scrolls close enough — xterm's mouse
