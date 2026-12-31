@@ -5,38 +5,9 @@ const phone = vi.hoisted(() => ({
   converted: [] as string[],
   undecodable: false,
   released: [] as string[],
-  /** The Files app's pick, by address: the name Android shows, or none when it can't be read. */
-  files: {} as Record<string, string | undefined>,
-  /** The folders made, and the copy in each. */
-  folders: new Map<string, string>(),
+  /** The Files app's pick: each address, and the type the phone gives it. */
+  files: [] as [uri: string, type: string][],
 }));
-
-/** Expo's files on Android: `name` is the end of the address, and only a copy into a folder gets the name Android shows. */
-const { Folder, Picked } = vi.hoisted(() => {
-  class Folder {
-    readonly uri: string;
-    constructor(...parts: string[]) { this.uri = parts.join('/'); }
-    create() { phone.folders.set(this.uri, ''); }
-    list() { return [new Picked(`${this.uri}/${phone.folders.get(this.uri)}`)]; }
-    delete() { phone.folders.delete(this.uri); }
-  }
-  class Picked {
-    static pickFileAsync = async () => ({ canceled: false, result: Object.keys(phone.files).map(uri => new Picked(uri)) });
-    readonly uri: string;
-    size = 1000;
-    md5 = 'md5';
-    type = 'application/pdf';
-    constructor(...parts: (string | Folder)[]) { this.uri = parts.map(part => typeof part === 'string' ? part : part.uri).join('/'); }
-    get name() { return decodeURIComponent(this.uri.split('/').pop()!); }
-    get parentDirectory() { return new Folder(this.uri.slice(0, this.uri.lastIndexOf('/'))); }
-    async copy(folder: Folder) {
-      const shown = phone.files[this.uri];
-      if (!shown) throw new Error('EACCES');
-      phone.folders.set(folder.uri, shown);
-    }
-  }
-  return { Folder, Picked };
-});
 
 vi.mock('expo-image-picker', () => ({
   UIImagePickerPreferredAssetRepresentationMode: { Automatic: 'automatic', Compatible: 'compatible', Current: 'current' },
@@ -59,9 +30,15 @@ vi.mock('expo-image-manipulator', () => ({
   },
 }));
 vi.mock('expo-file-system', () => ({
-  Paths: { cache: 'file:///cache' },
-  Directory: Folder,
-  File: Picked,
+  // It can only be read: a pick that wrote, copied or made a folder would throw here.
+  File: class {
+    static pickFileAsync = async () => ({ canceled: false, result: phone.files.map(([uri, type]) => new this(uri, type)) });
+    size = 1000;
+    md5 = 'md5';
+    constructor(readonly uri: string, readonly type = '') {}
+    /** As Expo has it: the last part of the decoded address. */
+    get name() { return decodeURIComponent(new URL(this.uri).pathname).split('/').pop()!; }
+  },
 }));
 
 const { pickFiles } = await import('./pickFiles');
@@ -74,8 +51,6 @@ beforeEach(() => {
   phone.converted.length = 0;
   phone.undecodable = false;
   phone.released.length = 0;
-  phone.files = {};
-  phone.folders.clear();
   phone.picked = [video, heic, png];
 });
 
@@ -101,25 +76,27 @@ it('sends a photo that will not convert as picked, keeping the rest of the pick'
   ]);
 });
 
-const download = (id: number) => `content://com.android.providers.downloads.documents/document/msf%3A${id}`;
+const names = async (...files: [uri: string, type: string][]) => {
+  phone.files = files;
+  return (await pickFiles('files')).map(({ name }) => name);
+};
+const downloads = 'content://com.android.providers.downloads.documents/document/';
+const storage = 'content://com.android.externalstorage.documents/document/';
 
-it('gives an Android download the name the phone shows for it, from a copy of its own', async () => {
-  phone.files = { [download(33)]: 'report.pdf', [download(34)]: 'report.pdf' };
-  const files = await pickFiles('files');
-  expect(files.map(({ name, mimeType }) => [name, mimeType])).toEqual([['report.pdf', 'application/pdf'], ['report.pdf', 'application/pdf']]);
-  // Each where the clean-up of dropped files finds it, so one's end leaves the other.
-  expect(new Set(files.map(({ uri }) => uri)).size).toBe(2);
-  for (const { uri } of files) expect(uri).toMatch(/^file:\/\/\/cache\/pane-received\/[^/]+\/report\.pdf$/);
+it('gives an Android pick the file name at the end of its address', async () => {
+  expect(await names([`${storage}primary%3ADocuments%2Freport.pdf`, 'application/pdf'], [`${storage}primary%3Anotes.txt`, 'text/plain'], [`${downloads}raw%3A%2Fstorage%2Femulated%2F0%2FDownload%2Fbuild.tar.gz`, 'application/gzip']))
+    .toEqual(['report.pdf', 'notes.txt', 'build.tar.gz']);
 });
 
-it('takes a file that has its name already where it is', async () => {
-  phone.files = { 'file:///picker/notes.txt': undefined };
-  expect((await pickFiles('files')).map(({ uri, name }) => [uri, name])).toEqual([['file:///picker/notes.txt', 'notes.txt']]);
-  expect(phone.folders.size).toBe(0);
+it('calls an Android pick without a file name by its place and type, and invents no extension', async () => {
+  expect(await names(
+    [`${downloads}msf%3A1000000033`, 'application/pdf'], [`${downloads}msf%3A1000000034`, 'application/pdf'], [`${downloads}msf%3A35`, 'text/plain'], [`${downloads}msf%3A36`, 'image/jpeg'],
+    ['content://com.google.android.apps.docs.storage/document/acc%3D1%3Bdoc%3Dencoded%3DaB3', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+    [`${downloads}msf%3A37`, 'application/x-made-up'], [`${downloads}msf%3A38`, ''], [`${downloads}msf%3A39`, 'application/octet-stream'],
+  )).toEqual(['file-1.pdf', 'file-2.pdf', 'file-3.txt', 'file-4.jpg', 'file-5.docx', 'file-6', 'file-7', 'file-8']);
 });
 
-it('attaches nothing and leaves no copy behind when a picked file can’t be read', async () => {
-  phone.files = { [download(33)]: 'report.pdf', [download(34)]: undefined };
-  await expect(pickFiles('files')).rejects.toThrow('Pane could not read a file you picked.');
-  expect(phone.folders.size).toBe(0);
+it('uploads an Android pick from its own address, and keeps an iPhone file’s name', async () => {
+  phone.files = [[`${downloads}msf%3A33`, 'application/pdf'], ['file:///picker/12:30%20notes', 'text/plain']];
+  expect((await pickFiles('files')).map(({ uri, name }) => [uri, name])).toEqual([[`${downloads}msf%3A33`, 'file-1.pdf'], ['file:///picker/12:30%20notes', '12:30 notes']]);
 });

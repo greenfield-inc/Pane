@@ -4,9 +4,9 @@ import * as ImagePicker from 'expo-image-picker';
 
 import type { UploadFile } from '@shared/chunkedUpload';
 import { bytesToBase64 } from '@shared/utils/base64';
+import { extensionForType } from '@shared/utils/documentFile';
 
 import { CHAT_IMAGE_TYPES } from '../chatTab/chatComposer';
-import { discardReceived, newReceivedFolder } from '../receive/discard';
 
 export type AttachSource = 'photos' | 'camera' | 'files';
 
@@ -21,17 +21,7 @@ export async function pickFiles(source: AttachSource): Promise<PickedFile[]> {
   if (source === 'files') {
     const picked = await File.pickFileAsync({ multipleFiles: true });
     if (picked.canceled) return [];
-    const files: PickedFile[] = [];
-    try {
-      for (const file of picked.result) {
-        const named = await withItsName(file);
-        files.push(toPickedFile(named.uri, named.name, file.type || 'application/octet-stream'));
-      }
-    } catch {
-      for (const { uri } of files) discardReceived(uri);
-      throw new Error('Pane could not read a file you picked.');
-    }
-    return files;
+    return picked.result.map((file, index) => toPickedFile(file.uri, pickedName(file, index), file.type || 'application/octet-stream'));
   }
   if (source === 'camera') {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
@@ -45,22 +35,17 @@ export async function pickFiles(source: AttachSource): Promise<PickedFile[]> {
 }
 
 /**
- * A picked file under its own name. Android gives an address that often has none
- * (`content://…/msf%3A1000000033`), and Expo tells the name only by copying: a copy into a folder is
- * called what Android shows. The copy goes once its upload ends, as a dropped file's does.
+ * What a picked file is called. Android gives an address, not a name: it can end in the file's path
+ * (`primary:Documents/report.pdf`) or in a bare number (`msf:1000000033`). One without a file name is
+ * called by its place in the pick and its type. Expo tells the name another app shows only by writing
+ * a file under it, which would let that app choose where on the phone it lands.
  */
-async function withItsName(file: File): Promise<File> {
-  if (!file.uri.startsWith('content://')) return file;
-  const folder = newReceivedFolder();
-  try {
-    await file.copy(folder);
-    const [copy] = folder.list();
-    if (copy instanceof File) return copy;
-    throw new Error('Nothing was copied');
-  } catch (error) {
-    discardReceived(new File(folder, 'file').uri);
-    throw error;
-  }
+function pickedName(file: File, index: number): string {
+  if (!file.uri.startsWith('content://')) return file.name;
+  const name = file.name.slice(file.name.lastIndexOf(':') + 1);
+  if (/.\.[a-z0-9]{1,10}$/iu.test(name)) return name;
+  const extension = extensionForType(file.type);
+  return `file-${index + 1}${extension ? `.${extension}` : ''}`;
 }
 
 /** Photos and videos, several at once, each as stored. */
