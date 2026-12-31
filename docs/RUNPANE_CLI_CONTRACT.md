@@ -624,7 +624,7 @@ runpane panels output --panel <panel-id> [--limit <count>] [--json] [--pane-dir 
 runpane panels screen --panel <panel-id> [--limit <count>] [--json] [--pane-dir <path>]
 runpane panels input --panel <panel-id> (--text <text>|--keys <name,...>|--input-file <path|->) [--source user|agent] --yes [--json] [--pane-dir <path>]
 runpane panels submit --panel <panel-id> (--text <text>|--input-file <path|->) [--as-file-pointer [--attach <file>]...] [--interrupt] [--source user|agent] [--expect-report|--no-expect-report] [--wait|--await-reply] [--timeout <duration>] --yes [--json] [--pane-dir <path>]
-runpane reply <message> <text> [--input-file <path|->] [--json] [--pane-dir <path>]
+runpane reply <message> <text> [--input-file <path|->] [--expect-reply] [--json] [--pane-dir <path>]
 runpane messages list [--panel <panel-id>] [--all] [--limit <count>] [--json] [--pane-dir <path>]
 runpane messages show <message> [--json] [--pane-dir <path>]
 runpane messages wait <message> [--timeout <duration>] [--json] [--pane-dir <path>]

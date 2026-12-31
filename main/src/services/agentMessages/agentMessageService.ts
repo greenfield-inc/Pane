@@ -3,7 +3,7 @@ import { WORKER_REPLY_HINT } from '../../../../shared/agentMessagePresentation';
 import { PaneError } from '../../../../shared/paneError';
 import { messageRef, type AgentMessageParty, type AgentMessageRecord } from '../../../../shared/types/agentMessages';
 import type { SessionMoveMark } from '../../../../shared/types/sessionMove';
-import { AGENT_MESSAGE_RETENTION_MS, messageRecord, type AgentMessageStore, type MessagePointer, type StoredMessage } from './agentMessageStore';
+import { AGENT_MESSAGE_RETENTION_MS, messageRecord, REPLY_EXPECTED, type AgentMessageStore, type MessagePointer, type StoredMessage } from './agentMessageStore';
 import { UNDELIVERED, replyLine, sendThereCommand, undeliveredNext, withReplyRoute } from './agentMessageText';
 
 /** `not-ready`: Pane can't see what runs in the tab, and no agent shows its prompt there now. */
@@ -181,7 +181,7 @@ export class AgentMessageService extends EventEmitter {
   }
 
   /** `runpane reply M-n "…"`: records the reply, marks the original answered, and sends it to the original's sender. */
-  async reply(input: { to: number; body: string; callerPanelId: string | undefined }): Promise<{ reply: AgentMessageRecord; delivery: 'delivered' | 'queued' | 'undelivered'; next?: string }> {
+  async reply(input: { to: number; body: string; callerPanelId: string | undefined; expectReply?: boolean }): Promise<{ reply: AgentMessageRecord; delivery: 'delivered' | 'queued' | 'undelivered'; next?: string }> {
     const original = this.store.get(input.to);
     if (!original) {
       throw new PaneError('ERR_MESSAGE_NOT_FOUND', `There is no message ${messageRef(input.to)} on this computer, so nothing was sent.`, 'See recent messages with `runpane messages list`, then reply to one of those.');
@@ -195,7 +195,7 @@ export class AgentMessageService extends EventEmitter {
     const caller = input.callerPanelId ? this.host.panel(input.callerPanelId) : null;
     // The reply goes back to whoever sent the original; its sender is whoever answers it (the person when no tab ran the command).
     const replier = caller ? party(caller) : input.callerPanelId ? original.receiver : PERSON;
-    const reply = this.store.create({ kind: 'reply', replyTo: original.number, sender: replier, receiver: original.sender, body, state: 'queued', now: this.now() });
+    const reply = this.store.create({ kind: 'reply', replyTo: original.number, sender: replier, receiver: original.sender, body, state: 'queued', now: this.now(), requestKey: input.expectReply ? REPLY_EXPECTED : undefined });
     this.store.markAnswered(original.number, this.now());
     this.outbox.push(reply.number);
     this.changed();
@@ -355,7 +355,7 @@ export class AgentMessageService extends EventEmitter {
       const now = this.store.get(reply.number);
       return now?.state === 'queued' && this.targetOf(now) === panelId;
     };
-    const text = replyLine(original?.number ?? reply.number, reply.number, reply.body, reply.sender.name, isNotice(reply));
+    const text = replyLine(original?.number ?? reply.number, reply.number, reply.body, reply.sender.name, { expectReply: reply.expectsReply, fromPane: isNotice(reply) });
     const result = await this.host.typeIntoTab(panelId, text, wanted, staged !== undefined);
     if (result === 'staged') {
       this.staged.set(reply.number, panelId);

@@ -500,9 +500,11 @@ Your own sends carry `messageId` in their result. To wait for the answer, add
 `runpane messages wait M-12 --timeout 30m`: it prints the first reply. Pane
 still types that reply into your current tab (after a Session handoff, the
 Session's current orchestrator tab), so act on each reply once, by its id, from the
-call's result or the line, whichever comes first. `runpane messages list` and
-`messages show M-12` say what was answered. Text the person sends (Pane's UI, a
-shell tab, `--source user`) gets no reply line.
+call's result or the line, whichever comes first. Don't answer a reply or a
+message only to confirm or thank; add `--expect-reply` when your own reply needs
+an answer. `runpane messages list` and `messages show M-12` say what was
+answered. Text the person sends (Pane's UI, a shell tab, `--source user`) gets
+no reply line.
 
 <!-- approvals-rules:start: Pane's approvals text (main/src/services/approvalsRules.ts); approvalsRules.test.ts fails if it differs -->
 ## Asking the person in Pane

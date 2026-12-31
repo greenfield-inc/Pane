@@ -38,6 +38,8 @@ export type ChatAgentLine =
   | ({ type: 'pane' } & PaneApprovalLine);
 
 const ROUTE_HEAD = /(?:Reply with|No reply is needed;) runpane reply (M-[0-9]+) "…":? (?:it )?reaches /u;
+/** Follows the sender's name where no reply is needed. It stands inside the name's place in the line, so a Pane from before it still reads the line. */
+export const ONLY_TO_ANSWER = ' (only for an answer or a problem, never to confirm or say thanks)';
 export const WORKER_REPLY_HINT = ' If your runpane report answers this message, reply with one line like "Done; see my report."';
 const ROUTE_END = /, who never sees your own chat\.\s*$/u;
 const REPLY_HEAD = /^reply: (M-[0-9]+) → "/u;
@@ -68,7 +70,7 @@ function paneInSession(name: string): { pane: string; session: string } | undefi
 
 /**
  * Pane's last line on a message, `Reply with runpane reply M-12 "…": it reaches <sender>, who never
- * sees your own chat.` (or `No reply is needed; runpane reply M-12 "…" reaches <sender>, …`): where it starts (the blank lines before it included), its id and its sender.
+ * sees your own chat.` (or `No reply is needed; runpane reply M-12 "…" reaches <sender> (only for …), …`): where it starts (the blank lines before it included), its id and its sender.
  */
 function replyRoute(text: string): { index: number; ref: string; name: string } | undefined {
   const trimmed = text.trimEnd();
@@ -80,7 +82,8 @@ function replyRoute(text: string): { index: number; ref: string; name: string } 
   if (!head || nameStart === end.index) return undefined;
   let index = lineStart + head.index;
   while (text[index - 1] === '\n') index -= 1;
-  return { index, ref: head[1], name: text.slice(nameStart, end.index) };
+  const name = text.slice(nameStart, end.index);
+  return { index, ref: head[1], name: name.endsWith(ONLY_TO_ANSWER) ? name.slice(0, -ONLY_TO_ANSWER.length) : name };
 }
 
 /** The name Pane gives a tab (agentMessageHost: `the "Omni Chat" Session orchestrator`, `Worker (in the "Omni Chat" Session)`, a Pane's name) as a sender. */
@@ -105,7 +108,8 @@ function fromPrefix(inner: string): { sender: ChatSender } | { via: string } | u
 }
 
 /**
- * A reply line's parts: `reply: M-12 → "<text>" (from <sender>) [M-13; answer it with runpane reply M-13 "…"]`.
+ * A reply line's parts: `reply: M-12 → "<text>" (from <sender>) [M-13]`, or `[M-13; answer it with runpane reply M-13 "…"]`
+ * when it asks for an answer (before 2.4.906, every reply).
  * The text can hold quotes and line breaks, so it runs to the last `" (from ` before the closing
  * bracket; the sender is on one line.
  */

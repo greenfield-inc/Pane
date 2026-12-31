@@ -87,11 +87,11 @@ describe('messages and replies as Pane types them, around any text', () => {
     await forAll({
       runs: 400,
       seed: 0x4e91,
-      generate: rng => ({ text: body(rng), original: rng.int(1, 99_999), reply: rng.int(1, 99_999), from: tabName(rng) }),
-      show: value => showText(replyLine(value.original, value.reply, value.text, value.from.name)),
-    }, ({ text, original, reply, from }) => {
+      generate: rng => ({ text: body(rng), original: rng.int(1, 99_999), reply: rng.int(1, 99_999), from: tabName(rng), expectReply: rng.pick([true, false]) }),
+      show: value => showText(replyLine(value.original, value.reply, value.text, value.from.name, value)),
+    }, ({ text, original, reply, from, expectReply }) => {
       assertSame(
-        classifyChatLine(replyLine(original, reply, text, from.name)),
+        classifyChatLine(replyLine(original, reply, text, from.name, { expectReply })),
         { type: 'reply', replyTo: `M-${original}`, body: text.trim(), sender: from.sender, ref: `M-${reply}` },
         'the line',
       );
@@ -147,7 +147,8 @@ describe('messages and replies as Pane types them, around any text', () => {
   }, PROPERTY_TEST_TIMEOUT_MS);
 });
 
-// Each of Pane's lines as one pattern: the definition the reader is held to on text of any shape.
+// Each of Pane's lines as one pattern: the definition the reader is held to on text of any shape. A Pane as old as
+// 2.4.297 reads them this way and can show a newer Pane's chat, so every line Pane writes must keep matching these.
 const REPLY_LINE = /^reply: (M-[0-9]+) → "([\s\S]*)" \(from ([^\n]+?)\) \[(M-[0-9]+)(?:; answer it with runpane reply M-[0-9]+ "…")?\](?: — if a waiting command already returned this reply, act on it once\.)?\s*$/u;
 const REPLY_ROUTE = /\n*(?:Reply with|No reply is needed;) runpane reply (M-[0-9]+) "…":? (?:it )?reaches ([^\n]+), who never sees your own chat\.\s*$/u;
 const PANE_IN_SESSION = /^(.+) \(in the "(.+)" Session\)$/u;
@@ -162,6 +163,25 @@ function typed(rng: Rng): string {
   if (kind === 2) return `${junk(6)}${rng.pick(['', '\n', '\n\n', '\r\n\r\n'])}${rng.pick(['Reply with runpane reply M-999 "…": it', 'No reply is needed; runpane reply M-999 "…"'])} reaches ${junk(3)}, who never sees your own chat.${space()}`;
   return `${junk(3)} (in the "${junk(3)}" Session)`;
 }
+
+describe('lines between Panes of different versions', () => {
+  const name = 'the "Omni Chat" Session orchestrator';
+
+  it('an older Pane reads the id and text of every line this one writes', () => {
+    for (const expectReply of [true, false]) {
+      expect(REPLY_LINE.exec(replyLine(12, 13, 'Yes.', name, { expectReply }))?.slice(1)).toEqual(['M-12', 'Yes.', name, 'M-13']);
+      const text = withReplyRoute('Carry on.', 12, name, expectReply);
+      const route = REPLY_ROUTE.exec(text);
+      expect([route?.[1], text.slice(0, route?.index)]).toEqual(['M-12', 'Carry on.']);
+    }
+  });
+
+  it('this Pane reads the lines an older one wrote', () => {
+    const sender = { name: 'Omni Chat', kind: 'Session orchestrator' };
+    expect(classifyChatLine(`Carry on.\n\nNo reply is needed; runpane reply M-12 "…" reaches ${name}, who never sees your own chat.`)).toMatchObject({ type: 'message', ref: 'M-12', body: 'Carry on.', sender });
+    expect(classifyChatLine(`reply: M-12 → "Yes." (from ${name}) [M-13; answer it with runpane reply M-13 "…"] — if a waiting command already returned this reply, act on it once.`)).toMatchObject({ type: 'reply', ref: 'M-13', body: 'Yes.', sender });
+  });
+});
 
 describe('any text typed into a tab', () => {
   it('is read by the lines\' definitions, and reading it never throws', async () => {

@@ -21,6 +21,9 @@ const rowSchema = boundary.object({
   prompt_attachments: boundary.optional(str),
 });
 
+/** The `request_key` of a reply that asks for an answer. Only a message's key is matched for replays, so a reply's was free. */
+export const REPLY_EXPECTED = 'expect-reply';
+
 /** The prompt file a file-pointer message was sent as, and its attachment copies. */
 export interface MessagePointer {
   promptFile: string;
@@ -56,6 +59,8 @@ export interface StoredMessage {
   answeredAt: number | null;
   pointer: MessagePointer | null;
   operationId: string | null;
+  /** A reply that asks for an answer. */
+  expectsReply: boolean;
 }
 
 export interface NewMessage {
@@ -68,7 +73,7 @@ export interface NewMessage {
   now: number;
   /** The submit's operation id, so a replay of it finds this message. */
   operationId?: string;
-  /** What the submit asked for; a replay must ask the same. */
+  /** What the submit asked for; a replay must ask the same. On a reply, REPLY_EXPECTED or nothing. */
   requestKey?: string;
   pointer?: MessagePointer | null;
 }
@@ -85,6 +90,7 @@ function toStored(row: MessageRow): StoredMessage {
     number: row.number, kind: row.kind, replyTo: row.reply_to, sender: party(row, 'sender'), receiver: party(row, 'receiver'),
     body: row.body, state: row.state, deliveredVia: deliveredViaOf(row.delivered_via), undeliveredReason: row.undelivered_reason,
     createdAt: row.created_at, deliveredAt: row.delivered_at, answeredAt: row.answered_at, pointer: pointerOf(row), operationId: row.operation_id ?? null,
+    expectsReply: row.kind === 'reply' && row.request_key === REPLY_EXPECTED,
   };
 }
 

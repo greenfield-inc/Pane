@@ -111,10 +111,24 @@ describe('AgentMessageService', () => {
     service.finishMessage(1, { ok: true });
     const result = await service.reply({ to: 1, body: 'Yes, until Friday.', callerPanelId: 'b' });
     expect(result.delivery).toBe('delivered');
-    expect(host.typed).toEqual([{ panelId: 'a', text: 'reply: M-1 → "Yes, until Friday." (from the "Billing" Session orchestrator) [M-2; answer it with runpane reply M-2 "…"] — if a waiting command already returned this reply, act on it once.' }]);
+    expect(host.typed).toEqual([{ panelId: 'a', text: 'reply: M-1 → "Yes, until Friday." (from the "Billing" Session orchestrator) [M-2] — if a waiting command already returned this reply, act on it once.' }]);
     const shown = service.show(1);
     expect(shown.message).toMatchObject({ state: 'answered', replies: ['M-2'] });
     expect(shown.replies[0]).toMatchObject({ ref: 'M-2', kind: 'reply', replyTo: 'M-1', state: 'delivered', deliveredVia: 'tab' });
+  });
+
+  it('gives a reply the command that answers it only when it asks for an answer, also after a restart', async () => {
+    service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Q' });
+    host.busy.add('a');
+    await service.reply({ to: 1, body: 'Which one?', callerPanelId: 'b', expectReply: true });
+    host.busy.delete('a');
+    const restarted = new AgentMessageService(new AgentMessageStore(db), host, () => clock);
+    restarted.start();
+    await restarted.flush();
+    expect(host.typed.map(entry => entry.text)).toEqual(['reply: M-1 → "Which one?" (from the "Billing" Session orchestrator) [M-2; answer it with runpane reply M-2 "…"] — if a waiting command already returned this reply, act on it once.']);
+    // Any reply can still be answered.
+    await restarted.reply({ to: 2, body: 'The first.', callerPanelId: 'a' });
+    expect(host.typed[1]).toEqual({ panelId: 'b', text: 'reply: M-2 → "The first." (from the "Omni Chat" Session orchestrator) [M-3] — if a waiting command already returned this reply, act on it once.' });
   });
 
   it("waits while the sender's tab is mid-turn, then types it when it is at its prompt", async () => {

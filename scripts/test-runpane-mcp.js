@@ -1343,9 +1343,10 @@ test('reply answers an agent-to-agent message through the daemon, like runpane r
         assert.equal(answered.isError, undefined, answered.content[0].text);
         assertMatchesAdvertisedSchema(tool, answered.structuredContent);
         assert.equal(answered.structuredContent.reply.ref, 'M-13');
+        await client.callTool({ name: 'reply', arguments: { message: 'M-12', text: 'Which one?', expectReply: true, paneDir } });
       }, { args: [] });
       // The tab that runs it (PANE_PANEL_ID) rides along as callerPanelId when there is one.
-      assert.deepEqual(requests.map(({ args: [{ callerPanelId: _caller, ...request }] }) => request), [{ message: 'M-12', text: 'Yes, until Friday.' }]);
+      assert.deepEqual(requests.map(({ args: [{ callerPanelId: _caller, ...request }] }) => request), [{ message: 'M-12', text: 'Yes, until Friday.' }, { message: 'M-12', text: 'Which one?', expectReply: true }]);
     });
   } finally {
     fs.rmSync(paneDir, { recursive: true, force: true });
