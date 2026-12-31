@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { BrowserWindow, session } from 'electron';
 import { remotePaneClientController } from './remotePaneClient';
 import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
@@ -69,6 +70,7 @@ export function prepareRemoteBrowserFiles(panelId: string) {
   const partition = `remote-browser:${encodeURIComponent(profileId ?? '')}:${encodeURIComponent(baseUrl ?? '')}:${encodeURIComponent(panelId)}`;
   const browserSession = session.fromPartition(partition);
   if (!browserSession.protocol.isProtocolHandled('file')) {
+    browserSession.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, '..', '..', 'browserPagePreload.js') });
     browserSession.protocol.handle('file', async (request) => {
       if (request.method !== 'GET') return new Response('Method not allowed', { status: 405 });
       // The page's address without its #part, which the tab compares it with.

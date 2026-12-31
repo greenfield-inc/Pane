@@ -97,7 +97,7 @@ beforeEach(async () => {
   send.mockClear();
   handlers.clear();
   // SAFETY: Pane only registers a file handler on this session.
-  vi.mocked(session.fromPartition).mockImplementation(partition => ({ protocol: {
+  vi.mocked(session.fromPartition).mockImplementation(partition => ({ registerPreloadScript: vi.fn(), protocol: {
     isProtocolHandled: () => handlers.has(partition),
     handle: (_scheme: string, handler: FileHandler) => handlers.set(partition, handler),
   } }) as never);

@@ -204,7 +204,7 @@ import { offerAppLink, openOfferedAppLink } from './services/browser/appLinks';
 import { PaneError, paneErrorText, reasonOf } from '../../shared/paneError';
 import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_PRINT_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
 import type { PaneWebviewContext } from './core/runtime';
-import { DOCS_BROWSER_PARTITION, SHARED_BROWSER_PARTITION } from '../../shared/constants/browserPartitions';
+import { DOCS_BROWSER_PARTITION } from '../../shared/constants/browserPartitions';
 import { hardenWebviewPreferences, limitPagePermissions, readWebviewReferrer } from './services/webviewPreferences';
 import { keepOwnPage, OWN_WINDOW_PREFERENCES, withoutQueryOrHash } from './services/ownWindow';
 import { approvalPagePreferences, confineApprovalPage, isApprovalPageWebview } from './services/approvalPageRules';
@@ -1007,10 +1007,9 @@ async function createWindow() {
           void zoomer.step(pageZoom).catch(cause => console.warn('[BrowserPanel] Could not zoom the page:', cause));
           return;
         }
-        // A web page has the key first and says when it leaves it (browserPagePreload.ts). A PDF's viewer
-        // and another computer's file, which run none of Pane's code, never do.
-        if (isBrowserTab && isPrintKey(input, configManager.getConfig())
-          && (wvContents.session !== session.fromPartition(SHARED_BROWSER_PARTITION) || !/^(https?|file):/i.test(wvContents.focusedFrame?.url ?? ''))) {
+        // A page has the key first and says when it leaves it (browserPagePreload.ts). A PDF's viewer, which
+        // runs none of Pane's code, never does.
+        if (isBrowserTab && isPrintKey(input, configManager.getConfig()) && !/^(https?|file):/i.test(wvContents.focusedFrame?.url ?? '')) {
           event.preventDefault();
           printKeyPressed(wvContents);
           return;

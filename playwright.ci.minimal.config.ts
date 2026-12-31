@@ -61,6 +61,7 @@ const BROWSER_SPECS = [
   'launch-shortcuts.spec.ts',
   'leaderboard.spec.ts',
   'live-preview-toast.spec.ts',
+  'local-page-scheme.spec.ts',
   'main-repo-isolation.spec.ts',
   'main-repo-push.spec.ts',
   'mermaid-preview.spec.ts',
