@@ -152,3 +152,73 @@ export function draftConflicts(incoming: string, box: { text: string; attachment
   const left = box.text.trim();
   return left !== '' && left !== incoming.trim();
 }
+
+/** Text typed into a remote terminal continuity preview while switching to that machine. */
+export interface TerminalDraft {
+  text: string;
+  send: boolean;
+  sendBy?: number;
+}
+
+const terminalTakers = new Map<string, (draft: TerminalDraft) => void>();
+const terminalWaiting = new Map<string, { draft: TerminalDraft; expiry?: ReturnType<typeof setTimeout> }>();
+const terminalShownListeners = new Set<(panelId: string) => void>();
+const terminalTakerListeners = new Set<(panelId: string) => void>();
+
+/** Whether a live terminal tab for `panelId` is mounted and ready to receive handed-over input. */
+export function terminalDraftTakerMounted(panelId: string): boolean {
+  return terminalTakers.has(panelId);
+}
+
+/** Calls `listener` when a live terminal tab mounts and can accept handed-over input. */
+export function onTerminalDraftTaker(listener: (panelId: string) => void): () => void {
+  terminalTakerListeners.add(listener);
+  return () => { terminalTakerListeners.delete(listener); };
+}
+
+/** Registers a live terminal panel as the target for handed-over remote switch input. */
+export function acceptTerminalDraft(panelId: string, taker: (draft: TerminalDraft) => void): () => void {
+  terminalTakers.set(panelId, taker);
+  const entry = terminalWaiting.get(panelId);
+  if (entry) {
+    terminalWaiting.delete(panelId);
+    clearTimeout(entry.expiry);
+    taker(entry.draft);
+  }
+  for (const listener of terminalTakerListeners) listener(panelId);
+  return () => {
+    if (terminalTakers.get(panelId) === taker) terminalTakers.delete(panelId);
+  };
+}
+
+/** Delivers `draft` to the live terminal panel `panelId`, now or as soon as it attaches. */
+export function handOverTerminalDraft(panelId: string, draft: TerminalDraft): void {
+  const previous = terminalWaiting.get(panelId);
+  if (previous) clearTimeout(previous.expiry);
+  terminalWaiting.delete(panelId);
+  const taker = terminalTakers.get(panelId);
+  if (taker) {
+    taker(draft);
+    return;
+  }
+  const entry: { draft: TerminalDraft; expiry?: ReturnType<typeof setTimeout> } = { draft };
+  if (draft.send && draft.sendBy !== undefined) {
+    entry.expiry = setTimeout(() => {
+      if (terminalWaiting.get(panelId) !== entry) return;
+      terminalWaiting.delete(panelId);
+      showActionError('Your input was not sent', 'The terminal could not take it in time. Open the terminal and type it again.');
+    }, Math.max(0, draft.sendBy - Date.now()));
+  }
+  terminalWaiting.set(panelId, entry);
+}
+
+/** A live terminal tab painted or restored its view. */
+export function terminalPanelShown(panelId: string): void {
+  for (const listener of terminalShownListeners) listener(panelId);
+}
+
+/** Calls `listener` when a live terminal tab finishes mounting/restoring. */
+export function onTerminalPanelShown(listener: (panelId: string) => void): () => void {
+  terminalShownListeners.add(listener);
+  return () => { terminalShownListeners.delete(listener); };
+}
