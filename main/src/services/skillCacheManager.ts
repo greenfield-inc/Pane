@@ -379,16 +379,22 @@ export class SkillCacheManager {
   /**
    * Installs (or, when the setting is off, removes) Pane's managed skill in
    * the user's home skill folders. Best effort: a failure never blocks startup.
+   * WSL homes follow unawaited: reaching one can boot its distro.
    */
   async syncHomeSkill(
     config: Pick<AppConfig, 'agentContext'>,
     projects: Pick<Project, 'wsl_enabled' | 'wsl_distribution'>[] = [],
   ): Promise<void> {
+    const distros = projects.flatMap(project => project.wsl_enabled && project.wsl_distribution
+      ? [project.wsl_distribution] : []);
+    const home = this.reportHomeSkill(syncPaneHomeSkill(config));
+    void this.reportHomeSkill(syncPaneHomeSkill(config, [], distros));
+    await home;
+  }
+
+  private async reportHomeSkill(sync: ReturnType<typeof syncPaneHomeSkill>): Promise<void> {
     try {
-      const distros = projects.flatMap(project => project.wsl_enabled && project.wsl_distribution
-        ? [project.wsl_distribution] : []);
-      const results = await syncPaneHomeSkill(config, undefined, distros);
-      for (const result of results) {
+      for (const result of await sync) {
         if (result.outcome === 'user-owned' || result.outcome === 'unsafe') {
           console.warn(`[SkillCache] Left ${result.skillPath} alone (${result.outcome}); Pane only manages files it marked`);
         } else if (result.outcome === 'newer') {

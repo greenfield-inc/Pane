@@ -12,6 +12,7 @@ import {
   removePaneHomeSkill,
   syncPaneHomeSkill,
 } from './paneHomeSkill';
+import { SkillCacheManager } from './skillCacheManager';
 
 describe('Pane home skill', () => {
   let home: string;
@@ -210,6 +211,40 @@ describe('Pane home skill', () => {
     await expect(fs.access(installed)).rejects.toThrow();
     expect(await fs.readFile(path.join(theirs, 'SKILL.md'), 'utf8')).toBe('My own skill\n');
     for (const dir of dirs) expect(await fs.readFile(path.join(dir, 'SKILL.md'), 'utf8')).not.toMatch(/to-do|todos|--todo/i);
+  });
+
+  it('installs at the next start after a quit cut the first install short', async () => {
+    const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(new Error('Pane quit here'));
+    await expect(installPaneHomeSkill([dirs[0]])).rejects.toThrow('Pane quit here');
+    rename.mockRestore();
+    expect((await installPaneHomeSkill([dirs[0]])).map(result => result.outcome)).toEqual(['written']);
+    expect(await fs.readdir(path.dirname(dirs[0]))).toEqual(['pane']);
+  });
+
+  it.each([true, false])('does not hold startup for a WSL distro that is still booting (skill on: %s)', async homeSkill => {
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    vi.stubEnv('CLAUDE_CONFIG_DIR', '');
+    vi.stubEnv('PANE_DISABLE_OS_INTEGRATION', '');
+    vi.stubEnv('PANE_DIR', path.join(home, 'pane-data'));
+    await fs.mkdir(path.join(home, 'pane-data', 'skills'), { recursive: true });
+    await fs.writeFile(path.join(home, 'pane-data', 'skills', 'wsl-distros.json'), '["pane-test-no-such-distro"]');
+    if (!homeSkill) await installPaneHomeSkill(dirs);
+    const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    // The WSL half starts by reading that record, so holding the read holds it as a booting distro would.
+    const boot = Promise.withResolvers<string>();
+    const readFile = fs.readFile;
+    const readRecord = vi.spyOn(fs, 'readFile').mockImplementation((file, options) =>
+      String(file).endsWith('wsl-distros.json') ? boot.promise : readFile(file, options));
+    try {
+      await new SkillCacheManager().syncHomeSkill({ agentContext: { homeSkill } }, [{ wsl_enabled: true, wsl_distribution: 'pane-test-no-such-distro' }]);
+      for (const dir of dirs) expect(await fs.access(skillPath(dir)).then(() => true, () => false)).toBe(homeSkill);
+    } finally {
+      boot.resolve('[]');
+      readRecord.mockRestore();
+      await syncPaneHomeSkill({}, []);
+      platform.mockRestore();
+    }
   });
 
   it('follows the setting: on by default, off removes', async () => {

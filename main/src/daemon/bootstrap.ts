@@ -12,6 +12,7 @@ import { tabListener } from '../services/tabListener';
 import os from 'os';
 import fs from 'fs';
 import path from 'path';
+import { setTimeout as delay } from 'timers/promises';
 import { nativeImage, powerMonitor, type App, type BrowserWindow } from 'electron';
 import { normalizeAppearance } from '../../../shared/types/appearance';
 import { buildWindowAppearanceOptions } from '../services/appearanceService';
@@ -316,11 +317,14 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     }
   }
   // Repositories whose worktree folder predates this hide it from their own git status.
-  for (const project of databaseService.getAllProjects()) {
-    if (project.id === activeProject?.id) continue; // Done above; twice at once could write its line twice.
-    const context = sessionManager.getProjectContextByProjectId(project.id);
-    if (context) void worktreeManager.excludeWorktreeFolder(project.path, project.worktree_folder || undefined, context.pathResolver, context.commandRunner);
-  }
+  // One at a time, 5 s each at most: a check in a stopped WSL distro holds one of Node's four file threads until it boots.
+  void (async () => {
+    for (const project of databaseService.getAllProjects()) {
+      if (project.id === activeProject?.id) continue; // Done above; twice at once could write its line twice.
+      const context = sessionManager.getProjectContextByProjectId(project.id);
+      if (context) await Promise.race([worktreeManager.excludeWorktreeFolder(project.path, project.worktree_folder || undefined, context.pathResolver, context.commandRunner), delay(5_000, undefined, { ref: false })]);
+    }
+  })().catch(error => console.warn('[Main] Could not hide every worktree folder from git status:', error));
 
   const claudeCodeManager = new ClaudeCodeManager(sessionManager, logger, configManager, permissionIpcPath);
   const gitDiffManager = new GitDiffManager(logger, analyticsManager);
