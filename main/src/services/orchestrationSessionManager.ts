@@ -92,8 +92,9 @@ export interface SessionTerminals {
 }
 import { terminalPanelManager } from './terminalPanelManager';
 import { databaseService } from './database';
+import type { PanelTypeRow } from '../database/database';
 import type { ConfigManager } from './configManager';
-import type { SessionManager } from './sessionManager';
+import type { PaneState, SessionManager } from './sessionManager';
 import { parseSessionTimestampMs } from './paneInactivity';
 import type { Session } from '../types/session';
 import type { SkillCacheManager } from './skillCacheManager';
@@ -269,7 +270,9 @@ export class OrchestrationSessionManager extends EventEmitter {
 
   /** The list a read answers with, from the store data it just read or wrote. */
   private listed(data: OrchestrationSessionStoreData, options: OrchestrationSessionListOptions | undefined): OrchestrationSessionListResult<OrchestrationSessionSummary> {
-    const sessions = orderedSessions(data).map(record => this.withComputed(options?.summary ? summaryOf(record) : clone(record)));
+    const records = orderedSessions(data);
+    const reads = this.readsFor(records);
+    const sessions = records.map(record => this.withComputed(options?.summary ? summaryOf(record) : clone(record), reads));
     if (!readOnlyPaneCaller()) {
       for (const session of sessions) {
         for (const { machine } of session.associations) {
@@ -357,6 +360,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         ? orderedSessions(replaced).find(session => session.id !== current.id && session.archived !== true)?.id
         : data.selectedSessionId;
       await this.store.save({ ...replaced, selectedSessionId });
+      if (next.archived === true) panelManager.setOwnersArchived([next.internalSessionId], true);
       this.emitChanged(next, 'updated', selectedSessionId !== data.selectedSessionId);
       return this.withComputed(clone(next));
     });
@@ -579,6 +583,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       const claimed = this.claimName(data, record.name, record.id);
       const sessions = existing ? claimed.data.sessions.map(session => session.id === record.id ? arriving : session) : [...claimed.data.sessions, arriving];
       await this.store.save({ ...claimed.data, sessions });
+      panelManager.setOwnersArchived([arriving.internalSessionId], false);
       if (existing) {
         // The old archived copy's owner Pane comes back with the arriving one.
         const owner = databaseService.getSession(arriving.internalSessionId);
@@ -624,6 +629,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       const sessions = restore ? data.sessions.map(session => session.id === sessionId ? clone(restore) : session) : data.sessions.filter(session => session.id !== sessionId);
       const selectedSessionId = data.selectedSessionId === sessionId ? orderedSessions({ ...data, sessions }).find(session => session.archived !== true)?.id : data.selectedSessionId;
       await this.store.save({ ...data, sessions, selectedSessionId });
+      if (restore?.archived === true) panelManager.setOwnersArchived([restore.internalSessionId], true);
       this.emit('changed', { sessionId, kind: 'updated' });
     });
   }
@@ -1052,7 +1058,10 @@ export class OrchestrationSessionManager extends EventEmitter {
       };
       await this.store.save(nextData);
       // An archive or restore can come with a report, whose change kind does not re-read the members.
-      if ((current.archived === true) !== (nextRecord.archived === true)) this.liveActivity.invalidateMembers();
+      if ((current.archived === true) !== (nextRecord.archived === true)) {
+        this.liveActivity.invalidateMembers();
+        panelManager.setOwnersArchived([nextRecord.internalSessionId], nextRecord.archived === true);
+      }
       for (const renamed of claimed.renamed) this.emitChanged(renamed, 'updated');
       this.emitChanged(nextRecord, input.report ? 'report' : 'updated', selectedSessionId !== data.selectedSessionId);
       // Every way of archiving (the app, a phone, the CLI, another machine) passes here.
@@ -2053,15 +2062,34 @@ export class OrchestrationSessionManager extends EventEmitter {
    * from the in-memory store without the lock (the to-do service reads it on every status).
    */
   todoSessionInfo(sessionId: string): TodoSessionRecord | undefined {
-    // Membership only: cloning the whole store (every Session's history) per lookup stalls the 2 s to-dos tick.
-    const record = this.store.membership(sessionId);
-    if (!record) return undefined;
-    const paneIds = record.associations.map(association => association.paneId)
-      .filter(paneId => this.sessionManager.getSession(paneId)?.archived === false);
-    return {
+    return this.todoSessionInfos([sessionId]).get(sessionId);
+  }
+
+  /** `todoSessionInfo` for many Sessions with one query. A Session that is gone has no entry. */
+  todoSessionInfos(sessionIds: readonly string[]): Map<string, TodoSessionRecord> {
+    // Membership only: cloning the whole store (every Session's history) stalls the 2 s to-dos tick.
+    const wanted = new Set(sessionIds);
+    const records = this.store.memberships(wanted);
+    const open = new Set(openPaneIds(records.flatMap(record => record.associations.map(association => association.paneId))));
+    return new Map(records.map(record => [record.id, {
       id: record.id, name: record.name, agent: record.agent, orchestratorPanelId: record.agentPanelId,
-      ownPaneId: record.internalSessionId, archived: record.archived, paneIds,
-    };
+      ownPaneId: record.internalSessionId, archived: record.archived,
+      paneIds: record.associations.map(association => association.paneId).filter(paneId => open.has(paneId)),
+    }]));
+  }
+
+  /** The agent of the Session each of these tabs orchestrates, for the tabs that still exist, from one read of the store. */
+  orchestratorAgents(panelIds: readonly string[]): Map<string, PaneChatAgent> {
+    const sessions = this.store.memberships();
+    const byPanel = new Map(sessions.flatMap((session, index) => session.panelIds.map(panelId => [panelId, index] as const)).reverse());
+    const byOwnPane = new Map(sessions.map((session, index) => [session.internalSessionId, index] as const).reverse());
+    const agents = new Map<string, PaneChatAgent>();
+    for (const panel of databaseService.getPanelTypes(panelIds)) {
+      const index = byPanel.get(panel.id);
+      // As todoSessionOfPanel: a Session listed earlier that owns the tab's Pane answers for the tab.
+      if (index !== undefined && index <= (byOwnPane.get(panel.session_id) ?? index)) agents.set(panel.id, sessions[index].agent);
+    }
+    return agents;
   }
 
   /** To-dos: the Session a tab works in, and whether it is that Session's orchestrator. Reads without the lock. */
@@ -2118,9 +2146,11 @@ export class OrchestrationSessionManager extends EventEmitter {
     return record ? this.pausablePaneIdsOf(record) : [];
   }
 
-  private pausablePaneIdsOf(record: Pick<OrchestrationSessionRecord, 'associations' | 'internalSessionId'>): string[] {
-    const members = record.associations.map(association => association.paneId)
-      .filter(paneId => this.sessionManager.getSession(paneId)?.archived === false);
+  private pausablePaneIdsOf(
+    record: Pick<OrchestrationSessionRecord, 'associations' | 'internalSessionId'>,
+    isOpen = (paneId: string) => this.sessionManager.getSession(paneId)?.archived === false,
+  ): string[] {
+    const members = record.associations.map(association => association.paneId).filter(isOpen);
     return [...new Set([record.internalSessionId, ...members])];
   }
 
@@ -2167,12 +2197,21 @@ export class OrchestrationSessionManager extends EventEmitter {
     });
   }
 
+  /** The Panes and lead tabs `withComputed` reads for these Sessions, read now with one query each. */
+  private readsFor(records: readonly OrchestrationSessionSummary[]) {
+    const paneIds = new Set(records.flatMap(record => [record.internalSessionId, ...record.associations.map(association => association.paneId)]));
+    return {
+      panes: this.sessionManager.paneStates([...paneIds]),
+      leads: panelManager.getPanels(records.map(record => record.panelIds[record.agent])),
+    };
+  }
+
   /**
    * Adds what a read computes, never stored: `paused` when its chat and every Pane in it are paused,
    * `openedAt`, its chat Pane's last view, and `agentProfileChanged` when the profile's plugin changed
    * since the Session's agent took it (T-63).
    */
-  private withComputed<Session extends OrchestrationSessionSummary>(stored: Session): Session {
+  private withComputed<Session extends OrchestrationSessionSummary>(stored: Session, reads = this.readsFor([stored])): Session {
     // The transcript cursors name host files and conversations: they stay in the host's store (review #1764 F-3).
     const { replyCursors: _hostOnly, ...rest } = withoutTodoNumber(stored);
     // SAFETY: Only the optional host-only field was removed.
@@ -2181,26 +2220,27 @@ export class OrchestrationSessionManager extends EventEmitter {
     const newest = profile && this.profilesOn() ? this.pluginHashes.get(profilePlugin(profile.ref)) : undefined;
     const gone = !!profile && this.profilesOn() && this.goneProfiles.has(profile.ref);
     // Review F-1 (D-9): the mark shows only where Reload can act on it (any Session with a snapshot, or a chat lead's profile).
+    const lead = reads.leads.get(record.panelIds[record.agent]);
     const changed = record.agentFarmSnapshot ? this.profilesOn() && this.snapshotChanged.has(record.id)
-      : newest !== undefined && newest !== profile?.hash && panelManager.getPanel(record.panelIds[record.agent])?.type === 'chat';
+      : newest !== undefined && newest !== profile?.hash && lead?.type === 'chat';
     const agentProfileChanged = !gone && changed ? true as const : undefined;
     const agentProfileGone = gone ? true as const : undefined;
-    const viewedAt = this.sessionManager.getSession(record.internalSessionId)?.lastViewedAt;
+    const viewedAt = reads.panes.get(record.internalSessionId)?.lastViewedAt;
     const openedMs = viewedAt ? parseSessionTimestampMs(viewedAt) : NaN;
     const openedAt = Number.isNaN(openedMs) ? undefined : new Date(openedMs).toISOString();
-    const effectiveProfile = this.effectiveProfile(record);
+    const effectiveProfile = this.effectiveProfile(record, lead ?? null);
     const named = agentFarmRunProfile(record.launchCommand);
     const launchCommandIgnored = named && effectiveProfile && named !== effectiveProfile.ref
       ? { ref: named, next: switchProfileCommand(record.id, named) } : undefined;
-    const lead = panelManager.getPanel(record.panelIds[record.agent]);
     const refused = lead?.type === 'terminal' ? this.terminalProfileRefusal(record, lead) : undefined;
     const terminalLead = lead?.type === 'terminal' ? (refused ? { refused: `Its lead runs in a terminal and ${refused}.` } : {}) : undefined;
     const ownCheckBack = Object.values(record.panelIds).map(panelId => claudeCheckBacks.of(panelId)).filter(item => item !== undefined).sort((first, second) => first.at - second.at)[0];
     const checkBack = ownCheckBack ? { at: new Date(ownCheckBack.at).toISOString(), ...(ownCheckBack.reason && { reason: ownCheckBack.reason }) } : undefined;
     const computed = { openedAt, agentProfileChanged, agentProfileGone, effectiveProfile, launchCommandIgnored, terminalLead, checkBack, ...(record.triggers && { triggers: record.triggers.map(trigger => computedTrigger(trigger, Date.now())) }) };
     let latest: TerminalPausedMark | undefined;
-    for (const paneId of this.pausablePaneIdsOf(record)) {
-      const mark = paneId === record.internalSessionId ? this.ownPanePausedMark(record) : this.sessionManager.getSession(paneId)?.paused;
+    for (const paneId of this.pausablePaneIdsOf(record, id => reads.panes.get(id)?.archived === false)) {
+      const pane = reads.panes.get(paneId);
+      const mark = paneId === record.internalSessionId ? this.ownPanePausedMark(pane, lead) : pane?.paused;
       if (!mark) return { ...record, paused: undefined, ...computed };
       if (!latest || mark.at > latest.at) latest = mark;
     }
@@ -2212,9 +2252,11 @@ export class OrchestrationSessionManager extends EventEmitter {
    * what its lead tab starts (a chat tab's saved launch, a terminal's Agent Farm command); else the agent
    * on its own. Never the record's launch command on its own, which a chat lead doesn't read (plan §1).
    */
-  private effectiveProfile(record: Pick<OrchestrationSessionRecord, 'agent' | 'agentProfile' | 'startedThrough' | 'panelIds'>): SessionEffectiveProfile | undefined {
+  private effectiveProfile(
+    record: Pick<OrchestrationSessionRecord, 'agent' | 'agentProfile' | 'startedThrough' | 'panelIds'>,
+    lead: ToolPanel | null | undefined = panelManager.getPanel(record.panelIds[record.agent]),
+  ): SessionEffectiveProfile | undefined {
     if (record.agentProfile && this.throughAgentFarm(record)) return { ref: record.agentProfile.ref, source: 'agentProfile' };
-    const lead = panelManager.getPanel(record.panelIds[record.agent]);
     const chat = lead?.type === 'chat' ? decodeChatPanelState(lead.state.customState) : undefined;
     // SAFETY: a Session's terminal lead keeps its launch in TerminalPanelState (buildTerminalState).
     const terminal = lead?.type === 'terminal' ? lead.state.customState as TerminalPanelState | undefined : undefined;
@@ -2233,15 +2275,13 @@ export class OrchestrationSessionManager extends EventEmitter {
    * chat is; with terminal tabs beside it, those must be paused too, and the later mark is the Pane's.
    * A chat woken (by a message or by opening it) after its terminal tabs paused makes the Session awake.
    */
-  private ownPanePausedMark(record: OrchestrationSessionSummary): TerminalPausedMark | undefined {
-    const paneMark = this.sessionManager.getSession(record.internalSessionId)?.paused;
-    const agent = panelManager.getPanel(record.panelIds[record.agent]);
+  private ownPanePausedMark(pane: PaneState | undefined, agent: ToolPanel | undefined): TerminalPausedMark | undefined {
+    const paneMark = pane?.paused;
     if (agent?.type !== 'chat') return paneMark;
     const chat = decodeChatPanelState(agent.state.customState);
     const chatMark = chat?.paused;
     if (!chatMark) return paneMark && chat?.resumedAt && chat.resumedAt > paneMark.at ? undefined : paneMark;
-    const hasTerminals = databaseService.getPanelTypesForSession(record.internalSessionId).some(panel => panel.type === 'terminal');
-    if (!hasTerminals) return chatMark;
+    if (!pane?.hasTerminals) return chatMark;
     if (!paneMark) return undefined;
     return paneMark.at > chatMark.at ? paneMark : chatMark;
   }
@@ -2254,23 +2294,31 @@ export class OrchestrationSessionManager extends EventEmitter {
    */
   activityMembers(): SessionActivityMembers[] {
     const types = new Map<string, 'chat' | 'terminal'>();
-    const counted = (panels: Array<{ id: string; type: string; sessionId?: string } | undefined>, paneId?: string) => panels.flatMap(panel => {
-      if (!panel || (paneId !== undefined && panel.sessionId !== undefined && panel.sessionId !== paneId)) return [];
+    const counted = (panels: Array<PanelTypeRow | undefined>, paneId?: string) => panels.flatMap(panel => {
+      if (!panel || (paneId !== undefined && panel.session_id !== paneId)) return [];
       if (panel.type !== 'terminal' && panel.type !== 'chat') return [];
       types.set(panel.id, panel.type);
       return [panel.id];
     });
-    // Read every 2 s for every open Session, so only the columns it needs: the Pane's archived
-    // flag and its tabs' ids and types, never whole rows with their parsed state.
-    const members = this.store.memberships().filter(session => !session.archived).map(session => ({
+    // Read every 2 s for every open Session, so three queries for them all and only the columns it needs: the
+    // Panes' archived flags and the tabs' ids and types, never whole rows with their parsed state.
+    const sessions = this.store.memberships().filter(session => !session.archived);
+    const associations = sessions.flatMap(session => session.associations);
+    const openPanes = new Set(openPaneIds(associations.map(association => association.paneId)));
+    // Only tabs that exist: a Session keeps a panel id for each agent, most never created.
+    const named = new Map(databaseService.getPanelTypes([
+      ...sessions.flatMap(session => session.panelIds), ...associations.flatMap(association => association.panelIds),
+    ]).map(panel => [panel.id, panel]));
+    const ofPane = new Map<string, PanelTypeRow[]>([...openPanes].map(paneId => [paneId, []]));
+    for (const panel of databaseService.getPanelTypesForSessions([...openPanes])) ofPane.get(panel.session_id)?.push(panel);
+    const members = sessions.map(session => ({
       sessionId: session.id,
-      // Only tabs that exist: a Session keeps a panel id for each agent, most never created.
-      orchestratorPanelIds: counted(session.panelIds.map(panelId => panelManager.getPanel(panelId))),
-      panes: session.associations.filter(association => databaseService.isSessionArchived(association.paneId) === false).map(association => ({
+      orchestratorPanelIds: counted(session.panelIds.map(panelId => named.get(panelId))),
+      panes: session.associations.filter(association => openPanes.has(association.paneId)).map(association => ({
         paneId: association.paneId,
         panelIds: association.panelIds.length > 0
-          ? counted(association.panelIds.map(panelId => panelManager.getPanel(panelId)), association.paneId)
-          : counted(databaseService.getPanelTypesForSession(association.paneId)),
+          ? counted(association.panelIds.map(panelId => named.get(panelId)), association.paneId)
+          : counted(ofPane.get(association.paneId) ?? []),
       })),
     }));
     this.activityPanelTypes = types;
@@ -2525,27 +2573,42 @@ export class OrchestrationSessionManager extends EventEmitter {
     const normalizedArchiveState = this.normalizePersistedSessionArchiveState(migrated);
     const normalizedPinState = this.normalizePersistedSessionPinState(normalizedArchiveState);
     const normalizedAgents = this.normalizePersistedSessionAgents(normalizedPinState);
-    const normalized = { ...normalizedAgents, sessions: normalizedAgents.sessions.map(record => ({
-      ...record,
-      launchCommand: record.launchCommand ?? '',
-      profile: record.profile ?? DEFAULT_SESSION_PROFILE,
-    })) };
-    if (JSON.stringify(normalized) !== JSON.stringify(data)) await this.store.save(normalized);
+    const normalized = { ...normalizedAgents, sessions: normalizedAgents.sessions.map(record =>
+      record.launchCommand !== undefined && record.profile !== undefined ? record : {
+        ...record,
+        launchCommand: record.launchCommand ?? '',
+        profile: record.profile ?? DEFAULT_SESSION_PROFILE,
+      }) };
+    // Every step above returns the records it leaves alone as they were.
+    const changed = normalized.selectedSessionId !== data.selectedSessionId || normalized.sessions.length !== data.sessions.length
+      || normalized.sessions.some((record, index) => record !== data.sessions[index]);
+    if (changed) await this.store.save(normalized);
     // Repair persisted launch metadata before any restored terminal can replay
     // a pre-upgrade bootstrap. Keep agent IDs and buffers, including inactive agents.
     // One broken Session must not block the others, Pane Chat included.
     let withFailures: OrchestrationSessionStoreData = normalized;
+    const panes = this.sessionManager.paneStates(normalized.sessions.map(record => record.internalSessionId));
+    panelManager.setOwnersArchived(normalized.sessions.filter(record => record.archived === true).map(record => record.internalSessionId), true);
+    // An open Session's tabs stay in memory, since they may start while this runs.
+    let panels: Map<string, ToolPanel> | undefined;
+    try {
+      panels = panelManager.getPanels(normalized.sessions.flatMap(record => Object.values(record.panelIds)), true);
+    } catch (error) {
+      // One unreadable tab fails the whole read, so each Session reads its own below.
+      console.warn(`[OrchestrationSessionManager] Could not read every Session's tabs at once: ${reasonOf(error)}`);
+    }
     for (const record of normalized.sessions) {
       try {
-        await this.buildTerminalState(record);
-        await this.reconcilePersistedSessionOwner(record);
+        // Throws for a launch Pane can't run.
+        this.sessionLaunch(record);
+        const prepared = await this.reconcilePersistedSessionOwner(record, panes.get(record.internalSessionId));
         await this.finishPromotion(record);
         // An archived Session's folder may have expired; its tab recreates it once the Session is restored and opened.
-        if (record.archived !== true && !Object.values(record.panelIds).some(id => this.agentStarted(id))) {
+        if (!prepared && record.archived !== true && !Object.values(record.panelIds).some(id => this.agentStarted(id))) {
           prepareSessionWorkspace(record.id, record.profile, record);
         }
         for (const agent of PANE_CHAT_AGENTS) {
-          const panel = panelManager.getPanel(record.panelIds[agent]);
+          const panel = panels ? panels.get(record.panelIds[agent]) : panelManager.getPanel(record.panelIds[agent]);
           if (panel) {
             // Inactive agents retain their own command and transcript identity.
             // SAFETY: Session-owned terminal panels persist TerminalPanelState exclusively.
@@ -2611,12 +2674,13 @@ export class OrchestrationSessionManager extends EventEmitter {
     return changed ? { ...data, sessions } : data;
   }
 
-  private async reconcilePersistedSessionOwner(record: OrchestrationSessionRecord): Promise<void> {
+  /** Returns whether it wrote the Session's folder. */
+  private async reconcilePersistedSessionOwner(record: OrchestrationSessionRecord, owner: PaneState | undefined): Promise<boolean> {
     // The original Pane Chat keeps its fixed owner. Older supplemental rows
     // get independent owners; persisted IDs make interrupted moves retryable.
-    if (record.internalSessionId === PANE_CHAT_SESSION_ID) return;
-    this.createInternalSession(record);
-    if (!PANE_CHAT_AGENTS.some(agent => record.id === getLegacyAgentSessionId(agent))) return;
+    if (record.internalSessionId === PANE_CHAT_SESSION_ID) return false;
+    const prepared = this.createInternalSession(record, owner);
+    if (!PANE_CHAT_AGENTS.some(agent => record.id === getLegacyAgentSessionId(agent))) return prepared;
     for (const panelId of Object.values(record.panelIds)) {
       const panel = panelManager.getPanel(panelId);
       if (panel?.sessionId === PANE_CHAT_SESSION_ID) {
@@ -2625,6 +2689,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         throw new Error('Imported chat has conflicting ownership');
       }
     }
+    return prepared;
   }
 
   private async migrateLegacySessions(data: OrchestrationSessionStoreData): Promise<OrchestrationSessionStoreData> {
@@ -2704,25 +2769,26 @@ export class OrchestrationSessionManager extends EventEmitter {
     };
   }
 
-  private createInternalSession(record: OrchestrationSessionRecord): void {
-    const existing = this.sessionManager.getSession(record.internalSessionId);
+  /** Creates the Session's own Pane, or points it at the Session's folder. Returns whether it wrote that folder. */
+  private createInternalSession(
+    record: OrchestrationSessionRecord,
+    existing: { worktreePath: string } | undefined = this.sessionManager.getSession(record.internalSessionId),
+  ): boolean {
+    const running = existing !== undefined && Object.values(record.panelIds).some(id => this.agentStarted(id));
+    // An archived Session's folder may have expired: name it, create it only when the Session is restored and opened.
+    const prepare = !running && record.archived !== true;
+    const workspace = prepare ? prepareSessionWorkspace(record.id, record.profile, record) : sessionWorkspacePath(record.id);
     if (existing) {
-      const running = Object.values(record.panelIds).some(id => this.agentStarted(id));
-      // An archived Session's folder may have expired: name it, create it only when the Session is restored and opened.
-      const workspace = running || record.archived === true
-        ? sessionWorkspacePath(record.id)
-        : prepareSessionWorkspace(record.id, record.profile, record);
       if (existing.worktreePath !== workspace) {
-        const updated = databaseService.updateSession(existing.id, { worktree_path: workspace });
+        const updated = databaseService.updateSession(record.internalSessionId, { worktree_path: workspace });
         if (!updated) throw new Error('Could not update Session workspace location');
-        existing.worktreePath = workspace;
       }
-      return;
+      return prepare;
     }
     const session = this.sessionManager.createSessionWithId(
       record.internalSessionId,
       `${ORCHESTRATION_SESSION_TITLE}: ${record.name}`,
-      prepareSessionWorkspace(record.id, record.profile, record),
+      workspace,
       record.goal,
       'orchestration-session',
       'ignore',
@@ -2736,6 +2802,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       { detached: true, hidden: true },
     );
     this.sessionManager.updateSession(session.id, { status: 'stopped' });
+    return prepare;
   }
 
   /** The store is the recovery journal if the app exits between owner writes. */
@@ -3064,7 +3131,8 @@ export class OrchestrationSessionManager extends EventEmitter {
     });
   }
 
-  private async buildTerminalState(record: OrchestrationSessionRecord): Promise<TerminalPanelState> {
+  /** The command a Session's terminal starts and the agent it runs. Throws for a launch Pane can't run. */
+  private sessionLaunch(record: OrchestrationSessionRecord) {
     const command = record.launchCommand?.trim() || agentTerminalCommand(record.agent);
     const initialCommand = record.launchCommand?.trim()
       || (record.runtime === 'wsl' ? command : this.skillCacheManager?.launchCommand(record.agent)) || command;
@@ -3072,6 +3140,11 @@ export class OrchestrationSessionManager extends EventEmitter {
     const resolvedAgent = record.agent === 'opencode' || effectiveAgent === 'opencode'
       ? resolveSessionAgent(record.agent, initialCommand, record.customResume)
       : launchAgent(command, record.customResume);
+    return { command, initialCommand, resolvedAgent };
+  }
+
+  private async buildTerminalState(record: OrchestrationSessionRecord): Promise<TerminalPanelState> {
+    const { command, initialCommand, resolvedAgent } = this.sessionLaunch(record);
     // A command that starts with the agent's executable and chains nothing lets the terminal add its own
     // resume or session flags; anything else runs as given.
     const nativeCommand = resolvedAgent === 'opencode'
@@ -3384,6 +3457,11 @@ export function hostSessionTerminals(): SessionTerminals {
     },
     shellType: panelId => terminalPanelManager.launchShellType(panelId),
   };
+}
+
+/** Those of these Panes that exist and are not archived. */
+function openPaneIds(paneIds: readonly string[]): string[] {
+  return databaseService.getPaneStates(paneIds).filter(pane => !pane.archived).map(pane => pane.id);
 }
 
 /**

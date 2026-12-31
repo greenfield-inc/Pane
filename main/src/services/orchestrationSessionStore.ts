@@ -331,9 +331,9 @@ export class OrchestrationSessionStore {
    * Who each Session is and which Panes it owns, copied without its history: Approvals looks
    * Sessions up on hot paths, where cloning every Session's activity would cost far more.
    */
-  memberships(): OrchestrationSessionMembership[] {
+  memberships(only?: ReadonlySet<string>): OrchestrationSessionMembership[] {
     this.ensureLoaded();
-    return this.data.sessions.map(membershipOf);
+    return (only ? this.data.sessions.filter(session => only.has(session.id)) : this.data.sessions).map(membershipOf);
   }
 
   /** One Session's `memberships` entry, copying nothing of the others: to-dos ask on every status tick. */

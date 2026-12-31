@@ -2498,6 +2498,7 @@ export class TerminalPanelManager extends EventEmitter {
     const saved = databaseService.getPanel(panelId);
     const savedPaused = saved ? pausedMarkOf(saved) : undefined;
     state = { ...state, customState: { ...terminalCustomState(state), paused: savedPaused } };
+    if (saved) panelManager.forgetPanelList(saved.sessionId);
     const durableWriteAcknowledged = databaseService.updatePanel(panelId, { state });
     const persistedPanel = databaseService.getPanel(panelId);
     const persistedCustomState = persistedPanel ? terminalCustomState(persistedPanel.state) : undefined;

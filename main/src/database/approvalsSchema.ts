@@ -37,6 +37,9 @@ const APPROVALS_SCHEMA_SQL = [
   'CREATE INDEX IF NOT EXISTS idx_approvals_panel ON approvals(panel_id, state)',
   'CREATE INDEX IF NOT EXISTS idx_approvals_inbox ON approvals(inbox_session_id, acked_at)',
   'CREATE INDEX IF NOT EXISTS idx_approvals_ended ON approvals(ended_at)',
+  'CREATE INDEX IF NOT EXISTS idx_approvals_session_id ON approvals(session_id)',
+  'CREATE INDEX IF NOT EXISTS idx_approvals_acked_created ON approvals(acked_at, created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_approvals_ended_created ON approvals(ended_at, created_at)',
   `CREATE TABLE IF NOT EXISTS approvals_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL

@@ -66,11 +66,36 @@ class PanelManager {
   // Without this, a post-archive event (e.g. a PTY exit handler) that
   // calls getPanel(archivedPanelId) would re-populate the cache and
   // silently undo the L3 cleanup.
+  // Also the hidden owner Panes of archived Sessions, whose own rows can stay open (`setOwnersArchived`).
   private archivedSessionIds = new Set<string>();
+  /**
+   * Each open Pane's tabs in order, by id, so listing them again reads no rows. The tabs themselves stay in
+   * `panels`. Every change to a Pane's tabs drops its entry (`forgetPanelList`), before the write.
+   */
+  private readonly panelLists = new Map<string, readonly string[]>();
+  /** The database's `externalWriteMark` when `panelLists` was last good. */
+  private externalWriteMark = -1;
   private analyticsManager: AnalyticsManager | null = null;
 
   setAnalyticsManager(analyticsManager: AnalyticsManager | null): void {
     this.analyticsManager = analyticsManager;
+  }
+
+  /** Lists this Pane's tabs from the database next time. Whoever writes a tab's row without this manager calls it. */
+  forgetPanelList(sessionId: string): void {
+    this.panelLists.delete(sessionId);
+  }
+
+  /** Archived Sessions' hidden owner Panes: their tabs leave memory and stay out until the Session is restored. */
+  setOwnersArchived(paneIds: readonly string[], archived: boolean): void {
+    for (const paneId of paneIds) {
+      if (archived) this.archivedSessionIds.add(paneId);
+      else this.archivedSessionIds.delete(paneId);
+      this.forgetPanelList(paneId);
+    }
+    for (const panel of this.panels.values()) {
+      if (this.archivedSessionIds.has(panel.sessionId)) this.panels.delete(panel.id);
+    }
   }
 
   private sendRendererEvent(channel: string, ...args: PaneEventArgument[]): void {
@@ -213,6 +238,7 @@ class PanelManager {
       };
       
       const shouldActivate = request.activate !== false;
+      this.forgetPanelList(request.sessionId);
       if (shouldActivate) {
         databaseService.createPanelAndSetActive(panel);
         for (const previous of existing) previous.state.isActive = false;
@@ -314,6 +340,7 @@ class PanelManager {
       }
 
       // Remove from database
+      this.forgetPanelList(panel.sessionId);
       databaseService.deletePanel(panelId);
       if (panel.type === 'terminal') clearPanelSessionIdLog(panelId);
 
@@ -333,11 +360,14 @@ class PanelManager {
       const panel = this.getPanel(panelId);
       if (!panel || panel.sessionId !== sourceId) throw new Error('Chat ownership changed');
       const previousId = databaseService.getActivePanelId(targetId);
+      this.forgetPanelList(sourceId);
+      this.forgetPanelList(targetId);
       databaseService.movePanel(panelId, sourceId, targetId);
       panel.sessionId = targetId;
       const previous = previousId ? this.panels.get(previousId) : undefined;
       if (previous?.sessionId === targetId) previous.state.isActive = false;
       panel.state.isActive = true;
+      if (this.isArchived(targetId)) this.panels.delete(panelId);
       this.sendRendererEvent('panel:deleted', { panelId, sessionId: sourceId });
       this.sendRendererEvent('panel:created', panel);
     });
@@ -388,6 +418,7 @@ class PanelManager {
       // already logged there with the panel, size and largest key; the cache
       // and renderer keep the last accepted state.
       assertHostBrowserFileNavigation(panel.type, updates.state ?? panel.state, panel.state);
+      this.forgetPanelList(panel.sessionId);
       const written = databaseService.updatePanel(panelId, {
         title: updates.title,
         state: updates.state,
@@ -428,6 +459,7 @@ class PanelManager {
     if (!panel || panel.type !== 'chat') throw new PaneError('CHAT_PANEL_MISSING', 'This chat tab no longer exists. Its state was not saved.', 'Open another chat tab.');
     if (chat.status === 'stopped' || chat.paused) delete panel.progress;
     const state = { ...panel.state, customState: structuredClone(chat) };
+    this.forgetPanelList(panel.sessionId);
     if (!databaseService.updatePanel(panelId, { state })) throw new PaneError('CHAT_STATE_NOT_SAVED', 'The chat tab\'s state could not be saved.', 'Check free disk space, then press Restart in the tab.');
     panel.state = state;
     this.sendRendererEvent('panel:updated', panel);
@@ -447,6 +479,7 @@ class PanelManager {
       const customState: TerminalPanelState = { ...previous, paused: mark };
       if (mark) customState.wasInterrupted = false;
       const state = { ...panel.state, customState };
+      this.forgetPanelList(panel.sessionId);
       if (!databaseService.updatePanel(panelId, { state })) throw new PaneError('ERR_PANEL_PAUSE_NOT_SAVED', `Tab ${panel.title} could not be ${mark ? 'paused' : 'resumed'}: its saved state was not written.`, 'Check the Pane log for a storage error, then try again.');
       panel.state = splitPanelBufferState(state).state;
       this.sendRendererEvent('panel:updated', panel);
@@ -466,6 +499,7 @@ class PanelManager {
       // The database removes a key only when it is present and undefined.
       const customState: TerminalPanelState = { ...((panel.state.customState ?? {}) as TerminalPanelState), programResume: record };
       const state = { ...panel.state, customState };
+      this.forgetPanelList(panel.sessionId);
       if (!databaseService.updatePanel(panelId, { state })) return;
       panel.state = splitPanelBufferState(state).state;
     });
@@ -491,6 +525,7 @@ class PanelManager {
         Object.assign(customState, { scrollbackBuffer: undefined, serializedBuffer: undefined, alternateScreenBuffer: undefined, screenText: undefined } satisfies TerminalPanelState);
       }
       const state = { ...panel.state, customState };
+      this.forgetPanelList(panel.sessionId);
       if (!databaseService.updatePanel(panelId, { state })) throw new PaneError('ERR_COMMAND_NOT_SAVED', `The state of the command in tab ${panel.title} could not be saved.`, 'Check the Pane log for a storage error, then try again.');
       panel.state = splitPanelBufferState(state).state;
       this.sendRendererEvent('panel:updated', panel);
@@ -512,6 +547,7 @@ class PanelManager {
       // Both database read paths derive isActive from the session pointer.
       const previousId = databaseService.getActivePanelId(sessionId);
       if (previousId === panelId) return;
+      this.forgetPanelList(sessionId);
       databaseService.setActivePanel(sessionId, panelId);
 
       const previous = previousId ? this.panels.get(previousId) : undefined;
@@ -544,7 +580,7 @@ class PanelManager {
       // Skip caching if this panel belongs to a session we've already
       // archived in this process. Prevents a post-archive event from
       // resurrecting the cache entry and undoing L3 cleanup.
-      if (!this.archivedSessionIds.has(panel.sessionId)) {
+      if (!this.isArchived(panel.sessionId)) {
         this.panels.set(panelId, panel);
       }
       return panel;
@@ -552,17 +588,63 @@ class PanelManager {
 
     return undefined;
   }
-  
+
+  /** Archived in this process, or by an earlier one: its tabs never stay in memory. */
+  private isArchived(sessionId: string): boolean {
+    return this.archivedSessionIds.has(sessionId) || databaseService.isSessionArchived(sessionId) === true;
+  }
+
+  /**
+   * `getPanel` for many tabs, reading the ones not in memory with one query. It keeps none of them: a list
+   * of Sessions reads archived ones too. Pass `keep` for tabs that are about to be used.
+   */
+  getPanels(panelIds: readonly string[], keep = false): Map<string, ToolPanel> {
+    const found = new Map<string, ToolPanel>();
+    const missing: string[] = [];
+    for (const panelId of panelIds) {
+      const panel = this.panels.get(panelId);
+      if (panel) found.set(panelId, panel);
+      else missing.push(panelId);
+    }
+    if (missing.length === 0) return found;
+    const read = databaseService.getPanelsById(missing);
+    for (const panel of read) found.set(panel.id, panel);
+    if (keep && read.length > 0) {
+      const archived = new Set(databaseService.getPaneStates(read.map(panel => panel.sessionId)).filter(pane => pane.archived).map(pane => pane.id));
+      for (const panel of read) {
+        if (!archived.has(panel.sessionId) && !this.archivedSessionIds.has(panel.sessionId)) this.panels.set(panel.id, panel);
+      }
+    }
+    return found;
+  }
+
+  /** A Pane's tabs from memory, or undefined when they must be read. */
+  private listedPanels(sessionId: string): ToolPanel[] | undefined {
+    // Another Pane process on this data directory may have changed any tab.
+    const mark = databaseService.externalWriteMark();
+    if (mark !== this.externalWriteMark) {
+      this.externalWriteMark = mark;
+      this.panelLists.clear();
+    }
+    const panels = this.panelLists.get(sessionId)?.map(panelId => this.panels.get(panelId));
+    return panels?.every(panel => panel !== undefined) ? panels : undefined;
+  }
+
   getPanelsForSession(sessionId: string): ToolPanel[] {
-    // Always get fresh from database to ensure consistency
-    const panels = databaseService.getPanelsForSession(sessionId);
-    // If this session has been archived in this process, we still
+    // If this session has been archived, we still
     // return the panels (callers like the sessions:delete PTY-destroy
     // loop need them) but we do NOT re-populate this.panels — doing so
     // would undo the L3 cleanup that cleared them moments earlier.
-    const shouldCache = !this.archivedSessionIds.has(sessionId);
+    const archived = this.archivedSessionIds.has(sessionId) || databaseService.isSessionArchived(sessionId);
+    const shouldCache = archived !== true;
+    // `undefined` is a Pane that is gone, whose list may not have been dropped.
+    const listed = archived === false ? this.listedPanels(sessionId) : undefined;
+    if (listed) return listed;
 
+    const panels = databaseService.getPanelsForSession(sessionId);
     if (shouldCache) {
+      // An empty list is never kept: a deleted Pane reads the same, and its id can come back.
+      if (panels.length > 0) this.panelLists.set(sessionId, panels.map(panel => panel.id));
       for (const panel of panels) {
         // Refresh saved fields without dropping the running worker's progress.
         const progress = this.panels.get(panel.id)?.progress;
@@ -617,6 +699,7 @@ class PanelManager {
       this.panels.delete(panel.id);
     }
 
+    this.forgetPanelList(sessionId);
     // Delete all from database (cascade delete should handle this too)
     databaseService.deletePanelsForSession(sessionId);
     this.announcePanelsDeleted(panels.map(panel => panel.id));
@@ -636,6 +719,7 @@ class PanelManager {
     //    or output handler after archive) will NOT re-populate
     //    this.panels from the DB fallback path.
     this.archivedSessionIds.add(sessionId);
+    this.forgetPanelList(sessionId);
 
     // 2. Resolve panels for this session. With the marker set above,
     //    getPanelsForSession will return fresh rows from the DB but

@@ -100,7 +100,7 @@ describe('project environment variables storage', () => {
     const project = legacy.createProject('repo', '/repos/repo');
     legacy.close();
     const raw = new Database(databasePath);
-    raw.exec('DROP TABLE project_env_vars');
+    raw.exec('DROP TABLE project_env_vars; PRAGMA user_version = 1');
     raw.close();
 
     const upgraded = new DatabaseService(databasePath);
