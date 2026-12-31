@@ -185,6 +185,7 @@ describe('claiming a reserve worktree', () => {
     }],
     ['a post-checkout hook that arrives with the base', ({ moveBase }) => moveBase(), root => git(root, ['config', 'core.hooksPath', 'hooks'])],
     ['a setting of its own', ({ reserve }) => git(reserve, ['config', '--worktree', 'core.eol', 'lf']), root => git(root, ['config', 'extensions.worktreeConfig', 'true'])],
+    ['settings that depend on the branch name', () => {}, root => git(root, ['config', 'includeIf.onbranch:release/**.path', 'release.config'])],
   ])('discards a day-old reserve with %s', async (_label, change, prepare) => {
     const reserve = await plainReserve(prepare);
     change(reserve);

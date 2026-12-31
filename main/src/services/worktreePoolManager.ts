@@ -258,15 +258,16 @@ class WorktreePoolManager {
     return this.isUntouched(reserve, commit, pathResolver, commandRunner);
   }
 
-  /** The project's config and git files that shape a new worktree, or null when it has a post-checkout hook. */
+  /** The project's config and git files that shape a new worktree, or null when a post-checkout hook or a rule on the branch name could change that. */
   private async readSetup(projectPath: string, pathResolver: PathResolver, commandRunner: CommandRunner): Promise<string | null> {
     const [{ stdout: config }, [attributes, sparse, ...hooks]] = await Promise.all([
       commandRunner.execFile('git', ['config', '--list', '-z'], projectPath, { timeout: 10000 }),
       this.gitPaths(projectPath, ['info/attributes', 'info/sparse-checkout', ...HOOK_FILES], pathResolver, commandRunner),
     ]);
     const entries = config.split('\0');
-    const configured = entries.some(entry => /^hook\..*\.event\npost-checkout$/su.test(entry));
-    if (configured || (await Promise.all(hooks.map(exists))).includes(true)) return null;
+    // A reserve is checked out on its own branch, so a rule for the new Pane's branch would apply too late.
+    const blocked = entries.some(entry => /^hook\..*\.event\npost-checkout$/su.test(entry) || /^includeif\.onbranch:/iu.test(entry));
+    if (blocked || (await Promise.all(hooks.map(exists))).includes(true)) return null;
     const files = await Promise.all([attributes, sparse].map(file => readFile(file, 'utf8').catch(() => '')));
     // Other Panes' upstreams, and what ensureFastGitConfig writes, leave a worktree's files alone.
     const settings = entries.filter(entry => !/^(branch\.|(feature\.manyfiles|core\.longpaths)\ntrue$)/u.test(entry));
