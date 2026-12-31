@@ -201,6 +201,12 @@ it('copies attached files to the Session it made, and sends their paths with the
   create.answer({ session: { id: 's1' }, panel: { id: 'chat-1', type: 'chat', sessionId: 'pane-1' } });
   await settle();
   expect(sent('chat-tab:send').map(({ args }) => args)).toEqual([['chat-1', expect.objectContaining({ text: 'Build this\n/files/1/spec.pdf' })]]);
+  // The message is still unanswered, but no file is left to stop waiting for.
+  phone.said = [];
+  useMachinePrefs.setState({ newChoices: {} });
+  await settle();
+  expect(phone.said).not.toEqual([]);
+  expect(phone.said).not.toContain('Copying spec.pdf to MacBook · 100%');
 });
 
 it('starts a Session in the group New was opened from', async () => {

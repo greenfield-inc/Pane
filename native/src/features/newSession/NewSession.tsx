@@ -140,6 +140,8 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
             discardReceived(file.uri);
             return path;
           },
+          // Every file is there by now: nothing is left to stop waiting for.
+          send: (panelId, request) => { setCopying(undefined); return requests.send(panelId, request); },
         });
       });
       // Until the chat has it, the new Session shows the message instead of an empty conversation.
