@@ -1004,7 +1004,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onSessionOutput: on<[output: SessionOutputData]>('session:output'),
     /** One line from a connected computer. This computer's own lines come in batches. */
     onSessionLog: on<[data: LogEntry]>('session-log'),
-    onSessionLogBatch: on<[data: { sessionId: string; entries: LogEntry[] }]>('session-log-batch'),
+    onSessionLogBatch: on<[data: { sessionId: string; entries: LogEntry[]; replace?: boolean }]>('session-log-batch'),
     onSessionLogsCleared: on<[data: { sessionId: string }]>('session-logs-cleared'),
     onSessionOutputAvailable: on<[info: { sessionId: string; hasNewOutput: boolean }]>('session:output-available'),
     onOrchestrationSessionsChanged: on<[change: { sessionId: string; kind: string; selectionChanged?: boolean }]>('orchestration-sessions:changed'),

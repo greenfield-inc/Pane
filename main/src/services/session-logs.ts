@@ -8,16 +8,19 @@ const SEND_LINES_MS = 50;
 // cannot recreate history and no ever-growing set of deleted IDs is needed.
 const sessionLogs = new Map<string, SessionLogBuffer>();
 
-/** Lines not yet sent to the window. It keeps no more than a buffer holds, so neither does this. */
-const unsent = new Map<string, SessionLogBuffer>();
+/** Lines not yet sent to the window, and how many were added. It keeps no more than a buffer holds, so neither does this. */
+const unsent = new Map<string, { lines: SessionLogBuffer; added: number }>();
 let sendTimer: ReturnType<typeof setTimeout> | undefined;
 
 function sendLines(sessionId: string): void {
-  const entries = unsent.get(sessionId)?.snapshot();
+  const waiting = unsent.get(sessionId);
   unsent.delete(sessionId);
-  if (!entries) return;
+  if (!waiting) return;
+  const entries = waiting.lines.snapshot();
+  // A line dropped before it was sent also pushed every earlier line out of the history, so the window must drop those too.
+  const replace = waiting.added > entries.length;
   try {
-    getPaneEventSink().send('session-log-batch', { sessionId, entries });
+    getPaneEventSink().send('session-log-batch', { sessionId, entries, ...(replace && { replace }) });
   } catch (error) {
     // Usually on a timer, where nothing else would catch it.
     console.error('[Logs] Failed to send log lines:', error);
@@ -37,8 +40,9 @@ export function getSessionLogs(sessionId: string): LogEntry[] {
 export function addSessionLog(sessionId: string, level: LogEntry['level'], message: string, source?: string): void {
   const buffer = sessionLogs.get(sessionId) ?? new SessionLogBuffer();
   const entry = buffer.append({ timestamp: new Date().toISOString(), level, message, source });
-  const waiting = unsent.get(sessionId) ?? new SessionLogBuffer();
-  waiting.append(entry);
+  const waiting = unsent.get(sessionId) ?? { lines: new SessionLogBuffer(), added: 0 };
+  waiting.lines.append(entry);
+  waiting.added += 1;
   unsent.set(sessionId, waiting);
   sendTimer ??= setTimeout(() => {
     sendTimer = undefined;

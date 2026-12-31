@@ -113,6 +113,23 @@ describe('sending log lines', () => {
     expect(everyone).toHaveBeenCalledOnce();
   });
 
+  it('tells the window to replace its lines when a burst drops some before they are sent', () => {
+    addSessionLog('logs-test', 'info', 'prior', 'Script');
+    vi.advanceTimersByTime(50);
+    // With its source, the 16th chunk goes past 1 MiB: the prior line and chunk A are dropped.
+    for (const letter of 'ABCDEFGHIJKLMNOP') addSessionLog('logs-test', 'info', letter.repeat(65536), 'Script');
+    vi.advanceTimersByTime(50);
+    addSessionLog('logs-test', 'info', 'next', 'Script');
+    vi.advanceTimersByTime(50);
+
+    const batches = everyone.mock.calls.map(([, data]) => [
+      data.replace, data.entries.map((entry: { message: string }) => entry.message[0]).join(''),
+    ]);
+    expect(batches).toEqual([[undefined, 'p'], [true, 'BCDEFGHIJKLMNOP'], [undefined, 'n']]);
+    expect(getSessionLogs('logs-test').map(entry => entry.message[0]).join('')).toBe('BCDEFGHIJKLMNOPn');
+    expect(computers).toHaveBeenCalledTimes(18);
+  });
+
   it('keeps sending after a window refused a message', () => {
     const report = vi.spyOn(console, 'error').mockImplementation(() => {});
     everyone.mockImplementationOnce(() => { throw new Error('window closed'); });
