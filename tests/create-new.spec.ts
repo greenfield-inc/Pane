@@ -748,7 +748,9 @@ async function expectListFloatsOverDialog(page: Page) {
   expect(list.y).toBeGreaterThanOrEqual(field.y + field.height);
   expect(list.y + list.height).toBeLessThanOrEqual(ROUND6_VIEWPORT.height);
   await expect(to(page)).toBeInViewport({ ratio: 1 });
-  const scrolled = await dialog(page).evaluate(element => [...element.querySelectorAll('*')].some(node => node.scrollTop > 0));
+  const scrolled = await dialog(page).evaluate(element =>
+    [...element.querySelectorAll('*')].some(node => !node.matches('[data-testid="to-list-scroll"]') && node.scrollTop > 0),
+  );
   expect(scrolled).toBe(false);
 }
 

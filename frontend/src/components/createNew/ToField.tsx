@@ -89,8 +89,14 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
   }, [value?.key, value?.label, query]);
 
   useEffect(() => {
-    if (!open || !active) return;
-    listRef.current?.querySelector(`#${CSS.escape(optionId(active))}`)?.scrollIntoView({ block: 'nearest' });
+    if (!open || !active || !listRef.current) return;
+    const container = listRef.current;
+    const target = container.querySelector<HTMLElement>(`#${CSS.escape(optionId(active))}`);
+    if (!target) return;
+    const containerRect = container.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    if (targetRect.top < containerRect.top) container.scrollTop -= containerRect.top - targetRect.top;
+    else if (targetRect.bottom > containerRect.bottom) container.scrollTop += targetRect.bottom - containerRect.bottom;
   });
 
   const close = () => { setOpen(false); setQuery(''); setActiveKey(null); };
