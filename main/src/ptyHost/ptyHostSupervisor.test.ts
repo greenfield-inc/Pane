@@ -231,4 +231,62 @@ describe('PtyHostSupervisor', () => {
     expect(forkCount()).toBe(6);
     await expect(supervisor.write('pty-1', 'ls\n')).rejects.toMatchObject({ code: 'PTY_HOST_GAVE_UP' });
   });
+
+  it('sends output and exits to their terminal, and drops a frame it cannot read', async () => {
+    const supervisor = new PtyHostSupervisor();
+    const started = supervisor.start();
+    hostReady(0);
+    await started;
+    const postMessage = vi.fn<Electron.WebContents['postMessage']>();
+    // SAFETY: The supervisor only uses the window id, destroy listener and port transfer.
+    supervisor.attachWindow({ id: 1, once: vi.fn(), postMessage } as Electron.WebContents);
+    const windowFrames: HostFrame[] = [];
+    postMessage.mock.calls[0][2]?.[0].on('message', (event) => windowFrames.push(event.data));
+
+    const { port } = host(0);
+    const spawning = supervisor.spawn({ shell: 'sh', args: [], cwd: undefined, cols: 80, rows: 24, env: {} });
+    port.postMessage({ id: requests(0)[0].id, ok: true, result: { ptyId: 'pty-1', pid: 7 } });
+    await spawning;
+    const handle = supervisor.getHandle('pty-1');
+    if (!handle) throw new Error('the spawned terminal has no handle');
+    const received: (string | number | null)[][] = [];
+    const listenerError = new Error('listener failed');
+    handle.onData(() => {
+      throw listenerError;
+    });
+    handle.onData((data) => received.push(['data', data]));
+    handle.onExit((exitCode, signal) => received.push(['exit', exitCode, signal]));
+
+    const unreadable = { type: 'data', data: 'no terminal' };
+    const exit = { type: 'exit', ptyId: 'pty-1', exitCode: null, signal: 11 };
+    port.postMessage({ type: 'data', ptyId: 'pty-1', data: 'one' });
+    port.postMessage(unreadable);
+    port.postMessage({ type: 'data', ptyId: 'pty-2', data: 'other terminal' });
+    port.postMessage({ type: 'data', ptyId: 'pty-1', data: 'two' });
+    port.postMessage(exit);
+    port.postMessage({ type: 'data', ptyId: 'pty-1', data: 'after exit' });
+
+    expect(received).toEqual([['data', 'one'], ['data', 'two'], ['exit', null, 11]]);
+    expect(windowFrames).toEqual([exit]);
+    expect(console.error).toHaveBeenCalledWith(expect.any(String), listenerError);
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('dropping'), unreadable);
+    supervisor.stop();
+  });
+
+  it('keeps a host that answers pings and kills one that stops', async () => {
+    const supervisor = new PtyHostSupervisor();
+    const started = supervisor.start();
+    hostReady(0);
+    await started;
+    const { proc, port } = host(0);
+    for (let ping = 0; ping < 6; ping += 1) {
+      await vi.advanceTimersByTimeAsync(10_000);
+      port.postMessage({ type: 'heartbeat-pong' });
+    }
+    expect(proc.kill).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(proc.kill).toHaveBeenCalledTimes(1);
+    supervisor.stop();
+  });
 });

@@ -33,7 +33,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { boundary, decodeBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 import { spawnOnBundledConpty } from './bundledConpty';
 import { shareConoutWorker } from './sharedConout';
 import { waitForSpawnedPid } from './spawnedPid';
@@ -444,8 +444,9 @@ function respondErr(id: number, error: PtyHostSpawnError): void {
 
 function decodeFrame<Value>(frame: JsonValue, schema: import('../../../shared/validation/boundaryDecoder').BoundarySchema<Value>): Value | undefined {
   try {
-    return decodeBoundary(frame, schema);
+    return decodeOptionalBoundary(frame, schema);
   } catch {
+    // A frame that contains itself overflows the stack. Drop it like any other unreadable frame.
     return undefined;
   }
 }

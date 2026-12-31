@@ -55,7 +55,7 @@ import type {
   PtyHostSpawnResult,
   PtyHostSuccessResult,
 } from './types';
-import { boundary, decodeBoundary, type BoundarySchema, type JsonValue } from '../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 import { PaneError } from '../../../shared/paneError';
 
 /** Max restart attempts before we give up and leave the host down. */
@@ -100,14 +100,6 @@ function stoppedError(): PaneError {
     'Pane\'s terminal host is stopped because Pane is quitting, so this terminal request was not sent.',
     'Restart Pane.',
   );
-}
-
-function decodeFrame<Value>(frame: JsonValue, schema: BoundarySchema<Value>): Value | undefined {
-  try {
-    return decodeBoundary(frame, schema);
-  } catch {
-    return undefined;
-  }
 }
 
 /** Listener signatures kept explicit so `PtyHandle` type stays analyzable. */
@@ -434,7 +426,7 @@ export class PtyHostSupervisor extends EventEmitter {
 
     proc.on('message', (message) => {
       try {
-        if (decodeFrame(decodeBoundary(message, boundary.json), hostReadySchema)) {
+        if (decodeOptionalBoundary(decodeBoundary(message, boundary.json), hostReadySchema)) {
           this.onHostReady(proc);
         }
       } catch { /* Ignore non-JSON utility-process control messages. */ }
@@ -574,22 +566,14 @@ export class PtyHostSupervisor extends EventEmitter {
   /**
    * Route an inbound frame on the RPC port.
    *
-   * Four kinds:
-   * - `heartbeat-pong` → clear pong timer
+   * Four kinds, `data` first because nearly every frame is terminal output:
    * - `data` event → fan to `PtyHandle.emitData`
+   * - `heartbeat-pong` → clear pong timer
    * - `exit` event → fan to `PtyHandle.emitExit`, drop from `liveHandles`
    * - `PtyHostResponse` → dispatch via `RpcDispatcher`
    */
   private onRpcMessage(data: JsonValue): void {
-    if (decodeFrame(data, heartbeatPongSchema)) {
-      if (this.phase.kind === 'running' && this.phase.pongTimer) {
-        clearTimeout(this.phase.pongTimer);
-        this.phase.pongTimer = null;
-      }
-      return;
-    }
-
-    const dataEvent = decodeFrame(data, dataEventSchema);
+    const dataEvent = decodeOptionalBoundary(data, dataEventSchema);
     if (dataEvent) {
       const handle = this.liveHandles.get(dataEvent.ptyId);
       if (handle) {
@@ -603,7 +587,15 @@ export class PtyHostSupervisor extends EventEmitter {
       return;
     }
 
-    const exitEvent = decodeFrame(data, exitEventSchema);
+    if (decodeOptionalBoundary(data, heartbeatPongSchema)) {
+      if (this.phase.kind === 'running' && this.phase.pongTimer) {
+        clearTimeout(this.phase.pongTimer);
+        this.phase.pongTimer = null;
+      }
+      return;
+    }
+
+    const exitEvent = decodeOptionalBoundary(data, exitEventSchema);
     if (exitEvent) {
       const handle = this.liveHandles.get(exitEvent.ptyId);
       if (handle) {
@@ -743,7 +735,7 @@ export class PtyHostSupervisor extends EventEmitter {
   /** Renderer data port. Main owns byte accounting and sends pause/resume to the host. */
   private onRendererMessage(webContentsId: number, data: JsonValue): void {
     void webContentsId;
-    const frame = decodeFrame(data, rendererFrameSchema);
+    const frame = decodeOptionalBoundary(data, rendererFrameSchema);
     if (!frame) return;
 
     if (frame.type === 'ack') {
