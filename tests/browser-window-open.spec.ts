@@ -144,6 +144,31 @@ test('a page keeps the window it opens, and its tab prints and closes', async ({
       for (const type of ['keyDown', 'keyUp'] as const) window?.webContents.sendInputEvent({ type, keyCode: 'P', modifiers: [process.platform === 'darwin' ? 'meta' : 'control'] });
     });
     await expect.poll(prints).toEqual([`${other}/receipt`]);
+    // An app link asks here as in an ordinary tab, from the page itself and from a window it opens.
+    const appQuestion = inFront(receipt.id).getByText(/This page wants to open/);
+    for (const ask of [`location.href = 'zoommtg://meet.example/join'`, `void window.open('slack://open')`]) {
+      await inPage(`${other}/receipt`, ask);
+      await expect(appQuestion).toBeVisible({ timeout: 15_000 });
+      await inFront(receipt.id).getByRole('button', { name: 'Cancel', exact: true }).click();
+      await expect(appQuestion).toHaveCount(0);
+    }
+
+    // The drawn page gets the keys an editor needs, as in an ordinary tab, and a pasted image.
+    await inPage(`${other}/receipt`, `globalThis.keys = ''; globalThis.pasted = '';
+      document.body.innerHTML = '<div id="editor" contenteditable style="height:300px">word</div>'; document.getElementById('editor').focus();
+      addEventListener('keydown', event => { if (event.key.length === 1) keys += event.key.toLowerCase(); });
+      addEventListener('paste', event => { pasted = [...event.clipboardData.files].map(file => file.type).join(); }); true`);
+    await picture(receipt.id).click({ position: { x: 60, y: 40 } });
+    const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+    for (const key of ['i', 's', 'u']) await page.keyboard.press(`${mod}+${key}`);
+    await expect.poll(() => inPage(`${other}/receipt`, 'keys')).toBe('isu');
+    await evaluateInMain(app, ({ clipboard, nativeImage }) => clipboard.writeImage(nativeImage.createFromBitmap(Buffer.alloc(16, 255), { width: 2, height: 2 })));
+    await inFront(receipt.id).getByLabel('Type into the page').evaluate((field) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File(['picture'], 'picture.png', { type: 'image/png' }));
+      field.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+    });
+    await expect.poll(() => inPage(`${other}/receipt`, 'pasted')).toBe('image/png');
     await close(receipt.id);
     await expect.poll(() => inShop('receipt.closed')).toBe(true);
 

@@ -88,6 +88,14 @@ function followPaneLink(pageUrl: string, url: string, routing: WebviewPopupRouti
 
 type NavigationEvent = { preventDefault: () => void };
 
+/** Windows that stand in for a tab, which outlive the tab that opened them. */
+const tabWindows = new Set<BrowserWindow>();
+
+/** Pane's own window closed: these must not keep Pane open without it. */
+export function closeTabWindows(): void {
+  for (const window of tabWindows) if (!window.isDestroyed()) window.destroy();
+}
+
 /**
  * Routes a browser tab's window.open calls and navigations. Sign-in popups become real windows in
  * the tab's own store, so they share its logins, or tabs beside the opener when `popupTab` says so.
@@ -173,8 +181,10 @@ export function routeWebviewPopups(
       if (!opener) {
         console.warn('[BrowserPanel] Auth popup allowed for unregistered webview (pre-dom-ready), wcId:', wvContents.id);
       }
+      // The same without a tab to put it in (another computer's Pane shown here): a window that stays.
       return {
         action: 'allow',
+        outlivesOpener: asTab,
         overrideBrowserWindowOptions,
       };
     }
@@ -193,21 +203,31 @@ export function routeWebviewPopups(
 
   // Track and manage auth popup windows created by { action: 'allow' }.
   // Clean up when the parent webview is destroyed so popups don't orphan.
-  wvContents.on('did-create-window', (popupWindow: BrowserWindow) => {
+  wvContents.on('did-create-window', (popupWindow: BrowserWindow, { disposition }) => {
+    const asTab = disposition !== 'new-window';
+    if (asTab) {
+      tabWindows.add(popupWindow);
+      popupWindow.once('closed', () => tabWindows.delete(popupWindow));
+    }
     // A sign-in popup that reaches a refusal closes, and its opener's tab offers the opener's page
     // in the system browser: the popup's own page needs its opener.
+    let openerGone = false;
     const leavePopup = (event: NavigationEvent, url: string) => {
+      // Its opener is gone, and with it the tab that would say so.
+      if (openerGone) return;
       if (leaveFor(event, url) && !popupWindow.isDestroyed()) popupWindow.close();
     };
     popupWindow.webContents.on('will-navigate', leavePopup);
     popupWindow.webContents.on('will-redirect', (event, url, _isInPlace, isMainFrame) => {
       if (isMainFrame) leavePopup(event, url);
     });
-    // If the parent webview is destroyed (e.g., panel closed), close the popup too.
+    // If the parent webview is destroyed (e.g., panel closed), close the popup too, but not a window
+    // that stands in for a tab.
     // This is a one-shot listener; safe even if the popup closes first because
     // popupWindow.isDestroyed() is checked before calling close().
     wvContents.once('destroyed', () => {
-      if (!popupWindow.isDestroyed()) {
+      openerGone = true;
+      if (!asTab && !popupWindow.isDestroyed()) {
         popupWindow.close();
       }
     });

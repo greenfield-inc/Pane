@@ -1536,7 +1536,7 @@ describe('browser tools: filling a secret', () => {
     popup.state.customState = { currentUrl: SITE, signInPopup: true };
     const { logins, used } = savedLogins();
     const fixture = setup([browserTab('opener', 'pane-a', undefined, SITE), popup], { logins, openers: { popup: 'opener' } });
-    expect(await code(call(fixture, 'fill', { ...request, tab: 'popup' }))).toBe('ERR_BROWSER_LOGIN_POPUP');
+    await expect(call(fixture, 'fill', { ...request, tab: 'popup' })).rejects.toMatchObject({ code: 'ERR_BROWSER_LOGIN_POPUP', next: expect.stringContaining('browser_open') });
     await call(fixture, 'evaluate', { tab: 'popup', expression: '1' });
     expect(await code(call(fixture, 'fill', { ...request, tab: 'opener' }))).toBe('ERR_BROWSER_LOGIN_SCRIPTED');
     expect(used).toEqual([]);

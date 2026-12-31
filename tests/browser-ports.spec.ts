@@ -794,6 +794,46 @@ test.describe('the bar', () => {
     });
   }
 
+  for (const shown of [undefined, 'live'] as const) {
+    test(`asks before ${shown ? 'a page drawn as a picture' : 'an ordinary page'} opens an app`, async ({ page }) => {
+      await openBrowserPanel(page, shop, shown);
+      await loadConfig(page, 'local');
+      const ask = (id: string) => page.evaluate(id => { window.dispatchEvent(new CustomEvent('browser-panel:notice', { detail: { panelId: 'browser-1', notice: { kind: 'app', id, app: 'Meetings', scheme: 'meet' } } })); }, id);
+      // Asked while the tab is still coming up: the question waits for it.
+      await ask('first');
+      await answerConnectionState(page, 'local');
+      const question = page.getByText('This page wants to open Meetings.');
+      await expect(question).toHaveCount(1);
+      await page.getByRole('button', { name: 'Cancel' }).click();
+      await expect(question).toHaveCount(0);
+      expect(await page.evaluate(() => window.portsTest.openedApps)).toEqual([]);
+      await ask('second');
+      await page.getByRole('button', { name: 'Open', exact: true }).click();
+      await expect(question).toHaveCount(0);
+      expect(await page.evaluate(() => window.portsTest.openedApps)).toEqual(['second']);
+    });
+  }
+
+  test('sends a drawn page on this computer the keys and images an ordinary tab gets, and leaves Pane its own', async ({ page }) => {
+    await openBrowserPanel(page, shop, 'live');
+    await loadConfig(page, 'local');
+    await answerConnectionState(page, 'local');
+    await expect((await openMore(page)).getByRole('menuitem', { name: 'Print…' })).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => { window.addEventListener('keydown', event => { if (event.key.length === 1) document.body.dataset.pane = `${document.body.dataset.pane ?? ''}${event.key}`; }); });
+    await page.getByLabel('Type into the page').focus();
+    for (const key of ['b', 'i', 's', 'f']) await page.keyboard.press(`ControlOrMeta+${key}`);
+    await expect.poll(() => page.evaluate(() => window.portsTest.sentToHost.flatMap(input => input.kind === 'key' ? [input.key] : []))).toEqual(['i', 's']);
+    // Only Pane's own keys reached the window, where its commands listen.
+    expect(await page.evaluate(() => document.body.dataset.pane)).toBe('bf');
+    await page.getByLabel('Type into the page').evaluate((field) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File(['picture'], 'picture.png', { type: 'image/png' }));
+      field.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+    });
+    expect(await page.evaluate(() => window.portsTest.pastedIn)).toEqual(['browser-1']);
+  });
+
   test('copies the whole address, and keeps one row in a narrow tab', async ({ page, request }) => {
     await page.setViewportSize({ width: 420, height: 700 });
     await openBrowserPanel(page, shop);

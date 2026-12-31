@@ -24,6 +24,16 @@ describe('nameWindowOpens', () => {
     expect(native.mock.calls).toEqual([['/receipt', undefined, 'popup=0'], ['/receipt', 'print', 'width=500'], ['/receipt', '_blank', 'noopener']]);
   });
 
+  it('looks and fails like the original to a page\'s own code', () => {
+    const native = { open() { throw new TypeError('Illegal invocation'); } }.open;
+    const window = { open: native };
+    vi.stubGlobal('window', window);
+    vi.stubGlobal('navigator', { userActivation: { isActive: false } });
+    nameWindowOpens(TAB_FEATURES, vi.fn());
+    expect([window.open.name, window.open.length, 'prototype' in window.open]).toEqual(['open', 0, false]);
+    expect(() => window.open()).toThrow(new TypeError('Illegal invocation'));
+  });
+
   it('tells main of a window a click opened by name, and of no other', () => {
     const { onReopen, open } = page({ closed: false });
     open('/receipt');

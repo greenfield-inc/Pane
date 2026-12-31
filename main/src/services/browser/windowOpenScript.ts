@@ -11,14 +11,16 @@ export const TAB_FEATURES = 'popup=0';
  * click opened: when a tab has that name already, Chromium reuses it and tells main nothing.
  */
 export function nameWindowOpens(tabFeatures: string, onReopen: (name: string) => void): void {
-  const open = window.open;
-  window.open = function (this: Window, url?: string | URL, target?: string, features?: string) {
-    // Opening uses the click up.
-    const clicked = navigator.userActivation.isActive;
-    const opened = open.call(this, url, target, features || tabFeatures);
-    if (opened && clicked && target) onReopen(String(target));
-    return opened;
-  };
+  // A proxy keeps the original's name, length and errors, for a site's code that looks at them.
+  window.open = new Proxy(window.open, {
+    apply(open, self: Window, [url, target, features]: Parameters<typeof window.open>) {
+      // Opening uses the click up.
+      const clicked = navigator.userActivation.isActive;
+      const opened = open.call(self, url, target, features || tabFeatures);
+      if (opened && clicked && target) onReopen(String(target));
+      return opened;
+    },
+  });
 }
 
 /** Whether the page that called window.open gets the window: not for a link (no features), nor when it gave the window up. */

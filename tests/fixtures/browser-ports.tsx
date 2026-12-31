@@ -62,6 +62,9 @@ export interface PortsTest {
   devToolsWidth: number;
   /** What a tab viewed live sent to its host's page, in order. */
   sentToHost: BrowserInput[];
+  /** App links the person said Open to, and tabs asked to paste this computer's clipboard. */
+  openedApps: string[];
+  pastedIn: string[];
   /** How often the tab was asked to show its host's live page. */
   viewedLive: number;
   /** Files the editor was asked to open. */
@@ -129,6 +132,8 @@ const portsTest: PortsTest = {
   printError: null,
   devToolsWidth: 0,
   sentToHost: [],
+  openedApps: [],
+  pastedIn: [],
   viewedLive: 0,
   openedInEditor: [],
   savedPages: [],
@@ -170,6 +175,8 @@ Object.assign(window, {
         if (portsTest.devToolsRejection !== null) return Promise.reject(new Error(portsTest.devToolsRejection));
         return Promise.resolve(portsTest.devToolsError === null ? { success: true } : { success: false, error: portsTest.devToolsError });
       }
+      if (channel === 'browser-panel:open-app-link') { portsTest.openedApps.push(String(args[0])); return Promise.resolve({ success: true }); }
+      if (channel === 'browser-panel:paste') { portsTest.pastedIn.push(String(args[0])); return Promise.resolve(undefined); }
       if (channel === 'browser-panel:print') {
         portsTest.printed.push(String(args[0]));
         return Promise.resolve(portsTest.printError === null ? { success: true } : { success: false, error: portsTest.printError });

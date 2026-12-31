@@ -14,6 +14,9 @@ import { useStreamChoice } from './useStreamChoice';
 import { useBrowserZoomKeys } from '../BrowserZoom';
 import { BrowserBar } from '../BrowserBar';
 import { usePrintTab } from '../usePrintTab';
+import { TabNotices } from '../TabNotices';
+import { forgetAppOffer, useAppOfferStore, type AppOffer } from '../../../../stores/appOfferStore';
+import { pageTakesChord } from '../../../../stores/hotkeyStore';
 import { useRemoteRuntimeState } from '../../../../hooks/useRemoteRuntimeState';
 import { LiveChip } from './LiveChip';
 import { registerExpandTarget } from '../../../expand/expandTargets';
@@ -21,6 +24,7 @@ import { browserExpandId } from '../../../../stores/expandedTabStore';
 
 const invokeHost = (channel: string, ...args: Parameters<Parameters<typeof useStreamWatch>[0]>[1][]): Promise<JsonValue> => window.electronAPI.invoke(channel, ...args);
 
+const NO_OFFERS: AppOffer[] = [];
 
 /**
  * Agent-opened web tabs start live on paired desktops, including panels open before
@@ -108,6 +112,13 @@ function HostStreamPanel({ panel, isActive, hostName, ownCopy, onBack, onInput, 
   const { connectionKnown, connectionState } = useRemoteRuntimeState();
   const pageIsHere = connectionKnown && connectionState.mode !== 'remote';
   const print = usePrintTab(panel.id, setError, pageIsHere);
+  const offers = useAppOfferStore(state => state.offers[panel.id]) ?? NO_OFFERS;
+  const openApp = (_key: string, id: string) => {
+    forgetAppOffer(panel.id, id);
+    void window.electronAPI.invoke('browser-panel:open-app-link', id).then((result: { success: boolean; error?: string }) => {
+      if (!result.success) setError(result.error || 'Pane could not open the app.');
+    });
+  };
 
   if (stream.stop === 'older' && ownCopy) {
     return (
@@ -159,7 +170,9 @@ function HostStreamPanel({ panel, isActive, hostName, ownCopy, onBack, onInput, 
       />
       {onBack && <LiveChip host={host} onBack={onBack} />}
       {error && <div className="border-b border-border-primary bg-bg-primary px-2 py-1 text-xs text-status-error">{error}</div>}
-      <BrowserStreamView client={client} panelId={panel.id} stream={stream} hostName={host} onPersonInput={onInput} onTakeOver={onTakeOver} openOutside={url => { void window.electronAPI.openExternal(url).then(result => { if (!result.success) setError(result.error || 'Pane could not open your browser.'); }); }} />
+      {/* The stream shows its own line for the other notices. */}
+      {pageIsHere && <TabNotices notices={offers} onOpenApp={openApp} onDismiss={key => forgetAppOffer(panel.id, key)} onOpenSignIn={() => undefined} onShowInFolder={() => undefined} />}
+      <BrowserStreamView client={client} panelId={panel.id} stream={stream} hostName={host} onPersonInput={onInput} onTakeOver={onTakeOver} takesChord={pageIsHere ? pageTakesChord : undefined} onPasteImage={pageIsHere ? () => { void window.electronAPI.invoke('browser-panel:paste', panel.id); } : undefined} openOutside={url => { void window.electronAPI.openExternal(url).then(result => { if (!result.success) setError(result.error || 'Pane could not open your browser.'); }); }} />
     </div>
   );
 }

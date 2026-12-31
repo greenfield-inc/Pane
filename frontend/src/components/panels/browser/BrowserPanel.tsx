@@ -21,6 +21,7 @@ import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../../ui/Skeleton';
 import { PortsList } from './PortsList';
 import { RefusedFilesNotice, type FileRefusal } from './RefusedFilesNotice';
 import { TabNotices, type ShownTabNotice } from './TabNotices';
+import { forgetAppOffer } from '../../../stores/appOfferStore';
 import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../../../../shared/types/browser';
 import { FindBar } from '../../find/FindBar';
 import { usePanelFind } from '../../find/usePanelFind';
@@ -734,6 +735,8 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
       // SAFETY: The preload bridge is the only sender of this event.
       const { panelId, notice } = (e as CustomEvent<{ panelId: string; notice: BrowserTabNotice }>).detail;
       if (panelId !== panel.id) return;
+      // Shown here, so a drawn view of this tab doesn't ask again.
+      if (notice.kind === 'app') forgetAppOffer(panelId, notice.id);
       if (notice.kind === 'sign-in' && signInsHandledRef.current.has(notice.url)) return;
       setNotices(current => {
         // A sign-in stopped again (a link, then its redirect) keeps one line.

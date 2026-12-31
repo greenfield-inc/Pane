@@ -114,6 +114,25 @@ describe('the pages main hosts for browser tabs (#1961)', () => {
     expect(granted('fullscreen')).toEqual([[true]]);
   });
 
+  it('asks the person in the tab when a page drawn as a picture wants to open an app', async () => {
+    let rule: PermissionRule = null;
+    vi.mocked(session.fromPartition).mockReturnValue(partial<Electron.Session>({ setPermissionRequestHandler: given => { rule = given; }, setPermissionCheckHandler: () => undefined }));
+    const { host, appWindow } = hostBesideWindow();
+    const notices = vi.fn();
+    Object.assign(appWindow.webContents, { send: notices });
+    let openHandler: Parameters<Electron.WebContents['setWindowOpenHandler']>[0] | undefined;
+    vi.mocked(BrowserWindow).mockImplementation(function (options?: Electron.BrowserWindowConstructorOptions) {
+      const made = new FakeWindow(options);
+      Object.assign(made.webContents, { setWindowOpenHandler: (given: typeof openHandler) => { openHandler = given; } });
+      return made.asWindow();
+    });
+    const page = host.mount(tab);
+    if (page) rule?.(page, 'openExternal', vi.fn(), partial<Electron.OpenExternalPermissionRequest>({ externalURL: 'zoommtg://zoom.us/join' }));
+    openHandler?.(partial<Electron.HandlerDetails>({ url: 'slack://open', disposition: 'foreground-tab' }));
+    const asked = notices.mock.calls.filter(([channel]) => channel === 'browser-panel:notice').map(([, payload]) => payload);
+    expect(asked).toMatchObject([{ panelId: 'mine', notice: { kind: 'app', scheme: 'zoommtg' } }, { panelId: 'mine', notice: { kind: 'app', scheme: 'slack' } }]);
+  });
+
   it.each(['win32', 'linux'] as const)("closes the pages it hosts when Pane's window closes on %s, so Pane quits and can open again", (platform) => {
     const { host, appWindow } = hostBesideWindow();
     host.mount(tab);

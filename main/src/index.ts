@@ -196,9 +196,9 @@ import { startHeadlessPaneProcess } from './daemon/startHeadless';
 import { runRemoteSetupCli } from './daemon/setupRemoteHostCli';
 import { PowerSaveManager } from './services/powerSaveManager';
 import { warmShellPath } from './utils/shellPath';
-import { routeWebviewPopups } from './services/webviewPopups';
+import { closeTabWindows, routeWebviewPopups } from './services/webviewPopups';
 import { chromeUserAgent } from './services/browser/chromeUserAgent';
-import { closeHostedPagesWithWindow, isBrowserPageHost, popupTabFor, printKeyPressed, printTab, refuseSignIn, resumeHostingPages, setBrowserTabsQuitting } from './services/browser/browserHost';
+import { closeHostedPagesWithWindow, isBrowserPageHost, popupTabFor, printKeyPressed, pasteInTab, printTab, refuseSignIn, resumeHostingPages, setBrowserTabsQuitting } from './services/browser/browserHost';
 import { openExternalUrl } from './utils/openExternalUrl';
 import { offerAppLink, openOfferedAppLink } from './services/browser/appLinks';
 import { PaneError, paneErrorText, reasonOf } from '../../shared/paneError';
@@ -1114,6 +1114,7 @@ async function createWindow() {
       return { success: false, error: error instanceof Error ? error.message : 'Pane could not zoom the page' };
     }
   });
+  ipcMain.handle('browser-panel:paste', (_, panelId: string) => { pasteInTab(panelId); });
   ipcMain.handle('browser-panel:print', async (_, panelId: string) => {
     try {
       await printTab(panelId);
@@ -1262,6 +1263,7 @@ async function createWindow() {
     mainWindow = null;
     // Hidden windows holding browser tabs' pages never keep Pane open without its window.
     closeHostedPagesWithWindow();
+    closeTabWindows();
     mainWindowRevealed = false;
     rendererReady = false;
     // No window is no one looking; a new window's renderer reports itself on screen.

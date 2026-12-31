@@ -1011,7 +1011,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     if (callerTab.metadata.teammate) throw teammateSecretRefusal(callerTab.metadata.teammate, 'fill a secret');
     const picked = pickTab(caller, tab, true);
     // A popup shares scripts with the page that opened it, which an agent may have scripted.
-    if (tabState(picked).signInPopup) throw new PaneError('ERR_BROWSER_LOGIN_POPUP', 'This tab is a sign-in popup linked to the page that opened it, and secrets don\'t go into linked pages. Nothing was filled.', 'Ask the person to sign in here.');
+    if (tabState(picked).signInPopup) throw new PaneError('ERR_BROWSER_LOGIN_POPUP', 'This tab is a sign-in popup linked to the page that opened it, and secrets don\'t go into linked pages. Nothing was filled.', 'Open this tab\'s address in a tab of your own with browser_open, and fill it there. If the sign-in only works in this tab, ask the person to sign in here.');
     const login: LoginToFill = {
       key: paneSecretKey(project, name),
       // Not listed here: read says so, or has a lease that came before its reference.

@@ -17,6 +17,7 @@ import { mkdtemp, rm } from 'fs/promises';
 import { paneScratchDirectory } from '../paneScratch';
 import { panelManager } from '../panelManager';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
+import { offerAppLink } from './appLinks';
 import { routeWebviewPopups, type PopupTabRequest } from '../webviewPopups';
 
 /** The renderer hears where an agent clicked, to draw its cursor on the tab. */
@@ -294,6 +295,11 @@ export function refuseSignIn(panelId: string, site: string, url: string, why?: '
   for (const listener of signInListeners) listener(panelId, signIn);
 }
 
+/** Pastes this computer's clipboard into a tab drawn as a picture, for the person at this window. */
+export function pasteInTab(panelId: string): void {
+  newestPage(panelId)?.paste();
+}
+
 /** The print dialog's Cancel, in Electron's words. */
 const PRINT_CANCELLED = 'Print job canceled';
 
@@ -448,8 +454,8 @@ function saveUrl(panelId: string, pageUrl: string): void {
 }
 
 /**
- * A hidden page's popups and navigations. Nobody sits at it, so it hands nothing to this computer:
- * no system browser, no app (zoommtg:, slack:), no pane:// link. Its sign-in popups and new-tab
+ * A hidden page's popups and navigations. It hands nothing to this computer itself: no system
+ * browser, no pane:// link, and an app (zoommtg:, slack:) only once the person says Open in its tab. Its sign-in popups and new-tab
  * links open as tabs beside it, which the screens watching it stream.
  */
 function routeHiddenPage(page: WebContents, overrides: Partial<Pick<Parameters<typeof routeWebviewPopups>[1], 'refuseSignIn'>> = {}): void {
@@ -462,7 +468,7 @@ function routeHiddenPage(page: WebContents, overrides: Partial<Pick<Parameters<t
     },
     openExternal: url => console.warn(`[browser] A hidden page asked to open ${url} outside Pane; nobody is here to see it.`),
     openPaneLink: () => console.warn('[browser] Ignored a pane:// link from a hidden page'),
-    offerApp: () => undefined,
+    offerApp: ({ url, panelId }) => offerApp(url, panelId),
     refuseSignIn: overrides.refuseSignIn ?? (({ url, site, panelId, blocked }) => { if (panelId) refuseSignIn(panelId, site, url, blocked && 'blocked'); }),
     popupTab: () => openPopupTab,
   });
@@ -476,13 +482,18 @@ function hostOf(url: string): string {
   }
 }
 
-/**
- * Nobody sits at a hidden page: its popups open as tabs (routeHiddenPage), and the OS hands it no
- * app, where a tab in a window would ask the person first. A window's tabs replace these rules with their own.
- */
+/** The tab in this window asks the person before the OS opens the app; other screens watching it can't answer. */
+function offerApp(url: string, panelId: string): void {
+  offerAppLink(url, panelId, (tab, notice) => popupHost?.getMainWindow()?.webContents.send(BROWSER_TAB_NOTICE_CHANNEL, { panelId: tab, notice }));
+}
+
+/** A hidden page's popups open as tabs (routeHiddenPage), and an app it asks for waits for the person, as in a window's tab. */
 function guardHeadlessPage(contents: Electron.WebContents): void {
   routeHiddenPage(contents);
-  limitPagePermissions(session.fromPartition(SHARED_BROWSER_PARTITION));
+  limitPagePermissions(session.fromPartition(SHARED_BROWSER_PARTITION), (url, page) => {
+    const context = page && getPaneWebviewContextMap().get(page.id);
+    if (context) offerApp(url, context.panelId);
+  });
 }
 
 /** Closes the hosted pages of tabs that are no longer held: the tab sleeps, and reloads from its URL on next use. */
