@@ -1000,3 +1000,39 @@ describe('only a modal that is shown stops the kept bar taking keys (review 1781
     expect(await failed({ querySelector: selector => matches(selector)[0] ?? null, querySelectorAll: matches })).toBe('qa-');
   });
 });
+
+describe('active terminal tab continuity during remote Session engage', () => {
+  it('releases the hold immediately when the active terminal tab mounts and delivers held input to it', async () => {
+    const switchDone = deferred<MachineSelectOutcome>();
+    const switchMachine = vi.fn(() => switchDone.promise);
+    const ctx = await setup(switchMachine);
+    const remote = await import('../stores/remoteSessionView');
+    remote.useRemoteSessionView.setState({
+      entries: {
+        [remote.remoteSessionKey('build', 'b')]: {
+          readAt: 0,
+          // SAFETY: engaging reads only the mirror copy's session, chat, tabs, and layout.
+          snapshot: {
+            session: { id: 'b', name: 'Release' },
+            chat: { panelId: 'panel-b', generation: 1, transcript: { panelId: 'panel-b', generation: 1, revision: 1, start: 0, messages: [] } },
+            tabs: [
+              { id: 'panel-b', sessionId: 'pane-b', type: 'chat', title: 'Claude', state: { isActive: false }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } },
+              { id: 'term-b', sessionId: 'pane-b', type: 'terminal', title: 'Antigravity', state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 1 } },
+            ],
+            layout: { version: 1, focusedGroupId: 'left', root: { type: 'group', id: 'left', panelIds: ['panel-b', 'term-b'], activePanelId: 'term-b' } },
+          } as never,
+        },
+      },
+    });
+    const received: Array<{ text: string; send: boolean }> = [];
+    const stopTerm = ctx.handover.acceptTerminalDraft('term-b', draft => received.push({ text: draft.text, send: draft.send }));
+    ctx.engage.holdRemoteText(target, 'git status');
+    ctx.engage.engageRemoteSession(target, 'enter', { send: true });
+    expect(ctx.state().engaging).toMatchObject({ panelId: 'term-b', panelKind: 'terminal' });
+    switchDone.resolve({ ok: true });
+    await vi.waitFor(() => expect(ctx.state().engaging).toBeUndefined());
+    expect(received).toEqual([{ text: 'git status', send: true }]);
+    expect(ctx.taken).toEqual([]);
+    stopTerm();
+  });
+});
