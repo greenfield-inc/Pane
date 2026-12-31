@@ -258,10 +258,10 @@ describe('WorktreeManager.resolveWorkingDirectory', () => {
       if (command === 'git rev-parse --verify --end-of-options origin/main^{commit}') {
         return { stdout: 'base-commit\n', stderr: '' };
       }
-      if (/^git (worktree move|branch -m|status|ls-files|config|rev-parse --git-path) /.test(command)) return { stdout: '', stderr: '' };
+      if (command.startsWith('git worktree move ') || command.startsWith('git branch -m ')) return { stdout: '', stderr: '' };
       throw new Error(`Unexpected command: ${command}`);
     });
-    const pathResolver = partialMock<PathResolver>({ join: (...parts: string[]) => parts.join('/'), toFileSystem: path => path });
+    const pathResolver = partialMock<PathResolver>({ join: (...parts: string[]) => parts.join('/') });
     await worktreePoolManager.createReserve('/repo-claim', 'origin/main', undefined, pathResolver, runner);
     vi.spyOn(worktreePoolManager, 'createReserve').mockResolvedValue();
 

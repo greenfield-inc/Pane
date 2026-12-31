@@ -1,12 +1,12 @@
 import { execFileSync } from 'child_process';
-import { appendFileSync, chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs';
+import { appendFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { gitSteps } from '../../test/gitBudget';
 import { CommandRunner } from '../../utils/commandRunner';
 import { PathResolver } from '../../utils/pathResolver';
-import { stopFsmonitorDaemon } from '../gitPerformanceConfig';
+import { ensureFastGitConfig, stopFsmonitorDaemon } from '../gitPerformanceConfig';
 import { worktreePoolManager } from '../worktreePoolManager';
 
 const roots: string[] = [];
@@ -130,36 +130,37 @@ describe('claiming a reserve worktree', () => {
     }
   }, gitSteps(200));
 
+  /** Sets up a fresh worktree only: Git then passes zeros as the previous commit. */
+  const HOOK = '#!/bin/sh\ncase $1 in *[!0]*) ;; *) echo made > setup.log ;; esac\n';
   const plain = (content: string): Tree => new Map([
     ['a.txt', { mode: '100644', content }], ['b.txt', { mode: '100644', content: 'b\n' }], ['.gitignore', { mode: '100644', content: '*.log\n' }],
   ]);
+  const addHook = (root: string): void => writeFileSync(join(root, '.git', 'hooks', 'post-checkout'), HOOK, { mode: 0o755 });
 
-  async function plainReserve(hook?: string) {
+  /** The base's second commit adds `hooks/post-checkout`, which runs only when a test sets `core.hooksPath`. */
+  async function plainReserve(prepare?: (root: string) => void) {
     const { root, runner, resolver } = repository();
-    const [first, second] = commitTrees(root, [{ tree: plain('one\n'), parent: null }, { tree: plain('two\n'), parent: 0 }]);
+    const withHook = plain('two\n').set('hooks/post-checkout', { mode: '100755', content: HOOK });
+    const [first, second] = commitTrees(root, [{ tree: plain('one\n'), parent: null }, { tree: withHook, parent: 0 }]);
     git(root, ['update-ref', 'refs/heads/base', first]);
-    const setHook = (body: string): void => {
-      writeFileSync(join(root, '.git', 'hooks', 'post-checkout'), `#!/bin/sh\n${body}\n`);
-      chmodSync(join(root, '.git', 'hooks', 'post-checkout'), 0o755);
-    };
-    if (hook) setHook(hook);
+    prepare?.(root);
     await worktreePoolManager.createReserve(root, 'base', undefined, resolver, runner);
     expect(worktreePoolManager.hasReserve(root, 'base')).toBe(true);
     const reserve = join(root, 'worktrees', readdirSync(join(root, 'worktrees'))[0]);
     return {
-      root, reserve, setHook,
+      root, reserve, runner,
       moveBase: () => git(root, ['update-ref', 'refs/heads/base', second]),
       claim: () => worktreePoolManager.claimReserve(root, 'base', 'claimed', 'claimed', undefined, resolver, runner),
     };
   }
 
-  const outlastHookFreshness = (): void => {
+  const waitADay = (): void => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.now() + 24 * 3_600_000);
   };
 
   type Reserve = Awaited<ReturnType<typeof plainReserve>>;
-  it.each<[string, (reserve: Reserve) => void]>([
+  it.each<[string, (reserve: Reserve) => void, ((root: string) => void)?]>([
     ['an edited file', ({ reserve }) => appendFileSync(join(reserve, 'b.txt'), 'edit\n')],
     ['an ignored file', ({ reserve }) => writeFileSync(join(reserve, 'x.log'), '')],
     ['an edit hidden by an index flag', ({ reserve }) => {
@@ -177,10 +178,17 @@ describe('claiming a reserve worktree', () => {
       writeFileSync(join(root, '.git', 'info', 'attributes'), '*.txt -text\n');
     }],
     ['a sparse checkout turned on since', ({ root }) => git(root, ['sparse-checkout', 'set', 'dir'])],
-    ['a post-checkout hook added since', ({ setHook }) => setHook('exit 0')],
-  ])('discards a reserve with %s', async (_label, change) => {
-    const reserve = await plainReserve();
+    ['a post-checkout hook added since', ({ root }) => addHook(root)],
+    ['a post-checkout hook in Git config', () => {}, root => {
+      git(root, ['config', 'hook.setup.command', 'true']);
+      git(root, ['config', 'hook.setup.event', 'post-checkout']);
+    }],
+    ['a post-checkout hook that arrives with the base', ({ moveBase }) => moveBase(), root => git(root, ['config', 'core.hooksPath', 'hooks'])],
+    ['a setting of its own', ({ reserve }) => git(reserve, ['config', '--worktree', 'core.eol', 'lf']), root => git(root, ['config', 'extensions.worktreeConfig', 'true'])],
+  ])('discards a day-old reserve with %s', async (_label, change, prepare) => {
+    const reserve = await plainReserve(prepare);
     change(reserve);
+    waitADay();
 
     expect(await reserve.claim()).toBeNull();
     expect(readdirSync(join(reserve.root, 'worktrees'))).toEqual([]);
@@ -197,23 +205,21 @@ describe('claiming a reserve worktree', () => {
     expect(git(reserve.root, ['symbolic-ref', 'HEAD'])).toBe(before);
   }, gitSteps(35));
 
-  it('runs post-checkout again in a day-old reserve before handing it out', async () => {
-    const reserve = await plainReserve('echo run >> "$(git rev-parse --git-common-dir)/hook-runs"');
-    outlastHookFreshness();
+  it('keeps a day-old reserve after Pane writes its own Git settings', async () => {
+    const reserve = await plainReserve();
+    await ensureFastGitConfig(reserve.root, reserve.runner);
+    waitADay();
 
     expect(await reserve.claim()).not.toBeNull();
-    await worktreePoolManager.idle();
-    // The reserve's own checkout, the claim, and the replacement reserve.
-    expect(readFileSync(join(reserve.root, '.git', 'hook-runs'), 'utf8')).toBe('run\nrun\nrun\n');
   }, gitSteps(45));
 
   it('hands out files a post-checkout hook wrote only while they are fresh', async () => {
-    const recent = await plainReserve('echo made > setup.log');
+    const recent = await plainReserve(addHook);
     const claimed = await recent.claim();
     expect(readdirSync(claimed?.worktreePath ?? '')).toContain('setup.log');
 
-    const old = await plainReserve('echo made > setup.log');
-    outlastHookFreshness();
+    const old = await plainReserve(addHook);
+    waitADay();
     expect(await old.claim()).toBeNull();
   }, gitSteps(70));
 });

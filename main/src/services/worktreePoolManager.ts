@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { readFile } from 'fs/promises';
+import { access, readFile } from 'fs/promises';
 import * as path from 'path';
 import type { PathResolver } from '../utils/pathResolver';
 import type { CommandRunner } from '../utils/commandRunner';
@@ -12,6 +12,10 @@ import { refreshWorktreeBase } from './worktreeBaseRefresh';
 export const RESERVE_WORKTREE_PREFIX = '_reserve-';
 const RESERVE_NAME = new RegExp(`^${RESERVE_WORKTREE_PREFIX}[0-9a-f]{8}$`, 'u');
 
+/** A post-checkout hook can do anything in a fresh worktree, so a reserve is never updated in place where one exists. */
+const HOOK_FILES = ['hooks/post-checkout', 'hooks/post-checkout.exe'];
+const exists = (file: string): Promise<boolean> => access(file).then(() => true, () => false);
+
 interface ReserveWorktree {
   reserveName: string;
   reservePath: string;
@@ -20,15 +24,16 @@ interface ReserveWorktree {
   baseRef: string;
   baseCommit: string; // the commit the reserve is checked out at — a claim compares the base ref against it
   createdAt: number;
-  made: { setup: string; extras: string }; // inspect() when it was made
+  setup: string | null; // readSetup() before it was made
 }
 
 /**
  * WorktreePoolManager pre-creates reserve worktrees per project so session
  * creation is near-instant. It is a singleton service. A reserve is made from
- * a freshly fetched base (refreshWorktreeBase), and a claim updates it in place
- * when the base has moved since. The pool never fails a create: a reserve that
- * might differ from a fresh worktree means a normal `git worktree add` instead.
+ * a freshly fetched base (refreshWorktreeBase). A claim hands out a recent one
+ * whose base has not moved as it is, and checks any other and updates it in
+ * place. The pool never fails a create: a reserve that might differ from a
+ * fresh worktree means a normal `git worktree add` instead.
  */
 class WorktreePoolManager {
   /** Map key: "<projectPath>::<baseRef>" */
@@ -36,7 +41,7 @@ class WorktreePoolManager {
   /** Replenishments still running after the create that started them returned. */
   private replenishing = new Set<Promise<void>>();
 
-  /** After this, post-checkout runs again, because what it reads outside the commit may have changed. */
+  /** After this, a claim checks the reserve before handing it out. */
   private static readonly STALE_MS = 1_800_000; // 30 minutes
 
   // ---------------------------------------------------------------------------
@@ -105,13 +110,15 @@ class WorktreePoolManager {
       return;
     }
     await refreshWorktreeBase(projectPath, baseRef, commandRunner);
+    const setup = await this.readSetup(projectPath, pathResolver, commandRunner).catch(() => null);
     return withArchiveRepositoryLock(projectPath, commandRunner, () =>
-      this.createReserveUnderLock(projectPath, baseRef, worktreeFolder, pathResolver, commandRunner));
+      this.createReserveUnderLock(projectPath, baseRef, setup, worktreeFolder, pathResolver, commandRunner));
   }
 
   private async createReserveUnderLock(
     projectPath: string,
     baseRef: string,
+    setup: string | null,
     worktreeFolder: string | undefined,
     pathResolver: PathResolver,
     commandRunner: CommandRunner
@@ -148,7 +155,7 @@ class WorktreePoolManager {
       return;
     }
 
-    const reserve = {
+    const reserve: ReserveWorktree = {
       reserveName,
       reservePath,
       branchName,
@@ -156,14 +163,9 @@ class WorktreePoolManager {
       baseRef,
       baseCommit,
       createdAt: Date.now(),
+      setup,
     };
-    try {
-      this.reserves.set(key, { ...reserve, made: await this.inspect(reserve, baseCommit, pathResolver, commandRunner) });
-    } catch (error) {
-      console.warn('[WorktreePool] Failed to inspect the new reserve worktree:', error);
-      await this.removeReserve(reserve, projectPath, commandRunner);
-      return;
-    }
+    this.reserves.set(key, reserve);
     console.log(`[WorktreePool] Reserve created: ${reserveName} (branch: ${branchName})`);
   }
 
@@ -197,7 +199,9 @@ class WorktreePoolManager {
         projectPath,
         { timeout: 10000 }
       );
-      ready = await this.bringUpToDate(reserve, currentHead.trim(), pathResolver, commandRunner);
+      const commit = currentHead.trim();
+      const recent = Date.now() - reserve.createdAt <= WorktreePoolManager.STALE_MS;
+      ready = (recent && commit === reserve.baseCommit) || await this.bringUpToDate(reserve, commit, pathResolver, commandRunner);
     } catch (error) {
       console.warn(`[WorktreePool] Could not bring reserve ${reserve.reserveName} up to date:`, error);
     }
@@ -243,42 +247,59 @@ class WorktreePoolManager {
 
   /** Whether the reserve now equals a fresh worktree at `commit`. Throws when git refuses the update. */
   private async bringUpToDate(reserve: ReserveWorktree, commit: string, pathResolver: PathResolver, commandRunner: CommandRunner): Promise<boolean> {
-    const { made, baseCommit, reservePath, branchName } = reserve;
-    const now = await this.inspect(reserve, baseCommit, pathResolver, commandRunner);
-    if (now.setup !== made.setup || now.extras !== made.extras) return false;
-    if (commit === baseCommit && Date.now() - reserve.createdAt <= WorktreePoolManager.STALE_MS) return true;
+    const { baseCommit, branchName, projectPath, reservePath, setup } = reserve;
+    if (setup === null || await this.readSetup(projectPath, pathResolver, commandRunner) !== setup) return false;
+    if (!await this.isUntouched(reserve, baseCommit, pathResolver, commandRunner)) return false;
+    if (commit === baseCommit) return true;
     // Git leaves files whose own content did not change as they are, even when new attributes would write them differently.
     await commandRunner.execFile('git', ['diff', '--quiet', baseCommit, commit, '--', ':(glob,icase)**/.gitattributes'], reservePath, { timeout: 10000 });
-    await commandRunner.execFile('git', ['checkout', '--quiet', '--no-recurse-submodules', '-B', branchName, commit, '--'], reservePath, { timeout: 60000 });
-    return (await this.inspect(reserve, commit, pathResolver, commandRunner)).extras === '';
+    // A hook that arrives with `commit` must run only in the fresh worktree made instead.
+    await commandRunner.execFile('git', ['-c', 'core.hooksPath=/dev/null', 'checkout', '--quiet', '--no-recurse-submodules', '-B', branchName, commit, '--'], reservePath, { timeout: 60000 });
+    return this.isUntouched(reserve, commit, pathResolver, commandRunner);
+  }
+
+  /** The project's config and git files that shape a new worktree, or null when it has a post-checkout hook. */
+  private async readSetup(projectPath: string, pathResolver: PathResolver, commandRunner: CommandRunner): Promise<string | null> {
+    const [{ stdout: config }, [attributes, sparse, ...hooks]] = await Promise.all([
+      commandRunner.execFile('git', ['config', '--list', '-z'], projectPath, { timeout: 10000 }),
+      this.gitPaths(projectPath, ['info/attributes', 'info/sparse-checkout', ...HOOK_FILES], pathResolver, commandRunner),
+    ]);
+    const entries = config.split('\0');
+    const configured = entries.some(entry => /^hook\..*\.event\npost-checkout$/su.test(entry));
+    if (configured || (await Promise.all(hooks.map(exists))).includes(true)) return null;
+    const files = await Promise.all([attributes, sparse].map(file => readFile(file, 'utf8').catch(() => '')));
+    // Other Panes' upstreams, and what ensureFastGitConfig writes, leave a worktree's files alone.
+    const settings = entries.filter(entry => !/^(branch\.|(feature\.manyfiles|core\.longpaths)\ntrue$)/u.test(entry));
+    return JSON.stringify([settings, files]);
   }
 
   /**
-   * `setup`: the project's config and git files that shape a new worktree. `extras`: whatever the
-   * reserve has beyond an untouched checkout of `commit` (edits, untracked and ignored files, index flags).
+   * Whether the reserve is a plain checkout of `commit`: no edits, untracked or ignored files, index
+   * flags or settings of its own, and no post-checkout hook in the files of `commit`.
    */
-  private async inspect(reserve: Omit<ReserveWorktree, 'made'>, commit: string, pathResolver: PathResolver, commandRunner: CommandRunner): Promise<ReserveWorktree['made']> {
-    const { projectPath, reservePath, branchName } = reserve;
-    const git = async (cwd: string, ...args: string[]) => (await commandRunner.execFile('git', args, cwd, { timeout: 30000 })).stdout;
-    const [status, index, config, paths] = await Promise.all([
-      git(reservePath, 'status', '--porcelain=v2', '--branch', '--no-show-stash', '--untracked-files=normal', '--ignored', '--ignore-submodules=none'),
-      git(reservePath, 'ls-files', '-v'),
-      git(projectPath, 'config', '--list', '-z'),
-      git(projectPath, 'rev-parse', '--git-path', 'info/attributes', '--git-path', 'info/sparse-checkout', '--git-path', 'hooks/post-checkout'),
+  private async isUntouched(reserve: ReserveWorktree, commit: string, pathResolver: PathResolver, commandRunner: CommandRunner): Promise<boolean> {
+    const { reservePath, branchName } = reserve;
+    const git = async (...args: string[]) => (await commandRunner.execFile('git', args, reservePath, { timeout: 30000 })).stdout;
+    const paths = await this.gitPaths(reservePath, ['config.worktree', ...HOOK_FILES], pathResolver, commandRunner);
+    if ((await Promise.all(paths.map(exists))).includes(true)) return false;
+    const [status, index] = await Promise.all([
+      git('status', '--porcelain=v2', '--branch', '--no-show-stash', '--untracked-files=normal', '--ignored', '--ignore-submodules=none'),
+      git('ls-files', '-v'),
     ]);
-    const files = await Promise.all(paths.trimEnd().split(/\r?\n/u).map(file => readFile(
-      pathResolver.toFileSystem(path.posix.isAbsolute(file) || path.isAbsolute(file) ? file : pathResolver.join(projectPath, file)), 'utf8').catch(() => '')));
-    const settings = config.split('\0').filter(entry => !entry.startsWith('branch.')); // other Panes' upstreams
-    const flagged = index.split('\n').filter(line => line && !line.startsWith('H '));
-    const changes = status.replace(`# branch.oid ${commit}\n# branch.head ${branchName}\n`, '');
-    return { setup: JSON.stringify([settings, files]), extras: [changes, ...flagged].join('\n').trim() };
+    return status === `# branch.oid ${commit}\n# branch.head ${branchName}\n` && index.split('\n').every(line => !line || line.startsWith('H '));
+  }
+
+  private async gitPaths(cwd: string, names: string[], pathResolver: PathResolver, commandRunner: CommandRunner): Promise<string[]> {
+    const { stdout } = await commandRunner.execFile('git', ['rev-parse', ...names.flatMap(name => ['--git-path', name])], cwd, { timeout: 10000 });
+    return stdout.trimEnd().split(/\r?\n/u).map(file =>
+      pathResolver.toFileSystem(path.posix.isAbsolute(file) || path.isAbsolute(file) ? file : pathResolver.join(cwd, file)));
   }
 
   /**
    * Remove a reserve worktree — errors are caught and logged.
    */
   private async removeReserve(
-    reserve: Omit<ReserveWorktree, 'made'>,
+    reserve: ReserveWorktree,
     projectPath: string,
     commandRunner: CommandRunner
   ): Promise<void> {
