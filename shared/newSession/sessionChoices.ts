@@ -78,9 +78,14 @@ export function sessionChoices({ agents, profiles, profilesUnavailable, pins = [
     return { key: `agent:${agent}`, group: 'agents', label: agentLabel(agent), detail: `${model ? modelDisplayName(model) : agentLabel(agent)} · nothing added`, agent };
   });
 
-  // Expand top multi-variant Orchestrator entries so Antigravity/Codex users can pick their best
-  // variant in one click when that CLI is installed on the machine.
-  const expanded: Array<{ entry: AgentFarmProfileEntry; ref: string; harness: string; label: string; detail: string; isNeonOrch?: boolean; isCodexOrch?: boolean }> = [];
+  const variantHarness = (variant: { name: string; model: string }): string | undefined => {
+    if (agents.includes(variant.name) && runsThroughAgentFarm(variant.name)) return variant.name;
+    return agents.find(agent => agentConfig(agent)?.chat?.profileModel === variant.model);
+  };
+
+  // Expand top multi-variant Orchestrator entries so users can pick their best installed variant
+  // in one click without hard-coding harness IDs.
+  const expanded: Array<{ entry: AgentFarmProfileEntry; ref: string; harness: string; label: string; detail: string }> = [];
   for (const entry of profiles) {
     if (entry.hidden) continue;
     if (agents.includes(entry.harness) && runsThroughAgentFarm(entry.harness)) {
@@ -92,28 +97,27 @@ export function sessionChoices({ agents, profiles, profilesUnavailable, pins = [
         detail: `${entry.description ?? entry.ref} · ${agentLabel(entry.harness)}`,
       });
     }
-    if (entry.ref === 'greenfield/orchestrator' && hasInstalledFilter) {
-      const neonVariant = entry.variants?.find(v => v.name === 'neon');
-      if (neonVariant && agents.includes('agy') && runsThroughAgentFarm('agy') && isInstalled('agy')) {
-        expanded.push({
-          entry,
-          ref: 'greenfield/orchestrator:neon',
-          harness: 'agy',
-          label: 'Orchestrator Neon',
-          detail: 'Best overall (#1, ~50m): Gemini 4 Neon lead with Opus/Astra workers and automatic failover · Antigravity',
-          isNeonOrch: true,
-        });
-      }
-      const codexVariant = entry.variants?.find(v => v.name === 'codex');
-      if (codexVariant && agents.includes('codex') && runsThroughAgentFarm('codex') && isInstalled('codex') && !isInstalled('claude')) {
-        expanded.push({
-          entry,
-          ref: 'greenfield/orchestrator:codex',
-          harness: 'codex',
-          label: 'Orchestrator (Codex)',
-          detail: 'Plans, builds, and reviews on GPT-6.3 Astra with automatic failover · Codex',
-          isCodexOrch: true,
-        });
+    if (entry.ref === 'greenfield/orchestrator' && hasInstalledFilter && entry.variants) {
+      for (const variant of entry.variants) {
+        const harness = variantHarness(variant);
+        if (!harness || harness === entry.harness || !isInstalled(harness)) continue;
+        if (variant.name === 'neon') {
+          expanded.push({
+            entry,
+            ref: `${entry.ref}:${variant.name}`,
+            harness,
+            label: 'Orchestrator Neon',
+            detail: `Best overall (#1, ~50m): Gemini 4 Neon lead with Opus/Astra workers and automatic failover · ${agentLabel(harness)}`,
+          });
+        } else if (!isInstalled(entry.harness)) {
+          expanded.push({
+            entry,
+            ref: `${entry.ref}:${variant.name}`,
+            harness,
+            label: `Orchestrator (${agentLabel(harness)})`,
+            detail: `Plans, builds, and reviews on ${modelDisplayName(variant.model)} with automatic failover · ${agentLabel(harness)}`,
+          });
+        }
       }
     }
   }
@@ -121,9 +125,10 @@ export function sessionChoices({ agents, profiles, profilesUnavailable, pins = [
   // Pick the best eligible Orchestrator as the recommended profile when machine detection is active.
   let recommendedRef: string | undefined;
   if (hasInstalledFilter) {
-    if (expanded.some(item => item.ref === 'greenfield/orchestrator:neon')) recommendedRef = 'greenfield/orchestrator:neon';
-    else if (expanded.some(item => item.ref === 'greenfield/orchestrator' && isInstalled(item.harness))) recommendedRef = 'greenfield/orchestrator';
-    else if (expanded.some(item => item.ref === 'greenfield/orchestrator:codex')) recommendedRef = 'greenfield/orchestrator:codex';
+    const neonChoice = expanded.find(item => item.ref === 'greenfield/orchestrator:neon');
+    const defaultOrch = expanded.find(item => item.ref === 'greenfield/orchestrator' && isInstalled(item.harness));
+    const altOrch = expanded.find(item => item.ref.startsWith('greenfield/orchestrator:') && isInstalled(item.harness));
+    recommendedRef = neonChoice?.ref ?? defaultOrch?.ref ?? altOrch?.ref;
   }
 
   const named = expanded.map((item): SessionChoice => {
