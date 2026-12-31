@@ -574,8 +574,9 @@ export class GitStatusManager extends EventEmitter {
    * Force refresh git status for a specific session (with debouncing)
    * @param sessionId - The session ID to refresh
    * @param isUserInitiated - Whether this refresh was triggered by user action (shows loading spinner)
+   * @param delayMs - Debounce before the scan; 0 when the change is known to be complete
    */
-  async refreshSessionGitStatus(sessionId: string, isUserInitiated = false): Promise<GitStatus | null> {
+  async refreshSessionGitStatus(sessionId: string, isUserInitiated = false, delayMs = this.DEBOUNCE_MS): Promise<GitStatus | null> {
     // Immediately emit loading state so user sees refresh is happening
     // This provides immediate visual feedback
     this.emitThrottled(sessionId, 'loading');
@@ -613,7 +614,7 @@ export class GitStatusManager extends EventEmitter {
           });
         const status = await this.trackRefresh(sessionId, scan);
         waiters.forEach(settle => settle(status));
-      }, this.DEBOUNCE_MS);
+      }, delayMs);
 
       this.refreshDebounceTimers.set(sessionId, timer);
     });

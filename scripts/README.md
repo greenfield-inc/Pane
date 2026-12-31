@@ -182,6 +182,21 @@ patched 4096 px page cap for another size. `WEBGL_ADDON` points at another
 the terminal canvas plus the atlas reset times, to check frames for flashing
 glyphs.
 
+## benchmark-git-actions.mjs
+
+Times Commit, Fetch and Stash through the real git handlers and real git,
+comparing a commit with the working tree on two identical temporary repositories
+whose remote is on the same disk. For each action it prints the median wait Pane
+adds after git has finished, the total time until the handler answers (when the
+git buttons come back), and the time until the new status is published. It fails
+if the two versions publish a different status. No build is needed.
+
+```bash
+node scripts/benchmark-git-actions.mjs origin/main
+```
+
+A second argument sets the number of rounds (default 5, about a minute).
+
 ## benchmark-git-worktree-config.mjs
 
 Builds a 100,000-file repository with a Pane-style worktree, edits a file, and

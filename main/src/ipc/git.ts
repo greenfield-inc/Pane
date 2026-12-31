@@ -171,11 +171,19 @@ export function registerGitHandlers(
     }
   };
 
-  // Helper function to refresh git status for all sessions in a project (e.g. after updating main)
-  const refreshGitStatusForProject = async (projectId: number) => {
+  // The git command has finished: scan now, and do not hold the caller. The UI gets the status from `git-status-updated`.
+  const refreshGitStatusNow = (sessionId: string): void => {
+    gitStatusManager.refreshSessionGitStatus(sessionId, false, 0).catch(error => {
+      console.error(`[Git] Failed to refresh git status for session ${sessionId}:`, error);
+    });
+  };
+
+  // Helper function to refresh git status for all sessions in a project (e.g. after updating main).
+  // `alreadyRefreshing` is left out: a debounced refresh here would replace the immediate one it has pending.
+  const refreshGitStatusForProject = async (projectId: number, alreadyRefreshing?: string) => {
     try {
       const sessions = await sessionManager.getAllSessions();
-      const projectSessions = sessions.filter(s => s.projectId === projectId && !s.archived && s.status !== 'error');
+      const projectSessions = sessions.filter(s => s.projectId === projectId && s.id !== alreadyRefreshing && !s.archived && s.status !== 'error');
       
       // Refresh all sessions in parallel
       await Promise.all(projectSessions.map(session =>
@@ -462,7 +470,7 @@ export function registerGitHandlers(
         await commitGitMessage(ctx.commandRunner, session.worktreePath, message, services.configManager.getConfig());
 
         // Refresh git status for this session after commit
-        await refreshGitStatusForSession(sessionId);
+        refreshGitStatusNow(sessionId);
 
         return { success: true };
       } catch (commitError: unknown) {
@@ -1031,11 +1039,9 @@ export function registerGitHandlers(
       // Check if this is a main repo session pulling main branch updates
       if (session.isMainRepo && session.projectId !== undefined) {
         // If pulling to main repo, all worktrees might be affected
-        await refreshGitStatusForProject(session.projectId);
-      } else {
-        // If pulling to a worktree, only this session is affected
-        await refreshGitStatusForSession(sessionId);
+        void refreshGitStatusForProject(session.projectId, sessionId);
       }
+      refreshGitStatusNow(sessionId);
 
       return { success: true, data: result };
     } catch (error: unknown) {
@@ -1121,11 +1127,9 @@ export function registerGitHandlers(
       // Check if this is a main repo session pushing to main branch
       if (session.isMainRepo && session.projectId !== undefined) {
         // If pushing from main repo, all worktrees might be affected
-        await refreshGitStatusForProject(session.projectId);
-      } else {
-        // If pushing from a worktree, only this session is affected
-        await refreshGitStatusForSession(sessionId);
+        void refreshGitStatusForProject(session.projectId, sessionId);
       }
+      refreshGitStatusNow(sessionId);
 
       return { success: true, data: result };
     } catch (error: unknown) {
@@ -1191,7 +1195,7 @@ export function registerGitHandlers(
         previousCommitMessage: result.previousCommitMessage
       });
 
-      // Refresh git status
+      // Wait for the status: until then the UI stays busy, so a second press cannot undo another commit.
       if (session.isMainRepo && session.projectId !== undefined) {
         await refreshGitStatusForProject(session.projectId);
       } else {
@@ -1256,7 +1260,7 @@ export function registerGitHandlers(
 
       recordProjectFetch(ctx.project.path);
       // Refresh git status after fetch (may show new commits behind)
-      await refreshGitStatusForSession(sessionId);
+      refreshGitStatusNow(sessionId);
 
       return { success: true, data: result };
     } catch (error: unknown) {
@@ -1316,7 +1320,7 @@ export function registerGitHandlers(
       });
 
       // Refresh git status after stash
-      await refreshGitStatusForSession(sessionId);
+      refreshGitStatusNow(sessionId);
 
       return { success: true, data: result };
     } catch (error: unknown) {
@@ -1375,7 +1379,7 @@ export function registerGitHandlers(
         output: result.output
       });
 
-      // Refresh git status after stash pop
+      // Wait for the status: until then the UI stays busy, so a second press cannot pop another stash.
       await refreshGitStatusForSession(sessionId);
 
       return { success: true, data: result };
@@ -1446,7 +1450,7 @@ export function registerGitHandlers(
       const result = await worktreeManager.setUpstream(session.worktreePath, remoteBranch, ctx.commandRunner);
 
       // Refresh git status after setting upstream
-      await refreshGitStatusForSession(sessionId);
+      refreshGitStatusNow(sessionId);
 
       return { success: true, data: result };
     } catch (error: unknown) {
@@ -1550,7 +1554,7 @@ export function registerGitHandlers(
       });
 
       // Refresh git status after commit
-      await refreshGitStatusForSession(sessionId);
+      refreshGitStatusNow(sessionId);
 
       return { success: true, data: result };
     } catch (error: unknown) {
