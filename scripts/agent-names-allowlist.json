@@ -103,10 +103,6 @@
     "reason": "Deferred terminal status: wording for Claude Code's own terminal permission prompts.",
     "count": 2
   },
-  "main/src/services/leaderboardService.ts": {
-    "reason": "Vendor file format: parses this agent's usage logs and rate limits.",
-    "count": 2
-  },
   "main/src/services/orchestrationSessionManager.ts": {
     "reason": "Deferred terminal launch and resume rules for Session orchestrators (OpenCode direct commands, promoted Claude/Codex conversations).",
     "count": 17
