@@ -291,6 +291,28 @@ export function isTuiReleasableChordForEvent(event: KeyboardEventLike, inAgent =
   return Boolean(chord && (inAgent ? interceptionSets.agentReleasable : interceptionSets.tuiReleasable).has(chord));
 }
 
+/** Pane's find keys, which it keeps over any page in a browser tab. */
+const PAGE_FIND_COMMANDS = ['find-in-tab', 'find-next', 'find-previous'] as const;
+/** The Mac menu's own keys: hide, quit, minimize, close, full screen. A key the window blocks never reaches the menu. */
+const MAC_MENU_CHORDS = new Set(['mod+h', 'mod+alt+h', 'mod+q', 'mod+m', 'mod+w', 'mod+ctrl+f']);
+
+/**
+ * Whether a Cmd or Ctrl press belongs to a page drawn as a picture, whose keys arrive in this window:
+ * the same presses main leaves to a page in a webview (webviewKeyForwarding.ts). A first step of a
+ * two-step key goes to the page and waits for its second here, as in a webview.
+ */
+export function pageTakesChord(event: KeyboardEventLike): boolean {
+  // AltGr types a character, and a paste reads the clipboard (the paste event).
+  if ([...event.key].length !== 1 || event.key.toLowerCase() === 'v' || event.getModifierState('AltGraph')) return false;
+  const chord = chordForEvent(event);
+  if (!chord || (rendererKeyPlatform() === 'mac' && MAC_MENU_CHORDS.has(chord))) return false;
+  const config = useConfigStore.getState().config;
+  if (!areKeyboardShortcutsEnabled(config)) return !isCommandPaletteShortcutEnabled(config) || chord !== effectiveCatalogChord('open-command-palette');
+  if (interceptionSets.webviewForward.has(chord) || PAGE_FIND_COMMANDS.some(id => effectiveCatalogChord(id)?.split(' ')[0] === chord)) return false;
+  if (interceptionSets.webviewSequences.has(chord) && startsKeySequence(event)) armKeySequence(chord, { cancelOnModifierRelease: true });
+  return true;
+}
+
 // --- Two-step keys ---
 
 interface ArmedSequence extends PendingKeySequence {

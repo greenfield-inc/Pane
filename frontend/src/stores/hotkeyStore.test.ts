@@ -6,6 +6,7 @@ import {
   effectiveCatalogChord,
   isBoundChordForEvent,
   isTuiReleasableChordForEvent,
+  pageTakesChord,
   KEY_SEQUENCE_TIMEOUT_MS,
   useHotkeyStore,
   useKeySequenceStore,
@@ -85,6 +86,17 @@ describe('hotkeyStore keyboard shortcut preference', () => {
     }
     useConfigStore.setState({ config: null });
     vi.unstubAllGlobals();
+  });
+
+  it.each([true, false])('gives a drawn page the chords a page in a tab gets, and keeps Pane\'s and the menu\'s (Mac: %s)', (mac) => {
+    platform.mac = mac;
+    useConfigStore.setState({ config: {} });
+    const takes = (key: string) => pageTakesChord(keyboardEvent({ key, code: `Key${key.toUpperCase()}`, ctrlKey: !mac, metaKey: mac }, { tagName: 'INPUT', isContentEditable: false, closest: () => null }, () => {}));
+    expect(['i', 'u', 'k', 's'].filter(key => !takes(key))).toEqual([]);
+    // The sidebar's key and Find are Pane's over a page in a tab too.
+    expect(['b', 'f', 'g', 'v'].filter(key => takes(key))).toEqual([]);
+    // Cmd+Q, Cmd+H and Cmd+M are the Mac menu's; elsewhere Ctrl+H is the page's (find and replace).
+    expect(['q', 'h', 'm'].filter(key => takes(key))).toEqual(mac ? [] : ['q', 'h', 'm']);
   });
 
   it('does not execute or prevent disabled Pane shortcuts', () => {

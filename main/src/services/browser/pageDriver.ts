@@ -215,6 +215,11 @@ export function driverSendingKey(webContentsId: number): boolean {
   return drivers.get(webContentsId)?.sendingKey ?? false;
 }
 
+/** The agent (by its tab) whose call is opening what this page opens now; undefined when the person may have. */
+export function agentOpening(webContentsId: number): string | undefined {
+  return drivers.get(webContentsId)?.callingAgent();
+}
+
 /** How long a page may focus itself with the activation a click gave it (Chromium's is 5 s). */
 const CLICK_ACTIVATION_MS = 6_000;
 
@@ -256,6 +261,8 @@ export class PageDriver {
   private dispatching = 0;
   private lastDispatchEnd = 0;
   private lastPersonInput = 0;
+  /** The agent's call that acts on the page now. */
+  private call: { agent: string; startedAt: number } | undefined;
   /** When the driver last sent a press, and those it sent that the page has not reported yet, oldest first. */
   private lastSentPress = -Infinity;
   private readonly pressesInFlight: object[] = [];
@@ -353,6 +360,19 @@ export class PageDriver {
   /** Whether input the page sees now came from the agent (so it never reads as the person's). */
   isAgentInput(now = Date.now()): boolean {
     return this.dispatching > 0 || now - this.lastDispatchEnd < SETTLE_MS * 2;
+  }
+
+  /** An agent's call that acts on the page starts; the returned function ends it. */
+  beginCall(agent: string): () => void {
+    const call = { agent, startedAt: Date.now() };
+    this.call = call;
+    return () => { if (this.call === call) this.call = undefined; };
+  }
+
+  /** The agent whose call runs now, unless a click of the person's may still be opening things. */
+  callingAgent(): string | undefined {
+    const { call } = this;
+    return call && Math.max(this.lastPersonInput, this.lastPersonPress) < call.startedAt - CLICK_ACTIVATION_MS ? call.agent : undefined;
   }
 
   /** Whether input the page sees now is the person's, sent from another screen (personInput). */

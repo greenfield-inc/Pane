@@ -61,6 +61,7 @@ export const app = {
   getPath: vi.fn(() => '/mock/path'),
   getName: vi.fn(() => 'Pane'),
   getVersion: vi.fn(() => '0.1.0'),
+  getApplicationNameForProtocol: () => '',
   on: vi.fn(),
   /** Tests have no running app, so what waits for it never runs. */
   whenReady: () => new Promise<void>(() => undefined),

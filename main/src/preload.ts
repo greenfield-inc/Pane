@@ -17,7 +17,7 @@ import { LAUNCH_INTRO_ARG } from '../../shared/constants/launchIntro';
 import { forwardedKeydownInit, type ForwardedKey } from '../../shared/utils/forwardedKey';
 import { SESSION_LIST_SUMMARY } from '../../shared/types/orchestrationSession';
 import type { ProfileSyncStatus } from '../../shared/types/profileSync';
-import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL } from '../../shared/types/browser';
+import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_PRINT_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL } from '../../shared/types/browser';
 import {
   WINDOW_CONTROLS_OVERLAY_ARG,
   type WindowControlsOverlayColors,
@@ -263,6 +263,8 @@ const DOM_EVENT_CHANNELS = [
   // A browser tab's zoom changed, and a zoom key meant for its page.
   BROWSER_PAGE_ZOOM_CHANNEL,
   BROWSER_PAGE_ZOOM_KEY_CHANNEL,
+  // The print key pressed in a browser tab.
+  BROWSER_PRINT_KEY_CHANNEL,
   // A docs page's link that opens a new window.
   'docs:open-link',
 ];

@@ -46,19 +46,14 @@ function allowsPagePermission(contents: WebContents | null, permission: string):
 
 type PageSession = Pick<Session, 'setPermissionRequestHandler' | 'setPermissionCheckHandler'>;
 
-const limitedSessions = new WeakSet<PageSession>();
-
 /**
  * Sets the permissions of a session browser tabs load pages in. A page asking the OS to open an app
- * link (zoommtg:, slack:) never opens it: `offerApp` asks the person in the page's tab. Without
- * `offerApp` (a hidden page, which nobody watches) a session that already has its rules keeps them.
+ * link (zoommtg:, slack:) never opens it: `offerApp` asks the person in the page's tab.
  */
-export function limitPagePermissions(pages: PageSession, offerApp?: (url: string, contents: WebContents | null) => void): void {
-  if (!offerApp && limitedSessions.has(pages)) return;
-  limitedSessions.add(pages);
+export function limitPagePermissions(pages: PageSession, offerApp: (url: string, contents: WebContents | null) => void): void {
   pages.setPermissionRequestHandler((contents, permission, callback, details) => {
     callback(permission !== 'openExternal' && allowsPagePermission(contents, permission));
-    if (permission === 'openExternal' && 'externalURL' in details && details.externalURL) offerApp?.(details.externalURL, contents);
+    if (permission === 'openExternal' && 'externalURL' in details && details.externalURL) offerApp(details.externalURL, contents);
   });
   // Pages read some permissions without asking (Notification.permission): the same answer there.
   pages.setPermissionCheckHandler(allowsPagePermission);

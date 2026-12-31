@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import BrowserPanel from '../../frontend/src/components/panels/browser/BrowserPanel';
 import { StreamedBrowserPanel } from '../../frontend/src/components/panels/browser/stream/StreamedBrowserPanel';
 import { installPageFocusGuard } from '../../frontend/src/services/pageFocusGuard';
+import { installAppOffers } from '../../frontend/src/stores/appOfferStore';
 import type { ToolPanel } from '../../shared/types/panels';
 import type { ListeningPortsSnapshot } from '../../shared/types/listeningPorts';
 import type { RemotePaneConnectionState } from '../../shared/types/remoteDaemon';
@@ -54,10 +55,17 @@ export interface PortsTest {
   devToolsRejection: string | null;
   /** The page ids main was asked to open DevTools for, in order. */
   devToolsOpenedFor: number[];
+  /** The tabs main was asked to print, in order. */
+  printed: string[];
+  /** Why main could not print; null prints. */
+  printError: string | null;
   /** The width main last gave the DevTools view, 0 while a menu must show over it. */
   devToolsWidth: number;
   /** What a tab viewed live sent to its host's page, in order. */
   sentToHost: BrowserInput[];
+  /** App links the person said Open to, and tabs asked to paste this computer's clipboard. */
+  openedApps: string[];
+  pastedIn: string[];
   /** How often the tab was asked to show its host's live page. */
   viewedLive: number;
   /** Files the editor was asked to open. */
@@ -121,8 +129,12 @@ const portsTest: PortsTest = {
   devToolsError: null,
   devToolsRejection: null,
   devToolsOpenedFor: [],
+  printed: [],
+  printError: null,
   devToolsWidth: 0,
   sentToHost: [],
+  openedApps: [],
+  pastedIn: [],
   viewedLive: 0,
   openedInEditor: [],
   savedPages: [],
@@ -163,6 +175,12 @@ Object.assign(window, {
         portsTest.devToolsOpenedFor.push(Number(args[0]));
         if (portsTest.devToolsRejection !== null) return Promise.reject(new Error(portsTest.devToolsRejection));
         return Promise.resolve(portsTest.devToolsError === null ? { success: true } : { success: false, error: portsTest.devToolsError });
+      }
+      if (channel === 'browser-panel:open-app-link') { portsTest.openedApps.push(String(args[0])); return Promise.resolve({ success: true }); }
+      if (channel === 'browser-panel:paste') { portsTest.pastedIn.push(String(args[0])); return Promise.resolve(undefined); }
+      if (channel === 'browser-panel:print') {
+        portsTest.printed.push(String(args[0]));
+        return Promise.resolve(portsTest.printError === null ? { success: true } : { success: false, error: portsTest.printError });
       }
       if (channel === 'browser-panel:page-took-focus') return Promise.resolve({ keep: portsTest.pageKeepsFocus });
       if (channel === 'browser-panel:resize-devtools') {
@@ -215,6 +233,7 @@ const panel: ToolPanel = {
 // SAFETY: the panel reads only where its Pane's worktree is.
 useSessionStore.setState({ sessions: [{ id: 'session-1', worktreePath: '/repo' } as Session] });
 installPageFocusGuard();
+installAppOffers();
 const root = createRoot(document.getElementById('root')!);
 const render = (shown: boolean) => root.render(
   <div className="h-full" inert={!shown}>

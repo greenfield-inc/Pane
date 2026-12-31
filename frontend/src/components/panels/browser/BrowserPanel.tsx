@@ -1,7 +1,7 @@
 import { useBrowserDownload } from '../../documents/DownloadButton';
 import React, { useState, useRef, useEffect, useCallback, useMemo, useReducer } from 'react';
-import { Download, FileCode, ExternalLink, Radio } from 'lucide-react';
-import type { ToolPanel, BrowserPanelState } from '../../../../../shared/types/panels';
+import { Download, FileCode, ExternalLink, Printer, Radio } from 'lucide-react';
+import type { ToolPanel, BrowserPanelState, PanelOpener } from '../../../../../shared/types/panels';
 import { panelApi } from '../../../services/panelApi';
 import { usePanelStore } from '../../../stores/panelStore';
 import { useReadOnlyHost } from '../../../stores/readOnlyHostStore';
@@ -21,6 +21,7 @@ import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../../ui/Skeleton';
 import { PortsList } from './PortsList';
 import { RefusedFilesNotice, type FileRefusal } from './RefusedFilesNotice';
 import { TabNotices, type ShownTabNotice } from './TabNotices';
+import { forgetAppOffer } from '../../../stores/appOfferStore';
 import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../../../../shared/types/browser';
 import { FindBar } from '../../find/FindBar';
 import { usePanelFind } from '../../find/usePanelFind';
@@ -29,6 +30,7 @@ import { createBrowserFindAdapter } from './browserFind';
 import { AgentOverlay } from './AgentDriving';
 import { useBrowserZoomKeys } from './BrowserZoom';
 import { BrowserBar } from './BrowserBar';
+import { usePrintTab } from './usePrintTab';
 import { registerExpandTarget } from '../../expand/expandTargets';
 import { useGuestEscape } from '../../expand/guestEscape';
 import { browserExpandId } from '../../../stores/expandedTabStore';
@@ -277,6 +279,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     });
   }, [pageWcId]);
   const zoomKeyFocus = useBrowserZoomKeys(panel.id, zoomPage);
+  const print = usePrintTab(panel.id, setUrlError);
   const findOpen = useFindBar(panel.id).open;
   // Main forwards Escape from the page only while this tab's bar is open.
   const syncFindActive = useCallback((open: boolean) => {
@@ -689,7 +692,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   useEffect(() => {
     const handler = (e: Event) => {
       // SAFETY: The registered DOM/custom-event source establishes this target and detail shape.
-      const { url: guestPopupUrl, referrer, sourceSessionId, sourcePanelId } = (e as CustomEvent<{ url: string; referrer: Electron.Referrer; sourceSessionId: string; sourcePanelId: string }>).detail;
+      const { url: guestPopupUrl, referrer, sourceSessionId, sourcePanelId, openedBy } = (e as CustomEvent<{ url: string; referrer: Electron.Referrer; sourceSessionId: string; sourcePanelId: string; openedBy?: PanelOpener }>).detail;
       if (sourceSessionId !== panel.sessionId || sourcePanelId !== panel.id) return;
       const popupUrl = toHostUrlRef.current(guestPopupUrl);
       e.stopImmediatePropagation();
@@ -699,7 +702,8 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
         sessionId: panel.sessionId,
         type: 'browser',
         title,
-        initialState: { customState: { currentUrl: popupUrl, isPopup: true, openedFrom: { ...referrer, to: popupUrl } } }
+        initialState: { customState: { currentUrl: popupUrl, isPopup: true, openedFrom: { ...referrer, to: popupUrl } } },
+        ...(openedBy && { metadata: { openedBy } }),
       }).then(newPanel => {
         addPanel(newPanel);
         requestActivation({ sessionId: panel.sessionId, panelId: newPanel.id, openerPanelId: panel.id });
@@ -731,6 +735,8 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
       // SAFETY: The preload bridge is the only sender of this event.
       const { panelId, notice } = (e as CustomEvent<{ panelId: string; notice: BrowserTabNotice }>).detail;
       if (panelId !== panel.id) return;
+      // Shown here, so a drawn view of this tab doesn't ask again.
+      if (notice.kind === 'app') forgetAppOffer(panelId, notice.id);
       if (notice.kind === 'sign-in' && signInsHandledRef.current.has(notice.url)) return;
       setNotices(current => {
         // A sign-in stopped again (a link, then its redirect) keeps one line.
@@ -844,6 +850,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
           },
           ...(sourceFile ? [{ label: 'Open file in the editor', icon: FileCode, title: `Open ${sourceFile} in the editor`, onClick: handleViewSource }] : []),
           ...(download.name && !readOnlyHost ? [{ label: 'Download', icon: Download, title: `Download ${download.name}`, busy: download.busy, disabled: download.busy, onClick: () => void download.save() }] : []),
+          { label: 'Print…', icon: Printer, disabled: pageWcId === null, onClick: print },
         ]}
         ports={{
           snapshot: ports,

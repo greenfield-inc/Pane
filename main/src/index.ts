@@ -104,6 +104,7 @@ import {
   activePaneChords,
   appZoomForInput,
   applyAppZoom,
+  isPrintKey,
   pageZoomForInput,
   areKeyboardShortcutsEnabled,
   createMenuKeyState,
@@ -195,13 +196,13 @@ import { startHeadlessPaneProcess } from './daemon/startHeadless';
 import { runRemoteSetupCli } from './daemon/setupRemoteHostCli';
 import { PowerSaveManager } from './services/powerSaveManager';
 import { warmShellPath } from './utils/shellPath';
-import { routeWebviewPopups } from './services/webviewPopups';
+import { closeTabWindows, routeWebviewPopups } from './services/webviewPopups';
 import { chromeUserAgent } from './services/browser/chromeUserAgent';
-import { closeHostedPagesWithWindow, isBrowserPageHost, popupTabFor, refuseSignIn, resumeHostingPages, setBrowserTabsQuitting } from './services/browser/browserHost';
+import { closeHostedPagesWithWindow, isBrowserPageHost, popupTabFor, printKeyPressed, pasteInTab, printTab, refuseSignIn, resumeHostingPages, setBrowserTabsQuitting } from './services/browser/browserHost';
 import { openExternalUrl } from './utils/openExternalUrl';
 import { offerAppLink, openOfferedAppLink } from './services/browser/appLinks';
-import { PaneError, paneErrorText } from '../../shared/paneError';
-import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
+import { PaneError, paneErrorText, reasonOf } from '../../shared/paneError';
+import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_PRINT_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
 import type { PaneWebviewContext } from './core/runtime';
 import { DOCS_BROWSER_PARTITION } from '../../shared/constants/browserPartitions';
 import { hardenWebviewPreferences, limitPagePermissions, readWebviewReferrer } from './services/webviewPreferences';
@@ -1006,6 +1007,13 @@ async function createWindow() {
           void zoomer.step(pageZoom).catch(cause => console.warn('[BrowserPanel] Could not zoom the page:', cause));
           return;
         }
+        // A page has the key first and says when it leaves it (browserPagePreload.ts). A PDF's viewer, which
+        // runs none of Pane's code, never does.
+        if (isBrowserTab && isPrintKey(input, configManager.getConfig()) && wvContents.focusedFrame && !/^(https?|file):/i.test(wvContents.focusedFrame.url)) {
+          event.preventDefault();
+          printKeyPressed(wvContents);
+          return;
+        }
         const zoom = appZoomForInput(input, configManager.getConfig());
         if (zoom && mainWindow && !mainWindow.isDestroyed()) {
           event.preventDefault();
@@ -1106,7 +1114,16 @@ async function createWindow() {
       return { success: false, error: error instanceof Error ? error.message : 'Pane could not zoom the page' };
     }
   });
-  // The browser tab whose toolbar, find bar or streamed page has focus in the window, for the zoom keys.
+  ipcMain.handle('browser-panel:paste', (_, panelId: string) => { pasteInTab(panelId); });
+  ipcMain.handle('browser-panel:print', async (_, panelId: string) => {
+    try {
+      await printTab(panelId);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: error instanceof PaneError ? paneErrorText(error) : reasonOf(error) };
+    }
+  });
+  // The browser tab whose toolbar, find bar or streamed page has focus in the window, for the zoom and print keys.
   ipcMain.handle('browser-panel:set-focused', (_, panelId: string, focused: boolean) => {
     if (focused) focusedBrowserTab = panelId;
     else if (focusedBrowserTab === panelId) focusedBrowserTab = undefined;
@@ -1190,6 +1207,11 @@ async function createWindow() {
       mainWindow?.webContents.send(BROWSER_PAGE_ZOOM_KEY_CHANNEL, { panelId: focusedBrowserTab, step: pageZoom });
       return;
     }
+    if (focusedBrowserTab && isPrintKey(input, config)) {
+      event.preventDefault();
+      mainWindow?.webContents.send(BROWSER_PRINT_KEY_CHANNEL, { panelId: focusedBrowserTab });
+      return;
+    }
     // Main zooms the window itself: the menu never matches a plain ⌘= (appZoomForInput).
     const zoom = appZoomForInput(input, config);
     if (zoom && mainWindow) {
@@ -1241,6 +1263,7 @@ async function createWindow() {
     mainWindow = null;
     // Hidden windows holding browser tabs' pages never keep Pane open without its window.
     closeHostedPagesWithWindow();
+    closeTabWindows();
     mainWindowRevealed = false;
     rendererReady = false;
     // No window is no one looking; a new window's renderer reports itself on screen.

@@ -72,16 +72,4 @@ describe('limitPagePermissions', () => {
     expect(ask('openExternal', 'zoommtg://zoom.us/join')).toEqual([false]);
     expect(offerApp.mock.calls).toEqual([['zoommtg://zoom.us/join', page]]);
   });
-
-  it('keeps a window’s app links when a hidden page of the same session opens, whichever came first', () => {
-    const { session, ask } = pageSession();
-    const offerApp = vi.fn();
-    limitPagePermissions(session);
-    expect(ask('openExternal', 'slack://open')).toEqual([false]);
-    expect(ask('media')).toEqual([false]);
-    limitPagePermissions(session, offerApp);
-    limitPagePermissions(session);
-    ask('openExternal', 'slack://open');
-    expect(offerApp).toHaveBeenCalledOnce();
-  });
 });

@@ -213,6 +213,16 @@ export function pageZoomForInput(
   return zoom;
 }
 
+/** Whether this key press prints the focused browser tab, unless the person gave the key to a Pane command. */
+export function isPrintKey(
+  input: ElectronKeyboardInputLike & { type: string },
+  config: MenuKeyConfig,
+  platform: KeyPlatform = keyPlatformFor(process.platform),
+): boolean {
+  if (input.type !== 'keyDown' || chordFromElectronInput(input, platform) !== 'mod+p') return false;
+  return !(areKeyboardShortcutsEnabled(config) && paneKeysFor(config, platform).single.has('mod+p'));
+}
+
 /** The zoom this key press asks Pane's window for, or null: only macOS has the View menu these keys belong to. */
 export function appZoomForInput(
   input: ElectronKeyboardInputLike & { type: string },

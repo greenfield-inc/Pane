@@ -8,7 +8,7 @@ import type { PaneDaemonCaller } from '../../../shared/types/daemon';
 import type { BrowserPanelState, ToolPanel } from '../../../shared/types/panels';
 import { PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import { watchForBlockPage } from '../services/browser/blockPage';
-import { WAIT_DEFAULT_MS, type BrowserPageContents } from '../services/browser/pageDriver';
+import { agentOpening, WAIT_DEFAULT_MS, type BrowserPageContents } from '../services/browser/pageDriver';
 import { registerBrowserHandlers, TOUCH_HOLD_MS, type BrowserHoldSettings, type BrowserHost, type BrowserLogins, type BrowserServices, type TabDownload } from './browser';
 import { readFileSync } from 'fs';
 import type { PaneLoginUse } from '../../../shared/types/paneSecrets';
@@ -382,6 +382,27 @@ describe('browser tools: which tabs', () => {
       await call(fixture, 'snapshot', { tab: 'persons' }, caller);
       expect(await call(fixture, 'click', { tab: 'persons', ref: 'e2' }, caller)).toMatchObject({ ok: true, tab: 'persons' });
     }
+  });
+
+  it('counts what a page opens during an agent\'s call as that agent\'s, unless the person just used the page', async () => {
+    const fixture = setup([browserTab('persons', 'pane-a')]);
+    const page = fixture.pages.get('persons');
+    if (!page) throw new Error('the tab has a page');
+    const openers: Array<string | undefined> = [];
+    const answer = page.debugger.sendCommand;
+    page.debugger.sendCommand = async (method, given) => {
+      if (method === 'Runtime.evaluate') openers.push(agentOpening(page.id));
+      return answer(method, given);
+    };
+    const evaluate = async () => { openers.length = 0; await call(fixture, 'evaluate', { tab: 'persons', expression: 'open("/receipt")' }); return new Set(openers); };
+    expect(await evaluate()).toEqual(new Set(['claude-a']));
+    expect(agentOpening(page.id)).toBeUndefined();
+    const later = Date.now() + 60_000;
+    vi.spyOn(Date, 'now').mockReturnValue(later);
+    page.emit('input-event', {}, { type: 'mouseDown' });
+    vi.spyOn(Date, 'now').mockReturnValue(later + 4_500);
+    expect(await evaluate()).toEqual(new Set([undefined]));
+    vi.restoreAllMocks();
   });
 
   it('closes only the agent\'s own tabs', async () => {
@@ -1515,7 +1536,7 @@ describe('browser tools: filling a secret', () => {
     popup.state.customState = { currentUrl: SITE, signInPopup: true };
     const { logins, used } = savedLogins();
     const fixture = setup([browserTab('opener', 'pane-a', undefined, SITE), popup], { logins, openers: { popup: 'opener' } });
-    expect(await code(call(fixture, 'fill', { ...request, tab: 'popup' }))).toBe('ERR_BROWSER_LOGIN_POPUP');
+    await expect(call(fixture, 'fill', { ...request, tab: 'popup' })).rejects.toMatchObject({ code: 'ERR_BROWSER_LOGIN_POPUP', next: expect.stringContaining('browser_open') });
     await call(fixture, 'evaluate', { tab: 'popup', expression: '1' });
     expect(await code(call(fixture, 'fill', { ...request, tab: 'opener' }))).toBe('ERR_BROWSER_LOGIN_SCRIPTED');
     expect(used).toEqual([]);
