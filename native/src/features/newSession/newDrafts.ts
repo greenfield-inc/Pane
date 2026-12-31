@@ -15,7 +15,8 @@ export interface SessionDraft {
   images: ChatDraftImage[];
   /** Files to copy to the Session's computer once it exists. */
   files: PickedFile[];
-  readingImages: boolean;
+  /** The picks, drops and pastes still being read, one entry each. */
+  reading: readonly symbol[];
   /** Who it is to (a `SessionChoice` key); null follows the last Session made. */
   toKey: string | null;
   name: string;
@@ -29,11 +30,11 @@ export interface SessionDraft {
   wsl: { machineKey: string; distribution: string } | null;
 }
 
-export const newSessionDraft = (): SessionDraft => ({ text: '', images: [], files: [], readingImages: false, toKey: null, name: '', goal: '', launch: null, wsl: null });
+export const newSessionDraft = (): SessionDraft => ({ text: '', images: [], files: [], reading: [], toKey: null, name: '', goal: '', launch: null, wsl: null });
 
 /** Whether leaving New would lose something the person wrote or attached, rather than only picks. */
 const written = (draft: SessionDraft) =>
-  [draft.text, draft.name, draft.goal].some(text => text.trim().length > 0) || draft.images.length > 0 || draft.files.length > 0 || draft.readingImages || draft.behavior !== undefined;
+  [draft.text, draft.name, draft.goal].some(text => text.trim().length > 0) || draft.images.length > 0 || draft.files.length > 0 || draft.reading.length > 0 || draft.behavior !== undefined;
 
 /** What was typed, as it is kept with the composers' drafts for the next start of the app. Attachments and picks are not. */
 const SAVED_WORDS = 'new-session';
@@ -104,7 +105,7 @@ interface NewDraftsState {
   /** The draft is on its way: edits wait, so the keyboard's last correction can't turn it into another message. */
   sending: boolean;
   problem: SendProblem | null;
-  /** The computer has the Pane being made and New only waits for it to show: Close and Back work. */
+  /** The computer has the Pane being made and New only waits for it to show, or the Session is there and its files or message are on their way: Close and Back work. */
   mayLeave: boolean;
   patchSession(change: Partial<SessionDraft> | ((draft: SessionDraft) => Partial<SessionDraft>)): void;
   setMachineKey(key: string): void;
@@ -174,11 +175,12 @@ export const useNewDrafts = create<NewDraftsState>(set => ({
   }),
 }));
 
-useNewDrafts.subscribe(({ session, sending, restored, demo, problem, machineKey, shownKey }) => {
+useNewDrafts.subscribe(({ session, sending, mayLeave, restored, demo, problem, machineKey, shownKey }) => {
   // The demo keeps nothing.
   if (!restored || demo || useHostsStore.getState().demo) return;
-  // On its way, it may be a Session already: an app that ends now doesn't offer it again. A create that failed saves it back.
-  const kept = !sending && written({ ...session, images: [], files: [], readingImages: false });
+  // On its way, it may be a Session already: an app that ends now doesn't offer it again. A create that failed saves it back,
+  // and so does a Session that is there while its files are still being copied: the words are nowhere else yet.
+  const kept = (!sending || mayLeave) && written({ ...session, images: [], files: [], reading: [] });
   const { text, name, goal, behavior } = session;
   const words = { text, name, goal, behavior, machineKey: machineKey ?? shownKey ?? undefined, mayExistOn: problem?.unconfirmed ? problem.machineKey : undefined };
   composerDraftStore.update(SAVED_WORDS, kept ? JSON.stringify(words) : '');

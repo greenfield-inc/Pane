@@ -379,7 +379,10 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
   // What the device tab's Screenshot to chat, a New Session whose first message wasn't sent, a finished copy or Ask about a file added goes into the composer, unsent.
   useEffect(() => {
     const take = () => {
+      const before = viewer.snapshot().pendingDelivery;
       const { draft, images, files, focus } = takeChatDraftAddition(viewer, panelId);
+      // New's first message, unconfirmed: ask at once, as a reconnect does.
+      if (viewer.snapshot().pendingDelivery !== before) void chatDrafts.checkPendingSend(viewer, chat);
       if (focus) setFocusBox(true);
       if (draft !== undefined) runtime.thread.composer.setText(draft);
       for (const image of images) void runtime.thread.composer.addAttachment(chatImageAttachment(image)).catch(() => undefined);
@@ -387,7 +390,8 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
     };
     take();
     return onChatDraftAdded(take);
-  }, [runtime, viewer, panelId]);
+    // Again once a send settles: an unconfirmed first message waits for that.
+  }, [runtime, viewer, chat, panelId, pending]);
 
   const draftChanged = (text: string) => {
     const previous = snapshot.draft;

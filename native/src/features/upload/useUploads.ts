@@ -110,9 +110,16 @@ export function useUploads() {
           paused: progress.retrying && Date.now() - progress.lastProgressAt >= PAUSED_AFTER_MS,
         }),
       });
+      // Cancelled while the host was saving it.
+      if (job.controller.signal.aborted) return;
+      // Over: a second Retry tapped before the row changed finds nothing to run.
+      jobs.current.delete(id);
       update(id, { state: 'done', receivedBytes: job.file.size, paused: false });
       job.landing.land(path);
-      setTimeout(() => remove(id), DONE_VISIBLE_MS);
+      setTimeout(() => {
+        discardReceived(job.file.uri);
+        remove(id);
+      }, DONE_VISIBLE_MS);
     } catch (error) {
       if (job.controller.signal.aborted) return;
       const message = error instanceof Error ? error.message : String(error);

@@ -30,7 +30,9 @@ const phone = vi.hoisted(() => ({
   /** Every line of text New drew, and the style each was last drawn with. */
   said: [] as unknown[], styles: new Map<unknown, object>(), others: [] as Partial<Machine>[],
   /** What the picker gives New. */
-  picked: [] as object[],
+  picked: [] as object[] | Promise<object[]>,
+  /** The live connection is there; a switch to another computer ends it. */
+  live: true,
   send(machine: unknown, channel: string, args: unknown[], _unconfirmed?: string, _timeoutMs?: number, repeatable?: string): Promise<unknown> {
     return channel in phone.reads ? Promise.resolve(phone.reads[channel]) : new Promise(answer => { phone.calls.push({ channel, on: (machine as { id: string }).id, args, answer, repeatable }); });
   },
@@ -81,7 +83,7 @@ vi.mock('@/ui/toast', () => ({ showToast: () => 1 }));
 vi.mock('@/daemon/machines', () => ({
   CREATE_ON_MACHINE: ['create-on-machine'], CREATE_TIMEOUT_MS: 1,
   useMachineQuery: (_machine: unknown, channel: string) => ({ data: phone.reads[channel], error: null, isPending: false, isError: false, refetch: () => undefined }),
-  useMachineCommand: () => (machine: unknown, channel: string, args: unknown[]) => phone.send(machine, channel, args),
+  useMachineCommand: () => (machine: unknown, channel: string, args: unknown[]) => phone.live ? phone.send(machine, channel, args) : Promise.reject(new Error('Not connected')),
   useRepeatableCommand: () => ({ send: phone.send }),
 }));
 vi.mock('@/features/machines/PaneLogo', () => ({ PaneLogo: () => null }));
@@ -155,7 +157,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   client = new QueryClient();
   Object.assign(phone, {
-    calls: [], groupId: undefined, said: [], list: {}, others: [], went: [], inFront: true, sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, fontScale: 1, ends: 0, composer: undefined,
+    calls: [], live: true, groupId: undefined, said: [], list: {}, others: [], went: [], inFront: true, sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, fontScale: 1, ends: 0, composer: undefined,
     reads: {
       'sessions:get-all-with-projects': projects(1), 'projects:list-branches': [{ name: 'main', isCurrent: true, hasWorktree: false, isRemote: false }],
       'orchestration-sessions:list': { sessions: [] }, 'chat-tab:profiles': { profiles: [] }, 'orchestration-sessions:runtimes': { distributions: [], chatTabs: true }, 'remote:pwa-affordances': {},
@@ -226,6 +228,51 @@ it('copies a picked file to the computer the Session starts on, then sends the m
   expect(sent('chat-tab:send')).toMatchObject([{ on: 'mini', args: ['chat-1', { text: 'Unpack this\n/files/build.zip' }] }]);
   await reply('chat-tab:send', { state: 'accepted' });
   expect(drafts().session).toMatchObject({ text: '', files: [] });
+});
+
+it('can be left once the Session exists, keeps the words until they are sent, and sends them after a switch to another computer', async () => {
+  vi.stubGlobal('expo', { uuidv4: () => 'id-1' });
+  phone.picked = [{ uri: 'file:///build.zip', name: 'build.zip', mimeType: 'application/zip', size: 3, md5: '', isImage: false, read: async () => 'emlw' }];
+  open('session');
+  composer().onText('Unpack this');
+  composer().onAttach('files');
+  await settle();
+  finger('new-session-create', tap);
+  await settle();
+  // Until the computer answers, it may never be a Session: Back waits, and the words aren't offered again.
+  expect(backHeld()).toBe(true);
+  expect(phone.kept).toBe('');
+  const reply = async (channel: string, value: unknown) => { sent(channel)[0].answer(value); await settle(); };
+  await reply('orchestration-sessions:create', { session: { id: 's1' }, panel: { id: 'chat-1', sessionId: 'pane-1', type: 'chat' } });
+  // The computer hasn't answered the first request of the copy.
+  expect(sent('terminal:upload-start')).toHaveLength(1);
+  expect(backHeld()).toBe(false);
+  expect(JSON.parse(phone.kept)).toMatchObject({ text: 'Unpack this' });
+  phone.live = false;
+  await reply('terminal:upload-start', { receivedBytes: 0 });
+  await reply('terminal:upload-chunk', { receivedBytes: 3 });
+  await reply('terminal:upload-commit', { filePath: '/files/build.zip' });
+  expect(sent('chat-tab:send')).toMatchObject([{ on: 'mac', args: ['chat-1', { text: 'Unpack this\n/files/build.zip' }] }]);
+  await reply('chat-tab:send', { state: 'accepted' });
+  expect(phone.kept).toBe('');
+});
+
+it('waits with Create for every pick still being read, also when another one ends or fails', async () => {
+  const reads = [0, 1, 2].map(() => Promise.withResolvers<object[]>());
+  open('session');
+  composer().onText('Look');
+  for (const { promise } of reads) { phone.picked = promise; composer().onAttach('files'); }
+  await settle();
+  const pdf = { uri: 'file:///a.pdf', name: 'a.pdf', mimeType: 'application/pdf', size: 3, md5: '', isImage: false };
+  reads[1].resolve([pdf]);
+  await settle();
+  expect(composer()).toMatchObject({ blocked: true, readingImages: true, files: [pdf] });
+  reads[2].reject(new Error('Pane could not read a file you picked.'));
+  await settle();
+  expect(composer().blocked).toBe(true);
+  reads[0].resolve([]);
+  await settle();
+  expect(composer()).toMatchObject({ blocked: false, readingImages: false, files: [pdf] });
 });
 
 it.each([

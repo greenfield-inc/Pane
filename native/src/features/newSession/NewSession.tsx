@@ -13,7 +13,7 @@ import { nextOrchestrationSessionName, type OrchestrationSessionListResult, type
 import type { RemotePaneConnectionProfile, RemotePwaAffordances } from '@shared/types/remoteDaemon';
 import { DEFAULT_SESSION_PROFILE } from '@shared/types/sessionProfile';
 
-import { CREATE_ON_MACHINE, CREATE_TIMEOUT_MS, useMachineCommand, useMachineQuery, useRepeatableCommand } from '@/daemon/machines';
+import { CREATE_ON_MACHINE, CREATE_TIMEOUT_MS, useMachineQuery, useRepeatableCommand } from '@/daemon/machines';
 import { useTheme } from '@/theme';
 import { ListSection, Skeleton, Text } from '@/ui';
 import { showToast } from '@/ui/toast';
@@ -78,7 +78,6 @@ export interface NewSessionProps {
 /** New's Session side: the message is the main thing, who and where sit above it, and the rest is behind Options. */
 export function NewSession({ newKey, machine, block, onRetry, busy, dictating, onDictating, finishing, onFinished, page, setPage, onPickMachine, onCreated, onFailed, onOpenRecent, groupId, duo = false }: NewSessionProps) {
   const queryClient = useQueryClient();
-  const send = useMachineCommand();
   const { profile } = machine;
   const repeatable = useRepeatableCommand(profile);
   const { newTo, setNewTo, newChoices, setNewModel, setNewVariant } = useMachinePrefs();
@@ -112,7 +111,7 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
     machine: { name: machine.name, agents: affordances.data?.sessionAgents ?? ALL_AGENTS, profiles: machineRead(profiles), runtimes: machineRead(runtimes), pins: affordances.data?.pinnedProfiles },
     toKey: draft.toKey ?? newTo, wslDistribution, launchCommand, hasMessage: hasText || attached,
   });
-  const blocked = createBlockedReason({ machineUnavailable: block?.message, readingImages: draft.readingImages, hasImages: attached, attachments: hasFiles ? 'files' : 'images', hasText, to, launch, target });
+  const blocked = createBlockedReason({ machineUnavailable: block?.message, readingImages: draft.reading.length > 0, hasImages: attached, attachments: hasFiles ? 'files' : 'images', hasText, to, launch, target });
   const defaultName = nextOrchestrationSessionName(sessions.data?.sessions ?? []);
   const model: ModelChoice = to
     ? modelChoice({ to, profiles: profiles.data?.profiles ?? [], runtimes: machineRead(runtimes), inChat: opensInChat(target), machineName: machine.name, remembered: newChoices })
@@ -126,9 +125,9 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
       const result = await withAttempt(made, machine.key, attempt => createSession({
         input: { ...sessionCreateInput({ to, startPinned: pinned, goal: made.goal, launch, profile: made.behavior, wslDistribution: wslDistribution || undefined }), ...model.input, ...(groupId && { groupId }) },
         name: made.name, defaultName, text, images: made.images, files: made.files, keepDraft: addToChatDraft,
-        ...sessionRequests({ command: send, ...repeatable, profile, name: machine.name, attempt, before: sessions.data?.sessions.map(session => session.id), timeoutMs: CREATE_TIMEOUT_MS, onCopy: (file, { receivedBytes, totalBytes, retrying }) => {
-          // The Session exists: Close and Back work, and a message says how the rest ended.
-          setMayLeave(true);
+        // Close and Back work from here, and a message says how the rest ended.
+        onExists: () => setMayLeave(true),
+        ...sessionRequests({ ...repeatable, profile, name: machine.name, attempt, before: sessions.data?.sessions.map(session => session.id), timeoutMs: CREATE_TIMEOUT_MS, onCopy: (file, { receivedBytes, totalBytes, retrying }) => {
           setCopyNote(retrying ? `Reconnecting to ${machine.name} to copy ${file.name}…` : `Copying ${file.name} to ${machine.name} · ${totalBytes > 0 ? Math.floor((receivedBytes / totalBytes) * 100) : 0}%`);
         } }),
       }));
@@ -176,7 +175,9 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
   }, [sendAsked, newKey]);
 
   const attach = async (read: () => Promise<readonly PickedFile[]>, leftOut?: string) => {
-    patch({ readingImages: true });
+    // Each read holds Create by itself: one that ends says nothing about another.
+    const hold = Symbol('read');
+    patch(current => ({ reading: [...current.reading, hold] }));
     setAttachProblem(undefined);
     try {
       const { images, copies, problem } = await sortForChat(await read(), true);
@@ -188,7 +189,7 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
     } catch (error) {
       setAttachProblem(`${error instanceof Error ? error.message : 'The files couldn’t be read.'} Nothing was attached: try again, or choose another file.`);
     } finally {
-      patch({ readingImages: false });
+      patch(current => ({ reading: current.reading.filter(other => other !== hold) }));
     }
   };
 
@@ -262,8 +263,8 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
           text={draft.text} onText={text => patch({ text })} onDictating={onDictating} finishing={finishing} onFinished={onFinished}
           onDictated={(insert, send) => dictated(newKey, insert, send)}
           images={draft.images} onRemoveImage={key => patch(current => ({ images: current.images.filter(image => image.key !== key) }))}
-          files={draft.files} onRemoveFile={file => patch(current => ({ files: current.files.filter(other => other !== file) }))}
-          readingImages={draft.readingImages}
+          files={draft.files} onRemoveFile={file => { patch(current => ({ files: current.files.filter(other => other !== file) })); discardReceived(file.uri); }}
+          readingImages={draft.reading.length > 0}
           onAttach={source => void attach(() => pickFiles(source))}
           onReceive={content => (content.files.length ? void attach(async () => content.files.map(file => toPickedFile(file.uri, file.name, file.mimeType)), content.error) : setAttachProblem(content.error))}
           pinned={pinned} onPinned={next => patch({ pinned: next })}

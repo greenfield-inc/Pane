@@ -7,8 +7,6 @@ import { newSessionFirstMessagePrompt } from '@shared/types/paneChat';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 import type { JsonValue } from '@shared/validation/boundaryDecoder';
 
-import type { MachineCommand } from '@/daemon/machines';
-
 import type { ChatDraftAddition } from '../chatTab/chatDraftAdditions';
 import { chatSendRequest, type ChatDraftImage } from '../chatTab/chatComposer';
 import { copiedFile, textWithPaths, type ChatDraftFile } from '../chatTab/chatFiles';
@@ -26,9 +24,9 @@ export type CreatedSession = OrchestrationSessionView<{ id: string; name: string
  * Creates a Session and delivers its first message as the desktop does: text alone rides on the
  * create as its opening prompt, and a message with images or files goes through the new Session's chat
  * once it exists. Files are copied to it first; one that can't be copied holds the message back. A create that fails rejects, and the screen keeps the draft. A message that fails after
- * the create goes, unsent, into the Session's chat, and `notSent` says so.
+ * the create goes, unsent, into the Session's chat, and `notSent` says so. One without an answer goes there to be checked.
  */
-export async function createSession({ input, name, defaultName, text, images, files, operationId, create, copy, send, keepDraft }: {
+export async function createSession({ input, name, defaultName, text, images, files, operationId, create, onExists, copy, send, keepDraft }: {
   input: Omit<OrchestrationSessionCreateInput, 'name'>;
   /** The name the person typed; empty names the Session from its first message. */
   name: string;
@@ -39,6 +37,8 @@ export async function createSession({ input, name, defaultName, text, images, fi
   files: readonly PickedFile[];
   operationId: string;
   create: (input: OrchestrationSessionCreateInput) => Promise<CreatedSession>;
+  /** The Session is there, and its files or message are still to go. */
+  onExists?: () => void;
   /** Copies a file into the new Session's Pane, on the computer it was created on, and returns its path there. */
   copy: (paneId: string, file: PickedFile) => Promise<string>;
   send: (panelId: string, request: ChatTabSend) => Promise<void>;
@@ -49,19 +49,23 @@ export async function createSession({ input, name, defaultName, text, images, fi
   const opening = attached ? undefined : newSessionFirstMessagePrompt(text.trim());
   const view = await create({ ...input, name: typed || defaultName, nameFromFirstMessage: !typed, ...(opening ? { openingPrompt: opening } : null) });
   if (!attached) return { view };
+  onExists?.();
   const landed: ChatDraftFile[] = [];
+  let message: ChatTabSend | undefined;
   const inChat = view.panel.type === 'chat';
   try {
     if (!inChat) throw new Error('the Session started in a terminal, which takes no images or files');
     await copyAll(files, file => copy(view.panel.sessionId, file), landed);
-    const message = chatSendRequest(operationId, textWithPaths(text.trim(), landed.map(({ path }) => path)), images);
+    message = chatSendRequest(operationId, textWithPaths(text.trim(), landed.map(({ path }) => path)), images);
     if (message) await send(view.panel.id, message);
     return { view };
   } catch (cause) {
-    if (inChat) keepDraft(view.panel.id, { text: text.trim(), images: [...images], ...(landed.length > 0 && { files: landed }) });
-    if (cause instanceof RemoteUnconfirmedResultError) {
-      return { view, notSent: 'The Session was created, but the computer didn\'t confirm its first message, which may have arrived. Check the Session\'s chat before sending the copy waiting in its message box.' };
+    if (message && cause instanceof RemoteUnconfirmedResultError) {
+      // It may have run: the chat gets the same request, not a draft that would go as another message.
+      keepDraft(view.panel.id, { images: [], unconfirmed: message });
+      return { view, notSent: 'The Session was created, but the computer didn\'t confirm its first message, which may have arrived. In the Session\'s chat, Check delivery asks the computer, and Retry same message sends it only if it isn\'t there.' };
     }
+    if (inChat) keepDraft(view.panel.id, { text: text.trim(), images: [...images], ...(landed.length > 0 && { files: landed }) });
     if (cause instanceof NotCopiedError && inChat) {
       return { view, notSent: `The Session was created, but its first message wasn't sent: ${cause.message}. The rest is waiting, unsent, in the Session's chat: attach what is missing there, then send it.` };
     }
@@ -91,9 +95,10 @@ async function copyAll(files: readonly PickedFile[], copy: (file: PickedFile) =>
   if (missing.length > 0) throw new NotCopiedError(missing.join('; '));
 }
 
-/** What `createSession` asks of a computer: the create through `createSurely`, the copies and the message through `command`. */
-export function sessionRequests({ command, profile, name, attempt, timeoutMs, onCopy, ...sure }: {
-  command: MachineCommand;
+/**
+ * What `createSession` asks of a computer: the create through `createSurely`, the copies and the
+ * message by `send` too, straight to that computer: they go on when the phone switches to another. */
+export function sessionRequests({ profile, name, attempt, timeoutMs, onCopy, ...sure }: {
   profile: RemotePaneConnectionProfile;
   name: string;
   attempt: Attempt;
@@ -106,10 +111,10 @@ export function sessionRequests({ command, profile, name, attempt, timeoutMs, on
     copy: (paneId: string, file: PickedFile) => copyToMachine({
       file, paneId, onProgress: progress => onCopy?.(file, progress),
       // Asking again is safe: the computer answers each request with the bytes it holds.
-      invoke: (channel, args) => command<JsonValue | undefined>(profile, channel, args, `${name} didn’t confirm the copy.`, COPY_REPLY_MS),
+      invoke: (channel, args) => sure.send<JsonValue | undefined>(profile, channel, args, `${name} didn’t confirm the copy.`, COPY_REPLY_MS),
     }),
     send: async (panelId: string, request: ChatTabSend) => {
-      const receipt = await command<AgentChatReceipt>(profile, 'chat-tab:send', [panelId, request], `${name} didn’t confirm the message.`, timeoutMs, `${attempt.id}-message`);
+      const receipt = await sure.send<AgentChatReceipt>(profile, 'chat-tab:send', [panelId, request], `${name} didn’t confirm the message.`, timeoutMs, `${attempt.id}-message`);
       if (receipt?.state === 'failed') throw new Error(receipt.error ?? `${name} refused the message`);
     },
   };

@@ -94,10 +94,10 @@ describe('createSession', () => {
     expect(keepDraft).toHaveBeenCalledWith('panel-1', { text: 'Read this', images: [], files: [inChat('a.zip')] });
   });
 
-  it('says a message with no reply may have arrived', async () => {
+  it('hands a message with no reply to the chat as the same request, as it may have arrived', async () => {
     const { keepDraft, result } = run({ images: [image], send: async () => { throw new RemoteUnconfirmedResultError('lost'); } });
     expect((await result).notSent).toContain('may have arrived');
-    expect(keepDraft).toHaveBeenCalled();
+    expect(keepDraft).toHaveBeenCalledExactlyOnceWith('panel-1', { images: [], unconfirmed: { operationId: 'op', text: '', images: [{ mimeType: 'image/png', data: 'AAAA' }] } });
   });
 
   it('shows the words when the Session opened in a terminal, which has no box to keep them', async () => {

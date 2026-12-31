@@ -6,6 +6,7 @@ import type { UploadFile } from '@shared/chunkedUpload';
 import { bytesToBase64 } from '@shared/utils/base64';
 
 import { CHAT_IMAGE_TYPES } from '../chatTab/chatComposer';
+import { discardReceived, newReceivedFolder } from '../receive/discard';
 
 export type AttachSource = 'photos' | 'camera' | 'files';
 
@@ -20,7 +21,17 @@ export async function pickFiles(source: AttachSource): Promise<PickedFile[]> {
   if (source === 'files') {
     const picked = await File.pickFileAsync({ multipleFiles: true });
     if (picked.canceled) return [];
-    return picked.result.map(file => toPickedFile(file.uri, file.name, file.type || 'application/octet-stream'));
+    const files: PickedFile[] = [];
+    try {
+      for (const file of picked.result) {
+        const named = await withItsName(file);
+        files.push(toPickedFile(named.uri, named.name, file.type || 'application/octet-stream'));
+      }
+    } catch {
+      for (const { uri } of files) discardReceived(uri);
+      throw new Error('Pane could not read a file you picked.');
+    }
+    return files;
   }
   if (source === 'camera') {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
@@ -31,6 +42,25 @@ export async function pickFiles(source: AttachSource): Promise<PickedFile[]> {
     : await ImagePicker.launchImageLibraryAsync(LIBRARY_OPTIONS);
   if (result.canceled) return [];
   return (await readablePhotos(result.assets)).map(assetFile);
+}
+
+/**
+ * A picked file under its own name. Android gives an address that often has none
+ * (`content://…/msf%3A1000000033`), and Expo tells the name only by copying: a copy into a folder is
+ * called what Android shows. The copy goes once its upload ends, as a dropped file's does.
+ */
+async function withItsName(file: File): Promise<File> {
+  if (!file.uri.startsWith('content://')) return file;
+  const folder = newReceivedFolder();
+  try {
+    await file.copy(folder);
+    const [copy] = folder.list();
+    if (copy instanceof File) return copy;
+    throw new Error('Nothing was copied');
+  } catch (error) {
+    discardReceived(new File(folder, 'file').uri);
+    throw error;
+  }
 }
 
 /** Photos and videos, several at once, each as stored. */
