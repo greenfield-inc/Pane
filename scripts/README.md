@@ -213,6 +213,22 @@ node scripts/benchmark-git-worktree-config.mjs
 
 `FILES` and `RUNS` override the defaults (100000 and 10).
 
+## benchmark-mission-control-and-remote-sse.mjs
+
+Compares a commit with the working tree on two jobs the main process repeats:
+one Mission Control poll, and one second of terminal output sent to clients
+connected over HTTP while other terminals print in the background. It prints the
+median and mean time the main process spends on each, plus control rows where no
+gain is expected. It does not measure drawing or network delay. The script fails
+if the two versions return different tiles or deliver different events. No build
+is needed, but better-sqlite3 must be built for Node (`pnpm node:rebuild`).
+
+```bash
+node scripts/benchmark-mission-control-and-remote-sse.mjs origin/main
+```
+
+A second argument sets the number of rounds (default 15, about 20 seconds).
+
 ## benchmark-workspace-journal.mjs
 
 Times one append to the saved workspace journal (`workspace-journal.json` and its
