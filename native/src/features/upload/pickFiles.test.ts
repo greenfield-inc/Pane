@@ -1,9 +1,13 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const phone = vi.hoisted(() => ({
   picked: [] as Record<string, unknown>[],
   /** What the document picker answers. */
-  documents: { canceled: true, result: null } as { canceled: boolean; result: { uri: string; name: string; type: string }[] | null },
+  documents: { canceled: true, result: null } as { canceled: boolean; result: { uri: string; name: string; type: string | null }[] | null },
+  /** What another app calls its `content://` files, by address; one without a name here can't be copied. */
+  named: {} as Record<string, string>,
+  /** The files copied, and the folders in the phone's cache with what each holds. */
+  copied: [] as string[], folders: new Map<string, string[]>(),
   cameraAllowed: true,
   converted: [] as string[],
   undecodable: false,
@@ -32,17 +36,35 @@ vi.mock('expo-image-manipulator', () => ({
     }),
   },
 }));
-vi.mock('expo-file-system', () => ({
-  File: class {
-    static pickFileAsync = () => Promise.resolve(phone.documents);
+vi.mock('expo-file-system', () => {
+  class Directory {
+    readonly uri: string;
+    constructor(...parts: string[]) { this.uri = parts.join('/'); }
+    create() { phone.folders.set(this.uri, []); }
+    delete() { phone.folders.delete(this.uri); }
+    list() { return (phone.folders.get(this.uri) ?? []).map(name => new File(`${this.uri}/${name}`)); }
+  }
+  class File {
+    static pickFileAsync = () => Promise.resolve({ ...phone.documents, result: phone.documents.result?.map(({ uri, name, type }) => Object.assign(new File(uri), { name, type })) });
     size = 1000;
     md5 = 'md5';
-    constructor(readonly uri: string) {}
+    name: string;
+    type: string | null = null;
+    constructor(readonly uri: string) { this.name = decodeURIComponent(uri.split('/').pop() ?? ''); }
+    get parentDirectory() { return new Directory(this.uri.slice(0, this.uri.lastIndexOf('/'))); }
     base64() { return Promise.resolve('AAAA'); }
-  },
-}));
+    // As Expo's on Android: into a folder, under the name the other app gives the file.
+    async copy(to: Directory) {
+      phone.copied.push(this.uri);
+      if (!(this.uri in phone.named)) throw new Error('Unable to open input stream');
+      phone.folders.get(to.uri)?.push(phone.named[this.uri]);
+    }
+  }
+  return { Directory, File, Paths: { cache: 'file:///cache' } };
+});
 
 const { pickFiles } = await import('./pickFiles');
+const { discardReceived } = await import('../receive/discard');
 const { pickChatImages } = await import('../chatTab/pickChatImages');
 
 const video = { uri: 'file:///picker/IMG_4821.MOV', fileName: 'IMG_4821.MOV', mimeType: 'video/quicktime', type: 'video' };
@@ -53,6 +75,9 @@ beforeEach(() => {
   phone.converted.length = 0;
   phone.undecodable = false;
   phone.released.length = 0;
+  phone.copied.length = 0;
+  phone.folders.clear();
+  phone.named = {};
   phone.picked = [video, heic, png];
 });
 
@@ -103,6 +128,47 @@ it('takes any document under its own name, one of a type the phone does not know
     ['site.zip', 'application/zip', false],
     ['Makefile', 'application/octet-stream', false],
   ]);
+});
+
+it('takes a file iOS knows no type for, with the rest of the pick', async () => {
+  phone.documents = { canceled: false, result: [
+    { uri: 'file:///docs/Makefile', name: 'Makefile', type: null },
+    { uri: 'file:///docs/report.pdf', name: 'report.pdf', type: 'application/pdf' },
+    { uri: 'file:///docs/shot.png', name: 'shot.png', type: 'image/png' },
+  ] };
+  expect((await pickFiles('files')).map(file => [file.name, file.mimeType, file.isImage])).toEqual([
+    ['Makefile', 'application/octet-stream', false],
+    ['report.pdf', 'application/pdf', false],
+    ['shot.png', 'image/png', true],
+  ]);
+  // iOS hands over a copy of its own already.
+  expect(phone.copied).toEqual([]);
+});
+
+describe('a file from another app on Android, whose address is not its name', () => {
+  const download = 'content://com.android.providers.downloads.documents/document/msf%3A1000001234';
+  const pick = async (type: string | null, name = 'msf:1000001234') => {
+    phone.documents = { canceled: false, result: [{ uri: download, name, type }] };
+    return pickFiles('files');
+  };
+
+  it('has the name that app shows, from a copy the upload\'s cleanup deletes', async () => {
+    phone.named = { [download]: 'report.pdf' };
+    const [file] = await pick('application/pdf');
+    expect(file).toMatchObject({ name: 'report.pdf', mimeType: 'application/pdf' });
+    expect(file.uri).toMatch(/^file:\/\/\/cache\/pane-received\/[^/]+\/report\.pdf$/);
+    discardReceived(file.uri);
+    expect(phone.folders.size).toBe(0);
+  });
+
+  it('goes from where it is when it can\'t be copied, with an extension from its type, and leaves no folder behind', async () => {
+    const names = async (type: string | null, name?: string) => (await pick(type, name)).map(file => [file.name, file.uri]);
+    expect(await names('application/pdf')).toEqual([['msf:1000001234.pdf', download]]);
+    expect(await names('text/plain')).toEqual([['msf:1000001234.txt', download]]);
+    expect(await names(null)).toEqual([['msf:1000001234', download]]);
+    expect(await names('application/pdf', 'spec.pdf')).toEqual([['spec.pdf', download]]);
+    expect(phone.folders.size).toBe(0);
+  });
 });
 
 it('resolves to nothing when the person cancels', async () => {

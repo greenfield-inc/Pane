@@ -19,7 +19,7 @@ const land = vi.fn();
 const chat: UploadTarget = { card: 'chat:1', box: '1', paneId: 'pane-1', keepName: true, start: file => ({ land: path => land(file.name, path), end: () => undefined, again: () => undefined }) };
 const box = () => {
   const mounted = react.create();
-  return () => react.render(mounted, useUploads);
+  return Object.assign(() => react.render(mounted, useUploads), { leave: () => react.unmount(mounted) });
 };
 /** A computer that takes the file, and what it was asked. */
 const calls: [string, unknown[]][] = [];
@@ -27,7 +27,8 @@ const answers: Record<string, () => unknown> = {};
 beforeEach(() => {
   land.mockClear();
   calls.length = 0;
-  vi.stubGlobal('expo', { uuidv4: () => 'aaaa-bbbb' });
+  let ids = 0;
+  vi.stubGlobal('expo', { uuidv4: () => `upload-${++ids}` });
   Object.assign(answers, { 'terminal:upload-start': () => ({ receivedBytes: 0 }), 'terminal:upload-chunk': () => ({ receivedBytes: 4 }), 'terminal:upload-commit': () => ({ filePath: '/files/1/spec.pdf' }), 'terminal:upload-cancel': () => undefined });
   host.invoke = async (channel, args) => { calls.push([channel, args]); return answers[channel]?.(); };
 });
@@ -67,6 +68,31 @@ it('drops a file cancelled on its way: the computer is told, and no path lands',
   await vi.waitFor(() => expect(calls.map(([channel]) => channel)).toContain('terminal:upload-cancel'));
   expect(uploads().receipts).toEqual([]);
   expect(land).not.toHaveBeenCalled();
+});
+
+it('gives back, when its screen closes, only the files still to be copied', async () => {
+  const uploads = box();
+  const back = vi.fn();
+  const target: UploadTarget = { ...chat, start: file => ({ land: path => land(file.name, path), end: () => undefined, again: () => undefined, interrupted: () => back(file.name) }) };
+  const named = (name: string) => ({ ...pdf, name });
+  // The first arrives and the second is refused; the third is cancelled on its way.
+  uploads().attachFiles([named('there.pdf')], target);
+  await vi.waitFor(() => expect(uploads().receipts[0].state).toBe('done'));
+  answers['terminal:upload-start'] = () => { throw new Error('File too large'); };
+  uploads().attachFiles([named('refused.pdf')], target);
+  await vi.waitFor(() => expect(uploads().receipts[1].state).toBe('failed'));
+  answers['terminal:upload-start'] = () => new Promise(() => undefined);
+  uploads().attachFiles([named('cancelled.pdf'), named('copying.pdf'), named('queued.pdf')], target);
+  uploads().cancel(uploads().receipts[2].id);
+  uploads.leave();
+  expect(back.mock.calls).toEqual([['copying.pdf'], ['queued.pdf']]);
+});
+
+it('goes on to the next file when one can\'t be read', async () => {
+  const uploads = box();
+  uploads().attachFiles([{ ...pdf, name: 'gone.pdf', read: () => Promise.reject(new Error('No such file')) }, pdf], chat);
+  await vi.waitFor(() => expect(land).toHaveBeenCalledExactlyOnceWith('spec.pdf', '/files/1/spec.pdf'));
+  expect(uploads().receipts[0]).toMatchObject({ name: 'gone.pdf', state: 'failed', error: 'gone.pdf could not be read. Choose it again.' });
 });
 
 it('says why the computer refused a file, and lands nothing', async () => {

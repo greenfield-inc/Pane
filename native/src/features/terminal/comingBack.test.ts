@@ -25,13 +25,16 @@ const phone = vi.hoisted(() => ({
   redraw: () => undefined as void,
   /** The tabs drawn now. */
   shown: new Set<string>(),
+  /** The uploads each tab was last drawn with. */
+  uploads: {} as Record<string, unknown>,
   /** The tabs the computer was asked to bring forward. */
   activated: [] as string[],
   /** A press on a tab, in the strip or in the Session's menu. */
   pick: (_panel: object) => undefined as void,
 }));
 /** A tab's body, by its tab's id. */
-const Body = vi.hoisted(() => ({ panel }: { panel: { id: string } }) => {
+const Body = vi.hoisted(() => ({ panel, uploads }: { panel: { id: string }; uploads?: unknown }) => {
+  useEffect(() => { phone.uploads[panel.id] = uploads; });
   useEffect(() => {
     phone.shown.add(panel.id);
     return () => void phone.shown.delete(panel.id);
@@ -98,7 +101,7 @@ vi.mock('@/features/composer/useComposerDraft', () => ({ useComposerDraft: () =>
 vi.mock('@/features/controller/useControllerActions', () => ({ useControllerActions: () => undefined }));
 vi.mock('@/features/hosts/useConnectionPresence', () => ({ useConnectionPresence: () => ({ presence: 'live', live: true }) }));
 vi.mock('@/features/hosts/hostSettings', () => ({ useAffordances: () => ({ isPending: false }) }));
-vi.mock('@/features/upload/useUploads', () => ({ useUploads: () => ({ receipts: [] }) }));
+vi.mock('@/features/upload/useUploads', () => ({ useUploads: () => useState(() => ({ receipts: [] }))[0] }));
 vi.mock('@/features/voice/useVoiceDictation', () => ({ useVoiceDictation: () => ({ phase: 'idle' }) }));
 vi.mock('@/features/controller/focusContext', async () => ({ ColumnActive: (await import('react')).createContext(true) }));
 vi.mock('@/features/receive/useTakeShare', async () => ({ ShareDestination: (await import('react')).createContext(''), useTakeShare: () => undefined }));
@@ -331,4 +334,19 @@ describe('coming back to a Session on a tablet', () => {
     await redraw();
     expect(shown()).toEqual(['chat', 'diff']);
   });
+});
+
+it('keeps a chat\'s files on their way when it moves to the other column', async () => {
+  phone.wide = true;
+  await open('pane', { panelId: 'page', beside: 'chat' });
+  expect(shown()).toEqual(['chat', 'page']);
+  const uploads = phone.uploads.chat;
+  expect(uploads).toBeDefined();
+  // The sides swap, and swap back.
+  for (const params of [{ panelId: 'chat', beside: 'page' }, { panelId: 'page', beside: 'chat' }]) {
+    phone.uploads = {};
+    phone.params = params;
+    await redraw();
+    expect(phone.uploads.chat).toBe(uploads);
+  }
 });

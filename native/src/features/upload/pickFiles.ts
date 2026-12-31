@@ -1,4 +1,4 @@
-import { File } from 'expo-file-system';
+import { File, type Directory } from 'expo-file-system';
 import { ImageManipulator, type ImageRef, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 
@@ -6,6 +6,7 @@ import type { UploadFile } from '@shared/chunkedUpload';
 import { bytesToBase64 } from '@shared/utils/base64';
 
 import { CHAT_IMAGE_TYPES } from '../chatTab/chatComposer';
+import { newReceivedFolder } from '../receive/discard';
 
 export type AttachSource = 'photos' | 'camera' | 'files';
 
@@ -20,7 +21,9 @@ export async function pickFiles(source: AttachSource): Promise<PickedFile[]> {
   if (source === 'files') {
     const picked = await File.pickFileAsync({ multipleFiles: true });
     if (picked.canceled) return [];
-    return picked.result.map(file => toPickedFile(file.uri, file.name, file.type));
+    const files: PickedFile[] = [];
+    for (const file of picked.result) files.push(file.uri.startsWith('content://') ? await namedCopy(file) : toPickedFile(file.uri, file.name, file.type));
+    return files;
   }
   if (source === 'camera') {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
@@ -31,6 +34,30 @@ export async function pickFiles(source: AttachSource): Promise<PickedFile[]> {
     : await ImagePicker.launchImageLibraryAsync(libraryOptions(['images', 'videos']));
   if (result.canceled) return [];
   return (await readablePhotos(result.assets)).map(assetFile);
+}
+
+/**
+ * A file another Android app holds, as a copy among the received ones. Its address says nothing about
+ * its name (`msf:1000001234`), and only a copy into a folder gets the name that app shows. One that
+ * can't be copied goes from where it is, with an extension from its type.
+ */
+async function namedCopy(file: File): Promise<PickedFile> {
+  let folder: Directory | undefined;
+  try {
+    folder = newReceivedFolder();
+    await file.copy(folder);
+    const [copy] = folder.list();
+    if (copy instanceof File) return toPickedFile(copy.uri, copy.name, file.type);
+  } catch {
+    // Below, as it is.
+  }
+  try {
+    folder?.delete();
+  } catch {
+    // The sweep takes it.
+  }
+  const extension = file.type === 'text/plain' ? 'txt' : /^\w+\/(\w{2,5})$/.exec(file.type ?? '')?.[1];
+  return toPickedFile(file.uri, extension && !/\.\w+$/.test(file.name) ? `${file.name}.${extension}` : file.name, file.type);
 }
 
 /** The photo library picker as both pickers open it: several at once, each as stored. */
@@ -90,13 +117,14 @@ function assetFile(asset: ImagePicker.ImagePickerAsset): PickedFile {
   );
 }
 
-/** A file on the phone, by its `file://` path, ready to upload. A type the phone doesn't know (`''`) goes as plain bytes. */
-export function toPickedFile(uri: string, name: string, mimeType: string): PickedFile {
+/** A file on the phone, by its address, ready to upload. One of a type the phone doesn't know (`''`, or null on iOS) goes as plain bytes. */
+export function toPickedFile(uri: string, name: string, type: string | null | undefined): PickedFile {
   const file = new File(uri);
+  const mimeType = type || 'application/octet-stream';
   return {
     uri,
     name,
-    mimeType: mimeType || 'application/octet-stream',
+    mimeType,
     size: file.size,
     md5: file.md5 ?? '',
     isImage: mimeType.startsWith('image/'),

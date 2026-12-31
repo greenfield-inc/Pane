@@ -76,6 +76,11 @@ export class ChunkedUploadUnsupportedError extends Error {
   override name = 'ChunkedUploadUnsupportedError';
 }
 
+/** The file can't be read where it is (deleted, moved, or its app withdrew it); retrying won't help. */
+class UploadUnreadableError extends Error {
+  override name = 'UploadUnreadableError';
+}
+
 /** The host has no room for the rest of the file: free space would drop below Machine health's critical level. */
 export const UPLOAD_NO_ROOM_CODE = 'ERR_UPLOAD_NO_ROOM';
 /** The host can't take the upload as sent (a reused id, a bad checksum, a chunk past the end); sending it again won't help. */
@@ -100,7 +105,8 @@ const UNSUPPORTED_TEXT = /No Pane daemon command registered|does not have this c
  * at. Every reply carries the bytes the host holds, and the next chunk starts
  * there, so a repeated chunk or a lost reply costs nothing. A failure waits,
  * asks the host where to resume (`upload-start` again) and carries on, for as
- * long as it takes, until the host refuses the file or the signal aborts.
+ * long as it takes, until the host refuses the file, the file itself can't be
+ * read or the signal aborts.
  * There is no size limit here: the host refuses a file only when it doesn't
  * fit in its free space.
  */
@@ -125,6 +131,8 @@ export async function uploadInChunks({
     receivedBytes: received, totalBytes: file.size, retrying, lastProgressAt, secondsLeft: retrying ? null : speed.secondsLeft(file.size - received),
   });
   const call = (channel: string, args: JsonValue[]) => withTimeout(invoke(channel, args), CHUNK_TIMEOUT_MS);
+  // The host drops its partial file.
+  const discard = () => call('terminal:upload-cancel', [uploadId]).catch(() => undefined);
   let stalled = false;
   let inFlightSince: number | null = null;
   let lastChunkMs: number | null = null;
@@ -161,7 +169,7 @@ export async function uploadInChunks({
         while (received < file.size) {
           throwIfCancelled(signal);
           const sentAt = now();
-          const data = await file.read(received, Math.min(size, file.size - received));
+          const data = await readSlice(file, received, Math.min(size, file.size - received));
           inFlightSince = sentAt;
           const reply = decodeBoundary(await call('terminal:upload-chunk', [uploadId, received, data]), receivedSchema);
           inFlightSince = null;
@@ -176,6 +184,10 @@ export async function uploadInChunks({
         return filePath;
       } catch (error) {
         if (signal?.aborted) break;
+        if (error instanceof UploadUnreadableError) {
+          await discard();
+          throw error;
+        }
         const message = error instanceof Error ? error.message : String(error);
         const code = error instanceof Error ? errorCode(error) : undefined;
         if ((code && UNSUPPORTED_CODES.has(code)) || UNSUPPORTED_TEXT.test(message)) throw new ChunkedUploadUnsupportedError(message);
@@ -190,11 +202,20 @@ export async function uploadInChunks({
         failures += 1;
       }
     }
-    // Cancelled, whenever it happened (mid-chunk or while waiting to reconnect): the host drops its partial file.
-    await invoke('terminal:upload-cancel', [uploadId]).catch(() => undefined);
+    // Cancelled, whenever it happened (mid-chunk or while waiting to reconnect).
+    await discard();
     throw new Error('Upload cancelled');
   } finally {
     clearInterval(stallWatch);
+  }
+}
+
+/** Reads from the file, telling its own failure apart from the connection's. */
+async function readSlice(file: UploadFile, offset: number, length: number): Promise<string> {
+  try {
+    return await file.read(offset, length);
+  } catch {
+    throw new UploadUnreadableError(`${file.name} could not be read. Choose it again.`);
   }
 }
 
@@ -261,7 +282,7 @@ async function uploadInOneRequest({ invoke, file, sessionId, keepName }: UploadO
   if (file.size > SINGLE_REQUEST_MAX_BYTES) {
     throw new UploadRefusedError(`The Pane on that computer takes files up to 12 MB, and ${file.name} is larger. Update Pane there to send files of any size.`);
   }
-  const dataUrl = `data:${file.mimeType};base64,${await file.read(0, file.size)}`;
+  const dataUrl = `data:${file.mimeType};base64,${await readSlice(file, 0, file.size)}`;
   const reply = file.mimeType.startsWith('image/') && !keepName
     ? await invoke('terminal:paste-image', ['', sessionId, dataUrl, file.mimeType])
     : await invoke('terminal:paste-file', keepName ? [sessionId, dataUrl, file.name, { keepName: true }] : [sessionId, dataUrl, file.name]);

@@ -50,6 +50,32 @@ export function takeChatDraftAddition(viewer: Pick<ChatTabViewer, 'snapshot' | '
   return { draft, images, files, uploads, focus };
 }
 
+/** How many picks, drops and shares are still being read for each chat, whether or not it is shown. */
+const reading = new Map<string, number>();
+const readers = new Set<() => void>();
+
+/** Runs `read`, which picks or reads what goes in a chat's draft; `chatIsReading` until it ends, however it ends. */
+export async function readForChat(chatPanelId: string, read: () => Promise<void>): Promise<void> {
+  const count = (by: number) => {
+    reading.set(chatPanelId, (reading.get(chatPanelId) ?? 0) + by);
+    for (const listener of readers) listener();
+  };
+  count(1);
+  try {
+    await read();
+  } finally {
+    count(-1);
+  }
+}
+
+export const chatIsReading = (chatPanelId: string): boolean => (reading.get(chatPanelId) ?? 0) > 0;
+
+/** Calls `listener` whenever a read starts or ends; returns the unsubscribe. */
+export function onChatReading(listener: () => void): () => void {
+  readers.add(listener);
+  return () => { readers.delete(listener); };
+}
+
 /** Calls `listener` whenever something is added; returns the unsubscribe. */
 export function onChatDraftAdded(listener: () => void): () => void {
   listeners.add(listener);

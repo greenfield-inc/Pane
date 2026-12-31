@@ -591,7 +591,10 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const named = nameable && !viewOf(nameable) ? nameable : null;
   const sessionTop = useSessionTop(views, named);
   const addTab = readOnly ? undefined : () => router.push({ pathname: '/pane/[paneId]/new-panel', params: session ? { paneId, sessionId: session.session.id } : { paneId } });
+  // Above both columns, so a tab that moves between them keeps its files on their way.
+  const uploads = useUploads();
   const columnProps = {
+    uploads,
     paneId,
     title,
     panels,
@@ -811,7 +814,8 @@ export interface OwnTab {
  * One column of a Pane's tabs: the open tab's body, with a terminal's composer box under it.
  * The column owns its box, so each side of a split keeps its own draft and dictation.
  */
-function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resuming, onResume, focused, controllerActive, onFocus, beside = false, hidden = false, covered = false, style, head, shortcuts, shortcutsLoading, onOpenShortcuts, onTerminalPans }: {
+function TabColumn({ uploads, paneId, panel, title, panels, loading, empty, actions, resuming, onResume, focused, controllerActive, onFocus, beside = false, hidden = false, covered = false, style, head, shortcuts, shortcutsLoading, onOpenShortcuts, onTerminalPans }: {
+  uploads: ReturnType<typeof useUploads>;
   paneId: string;
   panel: ToolPanel | null;
   title: string;
@@ -866,7 +870,6 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
     openPanel.current = panel ?? null;
     if (voice.phase === 'idle') dictatingIn.current = panel ?? null;
   });
-  const uploads = useUploads();
   const paused = panel ? pausedMarkOf(panel) : undefined;
   const top = use(FloatTop);
   const view = panel ? tabView(panel) : undefined;
@@ -1110,7 +1113,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
   const thisBox: UploadTarget = { card: `terminal:${panel.id}`, box: panel.id, paneId: panel.sessionId, start: () => ({ land: composer.insertLater(), end: () => undefined, again: () => undefined }) };
   // Files dropped on the box, pasted into it, sent from the keyboard or shared into Pane: upload each and insert its host path.
   const receiveFiles = (content: ReceivedContent) => {
-    if (content.error) uploads.setPickError(content.error);
+    if (content.error) uploads.failPick(content.error, panel.id);
     if (!content.files.length) return;
     if (isDemoProfile(profile)) {
       for (const file of content.files) discardReceived(file.uri);
@@ -1252,7 +1255,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
             <Text variant="footnote" tone="danger">{composer.notice}</Text>
           </Pressable>
         ) : null}
-        {uploads.pickError ? (
+        {uploads.pickError && uploads.pickErrorBox === panel.id ? (
           <Pressable testID="upload-pick-error" onPress={uploads.clearPickError} accessibilityHint="Dismiss">
             <Text variant="footnote" tone="danger">{uploads.pickError}</Text>
           </Pressable>

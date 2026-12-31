@@ -62,7 +62,7 @@ import { pickChatImages } from './pickChatImages';
 import { ContentReceiver } from '../receive/ContentReceiver';
 import { ANY_FILE, chatAttachmentsFrom, IMAGES_ONLY } from '../receive/received';
 import { useTakeShare } from '../receive/useTakeShare';
-import { addToChatDraft, onChatDraftAdded, takeChatDraftAddition } from './chatDraftAdditions';
+import { addToChatDraft, chatIsReading, onChatDraftAdded, onChatReading, readForChat, takeChatDraftAddition } from './chatDraftAdditions';
 import { chatDrafts } from './chatDraftFiles';
 import { chatPlaces } from './chatPlaces';
 import { AT_END, keyboardFollow } from './keyboardFollow';
@@ -208,8 +208,15 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
   const canAttach = canAttachImages || canUploadFiles;
   const [attaching, setAttaching] = useState(false);
   const receipts = uploads?.receipts.filter(receipt => receipt.target.box === panelId) ?? [];
-  /** A file still on its way has no path yet to send. */
-  const copying = receipts.some(receipt => receipt.state !== 'done' && receipt.state !== 'failed');
+  // State rather than a store's snapshot, so that it ends in the render that shows the uploads it started.
+  const [reading, setReading] = useState(() => chatIsReading(panelId));
+  useEffect(() => {
+    const read = () => setReading(chatIsReading(panelId));
+    read();
+    return onChatReading(read);
+  }, [panelId]);
+  /** Something attached can't be sent yet: it is still being picked or read, or has no path on the computer. */
+  const attachmentsPending = reading || receipts.some(receipt => receipt.state !== 'done' && receipt.state !== 'failed');
 
   const act = async (operation: () => Promise<unknown>) => {
     setBusy(true);
@@ -341,7 +348,7 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
     // The host queues a message sent while the agent works, so the composer never
     // locks for a running turn; Stop is Pane's own button.
     isRunning: false,
-    isSendDisabled: disabled || pending || copying,
+    isSendDisabled: disabled || pending || attachmentsPending,
     unstable_enableToolInvocations: false,
     adapters: canAttach ? { attachments: chatAttachmentAdapter } : undefined,
     onNew: send,
@@ -385,10 +392,15 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
   }, [focusBox, inView]);
   // An agent takes only images inside a message: anything else is copied to the host by the Pane screen's uploads, which keep
   // going while another tab is shown, and the file reaches this chat's draft whether or not it is shown then.
+  // One the Pane closed on goes back to the draft, to be copied again when the chat is next shown; by then this screen no longer listens.
   const upload = (files: readonly PickedFile[]) => {
     if (paneId && files.length) uploads?.attachFiles(files, {
       card: `chat:${panelId}`, box: panelId, paneId, keepName: true,
-      start: ({ name, mimeType, size }) => ({ land: path => addToChatDraft(panelId, { images: [], files: [{ name, mimeType, size, path }] }), end: () => undefined, again: () => undefined }),
+      start: file => ({
+        land: path => addToChatDraft(panelId, { images: [], files: [{ name: file.name, mimeType: file.mimeType, size: file.size, path }] }),
+        end: () => undefined, again: () => undefined,
+        interrupted: () => queueMicrotask(() => addToChatDraft(panelId, { images: [], uploads: [file] })),
+      }),
     });
   };
   const uploadAdded = useEffectEvent(upload);
@@ -439,25 +451,24 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
     viewer.setDraft(result.text);
     runtime.thread.composer.setText(result.text);
   };
-  const attachImages = async () => {
+  const attachImages = () => readForChat(panelId, async () => {
     try {
       const picked = await pickChatImages();
-      for (const image of picked.images) await runtime.thread.composer.addAttachment(chatImageAttachment(image));
+      addToChatDraft(panelId, { images: picked.images });
       viewer.setError(picked.problem);
     } catch (error) {
       failureHaptic();
       viewer.setError(`${errorText(error)} No image was attached: try again, or choose another image.`);
     }
-  };
+  });
 
-  /** `unread` is why some of what came could not be read. */
+  /** Through the chat's draft, which has them for the next visit when another tab is shown by now. `unread` is why some of what came could not be read. */
   const attachFiles = async (picked: readonly PickedFile[], unread?: string) => {
     const { images, files, problem } = await chatAttachmentsFrom(picked, { images: canAttachImages, files: canUploadFiles }, uri => new File(uri).base64());
-    for (const image of images) await runtime.thread.composer.addAttachment(chatImageAttachment(image));
-    upload(files);
+    addToChatDraft(panelId, { images, uploads: files });
     viewer.setError(problem ?? unread);
   };
-  const pickFrom = async (source: AttachSource) => {
+  const pickFrom = (source: AttachSource) => readForChat(panelId, async () => {
     try {
       const picked = await pickFiles(source);
       if (picked.length) await attachFiles(picked);
@@ -465,16 +476,16 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
       failureHaptic();
       viewer.setError(`${errorText(error)} Nothing was attached.`);
     }
-  };
+  });
   // Files dropped on the composer, pasted into it, sent from the keyboard or shared into Pane.
-  const receive = async ({ files, error: unread }: ReceivedContent) => {
+  const receive = ({ files, error: unread }: ReceivedContent) => readForChat(panelId, async () => {
     if (!files.length) return viewer.setError(unread);
     try {
       await attachFiles(files.map(file => toPickedFile(file.uri, file.name, file.mimeType)), unread);
     } catch (error) {
       viewer.setError(`${errorText(error)} Nothing was attached: try again, or attach it with the + button.`);
     }
-  };
+  });
   useTakeShare(use(ColumnActive) && !disabled, shared => {
     if (shared.text) {
       const next = insertAtSelection(viewer.snapshot().draft, null, shared.text).text;
@@ -709,7 +720,7 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
         <ChatCommandList chat={chat} panelId={panelId} trigger={menu.open} view={view} onPick={pick} />
         <ContentReceiver accepts={canUploadFiles ? ANY_FILE : IMAGES_ONLY} enabled={!disabled && canAttach} radius={24} onReceive={content => void receive(content)}>
         <ChatTabComposer box={box} agent={agent} placeholder={placeholder ?? composerPlaceholder(view?.mentions, { session, phone: true })}
-          disabled={disabled} pending={pending || copying} stopped={view?.status === 'stopped'} working={working} canStop={!busy && live} canAttach={canAttach} takesFiles={canUploadFiles}
+          disabled={disabled} pending={pending || attachmentsPending} stopped={view?.status === 'stopped'} working={working} canStop={!busy && live} canAttach={canAttach} takesFiles={canUploadFiles}
           model={labels.model} effort={labels.effort}
           riskyMode={riskyMode} canConfigure={!!view?.controls.length} settings
           marks={marksOf(snapshot.draft)} caret={caret}

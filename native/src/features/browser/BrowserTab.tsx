@@ -17,7 +17,8 @@ import { useTheme } from '@/theme';
 import { Button, Icon, Text } from '@/ui';
 
 import { isDemoProfile } from '../demo/demoHost';
-import { pickFiles, type AttachSource } from '../upload/pickFiles';
+import { discardReceived } from '../receive/discard';
+import { pickFiles, type AttachSource, type PickedFile } from '../upload/pickFiles';
 import { BrowserBar, type AgentAction } from './BrowserBar';
 import { driverAction, KEYBOARD_EMPTY, keyboardEdit, liveStatus, stopLine } from './browserStream';
 import { FullPage } from './FullPage';
@@ -268,8 +269,9 @@ function StreamedBrowserTab({ panel, onBack, onInput }: { panel: ToolPanel; onBa
     if (choosing.current) return;
     choosing.current = true;
     const choose = async (source: AttachSource) => {
+      let picked: PickedFile[] = [];
       try {
-        const picked = await pickFiles(source);
+        picked = await pickFiles(source);
         if (picked.length === 0) { send({ kind: 'files-cancel' }); return; }
         const chosen = fileChooser.multiple ? picked : picked.slice(0, 1);
         const bytes = chosen.reduce((sum, file) => sum + file.size, 0);
@@ -283,6 +285,8 @@ function StreamedBrowserTab({ panel, onBack, onInput }: { panel: ToolPanel; onBa
       } catch (cause) {
         send({ kind: 'files-cancel' });
         setNotice(`The file was not sent: ${cause instanceof Error ? cause.message : String(cause)}`);
+      } finally {
+        for (const file of picked) discardReceived(file.uri);
       }
     };
     Alert.alert(`The page asks for ${fileChooser.multiple ? 'files' : 'a file'}`, `It goes to ${host}.`, [

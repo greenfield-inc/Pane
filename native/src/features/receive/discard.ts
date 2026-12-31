@@ -16,9 +16,14 @@ export function discardReceived(uri: string): void {
   }
 }
 
-/** A file in a new folder of its own among the received copies, so the same cleanup covers it. */
-export function newReceivedFile(name: string): File {
+/** A new folder among the received copies, so the same cleanup covers what goes in it. */
+export function newReceivedFolder(): Directory {
   const folder = new Directory(Paths.cache, RECEIVED_FOLDER, `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   folder.create({ intermediates: true });
-  return new File(folder, name);
+  return folder;
+}
+
+/** A file in a folder of its own among the received copies. */
+export function newReceivedFile(name: string): File {
+  return new File(newReceivedFolder(), name);
 }

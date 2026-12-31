@@ -85,7 +85,7 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
   const repeatable = useRepeatableCommand(profile);
   const { newTo, setNewTo, newChoices, setNewModel, setNewVariant } = useMachinePrefs();
   const drafts = useNewDrafts();
-  const { session: draft, patchSession: patch, sendAsked, sendTaken, dictated, began, sent } = drafts;
+  const { session: draft, patchSession: patch, reading, countReading, sendAsked, sendTaken, dictated, began, sent } = drafts;
   const [sheet, setSheet] = useState<'to' | 'launch' | 'runtime' | 'model' | null>(null);
   const [attachProblem, setAttachProblem] = useState<string>();
   /** How far the files of a Session just made have got, and what stops waiting for them. */
@@ -117,7 +117,7 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
     machine: { name: machine.name, agents: affordances.data?.sessionAgents ?? ALL_AGENTS, profiles: machineRead(profiles), runtimes: machineRead(runtimes), pins: affordances.data?.pinnedProfiles },
     toKey: draft.toKey ?? newTo, wslDistribution, launchCommand, hasMessage: hasText || hasImages || hasFiles,
   });
-  const blocked = createBlockedReason({ machineUnavailable: block?.message, readingImages: draft.readingImages, hasImages, hasFiles, hasText, to, launch, target });
+  const blocked = createBlockedReason({ machineUnavailable: block?.message, readingImages: reading > 0, hasImages, hasFiles, hasText, to, launch, target });
   const defaultName = nextOrchestrationSessionName(sessions.data?.sessions ?? []);
   const model: ModelChoice = to
     ? modelChoice({ to, profiles: profiles.data?.profiles ?? [], runtimes: machineRead(runtimes), inChat: opensInChat(target), machineName: machine.name, remembered: newChoices })
@@ -185,16 +185,17 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
   }, [sendAsked, newKey]);
 
   const attach = async (read: () => Promise<{ images: ChatDraftImage[]; files?: PickedFile[]; problem?: string }>) => {
-    patch({ readingImages: true });
+    countReading(1);
     setAttachProblem(undefined);
     try {
       const { images, files = [], problem } = await read();
-      patch(current => ({ images: [...current.images, ...images], files: [...current.files, ...files] }));
+      // Nothing picked leaves the same draft: a create still waiting for its answer keeps its request id.
+      if (images.length || files.length) patch(current => ({ images: [...current.images, ...images], files: [...current.files, ...files] }));
       setAttachProblem(problem);
     } catch (error) {
       setAttachProblem(`${error instanceof Error ? error.message : 'The files couldn’t be read.'} Nothing was attached.`);
     } finally {
-      patch({ readingImages: false });
+      countReading(-1);
     }
   };
   /** A Session's chat takes images inside the message; the rest is copied to its computer. */
@@ -271,7 +272,7 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
           onDictated={(insert, send) => dictated(newKey, insert, send)}
           images={draft.images} onRemoveImage={key => patch(current => ({ images: current.images.filter(image => image.key !== key) }))}
           files={draft.files} onRemoveFile={file => { discardReceived(file.uri); patch(current => ({ files: current.files.filter(kept => kept !== file) })); }}
-          readingImages={draft.readingImages} takesFiles={takesFiles}
+          readingImages={reading > 0} takesFiles={takesFiles}
           onAttach={source => void attach(takesFiles ? async () => sorted(await pickFiles(source)) : pickChatImages)}
           onReceive={({ files, error }) => (files.length ? void attach(async () => {
             const received = await sorted(files.map(file => toPickedFile(file.uri, file.name, file.mimeType)));

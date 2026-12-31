@@ -1,5 +1,5 @@
 import type { AppendMessage, CreateAttachment } from '@assistant-ui/react-native';
-import { createElement, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createElement, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ChatTabClient, ChatTabSend, ChatTabView } from '@shared/types/chatTab';
@@ -18,7 +18,11 @@ const phone = vi.hoisted(() => ({
   box: undefined as unknown, receiver: undefined as unknown, runtime: undefined as unknown,
   sheet: undefined as { visible: boolean; onPick: (source: string) => void } | undefined,
   picker: async (_source: string): Promise<unknown[]> => [],
+  /** Reads an image's bytes. */
+  read: async () => 'AAAA',
   library: vi.fn(async () => ({ images: [{ key: 'lib', uri: 'file:///lib.png', mimeType: 'image/png', data: 'AAAA' }] })),
+  /** Whether Send was held, each time the box was drawn. */
+  held: [] as boolean[],
   /** What the message box holds. */
   attachments: [] as { id?: string; name: string; type?: string }[], text: '',
   viewer: undefined as unknown,
@@ -32,7 +36,7 @@ vi.mock('react-native', () => ({
 vi.mock('react-native-reanimated', () => ({ useSharedValue: (value: unknown) => ({ value }) }));
 vi.mock('expo-haptics', () => ({ impactAsync: async () => undefined, ImpactFeedbackStyle: {} }));
 vi.mock('expo-clipboard', () => ({}));
-vi.mock('expo-file-system', () => ({ File: class { base64 = async () => 'AAAA'; } }));
+vi.mock('expo-file-system', () => ({ File: class { base64 = () => phone.read(); } }));
 vi.mock('../layout/scrollBar', () => ({ LegendList: Nothing }));
 vi.mock('@assistant-ui/react-native', () => {
   const composer = {
@@ -70,7 +74,7 @@ vi.mock('../receive/ContentReceiver', () => ({ ContentReceiver: (props: ContentR
 vi.mock('../receive/useTakeShare', () => ({ useTakeShare: () => undefined }));
 vi.mock('../../../modules/pane-menu', () => ({ nativeMenus: false }));
 vi.mock('./ChatCommandList', () => ({ ChatCommandList: Nothing }));
-vi.mock('./ChatTabComposer', () => ({ ChatTabComposer: (props: unknown) => { phone.box = props; return null; } }));
+vi.mock('./ChatTabComposer', () => ({ ChatTabComposer: (props: { pending: boolean }) => { phone.box = props; phone.held.push(props.pending); return null; } }));
 vi.mock('./ChatTabSettings', () => ({ ChatTabSettings: Nothing, settingsSheetGroups: () => [] }));
 vi.mock('./ChatTabRows', () => ({ CHAT_LIST: { side: 0, top: 0, gap: 0 }, ChatRowsSkeleton: Nothing, ChatRowView: Nothing }));
 vi.mock('./ChatTabDock', () => ({ ApprovalCard: Nothing, DockButton: Nothing, ProblemBanner: Nothing, QuestionCard: Nothing, QueueList: Nothing }));
@@ -110,8 +114,13 @@ const viewer = () => chatDrafts.viewer('host-1', panelId, chat);
 /** The Pane screen's uploads: files wait here until a test lets one arrive. */
 let copies: { file: PickedFile; target: UploadTarget }[] = [];
 let receipts: Partial<UploadReceipt>[] = [];
+/** A file being copied has its receipt, as on the phone. */
+let showsReceipts = false;
 // SAFETY: the parts of the uploads this screen uses.
-const uploads = () => ({ receipts, attachFiles: (files: readonly PickedFile[], target: UploadTarget) => { copies.push(...files.map(file => ({ file, target }))); }, cancel: () => undefined, retry: () => undefined }) as unknown as ReturnType<typeof useUploads>;
+const uploads = () => ({ receipts, attachFiles: (files: readonly PickedFile[], target: UploadTarget) => {
+  copies.push(...files.map(file => ({ file, target })));
+  if (showsReceipts) { receipts = files.map(() => ({ state: 'uploading', target })); redraw(); }
+}, cancel: () => undefined, retry: () => undefined }) as unknown as ReturnType<typeof useUploads>;
 const arrives = async (name: string, path: string) => {
   const { file, target } = copies.find(copy => copy.file.name === name)!;
   target.start(file).land(path);
@@ -120,10 +129,17 @@ const arrives = async (name: string, path: string) => {
 
 let redraw = () => undefined as void;
 let shown = false;
+/** What the Pane screen's uploads do as it closes. */
+let closing = () => undefined as void;
+/** The Pane screen, around the chat. */
+function PaneScreen() {
+  useEffect(() => () => closing(), []);
+  return createElement(ChatTabScreen, { panelId, paneId: 'pane-1', uploads: uploads() });
+}
 function Phone() {
   const [, setDraws] = useState(0);
   redraw = () => setDraws(draws => draws + 1);
-  return shown ? createElement(ChatTabScreen, { panelId, paneId: 'pane-1', uploads: uploads() }) : null;
+  return shown ? createElement(PaneScreen) : null;
 }
 const settle = () => vi.advanceTimersByTimeAsync(100);
 const show = async (what: boolean) => { shown = what; redraw(); await settle(); };
@@ -145,10 +161,12 @@ const png = file('shot.png', 'image/png');
 
 beforeEach(async () => {
   vi.useFakeTimers();
-  Object.assign(phone, { demo: false, attachments: [], text: '', sheet: undefined });
+  Object.assign(phone, { demo: false, attachments: [], text: '', sheet: undefined, read: async () => 'AAAA' });
   phone.library.mockClear();
   canAttachImages = true;
   sent = []; copies = []; receipts = [];
+  closing = () => undefined;
+  showsReceipts = false;
   panelId = `chat-${++chats}`;
   shown = false;
   drawTouchable(createElement(Phone));
@@ -206,6 +224,97 @@ it('holds Send while a file is on its way to this chat, not another, and lets a 
   expect(await held('another chat', 'uploading')).toBe(false);
   expect(await held(panelId, 'failed')).toBe(false);
   expect(await held(panelId, 'done')).toBe(false);
+});
+
+describe('while a pick is still being read', () => {
+  const held = () => [runtime().isSendDisabled, box().pending];
+  /** Reads that wait until the test lets them finish. */
+  const slowly = () => {
+    let finish = () => undefined as void;
+    phone.read = () => new Promise(resolve => { finish = () => resolve('AAAA'); });
+    return async () => { finish(); await settle(); };
+  };
+
+  it('holds Send until the photo is in the box and the file on its way, then sends all of it', async () => {
+    await show(true);
+    showsReceipts = true;
+    const finish = slowly();
+    phone.held = [];
+    await pick('files', async () => [png, pdf]);
+    expect(held()).toEqual([true, true]);
+    expect([attached(), copies]).toEqual([[], []]);
+    await finish();
+    // Never free in between, as the read hands over to the upload.
+    expect(new Set(phone.held)).toEqual(new Set([true]));
+    expect(attached()).toEqual([['image', 'shot.png']]);
+    expect(copies.map(copy => copy.file.name)).toEqual(['spec.pdf']);
+    expect(held()).toEqual([true, true]);
+    receipts = [];
+    await arrives('spec.pdf', '/files/1/spec.pdf');
+    redraw();
+    await settle();
+    expect(held()).toEqual([false, false]);
+    await send('Build this');
+    expect(sent).toEqual([expect.objectContaining({ text: 'Build this\n/files/1/spec.pdf', images: [{ mimeType: 'image/png', data: 'AAAA' }] })]);
+  });
+
+  it('holds Send from the moment the picker opens, for a drop too, until every one is done', async () => {
+    await show(true);
+    let choose = (_files: unknown[]) => undefined as void;
+    await pick('photos', () => new Promise(resolve => { choose = resolve; }));
+    expect(held()).toEqual([true, true]);
+    const finish = slowly();
+    receiver().onReceive({ files: [png] });
+    choose([]);
+    await settle();
+    expect(held()).toEqual([true, true]);
+    await finish();
+    expect(held()).toEqual([false, false]);
+  });
+
+  it('lets Send go after a cancelled or failed pick', async () => {
+    await show(true);
+    await pick('files', async () => []);
+    expect(held()).toEqual([false, false]);
+    await pick('files', async () => { throw new Error('No picker'); });
+    expect(held()).toEqual([false, false]);
+    phone.read = () => Promise.reject(new Error('Unreadable'));
+    await pick('files', async () => [png]);
+    expect(held()).toEqual([false, false]);
+    expect(attached()).toEqual([]);
+  });
+
+  it('still holds Send, and brings everything, after another tab was shown', async () => {
+    await show(true);
+    const finish = slowly();
+    await pick('files', async () => [png, pdf]);
+    await show(false);
+    await show(true);
+    expect(held()).toEqual([true, true]);
+    await show(false);
+    await finish();
+    expect([attached(), copies]).toEqual([[], []]);
+    await show(true);
+    expect(attached()).toEqual([['image', 'shot.png']]);
+    expect(copies.map(copy => copy.file.name)).toEqual(['spec.pdf']);
+    expect(held()).toEqual([false, false]);
+  });
+});
+
+it('copies a file again when the chat is next shown, after its Pane closed on it', async () => {
+  await show(true);
+  await pick('files', async () => [pdf]);
+  const [{ file: picked, target }] = copies;
+  const landing = target.start(picked);
+  copies = [];
+  // The Pane screen's uploads end first, while the chat inside it still listens.
+  closing = () => landing.interrupted!();
+  await show(false);
+  expect(copies).toEqual([]);
+  await show(true);
+  expect(copies.map(copy => copy.file)).toEqual([picked]);
+  await arrives('spec.pdf', '/files/1/spec.pdf');
+  expect(attached()).toEqual([['file', 'spec.pdf']]);
 });
 
 it('changes nothing when the picker is cancelled, and says why a picker failed', async () => {

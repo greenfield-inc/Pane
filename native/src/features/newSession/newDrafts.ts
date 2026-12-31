@@ -15,7 +15,6 @@ export interface SessionDraft {
   images: ChatDraftImage[];
   /** Files still on the phone: they are copied to the computer once the Session exists. */
   files: PickedFile[];
-  readingImages: boolean;
   /** Who it is to (a `SessionChoice` key); null follows the last Session made. */
   toKey: string | null;
   name: string;
@@ -29,11 +28,11 @@ export interface SessionDraft {
   wsl: { machineKey: string; distribution: string } | null;
 }
 
-export const newSessionDraft = (): SessionDraft => ({ text: '', images: [], files: [], readingImages: false, toKey: null, name: '', goal: '', launch: null, wsl: null });
+export const newSessionDraft = (): SessionDraft => ({ text: '', images: [], files: [], toKey: null, name: '', goal: '', launch: null, wsl: null });
 
 /** Whether leaving New would lose something the person wrote or attached, rather than only picks. */
 const written = (draft: SessionDraft) =>
-  [draft.text, draft.name, draft.goal].some(text => text.trim().length > 0) || draft.images.length > 0 || draft.files.length > 0 || draft.readingImages || draft.behavior !== undefined;
+  [draft.text, draft.name, draft.goal].some(text => text.trim().length > 0) || draft.images.length > 0 || draft.files.length > 0 || draft.behavior !== undefined;
 
 /** What was typed, as it is kept with the composers' drafts for the next start of the app. Pictures, files and picks are not. */
 const SAVED_WORDS = 'new-session';
@@ -71,7 +70,7 @@ function savedDraft(): OpenedDraft {
 export function openedDraft(state: NewDraftsState): OpenedDraft {
   const { demo } = useHostsStore.getState();
   if (state.demo !== demo) return demo ? emptyDraft() : savedDraft();
-  if (!demo && !state.restored && !written(state.session)) return savedDraft();
+  if (!demo && !state.restored && !written(state.session) && !state.reading) return savedDraft();
   const writtenFor = state.machineKey ?? state.shownKey;
   return demo || !writtenFor || pairedComputer(writtenFor) ? state : emptyDraft();
 }
@@ -87,6 +86,8 @@ interface SendProblem {
 
 interface NewDraftsState {
   session: SessionDraft;
+  /** How many picks are still being read for the draft. Not in it, as a new draft is a new create (attempt.ts). */
+  reading: number;
   /** The words saved before the app last quit are in the draft. */
   restored: boolean;
   /** The draft was written in the demo, and stays there. */
@@ -107,6 +108,8 @@ interface NewDraftsState {
   /** The computer has the Pane being made and New only waits for it to show: Close and Back work. */
   mayLeave: boolean;
   patchSession(change: Partial<SessionDraft> | ((draft: SessionDraft) => Partial<SessionDraft>)): void;
+  /** A pick began (1) or ended (-1). */
+  countReading(by: 1 | -1): void;
   setMachineKey(key: string): void;
   setShownKey(key: string): void;
   /**
@@ -129,6 +132,7 @@ interface NewDraftsState {
 /** The Session being written in New, kept until it is sent, whatever closes the screen. Its words also outlive the app. */
 export const useNewDrafts = create<NewDraftsState>(set => ({
   session: newSessionDraft(),
+  reading: 0,
   restored: false,
   demo: false,
   machineKey: null,
@@ -145,6 +149,7 @@ export const useNewDrafts = create<NewDraftsState>(set => ({
     const session = { ...state.session, ...(typeof change === 'function' ? change(state.session) : change) };
     return (Object.keys(session) as (keyof SessionDraft)[]).every(key => session[key] === state.session[key]) ? {} : { session };
   }),
+  countReading: by => set(state => ({ reading: state.reading + by })),
   setMachineKey: machineKey => set({ machineKey }),
   setShownKey: shownKey => set({ shownKey }),
   dictated: (from, insert, send) => set(state => {
@@ -169,7 +174,7 @@ export const useNewDrafts = create<NewDraftsState>(set => ({
       sendAsked: state.sendAsked === key ? null : state.sendAsked,
       closing: state.closing === key ? null : state.closing,
       // A create that may have gone through is kept even with nothing written, while the next New can still look for its Session: an edit ends that.
-      ...(news.length > 0 || written(state.session) || (state.problem?.unconfirmed && state.problem.draft === state.session) ? null : { session: newSessionDraft(), machineKey: null, problem: null }),
+      ...(news.length > 0 || written(state.session) || state.reading > 0 || (state.problem?.unconfirmed && state.problem.draft === state.session) ? null : { session: newSessionDraft(), machineKey: null, problem: null }),
     };
   }),
 }));
@@ -178,7 +183,7 @@ useNewDrafts.subscribe(({ session, sending, restored, demo, problem, machineKey,
   // The demo keeps nothing.
   if (!restored || demo || useHostsStore.getState().demo) return;
   // On its way, it may be a Session already: an app that ends now doesn't offer it again. A create that failed saves it back.
-  const kept = !sending && written({ ...session, images: [], files: [], readingImages: false });
+  const kept = !sending && written({ ...session, images: [], files: [] });
   const { text, name, goal, behavior } = session;
   const words = { text, name, goal, behavior, machineKey: machineKey ?? shownKey ?? undefined, mayExistOn: problem?.unconfirmed ? problem.machineKey : undefined };
   composerDraftStore.update(SAVED_WORDS, kept ? JSON.stringify(words) : '');

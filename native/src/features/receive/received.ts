@@ -41,7 +41,7 @@ export async function chatAttachmentsFrom(picked: readonly PickedFile[], takes: 
 /** The folder under the cache that holds every received copy, each in a folder of its own. */
 export const RECEIVED_FOLDER = 'pane-received';
 
-/** True for a copy this app made of something dropped, pasted or shared (not a file the person picked). */
+/** True for a copy this app made: of something dropped, pasted or shared, or of a file picked on Android. */
 export function isReceivedCopy(uri: string): boolean {
   return uri.includes(`/${RECEIVED_FOLDER}/`);
 }

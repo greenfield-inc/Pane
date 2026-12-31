@@ -37,7 +37,7 @@ export interface UploadTarget {
   paneId: string;
   /** The file keeps its own name on the host, in a folder of its own (a chat attachment). */
   keepName?: boolean;
-  /** Called for each file as it starts. Its `land` gets the path; `end` says none will come; `again` is a Retry. */
+  /** Called for each file as it starts. Its `land` gets the path; `end` says none will come; `again` is a Retry; `interrupted`, for a box that can take the file back, replaces `end` when the screen closes on a file still to be copied. */
   start: (file: PickedFile) => FileLanding;
 }
 
@@ -45,6 +45,7 @@ interface FileLanding {
   land: (path: string) => void;
   end: () => void;
   again: () => void;
+  interrupted?: () => void;
 }
 
 interface Job {
@@ -53,6 +54,8 @@ interface Job {
   nudge: (() => void) | null;
   target: UploadTarget;
   landing: FileLanding;
+  /** Arrived or failed: nothing is left to copy, unless it is tried again. */
+  over: boolean;
 }
 
 /**
@@ -66,9 +69,15 @@ export function useUploads() {
   const { client } = useDaemon();
   const [receipts, setReceipts] = useState<UploadReceipt[]>([]);
   const [pickError, setPickError] = useState<string | null>(null);
+  const [pickErrorBox, setPickErrorBox] = useState<string | null>(null);
   const jobs = useRef(new Map<string, Job>());
   const queues = useRef(new Map<string, Promise<void>>());
 
+  /** Why nothing, or not everything, was attached, and the box it was for. */
+  const failPick = (message: string, box: string) => {
+    setPickError(message);
+    setPickErrorBox(box);
+  };
   const update = (id: string, patch: Partial<UploadReceipt>) =>
     setReceipts(current => current.map(receipt => (receipt.id === id ? { ...receipt, ...patch } : receipt)));
   const remove = (id: string) => {
@@ -112,11 +121,13 @@ export function useUploads() {
       // Cancelled as the last answer came in.
       if (job.controller.signal.aborted) return;
       update(id, { state: 'done', receivedBytes: job.file.size, paused: false });
+      job.over = true;
       job.landing.land(path);
       setTimeout(() => remove(id), DONE_VISIBLE_MS);
     } catch (error) {
       if (job.controller.signal.aborted) return;
       const message = error instanceof Error ? error.message : String(error);
+      job.over = true;
       job.landing.end();
       update(id, { state: 'failed', paused: false, error: message });
     }
@@ -132,7 +143,7 @@ export function useUploads() {
     try {
       files = await pickFiles(source);
     } catch (error) {
-      setPickError(error instanceof Error ? error.message : String(error));
+      failPick(error instanceof Error ? error.message : String(error), target.box);
       return;
     }
     attachFiles(files, target);
@@ -142,7 +153,7 @@ export function useUploads() {
   const attachFiles = (files: readonly PickedFile[], target: UploadTarget) => {
     for (const file of files) {
       const id = createUploadId();
-      jobs.current.set(id, { file, controller: new AbortController(), nudge: null, target, landing: target.start(file) });
+      jobs.current.set(id, { file, controller: new AbortController(), nudge: null, target, landing: target.start(file), over: false });
       setReceipts(current => [...current, {
         id,
         name: file.name,
@@ -175,23 +186,25 @@ export function useUploads() {
       job.nudge();
       return;
     }
+    job.over = false;
     job.landing.again();
     update(id, { state: 'queued', error: null });
     enqueue(id, job.target.card);
   };
 
-  // Leaving the pane stops its uploads, and the host deletes their partial files.
+  // Leaving the pane stops its uploads, and the host deletes their partial files. A file still to be copied goes back to a box that takes it.
   useEffect(() => {
     const running = jobs.current;
     return () => {
       for (const job of running.values()) {
         job.controller.abort();
-        job.landing.end();
+        if (!job.over && job.landing.interrupted) job.landing.interrupted();
+        else job.landing.end();
       }
     };
   }, []);
 
-  return { receipts, attach, attachFiles, cancel, retry, pickError, setPickError, clearPickError: () => setPickError(null) };
+  return { receipts, attach, attachFiles, cancel, retry, pickError, pickErrorBox, failPick, clearPickError: () => setPickError(null) };
 }
 
 /** Expo's own native UUID, which every installed app has: JavaScript here has no secure random source. */

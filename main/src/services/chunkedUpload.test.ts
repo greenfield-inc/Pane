@@ -257,6 +257,28 @@ describe('uploadInChunks', () => {
     }
   });
 
+  it('stops at once on a file it can no longer read, by name, and has the host drop what it holds', async () => {
+    const host = fakeHost();
+    const wait = vi.fn(noWait);
+    // The first slice reads; then the file is gone.
+    const file = { ...memoryFile(text), read: vi.fn(async (offset: number) => { if (offset > 0) throw new Error('Network request failed'); return toBase64(text.slice(0, 8)); }) };
+
+    await expect(uploadInChunks({ invoke: host.invoke, file, sessionId: 's1', uploadId: 'upload-1', chunkBytes: 8, wait }))
+      .rejects.toThrow('note.txt could not be read. Choose it again.');
+    expect(host.calls).toEqual(['terminal:upload-start', 'terminal:upload-chunk', 'terminal:upload-cancel']);
+    expect(file.read).toHaveBeenCalledTimes(2);
+    expect(wait).not.toHaveBeenCalled();
+  });
+
+  it('names a file it can\'t read for an older host too', async () => {
+    const host = fakeHost({}, new Error('No Pane daemon command registered for channel "terminal:upload-start"'));
+    const file = { ...memoryFile(text), read: async () => { throw new Error('Permission denied'); } };
+
+    await expect(uploadToHost({ invoke: host.invoke, file, sessionId: 's1', uploadId: 'upload-1', wait: noWait }))
+      .rejects.toThrow('note.txt could not be read. Choose it again.');
+    expect(host.calls).toEqual(['terminal:upload-start']);
+  });
+
   it('tells the host to discard the upload when cancelled', async () => {
     const host = fakeHost();
     const controller = new AbortController();

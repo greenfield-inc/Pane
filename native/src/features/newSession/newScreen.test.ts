@@ -664,6 +664,29 @@ describe('a Session whose answer was lost', () => {
     expect(creates()[1].repeatable).not.toBe(creates()[0].repeatable);
   });
 
+  it('is still looked for after Files was opened and cancelled, and not once a file was added', async () => {
+    await lose();
+    const draft = drafts().session;
+    phone.picks = [];
+    composer().onAttach('files');
+    expect(composer().readingImages).toBe(true);
+    await settle();
+    expect(composer().readingImages).toBe(false);
+    expect(drafts().session).toBe(draft);
+    phone.reads['orchestration-sessions:list'] = { sessions: [OLD, { ...OLD, id: 'new', name: 'Fix it', createdAt: '2026-01-02' }] };
+    finger('new-session-create', tap);
+    await settle();
+    expect(creates()).toHaveLength(1);
+
+    phone.picks = [{ uri: 'file:///spec.pdf', name: 'spec.pdf', mimeType: 'application/pdf', size: 3, md5: '', isImage: false, read: async () => 'AAAA' }];
+    composer().onAttach('files');
+    await settle();
+    expect(composer().files.map(({ name }) => name)).toEqual(['spec.pdf']);
+    finger('new-session-create', tap);
+    await settle();
+    expect(creates()).toHaveLength(2);
+  });
+
   it('is looked for first: with a Session that wasn\'t there before, nothing is sent', async () => {
     await lose();
     phone.reads['orchestration-sessions:list'] = { sessions: [OLD, { ...OLD, id: 'new', name: 'Fix it', createdAt: '2026-01-02' }] };
