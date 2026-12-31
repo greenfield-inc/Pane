@@ -103,7 +103,8 @@ export class GitFileWatcher extends EventEmitter {
     private logger?: Logger,
     private commandRunner?: CommandRunner,
     private pathResolver?: PathResolver,
-    private spawnProcess: typeof spawn = spawn
+    private spawnProcess: typeof spawn = spawn,
+    private watchFolder: typeof fsWatch = fsWatch,
   ) {
     super();
     this.setMaxListeners(100);
@@ -158,10 +159,12 @@ export class GitFileWatcher extends EventEmitter {
         let nativeWatcher: NodeFsWatcher;
         try {
           // default (utf8) encoding → Node types filename as string | null (never Buffer)
-          nativeWatcher = fsWatch(
+          nativeWatcher = this.watchFolder(
             watchPath,
             { recursive: true, persistent: true },
             (_eventType: WatchEventType, filename: string | null) => {
+              // An install fires thousands of these: drop them before any async work.
+              if (filename !== null && isInIgnoredDir(filename)) return;
               void this.getGitignoredDirs(watchPath);
               // null filename → conservative: cannot filter, treat as a change.
               // Re-read the (cache-hit) gitignore set each event so the TTL
@@ -510,10 +513,12 @@ export class GitFileWatcher extends EventEmitter {
 
   /** Run a git command, using CommandRunner when available for WSL support */
   private async execGit(command: string, cwd: string): Promise<string> {
+    // With the optional lock, `git status` may write the index, which the metadata watcher reports as a change.
+    const env = { GIT_OPTIONAL_LOCKS: '0' };
     if (this.commandRunner) {
-      return (await this.commandRunner.execAsync(command, cwd, { silent: true })).stdout;
+      return (await this.commandRunner.execAsync(command, cwd, { silent: true, env })).stdout;
     }
-    return (await commandExecutor.execAsync(command, { cwd, silent: true })).stdout;
+    return (await commandExecutor.execAsync(command, { cwd, silent: true, env: { ...process.env, ...env } })).stdout;
   }
 
   /**
@@ -794,6 +799,11 @@ export class GitFileWatcher extends EventEmitter {
       sessionsNeedingRefresh,
     };
   }
+}
+
+/** Whether a root-relative path has an IGNORED_DIRS segment. */
+function isInIgnoredDir(relPath: string): boolean {
+  return relPath.split(/[\\/]/).some(segment => IGNORED_DIRS.has(segment));
 }
 
 /** Whether `child` is strictly inside the directory `parent`. */
