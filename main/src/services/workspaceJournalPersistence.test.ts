@@ -156,7 +156,7 @@ describe('append log', () => {
       throw new Error('disk full');
     }) as typeof fs.writeSync);
   };
-  const failNextUndo = () => vi.spyOn(fs, 'ftruncateSync').mockImplementationOnce(() => { throw new Error('disk gone'); });
+  const failNextUndo = () => vi.spyOn(fs, 'truncateSync').mockImplementationOnce(() => { throw new Error('disk gone'); });
   const failNextSnapshot = () => vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('disk failure'); });
 
   it('has an entry on disk before a listener or a waiter sees it, without rewriting the snapshot', async () => {
@@ -171,7 +171,10 @@ describe('append log', () => {
     expect(fs.readFileSync(filePath, 'utf8')).toBe(before);
   });
 
-  it.each([['part of a line', 20], ['a whole line', undefined]])('undoes an append that failed after writing %s, and a retry succeeds', (_name, keep) => {
+  it.each([
+    ['part of a line', 20, false], ['a whole line', undefined, false],
+    ['part of a line that could not be undone', 20, true], ['a whole line that could not be undone', undefined, true],
+  ])('does not bring back an entry that failed after writing %s, and a retry succeeds', (_name, keep, undoFails) => {
     for (const reasons of [[], ['b']]) {
       rmSync(logPath, { force: true });
       rmSync(filePath, { force: true });
@@ -179,27 +182,11 @@ describe('append log', () => {
       const before = saved(journal);
       const heard = vi.fn();
       journal.subscribe(heard);
-      const size = reasons.length ? fs.statSync(logPath).size : 0;
       failNextWrite(keep);
+      if (undoFails) failNextUndo();
       expect(() => save(journal, 'lost')).toThrow('disk full');
       expect(heard).not.toHaveBeenCalled();
       expect(journal.generation).toBe(before.length);
-      expect(fs.statSync(logPath).size).toBe(size);
-      expect(reopened()).toEqual(before);
-      save(journal, 'retry');
-      expect(reopened()).toEqual([...before, `${before.length + 1}:retry`]);
-    }
-  });
-
-  it.each([['part of a line', 20], ['a whole line', undefined]])('does not bring back %s that failed and could not be undone, even after an immediate restart', (_name, keep) => {
-    for (const reasons of [[], ['b']]) {
-      rmSync(logPath, { force: true });
-      rmSync(filePath, { force: true });
-      const journal = journalWith(...reasons);
-      const before = saved(journal);
-      failNextWrite(keep);
-      failNextUndo();
-      expect(() => save(journal, 'lost')).toThrow('disk full');
       expect(reopened()).toEqual(before);
       save(journal, 'retry');
       expect(reopened()).toEqual([...before, `${before.length + 1}:retry`]);
@@ -227,6 +214,65 @@ describe('append log', () => {
     expect(reopened()).toEqual(saved(journal));
     save(journal, 'y');
     expect(reopened()).toEqual(saved(journal));
+  });
+
+  it('changes nothing when a journal that only read quits', () => {
+    journalWith('b');
+    fs.appendFileSync(logPath, '{"gen":3');
+    const files = () => [filePath, logPath].map(file => fs.readFileSync(file, 'utf8'));
+    const before = files();
+    new WorkspaceJournal({ filePath }).dispose();
+    expect(files()).toEqual(before);
+  });
+
+  it('keeps an entry another journal saves while this one is quitting', () => {
+    const quitting = journalWith('b');
+    const other = new WorkspaceJournal({ filePath });
+    const write = fs.writeFileSync;
+    vi.spyOn(fs, 'writeFileSync').mockImplementationOnce((...args) => {
+      write(...args);
+      save(other, 'c');
+    });
+    quitting.dispose();
+    expect(other.generation).toBe(3);
+    expect(reopened()).toEqual(['1:a', '2:b', '3:c']);
+  });
+
+  it('keeps an entry when another journal saves a new snapshot while its line is written', () => {
+    const journal = journalWith('b');
+    const other = new WorkspaceJournal({ filePath });
+    const write = fs.writeSync;
+    // SAFETY: the journal only calls the buffer form of writeSync, whose parameters these are.
+    vi.spyOn(fs, 'writeSync').mockImplementationOnce(((fd: number, data: Buffer, offset: number, length: number) => {
+      other.commitGithubState({ head: 'new' }, []);
+      return write(fd, data, offset, length);
+    }) as typeof fs.writeSync);
+    save(journal, 'c');
+    expect(other.githubState).toEqual({ head: 'new' });
+    expect(reopened()).toEqual(['1:a', '2:b', '3:c']);
+  });
+
+  it('keeps the entries of another journal when a save that would replace them fails', () => {
+    const stale = journalWith();
+    const other = new WorkspaceJournal({ filePath });
+    save(other, 'b');
+    failNextSnapshot();
+    expect(() => save(stale, 'lost')).toThrow('disk failure');
+    other.dispose();
+    stale.dispose();
+    expect(reopened()).toEqual(['1:a', '2:b']);
+  });
+
+  it('changes nothing when the log cannot be opened, then or on quit', () => {
+    const journal = journalWith();
+    const other = new WorkspaceJournal({ filePath });
+    const before = fs.readFileSync(filePath, 'utf8');
+    vi.spyOn(fs, 'openSync').mockImplementationOnce(() => { throw new Error('open denied'); });
+    expect(() => save(journal, 'lost')).toThrow('open denied');
+    expect(fs.readFileSync(filePath, 'utf8')).toBe(before);
+    save(other, 'b');
+    journal.dispose();
+    expect(reopened()).toEqual(['1:a', '2:b']);
   });
 
   it('keeps every saved entry of the journal that saved last when two save to the same files', () => {
@@ -259,6 +305,15 @@ describe('append log', () => {
     expect(reopened()).toEqual(['1:a', '2:b', '3:c', '4:d']);
   });
 
+  it('saves a new snapshot instead of extending one an older Pane wrote', () => {
+    journalWith('b').dispose();
+    const { snapshotId: _id, ...older } = snapshot();
+    fs.writeFileSync(filePath, JSON.stringify(older));
+    save(new WorkspaceJournal({ filePath }), 'c');
+    expect(snapshot().generation).toBe(3);
+    expect(reopened()).toEqual(['1:a', '2:b', '3:c']);
+  });
+
   it('ignores a log whose snapshot is gone or was reset', () => {
     journalWith('b');
     const oldLog = fs.readFileSync(logPath);
@@ -266,7 +321,7 @@ describe('append log', () => {
     const fresh = new WorkspaceJournal({ filePath });
     expect(fresh.generation).toBe(0);
     save(fresh, 'x');
-    fs.writeFileSync(logPath, oldLog); // The same generation, under another epoch.
+    fs.writeFileSync(logPath, oldLog); // It extends the snapshot that is gone.
     expect(reopened()).toEqual(['1:x']);
   });
 
@@ -280,13 +335,6 @@ describe('append log', () => {
     expect(fs.readFileSync(logPath, 'utf8')).toBe(unfinished); // Loading writes nothing.
     save(next, 'c');
     expect(reopened()).toEqual(['1:a', '2:b', '3:c']);
-  });
-
-  it('leaves the entries before an unfinished last line in the snapshot after dispose', () => {
-    journalWith('b');
-    fs.appendFileSync(logPath, '{"gen":3');
-    new WorkspaceJournal({ filePath }).dispose();
-    expect(snapshot().generation).toBe(2);
   });
 
   it.each([
