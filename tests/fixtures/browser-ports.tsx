@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import BrowserPanel from '../../frontend/src/components/panels/browser/BrowserPanel';
 import { StreamedBrowserPanel } from '../../frontend/src/components/panels/browser/stream/StreamedBrowserPanel';
 import { installPageFocusGuard } from '../../frontend/src/services/pageFocusGuard';
+import { installAppOffers } from '../../frontend/src/stores/appOfferStore';
 import type { ToolPanel } from '../../shared/types/panels';
 import type { ListeningPortsSnapshot } from '../../shared/types/listeningPorts';
 import type { RemotePaneConnectionState } from '../../shared/types/remoteDaemon';
@@ -232,6 +233,7 @@ const panel: ToolPanel = {
 // SAFETY: the panel reads only where its Pane's worktree is.
 useSessionStore.setState({ sessions: [{ id: 'session-1', worktreePath: '/repo' } as Session] });
 installPageFocusGuard();
+installAppOffers();
 const root = createRoot(document.getElementById('root')!);
 const render = (shown: boolean) => root.render(
   <div className="h-full" inert={!shown}>

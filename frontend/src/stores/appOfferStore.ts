@@ -16,9 +16,15 @@ export function forgetAppOffer(panelId: string, id: string): void {
   useAppOfferStore.setState(({ offers }) => ({ offers: { ...offers, [panelId]: (offers[panelId] ?? []).filter(offer => offer.notice.id !== id) } }));
 }
 
-window.addEventListener(BROWSER_TAB_NOTICE_CHANNEL, (event) => {
-  // SAFETY: preload dispatches this event with BROWSER_TAB_NOTICE_CHANNEL's payload.
-  const { panelId, notice } = (event as CustomEvent<{ panelId: string; notice: BrowserTabNotice }>).detail;
-  if (notice.kind !== 'app') return;
-  useAppOfferStore.setState(({ offers }) => ({ offers: { ...offers, [panelId]: [...(offers[panelId] ?? []), { key: notice.id, notice }].slice(-MAX_OFFERS) } }));
-});
+/** Keeps the app links main reports from the app's start on (App.tsx); returns the stop. */
+export function installAppOffers(): () => void {
+  const keep = (event: Event) => {
+    // SAFETY: preload dispatches this event with BROWSER_TAB_NOTICE_CHANNEL's payload.
+    const { panelId, notice } = (event as CustomEvent<{ panelId: string; notice: BrowserTabNotice }>).detail;
+    if (notice.kind !== 'app') return;
+    useAppOfferStore.setState(({ offers }) => ({ offers: { ...offers, [panelId]: [...(offers[panelId] ?? []), { key: notice.id, notice }].slice(-MAX_OFFERS) } }));
+  };
+  // Before the tab that shows it itself, which then forgets it here (BrowserPanel).
+  window.addEventListener(BROWSER_TAB_NOTICE_CHANNEL, keep, true);
+  return () => window.removeEventListener(BROWSER_TAB_NOTICE_CHANNEL, keep, true);
+}
