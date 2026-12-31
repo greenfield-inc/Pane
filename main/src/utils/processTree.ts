@@ -1,5 +1,6 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { readWindowsProcessTable } from './windowsProcessTable';
 
 const execFileAsync = promisify(execFile);
 
@@ -313,11 +314,19 @@ export interface ProcessTableRow {
 }
 
 /**
- * Every process on the machine, in one snapshot rather than a query per pid:
- * on Windows each query starts a PowerShell process, which costs far more than
- * the read it serves. Best effort: an unreadable table yields an empty list.
+ * Every process on the machine, in one snapshot rather than a query per pid.
+ * Windows is asked directly, and through a PowerShell process (over a second)
+ * only when that fails. Best effort: an unreadable table yields an empty list.
  */
 export async function readProcessTable(timeoutMs = SNAPSHOT_TIMEOUT_MS): Promise<ProcessTableRow[]> {
+  const deadline = Date.now() + timeoutMs;
+  if (process.platform === 'win32') {
+    try {
+      return await readWindowsProcessTable(timeoutMs);
+    } catch (error) {
+      console.warn('[ProcessTree] native_snapshot_failed:', error);
+    }
+  }
   let stdout: string;
   try {
     stdout = process.platform === 'win32'
@@ -326,7 +335,7 @@ export async function readProcessTable(timeoutMs = SNAPSHOT_TIMEOUT_MS): Promise
         '-NonInteractive',
         '-Command',
         'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId)`t$($_.ParentProcessId)`t$(if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().Ticks })`t$(if ($_.ExecutablePath) { $_.ExecutablePath } else { $_.Name })" }',
-      ], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, windowsHide: true })).stdout
+      ], { encoding: 'utf8', timeout: Math.max(1, deadline - Date.now()), maxBuffer: 8 * 1024 * 1024, windowsHide: true })).stdout
       // `comm` goes last: on macOS it is the full executable path, which may contain spaces.
       : (await execFileAsync('ps', ['-Ao', 'pid=,ppid=,uid=,comm='], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 })).stdout;
   } catch (error) {
