@@ -2,6 +2,7 @@ import os from 'os';
 import { EventEmitter } from 'events';
 import type { spawn } from 'child_process';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { FSWatcher, watch as nodeWatch } from 'node:fs';
 import { GitFileWatcher } from '../gitFileWatcher';
 import type { CommandRunner } from '../../utils/commandRunner';
 import type { Logger } from '../../utils/logger';
@@ -163,6 +164,79 @@ describe('GitFileWatcher pure logic', () => {
       await internals.getGitignoredDirs('/repo');
       expect(exec).toHaveBeenCalledTimes(2);
     });
+  });
+
+  describe('native recursive watcher', () => {
+    const originalPlatform = process.platform;
+    afterEach(() => {
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    });
+
+    /** Starts the native watcher on a made-up folder and returns what the OS would call with each changed path. */
+    async function startNative(): Promise<{ change: (filename: string | null) => void; scans: ReturnType<typeof vi.spyOn> }> {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      let change = (_filename: string | null): void => { throw new Error('Watcher not started'); };
+      const watchFolder = (_path: string, _options: { recursive?: boolean }, listener: (event: 'change', filename: string | null) => void): FSWatcher => {
+        change = filename => listener('change', filename);
+        return partialMock<FSWatcher>(Object.assign(new EventEmitter(), { close: vi.fn() }));
+      };
+      watcher = new GitFileWatcher(logger, makeCommandRunner((command) => {
+        if (command.startsWith('git rev-parse')) throw new Error('no metadata watcher in this test');
+        return command.startsWith('git ls-files') ? 'dist/\n' : '';
+      }), undefined, undefined, partialMock<typeof nodeWatch>(watchFolder));
+      internals = watcherInternals(watcher);
+      await watcher.startWatching('pane', '/repo');
+      const scans = vi.spyOn(internals, 'getGitignoredDirs');
+      return { change: filename => change(filename), scans };
+    }
+
+    it('drops changes in ignored folders before looking at .gitignore', async () => {
+      const { change, scans } = await startNative();
+      const refresh = vi.fn();
+      watcher.on('needs-refresh', refresh);
+
+      change('node_modules\\pkg\\index.js');
+      change('apps/web/node_modules/x');
+      change('.git\\index.lock');
+      change('node_modules');
+      await vi.advanceTimersByTimeAsync(2_000);
+
+      expect(scans).not.toHaveBeenCalled();
+      expect(refresh).not.toHaveBeenCalled();
+    });
+
+    it('still checks .gitignore for other folders, and refreshes on tracked and unnamed changes', async () => {
+      const { change, scans } = await startNative();
+      const refresh = vi.fn();
+      watcher.on('needs-refresh', refresh);
+
+      // An ignored folder can stop being ignored, so its events keep that list fresh.
+      change('dist\\main.js');
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(scans).toHaveBeenCalledTimes(1);
+      expect(refresh).not.toHaveBeenCalled();
+
+      change('src\\node_modules_notes.md');
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(refresh).toHaveBeenCalledTimes(1);
+
+      change(null);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(refresh).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it.each([null, { enabled: true, distribution: 'Ubuntu', linuxPath: '/repo' }])('polls git status without the optional index lock (WSL: %j)', async (wslContext) => {
+    const execAsync = vi.fn<CommandRunner['execAsync']>().mockResolvedValue({ stdout: '', stderr: '' });
+    watcher = new GitFileWatcher(logger, partialMock<CommandRunner>({ execAsync, wslContext }));
+    internals = watcherInternals(watcher);
+    internals.watchedSessions.set('pane', { mode: 'polling', watcherErrorLogged: false });
+
+    await internals.pollStatusSnapshot('pane');
+
+    expect(execAsync).toHaveBeenCalledTimes(1);
+    expect(execAsync.mock.calls[0][0]).toMatch(/^git status /);
+    expect(execAsync.mock.calls[0][2]?.env).toEqual({ GIT_OPTIONAL_LOCKS: '0' });
   });
 
   describe('transitionToPolling / handleWatcherFailure', () => {

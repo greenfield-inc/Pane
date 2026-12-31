@@ -189,6 +189,97 @@ describe('GitStatusManager', () => {
       });
     });
 
+    describe('after a fetch, for a Pane already scanned', () => {
+      const scanned = 'a'.repeat(40);
+      let headNow: string;
+
+      /** One full scan, then a fetch that leaves the branch at `next`; returns the git commands the fetch cost. */
+      async function fetchAfterScan(first: { ahead: number; behind: number; files?: Partial<GitIndexStatus> }, next: { ahead: number; behind: number }) {
+        vi.mocked(mockSessionManager.getAllSessions).mockReturnValue([partialMock<Session>(mockSession)]);
+        fastCheckWorkingDirectory.mockResolvedValue({ ...cleanIndexStatus, ...first.files, head: scanned });
+        fastGetAheadBehind.mockResolvedValue({ ahead: first.ahead, behind: first.behind });
+        projectGitOutput.mockImplementation(command => command.includes('rev-parse --verify HEAD') ? `${headNow}\n`
+          : command.includes('--shortstat') ? ' 5 files changed, 20 insertions(+), 10 deletions(-)' : '');
+        await gitStatusManager.getGitStatus(mockSession.id);
+        fastCheckWorkingDirectory.mockClear();
+        fastGetAheadBehind.mockResolvedValue(next);
+        await gitStatusManager.refreshProjectAfterFetch(mockProject.path);
+        return requireValue(gitStatusManager.getCachedStatus(mockSession.id)).status;
+      }
+
+      beforeEach(() => { headNow = scanned; });
+
+      it.each<[string, Parameters<typeof fetchAfterScan>[0], number, Partial<GitStatus>]>([
+        ['ahead becomes diverged and not ready', { ahead: 2, behind: 0 }, 3, { state: 'diverged', behind: 3, isReadyToMerge: false }],
+        ['diverged becomes ahead and ready', { ahead: 2, behind: 3 }, 0, { state: 'ahead', behind: undefined, isReadyToMerge: true }],
+        ['clean becomes behind', { ahead: 0, behind: 0 }, 4, { state: 'behind', behind: 4, isReadyToMerge: false }],
+        ['behind becomes clean', { ahead: 0, behind: 4 }, 0, { state: 'clean', behind: undefined, isReadyToMerge: false }],
+        ['modified gains behind', { ahead: 0, behind: 0, files: { hasModified: true } }, 1, { state: 'modified', behind: 1, secondaryStates: ['behind'] }],
+        ['modified and ahead becomes diverged', { ahead: 1, behind: 0, files: { hasModified: true } }, 1, { state: 'diverged', secondaryStates: undefined }],
+        ['untracked becomes behind', { ahead: 0, behind: 0, files: { hasUntracked: true } }, 1, { state: 'behind', secondaryStates: ['untracked'] }],
+        ['untracked and ahead stays not ready', { ahead: 1, behind: 2, files: { hasUntracked: true } }, 0, { state: 'ahead', secondaryStates: ['untracked'], isReadyToMerge: false }],
+        ['conflict stays a conflict', { ahead: 1, behind: 0, files: { hasConflicts: true } }, 1, { state: 'conflict', behind: 1 }],
+      ])('updates in place when only the base moved: %s', async (_name, first, behind, expected) => {
+        const status = await fetchAfterScan(first, { ahead: first.ahead, behind });
+        expect(status).toMatchObject(expected);
+        expect(status.ahead).toBe(first.ahead || undefined);
+        expect(status.commitAdditions).toBe(first.ahead ? 20 : undefined);
+        expect(fastCheckWorkingDirectory).not.toHaveBeenCalled();
+        expect(mockDatabaseService.saveSessionGitStatusCache).toHaveBeenLastCalledWith(mockSession.id, status, expect.any(Number));
+      });
+
+      it('announces the update, and keeps updating in place on the next fetch', async () => {
+        await fetchAfterScan({ ahead: 2, behind: 0 }, { ahead: 2, behind: 1 });
+        fastGetAheadBehind.mockResolvedValue({ ahead: 2, behind: 5 });
+        const updated = new Promise<GitStatus>(resolve => gitStatusManager.once('git-status-updated', (_id, status) => resolve(status)));
+        await gitStatusManager.refreshProjectAfterFetch(mockProject.path);
+        expect(await updated).toMatchObject({ state: 'diverged', behind: 5 });
+        expect(fastCheckWorkingDirectory).not.toHaveBeenCalled();
+      });
+
+      it('writes and announces nothing when the fetch moved nothing', async () => {
+        await fetchAfterScan({ ahead: 0, behind: 0 }, { ahead: 0, behind: 0 });
+        expect(mockDatabaseService.saveSessionGitStatusCache).toHaveBeenCalledTimes(1);
+        expect(fastCheckWorkingDirectory).not.toHaveBeenCalled();
+      });
+
+      it('scans everything when ahead moved, as when the base takes the Pane\'s commits', async () => {
+        const status = await fetchAfterScan({ ahead: 2, behind: 0 }, { ahead: 0, behind: 1 });
+        expect(fastCheckWorkingDirectory).toHaveBeenCalledTimes(1);
+        expect(status).toMatchObject({ state: 'behind', behind: 1, isReadyToMerge: false });
+        expect(status.totalCommits).toBeUndefined();
+        expect(status.commitAdditions).toBeUndefined();
+      });
+
+      it.each([0, 1])('scans everything when HEAD moved but ahead did not, as after an amend (behind: %i)', async behind => {
+        headNow = 'b'.repeat(40);
+        await fetchAfterScan({ ahead: 2, behind: 0 }, { ahead: 2, behind });
+        expect(fastCheckWorkingDirectory).toHaveBeenCalledTimes(1);
+      });
+
+      it('scans everything when the cached status did not come from a scan of a known commit', async () => {
+        vi.mocked(mockSessionManager.getAllSessions).mockReturnValue([partialMock<Session>(mockSession)]);
+        managerPrivates(gitStatusManager).cache[mockSession.id] = { status: { state: 'ahead', ahead: 2 }, lastChecked: 0 };
+        fastGetAheadBehind.mockResolvedValue({ ahead: 2, behind: 1 });
+        await gitStatusManager.refreshProjectAfterFetch(mockProject.path);
+        expect(fastCheckWorkingDirectory).toHaveBeenCalledTimes(1);
+      });
+
+      it('replaces a scan that was running during the fetch, which may have counted against the old base', async () => {
+        await fetchAfterScan({ ahead: 2, behind: 0 }, { ahead: 2, behind: 0 });
+        let finishOld = (_status: GitIndexStatus): void => { throw new Error('Scan not started'); };
+        fastCheckWorkingDirectory.mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }));
+        const old = managerPrivates(gitStatusManager).fetchGitStatus(mockSession.id);
+        await vi.waitFor(() => expect(fastCheckWorkingDirectory).toHaveBeenCalledTimes(1));
+        fastGetAheadBehind.mockResolvedValue({ ahead: 2, behind: 1 });
+        await gitStatusManager.refreshProjectAfterFetch(mockProject.path);
+        finishOld({ ...cleanIndexStatus, head: scanned });
+        expect(await old).toBeNull();
+        expect(fastCheckWorkingDirectory).toHaveBeenCalledTimes(2);
+        expect(gitStatusManager.getCachedStatus(mockSession.id)?.status.behind).toBe(1);
+      });
+    });
+
     it('keeps a newer working tree status when the fetch time arrives late', async () => {
       vi.mocked(mockSessionManager.getAllSessions).mockReturnValue([partialMock<Session>(mockSession)]);
       await gitStatusManager.getGitStatus(mockSession.id);
@@ -907,6 +998,63 @@ describe('GitStatusManager', () => {
         gitStatusManager.stopPolling();
         vi.useRealTimers();
       }
+    });
+
+    it('scans three Panes at a time at startup, in order, without waiting between them, and each once', async () => {
+      const order: string[] = [];
+      const finish = new Map<string, () => void>();
+      vi.mocked(mockSessionManager.getSession).mockImplementation(id => partialMock<Session>({ ...mockSession, worktreePath: '/work/' + id }));
+      fastCheckWorkingDirectory.mockImplementation(cwd => new Promise(resolve => {
+        order.push(cwd.slice(6));
+        finish.set(cwd.slice(6), () => resolve(cleanIndexStatus));
+      }));
+      vi.useFakeTimers();
+      try {
+        for (const id of ['1', '2', '3', '4', '5']) await gitStatusManager.queueInitialLoad(id);
+        // Asked again while queued and while running: no second scan.
+        await gitStatusManager.queueInitialLoad('1');
+        await gitStatusManager.queueInitialLoad('5');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(order).toEqual(['1', '2', '3']);
+        finish.get('2')?.();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(order).toEqual(['1', '2', '3', '4']);
+        for (const id of ['1', '3', '4']) finish.get(id)?.();
+        await vi.advanceTimersByTimeAsync(0);
+        finish.get('5')?.();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(order).toEqual(['1', '2', '3', '4', '5']);
+        expect(gitStatusManager.getCachedStatus('5')?.status.state).toBe('clean');
+      } finally {
+        gitStatusManager.stopPolling();
+        vi.useRealTimers();
+      }
+    });
+
+    it('looks up each repository\'s PRs once, when its last startup scan ends, even if that scan fails', async () => {
+      const finish = new Map<string, () => void>();
+      vi.mocked(mockSessionManager.getProjectForSession).mockImplementation(id => partialMock<NonNullable<ReturnType<SessionManager['getProjectForSession']>>>({ ...mockProject, path: id.startsWith('a') ? '/a' : '/b' }));
+      vi.mocked(mockSessionManager.getSession).mockImplementation(id => partialMock<Session>({ ...mockSession, worktreePath: '/work/' + id }));
+      fastCheckWorkingDirectory.mockImplementation(cwd => new Promise((resolve, reject) => {
+        finish.set(cwd.slice(6), () => cwd.endsWith('fails') ? reject(new Error('git broke')) : resolve(cleanIndexStatus));
+      }));
+      fastGetAheadBehind.mockResolvedValue({ ahead: 1, behind: 0 });
+      const lookups = vi.spyOn(gitStatusManager, 'lookupPrsForPanes').mockResolvedValue(new Map());
+      const settle = () => new Promise(resolve => setImmediate(resolve));
+      for (const id of ['a1', 'b1', 'a2', 'a-fails']) await gitStatusManager.queueInitialLoad(id);
+      await settle();
+      finish.get('a2')?.();
+      await settle();
+      finish.get('b1')?.();
+      await settle();
+      expect(lookups.mock.calls).toEqual([[['b1']]]);
+      finish.get('a1')?.();
+      await settle();
+      expect(lookups).toHaveBeenCalledTimes(1);
+      finish.get('a-fails')?.();
+      await settle();
+      expect(lookups.mock.calls).toEqual([[['b1']], [['a2', 'a1']]]);
+      gitStatusManager.stopPolling();
     });
 
     it('returns discovery failures without caching them as misses', async () => {
