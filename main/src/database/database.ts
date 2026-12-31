@@ -5191,17 +5191,15 @@ export class DatabaseService {
   // Panel rows never carry terminal bytes (see panel_buffers), so one query
   // serves both startup summaries and full restoration reads.
   /**
-   * Each terminal tab's pause mark (its JSON, or null when running), read with one indexed query
-   * instead of parsing every tab's state. The given Panes' tabs, else every Pane's.
+   * The pause mark of each terminal tab in the given Panes (its JSON, or null when running), read
+   * with one indexed query instead of parsing every tab's state.
    */
-  getTerminalPauseMarks(sessionIds?: readonly string[]): Array<{ session_id: string; paused: string | null }> {
+  getTerminalPauseMarks(sessionIds: readonly string[]): Array<{ session_id: string; paused: string | null }> {
     // json_valid keeps one tab with unreadable state from failing every Pane read.
     const columns = "SELECT session_id, CASE WHEN json_valid(state) THEN json_extract(state, '$.customState.paused') END AS paused";
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    return (sessionIds === undefined
-      ? this.db.prepare(`${columns} FROM tool_panels WHERE type = 'terminal'`).all()
-      // `+type` keeps the planner off the type index, which would read every terminal tab ever created.
-      : this.fixed(`${columns} FROM tool_panels WHERE session_id IN (SELECT value FROM json_each(?)) AND +type = 'terminal'`).all(JSON.stringify(sessionIds))) as Array<{ session_id: string; paused: string | null }>;
+    // `+type` keeps the planner off the type index, which would read every terminal tab ever created.
+    return this.fixed(`${columns} FROM tool_panels WHERE session_id IN (SELECT value FROM json_each(?)) AND +type = 'terminal'`).all(JSON.stringify(sessionIds)) as Array<{ session_id: string; paused: string | null }>;
   }
 
   /** These tabs' types and Panes, for hot reads that need nothing else (the Session row's activity). */
