@@ -90,8 +90,8 @@ const box = ({ working = false, phase = 'idle' }: { working?: boolean; phase?: '
     cancel: () => void phone.did.push('cancel'), finish: (send?: boolean) => void phone.did.push(send ? 'send words' : 'keep words'),
   };
   return createElement(ChatTabComposer, {
-    agent: 'Claude', placeholder: '', disabled: false, pending: false, working, canStop: true, canAttach: true, canConfigure: true, marks: [], voice,
-    onDraft: () => undefined, onCaret: () => undefined, onAttach: () => undefined, onRemoveImage: () => undefined, onSettings: () => undefined, onSubmit: () => void phone.did.push('send'), onSetupVoice: () => undefined,
+    agent: 'Claude', placeholder: '', disabled: false, pending: false, working, canStop: true, canConfigure: true, marks: [], voice,
+    onDraft: () => undefined, onCaret: () => undefined, onAttach: () => undefined, onRemoveAttachment: () => undefined, onSettings: () => undefined, onSubmit: () => void phone.did.push('send'), onSetupVoice: () => undefined,
     onStop: () => void phone.did.push('stop'), onVoiceOptions: () => void phone.did.push('voice options'),
   });
 };

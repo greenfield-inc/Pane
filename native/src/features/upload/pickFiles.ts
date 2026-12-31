@@ -4,6 +4,7 @@ import * as ImagePicker from 'expo-image-picker';
 
 import type { UploadFile } from '@shared/chunkedUpload';
 import { bytesToBase64 } from '@shared/utils/base64';
+import { extensionForType } from '@shared/utils/documentFile';
 
 import { CHAT_IMAGE_TYPES } from '../chatTab/chatComposer';
 
@@ -20,7 +21,7 @@ export async function pickFiles(source: AttachSource): Promise<PickedFile[]> {
   if (source === 'files') {
     const picked = await File.pickFileAsync({ multipleFiles: true });
     if (picked.canceled) return [];
-    return picked.result.map(file => toPickedFile(file.uri, file.name, file.type || 'application/octet-stream'));
+    return picked.result.map((file, index) => toPickedFile(file.uri, pickedName(file, index), file.type || 'application/octet-stream'));
   }
   if (source === 'camera') {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
@@ -28,24 +29,36 @@ export async function pickFiles(source: AttachSource): Promise<PickedFile[]> {
   }
   const result = source === 'camera'
     ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1 })
-    : await ImagePicker.launchImageLibraryAsync(libraryOptions(['images', 'videos']));
+    : await ImagePicker.launchImageLibraryAsync(LIBRARY_OPTIONS);
   if (result.canceled) return [];
   return (await readablePhotos(result.assets)).map(assetFile);
 }
 
-/** The photo library picker as both pickers open it: several at once, each as stored. */
-export function libraryOptions(mediaTypes: ImagePicker.MediaType[]): ImagePicker.ImagePickerOptions {
-  return {
-    mediaTypes,
-    quality: 1,
-    allowsMultipleSelection: true,
-    selectionLimit: 0,
-    // The stored file. 'Compatible' makes iOS re-encode an iPhone's HEVC video to H.264
-    // before the picker returns, which takes minutes with nothing on screen.
-    // Photos it would have made JPEG go through readablePhotos instead.
-    preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
-  };
+/**
+ * What a picked file is called. Android gives an address, not a name: it can end in the file's path
+ * (`primary:Documents/report.pdf`) or in a bare number (`msf:1000000033`). One without a file name is
+ * called by its place in the pick and its type. Expo tells the name another app shows only by writing
+ * a file under it, which would let that app choose where on the phone it lands.
+ */
+function pickedName(file: File, index: number): string {
+  if (!file.uri.startsWith('content://')) return file.name;
+  const name = file.name.slice(file.name.lastIndexOf(':') + 1);
+  if (/.\.[a-z0-9]{1,10}$/iu.test(name)) return name;
+  const extension = extensionForType(file.type);
+  return `file-${index + 1}${extension ? `.${extension}` : ''}`;
 }
+
+/** Photos and videos, several at once, each as stored. */
+const LIBRARY_OPTIONS: ImagePicker.ImagePickerOptions = {
+  mediaTypes: ['images', 'videos'],
+  quality: 1,
+  allowsMultipleSelection: true,
+  selectionLimit: 0,
+  // The stored file. 'Compatible' makes iOS re-encode an iPhone's HEVC video to H.264
+  // before the picker returns, which takes minutes with nothing on screen.
+  // Photos it would have made JPEG go through readablePhotos instead.
+  preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
+};
 
 // Image formats agents and the chat read as they are.
 const READABLE_IMAGE_TYPES = new Set<string>(CHAT_IMAGE_TYPES);
@@ -54,7 +67,7 @@ const READABLE_IMAGE_TYPES = new Set<string>(CHAT_IMAGE_TYPES);
  * The picked assets, with each photo stored in a format agents can't read (HEIC, ProRAW, TIFF)
  * as a JPEG. One at a time: a full-size photo takes about 50 MB to decode.
  */
-export async function readablePhotos(assets: ImagePicker.ImagePickerAsset[]): Promise<ImagePicker.ImagePickerAsset[]> {
+async function readablePhotos(assets: ImagePicker.ImagePickerAsset[]): Promise<ImagePicker.ImagePickerAsset[]> {
   const readable: ImagePicker.ImagePickerAsset[] = [];
   for (const asset of assets) {
     const mimeType = asset.mimeType?.toLowerCase();
@@ -82,7 +95,7 @@ export async function readablePhotos(assets: ImagePicker.ImagePickerAsset[]): Pr
 }
 
 /** A photo or video from the library or camera, ready to upload. */
-export function assetFile(asset: ImagePicker.ImagePickerAsset): PickedFile {
+function assetFile(asset: ImagePicker.ImagePickerAsset): PickedFile {
   return toPickedFile(
     asset.uri,
     asset.fileName ?? defaultName(asset.uri, asset.type),
