@@ -64,6 +64,8 @@ test('remote browser loads host HTML, assets and linked pages through the remote
     await page.screenshot({ path: testInfo.outputPath('remote-client-rendered.png') });
     await guest('document.querySelector("a").click()');
     await expect.poll(() => guest('document.body.innerText')).toContain('Sibling navigation works');
+    // This page has a dark rule and no color-scheme: Pane gives it one, from another computer too.
+    expect(await guest('getComputedStyle(document.documentElement).colorScheme')).toBe('light dark');
     await guest('document.querySelector("a").click()');
     await expect.poll(() => guest('document.body.innerText')).toContain('Rendered from the host');
     await guest(`location.href = ${JSON.stringify(externalUrl)}`);
