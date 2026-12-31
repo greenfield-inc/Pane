@@ -88,10 +88,13 @@ const BUNDLED_PRICES: ModelPrice[] = [
 
 let livePrices: ModelPrice[] = [];
 let livePricingSource: string | null = null;
+/** Prices found since the live table last changed: a report asks for the same few models once per row. */
+const foundPrices = new Map<string, ModelPrice | null>();
 
 export function setLivePrices(prices: ModelPrice[], source: string | null): void {
   livePrices = prices;
   livePricingSource = source;
+  foundPrices.clear();
 }
 
 export function getPricingSource(): string {
@@ -139,7 +142,12 @@ function findInTables(model: string, ...tables: Array<readonly ModelPrice[]>): M
  * table unless only the bundled table has the more specific id.
  */
 export function findModelPrice(model: string): ModelPrice | null {
-  return findInTables(model, livePrices, BUNDLED_PRICES);
+  let price = foundPrices.get(model);
+  if (price === undefined) {
+    price = findInTables(model, livePrices, BUNDLED_PRICES);
+    foundPrices.set(model, price);
+  }
+  return price;
 }
 
 /** The bundled price alone, for filling in what a live price leaves out. */
