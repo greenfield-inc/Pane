@@ -29,7 +29,7 @@ Canonical repo: `greenfield-inc/Pane` (`dcouple/Pane` redirects to it).
 - Dependencies changed: run `pnpm run generate-notices` and commit `NOTICES`.
   Don't change build targets without discussion.
 - Keep the npm and Python `runpane`, `contracts/runpane/contract.json` and the
-  Liveness Contract in `skillCacheManager.ts` aligned.
+  wait rules in the bundled `pane-orchestration` guide aligned.
 - The full terminal refresh on panel activation is load-bearing: read the
   comment above `TerminalPanel` (`frontend/src/components/panels/TerminalPanel.tsx`)
   first, and keep refits hidden behind its loading overlay (`isRefreshing`).

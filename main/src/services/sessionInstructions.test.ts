@@ -191,7 +191,7 @@ describe('A Session orchestrator\'s instructions (AGENTS.md)', () => {
       prepareSessionWorkspace(SESSION, undefined, record(extra));
       const text = await agents();
       expect(text).toContain('Whatever your profile, use');
-      expect(text).toContain('read its "Asking the person in Pane" section before your first approval card and its "Keep the Session tidy" section before your first cleanup');
+      expect(text).toContain('read its "Asking the person in Pane" and "What waits on the person: Approvals" sections before you post, relay or act on an approval, and its "Keep the Session tidy" section before your first cleanup');
       expect(text).toContain("so don't dispatch work to Panes or tabs. Tell the person");
       expect(text).not.toContain('The full guide is');
       // Once the guide is back, so is the usual text.

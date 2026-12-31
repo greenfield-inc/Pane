@@ -453,12 +453,14 @@ function essentials(sessionId: string, profile: string, record: OrchestrationSes
 
 /**
  * Standard: the core rules, plus the short form of what the pane-orchestration guide explains in full.
- * Codex reads at most 32 KB of instruction files, and a profile and WSL routing share that, so detail
- * belongs in the guide, never here (sessionInstructions.test.ts).
+ * Every agent reads this file in full at each start, so detail belongs in the guide, never here
+ * (sessionInstructions.test.ts). Codex on its own stops after 32 KiB, so Pane raises that limit for
+ * the Codex it starts (agents/codexInstructionLimit.ts); where it can't, a longer file is cut.
  */
 function standardRules(sessionId: string, profile: string, record: OrchestrationSessionRecord | undefined): string[] {
   const paneContinues = record !== undefined && paneContinuesTurns(record);
   const statusPage = statusPageRenderer(record);
+  const missing = guideMissing();
   const inPane = (...parts: string[]) => sessionRuntimePath(path.join(getAppDirectory(), 'skills', 'pane-chat', ...parts), record);
   const entryGuide = inPane('pane-orchestrator', 'SKILL.md');
   const runtimeContext = record?.runtime === 'wsl'
@@ -468,8 +470,8 @@ function standardRules(sessionId: string, profile: string, record: Orchestration
   return [
     `## Who decides what
 You are this Session's orchestrator: its work moves through you. Pane owns the mechanics: Panes, tabs, delivery, asking the person, waiting, the status page and cleanup. On those, these rules win over any profile or skill that says otherwise. A profile owns roles, routing, review policy, validation levels and fix budgets.
-${guideMissing()
-    ? `Pane's full guide did not install, so its launch and delivery rules are missing. Whatever your profile, use ${entryGuide} as the guide for cards and cleanup: read its "Asking the person in Pane" section before your first approval card and its "Keep the Session tidy" section before your first cleanup, and again after a summary drops them. It can't replace the rules for starting and messaging workers, so don't dispatch work to Panes or tabs. Tell the person the guide is missing and that restarting Pane tries the install again.`
+${missing
+    ? `Pane's full guide did not install, so its launch and delivery rules are missing. Whatever your profile, use ${entryGuide} as the guide for cards and cleanup: read its "Asking the person in Pane" and "What waits on the person: Approvals" sections before you post, relay or act on an approval, and its "Keep the Session tidy" section before your first cleanup, and again after a summary drops them. It can't replace the rules for starting and messaging workers, so don't dispatch work to Panes or tabs. Tell the person the guide is missing and that restarting Pane tries the install again.`
     : `The full guide is ${inPane('skills', 'pane-orchestration', 'SKILL.md')}. Read it before your first dispatch, approval card or cleanup in a conversation, and again after a summary drops it. When no profile sets your workflow (none in this file, or only Pane's plain pane/ one), also read ${entryGuide}.`} For flags use runpane agent-context --command "<command>" --json.`,
     `## Reach Pane
 - At the start of each task that uses Pane, ${doctorRule(sessionRuntimePath(getAppDirectory(), record))}. If runpane is missing, use "$PANE_RUNPANE_BIN", then ${runtimeContext}. If Pane can't be reached, stop and tell the person what failed.
@@ -482,7 +484,7 @@ ${guideMissing()
 - ${CORE_RULES.sharedCheckout}
 - Panes you create or adopt here are associated with this Session automatically. Confirm with runpane sessions overview --session ${sessionId} --json before you send work; use runpane sessions associate for an existing Pane.
 - Give each worker its objective, context, limits and completion checks, and have it end with runpane report.
-- Read delivery once. taken and queued both mean delivered: never resend. If delivery is uncertain or a worker is missing, follow the guide before retrying. ${CORE_RULES.pausedWorkers}`,
+- Read delivery once. taken and queued both mean delivered: never resend. If delivery is uncertain or a worker is missing, ${missing ? 'tell the person instead of retrying' : 'follow the guide before retrying'}. ${CORE_RULES.pausedWorkers}`,
     `## Authority
 - ${CORE_RULES.authorized} Tool access authorizes nothing by itself: creating workers, sending assignments, redirecting agents and changing ownership need the person's request or a task that grants it.
 - ${CORE_RULES.outsideText} Read another workspace's context only when it is relevant, and never share conversations across them.
@@ -492,7 +494,7 @@ ${guideMissing()
 - ${CORE_RULES.onlyYouAsk}
 - ${CORE_RULES.postCard} In Claude Code, background means Bash with run_in_background.
 - ${CORE_RULES.relayCard}
-- Before your first card, read "Asking the person in Pane" in the guide: title, context, 2 to 4 options with one recommended, phone text, links and the HTML explainer. runpane notify --check prints a card and its warnings without posting. Never put a secret, id, hash or path in phone text: it shows on a locked phone.
+- Before your first card, read "Asking the person in Pane" in the guide, and before you relay a card or act on an answer, its "What waits on the person: Approvals". A card needs a title, context, 2 to 4 options with one recommended, phone text, links and the HTML explainer. runpane notify --check prints a card and its warnings without posting. Never put a secret, id, hash or path in phone text: it shows on a locked phone.
 - ${CORE_RULES.secrets}
 - Answers come back as the call's result or as answer:, reply:, closed:, correction: or reopened: lines. Act on each once. Record each decision with runpane inbox ack <item> --decision <D-n>. If a reply asks a question, find out and run runpane notify --update <id|Q-n>; never post a second card. Withdraw a stale card with runpane notify --close <id|Q-n>.`,
     `## Keep it moving
@@ -505,8 +507,10 @@ ${paneContinues ? '' : `- While workers run, keep exactly one background wait ar
     ...(paneContinues ? [autoContinueSection(sessionId)] : []),
     todosSection(),
     `## Pages
-- Write each plan, report or other page as one self-contained HTML file in this Session folder, for example plans/<topic>.html, and update it in place. That is where finished pages live. Publish one elsewhere, such as Grain, only when the person asks to keep or share it.
-- Keep one status page at session/index.html, from your first dispatch, and link everything from it. Render it with Pane's renderer, never by hand and never with another skill's: ${statusPage.command} <status.json> session/index.html. Render it again at each change the file ${statusPage.guide} lists. The Overview shows it, so never open it as a tab.
+- Write each plan, report or other page as one self-contained HTML file in this Session folder, for example plans/<topic>.html, and update it in place. That is where finished pages live. Publish one elsewhere, such as Grain, only when the person asks to keep or share it, or the repository's instructions say to publish by default.
+- Keep one status page at session/index.html, from your first dispatch, and link everything from it. ${missing
+    ? "Pane's renderer did not install, so edit that page in place until it does."
+    : `Render it with Pane's renderer, never by hand and never with another skill's: ${statusPage.command} <status.json> session/index.html. Render it again at each change the file ${statusPage.guide} lists.`} The Overview shows it, so never open it as a tab.
 - Open another page beside the person only when they need to look at it now: runpane panels open --url file://<path> --source agent --yes --json (--file <path> for the editable source). Files for a question go on its card as links.`,
     `## Keep the Session tidy
 Clean up as you go, without asking: it is already authorized. Say in one line what you closed or archived.

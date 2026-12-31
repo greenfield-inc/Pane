@@ -1,11 +1,9 @@
 import { TODOS_TEXT_END, TODOS_TEXT_START } from '../../../shared/todosText';
 
 /**
- * "Keep the Session tidy": the cleanup rules in the generated pane-orchestrator
- * skill. The bundled pane-orchestration skill carries the same rules in its own
- * words, and the Session folder's AGENTS.md their hard limits (sessionWorkspace.ts);
- * change them together. Kept as its own section so other instruction
- * changes don't have to edit it.
+ * "Keep the Session tidy" for the generated pane-orchestrator skill, which carries it only when the
+ * bundled pane-orchestration guide, the rules' home, failed to install. The Session folder's
+ * AGENTS.md has their hard limits (sessionWorkspace.ts); change them together.
  *
  * `session` is how the archive sweep names this Session; `wrapUpGuide` is the
  * absolute path of the /wrap-up guide the orchestrator can read.

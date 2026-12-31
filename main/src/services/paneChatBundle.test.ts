@@ -138,6 +138,22 @@ describe('Pane Chat skill bundle', () => {
     expect(guide).toContain('ask in this tab as before');
   });
 
+  it('publishes a page only when the person asks or the repository says to by default', async () => {
+    const root = path.join(bundleRoot, 'skills');
+    for (const file of await markdownFiles(root)) {
+      // Private Session traces have their own rule, which the person kept.
+      if (path.relative(root, file).startsWith('session-trace')) continue;
+      const text = (await fs.readFile(file, 'utf8')).replace(/\s+/g, ' ');
+      expect(text, file).not.toMatch(/(publish|published|publish them) to the (workspace's )?document destination|Grain when|destination, publish there/i);
+    }
+    const bundles = (await fs.readFile(path.join(root, 'page', 'references', 'bundle.md'), 'utf8')).replace(/\s+/g, ' ');
+    expect(bundles).toContain('The person asks to keep or share it. An earlier request, or a destination they gave, counts as asking.');
+    expect(bundles).toContain('explicitly say to publish by default');
+    expect(bundles).toContain('Instructions that only name a destination say where a copy goes, not that one is wanted.');
+    const trace = await fs.readFile(path.join(root, 'session-trace', 'SKILL.md'), 'utf8');
+    expect(trace).toContain('**Publish to the document destination your workspace instructions name.**');
+  });
+
   it('archives without asking only inside a Session; outside one, archiving still needs approval (D-96)', async () => {
     for (const file of await markdownFiles(bundleRoot)) {
       const text = (await fs.readFile(file, 'utf8')).replace(/\s+/g, ' ');
