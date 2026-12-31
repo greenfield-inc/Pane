@@ -1258,7 +1258,7 @@ export function registerGitHandlers(
         output: result.output
       });
 
-      recordProjectFetch(ctx.project.path);
+      recordProjectFetch(ctx.project.path, true);
       // Refresh git status after fetch (may show new commits behind)
       refreshGitStatusNow(sessionId);
 

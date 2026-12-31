@@ -6,8 +6,10 @@
 // versions (no build needed) and runs them with real git on two identical
 // temporary repositories whose remote is on the same disk. Rounds alternate
 // which version goes first. Reports the wait Pane adds after git has finished,
-// the total time until the handler answers (when the buttons come back), and
-// when the new status is published. Both versions must publish the same status.
+// the time to the handler reply (the answer to the window's request), and the
+// time to the manager event (GitStatusManager emits the new status). Neither
+// includes drawing in the window. A fetch also refreshes the project's Panes
+// through onFetch, as in the app. Both versions must publish the same status.
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
@@ -53,6 +55,7 @@ const loadVersion = source => load({
     contents: `export { registerGitHandlers } from './ipc/git';
       export { GitStatusManager } from './services/gitStatusManager';
       export { WorktreeManager } from './services/worktreeManager';
+      export { onFetch } from './services/worktreeBaseRefresh';
       export { CommandRunner } from './utils/commandRunner';
       export { PaneCommandRegistry } from './daemon/commandRegistry';`,
   },
@@ -101,6 +104,8 @@ function createPane(version, dir) {
     };
   }
   const gitStatusManager = new version.GitStatusManager(sessionManager, worktreeManager, {});
+  // As main/src/daemon/bootstrap.ts does.
+  version.onFetch(projectPath => void gitStatusManager.refreshProjectAfterFetch(projectPath));
   const registry = new version.PaneCommandRegistry();
   version.registerGitHandlers({ handle() {} }, { sessionManager, worktreeManager, gitStatusManager, gitDiffManager: {}, configManager: { getConfig: () => ({}) } }, registry);
 
@@ -125,7 +130,7 @@ function createPane(version, dir) {
       if (!answer.success) throw new Error(`${name} failed: ${answer.error}`);
       const { status, at } = await published;
       const { lastChecked: _checked, lastFetchedAt: _fetched, ...comparable } = status;
-      return { times: { 'wait after git': answered - gitFinished, 'total to answer': answered - start, 'status published': at - start }, status: comparable };
+      return { times: { 'wait after git': answered - gitFinished, 'handler reply': answered - start, 'manager event': at - start }, status: comparable };
     },
   };
 }
