@@ -5,6 +5,13 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceJournal } from './workspaceJournal';
 
+/** What a journal must hold after each step, kept in memory by the random test. */
+interface JournalModel {
+  entries: Array<[gen: number, reason: string]>;
+  generation: number;
+  github: { head?: number };
+}
+
 describe('durable PR event delivery', () => {
   it('keeps the old baseline and cursor on rename failure, then publishes a readable snapshot before waking', async () => {
     const directory = mkdtempSync(path.join(tmpdir(), 'pane-journal-'));
@@ -126,7 +133,7 @@ describe('append log', () => {
     filePath = path.join(directory, 'journal.json');
     logPath = `${filePath}.log`;
   });
-  afterEach(() => { vi.restoreAllMocks(); rmSync(directory, { recursive: true, force: true }); });
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(directory, { recursive: true, force: true }); });
 
   const append = (journal: WorkspaceJournal, ...reasons: string[]) => {
     for (const reason of reasons) journal.appendPaneEntry('worker', { kind: 'agent.busy', source: 'agent', reason });
@@ -161,11 +168,28 @@ describe('append log', () => {
     expect(saved()).toEqual([[1, 'a'], [2, 'b'], [3, 'c'], [4, 'd']]);
   });
 
-  it('stops at a gap in the log', () => {
+  it.each<[string, (lines: string[]) => string[]]>([
+    ['is not JSON', ([b, c, d]) => [b, c.slice(1), d]],
+    ['has no entry', ([b, c, d]) => [b, c.replace('"entry"', '"entrx"'), d]],
+    ['has a broken entry', ([b, c, d]) => [b, c.replace('"at"', '"xt"'), d]],
+    ['has a changed number', ([b, c, d]) => [b, c.replace('"gen":3', '"gen":7'), d]],
+    ['lost its line break', ([b, c, d]) => [b, c + d]],
+    ['is missing', ([b, , d]) => [b, d]],
+  ])('fails the load and keeps both files when a complete log line %s', (_, damage) => {
     append(new WorkspaceJournal({ filePath }), 'a', 'b', 'c', 'd');
-    const lines = fs.readFileSync(logPath, 'utf8').split('\n');
-    fs.writeFileSync(logPath, [lines[0], ...lines.slice(2)].join('\n'));
-    expect(saved()).toEqual([[1, 'a'], [2, 'b']]);
+    const [b, c, d] = fs.readFileSync(logPath, 'utf8').split('\n');
+    const damaged = `${damage([b, c, d]).join('\n')}\n`;
+    fs.writeFileSync(logPath, damaged);
+    const snapshot = fs.readFileSync(filePath, 'utf8');
+    for (const setting of ['1', '0']) {
+      vi.stubEnv('PANE_JOURNAL_APPEND_LOG', setting);
+      expect(() => new WorkspaceJournal({ filePath })).toThrow(expect.objectContaining({
+        code: 'ERR_WATCH_JOURNAL_READ',
+        next: expect.stringMatching(/workspace-journal\.json and workspace-journal\.json\.log/),
+      }));
+      expect(fs.readFileSync(logPath, 'utf8')).toBe(damaged);
+      expect(fs.readFileSync(filePath, 'utf8')).toBe(snapshot);
+    }
   });
 
   it('does not repeat entries when a crash leaves the log beside a newer snapshot', () => {
@@ -254,6 +278,139 @@ describe('append log', () => {
     fs.writeFileSync(logPath, log.replace('agent.busy', 'pane.unheard-of'));
     expect(() => new WorkspaceJournal({ filePath })).toThrow(/watch journal could not be read/);
   });
+
+  describe('with PANE_JOURNAL_APPEND_LOG=0', () => {
+    /** What a build that reads only the snapshot sees. */
+    const snapshotReasons = () => JSON.parse(fs.readFileSync(filePath, 'utf8')).entries.map((entry: { reason: string }) => entry.reason);
+
+    it('writes a full snapshot for every entry and never creates a log', () => {
+      vi.stubEnv('PANE_JOURNAL_APPEND_LOG', '0');
+      const journal = new WorkspaceJournal({ filePath });
+      for (const [index, reason] of ['a', 'b', 'c'].entries()) {
+        append(journal, reason);
+        expect(snapshotReasons()).toEqual(['a', 'b', 'c'].slice(0, index + 1));
+        expect(fs.existsSync(logPath)).toBe(false);
+      }
+    });
+
+    it('folds a log left by a crash into the snapshot at startup', () => {
+      append(new WorkspaceJournal({ filePath }), 'a', 'b', 'c');
+      expect(snapshotReasons()).toEqual(['a']);
+      vi.stubEnv('PANE_JOURNAL_APPEND_LOG', '0');
+      const journal = new WorkspaceJournal({ filePath });
+      expect(snapshotReasons()).toEqual(['a', 'b', 'c']);
+      expect(fs.existsSync(logPath)).toBe(false);
+      append(journal, 'd');
+      expect(snapshotReasons()).toEqual(['a', 'b', 'c', 'd']);
+      expect(fs.existsSync(logPath)).toBe(false);
+    });
+
+    it('still starts with every entry when the startup snapshot fails, and folds the log on the next entry', () => {
+      append(new WorkspaceJournal({ filePath }), 'a', 'b');
+      vi.stubEnv('PANE_JOURNAL_APPEND_LOG', '0');
+      vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('disk failure'); });
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const journal = new WorkspaceJournal({ filePath });
+      expect(journal.generation).toBe(2);
+      expect(fs.existsSync(logPath)).toBe(true);
+      append(journal, 'c');
+      expect(snapshotReasons()).toEqual(['a', 'b', 'c']);
+      expect(fs.existsSync(logPath)).toBe(false);
+    });
+  });
+
+  it.each([1, 2])('matches an in-memory model through 250 random saves, failures, crashes and restarts (seed %i)', seed => {
+    let state = seed;
+    // mulberry32: the same seed replays the same steps.
+    const random = () => {
+      state = (state + 0x6D2B79F5) | 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const below = (limit: number) => Math.floor(random() * limit);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const capacity = 40;
+    const model: JournalModel = { entries: [], generation: 0, github: {} };
+    const accept = (...reasons: string[]) => {
+      for (const reason of reasons) model.entries.push([++model.generation, reason]);
+      model.entries.splice(0, model.entries.length - capacity);
+    };
+    const entriesOf = (journal: WorkspaceJournal) => journal.readAfter(0, {}, 9999).entries.map(entry => [entry.gen, entry.reason]);
+    /** Every write fails; an append leaves part of its line behind. */
+    const withFailingDisk = (run: () => void) => {
+      const cut = random();
+      const appendFile = vi.spyOn(fs, 'appendFileSync').mockImplementation((file, data) => {
+        const line = String(data);
+        fs.writeFileSync(file, line.slice(0, Math.floor(cut * line.length)), { flag: 'a' });
+        throw new Error('disk full');
+      });
+      const rename = vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw new Error('disk full'); });
+      try { run(); } finally { appendFile.mockRestore(); rename.mockRestore(); }
+    };
+
+    let appendLog = true;
+    let delivered: Array<[number, string | undefined]> = [];
+    const open = () => {
+      vi.stubEnv('PANE_JOURNAL_APPEND_LOG', appendLog ? undefined : '0');
+      const opened = new WorkspaceJournal({ filePath, capacity });
+      delivered = [];
+      opened.subscribe(entry => delivered.push([entry.gen, entry.reason]));
+      return opened;
+    };
+    let journal = open();
+    const ran = new Map<string, number>();
+
+    for (let step = 0; step < 250; step += 1) {
+      const reason = `s${step}`;
+      const from = model.generation;
+      delivered.length = 0;
+      const steps: Array<[weight: number, name: string, run: () => void]> = [
+        [55, 'append', () => { append(journal, reason); accept(reason); }],
+        [8, 'failed append', () => withFailingDisk(() => expect(() => append(journal, reason)).toThrow('disk full'))],
+        [6, 'commit', () => {
+          const reasons = Array.from({ length: below(3) }, (_, index) => `${reason}-${index}`);
+          journal.commitGithubState({ head: step }, reasons.map(value => ({ paneId: 'worker', kind: 'agent.busy', source: 'agent', reason: value })));
+          accept(...reasons);
+          model.github = { head: step };
+        }],
+        [4, 'failed commit', () => withFailingDisk(() => {
+          expect(() => journal.commitGithubState({ head: step }, [{ paneId: 'worker', kind: 'agent.busy', source: 'agent', reason }])).toThrow('disk full');
+        })],
+        [4, 'log removal fails', () => {
+          const remove = vi.spyOn(fs, 'rmSync').mockImplementation(() => { throw new Error('locked'); });
+          try { append(journal, reason); } finally { remove.mockRestore(); }
+          accept(reason);
+        }],
+        [7, 'crash', () => { journal = open(); }],
+        [6, 'crash during an append', () => {
+          const line = JSON.stringify({ epoch: journal.epoch, entry: { gen: model.generation + 1, at: '2026-01-01T00:00:00.000Z', paneId: 'worker', paneName: 'worker', kind: 'agent.busy', source: 'agent', reason } });
+          fs.appendFileSync(logPath, line.slice(0, 1 + below(line.length)));
+          journal = open();
+        }],
+        [4, 'quit', () => { journal.dispose(); journal = open(); }],
+        [3, 'quit on a failing disk', () => { withFailingDisk(() => journal.dispose()); journal = open(); }],
+        [3, 'crash, then switch the setting', () => { appendLog = !appendLog; journal = open(); }],
+      ];
+      let pick = below(steps.reduce((sum, [weight]) => sum + weight, 0));
+      const [, name, run] = steps.find(([weight]) => (pick -= weight) < 0)!;
+      run();
+      ran.set(name, (ran.get(name) ?? 0) + 1);
+
+      const at = `seed ${seed}, step ${step}: ${name}`;
+      expect(entriesOf(journal), at).toEqual(model.entries);
+      // Watchers hear each saved entry once and never one that failed.
+      expect(delivered, at).toEqual(model.entries.filter(([gen]) => gen > from));
+      if (!appendLog) expect(fs.existsSync(logPath), at).toBe(false);
+      // A crash right now loses nothing. Opened with the log on, a journal only reads.
+      vi.stubEnv('PANE_JOURNAL_APPEND_LOG', undefined);
+      const reloaded = new WorkspaceJournal({ filePath, capacity });
+      expect([entriesOf(reloaded), reloaded.generation, reloaded.githubState], at).toEqual([model.entries, model.generation, model.github]);
+    }
+    expect(ran.size).toBe(10);
+  }, 60_000);
 });
 
 it('counts meaningful activity even when output filters hide it', () => {

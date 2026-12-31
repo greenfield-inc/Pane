@@ -2459,7 +2459,11 @@ runpane watch --pane <pane-id> --until-event --json
 ```
 
 Session membership changes need no re-arm. Named cursors survive daemon
-restarts; the journal and PR baselines are saved together. RESET/DROPPED mean
+restarts; the journal and PR baselines are saved together in Pane's data folder,
+as `workspace-journal.json` and the entries added since, in
+`workspace-journal.json.log`. Starting Pane with `PANE_JOURNAL_APPEND_LOG=0`
+folds that log into the journal and saves without one, so an older Pane can read
+every entry. RESET/DROPPED mean
 refresh the overview; replayed baseline entries never mean a new READY.
 `--until-event` waits for REPORT, BLOCKED, EXIT or GONE by default and exits 0
 when one arrives, immediately without follow settling or batching. A harness

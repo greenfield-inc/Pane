@@ -228,9 +228,11 @@ export class WorkspaceJournal implements PaneEventSink {
   private loggedEntries = 0;
   /**
    * The next append must write a full snapshot, because the log may be missing its snapshot or end
-   * in a half-written line, and replay stops at the first line it cannot read.
+   * in a half-written line, which another append would turn into a damaged one.
    */
   private needsFullSnapshot = true;
+  /** `PANE_JOURNAL_APPEND_LOG=0` saves every entry as a full snapshot, the only file older builds read. */
+  private readonly appendLog = process.env.PANE_JOURNAL_APPEND_LOG !== '0';
 
   constructor(options: WorkspaceJournalOptions = {}) {
     this.filePath = options.filePath;
@@ -254,25 +256,35 @@ export class WorkspaceJournal implements PaneEventSink {
         this.replayLog(`${this.filePath}.log`);
         this.ring.splice(0, this.ring.length - this.capacity);
       } catch {
-        throw new PaneError('ERR_WATCH_JOURNAL_READ', 'The saved watch journal could not be read. Watching did not start.', 'Restore workspace-journal.json from backup, or move it aside to explicitly reset watch cursors.');
+        throw new PaneError('ERR_WATCH_JOURNAL_READ', 'The saved watch journal could not be read. Watching did not start.', 'Restore workspace-journal.json and workspace-journal.json.log from the same backup, or move both aside to explicitly reset watch cursors.');
+      }
+    }
+    if (this.filePath && !this.appendLog && fs.existsSync(`${this.filePath}.log`)) {
+      try {
+        this.persist(this.ring, this.nextGeneration);
+      } catch (error) {
+        // The log still holds these entries, and the next one saved writes the snapshot again.
+        console.error('[WorkspaceJournal] The journal log could not be folded into a snapshot:', error);
       }
     }
   }
 
   /**
-   * Adds the entries logged after the snapshot, up to the first torn line or gap. A log that does
-   * not start right after the snapshot belongs to an earlier one (a crash before its removal, or an
-   * older build that ignored it), so none of it is read.
+   * Adds the entries logged after the snapshot. A log that does not start right after the snapshot
+   * belongs to an earlier one (a crash before its removal, or an older build that ignored it), so
+   * none of it is read. Any other complete line that cannot be read or does not follow the one
+   * before it is damage, and throws: stopping there would let the next snapshot erase the lines after it.
    */
   private replayLog(logPath: string): void {
     if (!fs.existsSync(logPath)) return;
     // The last piece follows the final newline: empty, or a line a crash cut short.
     for (const line of fs.readFileSync(logPath, 'utf8').split('\n').slice(0, -1)) {
-      let parsed: JsonValue;
-      try { parsed = JSON.parse(line); } catch { return; }
-      const { epoch, entry } = decodeBoundary(parsed, logLineSchema);
+      const { epoch, entry } = decodeBoundary(JSON.parse(line), logLineSchema);
       const { gen } = decodeBoundary(entry, logEntryGenSchema);
-      if (epoch !== this.epoch || gen !== this.nextGeneration + 1) return;
+      if (epoch !== this.epoch || gen !== this.nextGeneration + 1) {
+        if (this.loggedEntries === 0) return;
+        throw new Error(`Journal log entry ${gen} does not follow entry ${this.nextGeneration}`);
+      }
       if (!isRetiredEntry(entry)) this.ring.push(decodeBoundary(entry, workspaceEntrySchema));
       this.nextGeneration = gen;
       this.loggedEntries += 1;
@@ -319,7 +331,7 @@ export class WorkspaceJournal implements PaneEventSink {
   /** Saves one entry: a line in the log, or a full snapshot when the log is full or not safe to extend. */
   private persistAppend(entry: RunpaneWorkspaceEntry): void {
     if (!this.filePath) return;
-    if (this.needsFullSnapshot || this.loggedEntries >= LOG_COMPACTION_APPENDS) {
+    if (!this.appendLog || this.needsFullSnapshot || this.loggedEntries >= LOG_COMPACTION_APPENDS) {
       this.persist([...this.ring, entry].slice(-this.capacity), entry.gen);
       return;
     }

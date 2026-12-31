@@ -22,14 +22,16 @@ const SRC = 'main/src/services/workspaceJournal.ts';
 const RINGS = [1000, 4096];
 const APPENDS = 1100;
 const PASSES = 2;
-const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
 
 function load(options) {
   const { text } = buildSync({ ...options, bundle: true, platform: 'node', format: 'cjs', write: false }).outputFiles[0];
   const module = { exports: {} };
   new Function('module', 'exports', 'require', text)(module, module.exports, createRequire(import.meta.url));
-  return module.exports.WorkspaceJournal;
+  return module.exports;
 }
+
+const { windowsProgramToStart } = load({ entryPoints: [path.join(root, 'main/src/utils/windowsProgram.ts')] });
+const git = (...args) => execFileSync(windowsProgramToStart('git', { cwd: root }), args, { cwd: root, encoding: 'utf8' });
 
 function agentEntry(i) {
   const id = String(i % 24).padStart(12, '0');
@@ -100,11 +102,11 @@ function checkTornLog(Journal, dir) {
   console.log(`log cut at each of ${log.length + 1} byte positions: every complete entry loaded and the next append survived`);
 }
 
-const versions = [load({ entryPoints: [path.join(root, SRC)] })];
+const versions = [load({ entryPoints: [path.join(root, SRC)] }).WorkspaceJournal];
 const ref = process.argv[2];
 if (ref) {
   const commit = git('rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`).trim();
-  versions.unshift(load({ stdin: { contents: git('show', `${commit}:${SRC}`), loader: 'ts', resolveDir: path.join(root, path.dirname(SRC)) } }));
+  versions.unshift(load({ stdin: { contents: git('show', `${commit}:${SRC}`), loader: 'ts', resolveDir: path.join(root, path.dirname(SRC)) } }).WorkspaceJournal);
   console.log(`before = ${commit.slice(0, 9)}, after = working tree`);
 }
 
