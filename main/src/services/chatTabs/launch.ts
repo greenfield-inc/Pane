@@ -1,7 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import type { ToolPanel } from '../../../../shared/types/panels';
+import type { TerminalPanelState, ToolPanel } from '../../../../shared/types/panels';
 import type { ChatAgent, ChatPanelState, ChatTabLaunch } from '../../../../shared/types/chatTab';
 import { tokenizeShellCommand } from '../agents/agentIdentity';
 import { PaneError } from '../../../../shared/paneError';
@@ -19,7 +19,10 @@ import { adapterEntry, checkAgentCli } from '../agentChat/adapterSetup';
 import { hostCommand, npmShimScript } from '../agentChat/hostCommand';
 import { agentConfig, agentLabel, type AgentConfig, type AgentChatConfig } from '../../../../shared/agents';
 import { panePortFor } from '../panePort';
+import { agentAccountVendor, originalAccount } from '../../../../shared/types/agentAccounts';
+import { claudeMcpServersFile, requireTabAccount, tabAccounts } from '../agentAccounts';
 import type { ChatTabLauncher, ResolvedLaunch } from './manager';
+import { decodeChatPanelState } from './state';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
 import { raiseSessionInstructionLimit } from '../agents/codexInstructionLimit';
 import { isOrchestrationInternalSessionId } from '../../../../shared/types/orchestrationSession';
@@ -29,7 +32,7 @@ import { clearSessionProfile, prepareSessionWorkspace, sessionGitCeiling } from 
 import { readSessionForLaunch } from '../orchestrationSessionStore';
 import { withLock } from '../../utils/mutex';
 import { windowsLookupGuardEnv } from '../../utils/windowsProgram';
-import { plainProfileAgent } from '../../../../shared/agentProfiles';
+import { launchProfileRef, plainProfileAgent } from '../../../../shared/agentProfiles';
 import { profilesOn } from '../agentFarm/profilesFeature';
 import { agentFarmConfigRoot } from '../agentFarm/bundledAgentFarm';
 import { isAgentFarmShimPath } from '../runpaneShim';
@@ -137,6 +140,11 @@ export class AgentChatLauncher implements ChatTabLauncher {
     const env = chatTabEnv(panel, state, project.env);
     const scratch = await this.options.context.scratchDirectory?.(panel);
     if (scratch) env.PANE_SCRATCH_DIR = scratch;
+    const accounts = tabAccounts({ paneId: panel.sessionId, orchestrationSessionId: sessionId });
+    const accountVendor = agentAccountVendor(state.agent);
+    const addedAccount = !!accountVendor && !!accounts.ids[accountVendor];
+    const account = accountVendor && (accounts.ids[accountVendor] ?? originalAccount(accountVendor));
+    Object.assign(env, accounts.env);
     const agent = agentConfig(state.agent);
     if (!agent?.chat) return this.registryLaunch(state, env);
     const chat = agent.chat;
@@ -147,12 +155,17 @@ export class AgentChatLauncher implements ChatTabLauncher {
     }
     // Chat tabs always run the person's installed, unmodified CLI.
     if (chat.adapter) env[chat.adapter.executableEnv] = npmShimScript(executable, chat.adapter.npmShimScript) ?? executable;
-    // The owner's key is a Pane secret: a tab a teammate opened signs in on its own.
-    const key = panel.metadata?.teammate ? undefined : this.options.secrets.apiKey(state.agent);
+    // The owner's key is a Pane secret: a tab a teammate opened signs in on its own. It would also replace a chosen account.
+    const key = panel.metadata?.teammate || addedAccount ? undefined : this.options.secrets.apiKey(state.agent);
     if (key) for (const name of chat.apiKeyEnv ?? []) env[name] = key;
+    // A chat's agent starts without a shell, so only this environment can bring another login.
+    await requireTabAccount(accounts, accountVendor, env, { interactive: false, cwd: state.cwd });
     if (state.launch.kind === 'profile') {
       if (!this.options.profiles) throw new PaneError('CHAT_PROFILE_UNSUPPORTED', 'This Pane cannot start Agent Farm profiles in chat tabs yet.', 'Start the profile in a terminal tab.');
       const launch = await this.options.profiles.resolve(panel, state, env);
+      launch.addedAccount = addedAccount;
+      launch.account = account;
+      launch.meta = withOwnMcpServers(launch.meta, chat.adapter?.sessionFolderSettingsMeta, claudeMcpServersFile(accounts.ids.claude));
       wholeSessionInstructions(panel, state, launch);
       // Only here is it known where this profile keeps its conversations.
       if (state.acpSessionId) await bringConversation(state.agent, state.acpSessionId, state.cwd, launch.command.env).catch(error => console.warn(`[ChatTabs] ${panel.id}'s conversation wasn't brought to its profile's store:`, error));
@@ -162,7 +175,7 @@ export class AgentChatLauncher implements ChatTabLauncher {
     if (ask && (state.initialChoices?.mode ?? state.settings?.mode) === ask.mode) env[ask.env] = ask.mode;
     // The CLI is checked in the folder and environment it will run in (#1236).
     await checkAgentCli(state.agent, executable, { cwd: state.cwd, env });
-    const launch: ResolvedLaunch = { command: chatCommand(agent, chat, executable, state, env) };
+    const launch: ResolvedLaunch = { command: chatCommand(agent, chat, executable, state, env), addedAccount, account };
     // Pane's tools over HTTP, for an agent that puts a session server in place of its user-level `pane`. The
     // token goes only into the agent's environment: the request names it as a variable (paneMcpChatServer).
     const paneMcp = chat.paneMcpHttp ? grantPaneMcp({ panelId: panel.id, env: { ...env }, cwd: state.cwd, agentLabel: agent.label }) : undefined;
@@ -173,7 +186,7 @@ export class AgentChatLauncher implements ChatTabLauncher {
     if (!chat.adapter) launch.ownCli = true;
     Object.assign(launch, fullAccessLaunch(chat, state.launch));
     const meta = withPaneMcpPluginDenied(sessionFolderMeta(state), paneMcp ? chat.adapter?.sessionFolderSettingsMeta : undefined);
-    if (meta) launch.meta = meta;
+    launch.meta = withOwnMcpServers(meta, chat.adapter?.sessionFolderSettingsMeta, claudeMcpServersFile(accounts.ids.claude));
     wholeSessionInstructions(panel, state, launch);
     return launch;
   }
@@ -280,7 +293,7 @@ const launchRecordSchema = boundary.object({ profile: boundary.optional(boundary
  * terminal resuming that launch runs, whatever its command says now (T-171, plan §3.4). Undefined when
  * there is no readable record.
  */
-export function agentFarmLaunchProfile(launchId: string | undefined): string | undefined {
+function agentFarmLaunchProfile(launchId: string | undefined): string | undefined {
   return agentFarmLaunchRecord(launchId)?.profile;
 }
 
@@ -411,6 +424,14 @@ function withPaneMcpPluginDenied(meta: JsonObject | undefined, namespace: string
   return { ...meta, [namespace]: { options: { settings: { ...settings, ...PANE_MCP_PLUGIN_DENY_SETTINGS } } } };
 }
 
+/** On an added account Claude doesn't read the person's own MCP servers; `file` names them, and nothing changes without one. */
+function withOwnMcpServers(meta: JsonObject | undefined, namespace: string | undefined, file: string | undefined): JsonObject | undefined {
+  const options = decodeOptionalBoundary(meta?.[namespace ?? ''], boundary.object({ options: boundary.jsonObject }))?.options;
+  // A strict launch keeps only its own servers, whichever account it runs on.
+  if (!namespace || !file || options?.strictMcpConfig === true) return meta;
+  return { ...meta, [namespace]: { ...decodeOptionalBoundary(meta?.[namespace], boundary.jsonObject), options: { ...options, extraArgs: { ...decodeOptionalBoundary(options?.extraArgs, boundary.jsonObject), 'mcp-config': file } } } };
+}
+
 export function sessionFolderMeta(state: Pick<ChatPanelState, 'agent' | 'cwd' | 'sessionFolder'>, platform: NodeJS.Platform = process.platform): JsonObject | undefined {
   const namespace = agentConfig(state.agent)?.chat?.adapter?.sessionFolderSettingsMeta;
   if (!namespace || platform === 'win32' || !state.sessionFolder || path.resolve(state.sessionFolder) === path.resolve(state.cwd)) return undefined;
@@ -428,4 +449,14 @@ export function withoutPaneProfile(state: ChatPanelState, on: () => boolean = pr
   if (state.launch.kind !== 'profile' || state.launch.keepsAgentFarm || on()) return state;
   if (plainProfileAgent(state.launch.profile) !== state.agent && state.launch.fromSession !== true) return state;
   return { ...state, launch: state.launch.fullAccess ? { kind: 'agent', fullAccess: true } : { kind: 'agent' } };
+}
+
+/** The profile an agent's tab really starts: a chat tab's saved launch, or a terminal's Agent Farm command. */
+export function panelProfileRef(panel: ToolPanel | undefined): string | undefined {
+  const chat = panel?.type === 'chat' ? decodeChatPanelState(panel.state.customState) : undefined;
+  if (chat) return launchProfileRef(chat.agent, withoutPaneProfile(chat).launch);
+  // SAFETY: a terminal tab keeps its launch in TerminalPanelState (buildTerminalState).
+  const terminal = panel?.type === 'terminal' ? panel.state.customState as TerminalPanelState | undefined : undefined;
+  // A terminal resumes the launch it saved, whose profile Agent Farm recorded; its command can have changed since (T-171, plan §3.4).
+  return agentFarmLaunchProfile(terminal?.agentSessionId) ?? agentFarmRunProfile(terminal?.initialCommand);
 }

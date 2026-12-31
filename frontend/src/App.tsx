@@ -4,6 +4,8 @@ import { TriggerSheet } from './components/triggers/TriggerSheet';
 import { chatTabCreated, chatTabDeleted } from './components/chatTab/useKeptDraft';
 import { HealthCardPopups } from './components/machineHealth/HealthCardPopups';
 import { BrowserLayer } from './components/panels/browser/BrowserLayer';
+import { CardWebPageLayer } from './components/approvals/CardWebPage';
+import { SmallScreens } from './components/panels/computer/SmallScreens';
 import { askAgentAbout, isHealthCard } from './components/machineHealth/healthCardActions';
 import { RemoteConnectionBanner } from './components/RemoteConnectionBanner';
 import { SettingsFileBanner } from './components/SettingsFileBanner';
@@ -20,6 +22,7 @@ import { TailnetHttpsBanner } from './components/TailnetHttpsBanner';
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { followHostAccess } from './stores/readOnlyHostStore';
 import { installPageFocusGuard } from './services/pageFocusGuard';
+import { installAppOffers } from './stores/appOfferStore';
 import { useIPCEvents } from './hooks/useIPCEvents';
 import { useNotifications } from './hooks/useNotifications';
 import { useResizable } from './hooks/useResizable';
@@ -74,14 +77,18 @@ import { prepareLaunchChat, restoreHostNavigation, restoreLaunchChat, restoreSes
 import { useRegionNavigation } from './hooks/useRegionNavigation';
 import { KeySequenceHint } from './components/KeySequenceHint';
 import { KeymapNotice } from './components/KeymapNotice';
+import { MovedLoopsDialog } from './components/MovedLoopsDialog';
 import { RestartToUpdateToast } from './components/RestartToUpdateToast';
 import { ApprovalSentToast } from './components/approvals/ApprovalSentToast';
+import { GroupMoveToast } from './components/sessionGroups/GroupMoveToast';
+import { AccountSwitchToast } from './components/accounts/AccountSwitchToast';
 import { useRestartToUpdateStore, useRestartToUpdateSync } from './stores/restartToUpdateStore';
 import { createVisibilityAwareInterval } from './utils/performanceUtils';
 import { useWindowActive } from './hooks/useWindowActive';
 import { ContextMenuProvider } from './contexts/ContextMenuContext';
 
 import { CommandPalette } from './components/CommandPalette';
+import { AccountSignInDialog } from './components/AccountSignInDialog';
 import { SessionArchiveConfirmDialog } from './components/SessionArchiveConfirmDialog';
 import { ArchiveConfirmDialog } from './components/ArchiveConfirmDialog';
 import { PauseConfirmDialog } from './components/PauseConfirmDialog';
@@ -228,6 +235,7 @@ function App() {
   useEffect(() => followHostAccess(), []);
   // An agent's click in a browser tab never takes the person's typing (pageFocusGuard).
   useEffect(() => installPageFocusGuard(), []);
+  useEffect(() => installAppOffers(), []);
   const { showNotification } = useNotifications();
 
   // Subscribe to live statuses and reconcile the daemon baseline on attach/reconnect.
@@ -1059,6 +1067,12 @@ function App() {
   // An engage keeps another machine's Session on screen through its switch, taking text (T-132).
   const engaging = useRemoteEngage(state => state.engaging !== undefined || state.settling === true);
 
+  // Another dialog is open, or Pane hasn't yet decided whether to show onboarding or Welcome: one-time notices wait.
+  const anotherDialogFirst = !hasCheckedOnboarding || !hasResolvedStartupDialogs || isOnboardingOpen || isWelcomeOpen || isSettingsOpen || isAboutOpen || isFeedbackOpen
+    || isUpdateDialogOpen || isSupportPaneOpen || isResumeDialogOpen || isCommandPaletteOpen || isHelpOpen
+    || isKeyboardShortcutsOpen || isDocsOpen || showCreateSessionDialog || showAddProjectDialog
+    || !!currentError || !!currentPermissionRequest;
+
   return (
     <ContextMenuProvider>
       <div data-pane-part="app" className="pane-app-shell relative h-screen flex flex-col overflow-hidden bg-bg-primary">
@@ -1153,6 +1167,8 @@ function App() {
           onClose={() => setIsSupportPaneOpen(false)}
         />
         <BrowserLayer />
+        <CardWebPageLayer />
+        <SmallScreens />
         <Welcome isOpen={isWelcomeOpen} onClose={() => setIsWelcomeOpen(false)} />
         <AboutDialog isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} onUpdate={handleUpdateRequest} />
         <FeedbackDialog isOpen={isFeedbackOpen} onClose={() => setIsFeedbackOpen(false)} />
@@ -1161,16 +1177,16 @@ function App() {
         <TriggerSheet />
         <RestartToUpdateToast />
         <ApprovalSentToast />
+        <AccountSwitchToast />
+        <GroupMoveToast />
         <HealthCardPopups suppressed={isSettingsOpen || isOnboardingOpen || isWelcomeOpen} />
         <KeySequenceHint />
         <KeymapNotice
           onOpenKeyboardShortcuts={() => openSettings({ category: 'shortcuts', setting: 'keyboard-shortcut-map' })}
           firstRun={firstRunThisLaunch}
-          suppressed={!hasCheckedOnboarding || !hasResolvedStartupDialogs || isOnboardingOpen || isWelcomeOpen || isSettingsOpen || isAboutOpen || isFeedbackOpen
-            || isUpdateDialogOpen || isSupportPaneOpen || isResumeDialogOpen || isCommandPaletteOpen || isHelpOpen
-            || isKeyboardShortcutsOpen || isDocsOpen || showCreateSessionDialog || showAddProjectDialog
-            || !!currentError || !!currentPermissionRequest}
+          suppressed={anotherDialogFirst}
         />
+        <MovedLoopsDialog suppressed={anotherDialogFirst || !connectionKnown || connectionState.mode !== 'local'} />
         <UpdateDialog
           isOpen={isUpdateDialogOpen}
           onClose={() => setIsUpdateDialogOpen(false)}
@@ -1206,6 +1222,7 @@ function App() {
           onNewPane={handleNewPaneInProject}
         />
         <SessionArchiveConfirmDialog />
+        <AccountSignInDialog />
         <ControllerLayer />
         <ArchiveConfirmDialog />
         <PauseConfirmDialog />

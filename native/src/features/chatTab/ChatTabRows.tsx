@@ -3,6 +3,7 @@ import * as Clipboard from 'expo-clipboard';
 import { ActivityIndicator, Image, Pressable, StyleSheet, View, type AccessibilityActionEvent, type TextStyle, type ViewStyle } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 
+import { splitAttached } from '@shared/attachedFiles';
 import { referenceSegments } from '@shared/composerMentions';
 import { deviceMarkerOf } from '@shared/deviceMarker';
 import type { PlanEntry, StepGroup, WorkerNote } from '@shared/chatTabPresentation';
@@ -10,6 +11,7 @@ import { describeChatContent } from '@shared/agentChatPresentation';
 import { pictureBox, picturesOf, sentParts, type ChatPicture } from '@shared/chatPictures';
 import { planEntryKeys } from '@shared/chatTabPresentation';
 import { userMarkdown } from '@shared/chatTabMarkdown';
+import type { ApprovalLineSaid } from '@shared/notifyTabLines';
 import type { AgentChatMessage } from '@shared/types/agentChat';
 import type { NotifyItem } from '@shared/types/notify';
 import type { SessionFile } from '@shared/types/sessionFiles';
@@ -17,9 +19,9 @@ import type { SessionFile } from '@shared/types/sessionFiles';
 import { monoFontFamily, useTheme } from '@/theme';
 import { Icon, pressedOpacity, SelectableText, Skeleton, Text } from '@/ui';
 
+import { CommentFiles } from '../approvals/CommentFiles';
 import { MessageLongPress, SidewaysScroll, useLinkRenderer } from '../links/LinkMenu';
 
-import type { ApprovalLineSaid } from './approvalLines';
 import { CHAT_LINE_HEIGHT, MARKDOWN_LINES } from './chatLine';
 import { fingerMoved } from './fingerMoved';
 import { messageMenu } from './messageMenu';
@@ -177,18 +179,22 @@ function ApprovalSaid({ said, text, actions }: { said: ApprovalLineSaid; text: s
   const { itemId } = said;
   const { onOpenApproval } = actions;
   const open = itemId && onOpenApproval ? () => { if (!finger.moved()) onOpenApproval(itemId); } : undefined;
+  const { words, files } = splitAttached(said.words);
   const picked = said.picked && `Picked ${said.picked}`;
-  return <Pressable testID="chat-approval-said" accessibilityRole={open && 'button'} accessibilityLabel={[`${said.lead} ${said.title}`, said.words, picked].filter(Boolean).join('. ')} accessibilityHint={open && 'Opens the approval'}
+  const line = <Pressable testID="chat-approval-said" accessibilityRole={open && 'button'} accessibilityLabel={[`${said.lead} ${said.title}`, words, ...files.map(file => file.name), picked].filter(Boolean).join('. ')} accessibilityHint={open && 'Opens the approval'}
     onPress={open} {...finger.touch} cancelable={menu.cancelable} onLongPress={menu.onLongPress} {...menu.accessibility}>
     <View style={styles.saidHead}>
       <View style={styles.stepIcon}><Icon ios="arrowshape.turn.up.left" android="reply" size={15} color={color} /></View>
       <Text variant="rowDetail" numberOfLines={1} style={{ color, flexShrink: 1 }}>{said.lead} <Text variant="rowDetail" style={{ color, fontWeight: '600' }}>{said.title}</Text></Text>
     </View>
-    {(said.words || picked) && <View style={[styles.saidBody, { borderLeftColor: theme.chat.border }]}>
-      {said.words ? <Text variant="subhead" style={{ color: theme.chat.foreground, opacity: 0.85 }}>{said.words}</Text> : null}
+    {(words || picked) && <View style={[styles.saidBody, { borderLeftColor: theme.chat.border }]}>
+      {words ? <Text variant="subhead" style={{ color: theme.chat.foreground, opacity: 0.85 }}>{words}</Text> : null}
       {picked && <Text variant="rowDetail" style={{ color }}>{picked}</Text>}
     </View>}
   </Pressable>;
+  if (files.length === 0) return line;
+  // Beside the line, not inside it: a chip has a tap of its own.
+  return <View>{line}<View style={[styles.saidBody, { borderLeftColor: theme.chat.border }]}><CommentFiles approval={itemId} files={files} /></View></View>;
 }
 
 /** A line about an approval whose record doesn't give it in parts: one quiet line, its text as typed. */

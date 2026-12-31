@@ -96,7 +96,7 @@ for (const width of WIDTHS) {
 
     test('the chat composer fits', async ({ page }) => {
       await page.getByRole('button', { name: 'Expand project Pane fixtures', exact: true }).click();
-      await page.getByRole('button', { name: 'auth-refactor', exact: true }).click();
+      await page.getByRole('button', { name: /^auth-refactor\. / }).click();
       await collapseSidebar(page);
       await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible();
       await expectFits(page, 'chat');

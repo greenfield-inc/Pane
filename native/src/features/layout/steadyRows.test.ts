@@ -137,7 +137,7 @@ describe('Home’s list', () => {
 
   it('keeps its row heights then, measures again after, and holds its place meanwhile', () => {
     const home = source('../home/HomeScreen.tsx');
-    expect(home).toContain('const { steppedBack, getFixedItemSize } = useSteadyRows(listRef, keyOfRow);');
+    expect(home).toContain('const { steppedBack, getFixedItemSize } = useSteadyRows(listRef, keyOfItem);');
     const list = home.slice(home.indexOf('testID="sessions-list"'));
     expect(list).toContain('getFixedItemSize={getFixedItemSize}');
     expect(list).toMatch(/extraData=\{\[[^\]]*\bsteppedBack\b[^\]]*\]\}/);

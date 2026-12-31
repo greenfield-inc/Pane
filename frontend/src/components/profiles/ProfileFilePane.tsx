@@ -1,5 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react';
 import { FileText, LayoutTemplate, Pencil, Save, SquareTerminal } from 'lucide-react';
+import { visibleText } from '../../../../shared/visibleText';
 import { agentLabel } from '../../../../shared/agents';
 import type { ProfilePlugin, ProfileSubagentNode, ProfileSummary } from '../../../../shared/types/profileEditor';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
@@ -136,14 +137,15 @@ export function ProfileFilePane({ plugin, profile, file, notify, onShow, onOpenT
       />
     );
   } else if (cover && !path) {
-    body = <GeneratedCover plugin={plugin.name} profile={profile} subagent={subagent} onOpenSubagent={id => onShow(id, `cover:${id}`)} onOpenTab={onOpenTab} />;
+    body = <GeneratedCover plugin={plugin.name} plain={plugin.gallery !== undefined} profile={profile} subagent={subagent} onOpenSubagent={id => onShow(id, `cover:${id}`)} onOpenTab={onOpenTab} />;
   } else if (saved === undefined || !path) body = <div className="flex-1" />;
   else {
-    const kind = previewKind(path);
+    // A gallery profile's files are a stranger's: text only, so no link, picture or page in one loads.
+    const kind = plugin.gallery ? 'text' : previewKind(path);
     body = kind === 'html' ? <HtmlPage html={value} title={`${plugin.name}/${path}`} subagent={cover ? subagent : undefined} />
       : kind === 'markdown' ? <MarkdownWithMeta source={value} />
         : kind === 'yaml' ? <YamlPreview source={value} />
-          : <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap px-6 py-4 font-mono text-[12.5px] text-text-primary" data-testid="profiles-text-preview">{value}</pre>;
+          : <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap px-6 py-4 font-mono text-[12.5px] text-text-primary" data-testid="profiles-text-preview">{plugin.gallery ? visibleText(value, true) : value}</pre>;
   }
 
   const subagentProfile = subagent?.profile ? plugin.profiles.find(item => item.ref === subagent.profile) : undefined;

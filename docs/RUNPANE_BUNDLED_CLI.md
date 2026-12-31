@@ -35,7 +35,10 @@ same command to the end of your own `PATH`, so it works in any terminal.
 - While Settings › Advanced › *Profiles* is on, `<PANE_DIR>/bin/agent-farm`
   (plus `agent-farm.cmd` on Windows) runs the Agent Farm bundled with this build through its launcher `agent-farm.cjs`, with
   the same binary as Node and `--config-root <PANE_DIR>/agent-farm` added before
-  any `--`; see [CHAT_TABS.md](CHAT_TABS.md#agent-farm-profiles). The launcher
+  any `--`; see [CHAT_TABS.md](CHAT_TABS.md#agent-farm-profiles). While a
+  profile registry is set it refuses `--accept` and asks no question for `install`,
+  `subscribe` or `update`: what a gallery profile can do is
+  accepted in Pane's window. The launcher
   gives Agent Farm the shim as its CLI, so the child launches it prints into a
   profile's Launch links read `<PANE_DIR>/bin/agent-farm run …` (on Windows
   `<PANE_DIR>\bin\agent-farm-launch\agent-farm`, a folder whose only command

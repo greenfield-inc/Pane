@@ -1,10 +1,12 @@
 import type { NotifyConnected, NotifyItem, NotifySession, NotifySource } from '../../../../shared/types/notify';
 import type { OrchestrationSessionRecord } from '../../../../shared/types/orchestrationSession';
 import { decisionLine, originLine, receiptLine } from '../../../../shared/approvalReceipts';
-import { countsAsWaiting } from '../../stores/notifyStore';
-import { approvalHolder, type ApprovalHolder } from '../../../../shared/approvalStatus';
+import { waitsOnYou } from '../../stores/notifyStore';
+import { wordsReader } from '../../../../shared/approvalTalk';
+import { approvalHolder, waitingSince } from '../../../../shared/approvalStatus';
 import { todoPlace } from './approvalCard';
 import { approvalListedAt, newestFirst } from '../../../../shared/approvalOrder';
+import { withoutPaths } from '../../../../shared/attachedFiles';
 
 export type ApprovalsTab = 'waiting' | 'answered';
 
@@ -60,8 +62,6 @@ export interface ApprovalGroup {
   autopilot?: boolean;
   /** A group of the By project sort. */
   project?: boolean;
-  /** Most recent's groups (P7): waiting on you, or with the agent reading your reply. */
-  holder?: ApprovalHolder;
   items: NotifyItem[];
 }
 
@@ -78,6 +78,10 @@ export interface ApprovalQueue {
   list: NotifyItem[];
   /** The list's groups; none under Most recent, which has no headers. */
   groups: ApprovalGroup[];
+  /** Waiting only: items an agent has the person's words on, the latest first, for the shelf under the list. */
+  withAgent: NotifyItem[];
+  /** The shelf's name: "Waiting on Greenfield". */
+  shelfLabel: string;
   /** Waiting only: items 3 days unanswered, newest first, for the collapsed Stale group at the bottom. */
   stale: NotifyItem[];
   /** Waiting only: one row per machine that can't be reached, in place of its items. */
@@ -119,13 +123,16 @@ export function offlineRowText({ machine, count }: OfflineRow): string {
 /** Waiting's items the person works through, then the two kinds set apart from them. */
 interface WaitingSplit {
   live: NotifyItem[];
+  withAgent: NotifyItem[];
   stale: NotifyItem[];
   offline: OfflineRow[];
 }
 
 function splitWaiting(items: readonly NotifyItem[]): WaitingSplit {
+  const reachable = items.filter((item) => isWaiting(item) && !isOffline(item) && !isStale(item));
   return {
-    live: items.filter((item) => isWaiting(item) && !isOffline(item) && !isStale(item)).sort(newestFirst),
+    live: reachable.filter((item) => approvalHolder(item) !== 'agent').sort(newestFirst),
+    withAgent: reachable.filter((item) => approvalHolder(item) === 'agent').sort((a, b) => waitingSince(b) - waitingSince(a)),
     stale: items.filter(isStale).sort(newestFirst),
     offline: offlineRows(items),
   };
@@ -188,43 +195,31 @@ function inSidebarOrder(groups: ApprovalGroup[], sidebarOrder: readonly string[]
  * The Approvals queue for one tab: newest first, by when it was asked (or last updated or reopened,
  * `approvalListedAt`) on Waiting and when it was answered on Answered. Most recent lists them flat; By Session and By project group them, with each
  * group placed by its newest item; Sidebar order groups by Session in `sidebarOrder` (the keys of
- * the Sessions the sidebar shows, top first; see `inSidebarOrder`). Stale and offline machines stay
- * apart from the sort.
+ * the Sessions the sidebar shows, top first; see `inSidebarOrder`). Items with an agent, stale ones and
+ * offline machines stay apart from the sort.
  */
 export function groupApprovals(items: NotifyItem[], tab: ApprovalsTab, sort: ApprovalsSort, sidebarOrder: readonly string[] = []): ApprovalQueue {
   const answeredItems = items.filter(isAnswered);
-  const { live, stale, offline } = splitWaiting(items);
+  const { live, withAgent, stale, offline } = splitWaiting(items);
+  const agents = new Set(withAgent.map(wordsReader));
   const listedAt = tab === 'waiting' ? approvalListedAt : resolved;
   // By id on a tie, so items of the same millisecond don't swap as snapshots arrive.
   const newestFirst = [...(tab === 'waiting' ? live : answeredItems)].sort((a, b) => listedAt(b) - listedAt(a) || a.id.localeCompare(b.id));
-  const groups = sort === 'recent' ? (tab === 'waiting' ? byHolder(newestFirst) : [])
+  const groups = sort === 'recent' ? []
     : sort === 'project' ? intoGroups(newestFirst, projectGroup)
       : sort === 'sidebar' ? inSidebarOrder(intoGroups(newestFirst, sessionGroup), sidebarOrder)
         : intoGroups(newestFirst, sessionGroup);
   return {
     // An answer in its Undo hold still shows, but no longer waits on you.
-    waiting: items.filter(countsAsWaiting).length,
+    waiting: items.filter(waitsOnYou).length,
     answered: answeredItems.length,
     list: sort === 'recent' ? newestFirst : groups.flatMap((group) => group.items),
     groups,
+    withAgent: tab === 'waiting' ? withAgent : [],
+    shelfLabel: `Waiting on ${agents.size === 1 ? [...agents][0] : 'agents'}`,
     stale: tab === 'waiting' ? stale : [],
     offline: tab === 'waiting' ? offline : [],
   };
-}
-
-/**
- * Most recent's Waiting tab, once something is with an agent (P7, D-344): "Waiting on you" first,
- * then "With the agent" for approvals whose reply an agent is reading or asking about. Flat (no
- * groups) while everything waits on you.
- */
-function byHolder(items: NotifyItem[]): ApprovalGroup[] {
-  const withAgent = items.filter(item => approvalHolder(item) === 'agent');
-  if (withAgent.length === 0) return [];
-  const onYou = items.filter(item => approvalHolder(item) !== 'agent');
-  const groups: ApprovalGroup[] = [];
-  if (onYou.length) groups.push({ key: 'holder:you', label: 'Waiting on you', holder: 'you', items: onYou });
-  groups.push({ key: 'holder:agent', label: 'With the agent', holder: 'agent', items: withAgent });
-  return groups;
 }
 
 /**
@@ -239,8 +234,7 @@ export function approvalIdsInListOrder(queue: Pick<ApprovalQueue, 'list' | 'stal
 
 /** A group header's count: how many of its items still wait on you, or on Answered how many it lists. */
 export function groupCountText(group: ApprovalGroup, tab: ApprovalsTab): string {
-  if (group.holder === 'agent') return `${group.items.length} sent`;
-  return tab === 'waiting' ? `${group.items.filter(countsAsWaiting).length} waiting` : `${group.items.length} answered`;
+  return tab === 'waiting' ? `${group.items.filter(waitsOnYou).length} waiting` : `${group.items.length} answered`;
 }
 
 /** What an item is connected to: its Session, else its Pane, Autopilot, or (no link at all) a name. */
@@ -254,32 +248,30 @@ export function connectedOf(item: NotifyItem): NotifyConnected {
   return { kind: 'machine', id: item.machineId ?? 'local', name: source.name };
 }
 
-/** What shows beside the selected item. */
-export type Beside =
-  | { kind: 'session'; sessionId: string; paneId: string; name: string }
-  | { kind: 'pane'; paneId: string; panelId?: string; name: string }
-  | { kind: 'machine'; machineId: string; machine: string; connected: NotifyConnected }
-  | { kind: 'none'; name?: string };
+/** The Session or Pane an approval was asked in, and the tab that asked. */
+export interface ApprovalPlace {
+  kind: 'session' | 'pane';
+  id: string;
+  name: string;
+  /** The Pane that holds its tabs: a Session's hidden one, or the Pane itself. */
+  paneId: string;
+  panelId?: string;
+}
 
 /**
- * An orchestrator's item (and an older machine's mirror of a worker's question) shows its Session,
- * as does an old Autopilot item about one; a worker's question or a standalone Pane's shows the asking
- * Pane. An item from any machine other than the one the app is on (`activeMachineId`, `local` for
- * this computer) shows that machine's context instead, in both directions, and never mounts a
- * terminal here.
+ * Where an approval came from, on whichever machine that is: a worker's or a standalone Pane's is its Pane,
+ * any other its Session. None when no tab asked it, Autopilot did, or its asker is gone.
  */
-export function besideOf(item: NotifyItem, activeMachineId: string): Beside {
-  const machineId = item.machineId ?? 'local';
-  const connected = connectedOf(item);
-  if (machineId !== activeMachineId) return { kind: 'machine', machineId, machine: item.machine ?? 'this computer', connected };
-  // Pane closed it because its asker is gone, or Autopilot (now removed) asked it: there is no Session or Pane to mount.
-  if (item.closed?.by === 'pane' || connected.kind === 'autopilot') return { kind: 'none', name: connected.name };
+export function approvalPlace(item: NotifyItem): ApprovalPlace | undefined {
   const { source } = item;
-  const orchestrator = source.session?.orchestrator || item.originKind === 'orchestrator';
-  if (source.paneId && !source.autopilot && !orchestrator && !item.relay) return { kind: 'pane', paneId: source.paneId, panelId: source.panelId, name: source.name };
-  if (connected.kind === 'session') return { kind: 'session', sessionId: connected.id, paneId: connected.paneId, name: todoPlace(item) ?? connected.name };
-  if (connected.kind === 'pane') return { kind: 'pane', paneId: connected.id, name: connected.name };
-  return { kind: 'none', name: connected.name };
+  if (!source.panelId || source.autopilot || item.summaryOf || item.closed?.by === 'pane') return undefined;
+  const connected = connectedOf(item);
+  const inSession = source.session?.orchestrator || item.originKind === 'orchestrator' || item.relay || source.paneId === source.session?.paneId;
+  if (source.paneId && !inSession) return { kind: 'pane', id: source.paneId, name: source.name, paneId: source.paneId, panelId: source.panelId };
+  // An older machine's mirror is asked by its worker, whose tab isn't one of the Session's.
+  if (connected.kind === 'session') return { kind: 'session', id: connected.id, name: todoPlace(item) ?? connected.name, paneId: connected.paneId, panelId: item.relay ? undefined : source.panelId };
+  if (connected.kind === 'pane') return { kind: 'pane', id: connected.id, name: connected.name, paneId: connected.id, panelId: source.panelId };
+  return undefined;
 }
 
 /** An older machine's mirror of a worker's question: it says where the answer goes, in one line. */
@@ -301,7 +293,7 @@ export function approvalRowLines(item: NotifyItem): { acted?: string; origin: st
   const origin = originLine(placedByTodo(item));
   const receipt = receiptLine(item);
   const decision = decisionLine(item);
-  const answered = [item.answerSummary && `→ ${item.answerSummary}`, receipt, decision].filter(Boolean).join(' · ');
+  const answered = [item.answerSummary && `→ ${withoutPaths(item.answerSummary)}`, receipt, decision].filter(Boolean).join(' · ');
   const acted = item.relay ? 'Read-only'
     : item.closed ? receipt
       : item.state === 'expired' ? 'Expired'

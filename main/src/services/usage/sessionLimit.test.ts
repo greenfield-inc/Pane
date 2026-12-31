@@ -3,6 +3,9 @@ import { sessionLimit } from './sessionLimit';
 
 const now = Date.parse('2026-12-28T01:00:00Z');
 
+const RULE = '─'.repeat(60);
+const claudeScreen = (...above: string[]) => [...above, '', RULE, '❯ ', RULE].join('\n');
+
 describe('agent usage limit notices', () => {
   it.each([
     ["You've hit your limit · resets 7pm (America/Los_Angeles)", '2026-12-28T03:00:00Z'],
@@ -27,17 +30,18 @@ describe('agent usage limit notices', () => {
   });
 
   it('recognizes the blocked Claude limit menu before the terminal returns to idle', () => {
-    const screen = "⎿  You've hit your limit · resets 4pm (America/New_York)\n  /extra-usage to request more usage from your admin.\n❯ /rate-limit-options\n──────\nWhat do you want to do?\n ❯ 1. Stop and wait for limit to reset\nEnter to confirm · Esc to cancel";
+    const screen = ["  ⎿  You've hit your limit · resets 4pm (America/New_York)", '     /extra-usage to request more usage from your admin.', '', '❯ /rate-limit-options', '▔'.repeat(60),
+      '  What do you want to do?', '', '  ❯ 1. Stop and wait for limit to reset', '', '  Enter to confirm · Esc to cancel'].join('\n');
     expect(sessionLimit({ agent: 'claude', screen, blocked: true }, now)).toEqual({ resetAt: Date.parse('2026-12-28T21:00:00Z') });
   });
 
   it('recognizes wrapped terminal notices above the composer', () => {
     expect(sessionLimit({ agent: 'codex', screen: "Previous output\n■ You've hit your usage limit. Upgrade to Pro or\n try again at 3:40 PM UTC.\n› " }, now)?.resetAt).toBe(Date.parse('2026-12-28T15:40:00Z'));
-    expect(sessionLimit({ agent: 'claude', screen: '⎿  You’ve hit your limit · resets 3pm (UTC)\n─────────\n❯' }, now)?.resetAt).toBe(Date.parse('2026-12-28T15:00:00Z'));
+    expect(sessionLimit({ agent: 'claude', screen: claudeScreen('  ⎿  You’ve hit your limit · resets 3pm (UTC)') }, now)?.resetAt).toBe(Date.parse('2026-12-28T15:00:00Z'));
   });
 
   it('rejects a different agent’s marker in tool output', () => {
-    expect(sessionLimit({ agent: 'claude', screen: '⏺ Bash(cat fixture.txt)\n  ⎿  Example output\n     ■ Usage limit reached.\n❯' }, now)).toBeUndefined();
+    expect(sessionLimit({ agent: 'claude', screen: claudeScreen('⏺ Bash(cat fixture.txt)', '  ⎿  Example output', '     ■ Usage limit reached.') }, now)).toBeUndefined();
     expect(sessionLimit({ agent: 'codex', screen: '■ Usage limit reached.\n›' }, now)).toEqual({ advisory: true });
   });
 
@@ -46,11 +50,11 @@ describe('agent usage limit notices', () => {
   });
 
   it.each([
-    { agent: 'claude' as const, screen: '⏺ Bash(test)\n  ⎿  usage limit reached\n──────\n❯' },
-    { agent: 'claude' as const, screen: "⏺ Bash(test)\n  ⎿ You've hit your limit · resets 3pm (UTC)\n⏺ All tests passed.\n──────\n❯" },
+    { agent: 'claude' as const, screen: claudeScreen('⏺ Bash(test)', '  ⎿  usage limit reached') },
+    { agent: 'claude' as const, screen: claudeScreen('⏺ Bash(test)', "  ⎿  You've hit your limit · resets 3pm (UTC)", '⏺ All tests passed.') },
     { turnText: "You've hit your limit · resets 3pm (UTC) is an example." },
-    { agent: 'claude' as const, screen: 'echo test\nusage limit reached\n❯' },
-    { agent: 'claude' as const, screen: '⎿  grep "usage limit reached" index.ts\n2 matches\n❯' },
+    { agent: 'claude' as const, screen: claudeScreen('echo test', 'usage limit reached') },
+    { agent: 'claude' as const, screen: claudeScreen('  ⎿  grep "usage limit reached" index.ts', '     2 matches') },
     { turnText: 'The test prints "usage limit reached".' },
     { turnText: 'Usage limit reached is an error in the example.' },
     { turnText: 'const message = "Usage limit reached";' },

@@ -28,6 +28,10 @@ export const REMOTE_READ_CHANNELS = new Set([
   'notify:summary-page',
   // The original of an image an approval's page shows shrunk; nothing on the host changes.
   'notify:page-image',
+  // A picture sent with a comment on an approval; nothing on the host changes.
+  'notify:comment-image',
+  // Another local page a link in an approval's page names; nothing on the host changes.
+  'notify:linked-page',
   'runpane:update:progress',
   // Machine health (Resources) on a linked machine; nothing on the host changes.
   'resource-monitor:machine-health',
@@ -36,6 +40,11 @@ export const REMOTE_READ_CHANNELS = new Set([
   'resource-monitor:machine-relief',
   'resource-monitor:machine-cleanup-history',
   'resource-monitor:machine-apps',
+  // A computer's Claude and ChatGPT accounts and what their tools say; no account or sign-in changes.
+  'accounts:list',
+  'accounts:status',
+  'accounts:own:list',
+  'accounts:own:status',
   // A machine's usage (Usage & Limits); nothing on the host changes.
   'usage:get-report',
   // A device tab's screen, controls, log and frame rate: a remote tab reads them twice a second;
@@ -74,6 +83,7 @@ export const REMOTE_READ_CHANNELS = new Set([
   // Session Groups for the phone's tiles; nothing on the host changes.
   'session-groups:list',
   'session-groups:enabled',
+  'session-groups:projects',
   // The files a Session's approvals, to-dos and status file record; nothing on the host changes.
   'orchestration-sessions:files',
   'orchestration-sessions:runtimes',
@@ -142,12 +152,16 @@ export const REMOTE_READ_CHANNELS = new Set([
 ]);
 
 
+/** A computer tells another whether its person is there, so phone alerts wait. The host's HTTP server answers it (`httpApiServer.ts`). */
+export const PERSON_ACTIVE_CHANNEL = 'presence:active';
+
 /**
  * Writes sent once, with no request id, and never resent after a drop; the person acts again.
  * A click or key on a streamed browser page could land minutes late on a page that changed. A
  * command could run twice: a host that restarted has forgotten the request ids it already served.
+ * "The person is active" would be out of date.
  */
-export const REMOTE_SEND_ONCE_CHANNELS = new Set(['browser:input', 'browser:driver', 'runpane:panels:run', 'runpane:panels:run-again']);
+export const REMOTE_SEND_ONCE_CHANNELS = new Set(['browser:input', 'browser:driver', 'runpane:panels:run', 'runpane:panels:run-again', PERSON_ACTIVE_CHANNEL]);
 
 /** Mutations the host de-duplicates by the operation ID they carry, so a retry cannot apply twice. */
 export const REMOTE_DEDUPLICATED_CHANNELS = new Set(['agent-chat:send', 'chat-tab:send']);

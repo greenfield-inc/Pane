@@ -1,8 +1,10 @@
 import { useEffect, useRef, type KeyboardEvent } from 'react';
 import { ChevronDown, ChevronUp, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { cn } from '../../utils/cn';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
-import { closeFind, setFindQuery, stepFind, useFindBar, type FindBarState } from './findController';
+import { cardPageIn, useCardWebPages } from '../approvals/cardWebPages';
+import { closeFind, getFindTarget, setFindQuery, stepFind, useFindBar, type FindBarState } from './findController';
 import { NO_TEXT_MESSAGE, findBarControlKeyAction, findBarKeyAction, findCountLabel } from './findBarLogic';
 import { isImeComposing } from '../../utils/ime';
 
@@ -30,6 +32,9 @@ export function FindBarView({ panelId, className, bar }: FindBarProps & { bar: F
     input.select();
   }, [bar.open, bar.focusRequest]);
 
+  // A card's web page is drawn over the column: its bar goes on the page.
+  const overPage = useCardWebPages((state) => (bar.open ? cardPageIn(state.pages, getFindTarget(panelId)?.root() ?? null)?.parentElement : null));
+
   if (!bar.open) return null;
 
   const noMatches = !bar.noText && bar.query !== '' && bar.result.total === 0;
@@ -54,7 +59,7 @@ export function FindBarView({ panelId, className, bar }: FindBarProps & { bar: F
     closeFind(panelId);
   };
 
-  return (
+  const view = (
     <search
       aria-label="Find in tab"
       data-find-bar={panelId}
@@ -62,7 +67,7 @@ export function FindBarView({ panelId, className, bar }: FindBarProps & { bar: F
       className={cn(
         // Never wider than the tab: a narrow split group shrinks the input.
         'absolute top-2 right-3 z-30 flex max-w-[calc(100%-1.5rem)] items-center gap-1 p-1 rounded-md border border-border-primary bg-surface-secondary shadow-dropdown-elevated',
-        className,
+        !overPage && className,
       )}
     >
       <input
@@ -119,4 +124,5 @@ export function FindBarView({ panelId, className, bar }: FindBarProps & { bar: F
       </button>
     </search>
   );
+  return overPage ? createPortal(view, overPage) : view;
 }

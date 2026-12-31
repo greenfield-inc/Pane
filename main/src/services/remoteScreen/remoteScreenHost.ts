@@ -13,14 +13,16 @@ import { ScreenInput, type HelperCommand } from './screenInput';
 
 /** A ticket opens one stream, once, within this long of `open`. */
 const TICKET_MS = 30_000;
+const UNSUPPORTED = { ok: false, reason: 'unsupported', message: 'Showing this computer’s screen on another device works on a Mac for now.' } as const satisfies RemoteScreenOpenResult;
 /** How often setup reads the two switches while a phone waits. */
 const SETUP_POLL_MS = 1_000;
 
 const bounds = boundary.object({ x: boundary.number, y: boundary.number, w: boundary.number, h: boundary.number });
-/** What the helper prints: the display it films, a clock reply, or why it stopped. */
+/** What the helper prints: the display it films, a clock reply, text copied on the Mac, or why it stopped. */
 export const screenHelperLineSchema = boundary.union(
   boundary.object({ t: boundary.literal('hello'), width: boundary.number, height: boundary.number, bounds }),
   boundary.object({ t: boundary.literal('pong'), c: boundary.number, s: boundary.number }),
+  boundary.object({ t: boundary.literal('clipboard'), text: boundary.string }),
   boundary.object({
     t: boundary.literal('ended'),
     reason: boundary.enumeration('stopped', 'replaced', 'sleep', 'lid', 'failed'),
@@ -29,7 +31,7 @@ export const screenHelperLineSchema = boundary.union(
 );
 type ScreenHelperLine = ReturnType<typeof screenHelperLineSchema.decode>;
 
-/** The phone's WebSocket, as far as the screen uses it. */
+/** The viewer's WebSocket, as far as the screen uses it. */
 export type ScreenSocket = Pick<WebSocket, 'on' | 'send' | 'close' | 'readyState' | 'OPEN'>;
 
 /** A running `pane-screen serve`. */
@@ -66,15 +68,27 @@ export interface ScreenNotice {
   hide(): void;
 }
 
+/** The phone or linked computer a screen is shown on: its client id here, and the name the person gave it. */
+export interface ScreenDevice {
+  id: string;
+  label: string;
+  kind: 'phone' | 'computer';
+  /** Whether it may still have the screen, by this Mac's settings now. */
+  allowed(): boolean;
+}
+
+/** The two switches in Settings › Advanced: `remoteScreenEnabled` and `remoteScreenComputersEnabled`. */
+export type ScreenSwitches = Record<ScreenDevice['kind'], boolean>;
+
 interface Ticket {
-  phone: string;
+  device: ScreenDevice;
   expires: number;
 }
 
 /**
- * This Mac's screen for one phone at a time (docs/REMOTE_SCREEN.md). `open` gives a full-access
- * caller a single-use ticket; `attach` takes the WebSocket that redeemed it. A second phone takes
- * over from the first.
+ * This Mac's screen for one phone or linked computer at a time (docs/REMOTE_SCREEN.md). `open` gives
+ * a caller the transport let in a single-use ticket; `attach` takes the WebSocket that redeemed it. A
+ * second device takes over from the first.
  */
 export class RemoteScreenHost {
   private readonly tickets = new Map<string, Ticket>();
@@ -84,45 +98,53 @@ export class RemoteScreenHost {
     private readonly platform: ScreenPlatform,
     private readonly notice: ScreenNotice,
     private readonly now: () => number = Date.now,
-    /** Settings › Advanced › Use this Mac from your phone (`remoteScreenEnabled`). Off: no tickets, no helper, no card. */
-    private on = false,
+    /** Off for a kind of device: no tickets, no helper, no card. */
+    private switches: ScreenSwitches = { phone: false, computer: false },
   ) {}
 
-  get enabled(): boolean {
-    return this.on;
+  enabledFor(kind: ScreenDevice['kind']): boolean {
+    return this.switches[kind];
   }
 
-  /** Follows the setting. Turning it off ends a screen in use, letting go of anything the phone held. */
-  setEnabled(on: boolean): void {
-    if (on === this.on) return;
-    this.on = on;
-    if (on) return;
-    this.tickets.clear();
-    this.current?.end('stopped', 'Turned off on the Mac.');
+  /** This Mac's settings changed: a device they no longer allow loses the screen and its unused tickets at once. */
+  settingsChanged(switches: ScreenSwitches): void {
+    this.switches = switches;
+    for (const [key, { device }] of this.tickets) if (!this.allows(device)) this.tickets.delete(key);
+    if (this.current && !this.allows(this.current.device)) this.current.end('stopped', 'Turned off on the Mac.');
   }
 
-  async open(phone: string): Promise<RemoteScreenOpenResult> {
-    if (!this.platform.supported()) {
-      return { ok: false, reason: 'unsupported', message: 'Showing this computer’s screen on a phone works on a Mac for now.' };
-    }
+  private allows(device: ScreenDevice): boolean {
+    return this.switches[device.kind] && device.allowed();
+  }
+
+  /** Whether the screen could open now: `open`'s answer without a ticket. */
+  async check(): Promise<Extract<RemoteScreenOpenResult, { ok: false }> | { ok: true; permissions: RemoteScreenPermissions }> {
+    if (!this.platform.supported()) return UNSUPPORTED;
+    return { ok: true, permissions: await this.platform.permissions() };
+  }
+
+  async open(device: ScreenDevice): Promise<RemoteScreenOpenResult> {
+    if (!this.platform.supported()) return UNSUPPORTED;
     const now = this.now();
     for (const [key, ticket] of this.tickets) if (ticket.expires <= now) this.tickets.delete(key);
     const ticket = randomBytes(16).toString('hex');
-    this.tickets.set(ticket, { phone, expires: now + TICKET_MS });
-    return { ok: true, ticket, permissions: await this.platform.permissions() };
+    this.tickets.set(ticket, { device, expires: now + TICKET_MS });
+    const permissions = await this.platform.permissions();
+    const using = this.current?.device;
+    return { ok: true, ticket, permissions, ...(using && using.id !== device.id && { usedBy: using.label }) };
   }
 
-  /** The phone a ticket was given to, once; null when it is unknown, used or too old. */
-  redeem(ticket: string | null): string | null {
-    if (!ticket || !this.on) return null;
+  /** The device a ticket was given to, once; null when it is unknown, used, too old, or its device isn't allowed any more. */
+  redeem(ticket: string | null): ScreenDevice | null {
+    if (!ticket) return null;
     const found = this.tickets.get(ticket);
     this.tickets.delete(ticket);
-    return found && found.expires > this.now() ? found.phone : null;
+    return found && found.expires > this.now() && this.allows(found.device) ? found.device : null;
   }
 
-  attach(socket: ScreenSocket, phone: string): void {
-    this.current?.end('replaced', `${phone} took over the screen.`);
-    const viewer = new ScreenViewer(socket, phone, this.platform, this.notice, () => {
+  attach(socket: ScreenSocket, device: ScreenDevice): void {
+    this.current?.end('replaced', `${device.label} took over the screen.`, device.label);
+    const viewer = new ScreenViewer(socket, device, this.platform, this.notice, () => {
       if (this.current === viewer) this.current = null;
     });
     this.current = viewer;
@@ -145,7 +167,7 @@ class ScreenViewer {
 
   constructor(
     private readonly socket: ScreenSocket,
-    private readonly phone: string,
+    readonly device: ScreenDevice,
     private readonly platform: ScreenPlatform,
     private readonly notice: ScreenNotice,
     private readonly onClosed: () => void,
@@ -160,10 +182,11 @@ class ScreenViewer {
     void this.checkSetup();
   }
 
-  end(reason: RemoteScreenEndReason, message?: string): void {
+  end(reason: RemoteScreenEndReason, message?: string, by?: string): void {
     if (this.closed) return;
     const ended: Extract<RemoteScreenHostMessage, { t: 'ended' }> = { t: 'ended', reason };
     if (message) ended.message = message;
+    if (by) ended.by = by;
     this.say(ended);
     this.socket.close();
     this.close();
@@ -185,12 +208,12 @@ class ScreenViewer {
       return;
     }
     if (away) this.notice.hide();
-    else this.notice.setup(this.phone, permissions, kind => this.platform.turnOn(kind));
+    else this.notice.setup(this.device.label, permissions, kind => this.platform.turnOn(kind));
     this.poll = setTimeout(() => void this.checkSetup(), SETUP_POLL_MS);
   }
 
   private start(): void {
-    this.notice.viewing(this.phone, new Date(), () => this.end('stopped', 'Stopped on the Mac.'));
+    this.notice.viewing(this.device.label, new Date(), () => this.end('stopped', 'Stopped on the Mac.'));
     this.helper = this.platform.startHelper({
       onLine: line => this.helperSaid(line),
       onPicture: picture => {
@@ -207,6 +230,8 @@ class ScreenViewer {
       this.say({ t: 'hello', width: line.width, height: line.height });
     } else if (line.t === 'pong') {
       this.say({ t: 'pong', c: line.c, s: line.s });
+    } else if (line.t === 'clipboard') {
+      this.say({ t: 'clipboard', text: line.text });
     } else {
       this.end(line.reason, line.message);
     }

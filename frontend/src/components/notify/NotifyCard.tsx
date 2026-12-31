@@ -2,11 +2,14 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type R
 import { Bell, Check, Clock, ExternalLink, Info, Loader2, ShieldCheck, X } from 'lucide-react';
 import { notifyAnswerCommand, type NotifyAnswer, type NotifyChoice, type NotifyCommand, type NotifyItem, type NotifyRemindAfter } from '../../../../shared/types/notify';
 import { showActionError } from '../../stores/errorStore';
+import { approvalTime } from '../../../../shared/approvalOrder';
 import { boxText } from '../../../../shared/approvalReply';
+import { askingAgent } from '../../../../shared/approvalTalk';
 import { approvalDraft, setBoxText } from '../../stores/approvalDrafts';
 import { ReplyBox } from '../approvals/ReplyBox';
 import { useApprovalReply } from '../approvals/useApprovalReply';
 import { canClose, canCopyAnswer, canOverride, canReopen, decisionLine, originLine, receiptLine } from '../../../../shared/approvalReceipts';
+import { withoutPaths } from '../../../../shared/attachedFiles';
 import { cn } from '../../utils/cn';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 import { askedBy, leaseRemoteMachine, leaseSummary, NOTIFY_KIND_DOT, NOTIFY_KIND_LABEL, relativeAge, SECRET_KEPT_OUT, secretSavesAs, unreachableText } from './notifyFormat';
@@ -62,7 +65,7 @@ export interface NotifyCardProps {
   onOpenUrl?: (url: string) => void;
   /** Inbox: the asking machine's mark, shown before its name. */
   machineMark?: ReactNode;
-  /** Approvals: the card's related links, shown under its context. */
+  /** Approvals: shown under the card's context, or under a finished card's receipt. */
   related?: ReactNode;
   /** Approvals: what Open in Pane does there (the card already sits in Pane). */
   onOpenInPane?: () => void;
@@ -136,7 +139,7 @@ function Meta({ item }: { item: NotifyItem }) {
   const now = useNow();
   return (
     <span className="min-w-0 truncate">
-      · {askedBy(item)} · {relativeAge(item.createdAt, now)}
+      · {askedBy(item)} · {approvalTime(item, at => relativeAge(at, now))}
     </span>
   );
 }
@@ -202,7 +205,7 @@ function KeepsWaiting({ item }: { item: NotifyItem }) {
   return (
     <>
       <div className="mx-1.5 my-1 h-px bg-border-secondary" />
-      <div className="px-2.5 py-[7px] text-text-tertiary">{item.source.agent} keeps waiting meanwhile</div>
+      <div className="px-2.5 py-[7px] text-text-tertiary">{askingAgent(item)} keeps waiting meanwhile</div>
     </>
   );
 }
@@ -319,7 +322,7 @@ function CardHeader({ item, form, queue, onCommand, menuPlacement, machineMark }
   if (form === 'inbox') {
     return (
       <div className="flex items-center gap-2 px-3.5 pt-3 text-[12px] text-text-tertiary">
-        <span className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] bg-text-primary text-[10px] font-bold text-bg-primary" aria-hidden="true">P</span>
+        <span className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] bg-surface-tertiary text-[10px] font-bold text-text-primary" aria-hidden="true">P</span>
         {/* The origin line, with the machine apart so it keeps its mark. */}
         <span className="truncate font-medium text-text-secondary" data-testid="notify-card-origin">{originLine(item, '')}</span>
         {item.machine && (
@@ -327,8 +330,8 @@ function CardHeader({ item, form, queue, onCommand, menuPlacement, machineMark }
             · {machineMark}<span className="truncate">{item.machine}</span>
           </span>
         )}
-        {/* The same time as the item's row in the list: when it ended, else when it was asked. */}
-        <span className="ml-auto shrink-0">{relativeAge(item.resolvedAt ?? item.createdAt, now)}</span>
+        {/* The same time as the item's row in the list: when it ended, else when it was asked or updated. */}
+        <span className="ml-auto shrink-0">{item.resolvedAt === undefined ? approvalTime(item, at => relativeAge(at, now)) : relativeAge(item.resolvedAt, now)}</span>
       </div>
     );
   }
@@ -578,10 +581,10 @@ function QuestionCard({
   // anything typed a reply, P1), once a dictation's words are in.
   const sendReply = () => {
     if (reply.finishDictation()) return;
-    const { answer, sent } = reply.read();
-    if (!answer) return;
+    const { command, sent } = reply.read();
+    if (!command) return;
     // A refused answer keeps the words; only what was sent is cleared.
-    void Promise.resolve(sendAnswer(answer)).then((accepted) => { if (accepted !== false) reply.clear(sent); });
+    void Promise.resolve(onCommand(command)).then((accepted) => { if (accepted !== false) reply.clearAfter(command, sent); });
   };
   // A lease card's Start lease waits on 1Password in main: busy until the item changes state, error or
   // attempt count (leaseAttempt rises on each finished attempt, so the same error twice still ends it).
@@ -647,7 +650,7 @@ function QuestionCard({
     : undefined;
 
   const recommended = choices.findIndex((choice) => choice.recommended);
-  const showContext = Boolean(item.context) && (expanded || item.ui === 'approve' || item.ui === 'secret' || form === 'inbox');
+  const showContext = Boolean(item.context) && (expanded || item.ui === 'approve' || item.ui === 'secret' || form === 'inbox' || Boolean(item.profileUpdate));
 
   // A permission prompt, or a question that takes only its options, takes a note with its pick, under Details.
   const takesReply = !item.agentPrompt && !item.optionsOnly;
@@ -696,7 +699,7 @@ function QuestionCard({
             />
           ))}
         </div>
-        <div className="px-4 pb-3.5">{replyBox(takesReply ? 'Reply, or ask about it' : `Add a note for ${item.source.agent}`)}</div>
+        <div className="px-4 pb-3.5">{replyBox(takesReply ? 'Reply, or ask about it' : `Add a note for ${askingAgent(item)}`)}</div>
       </>
     );
   } else if (item.ui === 'options') {
@@ -775,7 +778,7 @@ function QuestionCard({
             {item.detail}
           </pre>
         )}
-        <div className="px-4 pb-3.5">{replyBox(reply.picks[0] === 'Deny' ? `Reason for ${item.source.agent} (optional)` : 'Reply, or ask about it')}</div>
+        <div className="px-4 pb-3.5">{replyBox(reply.picks[0] === 'Deny' ? `Reason for ${askingAgent(item)} (optional)` : 'Reply, or ask about it')}</div>
       </>
     );
   } else if (item.ui === 'ask') {
@@ -894,12 +897,12 @@ function QuestionCard({
       <CardHeader item={item} form={form} queue={queue} onCommand={onCommand} menuPlacement={menuPlacement} machineMark={machineMark} />
       <div className={cn(titleClass, !expanded && 'line-clamp-3')} title={item.title}>{item.title}</div>
       {/* An agent prompt's context is a command or a plan: its line breaks carry meaning. */}
-      {/* An agent prompt's context is a command or plan to read whole; any other is clamped with Show more. */}
-      {showContext && item.context && (item.agentPrompt
-        ? <div className={cn(contextClass, 'max-h-[40vh] overflow-y-auto whitespace-pre-line')}>{item.context}</div>
+      {/* An agent prompt's context is a command or plan, and a profile update's what it can do, to read whole; any other is clamped with Show more. */}
+      {showContext && item.context && (item.agentPrompt || item.profileUpdate
+        ? <div className={cn(contextClass, 'overflow-y-auto whitespace-pre-line', item.profileUpdate ? 'max-h-[360px]' : 'max-h-[40vh]')}>{item.context}</div>
         : <ClampedText text={item.context} className={contextClass} testId="notify-card-context" />)}
       {form === 'inbox' && (onCancelOverride
-        ? <div className={contextClass} data-testid="notify-override-hint">Your answer goes to {item.source.agent} as a correction.</div>
+        ? <div className={contextClass} data-testid="notify-override-hint">Your answer goes to {askingAgent(item)} as a correction.</div>
         : <ReceiptLines item={item} className={contextClass} />)}
       {related}
       {body}
@@ -921,7 +924,7 @@ function QuestionCard({
               </FooterLink>
             )}
             {canClose(item) && !item.unreachable && (
-              <button type="button" onClick={() => setClosing(true)} data-testid="notify-close" title={`Close this: ${item.source.agent} is told`} className="whitespace-nowrap hover:text-text-primary">
+              <button type="button" onClick={() => setClosing(true)} data-testid="notify-close" title={`Close this: ${askingAgent(item)} is told`} className="whitespace-nowrap hover:text-text-primary">
                 Close
               </button>
             )}
@@ -1048,8 +1051,8 @@ function SentLine({ item, onCommand }: NotifyCardProps) {
       <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-status-success text-text-on-status-success" aria-hidden="true">
         <Check className="h-3 w-3" strokeWidth={3} />
       </span>
-      <span className="shrink-0 text-[14px] font-semibold text-text-primary">{item.answeredOn ? `Answered on ${item.answeredOn}` : `Sent to ${item.source.agent}`}</span>
-      {item.answerSummary && <span className="min-w-0 truncate">· {item.answerSummary}</span>}
+      <span className="shrink-0 text-[14px] font-semibold text-text-primary">{item.answeredOn ? `Answered on ${item.answeredOn}` : `Sent to ${askingAgent(item)}`}</span>
+      {item.answerSummary && <span className="min-w-0 truncate">· {withoutPaths(item.answerSummary)}</span>}
       <button
         type="button"
         onClick={() => onCommand({ type: 'undo', id: item.id })}
@@ -1093,7 +1096,7 @@ function InTerminalCard({ item, form, queue, narrow, onCommand, menuPlacement, m
       </div>
       <div className={inbox ? 'px-3.5 pb-3.5 pt-3' : 'px-[22px] pb-[18px] pt-3'}>
         <NoticePill testId="notify-in-terminal">
-          <span className="min-w-0 flex-1">{item.source.agent} is asking in the terminal now.</span>
+          <span className="min-w-0 flex-1">{askingAgent(item)} is asking in the terminal now.</span>
           {item.source.paneId && !item.elsewhere && (
             <FooterLink onClick={() => onCommand({ type: 'open-in-pane', id: item.id })}>Open</FooterLink>
           )}
@@ -1111,7 +1114,7 @@ function ExpiredCard({ item, form, narrow, onCommand, menuPlacement, machineMark
       {/* On Approvals, the same type and inset as the answered and waiting cards beside it. */}
       <div className={form === 'inbox' ? 'line-clamp-3 px-3.5 pt-1 text-[14.5px] font-semibold leading-snug text-text-tertiary' : 'line-clamp-3 px-[22px] pt-1.5 text-[18px] font-semibold leading-[1.35] tracking-[-0.015em] text-text-tertiary'}>{item.title}</div>
       <div className={form === 'inbox' ? 'px-3.5 pb-3 pt-2.5' : 'px-[22px] pb-[18px] pt-3'}>
-        <NoticePill testId="notify-receipt">{receiptLine(item) ?? `${item.source.agent} stopped waiting. Nothing to answer.`}</NoticePill>
+        <NoticePill testId="notify-receipt">{receiptLine(item) ?? `${askingAgent(item)} stopped waiting. Nothing to answer.`}</NoticePill>
       </div>
       {related}
       {reopen && (
@@ -1135,6 +1138,7 @@ function AnsweredCard(props: NotifyCardProps) {
         view="question"
         // The same controls as when it waited: what they answer goes out as a correction.
         item={{ ...item, state: 'waiting' }}
+        related={undefined}
         onCommand={(command) => {
           if (command.type !== 'answer') return undefined;
           setOverriding(false);
@@ -1152,8 +1156,8 @@ function AnsweredCard(props: NotifyCardProps) {
       <div className="px-3.5 pb-3 pt-2.5">
         <NoticePill testId="notify-receipt">
           <span className="min-w-0">
-            {[item.answerSummary, receiptLine(item) ?? (item.answeredOn ? `Answered on ${item.answeredOn}` : 'Answered'), decisionLine(item)].filter(Boolean).join(' · ')}
-            {correction && <span className="block" data-testid="notify-correction">You corrected it: {correction.summary}</span>}
+            {[item.answerSummary && withoutPaths(item.answerSummary), receiptLine(item) ?? (item.answeredOn ? `Answered on ${item.answeredOn}` : 'Answered'), decisionLine(item)].filter(Boolean).join(' · ')}
+            {correction && <span className="block" data-testid="notify-correction">You corrected it: {withoutPaths(correction.summary)}</span>}
           </span>
         </NoticePill>
       </div>

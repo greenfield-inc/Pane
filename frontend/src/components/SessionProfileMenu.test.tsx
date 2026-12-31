@@ -1,15 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { OrchestrationSessionRecord } from '../../../shared/types/orchestrationSession';
-import { ProfileChangedDot, SessionProfileMenuItems } from './SessionProfileMenu';
-
-it('shows the limited agent and reset on the Session until the reset passes', () => {
-  const badge = (resetAt: number) => renderToStaticMarkup(<ProfileChangedDot session={{
-    usageLimits: [{ agent: 'claude', detectedAt: 1, panelId: 'c', resetAt }],
-  }} />);
-  expect(badge(Date.UTC(2099, 0, 2))).toMatch(/Claude usage limit, resets .*2099/);
-  expect(badge(1000)).toBe('');
-});
+import { SessionProfileMenuItems } from './SessionProfileMenu';
 
 const noop = () => undefined;
 const session = (fields: Partial<OrchestrationSessionRecord>): OrchestrationSessionRecord => ({
@@ -19,7 +11,7 @@ const session = (fields: Partial<OrchestrationSessionRecord>): OrchestrationSess
 });
 const reloadItem = (record: OrchestrationSessionRecord) => {
   const html = renderToStaticMarkup(<SessionProfileMenuItems session={record} onSwitch={noop} onReload={noop} onClose={noop} />);
-  return html.slice(html.indexOf('data-testid="session-reload-profile"') - 200, html.indexOf('Reload profile') + 200);
+  return html.slice(html.indexOf('data-testid="session-reload-profile"') - 200, html.indexOf('Reload profile') + 400);
 };
 
 describe('Reload profile in a Session\'s menu', () => {
@@ -28,7 +20,8 @@ describe('Reload profile in a Session\'s menu', () => {
     const item = reloadItem(session({ agentFarmSnapshot: '.agent-farm/snapshots/d1', agentProfileChanged: true }));
     expect(item).toContain('aria-disabled="false"');
     expect(item).not.toContain('no profile');
-    expect(item).toContain('changed');
+    // A word, not a dot.
+    expect(item).toMatch(/data-testid="session-reload-profile-changed"[^>]*>changed</);
   });
 
   it('stays unavailable for a Session with neither, and says why', () => {

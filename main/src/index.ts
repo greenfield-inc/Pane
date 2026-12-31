@@ -32,7 +32,7 @@ const launchRemoteSetup = hasRemoteSetupLaunchArg();
 
 // Fix GTK 2/3 and GTK 4 conflict on Linux (Electron 36 issue)
 // This MUST be done before importing electron
-import { app, powerMonitor, protocol } from 'electron';
+import { app, clipboard, powerMonitor, protocol } from 'electron';
 // Imported here, before its use below: the compiled requires run in this order.
 import { APPROVAL_PAGE_SCHEME } from '../../shared/types/approvalPage';
 
@@ -104,6 +104,7 @@ import {
   activePaneChords,
   appZoomForInput,
   applyAppZoom,
+  isPrintKey,
   pageZoomForInput,
   areKeyboardShortcutsEnabled,
   createMenuKeyState,
@@ -175,8 +176,12 @@ import { MachineMirror } from './services/machineMirror';
 import { readTailscaleStatus, tailnetLoginMatches, tailnetRelayKey } from './services/tailnetMachines';
 import { MACHINE_MIRROR_FOLDER } from '../../shared/types/machineMirror';
 import { registerMachineConnectionHandlers } from './ipc/machineConnections';
+import { registerComputerScreenHandlers } from './ipc/computerScreens';
+import { ComputerScreens } from './services/computerScreens';
 import { registerMachineMirrorHandlers, type MachineMirrorHandlers } from './ipc/machineMirror';
-import { followSavedMachines, prepareNotifyForQuit } from './ipc/notify';
+import { followSavedMachines, idleSeconds, prepareNotifyForQuit } from './ipc/notify';
+import { PersonActivity } from './services/personActivity';
+import { connectedComputers, personPresence } from './daemon/personPresence';
 import { LeaderboardService } from './services/leaderboardService';
 import { registerLeaderboardHandlers } from './ipc/leaderboard';
 import { PtyHostSupervisor } from './ptyHost/ptyHostSupervisor';
@@ -191,16 +196,16 @@ import { startHeadlessPaneProcess } from './daemon/startHeadless';
 import { runRemoteSetupCli } from './daemon/setupRemoteHostCli';
 import { PowerSaveManager } from './services/powerSaveManager';
 import { warmShellPath } from './utils/shellPath';
-import { routeWebviewPopups } from './services/webviewPopups';
+import { closeTabWindows, routeWebviewPopups } from './services/webviewPopups';
 import { chromeUserAgent } from './services/browser/chromeUserAgent';
-import { closeHostedPagesWithWindow, isBrowserPageHost, popupTabFor, refuseSignIn, resumeHostingPages } from './services/browser/browserHost';
+import { closeHostedPagesWithWindow, isBrowserPageHost, popupTabFor, printKeyPressed, pasteInTab, printTab, refuseSignIn, resumeHostingPages, setBrowserTabsQuitting } from './services/browser/browserHost';
 import { openExternalUrl } from './utils/openExternalUrl';
 import { offerAppLink, openOfferedAppLink } from './services/browser/appLinks';
-import { PaneError, paneErrorText } from '../../shared/paneError';
-import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
+import { PaneError, paneErrorText, reasonOf } from '../../shared/paneError';
+import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_PRINT_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
 import type { PaneWebviewContext } from './core/runtime';
 import { DOCS_BROWSER_PARTITION } from '../../shared/constants/browserPartitions';
-import { hardenWebviewPreferences, limitPagePermissions } from './services/webviewPreferences';
+import { hardenWebviewPreferences, limitPagePermissions, readWebviewReferrer } from './services/webviewPreferences';
 import { keepOwnPage, OWN_WINDOW_PREFERENCES, withoutQueryOrHash } from './services/ownWindow';
 import { approvalPagePreferences, confineApprovalPage, isApprovalPageWebview } from './services/approvalPageRules';
 import { approvalPageSession, registerApprovalPageIpc } from './services/approvalPageSession';
@@ -238,6 +243,10 @@ const preparedPageSessions = new WeakSet<Electron.Session>();
 let shutdownInProgress = false;
 // On macOS, closing the window hides it unless Pane is quitting.
 let appIsQuitting = false;
+function setQuitting(value: boolean): void {
+  appIsQuitting = value;
+  setBrowserTabsQuitting(value);
+}
 // A logout, a shutdown or a kill: Pane asks nothing and ends as fast as it can.
 let systemIsEnding = false;
 let mainWindowRevealed = false;
@@ -358,6 +367,7 @@ let machineMirror: MachineMirror | null = null;
 /** Told once the mirror exists, so windows that subscribed earlier hear it (review SF-2). */
 let machineMirrorHandlers: MachineMirrorHandlers | null = null;
 let machineConnections: MachineConnections | null = null;
+let personActivity: PersonActivity | null = null;
 let logger: Logger;
 export let sessionManager: SessionManager;
 let worktreeManager: WorktreeManager;
@@ -524,10 +534,19 @@ async function markAgentsInterrupted(): Promise<Map<string, string[]>> {
   return interrupted;
 }
 
+/** Other computers' screens this window shows, and whether one of them has the window's keyboard. */
+let computerScreens: ComputerScreens | undefined;
+let computerHasKeys = false;
+
+/** Whether Pane's own page in its main window sent this, not a page a link opened there or a frame in it. */
+function sentByPane(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
+  const frame = event.senderFrame;
+  return frame !== null && frame === mainWindow?.webContents.mainFrame && withoutQueryOrHash(frame.url) === paneDocument;
+}
+
 /** "Quit and stop agents" from the sidebar. A page a link opened in Pane's window, or a frame in it, can't end agents. */
 function quitFromSidebar(event: Electron.IpcMainInvokeEvent): void {
-  const frame = event.senderFrame;
-  if (!frame || frame !== mainWindow?.webContents.mainFrame || withoutQueryOrHash(frame.url) !== paneDocument) {
+  if (!sentByPane(event)) {
     throw new PaneError('ERR_QUIT_SENDER', 'Only Pane itself can quit and stop agents, and another page asked. Nothing was stopped.', 'Quit Pane from its own menu.');
   }
   quitWithoutAsking();
@@ -893,6 +912,7 @@ async function createWindow() {
   // Security and opacity hook for every webview tag, including the docs dialog
   mainWindow.webContents.on('will-attach-webview', (_event, webPreferences, params) => {
     hardenWebviewPreferences(webPreferences);
+    readWebviewReferrer(params);
     // An approval page (D-680): scripts on, walled off, with Pane's own preload in an isolated world.
     if (isApprovalPageWebview(params)) approvalPagePreferences(webPreferences, __dirname);
   });
@@ -919,7 +939,7 @@ async function createWindow() {
       openExternal: url => wvContents.session === session.fromPartition(DOCS_BROWSER_PARTITION) ? mainWindow?.webContents.send('docs:open-link', url) : openOutside(url),
       openPaneLink,
       offerApp: ({ url, panelId }) => offerAppLink(url, panelId, sendTabNotice),
-      refuseSignIn: ({ url, site, panelId }) => { if (panelId) refuseSignIn(panelId, site, url); },
+      refuseSignIn: ({ url, site, panelId, blocked }) => { if (panelId) refuseSignIn(panelId, site, url, blocked && 'blocked'); },
       popupTab: popupTabFor,
     });
 
@@ -985,6 +1005,13 @@ async function createWindow() {
         if (pageZoom) {
           event.preventDefault();
           void zoomer.step(pageZoom).catch(cause => console.warn('[BrowserPanel] Could not zoom the page:', cause));
+          return;
+        }
+        // A page has the key first and says when it leaves it (browserPagePreload.ts). A PDF's viewer, which
+        // runs none of Pane's code, never does.
+        if (isBrowserTab && isPrintKey(input, configManager.getConfig()) && wvContents.focusedFrame && !/^(https?|file):/i.test(wvContents.focusedFrame.url)) {
+          event.preventDefault();
+          printKeyPressed(wvContents);
           return;
         }
         const zoom = appZoomForInput(input, configManager.getConfig());
@@ -1087,7 +1114,16 @@ async function createWindow() {
       return { success: false, error: error instanceof Error ? error.message : 'Pane could not zoom the page' };
     }
   });
-  // The browser tab whose toolbar, find bar or streamed page has focus in the window, for the zoom keys.
+  ipcMain.handle('browser-panel:paste', (_, panelId: string) => { pasteInTab(panelId); });
+  ipcMain.handle('browser-panel:print', async (_, panelId: string) => {
+    try {
+      await printTab(panelId);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: error instanceof PaneError ? paneErrorText(error) : reasonOf(error) };
+    }
+  });
+  // The browser tab whose toolbar, find bar or streamed page has focus in the window, for the zoom and print keys.
   ipcMain.handle('browser-panel:set-focused', (_, panelId: string, focused: boolean) => {
     if (focused) focusedBrowserTab = panelId;
     else if (focusedBrowserTab === panelId) focusedBrowserTab = undefined;
@@ -1137,7 +1173,13 @@ async function createWindow() {
   const menuKeys = createMenuKeyState();
   // A reloaded window has no focus until its tabs report it again.
   mainWindow.webContents.on('did-finish-load', () => { focusedBrowserTab = undefined; });
+  // The page that showed other computers' screens is going.
+  mainWindow.webContents.on('did-start-navigation', (details) => { if (details.isMainFrame && !details.isSameDocument) computerScreens?.closeAll(); });
+  mainWindow.webContents.on('render-process-gone', () => computerScreens?.closeAll());
+  mainWindow.webContents.on('destroyed', () => computerScreens?.closeAll());
   mainWindow.webContents.on('before-input-event', (event, input) => {
+    // Another computer's screen has the keyboard: every key goes to the page, which sends it there.
+    if (computerHasKeys) return;
     // Keys after ones a page caught wait behind them, so the person's text arrives in order.
     const key = heldKey(input);
     if (key && keyHold.windowKey(key)) {
@@ -1163,6 +1205,11 @@ async function createWindow() {
     if (pageZoom) {
       event.preventDefault();
       mainWindow?.webContents.send(BROWSER_PAGE_ZOOM_KEY_CHANNEL, { panelId: focusedBrowserTab, step: pageZoom });
+      return;
+    }
+    if (focusedBrowserTab && isPrintKey(input, config)) {
+      event.preventDefault();
+      mainWindow?.webContents.send(BROWSER_PRINT_KEY_CHANNEL, { panelId: focusedBrowserTab });
       return;
     }
     // Main zooms the window itself: the menu never matches a plain ⌘= (appZoomForInput).
@@ -1216,6 +1263,7 @@ async function createWindow() {
     mainWindow = null;
     // Hidden windows holding browser tabs' pages never keep Pane open without its window.
     closeHostedPagesWithWindow();
+    closeTabWindows();
     mainWindowRevealed = false;
     rendererReady = false;
     // No window is no one looking; a new window's renderer reports itself on screen.
@@ -1590,6 +1638,16 @@ async function initializeServices() {
     // A Session started with a profile on another computer runs that computer's copy, brought up to date first.
     beforeCreateSession: (machineId, plugin) => profileSync()?.bringCurrent(plugin, machineId) ?? Promise.resolve(),
   });
+  computerScreens = new ComputerScreens({
+    machines: machineConnections,
+    clipboard,
+    emit: event => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('computer-screen:event', event); },
+    keysChanged: (on) => {
+      computerHasKeys = on;
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.setIgnoreMenuShortcuts(on);
+    },
+  });
+  registerComputerScreenHandlers(ipcMain, computerScreens, sentByPane);
   // This computer's own Sessions list beside the mirrored machines, for its rows in a window showing another machine (T-116 D-20).
   machineMirrorHandlers = registerMachineMirrorHandlers(ipcMain, () => machineMirror, machineConnections, {
     index: async () => (await paneDaemonHost?.services.sessionSnapshots?.index()) ?? [],
@@ -1604,8 +1662,15 @@ async function initializeServices() {
   });
   setDeviceMachines(machineConnections);
   const machines = machineConnections;
-  powerMonitor.on('suspend', () => machines.suspend());
-  powerMonitor.on('resume', () => machines.resume());
+  const activity = new PersonActivity({ idleSeconds: () => idleSeconds(Infinity), presence: personPresence, computers: () => [...machines.toldOfActivity(), ...connectedComputers.list()] });
+  personActivity = activity;
+  activity.check();
+  machines.subscribe(event => { if (event.type === 'machines') activity.check(); });
+  connectedComputers.onArrive(() => activity.check());
+  powerMonitor.on('lock-screen', () => activity.check());
+  powerMonitor.on('unlock-screen', () => activity.check());
+  powerMonitor.on('suspend', () => { activity.sleep(); machines.suspend(); });
+  powerMonitor.on('resume', () => { machines.resume(); activity.wake(); });
   // The Notify inbox, badge and tray count cover every saved machine, in any mode.
   followSavedMachines(machineConnections);
   machines.followSessionMembers(services);
@@ -1714,9 +1779,12 @@ async function initializeServices() {
 }
 
 // Web pages (browser tabs, their hidden pages and sign-in popups, the docs viewer) see a plain Chrome,
-// in the app and in the headless daemon. Each uses its own session; Pane's window keeps the default one.
+// in the app and in the headless daemon. It is the app's own fallback because a popup's first request
+// ignores its session's user agent. Pane's window uses the default session, which keeps Electron's.
+const electronUserAgent = app.userAgentFallback;
+app.userAgentFallback = chromeUserAgent(electronUserAgent);
 app.on('session-created', created => {
-  if (created !== session.defaultSession) created.setUserAgent(chromeUserAgent(created.getUserAgent()));
+  if (created === session.defaultSession) created.setUserAgent(electronUserAgent);
 });
 
 if (launchRemoteSetup) {
@@ -1754,7 +1822,7 @@ if (launchRemoteSetup) {
   nativeAutoUpdater.on('before-quit-for-update', () => {
     quitController.approve();
     // Squirrel closes every window before it installs an update.
-    if (process.platform === 'darwin') appIsQuitting = true;
+    if (process.platform === 'darwin') setQuitting(true);
   });
   onQuitWithoutAsking(() => quitController.approve());
 
@@ -2062,7 +2130,7 @@ if (launchRemoteSetup) {
   }
   if (!quitController.request()) return;
   shutdownInProgress = true;
-  appIsQuitting = true;
+  setQuitting(true);
   flushWindowState?.();
   logToFile('shutdown started');
 
@@ -2095,7 +2163,7 @@ if (launchRemoteSetup) {
     if (choice === 0) {
       // User chose to wait - reset guard and cancel quit
       shutdownInProgress = false;
-      appIsQuitting = false;
+      setQuitting(false);
       quitController.cancel();
       cancelRestartToUpdate();
       return;
@@ -2184,6 +2252,7 @@ if (launchRemoteSetup) {
     await disposeDevices().catch(error => console.error('[Main] Device helpers could not all stop; continuing shutdown:', error));
 
     // Not sooner: closing an approval archived just now on another computer, and a device on a linked Mac, goes over these.
+    personActivity?.quit();
     await machineConnections?.stop().catch(error => console.error('[Main] Connections to other computers could not all close; continuing shutdown:', error));
 
     // Kill all terminal panel PTY processes so Claude doesn't survive as an orphan

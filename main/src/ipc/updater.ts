@@ -68,6 +68,25 @@ export function registerUpdaterHandlers(ipcMain: IpcMain, services: AppServices)
     }
   });
 
+  // The one-time dialog about loops that became Session triggers. `movedLoops` is set after these are registered.
+  ipcMain.handle('moved-loops:get', async () => {
+    try {
+      return { success: true, data: (await services.movedLoops)?.notice() ?? null };
+    } catch (error) {
+      return { success: false, error: error instanceof PaneError ? paneErrorText(error) : 'Failed to read where the loops went' };
+    }
+  });
+
+  ipcMain.handle('moved-loops:close', async () => {
+    try {
+      (await services.movedLoops)?.seen();
+      return { success: true };
+    } catch (error) {
+      console.error('Failed to note that the person saw where the loops went:', error);
+      return { success: false, error: error instanceof PaneError ? paneErrorText(error) : 'Failed to note that you saw where the loops went' };
+    }
+  });
+
   ipcMain.handle('updater:get-capabilities', async () => ({
     success: true,
     data: await getUpdateCapabilities({

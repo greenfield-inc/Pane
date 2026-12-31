@@ -163,6 +163,12 @@ function keymapNoticeForUnmarkedConfig(loaded: Partial<AppConfig>): 'pending' | 
  */
 const PROFILES_TURNED_ON = { sessionProfilesEnabled: true, profilesTurnedOnOnce: true } satisfies Partial<AppConfig>;
 
+/**
+ * Opening a paused Pane starts it, on once for every install: Pane saved the old default (off) in every
+ * config.json, so an off found there says nothing about what the person chose. An off set afterwards sticks.
+ */
+const RESUME_ON_OPEN_TURNED_ON = { resumePausedOnOpen: true, resumeOnOpenTurnedOnOnce: true } satisfies Partial<AppConfig>;
+
 const cliOnlyConfigSchema = boundary.object({ analytics: boundary.object({ installId: boundary.string }) });
 
 /**
@@ -226,7 +232,10 @@ export class ConfigManager extends EventEmitter {
       chatTabsEnabled: true,
       notesEnabled: false,
       sessionGroupsEnabled: false,
+      sessionWorkersEnabled: false,
+      sessionWorkersInExistingEnabled: false,
       remoteScreenEnabled: false,
+      remoteScreenComputersEnabled: false,
       todosEnabled: false,
       // Startup turns it on (PROFILES_TURNED_ON); off here, so a config.json Pane can't read leaves it off.
       sessionProfilesEnabled: false,
@@ -237,7 +246,7 @@ export class ConfigManager extends EventEmitter {
       backgroundActivity: DEFAULT_BACKGROUND_ACTIVITY,
       portProbesEnabled: DEFAULT_PORT_PROBES_ENABLED,
       portProbeExcludedPorts: '',
-      resumePausedOnOpen: false,
+      resumePausedOnOpen: true,
       autoPauseEnabled: true,
       autoPauseAfterHours: DEFAULT_AUTO_PAUSE_HOURS,
       chatIdleReleaseMinutes: DEFAULT_CHAT_RELEASE_MINUTES,
@@ -336,7 +345,7 @@ export class ConfigManager extends EventEmitter {
       const installId = persistMigration && disk.kind === 'ok' ? cliOnlyInstallId(disk.text) : undefined;
       if (disk.kind === 'missing' || installId) {
         // A fresh install — create with defaults, keeping the CLI's install id
-        if (persistMigration) this.config = { ...this.config, ...PROFILES_TURNED_ON };
+        if (persistMigration) this.config = { ...this.config, ...PROFILES_TURNED_ON, ...RESUME_ON_OPEN_TURNED_ON };
         if (installId) this.config.analytics = { ...this.config.analytics!, installId };
         if (await this.commitConfig(this.config, disk) === 'conflict' && attempt < MAX_COMMIT_ATTEMPTS) continue;
         return unchanged;
@@ -453,6 +462,10 @@ export class ConfigManager extends EventEmitter {
     // While Pane runs, a file that lost the marker (an old copy put back) doesn't turn Profiles on again.
     if ((startup ? loadedConfig : this.config).profilesTurnedOnOnce !== true) {
       Object.assign(this.config, PROFILES_TURNED_ON);
+      shouldPersistMigration = true;
+    }
+    if ((startup ? loadedConfig : this.config).resumeOnOpenTurnedOnOnce !== true) {
+      Object.assign(this.config, RESUME_ON_OPEN_TURNED_ON);
       shouldPersistMigration = true;
     }
     if (loadedConfig.agentContext?.registerMcp === undefined) {

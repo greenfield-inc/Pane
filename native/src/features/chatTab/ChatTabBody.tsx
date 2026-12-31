@@ -4,6 +4,7 @@ import { BackHandler, StyleSheet, View } from 'react-native';
 
 import { COMPOSER_MENU_TEXT } from '@shared/composerMentions';
 import { workerLines } from '@shared/chatTabPresentation';
+import { paneApprovalLine } from '@shared/notifyTabLines';
 import type { ChatPanelState } from '@shared/types/chatTab';
 import type { OrchestrationSessionOverview } from '@shared/types/orchestrationSession';
 import type { NotifyItem } from '@shared/types/notify';
@@ -20,6 +21,7 @@ import { AnswerCard } from '../approvals/AnswerCard';
 import { approvalLinkTarget } from '../approvals/approvals';
 import { approvalMark } from '../approvals/heldRows';
 import { chatApprovals } from '../approvals/sessionApprovalRows';
+import { SessionWaitingLine } from '../approvals/SessionWaitingLine';
 import { openSessionApproval } from '../approvals/SessionApprovalsPill';
 import { TapGuard, useTapGuard } from '../approvals/tapGuard';
 import { useSessionTodoScope } from '../approvals/useSessionTodoScope';
@@ -30,7 +32,6 @@ import { useNotifyShared } from '../notify/hooks';
 import { ChatFiles } from '../sessionFiles/ChatFiles';
 import { useSessionFiles } from '../sessionFiles/hooks';
 import type { useUploads } from '../upload/useUploads';
-import { paneApprovalLine } from './approvalLines';
 import { ChatTabScreen } from './ChatTabScreen';
 
 /** Brings a device tab forward in the phone's tab strip. */
@@ -122,6 +123,7 @@ export function ChatTabBody({ panel, panels, title, uploads }: {
         paneLine={paneLine}
         approvals={approvals}
         renderApproval={renderApproval}
+        waitingLine={sessionId ? <SessionWaitingLine approvals={approvals} onOpen={openApproval} /> : undefined}
         files={files}
         renderFiles={renderFiles}
         offline={sessionId ? <OfflineNotice machine={profile.label} /> : undefined}

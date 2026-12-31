@@ -70,5 +70,6 @@ export function useListeningPorts({ onScreen = false, listed = false }: { onScre
 
   const askAll = useCallback(() => loadRef.current('all'), []);
   useNewPortsAsked(snapshot, listed, windowHasFocus, askAll);
-  return snapshot;
+  const refresh = useCallback(() => loadRef.current(), []);
+  return { snapshot, refresh };
 }

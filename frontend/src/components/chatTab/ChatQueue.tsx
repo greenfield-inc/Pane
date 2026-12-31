@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Pencil, X, Zap } from 'lucide-react';
 import type { ChatTabQueuedPrompt } from '../../../../shared/types/chatTab';
+import { isQueuedEventsNotice, newsText } from '../../../../shared/paneNotice';
 import { sendNowEffect } from './chatKeys';
 
 /** The host keeps this many characters of a queued message as its preview; a longer one shows an ellipsis and has no Edit. */
@@ -13,6 +14,8 @@ export interface ChatQueueProps {
   /** Send now delivers into the running turn instead of stopping it. */
   steers?: boolean;
   disabled: boolean;
+  /** The agent's name, for Pane's own notice to it. */
+  agent?: string;
   /** Shown instead of the text, such as Pane's own lines; such a line is not editable. */
   label?: (text: string) => ReactNode | undefined;
   onRemove: (operationId: string) => void;
@@ -26,11 +29,11 @@ export interface ChatQueueProps {
  * taken back to edit, removed, or sent now (see sendNowEffect). One with images has no
  * Edit: the box can't get those back.
  */
-export function ChatQueue({ queue, working, steers, disabled, label, onRemove, onSendNow, onEdit }: ChatQueueProps) {
+export function ChatQueue({ queue, working, steers, disabled, agent = 'the agent', label, onRemove, onSendNow, onEdit }: ChatQueueProps) {
   if (!queue.length) return null;
   return <ol className="chat-queue" aria-label="Queued messages">
     {queue.map((item, index) => {
-      const shown = label?.(item.text);
+      const shown = isQueuedEventsNotice(item) ? `Pane ${newsText(agent)}` : label?.(item.text);
       const cut = item.text.length >= PREVIEW_LIMIT;
       const editable = shown === undefined && !cut && !item.imageCount;
       const order = index === 0 ? 'Sends next' : 'Queued';

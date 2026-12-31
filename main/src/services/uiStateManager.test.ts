@@ -78,7 +78,7 @@ describe('UIStateManager Archived list', () => {
   it('starts closed, and keeps each host’s open Archived repositories separate', () => {
     let remoteHostId: string | null = null;
     const manager = new UIStateManager(createUiStateDb(), () => remoteHostId);
-    expect(manager.getExpandedState().archivedSectionExpanded).toBe(false);
+    expect(manager.getExpandedState()).toMatchObject({ archivedSectionExpanded: false, inGroupsSectionExpanded: false });
 
     manager.saveExpandedArchivedProjects([3]);
     remoteHostId = 'host-b';

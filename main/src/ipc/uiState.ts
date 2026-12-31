@@ -120,9 +120,9 @@ export function registerUIStateHandlers(services: AppServices) {
     }
   });
 
-  ipcMain.handle('ui-state:save-sidebar-section-expanded', async (_, section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'archived', expanded: boolean) => {
+  ipcMain.handle('ui-state:save-sidebar-section-expanded', async (_, section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'inGroups' | 'archived', expanded: boolean) => {
     try {
-      if (section !== 'pinned' && section !== 'repositories' && section !== 'sshHosts' && section !== 'sessions' && section !== 'archived') {
+      if (section !== 'pinned' && section !== 'repositories' && section !== 'sshHosts' && section !== 'sessions' && section !== 'inGroups' && section !== 'archived') {
         throw new Error(`Invalid sidebar section: ${section}`);
       }
 

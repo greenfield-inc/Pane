@@ -8,6 +8,7 @@ import { useNavigationStore } from '../../stores/navigationStore';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
 import { showKeyHint } from '../../stores/keyHintStore';
 import { leaveApprovalColumn } from '../../services/regionFocus';
+import { inLayout } from './cardWebPages';
 import { firstToOpen, sessionApprovals } from './approvalCard';
 import { openApprovals } from './approvalsNavigation';
 import { APPROVAL_COLUMN, APPROVAL_REPLY_BOX, APPROVALS_REGION, APPROVALS_SORT, approvalStepButton } from './approvalDom';
@@ -49,13 +50,18 @@ export function whenShown(find: () => HTMLElement | null, act: (element: HTMLEle
   requestAnimationFrame(() => whenShown(find, act, frames - 1));
 }
 
+/** What has focus, in the layout: a card's web page counts as in its card. */
+function focusedInLayout(): Element | null {
+  return document.activeElement && inLayout(document.activeElement);
+}
+
 // --- This Session's approval (⌥⌘A) ---
 
 /** The Session whose chat has focus, or the one shown; none on the Approvals screen. */
 function currentSessionId(): string | null {
   const navigation = useNavigationStore.getState();
   if (navigation.activeView !== 'pane-chat') return null;
-  const host = document.activeElement?.closest('[data-session-content-id]')?.getAttribute('data-session-content-id');
+  const host = focusedInLayout()?.closest('[data-session-content-id]')?.getAttribute('data-session-content-id');
   return host ?? useOrchestrationSessionStore.getState().selectedSessionId ?? null;
 }
 
@@ -76,7 +82,7 @@ export function toggleSessionApproval(): void {
     return;
   }
   const open = sessionColumn(sessionId);
-  if (open?.contains(document.activeElement)) {
+  if (open?.contains(focusedInLayout())) {
     leaveApprovalColumn();
     return;
   }
@@ -99,7 +105,8 @@ export function toggleSessionApproval(): void {
  */
 export function stepApproval(direction: 1 | -1): void {
   const columns = Array.from(document.querySelectorAll<HTMLElement>(APPROVAL_COLUMN)).filter(isShown);
-  const column = columns.find((candidate) => candidate.contains(document.activeElement)) ?? columns[0];
+  const focused = focusedInLayout();
+  const column = columns.find((candidate) => candidate.contains(focused)) ?? columns[0];
   if (column) {
     column.querySelector<HTMLButtonElement>(approvalStepButton(direction > 0 ? 'next' : 'previous'))?.click();
     return;

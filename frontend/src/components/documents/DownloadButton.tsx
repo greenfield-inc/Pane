@@ -17,11 +17,10 @@ function DownloadError({ message, dismiss }: { message: string; dismiss: () => v
 }
 
 /** Fetch on every click so saving again picks up edits on the host. */
-export function DownloadButton({ path, read }: { path: string; read: FileBytesSource }) {
+function useDownload(path: string, read: FileBytesSource) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const name = documentFileName(path);
-  if (!name) return null;
   const save = async () => {
     setBusy(true);
     setError('');
@@ -38,13 +37,19 @@ export function DownloadButton({ path, read }: { path: string; read: FileBytesSo
       setBusy(false);
     }
   };
+  return { name, busy, save, error: error && <DownloadError message={error} dismiss={() => setError('')} /> };
+}
+
+export function DownloadButton({ path, read }: { path: string; read: FileBytesSource }) {
+  const { name, busy, save, error } = useDownload(path, read);
+  if (!name) return null;
   return <>
     <button type="button" aria-label={'Download ' + name} title={'Download ' + name} disabled={busy}
       className="needs-full-access inline-flex h-7 w-7 shrink-0 items-center justify-center self-center rounded text-text-secondary enabled:hover:bg-surface-hover enabled:hover:text-text-primary disabled:opacity-50"
       onClick={() => void save()}>
       {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
     </button>
-    {error && <DownloadError message={error} dismiss={() => setError('')} />}
+    {error}
   </>;
 }
 
@@ -52,9 +57,16 @@ export function WorktreeDownload({ sessionId, filePath }: { sessionId: string; f
   return <DownloadButton path={filePath} read={() => window.electronAPI.invoke('file:download', { sessionId, filePath }).then(downloadBytes)} />;
 }
 
-export function BrowserDownload({ panelId, url, read }: { panelId: string; url?: string; read?: (url: string) => Promise<string | undefined> }) {
-  if (!url || !hasFileProtocol(url)) return null;
-  let path: string;
-  try { path = decodeURIComponent(new URL(url).pathname); } catch { return null; }
-  return <DownloadButton path={path} read={() => read ? read(url) : window.electronAPI.invoke('panels:read-browser-file', panelId, url).then(downloadBytes)} />;
+function browserFilePath(url: string | undefined): string {
+  if (!url || !hasFileProtocol(url)) return '';
+  try { return decodeURIComponent(new URL(url).pathname); } catch { return ''; }
+}
+
+/** The file a browser tab on this desktop shows; `name` is empty for a web page. */
+export function useBrowserDownload(panelId: string, url: string | undefined) {
+  return useDownload(browserFilePath(url), () => window.electronAPI.invoke('panels:read-browser-file', panelId, url).then(downloadBytes));
+}
+
+export function BrowserDownload({ url, read }: { url: string; read: (url: string) => Promise<string | undefined> }) {
+  return <DownloadButton path={browserFilePath(url)} read={() => read(url)} />;
 }

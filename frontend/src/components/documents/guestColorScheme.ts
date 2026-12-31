@@ -1,3 +1,5 @@
+import { lacksColorScheme, setPageScheme } from '../../../../shared/localPageScheme';
+
 export type ColorScheme = 'light' | 'dark';
 
 /** The CSSOM parts the guest script touches, so a test can hand it plain objects. */
@@ -60,7 +62,11 @@ export function alignGuestColorScheme(view: SchemeGuestWindow, want: ColorScheme
   sync();
 }
 
-/** The script a <webview>'s executeJavaScript runs to give its page Pane's scheme. */
+/**
+ * The script a <webview>'s executeJavaScript runs to give its page Pane's scheme. A local page's lack
+ * of a `color-scheme` is read once, before its rules are swapped.
+ */
 export function guestColorSchemeScript(want: ColorScheme): string {
-  return `(${alignGuestColorScheme.toString()})(window, ${JSON.stringify(want)});`;
+  return `if (/^(file|pane-page):$/.test(location.protocol) && (window.__paneLacksScheme ??= (${lacksColorScheme.toString()})(document))) (${setPageScheme.toString()})(document, ${JSON.stringify(want)});
+(${alignGuestColorScheme.toString()})(window, ${JSON.stringify(want)});`;
 }

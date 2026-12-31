@@ -20,7 +20,7 @@ const KEPT_ATTRIBUTE = 'data-expand-kept';
  *
  * Collapsed it is `absolute inset-0`: the caller gives it a positioned parent.
  */
-export function ExpandableRegion({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+export function ExpandableRegion({ id, label, tools, children }: { id: string; label: string; /** Beside Collapse while expanded. */ tools?: ReactNode; children: ReactNode }) {
   const expanded = useIsExpanded(id);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -100,7 +100,7 @@ export function ExpandableRegion({ id, label, children }: { id: string; label: s
       {/* Always rendered, so the content below never moves in the DOM; shown only while expanded. */}
       <div className={cn('h-9 shrink-0 items-center gap-2 border-b border-border-primary bg-surface-secondary px-3 text-[12.5px]', expanded ? 'flex' : 'hidden')} data-testid="expanded-bar">
         <span className="min-w-0 truncate font-medium text-text-secondary">{label}</span>
-        {expanded && <ExpandButton id={id} className="ml-auto" />}
+        {expanded && <div className="ml-auto flex items-center gap-1.5">{tools}<ExpandButton id={id} /></div>}
       </div>
       <div className="relative min-h-0 flex-1"><ExpandIdContext.Provider value={id}>{children}</ExpandIdContext.Provider></div>
     </div>

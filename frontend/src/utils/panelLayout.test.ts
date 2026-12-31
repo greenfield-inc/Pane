@@ -28,6 +28,7 @@ import {
   splitGroup,
   movePanel,
   removePanelFromLayout,
+  restorePanelToLayout,
   reconcile,
   updateSizes,
   groupRects,
@@ -36,8 +37,11 @@ import {
   subsetInsertIndex,
   mergeAllGroups,
   placePanelInSplit,
+  showPageBeside,
   showPanelInSplit,
+  showWaitingPages,
   placeLeadingSideTab,
+  keepChatAlone,
 } from './panelLayout';
 
 // ---------------------------------------------------------------------------
@@ -364,6 +368,29 @@ describe('movePanel edge drops', () => {
 });
 
 // ---------------------------------------------------------------------------
+// restorePanelToLayout
+// ---------------------------------------------------------------------------
+
+describe('restorePanelToLayout', () => {
+  const before = { ...createSingleGroupLayout(['chat', 'studio'], 'chat') };
+  const split = { ...before, root: splitGroup(before.root, primaryGroup(before.root).id, 'studio', 'row', true) };
+  const without = { ...split, root: removePanelFromLayout(split.root, 'studio')! };
+
+  it('puts the tab back in its own split when nothing else moved', () => {
+    const back = restorePanelToLayout(without, 'studio', split);
+    expect(back.root).toEqual(split.root);
+    expect(back.focusedGroupId).toBe(findGroupContainingPanel(split.root, 'studio')?.id);
+  });
+
+  it('keeps tabs opened since, and puts it at the right', () => {
+    const now = { ...without, root: addPanelToGroup(without.root, primaryGroup(without.root).id, 'notes') };
+    const back = restorePanelToLayout(now, 'studio', split);
+    expect(primaryGroup(back.root).panelIds).toEqual(['chat', 'notes']);
+    expect(findGroupContainingPanel(back.root, 'studio')?.panelIds).toEqual(['studio']);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // removePanelFromLayout
 // ---------------------------------------------------------------------------
 
@@ -482,6 +509,36 @@ describe('showPanelInSplit', () => {
   it('places a page missing from the layout beside the conversation', () => {
     const root = showPanelInSplit(group('g1', ['agent']), 'page');
     expect(allGroups(root).map(g => g.panelIds)).toEqual([['agent'], ['page']]);
+  });
+});
+
+describe('an agent page on the right side', () => {
+  const page = (id: string, shownAt?: string): Pick<ToolPanel, 'id' | 'metadata'> => ({ id, metadata: { createdAt: '', lastActiveAt: '', position: 0, shownAt } });
+
+  it('opens right of a conversation the person moved to the right, never over it', () => {
+    const root = split('s1', 'row', [group('g1', ['notes']), group('g2', ['chat'])]);
+    const shown = showPageBeside({ ...layoutOf(root), focusedGroupId: 'g2' }, page('plan'), 'chat');
+    expect(allGroups(shown.root).map(g => g.panelIds)).toEqual([['notes'], ['chat'], ['plan']]);
+    expect(shown.focusedGroupId).toBe('g2');
+  });
+
+  it('opens a right side beside a stage stacked top to bottom', () => {
+    const root = requireSplit(showPanelInSplit(split('s1', 'column', [group('g1', ['chat']), group('g2', ['logs'])]), 'plan', 'chat'));
+    expect(root.direction).toBe('row');
+    expect(allGroups(root.children[1]).map(g => g.panelIds)).toEqual([['plan']]);
+  });
+
+  it('shows over a maximized conversation', () => {
+    const root = split('s1', 'row', [group('g1', ['chat']), group('g2', ['plan'])]);
+    expect(showPageBeside({ ...layoutOf(root), zoomedGroupId: 'g1' }, page('plan'), 'chat').zoomedGroupId).toBeNull();
+  });
+
+  it('brings waiting pages forward once, the newest selected', () => {
+    const layout = { ...layoutOf(split('s1', 'row', [group('g1', ['chat', 'a']), group('g2', ['b', 'c'], 'c')])), shownAt: '1' };
+    const pages = [page('b', '3'), page('a', '2'), page('c', '1')];
+    const shown = showWaitingPages(layout, pages, 'chat');
+    expect(allGroups(shown.root).map(g => [g.panelIds, g.activePanelId])).toEqual([[['chat'], 'chat'], [['b', 'c', 'a'], 'b']]);
+    expect(showWaitingPages(shown, pages, 'chat')).toBe(shown);
   });
 });
 
@@ -783,5 +840,57 @@ describe('a saved layout that still names the tab a chat replaced (D-191)', () =
     expect(applyPanelReplacements(root, [panel('term'), panel('chat', 'term'), panel('docs')])).toBe(root);
     const { root: later } = createSingleGroupLayout(['docs', 'chat'], 'docs');
     expect(applyPanelReplacements(later, [panel('chat', 'term'), panel('docs')])).toBe(later);
+  });
+});
+
+describe("a Session's conversation alone on the left", () => {
+  const group = (id: string, panelIds: string[], activePanelId = panelIds[0]): PanelLayoutNode => ({ type: 'group', id, panelIds, activePanelId });
+  const row = (sizes: number[], ...children: PanelLayoutNode[]): PanelLayoutNode => ({ type: 'split', id: 'root', direction: 'row', sizes, children });
+  const saved = (root: PanelLayoutNode, focusedGroupId: string): SessionPanelLayout => ({ version: 1, root, focusedGroupId });
+  /** The columns' tabs, the front one starred, and the tab in front where the keys go. */
+  const drawn = (layout: SessionPanelLayout) => ({
+    columns: (layout.root.type === 'split' && layout.root.direction === 'row' ? layout.root.children : [layout.root])
+      .map(column => allGroups(column).map(each => each.panelIds.map(id => (id === each.activePanelId ? `${id}*` : id)).join(' ')).join(' / ')),
+    keys: findGroup(layout.root, layout.focusedGroupId ?? '')?.activePanelId,
+  });
+  const alone = (layout: SessionPanelLayout) => {
+    const next = keepChatAlone(layout, 'chat');
+    // Tidied once, there is nothing left to do, so two computers never rewrite each other's layout.
+    expect(keepChatAlone(next, 'chat')).toBe(next);
+    return drawn(next);
+  };
+
+  it('leaves a layout that is already so as it is', () => {
+    const layouts = [saved(group('g1', ['chat']), 'g1'), saved(row([0.6, 0.4], group('g1', ['chat']), group('g2', ['a', 'b'])), 'g2')];
+    for (const layout of layouts) expect(keepChatAlone(layout, 'chat')).toBe(layout);
+  });
+
+  it('moves the tabs beside the chat into a new right side, keeping the chat in its group', () => {
+    const layout = saved(group('g1', ['a', 'chat', 'b'], 'chat'), 'g1');
+    expect(alone(layout)).toEqual({ columns: ['chat*', 'a* b'], keys: 'chat' });
+    expect(findGroupContainingPanel(keepChatAlone(layout, 'chat').root, 'chat')?.id).toBe('g1');
+  });
+
+  it('keeps the tab in front there in front, with the keys', () => {
+    expect(alone(saved(group('g1', ['chat', 'a', 'b'], 'b'), 'g1'))).toEqual({ columns: ['chat*', 'a b*'], keys: 'b' });
+    expect(alone(saved(row([0.6, 0.4], group('g1', ['chat', 'a'], 'a'), group('g2', ['b'])), 'g1'))).toEqual({ columns: ['chat*', 'b a*'], keys: 'a' });
+  });
+
+  it('adds them to a right side there is, at its width, without changing its front tab', () => {
+    const next = keepChatAlone(saved(row([0.7, 0.3], group('g1', ['chat', 'a'], 'a'), group('g2', ['b'])), 'g2'), 'chat');
+    expect(drawn(next)).toEqual({ columns: ['chat*', 'b* a'], keys: 'b' });
+    expect(next.root.type === 'split' && next.root.sizes).toEqual([0.7, 0.3]);
+  });
+
+  it('brings back a chat once dragged right, under a tab, or into the middle', () => {
+    expect(alone(saved(row([0.5, 0.5], group('g1', ['a']), group('g2', ['chat', 'b'])), 'g2'))).toEqual({ columns: ['chat*', 'b* a'], keys: 'chat' });
+    expect(alone(saved(row([0.5, 0.5], group('g1', ['a']), group('g2', ['chat'])), 'g1'))).toEqual({ columns: ['chat*', 'a*'], keys: 'a' });
+    const column: PanelLayoutNode = { type: 'split', id: 'c', direction: 'column', sizes: [0.5, 0.5], children: [group('g1', ['a']), group('g2', ['chat'])] };
+    expect(alone(saved(column, 'g2'))).toEqual({ columns: ['chat*', 'a*'], keys: 'chat' });
+    expect(alone(saved(row([0.5, 0.5], column, { ...column, id: 'c2', children: [group('g3', ['b']), group('g4', ['c'])] }), 'g2')).columns).toEqual(['chat*', 'b* / c* a']);
+  });
+
+  it('puts the chat of a Session whose agent changed on the left of what was there', () => {
+    expect(alone(saved(row([0.5, 0.5], group('g1', ['old-agent']), group('g2', ['a'])), 'g2'))).toEqual({ columns: ['chat*', 'old-agent*', 'a*'], keys: 'a' });
   });
 });

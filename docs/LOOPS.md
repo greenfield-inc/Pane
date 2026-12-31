@@ -25,23 +25,25 @@ own finished Panes past the 10 newest, as loops did (`runpane panes archive
 --pane <id> --yes`, never `--force`). A Session made from a loop says so in its
 context. Making it doesn't change the Session you have open.
 
-Pane then puts one card in Approvals, "Your N Loops are now Sessions with
-triggers", listing each loop and linking its Session. Until you click **Got
-it**, it comes back at each start, listing every moved loop. With Approvals
-off, it waits until you turn Approvals on: no other notice in Pane fits a list
-of loops. With no loops, nothing is shown.
+Pane then says where they went, once, to anyone who had loops: a dialog lists
+each loop, when it runs and its Session, and a card in Approvals says the same.
+Closing the dialog (**Got it**, **Show me** or Esc) also clears the card, and
+answering the card closes the dialog. Until one of them happens, both come back
+at each start. The dialog shows with Approvals off too, waits for any other
+dialog to close, and is only on the computer itself, not on the phone or in a
+window showing another computer. With no loops, nothing is shown.
 
 The loops' rows stay in Pane's database, each marked with the Session and
 trigger it moved to and turned off, so the move never runs twice, nothing is
 deleted, and an older Pane wouldn't run a loop beside its trigger. A loop that
-could not move (its project was deleted, say) stays unmarked, is named on the
-card, and is tried again at the next start. The loops' run history is no
+could not move (its project was deleted, say) is named with the reason, once,
+and is tried again at each start. The loops' run history is no
 longer shown; its rows stay in the database too.
 
 ## Doing what a loop did
 
 - **Add one:** `runpane sessions add-trigger --session <id|name> --name <name>
-  --cron "<expr>" --message <text>`, or New Trigger… on a Session's menu.
+  --cron "<expr>" --message <text>`, or Triggers… on a Session's menu.
 - **See, pause, edit or run one now:** the bolt after a Session's name, or
   `runpane sessions get --session <id|name>`.
 - **A run in a fresh worktree:** a project loop's run was a new Pane on its own

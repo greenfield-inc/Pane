@@ -92,10 +92,10 @@ for (const theme of ['light', 'dark']) {
   });
 
   // The status line's other tones: muted, warning and success.
-  for (const [approval, kind] of [['reading', 'reading'], ['asking', 'asking'], ['taken', 'taken']]) {
+  for (const [approval, tone] of [['reading', 'muted'], ['late', 'warning'], ['taken', 'success']]) {
     test(`the approval status line is opaque when ${approval} (${theme})`, async ({ page }) => {
       await open(page, `approval=${approval}&status=1&conversation=1&long=1&theme=${theme}&width=${width()}`);
-      await expect(page.getByTestId('session-approval-status')).toHaveAttribute('data-kind', kind);
+      await expect(page.getByTestId('session-approval-status')).toHaveAttribute('data-tone', tone);
       const { problems } = await seeThrough(page);
       expect(problems, 'dock elements the conversation shows through').toEqual([]);
     });

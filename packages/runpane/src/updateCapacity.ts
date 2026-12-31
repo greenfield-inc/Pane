@@ -37,6 +37,8 @@ export const PANE_UNSNAPSHOTTED_FOLDERS = [
   'projects',
   // Files people attached to chats and terminals, of any size; no update changes them.
   'files',
+  // Folders the person's accounts are signed in to (docs/ACCOUNTS.md): Pane never copies a login.
+  'accounts',
   // Agents' temporary files ($PANE_SCRATCH_DIR), which can hold whole clones; archive retention deletes them.
   'scratch',
   // A Session move's staging on each machine; a move under way when Pane quits can't be finished.

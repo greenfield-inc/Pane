@@ -3,6 +3,7 @@ import {
   activePaneChords,
   appZoomForInput,
   applyAppZoom,
+  isPrintKey,
   pageZoomForInput,
   createMenuKeyState,
   menuKeyTakenFromWindow,
@@ -191,6 +192,14 @@ describe('appZoomForInput: View › Zoom keys main answers on Pane\'s window (T-
     expect(pageZoomForInput(press('Digit0', '0', { meta: true }), {}, 'mac')).toBeNull();
     const bound = { keyboardShortcutOverrides: { 'toggle-sidebar': 'mod+=' } };
     expect(pageZoomForInput(press('Equal', '=', { meta: true }), bound, 'mac')).toBeNull();
+  });
+
+  it('prints a focused browser tab, and leaves the key to a Pane command the person bound it to', () => {
+    expect(isPrintKey(press('KeyP', 'p', { meta: true }), {}, 'mac')).toBe(true);
+    expect(isPrintKey(press('KeyP', 'p', { control: true }), {}, 'other')).toBe(true);
+    expect(isPrintKey(press('KeyP', 'p', { control: true }), {}, 'mac')).toBe(false);
+    expect(isPrintKey(press('KeyP', 'P', { meta: true, shift: true }), {}, 'mac')).toBe(false);
+    expect(isPrintKey(press('KeyP', 'p', { meta: true }), { keyboardShortcutOverrides: { 'toggle-sidebar': 'mod+p' } }, 'mac')).toBe(false);
   });
 
   it('steps half a zoom level like Electron\'s zoom roles, and Actual Size returns to level 0', () => {

@@ -22,9 +22,14 @@ export function browserLoginLine({ agent, login, site }: BrowserLoginUse): strin
 /**
  * A sign-in a tab stopped, and the page (`url`) to open in the person's own browser instead. With
  * `passkey`, the site asked for a passkey, which Pane's browser can't reach; without it, the site
- * refuses to run inside apps.
+ * refuses to run inside apps. With `blocked`, the site's bot check refused the page itself.
  */
-export interface StoppedSignIn { site: string; url: string; passkey?: boolean }
+export interface StoppedSignIn { site: string; url: string; passkey?: boolean; blocked?: boolean }
+
+/** "Google won't sign in here.", or "shop.example won't open here.": the line beside Open this page in your browser. */
+export function refusedLine({ site, blocked }: StoppedSignIn): string {
+  return `${site} won't ${blocked ? 'open' : 'sign in'} here.`;
+}
 
 /** What main tells a browser tab to show under its address bar (`BROWSER_TAB_NOTICE_CHANNEL`). */
 export type BrowserTabNotice =
@@ -40,6 +45,14 @@ export type BrowserTabNotice =
 export const BROWSER_TAB_NOTICE_CHANNEL = 'browser-panel:notice';
 /** A page's preload tells main a passkey prompt failed (browserPagePreload.ts). */
 export const BROWSER_PASSKEY_FAILED_CHANNEL = 'browser-page:passkey-failed';
+/** A page's preload asks main whether the page is a new tab drawn as a picture (browserPagePreload.ts). */
+export const BROWSER_PAGE_DRAWN_CHANNEL = 'browser-page:drawn';
+/** A page's preload tells main a click opened a window by name, which may be a tab that is open already (`name`). */
+export const BROWSER_PAGE_REOPENED_CHANNEL = 'browser-page:reopened';
+/** A page's preload tells main the person pressed the print key and the page left it alone. */
+export const BROWSER_PAGE_PRINT_CHANNEL = 'browser-page:print';
+/** Main tells a tab the person pressed the print key in it: `{ panelId }`. */
+export const BROWSER_PRINT_KEY_CHANNEL = 'browser-panel:print-key';
 /** The person chose View live in a browser tab's page menu (`{ panelId }`). */
 export const BROWSER_VIEW_LIVE_CHANNEL = 'browser-panel:view-live';
 /** Main tells the window a tab's page changed its zoom: `{ panelId, zoom }`, 1 being 100%. */

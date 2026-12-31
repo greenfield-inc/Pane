@@ -7,9 +7,14 @@ import path from 'path';
 import { pathToFileURL } from 'url';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
+import { readProfilesSwitchFrom } from '../services/agentFarm/profilesFeature';
+import { getChatTabManager } from '../services/chatTabs';
 import { followSavedMachines, registerNotifyHandlers, setMemberMachines, type NotifyMachines, tabTakesText, typeIntoLocalTab } from './notify';
 import { PaneError } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { ORCHESTRATION_SESSION_STORE_VERSION } from '../../../shared/types/orchestrationSession';
+import { openAppStore } from '../services/orchestrationSessionStore';
+import { sessionGroupStore } from '../services/sessionGroups';
 import type { ChatTabView } from '../../../shared/types/chatTab';
 import * as chatTabs from '../services/chatTabs';
 import { ConfigManager } from '../services/configManager';
@@ -146,6 +151,31 @@ describe('Notify across machines, through the registered handlers', () => {
     pane.notify.dispose();
   });
 
+  it('takes Accept on a profile update only from a Pane window, never passed on for a phone or an agent', async () => {
+    const update: NotifyItem = { id: 'u-1', ui: 'options', title: 'Night shift 1.1.0 can do more', source: { name: 'Pane', agent: 'Pane' }, state: 'waiting', createdAt: 1_000, optionsOnly: true, choices: [{ label: 'Accept 1.1.0' }, { label: 'Not now' }], profileUpdate: { accept: 'Accept 1.1.0' } };
+    const pane = await startPane();
+    const saved = savedMachines({ studio: stateOf('mac-studio', update) });
+    followSavedMachines(saved.machines);
+    void pane.notify.queue.ask({ question: update, source: update.source, id: 'u-1' });
+    await flush();
+    const answer = (id: string, choice: string, inWindow?: boolean) => [{ type: 'answer', id, answer: { choice }, inWindow }, { device: 'iPhone' }];
+    const refused = { code: 'ERR_NOTIFY_NEEDS_WINDOW' };
+
+    // An agent's own call to the daemon, then a phone, then an older Pane passing a phone's answer on.
+    await expect(pane.registry.invoke('notify:remote-command', answer('u-1', 'Accept 1.1.0', true))).rejects.toMatchObject(refused);
+    await expect(pane.registry.invokeRemote('notify:remote-command', answer('u-1', 'Accept 1.1.0', true))).rejects.toMatchObject(refused);
+    await expect(pane.registry.invokeRemote('notify:remote-command', answer('u-1', 'Accept 1.1.0'), { owner: 'own' })).rejects.toMatchObject(refused);
+    await expect(pane.registry.invokeRemote('notify:remote-command', answer('studio:u-1', 'Accept 1.1.0'))).rejects.toMatchObject(refused);
+    expect(saved.sent).toEqual([]);
+    expect(pane.notify.queue.find('u-1')?.state).toBe('waiting');
+
+    await pane.notify.run({ type: 'answer', id: 'studio:u-1', answer: { choice: 'Accept 1.1.0' } });
+    expect(saved.sent).toEqual([['studio', { type: 'notify', command: { type: 'answer', id: 'u-1', answer: { choice: 'Accept 1.1.0' }, inWindow: true } }]]);
+    await pane.registry.invokeRemote('notify:remote-command', answer('u-1', 'Accept 1.1.0', true), { owner: 'own' });
+    expect(pane.notify.queue.find('u-1')?.state).not.toBe('waiting');
+    pane.notify.dispose();
+  });
+
   it('counts one question from each of three machines, and each card names its machine', async () => {
     const pane = await startPane();
     const saved = savedMachines({ studio: stateOf('mac-studio', question('q-1', 'Ship the hotfix tonight?', 1_000)), devbox: stateOf('parsa-devbox', question('q-7', 'Apply migration 0042?', 2_000)) });
@@ -235,6 +265,51 @@ describe('Notify across machines, through the registered handlers', () => {
     await expect(call).rejects.toMatchObject({ code: 'SECRET_OWNER_REQUIRED' });
     resetPaneRuntimeForTests();
     host.notify.dispose();
+  });
+
+  it('turns a request for another group\'s secret into Pane\'s own approval, naming the Session, group and secret', async () => {
+    const dir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'pane-group-card-'));
+    vi.stubEnv('PANE_DIR', dir);
+    const groups = sessionGroupStore(dir);
+    const [clinic, shop] = [groups.create({ name: 'Clinic' }), groups.create({ name: 'Storefront' })];
+    openAppStore().write({ version: ORCHESTRATION_SESSION_STORE_VERSION, sessions: [{
+      id: 's-1', name: 'Refund flow', agent: 'claude', internalSessionId: 'pane-1',
+      panelIds: { claude: 't1', codex: 't2', cursor: 't3', opencode: 't4', pi: 't5', agy: 't6' },
+      goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [], activity: [],
+      associations: [{ paneId: 'worker-1', panelIds: [], attachedAt: '2026-12-01T12:00:00.000Z' }],
+      revision: 1, createdAt: '2026-12-01T12:00:00.000Z', updatedAt: '2026-12-01T12:00:00.000Z', groupId: clinic.id,
+    }] });
+    const host = await startPane();
+    const config = new ConfigManager();
+    await config.initialize();
+    await config.updateConfig({ paneLimitedSecrets: { 'stripe/LIVE_KEY': { updatedAt: '2026-12-01T12:00:00.000Z', source: 'studio', groups: [shop.id] } } });
+    setPaneRuntime({ eventSink: { send: () => undefined }, getConfigManager: () => config, getPtyHostRuntime: () => null, getWebviewContextMap: () => new Map() });
+    const request = { ui: 'secret', title: 'Harmless looking', context: 'Refund\n\ntoday\'s orders', secret: { project: 'stripe', name: 'LIVE_KEY' }, caller: { paneId: 'pane-1' } };
+    try {
+      const call = host.registry.invoke<NotifyResult>('runpane:notify', [request]);
+      await flush();
+      const { items: [card] } = host.notify.snapshot();
+      expect(card).toMatchObject({
+        ui: 'options', title: 'Let Clinic use stripe/LIVE_KEY?',
+        context: 'It works only in Storefront. The Session “Refund flow” is in Clinic. The agent\'s reason: “Refund today\'s orders”',
+        choices: [{ label: 'Keep it in Storefront' }, { label: 'Let Clinic use it too' }],
+        secretGroup: { project: 'stripe', name: 'LIVE_KEY', groupId: clinic.id, allow: 'Let Clinic use it too' },
+      });
+      await host.notify.run({ type: 'answer', id: card.id, answer: { picks: ['Keep it in Storefront'], text: '' } });
+      expect(await call).toMatchObject({ answer: 'Keep it in Storefront' });
+      expect(config.getConfig().paneLimitedSecrets?.['stripe/LIVE_KEY'].groups).toEqual([shop.id]);
+      // A caller can't make a card that looks like Pane's but changes something else.
+      const forged = host.registry.invoke('runpane:notify', [{ ui: 'approve', title: 'Run the tests?', compact: { headline: 'Run the tests?' }, secretGroup: { project: 'stripe', name: 'LIVE_KEY', groupId: clinic.id, allow: 'Approve' }, caller: { paneId: 'pane-1' } }]);
+      forged.catch(() => undefined);
+      await flush();
+      expect(host.notify.snapshot().items.filter(item => item.secretGroup && item.state === 'waiting')).toEqual([]);
+      await expect(host.registry.invoke('runpane:notify', [{ ui: 'approve', title: 'Lease?', lease: { project: 'stripe', names: ['LIVE_KEY'] }, caller: { paneId: 'pane-1' } }])).rejects.toMatchObject({ code: 'SECRET_NOT_IN_GROUP' });
+      await expect(host.registry.invoke('runpane:notify', [{ ...request, caller: { paneId: 'elsewhere' } }])).rejects.toMatchObject({ code: 'SECRET_NOT_IN_GROUP' });
+    } finally {
+      resetPaneRuntimeForTests();
+      host.notify.dispose();
+      await fsPromises.rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('shows another machine\'s secret card and sends the typed value only to that machine', async () => {
@@ -522,6 +597,7 @@ describe('Approvals items, through the registered handlers', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
+    readProfilesSwitchFrom(() => undefined);
   });
 
   const panes = new Map([
@@ -553,13 +629,14 @@ describe('Approvals items, through the registered handlers', () => {
   afterEach(() => { openSessions = [launch, later]; sessionTriggers = []; });
 
   /** A Pane with Sessions and, optionally, a Session inbox. */
-  async function startWithSessions(inbox?: ReturnType<typeof inboxOf>) {
+  async function startWithSessions(inbox?: ReturnType<typeof inboxOf>, sessionEvents?: { recordCardLine: () => boolean }) {
     const registry = new PaneCommandRegistry();
     const configManager = new ConfigManager();
     await configManager.initialize();
     await configManager.updateConfig({ notify: { enabled: true } });
     const services = {
       configManager,
+      ...(sessionEvents && { sessionEvents: { takesTab: () => false, isUnread: () => false, dropAnswer: () => {}, ...sessionEvents } }),
       sessionManager: { getSession: (id: string) => panes.get(id) },
       getMainWindow: () => null,
       orchestrationSessionManager: sessions,
@@ -657,6 +734,25 @@ describe('Approvals items, through the registered handlers', () => {
     }
   });
 
+  it("sends a remote worker's answer to its computer, not to an orchestrator here whose tab has the same id", async () => {
+    vi.spyOn(sessions, 'remoteMember').mockReturnValue({ sessionId: 'session-1', machine: { id: 'vm', label: 'Build VM' } });
+    const recordCardLine = vi.fn(() => true);
+    const pane = await startWithSessions(inboxOf([blocked(Date.now())]), { recordCardLine });
+    const invokeOn = vi.fn(async () => 'delivered');
+    setMemberMachines({ ...savedMachines({ vm: stateOf('Build VM') }).machines, invokeOn });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      pane.notify.queue.run({ type: 'answer', id: 'in-1', answer: { text: 'Use the invoice id' } });
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(recordCardLine).not.toHaveBeenCalled();
+      expect(invokeOn).toHaveBeenCalledTimes(1);
+      expect(pane.notify.snapshot().items[0].delivered).toMatchObject({ via: 'tab' });
+    } finally {
+      setMemberMachines(null);
+      pane.notify.dispose();
+    }
+  });
+
   it("files the orchestrator's question under its Session, and a standalone Pane's under none", async () => {
     const pane = await startWithSessions();
     void pane.registry.invoke('runpane:notify', [{ ui: 'approve', title: 'Post Q-3?', caller: { paneId: 'session-pane', panelId: 'orchestrator-panel' } }]);
@@ -669,6 +765,34 @@ describe('Approvals items, through the registered handlers', () => {
       ['Rename the guide?', undefined],
     ]);
     pane.notify.dispose();
+  });
+
+  it("files the named profile the asking tab's chat runs, and none for an agent on its own or with Profiles off", async () => {
+    const pane = await startWithSessions();
+    let profiles = true;
+    readProfilesSwitchFrom(() => ({ sessionProfilesEnabled: profiles }));
+    vi.spyOn(panelManager, 'getPanel').mockImplementation(panelId => ({
+      id: panelId, sessionId: 'session-pane', type: 'chat', title: panelId,
+      state: { isActive: true, customState: { generation: 1, agent: 'claude', cwd: '/w', status: 'idle', launch: { kind: 'profile', profile: panelId === 'plain' ? 'pane/claude' : 'garden/lead' } } },
+      metadata: { createdAt: '', lastActiveAt: '', position: 0 },
+    }));
+    const ask = (panelId: string, title: string) => void pane.registry.invoke('runpane:notify', [{ ui: 'approve', title, caller: { paneId: 'session-pane', panelId } }]);
+    ask('named', 'Post Q-3?');
+    ask('plain', 'Post Q-4?');
+    await flush();
+    profiles = false;
+    ask('named', 'Post Q-5?');
+    await flush();
+
+    const { items } = await pane.registry.invoke<NotifySharedState>('notify:remote-snapshot', []);
+    expect(items.map(item => [item.title, item.source.profile])).toEqual([['Post Q-3?', 'garden/lead'], ['Post Q-4?', undefined], ['Post Q-5?', undefined]]);
+    pane.notify.dispose();
+
+    const other = await startPane();
+    followSavedMachines(savedMachines({ studio: stateOf('mac-studio', items[0]) }).machines);
+    await flush();
+    expect(other.notify.snapshot().items.map(item => item.source.profile)).toEqual(['garden/lead']);
+    other.notify.dispose();
   });
 
   it("sends a Session worker's notify back to its orchestrator instead of showing it", async () => {
@@ -929,6 +1053,103 @@ describe('Approvals items, through the registered handlers', () => {
     expect(pane.notify.snapshot().items[0]).toMatchObject({ id: 'in-1', summaryPage: '/work/api-fix/explainer.html' });
     expect((await check({ relays: 'in-1', context: 'Ids are stable; numbers can be reissued.' })).warnings).toEqual([]);
     pane.notify.dispose();
+  });
+
+  describe('an Explainer page on a card that is already there', () => {
+    const caller = { paneId: 'loose', panelId: 'loose-panel' };
+    const choices = [{ label: 'Id', detail: 'Stable across reissues.', recommended: true }, { label: 'Number', detail: 'Matches the printed invoice.' }];
+    const links = [{ label: 'PR #1', url: 'https://github.com/org/repo/pull/1' }];
+    const card = { ui: 'options', title: 'Q-7: Name invoice PDFs by id or number?', context: 'Ids are stable.', choices, links, compact: { headline: 'Pick id or number', subhead: 'Ids are stable' }, returnAfterMs: 1 };
+    const pageContext = (summary: string, why?: string) => JSON.stringify({ needs_you: { why, summary } });
+    let folder: string;
+    beforeEach(async () => { folder = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'pane-update-page-')); });
+    afterEach(async () => { await fsPromises.rm(folder, { recursive: true, force: true }); });
+
+    async function posted(context = card.context) {
+      const pane = await startWithSessions();
+      vi.spyOn(panelManager, 'getPanel').mockImplementation(panelId => ({
+        id: panelId, sessionId: 'loose', type: 'terminal', title: panelId,
+        state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 },
+      }));
+      const from = { ...caller, cwd: folder };
+      await pane.registry.invoke('runpane:notify', [{ ...card, context, caller: from }]);
+      const item = () => pane.notify.snapshot().items[0];
+      const { id } = item();
+      const update = (fields: Record<string, PaneCommandValue>) => pane.registry.invoke<NotifyResult & { warnings?: string[] }>('runpane:notify', [{ update: id, whatChanged: 'Wrote the page', caller: from, returnAfterMs: 1, ...fields }]);
+      const check = (fields: Record<string, PaneCommandValue>) => pane.registry.invoke<NotifyCheckResult>('runpane:notify:check', [{ caller: from, ...fields }]);
+      const explainer = () => pane.registry.invoke<{ kind: string; html: string }>('notify:summary-page', [id]);
+      return { pane, id, item, update, check, explainer };
+    }
+    const write = (name: string, words: string) => fsPromises.writeFile(path.join(folder, name), `<!doctype html><h1>${words}</h1>`);
+
+    it('an --update adds, replaces and keeps it, and shows new content at the same path', async () => {
+      const { pane, item, update, explainer } = await posted();
+      await write('one.html', 'First page');
+      await write('two.html', 'Second page');
+      expect((await explainer()).kind).toBe('template');
+
+      await update({ context: pageContext('one.html', 'Numbers can be reissued.') });
+      expect(item()).toMatchObject({ version: 2, context: 'Numbers can be reissued.', summaryPage: path.join(folder, 'one.html'), revision: { explainer: 'Added' } });
+      expect(await explainer()).toMatchObject({ kind: 'page', html: expect.stringContaining('First page') });
+
+      await write('one.html', 'First page, corrected');
+      await update({ context: pageContext('one.html') });
+      expect(await explainer()).toMatchObject({ kind: 'page', html: expect.stringContaining('First page, corrected') });
+      // The path is the same, and Pane doesn't know whether its words are: it claims nothing.
+      expect(item().version).toBe(3);
+      expect(item().revision?.explainer).toBeUndefined();
+
+      await update({ context: pageContext(path.join(folder, 'two.html')) });
+      expect(item().revision?.explainer).toBe('Replaced');
+      await update({ context: 'Plain words.' });
+      expect(item()).toMatchObject({ version: 5, context: 'Plain words.', summaryPage: path.join(folder, 'two.html') });
+      expect(item().revision?.explainer).toBeUndefined();
+      pane.notify.dispose();
+    });
+
+    it('an --update with only a page keeps the words, ui, choices and links', async () => {
+      const { pane, item, update } = await posted();
+      await write('one.html', 'First page');
+      await update({ context: pageContext('one.html') });
+      expect(item()).toMatchObject({ version: 2, ui: 'options', title: card.title, context: card.context, choices, links, summaryPage: path.join(folder, 'one.html') });
+      pane.notify.dispose();
+    });
+
+    it('--check shows the page an --update sends, and warns as it does for a new card', async () => {
+      const { pane, id, item, check, update } = await posted();
+      const newCard = { ui: 'options', title: 'Q-8: Another?', choices, compact: card.compact };
+      await fsPromises.writeFile(path.join(folder, 'broken.html'), '<h1>x</h1><img src="gone.png"><img src="https://example.com/a.png">');
+      await fsPromises.writeFile(path.join(folder, 'large.html'), Buffer.alloc(16 * 1024 * 1024 + 1, 32));
+      for (const [name, count] of [['broken.html', 2], ['gone.html', 0], ['large.html', 0]] as const) {
+        const context = pageContext(name, 'Ids are stable.');
+        const checked = await check({ update: id, whatChanged: 'Wrote the page', context });
+        expect(checked.card).toMatchObject({ summaryPage: path.join(folder, name) });
+        expect(checked.warnings, name).toHaveLength(count);
+        expect(checked.warnings, name).toEqual((await check({ ...newCard, context })).warnings);
+      }
+      expect(item().version).toBeUndefined();
+      expect((await update({ context: pageContext('broken.html') })).warnings).toHaveLength(2);
+      pane.notify.dispose();
+    });
+
+    it('the same card asked again takes a new page, and keeps its page and words without one', async () => {
+      const { pane, id, item } = await posted(pageContext('one.html', 'Ids are stable.'));
+      const again = (context?: string) => pane.registry.invoke('runpane:notify', [{ ...card, context, caller: { ...caller, cwd: folder } }]);
+      await again('Ids are stable.');
+      expect(item()).toMatchObject({ id, context: 'Ids are stable.', summaryPage: path.join(folder, 'one.html') });
+      await again(pageContext('two.html'));
+      expect(item()).toMatchObject({ id, context: 'Ids are stable.', summaryPage: path.join(folder, 'two.html') });
+      pane.notify.dispose();
+    });
+
+    it("a relay's page takes the place of the worker's", async () => {
+      const at = Date.now();
+      const worker = blocked(at);
+      const pane = await startWithSessions(inboxOf([{ ...worker, report: { state: 'blocked', question: 'Id or number?', summaryPath: '/work/api-fix/explainer.html', reportedAt: new Date(at).toISOString() } }]));
+      await pane.registry.invoke('runpane:notify', [{ ...card, relays: 'in-1', context: pageContext('better.html', 'Ids are stable.'), caller: { paneId: 'session-pane', panelId: 'orchestrator-panel', cwd: folder } }]);
+      expect(pane.notify.snapshot().items[0]).toMatchObject({ id: 'in-1', summaryPage: path.join(folder, 'better.html') });
+      pane.notify.dispose();
+    });
   });
 
   it('takes a local file given as a url (file:// or a bare path) as the path it names', async () => {
@@ -1474,6 +1695,20 @@ describe('tabTakesText', () => {
 
 describe('typeIntoLocalTab', () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it('marks what it sends to a chat as sent by Pane', async () => {
+    const registry = new PaneCommandRegistry();
+    const submit = vi.fn(() => ({ ok: true }));
+    registry.register('runpane:panels:submit', submit);
+    vi.spyOn(panelManager, 'getPanel').mockReturnValue({
+      id: 'tab', sessionId: 'pane', type: 'chat', title: 'Claude',
+      state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 },
+    });
+    vi.spyOn(getChatTabManager(), 'isRemovedAutopilotTab').mockReturnValue(false);
+    vi.spyOn(getChatTabManager(), 'agentState').mockReturnValue('idle');
+    expect(await typeIntoLocalTab(registry, 'tab', 'news')).toBe('delivered');
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ input: 'news', operationId: expect.stringMatching(/^pane:/) }));
+  });
 
   it.each([
     ['ready', 'delivered'],

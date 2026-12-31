@@ -106,6 +106,8 @@ export interface ChatTabScreenProps {
   /** The Session's approvals, shown where they were asked and drawn by `renderApproval`. */
   approvals?: readonly NotifyItem[];
   renderApproval?: (item: NotifyItem) => ReactNode;
+  /** One line over the message box: the approvals that wait on their agent. */
+  waitingLine?: ReactNode;
   /** The Session's files, shown where they were added and drawn by `renderFiles`. */
   files?: readonly SessionFile[];
   renderFiles?: (files: readonly SessionFile[], more: number) => ReactNode;
@@ -120,7 +122,7 @@ export interface ChatTabScreenProps {
  * desktop, an assistant-ui external-store runtime owns the composer; Pane draws the
  * rows (Legend List over chatRows), the dock and the composer's parts.
  */
-export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker, onOpenDevice, onOpenApproval, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, paneLine, approvals, renderApproval, files, renderFiles, offline, empty }: ChatTabScreenProps) {
+export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker, onOpenDevice, onOpenApproval, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, paneLine, approvals, renderApproval, waitingLine, files, renderFiles, offline, empty }: ChatTabScreenProps) {
   const theme = useTheme();
   useScreenJourney('chat');
   const { chat, viewer, snapshot, unsentNotice, returned, whenConnected } = useChatTab(panelId);
@@ -642,7 +644,12 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
           {away && body === 'messages' ? <View pointerEvents="box-none" style={[styles.latest, { bottom: floats ? dockHeight : 0 }]}><LatestButton testID="chat-latest" accessibilityLabel="Scroll to the latest message" onPress={toLatest} /></View> : null}
         </SkeletonSwap>
       </View>
-      {readOnly ? null : <View style={[styles.dock, floats ? styles.floating : null]} pointerEvents={floats ? 'box-none' : 'auto'} onLayout={floats ? event => { lastDockHeight = event.nativeEvent.layout.height; setDockHeight(lastDockHeight); } : undefined}>
+      {readOnly ? null : <View style={[styles.dock, floats ? styles.floating : null]} pointerEvents={floats ? 'box-none' : 'auto'} onLayout={event => {
+        // A taller dock leaves a shorter chat: one at its end stays there.
+        if (!floats) return void (placed.current && follow.landed());
+        lastDockHeight = event.nativeEvent.layout.height;
+        setDockHeight(lastDockHeight);
+      }}>
         {snapshot.pendingDelivery && !snapshot.confirmingDelivery && <View style={styles.inline}>
           <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>Delivery is unconfirmed.</Text>
           <DockButton testID="chat-check-delivery" title="Check delivery" disabled={!live} onPress={() => void deliver(snapshot.pendingDelivery!, 'check')} />
@@ -653,6 +660,7 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
         {view?.permissions.map(permission => <ApprovalCard key={permission.id} permission={permission} agent={agent} disabled={disabled || busy} onAnswer={optionId => void act(() => chat.permission(panelId, permission.id, optionId))} />)}
         {queued.length > 0 && <QueueList queue={queued} agent={agent} sending={sending?.operationId} working={working} steers={view?.sendNowSteers} sendingNow={queued.some(item => item.operationId === sendingNow) ? sendingNow : undefined} disabled={disabled}
           takingBack={takingBack} label={queuedLabel} onSendNow={operationId => void sendNow(operationId)} onRemove={operationId => void act(() => chat.unqueue(panelId, operationId))} onEdit={editQueued} />}
+        {waitingLine}
         {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
         {dictation.saved ? <VoiceSavedNotice /> : null}
         {voice.error ? <VoiceMessage testID="chat-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}

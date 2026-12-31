@@ -3,16 +3,18 @@ import type { OrchestrationSessionRecord } from '../../../../shared/types/orches
 import type { SessionTriggerInput } from '../../../../shared/types/sessionTrigger';
 import { TRIGGER_NAME_MAX_LENGTH } from '../../../../shared/types/sessionTrigger';
 import { NOTIFY_LINKS_MAX, tabLink, type NotifyQuestion, type NotifyResult } from '../../../../shared/types/notify';
+import type { MovedLoopsNotice } from '../../../../shared/types/loop';
 import { agentConfig, DEFAULT_AGENT_ID, isConfiguredAgent } from '../../../../shared/agents';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
+import { describeCron } from '../../../../shared/utils/loopSchedule';
 
 /**
  * Loops became Session triggers (docs/LOOPS.md). On start, each loop not yet moved becomes a
  * repeating trigger: a Session loop's on its own Session, a project loop's on a new Session named
  * after it, whose agent starts that run's Pane in a fresh worktree. The loop's row stays, marked with
  * its Session and trigger and turned off, so nothing is lost, no loop moves twice and an older Pane
- * doesn't run it too. A loop that fails to move is tried again at the next start. The card that says
- * where they went comes back at each start until the person clicks Got it.
+ * doesn't run it too. A loop that fails to move is tried again at the next start. A dialog and an
+ * Approvals card say where they went, at each start until the person closes either one.
  */
 
 type Session = Pick<OrchestrationSessionRecord, 'id' | 'name' | 'agent' | 'archived' | 'context' | 'triggers' | 'internalSessionId' | 'panelIds'>;
@@ -31,8 +33,8 @@ export interface LoopMoveHost {
   /** Writes a file at `relativePath` inside the Session's folder. */
   writeSessionFile(sessionId: string, relativePath: string, content: string): Promise<void>;
   project(id: number): { name: string; path: string } | undefined;
-  /** Posts the card that says where the loops went; true once the person clicks Got it. */
-  tell(question: NotifyQuestion): Promise<boolean>;
+  /** Posts the card that says where the loops went; true once the person clicks Got it. `seen` aborts when they closed the dialog. */
+  tell(question: NotifyQuestion, seen: AbortSignal): Promise<boolean>;
 }
 
 interface LoopRow {
@@ -48,13 +50,18 @@ interface LoopRow {
   enabled: number;
   moved_to_session: string | null;
   moved_trigger: string | null;
+  moved_told_at_ms: number | null;
 }
 
 export interface LoopMoveResult {
   moved: Array<{ loop: string; session: string }>;
   failed: Array<{ loop: string; reason: string }>;
-  /** Settles when the card does: the loops it named are then marked told if the person clicked Got it. */
-  told: Promise<void>;
+  /** What the dialog shows; null with nothing to tell, or once the person was told. */
+  notice(): MovedLoopsNotice | null;
+  /** The person closed the dialog: they are told, and the card goes. */
+  seen(): void;
+  /** Settles when the card does: true if the person clicked Got it on it. */
+  told: Promise<boolean>;
 }
 
 export async function moveLoopsToTriggers(host: LoopMoveHost): Promise<LoopMoveResult> {
@@ -68,36 +75,54 @@ export async function moveLoopsToTriggers(host: LoopMoveHost): Promise<LoopMoveR
   const loops = db.prepare('SELECT * FROM loops WHERE moved_to_session IS NULL ORDER BY created_at_ms ASC').all() as LoopRow[];
   const moved: LoopMoveResult['moved'] = [];
   const failed: LoopMoveResult['failed'] = [];
+  // Loops that could not move, and that the person hasn't been told about.
+  const newlyFailed: LoopMoveResult['failed'] = [];
+  const untoldIds: string[] = [];
   for (const loop of loops) {
     try {
       const { session, trigger } = await moveLoop(host, loop);
       // Turned off too, so going back to an older Pane doesn't run the loop beside its trigger.
-      db.prepare('UPDATE loops SET moved_to_session = ?, moved_trigger = ?, enabled = 0 WHERE id = ?').run(session.id, trigger, loop.id);
+      // Told that it could not move is not told where it went.
+      db.prepare('UPDATE loops SET moved_to_session = ?, moved_trigger = ?, moved_told_at_ms = NULL, enabled = 0 WHERE id = ?').run(session.id, trigger, loop.id);
       moved.push({ loop: loop.name, session: session.name });
     } catch (error) {
-      failed.push({ loop: loop.name, reason: reasonOf(error) });
+      const failure = { loop: loop.name, reason: reasonOf(error) };
+      failed.push(failure);
+      if (loop.moved_told_at_ms === null) {
+        newlyFailed.push(failure);
+        untoldIds.push(loop.id);
+      }
     }
   }
   // Every moved loop the person hasn't been told about yet, including those moved at an earlier start.
   // SAFETY: This SELECT reads rows of the loops table, represented by LoopRow.
   const untold = db.prepare('SELECT * FROM loops WHERE moved_to_session IS NOT NULL AND moved_told_at_ms IS NULL ORDER BY created_at_ms ASC').all() as LoopRow[];
-  let told: Promise<void> = Promise.resolve();
-  if (untold.length + failed.length > 0) {
-    const card = movedCard(untold, failed, await host.sessions());
-    told = host.tell(card).then(gotIt => {
-      if (!gotIt) return;
-      const mark = db.prepare('UPDATE loops SET moved_told_at_ms = ? WHERE id = ?');
-      for (const loop of untold) mark.run(Date.now(), loop.id);
-    });
-  }
-  return { moved, failed, told };
+  untoldIds.push(...untold.map(loop => loop.id));
+  if (untoldIds.length === 0) return { moved, failed, notice: () => null, seen: () => undefined, told: Promise.resolve(false) };
+
+  const sessions = await host.sessions();
+  let notice: MovedLoopsNotice | null = movedNotice(untold, newlyFailed, sessions);
+  const markTold = (): void => {
+    const mark = db.prepare('UPDATE loops SET moved_told_at_ms = ? WHERE id = ?');
+    for (const id of untoldIds) mark.run(Date.now(), id);
+    notice = null;
+  };
+  const closed = new AbortController();
+  const told = host.tell(movedCard(untold, newlyFailed, sessions), closed.signal).then(gotIt => {
+    if (gotIt) markTold();
+    return gotIt;
+  });
+  return { moved, failed, notice: () => notice, seen: () => { markTold(); closed.abort(); }, told };
 }
 
 async function moveLoop(host: LoopMoveHost, loop: LoopRow): Promise<{ session: Session; trigger: string }> {
   const sessions = await host.sessions();
   const own = loop.orchestration_session_id ? sessions.find(session => session.id === loop.orchestration_session_id && session.archived !== true) : undefined;
+  // Before a Session is made for it: a loop that can't move leaves none behind.
+  const project = own || loop.project_id === null ? undefined : host.project(loop.project_id);
+  if (!own && loop.project_id !== null && !project) throw new PaneError('ERR_LOOP_PROJECT_GONE', 'Its project is no longer in Pane.', 'Add a trigger to a Session yourself if you still want it.');
   // A Session that is gone or archived is made again, as a run of its loop did.
-  const marker = `(loop ${loop.id})`;
+  const marker = loopMarker(loop);
   const { agent } = loop;
   const session = own ?? sessions.find(session => session.context.includes(marker)) ?? await host.createSession({
     // A name only an archived Session holds is free: creating the Session renames the archived one.
@@ -105,7 +130,7 @@ async function moveLoop(host: LoopMoveHost, loop: LoopRow): Promise<{ session: S
     ...(isConfiguredAgent(agent) && { agent }),
     context: `Made from the loop “${loop.name}” when Loops became Session triggers ${marker}. Its trigger sends what each run of the loop did.`,
   });
-  const prompt = own ? loop.initial_input ?? '' : await runMessage(host, session.id, loop);
+  const prompt = own ? loop.initial_input ?? '' : await runMessage(host, session.id, loop, project);
   const enabled = loop.enabled === 1;
   // The same trigger is already there: moved before, up to where a quit cut it short, or another
   // loop on this Session with the same schedule and prompt. If either loop was on, so is the trigger.
@@ -127,13 +152,11 @@ async function moveLoop(host: LoopMoveHost, loop: LoopRow): Promise<{ session: S
  * worktree, as the loop did. The command and the prompt go in files in the Session's folder and
  * reach `runpane panes create` from there, so quotes, backticks and new lines arrive exactly.
  */
-async function runMessage(host: LoopMoveHost, sessionId: string, loop: LoopRow): Promise<string> {
-  if (loop.project_id === null) {
+async function runMessage(host: LoopMoveHost, sessionId: string, loop: LoopRow, project: ReturnType<LoopMoveHost['project']>): Promise<string> {
+  if (!project) {
     // A Session loop whose Session is gone: its prompt goes to the new one.
     return loop.initial_input ?? '';
   }
-  const project = host.project(loop.project_id);
-  if (!project) throw new PaneError('ERR_LOOP_PROJECT_GONE', `Its project (id ${loop.project_id}) is gone.`, 'Add a trigger to a Session yourself if you still want it.');
   const files = `${LOOP_FILES}/${loop.id}`;
   const promptFile = `${files}.prompt`;
   if (loop.initial_input) await host.writeSessionFile(sessionId, promptFile, loop.initial_input);
@@ -156,6 +179,11 @@ async function runMessage(host: LoopMoveHost, sessionId: string, loop: LoopRow):
   return `${start} it with a ${agentConfig(id)?.label ?? id} worker:\n\n${create} --agent ${id}${prompt} --yes\n\n${date}${loop.initial_input ? ' The file holds the worker\'s instructions exactly.' : ''} Don't do the work here. When the worker reports, tell me what it did.${tidy}`;
 }
 
+/** In the context of a Session made for this loop. */
+function loopMarker(loop: LoopRow): string {
+  return `(loop ${loop.id})`;
+}
+
 /** `text` as one single-quoted shell word. */
 function shellQuote(text: string): string {
   return `'${text.replace(/'/g, `'\\''`)}'`;
@@ -176,12 +204,30 @@ function freeName(name: string, taken: string[], max = Infinity): string {
   }
 }
 
+/** The Session a moved loop went to, while it exists, and whether its trigger is paused. */
+function destination(loop: LoopRow, sessions: Session[]) {
+  const session = sessions.find(one => one.id === loop.moved_to_session);
+  return { session, paused: session?.triggers?.find(trigger => trigger.id === loop.moved_trigger)?.enabled === false };
+}
+
+function movedNotice(untold: LoopRow[], failed: LoopMoveResult['failed'], sessions: Session[]): MovedLoopsNotice {
+  return {
+    moved: untold.map(loop => {
+      const { session, paused } = destination(loop, sessions);
+      return {
+        loop: loop.name,
+        // Left off so the line fits the dialog.
+        schedule: describeCron(loop.cron).replace(' (Monday to Friday)', ''),
+        paused,
+        ...(session && { session: { id: session.id, name: session.name, isNew: session.context.includes(loopMarker(loop)), archived: session.archived === true } }),
+      };
+    }),
+    failed,
+  };
+}
+
 function movedCard(untold: LoopRow[], failed: LoopMoveResult['failed'], sessions: Session[]): NotifyQuestion {
-  const moved = untold.map(loop => {
-    const session = sessions.find(one => one.id === loop.moved_to_session);
-    const paused = session?.triggers?.find(trigger => trigger.id === loop.moved_trigger)?.enabled === false;
-    return { loop: loop.name, session, paused };
-  });
+  const moved = untold.map(loop => ({ loop: loop.name, ...destination(loop, sessions) }));
   const count = moved.length;
   const title = count === 1 ? 'Your Loop is now a Session with a trigger' : `Your ${count} Loops are now Sessions with triggers`;
   const lines = moved.map(({ loop, session, paused }) => `• ${loop} → ${session ? session.name : 'a Session since deleted'}${paused ? ' (paused)' : ''}`);
@@ -204,18 +250,19 @@ function movedCard(untold: LoopRow[], failed: LoopMoveResult['failed'], sessions
 
 /**
  * Asks until the card has an answer, true for Got it. While Approvals is off nothing can be asked,
- * and no other notice in Pane fits a list of loops, so it asks again when Approvals is turned on.
+ * so it asks again when Approvals is turned on, unless the person closed the dialog (`seen`) by then.
  */
-export function askUntilAnswered(ask: () => Promise<NotifyResult>, approvalsOn: () => boolean, onSettingsChanged: (listener: () => void) => () => void): Promise<boolean> {
+export function askUntilAnswered(ask: () => Promise<NotifyResult>, approvalsOn: () => boolean, onSettingsChanged: (listener: () => void) => () => void, seen: AbortSignal): Promise<boolean> {
   return new Promise(resolve => {
     const post = (): void => {
       ask().then(result => {
-        if ('unavailable' in result && !approvalsOn()) {
+        if ('unavailable' in result && !approvalsOn() && !seen.aborted) {
           const stop = onSettingsChanged(() => {
             if (!approvalsOn()) return;
             stop();
             post();
           });
+          seen.addEventListener('abort', () => { stop(); resolve(false); }, { once: true });
           return;
         }
         resolve('answer' in result);

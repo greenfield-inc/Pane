@@ -201,7 +201,7 @@ export function RemoteBrowserPanel({ panel, readFile, ports, onRefreshPorts, onN
               <span className="min-w-0 max-w-[35%] truncate text-xs text-text-tertiary" title={`on ${page.host}`}>on {page.host}</span>
             )}
           </form>
-          {readFile && !leftEntry && <BrowserDownload panelId={panel.id} url={url} read={readFile} />}
+          {readFile && !leftEntry && <BrowserDownload url={url} read={readFile} />}
           {onViewLive && (
             <button type="button" className={TOOL_BUTTON} aria-label="View live" title="View live" data-testid="browser-view-live" onClick={onViewLive}>
               <Radio className="h-4 w-4" />

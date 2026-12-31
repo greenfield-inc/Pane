@@ -55,6 +55,10 @@ class FakeHost implements AgentMessageHost {
     if (this.typingGate) await this.typingGate;
     return result;
   }
+  getsEvents: ((sessionId: string) => boolean) | undefined;
+  /** Whether this computer can send to the one a Session moved to. */
+  reachable = true;
+  nameOf(move: { machine: string }): Promise<string | undefined> { return Promise.resolve(this.reachable ? move.machine : undefined); }
   log(): void { /* quiet */ }
 }
 
@@ -88,6 +92,8 @@ describe('AgentMessageService', () => {
     expect(sent.text).toContain('runpane report');
     expect(sent.text).toContain('"Done; see my report."');
     expect(classifyChatLine(sent.text)).toMatchObject({ ref: 'M-1', sender: { name: 'Omni Chat' }, body: 'Run the build.' });
+    // A message that needs no reply doesn't ask for one.
+    expect(service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'worker', body: 'Carry on.', expectReply: false })!.text).not.toContain('see my report');
   });
 
   it('leaves what the person sends untouched: the app, --source user, a shell tab, and a tab writing to itself', () => {
@@ -105,10 +111,24 @@ describe('AgentMessageService', () => {
     service.finishMessage(1, { ok: true });
     const result = await service.reply({ to: 1, body: 'Yes, until Friday.', callerPanelId: 'b' });
     expect(result.delivery).toBe('delivered');
-    expect(host.typed).toEqual([{ panelId: 'a', text: 'reply: M-1 → "Yes, until Friday." (from the "Billing" Session orchestrator) [M-2; answer it with runpane reply M-2 "…"] — if a waiting command already returned this reply, act on it once.' }]);
+    expect(host.typed).toEqual([{ panelId: 'a', text: 'reply: M-1 → "Yes, until Friday." (from the "Billing" Session orchestrator) [M-2] — if a waiting command already returned this reply, act on it once.' }]);
     const shown = service.show(1);
     expect(shown.message).toMatchObject({ state: 'answered', replies: ['M-2'] });
     expect(shown.replies[0]).toMatchObject({ ref: 'M-2', kind: 'reply', replyTo: 'M-1', state: 'delivered', deliveredVia: 'tab' });
+  });
+
+  it('gives a reply the command that answers it only when it asks for an answer, also after a restart', async () => {
+    service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Q' });
+    host.busy.add('a');
+    await service.reply({ to: 1, body: 'Which one?', callerPanelId: 'b', expectReply: true });
+    host.busy.delete('a');
+    const restarted = new AgentMessageService(new AgentMessageStore(db), host, () => clock);
+    restarted.start();
+    await restarted.flush();
+    expect(host.typed.map(entry => entry.text)).toEqual(['reply: M-1 → "Which one?" (from the "Billing" Session orchestrator) [M-2; answer it with runpane reply M-2 "…"] — if a waiting command already returned this reply, act on it once.']);
+    // Any reply can still be answered.
+    await restarted.reply({ to: 2, body: 'The first.', callerPanelId: 'a' });
+    expect(host.typed[1]).toEqual({ panelId: 'b', text: 'reply: M-2 → "The first." (from the "Omni Chat" Session orchestrator) [M-3] — if a waiting command already returned this reply, act on it once.' });
   });
 
   it("waits while the sender's tab is mid-turn, then types it when it is at its prompt", async () => {
@@ -160,7 +180,7 @@ describe('AgentMessageService', () => {
     await service.flush();
     host.typeResult = 'delivered';
     await service.flush();
-    expect(host.typed).toEqual([{ panelId: 'b', text: expect.stringMatching(/^reply: M-2 → "Pane didn't type it into the "Omni Chat" Session orchestrator's tab: .* This note needs no answer\." \(from Pane\)/u) }]);
+    expect(host.typed).toEqual([{ panelId: 'b', text: expect.stringMatching(/^reply: M-2 → "Pane didn't type it into the "Omni Chat" Session orchestrator's tab: .*" \(from Pane\) \[M-3\]$/u) }]);
   });
 
   it('keeps a reply for a tab that is not ready, gives up after 30 seconds without a break, and holds up no other tab', async () => {
@@ -533,6 +553,77 @@ describe('AgentMessageService', () => {
       await service.flush();
       expect(service.show(1).replies[0]).toMatchObject({ state: 'delivered', undeliveredReason: null });
       expect(replyLines().map(entry => entry.panelId)).toEqual(['a2']);
+    });
+  });
+
+  describe('a Session that moved to another computer, whose copy stays here', () => {
+    const moveAway = () => {
+      host.add('a', 'the "Omni Chat" Session orchestrator', { sessionId: 's1', orchestrator: true, agent: false, moved: { state: 'moved', machine: 'studio-b', moveId: 'm', at: '2026-11-01T00:00:00.000Z' } });
+      host.orchestrators.set('s1', 'a');
+    };
+
+    it('refuses a reply to an older message at once, with the command that reaches the Session there', async () => {
+      service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Q' });
+      moveAway();
+      await expect(service.reply({ to: 1, body: 'A', callerPanelId: 'b' })).rejects.toMatchObject({
+        message: 'M-1 came from the "Omni Chat" Session orchestrator, and its Session moved to studio-b, so the reply was not sent.',
+        next: 'Send it there: runpane workspace studio-b agents send --session s1 --no-expect-report --yes --text "…"',
+      });
+      expect(service.show(1).replies).toEqual([]);
+      host.reachable = false;
+      await expect(service.reply({ to: 1, body: 'A', callerPanelId: 'b' })).rejects.toMatchObject({ next: expect.stringContaining("can't reach studio-b") });
+    });
+
+    it("answers a worker's tab there by its tab", async () => {
+      host.add('w', 'Worker', { sessionId: 's1' });
+      service.beginMessage({ callerPanelId: 'w', receiverPanelId: 'b', body: 'Q' });
+      host.add('w', 'Worker', { sessionId: 's1', agent: false, moved: { state: 'moved', machine: 'studio-b', moveId: 'm', at: '2026-11-01T00:00:00.000Z' } });
+      await expect(service.reply({ to: 1, body: 'A', callerPanelId: 'b' })).rejects.toMatchObject({ next: expect.stringContaining('agents send --panel w ') });
+    });
+  });
+
+  describe('a queued reply that ends undelivered', () => {
+    /** M-1 from a to b, and b's reply M-2, held because a is busy; then a closes. */
+    const lose = async (callerPanelId?: string) => {
+      service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Q' });
+      host.busy.add('a');
+      expect((await service.reply({ to: 1, body: 'A', callerPanelId })).delivery).toBe('queued');
+      host.panels.delete('a');
+      await service.flush();
+    };
+
+    it('tells its writer once, in its tab, with the id and the reason', async () => {
+      await lose('b');
+      for (let pass = 0; pass < 3; pass += 1) await service.flush();
+      expect(host.typed).toEqual([{ panelId: 'b', text: 'reply: M-2 → "It can\'t reach the "Omni Chat" Session orchestrator: its tab closed. Pass it on another way, such as runpane notify." (from Pane) [M-3]' }]);
+    });
+
+    it('leaves it for the events of a Session that gets them', async () => {
+      host.getsEvents = sessionId => sessionId === 's2';
+      await lose('b');
+      await service.flush();
+      expect(host.typed).toEqual([]);
+      expect(service.show(3).message).toMatchObject({ kind: 'reply', replyTo: 'M-2', state: 'queued', sender: { name: 'Pane', panelId: null }, receiver: { sessionId: 's2', orchestrator: true } });
+    });
+
+    it('makes no notice for the person, for a notice that is lost too, or for a reply whose own command said so', async () => {
+      await lose();
+      expect(service.list()).toHaveLength(2);
+      host.add('shell', 'Terminal', { agent: false });
+      host.add('a', 'the "Omni Chat" Session orchestrator', { sessionId: 's1', orchestrator: true });
+      await service.reply({ to: 1, body: 'A', callerPanelId: 'shell' });
+      host.panels.delete('a');
+      await service.flush();
+      expect(service.list()).toHaveLength(3);
+      expect((await service.reply({ to: 1, body: 'A', callerPanelId: 'b' })).delivery).toBe('undelivered');
+      expect(service.list()).toHaveLength(4);
+    });
+
+    it('stops when the notice cannot be delivered either', async () => {
+      await lose('b');
+      host.panels.delete('b');
+      for (let pass = 0; pass < 3; pass += 1) await service.flush();
+      expect(service.list().map(({ ref, state }) => [ref, state])).toEqual([['M-3', 'undelivered'], ['M-2', 'undelivered'], ['M-1', 'answered']]);
     });
   });
 

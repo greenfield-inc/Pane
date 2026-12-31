@@ -12,9 +12,12 @@ import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, 
 import { isRemotePaneCommand, ownerDevicePaneCaller, paneCommandCaller, paneCommandSignal, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import { DeviceDriverGate } from '../services/devices/deviceDriverGate';
 import { teammateSecretRefusal, paneSecretKey, type PaneLoginUse } from '../../../shared/types/paneSecrets';
-import { loginUseLog, paneSecretStore, type FillSites } from '../services/paneSecrets';
+import { loginUseLog, type FillSites } from '../services/paneSecrets';
+import { secretsFor, type SecretTab } from '../services/secretUse';
 import { PageDriver, WAIT_DEFAULT_MS, WAIT_MAX_MS, type BrowserPageContents, type FileChooser, type LoginToFill, type PendingDialog, type ScreencastSettings } from '../services/browser/pageDriver';
 import type { BrowserFrame, BrowserFrameAnswer, BrowserInput, BrowserTabView } from '../../../shared/types/browserStream';
+import { openedFromSchema } from '../services/webviewPreferences';
+import { showsBlockPage } from '../services/browser/blockPage';
 import { READ_VERBS, runVerb, type VerbOutcome, type VerbRequest } from '../services/browser/pageVerbs';
 import { browserSignIn, type BrowserCookies } from '../services/browser/browserSignIn';
 import { BrowserHolds, type ViewerKind, type WatchLimits } from '../services/browser/browserHolds';
@@ -92,9 +95,9 @@ export interface BrowserHost {
 
 /** Secrets, as browser_fill reads and records them. Main's default is this computer's Pane secrets. */
 export interface BrowserLogins {
-  /** Where it may be filled, or null when no secret of that name is listed. */
-  sites(project: string, name: string): FillSites | null;
-  read(project: string, name: string): Promise<{ value: string } & FillSites>;
+  /** Where the agent in `tab` may fill it, or null when no secret of that name is listed. */
+  sites(project: string, name: string, tab: SecretTab): FillSites | null;
+  read(project: string, name: string, tab: SecretTab): Promise<{ value: string } & FillSites>;
   record(use: PaneLoginUse): Promise<void>;
 }
 
@@ -104,8 +107,8 @@ function places({ sites, anySite }: FillSites): FillSites {
 }
 
 const savedLogins: BrowserLogins = {
-  sites: (project, name) => paneSecretStore().fillSites(project, name),
-  read: (project, name) => paneSecretStore().readLogin(project, name),
+  sites: (project, name, tab) => secretsFor(tab).fillSites(project, name),
+  read: (project, name, tab) => secretsFor(tab).readLogin(project, name),
   record: use => loginUseLog().record(use),
 };
 
@@ -128,6 +131,8 @@ interface TabSummary { id: string; url: string; title: string; openedBy: string;
 /** What an action on a tab returns (the contract's browserActionResult). */
 /** What a browser tool returns (the contract's browser*Result schemas). */
 interface ToolResult { ok: true; tab: string; url?: string; title?: string; dialog?: PendingDialog; fileChooser?: FileChooser; note?: string; snapshot?: string; truncated?: boolean; value?: JsonValue; path?: string; mimeType?: 'image/png'; width?: number; height?: number; reused?: boolean; next?: string }
+
+const SITE_REFUSED = 'This site refused Pane\'s browser. The tab offers the person "Open this page in your browser": tell them, and don\'t retry.';
 
 /** What the browser tools read from the app: the caller's Pane and Settings > Browser. */
 export interface BrowserServices {
@@ -189,7 +194,7 @@ const driverSchema = boundary.optional(boundary.union(
   boundary.object({ by: boundary.literal('person'), agentWaiting: boundary.optional(boundary.string) }),
 ));
 const pageSizeSchema = boundary.object({ width: boundary.number, height: boundary.number, mobile: boundary.boolean, scale: boundary.optional(boundary.number) });
-const tabStateSchema = boundary.object({ currentUrl: boundary.optional(boundary.string), isPopup: boundary.optional(boundary.boolean), signInPopup: boundary.optional(boundary.literal(true)), driver: driverSchema, pageSize: boundary.optional(pageSizeSchema), agentUse: boundary.optional(boundary.enumeration('used', 'typed')) });
+const tabStateSchema = boundary.object({ currentUrl: boundary.optional(boundary.string), isPopup: boundary.optional(boundary.boolean), signInPopup: boundary.optional(boundary.literal(true)), openedFrom: boundary.optional(openedFromSchema), driver: driverSchema, pageSize: boundary.optional(pageSizeSchema), agentUse: boundary.optional(boundary.enumeration('used', 'typed')) });
 /** What a screen showing a tab reports (`browser:watch`); null when it stops showing it. */
 const watchReportSchema = boundary.optional(boundary.object({
   kind: boundary.enumeration('desktop', 'phone', 'web'),
@@ -297,7 +302,7 @@ export interface BrowserHoldSettings {
   /** How long a call waits for the window to mount a page before main mounts it itself. */
   pageWaitMs: number;
 }
-const DEFAULT_HOLDS: BrowserHoldSettings = { limit: 4, idleMs: 15 * 60_000, sweepMs: 5_000, watch: { limit: 8, graceMs: 15 * 60_000, silentMs: 15_000 }, screenshotMs: 15_000, callMs: 45_000, activeMs: 30_000, pageWaitMs: 5_000 };
+const DEFAULT_HOLDS: BrowserHoldSettings = { limit: 4, idleMs: 15 * 60_000, sweepMs: 5_000, watch: { limit: 8, graceMs: 30 * 60_000, silentMs: 15_000 }, screenshotMs: 15_000, callMs: 45_000, activeMs: 30_000, pageWaitMs: 5_000 };
 
 /**
  * The browser tools (docs/BROWSER_AGENTS.md): agents read and act on the browser tabs of their own
@@ -806,12 +811,12 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   }
 
   /** Runs a verb on the tab's page, which lives on this computer; the agent holds the tab while it does. */
-  async function runLocal(tab: ToolPanel, request: VerbRequest, write: boolean, holder: string): Promise<VerbOutcome> {
+  async function runLocal(tab: ToolPanel, request: VerbRequest, write: boolean, holder: string, agent: string | undefined): Promise<VerbOutcome> {
     // A page that is still here never went away, whatever the hold says.
     const hadPage = host.page(tab.id) !== undefined;
     const { evicted, wasAsleep } = holds.begin(holder, tab.id);
     try {
-      const outcome = await runLocalHeld(tab, request, write);
+      const outcome = await runLocalHeld(tab, request, write, agent);
       const notes = [
         wasAsleep && !hadPage ? `The tab was asleep (${holdSettings.idleMs / 60_000} minutes with no action, another tab took its place, or its agent went), so its page reloaded from its URL; anything typed there before is gone.` : undefined,
         evicted ? `You hold at most ${holdSettings.limit} tabs, so tab ${evicted} went to sleep; its page reloads when you next use it.` : undefined,
@@ -824,7 +829,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     }
   }
 
-  async function runLocalHeld(tab: ToolPanel, request: VerbRequest, write: boolean): Promise<VerbOutcome> {
+  async function runLocalHeld(tab: ToolPanel, request: VerbRequest, write: boolean, agent: string | undefined): Promise<VerbOutcome> {
     const contents = await livePage(tab);
     if (write && devToolsOpen(contents)) {
       throw new PaneError('ERR_BROWSER_DEVTOOLS_OPEN', `DevTools is open on tab ${tab.id}, and agents don't act on a page while the person inspects it. Nothing ran.`, 'Ask the person to close DevTools on that tab, then try again.');
@@ -835,6 +840,8 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     host.setBusy(tab.id, true);
     beginActive(tab.id);
     const documentBefore = documents.get(contents.id);
+    // A tab the page opens during the call is this agent's, so it may close it.
+    const endCall = write && agent ? driverFor(tab.id, contents).beginCall(agent) : undefined;
     let outcome: VerbOutcome;
     try {
       // An idle page main hosts may be stopped entirely, and answers nothing until it is awake.
@@ -844,6 +851,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
       if (request.verb === 'screenshot') await new Promise(resolve => setTimeout(resolve, 150));
       outcome = await withinDeadline(tab, request, runVerb(driverFor(tab.id, contents), contents, request));
     } finally {
+      endCall?.();
       host.setBusy(tab.id, false);
       endActive(tab.id);
     }
@@ -885,7 +893,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
    */
   async function onTab(caller: BrowserCaller, tab: ToolPanel, request: VerbRequest): Promise<VerbOutcome> {
     const write = !READ_VERBS.has(request.verb);
-    const run = () => runLocal(tab, request, write, caller.panelId ?? caller.paneId);
+    const run = () => runLocal(tab, request, write, caller.panelId ?? caller.paneId, caller.panelId);
     return write ? gate.run(tab.id, agentName(caller.panelId), paneCommandSignal(), run) : run();
   }
 
@@ -906,13 +914,22 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     return result;
   }
 
+  /** What an agent hears when the tab shows a bot check's block page. An open dialog holds the page's answer. */
+  async function refusalOf(tab: ToolPanel, outcome: VerbOutcome): Promise<string | undefined> {
+    const page = host.page(tab.id);
+    return page && !outcome.dialog && await showsBlockPage(page) ? SITE_REFUSED : undefined;
+  }
+
   /** Validates, picks the tab, runs the verb and shapes the result: the path of every tool but open, tabs and close. */
   function tool(verb: VerbRequest['verb'], build: (request: PaneCommandValue, caller: BrowserCaller) => ToolCall | Promise<ToolCall>): void {
     commandRegistry.register(`runpane:browser:${verb}`, async (raw: PaneCommandValue) => {
       const caller = callerOf();
       const { tab: tabId, request } = await build(raw, caller);
       const tab = pickTab(caller, tabId, !READ_VERBS.has(verb));
-      return toolResult(tab, await onTab(caller, tab, request));
+      const outcome = await onTab(caller, tab, request);
+      const refusal = verb === 'navigate' || verb === 'snapshot' ? await refusalOf(tab, outcome) : undefined;
+      if (refusal) outcome.note = [refusal, outcome.note].filter(Boolean).join(' ');
+      return toolResult(tab, outcome);
     });
   }
 
@@ -925,13 +942,13 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     };
     const own = host.tabs(caller.paneId).find(tab => openerOf(tab, caller) === 'you' && sameOrigin(tab));
     if (own) {
-      const result = await toolResult(own, await onTab(caller, own, { verb: 'navigate', url }));
-      return { ...result, reused: true, next: 'Read it with browser_snapshot, then act on refs.' };
+      const outcome = await onTab(caller, own, { verb: 'navigate', url });
+      return { ...(await toolResult(own, outcome)), reused: true, next: await refusalOf(own, outcome) ?? 'Read it with browser_snapshot, then act on refs.' };
     }
     const tab = await host.open(caller.paneId, url, caller.panelId);
     // Returns once the new page has loaded, wherever it shows.
     const loaded = await waitForTab(caller, tab);
-    return { ...(await toolResult(tab, loaded)), reused: false, next: 'Read it with browser_snapshot, then act on refs. Close it with browser_close when you are done.' };
+    return { ...(await toolResult(tab, loaded)), reused: false, next: await refusalOf(tab, loaded) ?? 'Read it with browser_snapshot, then act on refs. Close it with browser_close when you are done.' };
   });
 
   /**
@@ -994,14 +1011,14 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     if (callerTab.metadata.teammate) throw teammateSecretRefusal(callerTab.metadata.teammate, 'fill a secret');
     const picked = pickTab(caller, tab, true);
     // A popup shares scripts with the page that opened it, which an agent may have scripted.
-    if (tabState(picked).signInPopup) throw new PaneError('ERR_BROWSER_LOGIN_POPUP', 'This tab is a sign-in popup linked to the page that opened it, and secrets don\'t go into linked pages. Nothing was filled.', 'Ask the person to sign in here.');
+    if (tabState(picked).signInPopup) throw new PaneError('ERR_BROWSER_LOGIN_POPUP', 'This tab is a sign-in popup linked to the page that opened it, and secrets don\'t go into linked pages. Nothing was filled.', 'Open this tab\'s address in a tab of your own with browser_open, and fill it there. If the sign-in only works in this tab, ask the person to sign in here.');
     const login: LoginToFill = {
       key: paneSecretKey(project, name),
       // Not listed here: read says so, or has a lease that came before its reference.
-      ...places(logins.sites(project, name) ?? await logins.read(project, name)),
+      ...places(logins.sites(project, name, caller) ?? await logins.read(project, name, caller)),
       agent: callerTab.id,
       confirmed: confirmSite === true,
-      read: () => logins.read(project, name),
+      read: () => logins.read(project, name, caller),
       record: async (site) => {
         const use: PaneLoginUse = { project, name, site, agent: agentName(caller.panelId), pane: services.sessionManager.getSession(caller.paneId)?.name ?? caller.paneId, at: new Date().toISOString() };
         await logins.record(use);
@@ -1100,9 +1117,9 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
       // The page follows the size of the screen in control as it changes (a window resized, a
       // sidebar closed), once the size holds still, so a drag doesn't reflow it at frame rate.
       if (controllers.get(id) === viewerId && tabOf(id)?.pageSize) followSize(id, viewerId);
-      // A page main hosts fills its tab in this computer's window, as the tab's own view would,
-      // unless a screen on another device gave it its size.
-      if (kind === 'host' && decoded.onScreen && host.hosts(id) && !tabOf(id)?.pageSize) {
+      // A page in a hidden window fills its tab in this computer's window, as the tab's own view
+      // would, unless a screen on another device gave it its size.
+      if (kind === 'host' && decoded.onScreen && (host.hosts(id) || tabOf(id)?.signInPopup) && !tabOf(id)?.pageSize) {
         const size = { width: Math.min(PAGE_MAX.width, Math.max(PAGE_MIN, Math.round(decoded.width))), height: Math.min(PAGE_MAX.height, Math.max(PAGE_MIN, Math.round(decoded.height))), mobile: false };
         // A page that woke from sleep is a new page, at its default size again.
         const page = host.page(id);

@@ -519,10 +519,6 @@
   --color-bg-chrome: var(--color-bg-primary);
   --color-bg-editor: var(--color-bg-primary);
 
-  /* Tab indicator (fill mode by default — CSS handles this) */
-  --tab-indicator-color: transparent;
-  --tab-indicator-height: 0px;
-
   /* Semantic Tokens - Text */
   --color-text-primary: rgb(230 237 243);        /* GitHub #e6edf3 */
   --color-text-secondary: rgb(200 208 217);       /* Brighter secondary */
@@ -836,8 +832,6 @@
   /* Keep the tab strip as light as the content in the default light theme. */
   --color-bg-chrome: var(--color-surface-primary);
   --color-bg-editor: var(--color-bg-primary);
-  --tab-indicator-color: transparent;
-  --tab-indicator-height: 0px;
 
   /* Terminal Colors - Light Theme
      BAKED INVERTED PALETTE (user decision 2026-07-06): each value is the exact result of
@@ -1077,10 +1071,6 @@
   --color-scrollbar-thumb: var(--dusk-600);
   --color-scrollbar-thumb-hover: var(--dusk-500);
 
-  /* Tab indicator (fill mode — same as default) */
-  --tab-indicator-color: transparent;
-  --tab-indicator-height: 0px;
-
   /* Terminal */
   --color-terminal-bg: var(--dusk-900);
   --color-terminal-fg: var(--dusk-100);
@@ -1210,10 +1200,6 @@
   --color-scrollbar-track: rgb(0 0 0);
   --color-scrollbar-thumb: rgb(36 45 61);
   --color-scrollbar-thumb-hover: rgb(56 69 92);
-
-  /* Tab indicator (fill mode — same as Dusk) */
-  --tab-indicator-color: transparent;
-  --tab-indicator-height: 0px;
 
   /* Terminal */
   --color-terminal-bg: rgb(0 0 0);
@@ -1629,9 +1615,6 @@
   --color-scrollbar-track: #232136;
   --color-scrollbar-thumb: #6e6a86;
   --color-scrollbar-thumb-hover: #908caa;
-
-  --tab-indicator-color: transparent;
-  --tab-indicator-height: 0px;
 
   --color-terminal-bg: #232136;
   --color-terminal-fg: #e0def4;
@@ -3763,10 +3746,6 @@
   --color-scrollbar-thumb: var(--haar-300);
   --color-scrollbar-thumb-hover: var(--haar-400);
 
-  /* Tab indicator (fill mode) */
-  --tab-indicator-color: transparent;
-  --tab-indicator-height: 0px;
-
   /* Terminal — ink on fog, desaturated ANSI (all >= 3:1, normal set >= 4.5:1) */
   --color-terminal-bg: #e6ebef;
   --color-terminal-fg: #1d252d;
@@ -4764,10 +4743,6 @@
   --color-scrollbar-thumb: var(--graphite-600);
   --color-scrollbar-thumb-hover: var(--graphite-500);
 
-  /* Tab indicator (fill mode — same as default) */
-  --tab-indicator-color: transparent;
-  --tab-indicator-height: 0px;
-
   /* Terminal */
   --color-terminal-bg: var(--graphite-900);
   --color-terminal-fg: var(--graphite-100);
@@ -4835,6 +4810,11 @@
 :root.forge {
   --color-platform: color-mix(in srgb, var(--color-surface-secondary) 50%, var(--color-bg-chrome));
   --color-window-base: var(--color-surface-secondary);
+}
+
+/* A usual column is Haar's base in tone, and its tab bar touches the base: its column is a step further. */
+:root.haar {
+  --color-column: color-mix(in srgb, var(--color-bg-primary) 90%, var(--color-text-primary));
 }
 
 /* Graphite is neutral: no accent wash behind the platforms. */

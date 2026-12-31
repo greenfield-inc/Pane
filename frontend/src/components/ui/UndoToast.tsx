@@ -4,6 +4,8 @@ import { cn } from '../../utils/cn';
 
 interface UndoToastProps {
   message: string;
+  /** A second line, shown whole. */
+  detail?: string;
   /** Shown before the message, such as the avatar of the profile a Session now runs. */
   lead?: React.ReactNode;
   onUndo: () => void;
@@ -17,7 +19,7 @@ interface UndoToastProps {
  * A transient "done · Undo" notice. Its timer pauses while hovered or focused.
  * Remount it (change its key) to restart the timer.
  */
-export function UndoToast({ message, lead, onUndo, onDismiss, durationMs = 6000, className }: UndoToastProps) {
+export function UndoToast({ message, detail, lead, onUndo, onDismiss, durationMs = 6000, className }: UndoToastProps) {
   const pauseHandlers = usePausableDismiss(onDismiss, durationMs);
 
   return (
@@ -27,7 +29,10 @@ export function UndoToast({ message, lead, onUndo, onDismiss, durationMs = 6000,
       className={cn('fixed bottom-4 left-1/2 z-50 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 pane-glass px-3 py-2 text-[13px] text-text-primary', className)}
     >
       {lead && <span className="flex flex-shrink-0 items-center">{lead}</span>}
-      <span className="min-w-0 truncate">{message}</span>
+      <span className="min-w-0">
+        <span className="block truncate">{message}</span>
+        {detail && <span className="block text-xs text-text-secondary">{detail}</span>}
+      </span>
       <button
         type="button"
         onClick={onUndo}

@@ -527,7 +527,7 @@ export class ClaudeCodeManager extends EventEmitter {
     // Merge environments: the system's, then the project's variables, then Claude's own.
     const systemEnv = await this.getSystemEnvironment();
     const { panelManager } = await import('../../panelManager');
-    const projectEnv = await this.sessionManager.resolveProjectEnv(sessionId, panelManager.getPanel(panelId)?.metadata.teammate ?? null);
+    const projectEnv = await this.sessionManager.resolveProjectEnv(sessionId, panelManager.getPanel(panelId)?.metadata.teammate ?? null, panelId);
     for (const warning of projectEnv.warnings) this.logger?.warn(warning);
     const env: ProcessEnvironment = { ...systemEnv, ...projectEnv.env, MCP_SOCKET_PATH: this.permissionIpcPath || '' };
     const mcpDebug = Boolean(this.configManager?.getConfig()?.verbose);

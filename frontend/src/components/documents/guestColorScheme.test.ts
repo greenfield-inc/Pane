@@ -61,7 +61,7 @@ describe('alignGuestColorScheme (D-163)', () => {
     const { view, texts } = page(false);
     const script = guestColorSchemeScript('dark');
     // Runs the serialised script the way the guest will, with its own window.
-    new Function('window', script)(view);
+    new Function('window', 'location', script)(view, { protocol: 'https:' });
     expect(texts()).toEqual(SWAPPED);
   });
 });

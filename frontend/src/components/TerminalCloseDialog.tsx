@@ -7,7 +7,7 @@ export function TerminalCloseDialog() {
   return (
     <ConfirmDialog
       isOpen
-      defaultToCancel
+      focusCancel
       title={`Close “${request.title}”?`}
       message={request.message}
       confirmText="Close tab"

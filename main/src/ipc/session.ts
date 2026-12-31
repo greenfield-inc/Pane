@@ -19,7 +19,8 @@ import * as path from 'path';
 import * as fs from 'fs/promises';
 import { existsSync } from 'fs';
 import type { AppServices } from './types';
-import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
+import { teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
+import { getMobilePushSender } from '../daemon/mobilePushSender';
 import type { CreateSessionRequest, Session } from '../types/session';
 import type { SessionCreationJob } from '../services/taskQueue';
 import { getAppSubdirectory } from '../utils/appDirectory';
@@ -1537,6 +1538,7 @@ export function registerSessionHandlers(
         await sessionManager.markSessionAsViewed(sessionId);
       }
       await manager?.notifyViewed(sessionId);
+      if (!teammatePaneCaller()) getMobilePushSender(services.configManager).seen(event => event.sessionId === sessionId);
       return { success: true };
     } catch (error) {
       console.error('Failed to mark session as viewed:', error);

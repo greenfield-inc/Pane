@@ -16,7 +16,9 @@ export type HelperCommand =
   | { t: 'mouse'; kind: 'move' | 'down' | 'up'; x: number; y: number; button: 'left' | 'right'; count: number }
   | { t: 'scroll'; x: number; y: number; dx: number; dy: number }
   | { t: 'key'; keycode: number; down: boolean; flags: number }
-  | { t: 'text'; text: string };
+  | { t: 'text'; text: string }
+  | { t: 'keys'; on: boolean }
+  | { t: 'clipboard'; text: string };
 
 /** Longest text one message may type: a pasted page, not a book. */
 const MAX_TEXT_LENGTH = 20_000;
@@ -51,7 +53,7 @@ const fraction = (value: number) => Math.min(1, Math.max(0, value));
 
 /**
  * Turns one phone's messages into helper commands for the display at `bounds`. It keeps which
- * modifier keys the phone holds, so Command-C from a paired keyboard arrives as Command-C.
+ * keys the phone holds, so Command-C from a paired keyboard arrives as Command-C.
  * Returns no commands for a message that means nothing here (an unknown key, a NaN point).
  */
 export class ScreenInput {
@@ -81,8 +83,8 @@ export class ScreenInput {
         if (message.t === 'down') this.buttons.add(message.button);
         if (message.t === 'up') this.buttons.delete(message.button);
         if (message.t === 'move') return [{ t: 'mouse', kind: 'move', ...at, button: 'left', count: 1 }];
-        if (message.t !== 'click') return [{ t: 'mouse', kind: message.t, ...at, button: message.button, count: 1 }];
-        const count = Number.isFinite(message.count) ? Math.min(3, Math.max(1, Math.round(message.count))) : 1;
+        const count = message.count !== undefined && Number.isFinite(message.count) ? Math.min(3, Math.max(1, Math.round(message.count))) : 1;
+        if (message.t !== 'click') return [{ t: 'mouse', kind: message.t, ...at, button: message.button, count }];
         return [
           { t: 'mouse', kind: 'down', ...at, button: message.button, count },
           { t: 'mouse', kind: 'up', ...at, button: message.button, count },
@@ -98,16 +100,16 @@ export class ScreenInput {
       case 'key': {
         const keycode = KEYCODES.get(message.code);
         if (keycode === undefined) return [];
-        if (MODIFIER_FLAGS.has(message.code)) {
-          if (message.down) this.held.add(message.code);
-          else this.held.delete(message.code);
-        }
+        if (message.down) this.held.add(message.code);
+        else this.held.delete(message.code);
         // Each flag is its own bit, and left and right share one, so adding the distinct ones sets them.
         const bits = new Set([...this.held].map(code => MODIFIER_FLAGS.get(code) ?? 0));
         if (NAVIGATION_KEYS.has(message.code)) bits.add(NAVIGATION_FLAGS);
         const flags = [...bits].reduce((sum, bit) => sum + bit, 0);
         return [{ t: 'key', keycode, down: message.down, flags }];
       }
+      case 'keys':
+      case 'clipboard': return [message];
       case 'text': return message.text.length > 0 && message.text.length <= MAX_TEXT_LENGTH ? [{ t: 'text', text: message.text }] : [];
     }
   }

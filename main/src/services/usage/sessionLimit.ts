@@ -1,12 +1,7 @@
 import type { SessionUsageLimit } from '../../../../shared/types/orchestrationSession';
+import { agentAccountVendor } from '../../../../shared/types/agentAccounts';
+import { showsLimitMenu, USAGE_LIMIT_WORDS, usageLimitNotice } from '../agents/agentScreenSignature';
 import { isKnownZone, zonedInstant, zonedParts } from '../todos/snoozeClock';
-
-// Match a whole agent notice. A terminal must also show the agent's error marker.
-const notices = [
-  /^(?:you['’]ve hit your (?:session |weekly |usage )?limit|(?:claude (?:code )?)?usage limit reached|rate limit (?:reached|exceeded))(?:[., ·]*resets? (?:at |on |in )?(.+?))?[.!]?$/i,
-  /^you['’]ve hit your usage limit\.(?: (?:upgrade |visit |to get more |you can )[^\n]*? )?(?:or )?try again (?:at |on |in )?(.+?)\.?$/i,
-  /^(?:you['’]ve hit your usage limit|rate limit (?:reached|exceeded))\. (?:please )?try again (?:at |on |in )?(.+?)\.?$/i,
-];
 
 function resetTime(value: string, now: number): number | undefined {
   const duration = /^(\d{1,4})\s*(min(?:ute)?s?|h(?:our)?s?|s(?:ec(?:ond)?)?s?)$/i.exec(value);
@@ -42,8 +37,6 @@ function resetTime(value: string, now: number): number | undefined {
   return at > now ? at : undefined;
 }
 
-const terminalMarkers = { claude: '⎿', codex: '■' } satisfies Partial<Record<SessionUsageLimit['agent'], string>>;
-
 interface LimitEvidence {
   agent?: SessionUsageLimit['agent'];
   turnText?: string;
@@ -53,49 +46,43 @@ interface LimitEvidence {
   blocked?: boolean;
 }
 
-function notice(text: string | undefined, now: number) {
-  if (!text || text.length > 1000) return undefined;
-  const message = text.trim().replace(/^The agent reported an error: /i, '').replace(/^(?:API Error: |Error: )?(?:429[: ]+)?/i, '').replace(/\s+/g, ' ');
-  for (const pattern of notices) {
-    const match = pattern.exec(message);
-    if (!match) continue;
-    const resetAt = match[1] ? resetTime(match[1], now) : undefined;
-    // Never treat arbitrary prose following "resets" as part of a notice.
-    if (match[1] && !resetAt && !/^\d{1,2}(?::\d\d)?(?:am|pm)?(?: \([a-z_/-]+\))?$/i.test(match[1])) continue;
-    return { resetAt };
-  }
-  return undefined;
+/** A chat's last reply, or the error its last turn failed with, when it is the vendor's notice and nothing more. */
+export function usageLimitReply(text: string | undefined): string | undefined {
+  const line = text?.trim().replace(/^The agent reported an error: /u, '').replace(/^(?:API Error: |Error: )?(?:429[: ]+)?/u, '');
+  return line && line.length < 300 && !line.includes('\n') && USAGE_LIMIT_WORDS.test(line) ? line : undefined;
 }
 
+const RESET_WORDS = /\b(?:resets?|try again) (?:at |on |in )?(.+?)[.!]*$/iu;
+const resetOf = (notice: string | undefined, now: number) => {
+  const words = notice && RESET_WORDS.exec(notice)?.[1];
+  return words ? resetTime(words, now) : undefined;
+};
+
+function replyLimit(text: string | undefined, now: number) {
+  const reply = usageLimitReply(text);
+  if (!reply) return undefined;
+  const words = RESET_WORDS.exec(reply)?.[1];
+  const resetAt = resetOf(reply, now);
+  // Never treat arbitrary prose following "resets" as part of a notice.
+  if (words && !resetAt && !/^\d{1,2}(?::\d\d)?(?:am|pm)?(?: \([a-z_/-]+\))?$/i.test(words)) return undefined;
+  return { resetAt };
+}
+
+/** `usageLimitNotice` finds the notice on a terminal's screen, as it does for a worker's state; this adds when the limit resets. */
 export function sessionLimit(output: LimitEvidence, now: number): Pick<SessionUsageLimit, 'resetAt' | 'advisory'> | undefined {
   if (output.quota) {
     const reset = output.quota.resetsAt;
-    return { resetAt: (reset && resetTime(reset, now)) || notice(output.turnError, now)?.resetAt || notice(output.turnText, now)?.resetAt };
+    return { resetAt: (reset && resetTime(reset, now)) || replyLimit(output.turnError, now)?.resetAt || replyLimit(output.turnText, now)?.resetAt };
   }
   if (output.screen === undefined) {
-    const error = notice(output.turnError, now);
+    const error = replyLimit(output.turnError, now);
     if (error) return error;
-    const reply = notice(output.turnText, now);
+    const reply = replyLimit(output.turnText, now);
     return reply && { ...reply, advisory: true };
   }
-
-  const tail = output.screen.trimEnd().split('\n').slice(-18);
-  let index = tail.length - 1;
-  while (index >= 0 && !/^\s*[⎿■]\s+/.test(tail[index])) index--;
-  if (index < 0) return undefined;
-  const lines = tail.slice(index);
-  if (!Object.entries(terminalMarkers).some(([agent, marker]) => output.agent === agent && lines[0].trimStart().startsWith(marker))) return undefined;
-  const menu = lines.some(line => /❯\s*\/rate-limit-options/.test(line))
-    && lines.some(line => /1\. Stop and wait for limit to reset/i.test(line));
-  if (output.blocked && !menu) return undefined;
-  // Claude prefixes both notices and tool output with this glyph.
-  const claude = /^\s*⎿/.test(lines[0]);
-  if (claude && !/^\s*⎿\s+you['’]ve hit your /i.test(lines[0])) return undefined;
-  if (lines.slice(1).some(line => /^\s*[⏺●•]/.test(line))) return undefined;
-  const footer = lines.findIndex(line => /^\s*(?:[─━]{4,}|[❯›]|\/extra-usage)/.test(line));
-  const text = lines.slice(0, footer < 0 ? undefined : footer).join(' ').replace(/^\s*[⎿■]\s+/, '');
-  const hit = notice(text, now);
-  if (!hit || (!menu && /^\s*[⏺●]\s*\w+\(/.test(tail[index - 1] ?? ''))) return undefined;
-  // A marker alone can be pasted or printed by a tool. Only a live limit menu confirms it.
-  return claude && menu && output.blocked ? hit : { ...hit, advisory: true };
+  const notice = usageLimitNotice(output.screen, agentAccountVendor(output.agent));
+  if (!notice) return undefined;
+  const resetAt = resetOf(notice, now);
+  // A notice alone can be pasted or printed by a tool. Only a live limit menu confirms it.
+  return output.blocked && showsLimitMenu(output.screen) ? { resetAt } : { resetAt, advisory: true };
 }

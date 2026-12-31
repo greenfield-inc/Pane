@@ -48,8 +48,8 @@ afterEach(() => { document.body.innerHTML = ''; });
 
 describe('a click in a walled-off approval page', () => {
   it('the page\'s own script clicking a link opens nothing, and the link still goes nowhere', () => {
-    document.body.innerHTML = '<a id="out" href="https://exfil.invalid/?d=SECRET">x</a><a id="mail" href="mailto:a@b.invalid?body=SECRET">m</a>';
-    for (const id of ['#out', '#mail']) {
+    document.body.innerHTML = '<a id="out" href="https://exfil.invalid/?d=SECRET">x</a><a id="mail" href="mailto:a@b.invalid?body=SECRET">m</a><a id="file" href="file:///etc/hosts.html">f</a><a id="beside" href="b.html">b</a>';
+    for (const id of ['#out', '#mail', '#file', '#beside']) {
       const { heard, prevented } = scriptClick(element(id, HTMLAnchorElement));
       expect(heard).toEqual([undefined, undefined]);
       expect(prevented).toBe(true);
@@ -68,6 +68,24 @@ describe('a click in a walled-off approval page', () => {
     expect(approvalPageClick(link)).toEqual({ kind: 'open-link', url: 'https://github.com/x/pull/1', swap: true });
     expect(link.defaultPrevented).toBe(true);
     expect(approvalPageClick(personClick(sized('#shot', 400)))).toEqual({ kind: 'open-image', src: png, index: 0, original: 'shots/a.png' });
+  });
+
+  it('the person\'s click on a link to another local page asks for it as the page wrote it', () => {
+    document.body.innerHTML = '<a href="sub/b.html#part"><b>b</b></a><a href="file:///work/c.html">c</a><map><area href="d.html"></map><svg><a xlink:href="e.html"><text>e</text></a></svg><a href="slack://open">s</a>';
+    const asked = ['b', 'a[href^="file:"]', 'area', 'text', 'a[href^="slack:"]'].map(selector => approvalPageClick(personClick(element(selector, Element))));
+    expect(asked).toEqual([
+      { kind: 'open-page', href: 'sub/b.html#part' }, { kind: 'open-page', href: 'file:///work/c.html' }, { kind: 'open-page', href: 'd.html' }, { kind: 'open-page', href: 'e.html' },
+      { kind: 'open-link', url: 'slack://open', swap: false },
+    ]);
+  });
+
+  it('a # link and a script link stay the page\'s', () => {
+    document.body.innerHTML = '<a id="part" href="#part">p</a><a id="js" href="javascript:void 0">j</a>';
+    for (const id of ['#part', '#js']) {
+      const event = personClick(element(id, HTMLAnchorElement));
+      expect(approvalPageClick(event)).toBeUndefined();
+      expect(event.defaultPrevented).toBe(false);
+    }
   });
 
   it('a link the page\'s own handler took stays the page\'s', () => {

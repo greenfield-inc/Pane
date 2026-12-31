@@ -105,6 +105,6 @@ describe('a Session read ahead', () => {
   it('asks in one call that starts no agent', async () => {
     const peek = vi.fn(async () => answer('s9', 'tab-9'));
     await readSessionAhead(new QueryClient(), 'host-a', 's9', peek);
-    expect(peek.mock.calls).toEqual([['orchestration-sessions:peek', [{ sessionId: 's9' }, { chatTabs: true, chatAgents: true }]]]);
+    expect(peek.mock.calls).toEqual([['orchestration-sessions:peek', [{ sessionId: 's9' }, { chatTabs: true, chatAgents: true, computerTabs: true }]]]);
   });
 });

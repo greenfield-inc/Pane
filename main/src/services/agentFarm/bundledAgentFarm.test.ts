@@ -833,13 +833,13 @@ describe('a profile edited in place', () => {
       code: 'CHAT_PROFILE_SNAPSHOT_FAILED',
       message: expect.stringMatching(new RegExp(`^Agent Farm could not prepare demo/chief from this Session's snapshot \\(taken \\d+ \\w+ \\d\\d:\\d\\d\\): ${reason}\\.$`)),
     });
-    expect(await explainPaneAgentFarmLaunch(paneDir, 'demo/chief', broken, session, env)).toBe(reason);
+    expect(await explainPaneAgentFarmLaunch(paneDir, ['demo/chief', '--snapshot', broken], session, env)).toBe(reason);
     expect(await panePluginProblem(paneDir, 'demo')).toBe(`${reason}: ${path.join(installed, 'skills', 'work-map')}`);
 
     write(installed, 'skills/work-map/SKILL.md', '---\nname: work-map\ndescription: Map.\n---\nMap.\n');
     expect(await panePluginProblem(paneDir, 'demo')).toBeUndefined();
     const fixed = await take();
-    expect(await explainPaneAgentFarmLaunch(paneDir, 'demo/chief', fixed, session, env)).toBeUndefined();
+    expect(await explainPaneAgentFarmLaunch(paneDir, ['demo/chief', '--snapshot', fixed], session, env)).toBeUndefined();
     // The "changed" dot: lit on the old snapshot, off on the new one, which holds the added skill too.
     const now = await receiptFilesHash(agentFarmConfigRoot(paneDir), 'demo');
     expect((await snapshotPluginHashes(broken)).demo).not.toBe(now);

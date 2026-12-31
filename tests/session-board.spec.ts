@@ -83,9 +83,10 @@ test.describe('the live board in a Session Overview', () => {
       sessionFixture(SHOP, 'Release checks', '', '', ago(600), [
         { paneId: 'build', name: worker.name, machine, panelIds: [], attachedAt: ago(500) },
       ]),
-    ], [paneFixture('build', 'Unrelated local work')], { overviewPanes: { [SHOP]: [worker] } });
+    ], [paneFixture('build', 'Unrelated local work')], { overviewPanes: { [SHOP]: [worker] }, initialConfig: { sessionProfilesEnabled: true } });
     await gotoApp(page);
     await dismissStartupDialogs(page);
+    await expect(page.getByTestId('session-approvals-slot')).toHaveText('1');
     await page.evaluate(() => {
       const invoke = window.electronAPI.invoke;
       window.electronAPI.invoke = (channel: string, ...args: unknown[]) => {
@@ -95,7 +96,7 @@ test.describe('the live board in a Session Overview', () => {
       };
     });
     await page.getByRole('button', { name: 'Expand Release checks Panes' }).click();
-    const row = page.getByRole('button', { name: /Linux build.*build-box.*unreachable/ });
+    const row = page.getByRole('button', { name: /^Linux build on build-box\. .*can’t reach build-box/ });
     await expect(row).toBeVisible();
     await expect(row).toBeDisabled();
     await page.getByTestId(`orchestration-session-${SHOP}`).click();
@@ -208,7 +209,7 @@ test.describe('the live board in a Session Overview', () => {
     };
 
     await openGiftCard(page);
-    const approval = page.getByTestId('session-approval-split');
+    const approval = page.getByTestId('session-approval-overlay');
     await expect(approval.getByTestId('approval-title')).toHaveText(giftCard.title);
     await expect.poll(() => widthOf(chat)).toBeGreaterThanOrEqual(319);
     expect(await widthOf(approval)).toBeGreaterThanOrEqual(360);
@@ -243,7 +244,7 @@ test.describe('the live board in a Session Overview', () => {
     await maximize();
     await openGiftCard(page);
     await expect(page.getByTestId('restore-region')).toHaveCount(0);
-    await expect(page.getByTestId('session-approval-split').getByTestId('approval-title')).toBeVisible();
+    await expect(page.getByTestId('session-approval-overlay').getByTestId('approval-title')).toBeVisible();
     // Again, with the same approval already open underneath.
     await maximize();
     await openGiftCard(page);

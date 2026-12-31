@@ -128,6 +128,7 @@ const agentStatusEventSchema = boundary.object({
   state: agentStateSchema,
   reason: boundary.optional(boundary.nullable(boundary.string)),
   screenLines: boundary.optional(boundary.array(boundary.string)),
+  workedVisibly: boundary.optional(boundary.boolean),
 });
 const sessionMembershipEventSchema = boundary.object({
   sessionId: boundary.string,
@@ -397,6 +398,11 @@ export class WorkspaceJournal implements PaneEventSink {
   ): WorkspaceJournalDelivery {
     const pane = this.lookupPane(paneId) ?? { paneId, paneName: paneId };
     return this.deliver({ ...pane, ...entry });
+  }
+
+  /** A Pane's entries still in the journal, oldest first. */
+  paneEntries(paneId: string): RunpaneWorkspaceEntry[] {
+    return this.ring.filter(entry => entry.paneId === paneId);
   }
 
   /** Activity includes events held by cadence or hidden by the output-kind filter. */
@@ -680,6 +686,7 @@ export class WorkspaceJournal implements PaneEventSink {
       settledMs,
     };
     if (heldInput) entry.heldInput = heldInput;
+    if (kind === 'agent.ready' && payload.workedVisibly) entry.worked = true;
     if (kind === 'agent.blocked' && payload.screenLines?.length) entry.screenLines = payload.screenLines;
     if (kind === 'agent.ready' && reported && !heldInput) entry.reportedTurn = true;
     this.append(entry);
@@ -755,6 +762,7 @@ interface AgentStatusPayload {
   state: AgentState;
   reason?: string | null;
   screenLines?: string[];
+  workedVisibly?: boolean;
 }
 
 function agentEntryKind(state: AgentState, previous: AgentState | undefined): RunpaneWorkspaceEntryKind | undefined {

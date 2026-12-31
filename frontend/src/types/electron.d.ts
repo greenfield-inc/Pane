@@ -33,6 +33,7 @@ import type {
   RemotePaneConnectionProfile,
 } from '../../../shared/types/remoteDaemon';
 import type { TailnetMachineList, WorkspaceAccessSummary, WorkspaceAccessUpdate } from '../../../shared/types/workspaceAccess';
+import type { ComputerScreensApi } from '../../../shared/types/computerScreen';
 import type { MachineCommand, MachineConnectionsEvent, MachineLatency, MachineReadChannel, MachineResult, MachineState } from '../../../shared/types/machineConnections';
 import type { GlassesAccessState, GlassesRevokeEverywhereResult } from '../../../shared/types/glasses';
 import type {
@@ -76,9 +77,10 @@ import type {
 } from '../../../shared/types/orchestrationSession';
 import type { UsageIndexStatus, UsageReport, UsageReportRequest } from '../../../shared/types/usage';
 import type { LeaderboardResponse, LeaderboardStatus, LeaderboardSubmitResult, LeaderboardWindow } from '../../../shared/types/leaderboard';
-import type { LoopSchedulePreview } from '../../../shared/types/loop';
+import type { LoopSchedulePreview, MovedLoopsNotice } from '../../../shared/types/loop';
 import type { SessionTriggerInput } from '../../../shared/types/sessionTrigger';
-import type { SessionGroup, SessionGroupInput } from '../../../shared/types/sessionGroups';
+import type { GroupProject, SessionGroup, SessionGroupInput } from '../../../shared/types/sessionGroups';
+import type { AccountId, AccountSignIn, AccountVendor, AgentAccount, AgentAccountStatus } from '../../../shared/types/agentAccounts';
 import type { SetupExportResult, SetupExportSummary, SetupFile, SetupImportPreview, SetupSectionId } from '../../../shared/types/setupTransfer';
 import type { MissionControlAgentPanel, MissionControlSnapshotRequest, MissionControlSnapshotResult } from '../../../shared/types/missionControl';
 import type { CreateSessionRequest } from '../../../shared/types/session';
@@ -124,6 +126,7 @@ interface MachineReadAnswers {
   'orchestration-sessions:list': IPCResponse<OrchestrationSessionListResult<OrchestrationSessionSummary>>;
   'panels:agent-statuses': IPCResponse<PanelAgentStatusEvent[]>;
   'orchestration-sessions:activity-list': IPCResponse<SessionActivity[]>;
+  'orchestration-sessions:preview-schedule': IPCResponse<LoopSchedulePreview>;
   'permission:getPending': IPCResponse<PanePermissionRequest[]>;
   'notify:remote-snapshot': NotifySharedState | null;
   'todos:snapshot': IPCResponse<TodosSnapshot>;
@@ -178,6 +181,15 @@ interface ElectronAPI {
     dismissRecovery: (id: string) => Promise<IPCResponse<void>>;
     /** Opens the folder a saved-aside plugin is in. */
     openRecovery: (id: string) => Promise<IPCResponse<void>>;
+    galleryState: () => Promise<IPCResponse<import('../../../shared/types/profileGallery').GalleryState>>;
+    gallerySearch: (query: string, offset: number) => Promise<IPCResponse<import('../../../shared/types/profileGallery').GalleryListed[]>>;
+    galleryPage: (profile: string) => Promise<IPCResponse<import('../../../shared/types/profileGallery').GalleryPage>>;
+    /** What the newest version can do; the one version `galleryAccept` then takes. */
+    galleryPreview: (profile: string) => Promise<IPCResponse<import('../../../shared/types/profileGallery').GalleryPreview>>;
+    galleryAccept: (command: 'install' | 'subscribe' | 'update', profile: string, fingerprint: string) => Promise<IPCResponse<void>>;
+    galleryChange: (change: 'pin' | 'unpin' | 'remove' | 'put-off', profile: string) => Promise<IPCResponse<void>>;
+    /** Asks an agent to merge an update with your edits; answers its Session. */
+    galleryMerge: (profile: string) => Promise<IPCResponse<{ sessionId?: string }>>;
     /** How each of your other computers stands with this one's profiles (T-63 PR 6). */
     syncStatus: () => Promise<IPCResponse<import('../../../shared/types/profileSync').ProfileSyncStatus>>;
     /** Sync now: sends every profile to every computer again. */
@@ -187,14 +199,14 @@ interface ElectronAPI {
   };
   paneSecrets: {
     list: () => Promise<IPCResponse<PaneSecretsOverview>>;
-    /** Data is true when it replaced a saved value. Without `website`, a saved secret keeps the one it has. */
-    set: (project: string, name: string, value: string, website?: PaneSecretWebsite) => Promise<IPCResponse<boolean>>;
+    /** Data is true when it replaced a saved value. Without `website` or `groups`, a saved secret keeps what it has; null groups means every group. */
+    set: (project: string, name: string, value: string, website?: PaneSecretWebsite, groups?: string[] | null) => Promise<IPCResponse<boolean>>;
     /** Saves what the person changed in a secret's Edit form. A website with no sites means any website. */
     edit: (project: string, name: string, edit: PaneSecretEdit) => Promise<IPCResponse<boolean>>;
     /** Deletes a typed secret, or removes a 1Password reference. */
     delete: (project: string, name: string) => Promise<IPCResponse<boolean>>;
     /** Points a name at a 1Password item. Data is true when it replaced (deleted) a typed secret of that name. */
-    setReference: (project: string, name: string, reference: string, website?: PaneSecretWebsite) => Promise<IPCResponse<boolean>>;
+    setReference: (project: string, name: string, reference: string, website?: PaneSecretWebsite, groups?: string[] | null) => Promise<IPCResponse<boolean>>;
     /** Reads 1Password once (it may ask for Touch ID or Windows Hello) and leases to the machines named. */
     startLease: (request: SecretLeaseStartRequest) => Promise<IPCResponse<SecretLeaseStartResult>>;
     /** Ends a lease here and on every machine that holds it. */
@@ -254,6 +266,15 @@ interface ElectronAPI {
   getVersionInfo: () => Promise<IPCResponse>;
   
   // Auto-updater
+  /** The one-time dialog about loops that became Session triggers. */
+  movedLoops?: {
+    /** Null with nothing to tell, or once the person was told. */
+    get: () => Promise<IPCResponse<MovedLoopsNotice | null>>;
+    seen: () => Promise<IPCResponse>;
+    /** The person answered the Approvals card instead. */
+    onSeen: (callback: () => void) => () => void;
+  };
+
   updater: {
     getCapabilities: () => Promise<IPCResponse<UpdateCapabilities>>;
     checkAndDownload: () => Promise<IPCResponse>;
@@ -359,11 +380,30 @@ interface ElectronAPI {
   /** Session Groups; absent on an older host. */
   sessionGroups?: {
     list: () => Promise<IPCResponse<SessionGroup[]>>;
+    /** Absent on a Pane from before group permissions, which answers with an error. */
+    projects: () => Promise<IPCResponse<GroupProject[]>>;
     create: (input: SessionGroupInput) => Promise<IPCResponse<SessionGroup>>;
     update: (group: string, input: SessionGroupInput) => Promise<IPCResponse<SessionGroup>>;
     delete: (group: string) => Promise<IPCResponse<{ group: SessionGroup; sessionIds: string[] }>>;
     reorder: (ids: string[]) => Promise<IPCResponse<SessionGroup[]>>;
     assign: (sessionIds: string[], group: string | null) => Promise<IPCResponse<{ group: SessionGroup | null; sessionIds: string[] }>>;
+  };
+
+  // Claude and ChatGPT accounts: names, defaults and what each vendor's tool says; never a login.
+  accounts?: {
+    list: () => Promise<IPCResponse<AgentAccount[]>>;
+    status: (id: AccountId) => Promise<IPCResponse<AgentAccountStatus>>;
+    add: (vendor: AccountVendor, name: string) => Promise<IPCResponse<{ id: AccountId }>>;
+    rename: (id: AccountId, name: string) => Promise<IPCResponse<{ id: AccountId }>>;
+    remove: (id: AccountId) => Promise<IPCResponse<{ id: AccountId }>>;
+    setDefault: (id: AccountId) => Promise<IPCResponse<{ id: AccountId }>>;
+    signIn: (id: AccountId, paneId?: string) => Promise<IPCResponse<{ paneId: string; panelId: string }>>;
+    startSignIn: (id: AccountId, elsewhere: boolean) => Promise<IPCResponse<AccountSignIn>>;
+    readSignIn: (run: string, from: number) => Promise<IPCResponse<AccountSignIn>>;
+    typeInSignIn: (run: string, data: string) => Promise<IPCResponse<object>>;
+    stopSignIn: (run: string, keep?: boolean) => Promise<IPCResponse<object>>;
+    forTab: (panelId: string) => Promise<IPCResponse<{ id?: AccountId }>>;
+    leftBehind: (id: AccountId, sessionId?: string) => Promise<IPCResponse<AccountId[]>>;
   };
 
   // Token usage, cost and rate-limit reporting
@@ -664,6 +704,8 @@ interface ElectronAPI {
       repositoriesSectionExpanded: boolean;
       sshHostsSectionExpanded: boolean;
       sessionsSectionExpanded: boolean;
+      /** Absent from a Pane too old for it. */
+      inGroupsSectionExpanded?: boolean;
       expandedSessions: string[];
       archivedSectionExpanded: boolean;
       expandedArchivedProjects: number[];
@@ -672,7 +714,7 @@ interface ElectronAPI {
     saveExpandedProjects: (projectIds: number[]) => Promise<IPCResponse>;
     saveExpandedFolders: (folderIds: string[]) => Promise<IPCResponse>;
     saveSessionSortAscending: (ascending: boolean) => Promise<IPCResponse>;
-    saveSidebarSectionExpanded: (section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'archived', expanded: boolean) => Promise<IPCResponse>;
+    saveSidebarSectionExpanded: (section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'inGroups' | 'archived', expanded: boolean) => Promise<IPCResponse>;
     saveExpandedSessions: (sessionIds: string[]) => Promise<IPCResponse>;
     saveExpandedArchivedProjects: (projectIds: number[]) => Promise<IPCResponse>;
     getNavigationMemory: (hostId: string | null) => Promise<IPCResponse<HostNavigationMemory | null>>;
@@ -694,6 +736,7 @@ interface ElectronAPI {
     onSessionCreated: (callback: (session: Session) => void) => () => void;
     onSessionUpdated: (callback: (session: Session) => void) => () => void;
     onSessionGroupsChanged?: (callback: () => void) => () => void;
+    onAccountsChanged?: (callback: () => void) => () => void;
     onTodosChanged: (callback: () => void) => () => void;
     onAgentMessagesChanged: (callback: () => void) => () => void;
     onPaneFocusRequested: (callback: (data: RunpanePaneFocusRequestedEvent) => void) => () => void;
@@ -939,6 +982,9 @@ interface ElectronAPI {
     onState: (callback: (state: RemoteScreenNoticeState) => void) => () => void;
     act: (action: RemoteScreenNoticeAction) => void;
   };
+
+  /** Other computers' screens shown as tabs; absent in a browser. */
+  computerScreens?: ComputerScreensApi;
 
   // Every machine the desktop knows, addressed by id: LOCAL_MACHINE_ID for this computer, else a saved profile id
   machines: {

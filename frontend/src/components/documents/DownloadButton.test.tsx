@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { FileEditorHeader } from '../panels/editor/FileEditorHeader';
-import { BrowserDownload } from './DownloadButton';
+import { useBrowserDownload } from './DownloadButton';
 
 let root: Root;
 const invoke = vi.fn();
@@ -23,10 +23,15 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+function BrowserTab({ url }: { url: string }) {
+  const { name, save } = useBrowserDownload('tab', url);
+  return name ? <button aria-label={`Download ${name}`} onClick={() => void save()} /> : null;
+}
+
 it('saves the displayed file with its decoded name and hides Download after web navigation', async () => {
   const url = 'file:///reports/May%20report.html?rev=2#results';
   invoke.mockResolvedValueOnce({ data: 'AP8B' });
-  await act(async () => root.render(<BrowserDownload panelId="tab" url={url} />));
+  await act(async () => root.render(<BrowserTab url={url} />));
   expect(invoke).not.toHaveBeenCalled();
   await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Download May report.html"]')?.click());
   expect(invoke).toHaveBeenCalledWith('panels:read-browser-file', 'tab', url);
@@ -34,7 +39,7 @@ it('saves the displayed file with its decoded name and hides Download after web 
   expect(file.name).toBe('May report.html');
   expect(new Uint8Array(await file.arrayBuffer())).toEqual(new Uint8Array([0, 255, 1]));
   for (const web of ['https://example.org', 'http://localhost:3000']) {
-    await act(async () => root.render(<BrowserDownload panelId="tab" url={web} />));
+    await act(async () => root.render(<BrowserTab url={web} />));
     expect(document.querySelector('button')).toBeNull();
   }
 });

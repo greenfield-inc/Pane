@@ -56,6 +56,7 @@ import {
   removePanelFromLayout,
   applyPanelReplacements,
   placeCreatedPanel,
+  showWaitingPages,
   activateRequestedPanel,
   findGroup,
   primaryGroup,
@@ -409,12 +410,12 @@ export const SessionView = memo(() => {
           fallbackActiveId,
         );
         // Agent pages this desktop has never placed (opened while it showed
-        // something else) go beside the primary group, inactive. Tabs already
-        // in its remembered layout keep their place.
+        // something else) go beside the primary group; those the agent asked
+        // to show come forward there.
         const { layout: reconciledLayout } = reconcileLayout(base, liveIdsNow, splitIdsNow);
-        const layout = fallbackActiveId
+        const layout = showWaitingPages(fallbackActiveId
           ? activatePanelInLayout(reconciledLayout, fallbackActiveId)
-          : reconciledLayout;
+          : reconciledLayout, livePanels);
         const focusedGroupId = layout.focusedGroupId && findGroup(layout.root, layout.focusedGroupId)
           ? layout.focusedGroupId
           : primaryGroup(layout.root).id;
@@ -549,7 +550,7 @@ export const SessionView = memo(() => {
       return;
     }
     if (isInspectorPanelType(panel.type)) return;
-    applyLayout(sid, activateRequestedPanel(current, activationRequest));
+    applyLayout(sid, activateRequestedPanel(current, activationRequest, panel));
   }, [activationRequest, panelLoadReady, applyLayout]);
 
   useEffect(() => {
@@ -1644,6 +1645,14 @@ export const SessionView = memo(() => {
     action: () => { const bridged = projectActions(); if (bridged?.toggleTerminal) bridged.toggleTerminal(); else toggleTerminalCollapse(); },
   });
 
+  useHotkey({
+    id: 'toggle-split',
+    label: 'Open or Close Split',
+    category: 'view',
+    enabled: () => isSessionsView && Boolean(projectActions()?.toggleSplit),
+    action: () => projectActions()?.toggleSplit?.(),
+  });
+
   // Ctrl+Shift+B: toggle detail panel (right sidebar)
   useHotkey({
     id: 'toggle-detail-panel',
@@ -1824,7 +1833,7 @@ export const SessionView = memo(() => {
       return (
         <div className="flex flex-1 flex-col overflow-hidden bg-bg-primary">
           <LoadingStatus label="Loading project" />
-          <TabStripSkeleton titles={['Terminal']} inset="pr-2" />
+          <TabStripSkeleton titles={['Terminal']} />
           <div className="relative min-h-0 flex-1 bg-[var(--color-terminal-bg)]"><TerminalSkeleton /></div>
         </div>
       );
@@ -1858,6 +1867,10 @@ export const SessionView = memo(() => {
     return <SshView />;
   }
 
+  if (activeView === 'notify') {
+    return <ApprovalsView />;
+  }
+
   if (activeView === 'todos' && todosOn) {
     return <TodosView />;
   }
@@ -1886,7 +1899,6 @@ export const SessionView = memo(() => {
     </div>
     : null;
 
-  // The Pane's own shell: the main area, or Approvals' right side beside a worker's or a standalone Pane's item.
   const paneShell = activeSession && !paneLoading ? (
     <div className="pane-session-shell flex-1 flex flex-col overflow-hidden bg-bg-primary">
       <LiveRegion mode={activeSession.status === 'error' ? 'assertive' : 'polite'}>
@@ -2187,7 +2199,6 @@ export const SessionView = memo(() => {
     </div>
   ) : null;
 
-  if (activeView === 'notify') return <ApprovalsView paneView={paneLoading ?? paneShell} />;
   if (paneLoading) return paneLoading;
   if (!paneShell) return <HomePage />;
   return paneShell;

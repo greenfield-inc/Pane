@@ -156,7 +156,7 @@ async function computedClassFont(page: Page, className: string): Promise<string>
 
 async function expectTabRowChrome(page: Page, row: Locator): Promise<void> {
   await expect(row).toBeVisible();
-  const expectedBackground = await computedVar(page, 'background-color', 'var(--color-bg-chrome)');
+  const expectedBackground = await computedVar(page, 'background-color', 'var(--color-column)');
   const styles = await row.evaluate((element) => {
     const style = getComputedStyle(element);
     return {
@@ -223,7 +223,7 @@ test('inspector and add-tool surfaces remain reachable', async ({ page }, testIn
 });
 
 for (const theme of ['light-rounded', 'dark']) {
-  test(`tab row paints on the chrome plane (${theme})`, async ({ page }) => {
+  test(`tab row paints as one plain band (${theme})`, async ({ page }) => {
     await bootChromeFixture(page, { theme });
     await expectTabRowChrome(page, page.locator('.panel-tab-bar'));
   });

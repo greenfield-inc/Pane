@@ -3,6 +3,7 @@ import net from 'net';
 import path from 'path';
 import type { PaneEventSink } from '../core/eventSink';
 import type { PaneCommandRegistry } from './commandRegistry';
+import { PERSON_ACTIVE_CHANNEL } from '../../../shared/remoteClient/readChannels';
 import { encodePaneDaemonFrame, PaneDaemonFrameDecoder } from './socketFraming';
 import { getPaneDaemonEndpoint, type PaneDaemonEndpoint } from './socketPath';
 import type {
@@ -31,6 +32,7 @@ const DAEMON_EVENT_PREFIXES = [
 ] as const;
 
 const DAEMON_EVENT_EXACT_CHANNELS = new Set<string>([
+  'accounts:changed',
   'git-status-loading',
   // A member Pane's reports and exits, for a Session on another computer (`RemoteMemberEvents`).
   'workspace:entry',
@@ -41,6 +43,8 @@ const DAEMON_EVENT_EXACT_CHANNELS = new Set<string>([
   'pane:focus-requested',
   'pane:open-link',
   'permission:request',
+  // Sent only on the streams of the person's own computers (`httpApiServer.ts`).
+  PERSON_ACTIVE_CHANNEL,
   'permission:resolved',
   'process:ended',
   // A profile changed on this computer, so a desktop syncing with it sends the change on (T-63 PR 6).

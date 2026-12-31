@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import { gotoApp, installElectronApiMock } from './electronApiMock';
+import { THEME_CLASSES } from '../shared/types/appearance';
 import type { ComputerRoute, RemoteComputer } from '../shared/types/remoteComputers';
 
 type SettingsMock = {
@@ -36,6 +37,41 @@ async function bootSettings(page: Page, options: Parameters<typeof installElectr
 }
 
 test.describe('Settings', () => {
+  test('a segmented control outlines its picked side in every theme, and hovering the other side never fills it', async ({ page }) => {
+    await bootSettings(page);
+    await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+    const mode = page.getByRole('radiogroup', { name: 'Appearance mode' });
+    await mode.getByRole('radio', { name: 'Fixed' }).hover();
+    const faint = await mode.evaluate((group, themes) => {
+      const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      const picked = group.querySelector('[aria-checked="true"]');
+      const other = group.querySelector('[aria-checked="false"]:hover');
+      if (!context || !picked || !other) throw new Error('The control has no picked side, or no hovered one');
+      const luminance = (color: string) => {
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map(channel => {
+          const value = channel / 255;
+          return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const style = document.createElement('style');
+      style.textContent = '* { transition: none !important; }';
+      document.head.append(style);
+      return themes.flatMap(([theme, classes]) => {
+        document.documentElement.className = classes.join(' ');
+        const outline = /(?:rgba?|color)\([^)]*\)(?= 0px 0px 0px 1px inset)/.exec(getComputedStyle(picked).boxShadow)?.[0];
+        if (!outline) return [`${theme}: no outline`];
+        const [low, high] = [luminance(getComputedStyle(group).backgroundColor), luminance(outline)].sort((a, b) => a - b);
+        const contrast = (high + 0.05) / (low + 0.05);
+        const filled = getComputedStyle(other).backgroundColor !== 'rgba(0, 0, 0, 0)';
+        return [...(contrast < 2.9 ? [`${theme}: outline ${contrast.toFixed(2)}`] : []), ...(filled ? [`${theme}: the hovered side is filled`] : [])];
+      });
+    }, Object.entries(THEME_CLASSES));
+    expect(faint).toEqual([]);
+  });
+
   test('pairs system palettes, preserves fixed selection, follows the OS, and rolls back failures', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'light' });
     await bootSettings(page);
@@ -696,6 +732,60 @@ test.describe('Settings', () => {
     await expect(page.locator('html')).toHaveClass(/night-owl/);
     await expect(page.getByTestId('settings-page')).toBeVisible();
     await page.screenshot({ path: 'test-results/settings-dark.png' });
+  });
+
+  test.describe('turning on Sessions: Branches and Workers', () => {
+    const machineConnections = (session: JsonObject) => ({
+      machines: [{ id: 'local', label: 'This computer', kind: 'local' as const, status: 'online' as const, offlineSince: null }],
+      reads: { local: { 'orchestration-sessions:list': { success: true, data: { sessions: [{ id: 'checkout', name: 'Checkout', ...session }] } } } },
+    });
+    const turnOn = async (page: Page, options: Parameters<typeof installElectronApiMock>[1]) => {
+      await bootSettings(page, options);
+      await page.getByRole('button', { name: 'Advanced', exact: true }).click();
+      await page.getByRole('switch', { name: 'Sessions: Branches and Workers' }).click();
+    };
+    const existing = (page: Page) => page.getByRole('switch', { name: 'Use Branches and Workers in the Sessions I already have too' });
+    const question = (page: Page) => page.getByRole('dialog', { name: 'Move the Sessions you already have too?' });
+
+    test('asks about the Sessions you have, and moving them turns on the second setting', async ({ page }) => {
+      await turnOn(page, { machineConnections: machineConnections({}) });
+      await question(page).getByRole('button', { name: 'Move them too' }).click();
+      await expect(question(page)).toHaveCount(0);
+      await expect(existing(page)).toBeChecked();
+    });
+
+    test('keeping it to new Sessions, or closing the question, leaves the second setting off', async ({ page }) => {
+      await turnOn(page, { machineConnections: machineConnections({}) });
+      await question(page).getByRole('button', { name: 'Only new Sessions' }).click();
+      await expect(question(page)).toHaveCount(0);
+      await expect(existing(page)).not.toBeChecked();
+
+      const first = page.getByRole('switch', { name: 'Sessions: Branches and Workers' });
+      await first.click();
+      await expect(existing(page)).toHaveCount(0);
+      await first.click();
+      await expect(question(page)).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(question(page)).toHaveCount(0);
+      await expect(first).toBeChecked();
+      await expect(existing(page)).not.toBeChecked();
+    });
+
+    test('does not ask when the second setting is on, or no Session would move', async ({ page }) => {
+      const reads = () => page.evaluate(() => {
+        // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
+        const bridge = (window as typeof window & { __paneTestElectronMock: { getMachineReads: () => Array<{ channel: string }> } }).__paneTestElectronMock;
+        return bridge.getMachineReads().filter(read => read.channel === 'orchestration-sessions:list').length;
+      });
+      await turnOn(page, { machineConnections: machineConnections({}), initialConfig: { sessionWorkersInExistingEnabled: true } });
+      await expect(existing(page)).toBeChecked();
+      await expect(question(page)).toHaveCount(0);
+
+      await turnOn(page, { machineConnections: machineConnections({ events: true }), initialConfig: { sessionWorkersInExistingEnabled: false } });
+      await expect(existing(page)).not.toBeChecked();
+      await expect.poll(reads).toBeGreaterThan(0);
+      await expect(question(page)).toHaveCount(0);
+    });
   });
 
   test('exports the kept sections, previews an import, cancels, then applies it', async ({ page }) => {

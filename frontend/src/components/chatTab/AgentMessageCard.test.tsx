@@ -29,6 +29,28 @@ const text = (markup: string) => markup.replace(/<[^>]+>/g, ' ').replace(/\s+/g,
 const Q = 'Can reply mark it answered on the phone?';
 const ROUTE = '\n\nReply with runpane reply M-123 "…": it reaches the "Omni Chat" Session orchestrator, who never sees your own chat.';
 
+describe('Pane\'s notice that events wait', () => {
+  const NOTICE = '[From Pane] New events: run runpane next';
+  const sentAs = (id: string, words = NOTICE): ChatTurn => ({ ...turn('t', words), user: { id, role: 'user', parts: [{ type: 'text', text: words }] } });
+  const isLine = (item: ChatTurn) => render(view('worker', []), item).includes('data-testid="pane-news-line"');
+
+  it('is a line when Pane sent it, whether it began the turn or went into one', () => {
+    expect(isLine(sentAs('user:pane:1'))).toBe(true);
+    const steered = sentAs('user:mine', 'Fix the import');
+    expect(isLine({ ...steered, items: [{ type: 'user', id: 'steer:pane:2', message: { id: 'steer:pane:2', role: 'user', parts: [{ type: 'text', text: NOTICE }] } }] })).toBe(true);
+  });
+
+  it('is a line in a conversation read back from the agent, which no longer says who sent it', () => {
+    expect(isLine(sentAs('user:3:12'))).toBe(true);
+    expect(isLine(sentAs('0c9ab1f2-agent-id'))).toBe(true);
+  });
+
+  it('is the person\'s message when they typed it, and so are words like it', () => {
+    expect(isLine(sentAs('user:5a1e'))).toBe(false);
+    expect(isLine(sentAs('user:3:12', `${NOTICE}. What does that mean?`))).toBe(false);
+  });
+});
+
 describe('agent-sent messages in a chat', () => {
   it('draws an agent\'s message as its sender\'s card, waiting for a reply, without the reply line', () => {
     const markup = render(view('worker', [record(123)]), turn('t', `Can reply mark it answered on the phone?${ROUTE}`));
@@ -273,13 +295,14 @@ describe('own workers\' messages, retries and Pane\'s lines (T-133)', () => {
     expect(markup).toContain('M-17: not delivered: Terminal panel x is not initialized');
   });
 
-  it('shows Pane\'s answer line as a system line only when its approval vouches for it', () => {
+  it('shows an answer line as what the person did only when its approval vouches for it', () => {
     const line = 'answer: Q-4 → Yes: create by default (by you)';
     const approval: NotifyItem = { id: 'n1', ui: 'options', title: 'Q-4: Create bots?', state: 'answered', createdAt: 1, source: { panelId: 'orch', name: 'Omni Chat', agent: 'Claude' }, answerSummary: 'Yes: create by default', answeredBy: { by: 'you' } };
     const markup = render(view('orch', [], new Map(), new Set(), { approvals: [approval] }), turn('t', line));
-    expect(markup).toContain('data-testid="pane-approval-line"');
+    expect(markup).toContain('data-testid="pane-approval-said"');
     expect(markup).not.toContain('class="chat-user"');
-    expect(text(markup)).toContain(`Pane ${line}`);
+    expect(text(markup)).toContain('You answered Q-4: Create bots?');
+    expect(text(markup)).not.toContain('(by you)');
     // Typed by the person with no approval behind it: their own bubble.
     expect(render(view('orch', []), turn('t', line))).toContain('class="chat-user"');
   });

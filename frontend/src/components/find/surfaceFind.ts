@@ -9,6 +9,7 @@
  * - anything else: the surface's rendered page text, like a file preview.
  */
 import { useEffect, useState, type RefObject } from 'react';
+import { cardPageIn, useCardWebPages } from '../approvals/cardWebPages';
 import { createBrowserFindAdapter, type FindableWebview } from '../panels/browser/browserFind';
 import { closeFind, refreshFind, reportFindResult, useFindBarOpen, type FindAdapter, type FindMode } from './findController';
 import { createPageTextAdapter, watchFindMode } from './pageTextFinder';
@@ -17,6 +18,8 @@ import { usePanelFind } from './usePanelFind';
 
 export const FIND_FRAME_ATTRIBUTE = 'data-find-frame';
 export const FIND_WEBVIEW_ATTRIBUTE = 'data-find-webview';
+/** A page kept behind the one on screen (an approval page's Back and Forward): find passes over it. */
+export const FIND_SKIP_ATTRIBUTE = 'data-find-skip';
 const FRAME_STYLE_ATTRIBUTE = 'data-pane-find-style';
 /** Re-check what the surface shows this long after it stops changing. */
 const SWITCH_DELAY_MS = 150;
@@ -26,7 +29,7 @@ interface FoundInPageEvent extends Event {
 }
 
 function shown<E extends Element = HTMLElement>(root: Element, attribute: string): E | null {
-  const element = root.querySelector<E>(`[${attribute}]`);
+  const element = [...root.querySelectorAll<E>(`[${attribute}]`)].find(candidate => !candidate.closest(`[${FIND_SKIP_ATTRIBUTE}]`));
   return element && element.getClientRects().length > 0 ? element : null;
 }
 
@@ -64,8 +67,9 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
   const frame = createPageTextAdapter(findId, () => frameBody(getRoot()));
   const webviewOf = () => {
     const root = getRoot();
-    // Elements marked data-find-webview are Electron <webview> tags (WebPage).
-    return root ? shown<Electron.WebviewTag>(root, FIND_WEBVIEW_ATTRIBUTE) : null;
+    // Elements marked data-find-webview are Electron <webview> tags (WebPage). A card's web page is
+    // drawn over the root, not in it.
+    return root ? shown<Electron.WebviewTag>(root, FIND_WEBVIEW_ATTRIBUTE) ?? cardPageIn(useCardWebPages.getState().pages, root) : null;
   };
   const web = createBrowserFindAdapter({
     getWebview: (): FindableWebview | null => webviewOf(),
@@ -82,12 +86,12 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
     const root = getRoot();
     if (!root) return page;
     if (shown(root, FIND_FRAME_ATTRIBUTE)) return frame;
-    if (shown(root, FIND_WEBVIEW_ATTRIBUTE)) return web;
+    if (webviewOf()) return web;
     const scroller = shown(root, 'data-find-pdf');
     return (scroller && pdfFinders.get(scroller)) ?? page;
   };
   let active: FindAdapter | PdfFinder | null = null;
-  let listening: Element | null = null;
+  let listening: Electron.WebviewTag | null = null;
   let watcher: MutationObserver | null = null;
   let switchTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -110,9 +114,11 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
     if (marked !== null) window.addEventListener('browser-panel:find-escape', onEscape);
     else window.removeEventListener('browser-panel:find-escape', onEscape);
   };
-  const listenTo = (webview: Element | null) => {
+  const listenTo = (webview: Electron.WebviewTag | null) => {
     if (listening === webview) return;
     listening?.removeEventListener('found-in-page', onFound);
+    // A card's web page left mid-search stays open: it must not come back still marked.
+    if (guestId(listening) !== null) listening?.stopFindInPage('clearSelection');
     listening = webview;
     listening?.addEventListener('found-in-page', onFound);
   };
@@ -131,10 +137,11 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
       if (switchTimer) clearTimeout(switchTimer);
       switchTimer = setTimeout(() => {
         switchTimer = null;
-        if (source() !== active) refreshFind(findId);
+        const current = source();
+        if (current !== active || (current === web && webviewOf() !== listening)) refreshFind(findId);
       }, SWITCH_DELAY_MS);
     });
-    watcher.observe(root, { childList: true, subtree: true });
+    watcher.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: [FIND_SKIP_ATTRIBUTE] });
   };
 
   const clear = () => {

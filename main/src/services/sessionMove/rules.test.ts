@@ -34,6 +34,7 @@ describe('movedLine', () => {
     expect(line).toContain('/Users/alice → /Users/robert-b');
     expect(line).toMatch(/re-arm your runpane watch/);
     expect(line).toMatch(/moved\.json/);
+    expect(movedLine('studio-a', 'studio-b', map, true)).not.toMatch(/runpane watch/);
   });
 });
 

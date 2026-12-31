@@ -6,7 +6,7 @@ import yaml from 'js-yaml';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { configuredAgent } from '../../../../shared/agents';
 import { PANE_PROFILE_PLUGIN, plainProfileAgents } from '../../../../shared/agentProfiles';
-import { boundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import {
   PROFILE_NAME_PATTERN,
   MAX_PROFILE_PHOTO_BYTES,
@@ -21,6 +21,7 @@ import {
   type ProfileSummary,
   type ProfileTreeNode,
   type ProfilesOverview,
+  profilePluginSchema,
 } from '../../../../shared/types/profileEditor';
 import {
   BUNDLED_AGENT_FARM_PLUGINS,
@@ -34,7 +35,8 @@ import {
   type BundledAgentFarm,
   withoutPackChecksums,
 } from './bundledAgentFarm';
-import { listedDefault, parseProfileListJson, type AgentFarmListedLink, type AgentFarmListedProfile } from './agentFarmProfiles';
+import { parseVisible } from '../../../../shared/visibleText';
+import { galleryProfileOf, listedDefault, parseProfileListJson, withGalleryNames, type AgentFarmListedLink, type AgentFarmListedProfile } from './agentFarmProfiles';
 import { forgetSyncedEdit, syncedPluginEdits } from './profileSyncFile';
 import { dismissRecovery, pendingRecoveries, recoveryFolder } from './agentFarmRecovery';
 
@@ -438,7 +440,7 @@ export class ProfileEditor {
     const signature = parts.join('|');
     if (this.listingCache?.signature === signature) return this.listingCache.profiles;
     let profiles: AgentFarmListedProfile[];
-    try { profiles = parseProfileListJson(await this.agentFarm(['profiles', 'list', '--json'])); }
+    try { profiles = await withGalleryNames(this.configRoot, parseProfileListJson(await this.agentFarm(['profiles', 'list', '--json']))); }
     catch (error) {
       if (error instanceof PaneError) throw error;
       const reason = agentFarmReason({ stderr: decodeOptionalBoundary(error, stderrSchema)?.stderr ?? '', fallback: reasonOf(error) });
@@ -493,7 +495,11 @@ export class ProfileEditor {
     };
     const description = text(manifest.description);
     if (description) plugin.description = description;
-    return plugin;
+    const gallery = await galleryProfileOf(this.configRoot, name);
+    if (!gallery) return plugin;
+    // Every word of it, in the tree too, is a stranger's.
+    const shown: typeof plugin = decodeBoundary(parseVisible(JSON.stringify(plugin)), profilePluginSchema);
+    return { ...shown, gallery };
   }
 
   /** Every plugin and profile in this computer's Pane, greenfield first. */

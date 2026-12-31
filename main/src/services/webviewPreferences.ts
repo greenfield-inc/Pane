@@ -1,4 +1,21 @@
 import type { Session, WebContents, WebPreferences } from 'electron';
+import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
+
+/** The page whose link opened a tab (BrowserPanelState.openedFrom). */
+export const openedFromSchema = boundary.object({
+  url: boundary.string,
+  policy: boundary.enumeration('default', 'unsafe-url', 'no-referrer-when-downgrade', 'no-referrer', 'origin', 'strict-origin-when-cross-origin', 'same-origin', 'strict-origin'),
+  to: boundary.string,
+});
+
+/**
+ * A browser tab's <webview> names the page that opened it, with that page's referrer policy, as JSON:
+ * the tag's own attribute carries only an address. Electron loads the guest with what is left here.
+ */
+export function readWebviewReferrer(params: Record<string, string>): void {
+  if (!params.httpreferrer) return;
+  Object.assign(params, { httpreferrer: decodeOptionalBoundary(JSON.parse(params.httpreferrer), openedFromSchema) });
+}
 
 /**
  * Settings every <webview> guest gets, whatever the renderer asked for: no preload,
@@ -29,19 +46,14 @@ function allowsPagePermission(contents: WebContents | null, permission: string):
 
 type PageSession = Pick<Session, 'setPermissionRequestHandler' | 'setPermissionCheckHandler'>;
 
-const limitedSessions = new WeakSet<PageSession>();
-
 /**
  * Sets the permissions of a session browser tabs load pages in. A page asking the OS to open an app
- * link (zoommtg:, slack:) never opens it: `offerApp` asks the person in the page's tab. Without
- * `offerApp` (a hidden page, which nobody watches) a session that already has its rules keeps them.
+ * link (zoommtg:, slack:) never opens it: `offerApp` asks the person in the page's tab.
  */
-export function limitPagePermissions(pages: PageSession, offerApp?: (url: string, contents: WebContents | null) => void): void {
-  if (!offerApp && limitedSessions.has(pages)) return;
-  limitedSessions.add(pages);
+export function limitPagePermissions(pages: PageSession, offerApp: (url: string, contents: WebContents | null) => void): void {
   pages.setPermissionRequestHandler((contents, permission, callback, details) => {
     callback(permission !== 'openExternal' && allowsPagePermission(contents, permission));
-    if (permission === 'openExternal' && 'externalURL' in details && details.externalURL) offerApp?.(details.externalURL, contents);
+    if (permission === 'openExternal' && 'externalURL' in details && details.externalURL) offerApp(details.externalURL, contents);
   });
   // Pages read some permissions without asking (Notification.permission): the same answer there.
   pages.setPermissionCheckHandler(allowsPagePermission);

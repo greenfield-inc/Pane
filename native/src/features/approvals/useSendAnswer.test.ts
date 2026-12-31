@@ -155,7 +155,7 @@ it('sends a merge picked with a question to its agent first, never as a yes', as
   Object.assign(box, { picks: ['Merge'], text: 'Is CI green?' });
   useSendAnswer({ ...merge, takesComments: true }, drafted).send();
   expect(phone.sent).toEqual([{ type: 'comment', id: 'q1', text: 'Is CI green?', picks: ['Merge'], submit: true, version: 1 }]);
-  await vi.waitFor(() => expect(phone.shown.map(toast => toast.message)).toEqual(['Submitted. Waiting on Claude; the card comes back when it replies']));
+  await vi.waitFor(() => expect(phone.shown.map(toast => toast.message)).toEqual(['The approval is with Claude. It comes back when it replies.']));
   // The picks stay for when the card comes back.
   expect(box).toEqual({ picks: ['Merge'], text: '' });
   expect(clear).not.toHaveBeenCalled();

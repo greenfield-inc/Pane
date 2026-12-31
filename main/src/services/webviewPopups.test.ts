@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { HandlerDetails, WindowOpenHandlerResponse } from 'electron';
-import { routeWebviewPopups } from './webviewPopups';
+import { closeTabWindows, routeWebviewPopups } from './webviewPopups';
 
-type OpenHandler = (details: Pick<HandlerDetails, 'url' | 'disposition'>) => WindowOpenHandlerResponse;
+type OpenHandler = (details: Pick<HandlerDetails, 'url' | 'disposition'> & Partial<HandlerDetails>) => WindowOpenHandlerResponse;
 
 type NavigateHandler = (event: { preventDefault: () => void }, url: string, isInPlace?: boolean, isMainFrame?: boolean) => void;
 
@@ -10,6 +10,8 @@ type NavigateHandler = (event: { preventDefault: () => void }, url: string, isIn
 interface PopupWindow {
   isDestroyed(): boolean;
   close(): void;
+  once(event: string, listener: () => void): void;
+  destroy(): void;
   webContents: { on(event: string, listener: NavigateHandler): void };
 }
 
@@ -17,17 +19,19 @@ function setup(registered: boolean, pageUrl = 'https://example.com/', extra: Par
   let handler: OpenHandler | undefined;
   let navigate: NavigateHandler | undefined;
   let redirect: NavigateHandler | undefined;
-  let createdWindow: ((window: PopupWindow) => void) | undefined;
+  let createdWindow: ((window: PopupWindow, details: { disposition: string }) => void) | undefined;
+  const openerGone: Array<() => void> = [];
   const wvContents = {
     id: 7,
     getURL: () => pageUrl,
     setWindowOpenHandler: (next: OpenHandler) => { handler = next; },
-    on: vi.fn((event: string, listener: NavigateHandler & ((window: PopupWindow) => void)) => {
+    on: vi.fn((event: string, listener: NavigateHandler & ((window: PopupWindow, details: { disposition: string }) => void)) => {
       if (event === 'will-navigate') navigate = listener;
       if (event === 'will-redirect') redirect = listener;
       if (event === 'did-create-window') createdWindow = listener;
     }),
-    once: vi.fn(),
+    once: (event: string, listener: () => void) => { if (event === 'destroyed') openerGone.push(listener); },
+    executeJavaScriptInIsolatedWorld: vi.fn(),
   };
   const routing = {
     contextOf: vi.fn(() => (registered ? { panelId: 'panel-1', sessionId: 'session-1' } : undefined)),
@@ -55,18 +59,19 @@ function setup(registered: boolean, pageUrl = 'https://example.com/', extra: Par
     return !prevented;
   };
   /** Chromium made a popup window; returns its navigation, which says whether it went ahead, and whether it closed. */
-  const popupWindow = () => {
+  const popupWindow = (disposition = 'new-window') => {
     const listeners = new Map<string, NavigateHandler>();
-    const window = { isDestroyed: () => false, close: vi.fn(), webContents: { on: (event: string, listener: NavigateHandler) => { listeners.set(event, listener); } } };
-    createdWindow?.(window);
+    const window = { isDestroyed: () => false, close: vi.fn(), destroy: vi.fn(), once: vi.fn(), webContents: { on: (event: string, listener: NavigateHandler) => { listeners.set(event, listener); } } };
+    createdWindow?.(window, { disposition });
     const navigateTo = (url: string): boolean => {
       let prevented = false;
       listeners.get('will-navigate')?.({ preventDefault: () => { prevented = true; } }, url);
       return !prevented;
     };
-    return { navigateTo, close: window.close };
+    return { navigateTo, close: window.close, destroy: window.destroy };
   };
-  return { open: handler, follow, redirectTo, popupWindow, routing };
+  const closeOpener = () => { for (const listener of openerGone) listener(); };
+  return { closeOpener, open: handler, follow, redirectTo, popupWindow, routing };
 }
 
 const GOOGLE_REFUSED = 'https://accounts.google.com/v3/signin/rejected?rrk=46&hl=en';
@@ -77,8 +82,9 @@ const GOOGLE_DISALLOWED_V2 = 'https://accounts.google.com/signin/oauth/error/v2?
 describe('routeWebviewPopups', () => {
   it('opens an https link as a browser tab', () => {
     const { open, routing } = setup(true);
-    expect(open({ url: 'https://example.com/', disposition: 'foreground-tab' })).toEqual({ action: 'deny' });
-    expect(routing.openBrowserTab).toHaveBeenCalledWith({ url: 'https://example.com/', sourceSessionId: 'session-1', sourcePanelId: 'panel-1' });
+    const referrer = { url: 'https://example.com/', policy: 'strict-origin-when-cross-origin' } as const;
+    expect(open({ url: 'https://example.com/', disposition: 'foreground-tab', referrer })).toEqual({ action: 'deny' });
+    expect(routing.openBrowserTab).toHaveBeenCalledWith({ url: 'https://example.com/', referrer, sourceSessionId: 'session-1', sourcePanelId: 'panel-1' });
   });
 
   it('allows an https sign-in popup and about:blank popups', () => {
@@ -159,6 +165,21 @@ describe('routeWebviewPopups', () => {
     expect(routing.refuseSignIn).toHaveBeenCalledWith({ url: 'https://www.reddit.com/login/', site: 'Google', panelId: 'panel-1' });
   });
 
+  it('keeps a window that stands in for a tab when its opener closes, until Pane\'s own window does; a sign-in popup goes with its opener', () => {
+    const { open, popupWindow, closeOpener } = setup(true, 'https://example.com/', { popupTab: () => undefined });
+    expect(open({ url: 'https://pay.example/receipt', disposition: 'foreground-tab', features: 'popup=0' })).toMatchObject({ action: 'allow', outlivesOpener: true });
+    expect(open({ url: 'https://pay.example/sign-in', disposition: 'new-window' })).toMatchObject({ action: 'allow', outlivesOpener: false });
+    const receipt = popupWindow('foreground-tab');
+    const signIn = popupWindow();
+    closeOpener();
+    expect(signIn.close).toHaveBeenCalled();
+    expect(receipt.close).not.toHaveBeenCalled();
+    expect(receipt.navigateTo(GOOGLE_REFUSED)).toBe(true);
+    closeTabWindows();
+    expect(receipt.destroy).toHaveBeenCalled();
+    expect(signIn.destroy).not.toHaveBeenCalled();
+  });
+
   it('offers the refused sign-in itself when the tab opened straight onto it', () => {
     const { follow, routing } = setup(true, 'about:blank');
     expect(follow(GOOGLE_REFUSED)).toBe(false);
@@ -183,8 +204,52 @@ describe('routeWebviewPopups', () => {
     if (answer.action !== 'allow' || !answer.createWindow) throw new Error(`expected a popup Pane creates itself, got ${JSON.stringify(answer)}`);
     const options = { width: 500, height: 600 };
     expect(answer.createWindow(options)).toBe(popupPage);
-    expect(createPopup).toHaveBeenCalledWith({ url: 'https://accounts.example.com/authorize', options, opener: { panelId: 'panel-1', sessionId: 'session-1' }, openerUrl: 'https://example.com/' });
+    expect(createPopup).toHaveBeenCalledWith({ url: 'https://accounts.example.com/authorize', options, opener: { panelId: 'panel-1', sessionId: 'session-1' }, openerUrl: 'https://example.com/', asTab: false });
     expect(routing.openBrowserTab).not.toHaveBeenCalled();
+  });
+
+  const postBody = { contentType: 'application/x-www-form-urlencoded', data: [{ type: 'rawData' as const, bytes: Buffer.from('answer=1') }] };
+  it.each([
+    ['a form sent to a new tab', { url: 'https://pay.example/acs', postBody }, 'https://pay.example/acs'],
+    ["window.open('')", { url: '', frameName: 'handover' }, 'about:blank'],
+    ["window.open('about:blank')", { url: 'about:blank' }, 'about:blank'],
+    // Without features, Pane's code in the page names the default ones (windowOpenScript.ts).
+    ["window.open('https://…')", { url: 'https://pay.example/receipt', features: 'popup=0' }, 'https://pay.example/receipt'],
+  ])('gives %s a tab with the page Chromium made for it, which outlives its opener', (_what, details, url) => {
+    const popupTab = vi.fn(() => createPopup);
+    const createPopup = vi.fn();
+    const { open, routing } = setup(true, 'https://example.com/', { popupTab });
+    const answer = open({ ...details, disposition: 'foreground-tab' });
+    expect(answer).toMatchObject({ action: 'allow', outlivesOpener: true, overrideBrowserWindowOptions: { webPreferences: { nodeIntegrationInSubFrames: true } } });
+    expect(popupTab).toHaveBeenCalledWith({ panelId: 'panel-1', sessionId: 'session-1' }, true);
+    if (answer.action === 'allow') answer.createWindow?.({});
+    // The form's data stays in Chromium's page: Pane is handed only the address.
+    expect(createPopup).toHaveBeenCalledWith({ url, options: {}, opener: { panelId: 'panel-1', sessionId: 'session-1' }, openerUrl: 'https://example.com/', asTab: true });
+    expect(routing.openBrowserTab).not.toHaveBeenCalled();
+  });
+
+  it.each(['', 'noopener', 'popup=0,noreferrer'])('opens a link, or a window the page gave up (%j), as an ordinary tab', (features) => {
+    const popupTab = vi.fn();
+    const { open, routing } = setup(true, 'https://example.com/', { popupTab });
+    expect(open({ url: 'https://pay.example/receipt', disposition: 'foreground-tab', features })).toEqual({ action: 'deny' });
+    expect(routing.openBrowserTab).toHaveBeenCalledOnce();
+    expect(popupTab).not.toHaveBeenCalled();
+  });
+
+  it('keeps a form in a window here when its tab belongs to another computer or is not known yet', () => {
+    for (const registered of [true, false]) {
+      const { open, routing } = setup(registered, 'https://example.com/', { popupTab: () => undefined });
+      expect(open({ url: 'https://pay.example/acs', disposition: 'foreground-tab', postBody })).toMatchObject({ action: 'allow', overrideBrowserWindowOptions: { webPreferences: { sandbox: true, contextIsolation: true } } });
+      expect(routing.openBrowserTab).not.toHaveBeenCalled();
+      expect(routing.openExternal).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each(['file:///etc/passwd', 'javascript:alert(1)', GOOGLE_REFUSED])('sends no form to %s', (url) => {
+    const popupTab = vi.fn();
+    const { open } = setup(true, 'https://example.com/', { popupTab });
+    expect(open({ url, disposition: 'foreground-tab', postBody })).toEqual({ action: 'deny' });
+    expect(popupTab).not.toHaveBeenCalled();
   });
 
   it.each([

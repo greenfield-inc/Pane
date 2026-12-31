@@ -102,8 +102,8 @@ test('a phone shows that a Session has a question waiting, before and after its 
 
   await page.getByRole('button', { name: 'Open remote panes, 1 approval waiting' }).click();
   const sessions = page.getByRole('group', { name: 'Sessions' });
-  await expect(sessions.getByLabel('1 approval waiting')).toHaveCount(1);
-  await expect(sessions.getByRole('button', { name: 'Open Session Release prep' }).locator('xpath=..').getByLabel('1 approval waiting')).toBeVisible();
+  await expect(sessions.getByLabel('1 approval waiting', { exact: true })).toHaveCount(1);
+  await expect(sessions.getByRole('button', { name: 'Open Session Release prep' }).locator('xpath=..').getByLabel('1 approval waiting', { exact: true })).toBeVisible();
 });
 
 const archiveSession = async (page: Page, name: string) => {

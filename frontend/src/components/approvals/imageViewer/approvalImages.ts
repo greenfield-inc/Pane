@@ -8,7 +8,7 @@ import { isImageDataUrl, ORIGINAL_IMAGE_ATTRIBUTE, type PageImageSource } from '
 
 /** One image in the viewer. */
 export interface ViewerImage {
-  /** A `data:image/…` URL. */
+  /** A `data:image/…` URL; empty for a picture that is read only when it is shown (`original.file`). */
   src: string;
   /** Its caption: the image's alt text or figure caption, else its place in the page. */
   caption: string;
@@ -16,8 +16,8 @@ export interface ViewerImage {
   tab: string;
   /** The tab's key, to tell images of one tab from another's. */
   tabKey: string;
-  /** Shrunk to send (`data-pane-original`): which page it is in and the file the page used. */
-  original?: { source: PageImageSource; ref: string };
+  /** Shrunk to send (`data-pane-original`): which page it is in and the file the page used. Or a file sent with a comment. */
+  original?: { source: PageImageSource; ref: string } | { file: string };
 }
 
 /** Images the page marks as decoration, or draws as small as an icon, aren't shown. */

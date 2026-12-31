@@ -18,6 +18,8 @@ interface AgentUsageTarget {
   cacheKey: string;
   cwd: string;
   wslContext: WSLContext | null;
+  /** Added to the probe's environment: the folder of an account (agentAccounts.ts). */
+  env?: Record<string, string>;
 }
 
 interface CachedSnapshot {
@@ -203,7 +205,7 @@ export function getCodexSpawnCommand(target: AgentUsageTarget): CodexSpawnComman
 }
 
 function createCodexProcess(target: AgentUsageTarget): ChildProcessWithoutNullStreams {
-  const env = { ...process.env, PATH: getShellPath() };
+  const env = { ...process.env, PATH: getShellPath(), ...target.env };
   const command = getCodexSpawnCommand(target);
   const spawnOptions = {
     cwd: command.cwd,

@@ -195,6 +195,8 @@ export interface ParsedArgs {
    * Unset leaves it to the daemon, which expects one for work an agent sent.
    */
   expectReport?: boolean;
+  /** `send|reply --expect-reply`: the sender needs an answer. */
+  expectReply?: boolean;
   /** `sessions switch-profile` (T-171): the Agent Farm profile, its variant, the new-conversation consent and the stale-read guard. */
   switchProfile?: string;
   switchVariant?: string;
@@ -227,6 +229,7 @@ export interface ParsedArgs {
   notifyLinks?: string;
   /** `notify --check`: check the card and print it as Pane would post it, posting nothing. */
   notifyCheck?: boolean;
+  notifyHardToUndo?: boolean;
   notifyRelays?: string;
   notifyAboutSession?: string;
   notifyQuestions?: string;
@@ -263,7 +266,7 @@ export interface ParsedArgs {
   noAttachments?: string;
   /** todos done `--person-said <words>`. */
   personSaid?: string;
-  /** todos snooze and sessions snooze `--until <time>`, as typed. */
+  /** todos snooze and sessions snooze `--until <time>`, or sessions add-trigger `--until <words>`, as typed. */
   snoozeUntil?: string;
   /** `runpane groups <verb>`: the words after the verb (the group, then Sessions). */
   groupArgs?: string[];
@@ -280,6 +283,7 @@ export interface ParsedArgs {
     position?: string;
     compactMessage?: string;
     trigger?: string;
+    times?: string;
     compact?: boolean;
     instructions?: boolean;
   };
@@ -351,26 +355,29 @@ const MAX_LOCK_DURATION_MS = 86_400_000;
 const REMOTE_VALUE_FLAGS = new Set<string>(RUNPANE_CONTRACT.flags.remoteValue.map((flag) => flag.name));
 const REMOTE_BOOLEAN_FLAGS = new Set<string>(RUNPANE_CONTRACT.flags.remoteBoolean.map((flag) => flag.name));
 /** sessions send-later's and groups' value options, and where each is kept. */
-const GROUP_VALUE_FLAGS = new Map<string, 'at' | 'why' | 'description' | 'icon' | 'color' | 'instructionsFile' | 'before' | 'position' | 'compactMessage' | 'trigger'>([
+const GROUP_VALUE_FLAGS = new Map<string, 'at' | 'why' | 'description' | 'icon' | 'color' | 'instructionsFile' | 'before' | 'position' | 'compactMessage' | 'trigger' | 'times'>([
   ['--at', 'at'], ['--why', 'why'], ['--description', 'description'], ['--icon', 'icon'], ['--color', 'color'],
   ['--instructions-file', 'instructionsFile'], ['--before', 'before'], ['--position', 'position'],
-  ['--compact-message', 'compactMessage'], ['--trigger', 'trigger'],
+  ['--compact-message', 'compactMessage'], ['--trigger', 'trigger'], ['--times', 'times'],
 ]);
 /** Flags only some commands own; on any other they are refused rather than ignored. */
 const FLAG_OWNERS = new Map<string, readonly string[]>([
-  ['--profile', ['sessions switch-profile']],
+  ['--profile', ['sessions switch-profile', 'start']],
+  ['--brief', ['start']],
+  ['--expect-reply', ['send', 'reply']],
   ['--variant', ['sessions switch-profile']],
   ['--new-conversation', ['sessions switch-profile']],
   ['--expect-revision', ['sessions switch-profile']],
-  ['--relays', ['notify']],
-  ['--questions', ['notify', 'report', 'todos ask', 'todos comment']],
+  ['--relays', ['notify', 'ask']],
+  ['--questions', ['notify', 'ask', 'report', 'todos ask', 'todos comment']],
+  ['--hard-to-undo', ['notify', 'ask']],
   ['--took', ['notify']],
   ['--took-as', ['notify']],
   ['--close', ['notify']],
   ['--status', ['notify', 'update', 'todos list']],
-  ['--update', ['notify']],
-  ['--asked', ['notify']],
-  ['--what-changed', ['notify']],
+  ['--update', ['notify', 'ask']],
+  ['--asked', ['notify', 'ask']],
+  ['--what-changed', ['notify', 'ask']],
   ['--decision', ['inbox ack']],
   ['--reason', ['secrets request', 'secrets lease', 'todos drop']],
   ['--id', ['secrets lease end']],
@@ -395,12 +402,13 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--await-reply', ['panels submit']],
   ['--no-attachments', ['todos review']],
   ['--person-said', ['todos done']],
-  ['--until', ['todos snooze', 'sessions snooze']],
+  ['--until', ['todos snooze', 'sessions snooze', 'sessions add-trigger']],
+  ['--times', ['sessions add-trigger']],
   ['--at', ['sessions send-later', 'sessions add-trigger']],
-  ['--why', ['sessions send-later', 'sessions add-trigger']],
+  ['--why', ['sessions send-later', 'sessions add-trigger', 'sessions stop-trigger']],
   ['--compact', ['sessions add-trigger']],
   ['--compact-message', ['sessions add-trigger']],
-  ['--trigger', ['sessions remove-trigger']],
+  ['--trigger', ['sessions remove-trigger', 'sessions stop-trigger']],
   ['--description', ['groups create', 'groups edit']],
   ['--icon', ['groups create', 'groups edit']],
   ['--color', ['groups create', 'groups edit']],
@@ -409,7 +417,7 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--position', ['groups move']],
   ['--instructions', ['groups show']],
   ['--remind-me', ['todos snooze']],
-  ['--todo', ['notify', 'report', 'agents start']],
+  ['--todo', ['notify', 'ask', 'report', 'agents start']],
   ['--keep', ['report']],
   ['--conversation', ['panels conversation']],
   ['--hook', ['panels conversation']],
@@ -606,7 +614,7 @@ function invalidAgentError(value: string): Error {
 }
 
 /** The commands whose `--wait` is a switch: wait for the worker's report or, on `run`, for the command to end. */
-const WAIT_FOR_RESULT_COMMANDS: ReadonlySet<string> = new Set(['panels submit', 'panels create', 'panes create', 'run']);
+const WAIT_FOR_RESULT_COMMANDS: ReadonlySet<string> = new Set(['next', 'panels submit', 'panels create', 'panes create', 'run']);
 
 function validateWaitForResultArgs(parsed: ParsedArgs): void {
   // `ask` bounds its one agent turn with --timeout.
@@ -617,7 +625,7 @@ function validateWaitForResultArgs(parsed: ParsedArgs): void {
   if (parsed.waitTimeoutMs !== undefined && !parsed.waitForResult && !parsed.awaitReply && parsed.command !== 'ask' && parsed.command !== 'messages wait') {
     throw new Error('--timeout only applies with --wait or --await-reply.');
   }
-  if (!parsed.waitForResult || parsed.command === 'run') return;
+  if (!parsed.waitForResult || parsed.command === 'run' || parsed.command === 'next') return;
   if (parsed.expectReport === false) {
     throw new Error('--wait waits for the worker\'s report, so it cannot be combined with --no-expect-report.');
   }
@@ -689,7 +697,7 @@ function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs
   if (command.startsWith('machines ')) return { machineArgs: takeTodoWords(args) };
   if (command.startsWith('todos ')) return { todoArgs: takeTodoWords(args) };
   if (command.startsWith('groups ')) return { groupArgs: takeTodoWords(args) };
-  if (command === 'reply' || command.startsWith('messages ')) return { messageArgs: takeTodoWords(args) };
+  if (command === 'reply' || command === 'start' || command === 'send' || command.startsWith('messages ')) return { messageArgs: takeTodoWords(args) };
   if (command === 'link') return args[0] !== undefined && !args[0].startsWith('-') ? { pairingLink: args.shift() ?? '' } : {};
   if (command === 'inbox ack') {
     const ids: string[] = [];
@@ -956,6 +964,10 @@ function parseFlags(rawArgs: string[], parsed: ParsedArgs): void {
       throw new Error(`${arg} is only valid with runpane ${owners.join(' or runpane ')}.`);
     }
     // `todos update --check <n,...>` takes a value; on notify `--check` is a switch.
+    if (isLocalCommand && arg === '--hard-to-undo') {
+      parsed.notifyHardToUndo = true;
+      continue;
+    }
     if (parsed.command === 'notify' && arg === '--check') {
       parsed.notifyCheck = true;
       continue;
@@ -1137,6 +1149,10 @@ function parseLocalBooleanFlag(flag: string, parsed: ParsedArgs): void {
   }
   if (flag === '--agents-only') {
     parsed.agentsOnly = true;
+    return;
+  }
+  if (flag === '--expect-reply') {
+    parsed.expectReply = true;
     return;
   }
   if (flag === '--all-managed') {
@@ -1446,7 +1462,7 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
     parsed.panelInputFile = value;
     return;
   }
-  if (flag === '--initial-input-file' || flag === '--prompt-file') {
+  if (flag === '--initial-input-file' || flag === '--prompt-file' || flag === '--brief') {
     parsed.initialInputFile = value;
     return;
   }

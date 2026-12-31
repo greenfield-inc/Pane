@@ -8,7 +8,7 @@ import { THEME_CLASSES, type Theme } from '../../../shared/types/appearance';
  * The window base draws no dividing lines (glass plan, D1), so neighbouring
  * regions are told apart by tone alone. Over every theme's generated palette:
  * on the Hybrid (sharp themes) the sidebar's block against the content beside
- * it (the tab bar, the editor and the terminal); on Layers (rounded themes) the
+ * it (the editor and the terminal; the tab bar is frame too, and may share its tone); on Layers (rounded themes) the
  * base against the platforms that sit on it (the sidebar, and the content's
  * tab bar, editor and details column). A theme that fails gets its own token value in colors.css.
  */
@@ -40,7 +40,6 @@ function toneStep(a: string, b: string): number {
 function neighbours(theme: Theme): Array<[string, ThemeColorToken, ThemeColorToken]> {
   if (windowBaseFor(theme) === 'hybrid') {
     return [
-      ['sidebar | tab bar', '--color-platform', '--color-bg-chrome'],
       ['sidebar | editor', '--color-platform', '--color-bg-editor'],
       ['sidebar | terminal', '--color-platform', '--color-terminal-bg'],
     ];
@@ -48,7 +47,7 @@ function neighbours(theme: Theme): Array<[string, ThemeColorToken, ThemeColorTok
   const pairs: Array<[string, ThemeColorToken, ThemeColorToken]> = [['base | sidebar', '--color-window-base', '--color-platform']];
   // On a black theme the content platform is black on black: its own edge tells it apart, by design.
   if (color(theme, '--color-window-base') !== '#000000') {
-    pairs.push(['base | tab bar', '--color-window-base', '--color-bg-chrome'], ['base | editor', '--color-window-base', '--color-bg-editor'], ['base | details', '--color-window-base', '--color-surface-primary']);
+    pairs.push(['base | tab bar', '--color-window-base', '--color-column'], ['base | editor', '--color-window-base', '--color-bg-editor'], ['base | details', '--color-window-base', '--color-surface-primary']);
   }
   return pairs;
 }
@@ -60,7 +59,12 @@ function neighbours(theme: Theme): Array<[string, ThemeColorToken, ThemeColorTok
  * no line between them either.
  */
 function insideNeighbours(theme: Theme): Array<[string, ThemeColorToken, ThemeColorToken]> {
-  const pairs: Array<[string, ThemeColorToken, ThemeColorToken]> = [['content | side column', '--color-bg-primary', '--color-column']];
+  // The tab bar takes the side column's tone, over a chat or page, a file and a terminal.
+  const pairs: Array<[string, ThemeColorToken, ThemeColorToken]> = [
+    ['content | side column', '--color-bg-primary', '--color-column'],
+    ['tab bar | editor', '--color-column', '--color-bg-editor'],
+    ['tab bar | terminal', '--color-column', '--color-terminal-bg'],
+  ];
   const black = color(theme, '--color-window-base') === '#000000';
   if (windowBaseFor(theme) === 'hybrid') pairs.push(['sidebar | approvals list', '--color-platform', '--color-window-base']);
   // On a black theme the open approval is black on black: its edge tells it apart, on both bases.

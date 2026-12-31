@@ -1403,6 +1403,7 @@ export function RemotePwaApp() {
                 actions={sidebarActions}
                 selectedPane={selectedPaneScope}
                 todos={sidebarTodos}
+                opensResuming={resumeOnOpen}
                 onClose={closeSidebar}
                 className="flex h-full w-full shadow-2xl"
               />
@@ -1423,6 +1424,7 @@ export function RemotePwaApp() {
           actions={sidebarActions}
           selectedPane={selectedPaneScope}
           todos={sidebarTodos}
+          opensResuming={resumeOnOpen}
           className="hidden w-80 shrink-0 md:flex"
         />
       )}
@@ -1605,6 +1607,7 @@ const PANEL_TYPE_LABELS = {
   notes: 'Notes',
   chat: 'Chat',
   device: 'Device',
+  computer: 'Computer',
 } satisfies Record<ToolPanelType, string>;
 
 /** The open Session's recorded blockers, from the latest Session list. */

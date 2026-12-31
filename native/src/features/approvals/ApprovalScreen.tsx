@@ -60,10 +60,11 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   const wide = useWideLayout(state => state.wide);
   // Read on every approval screen (hooks can't be skipped), used only when one was opened from a Session.
   const todos = useSessionTodoScope(sessionId ?? '');
-  const inSession = sessionId !== undefined && list === 'waiting';
-  const stops: ApprovalStop[] = inSession
+  const inSession = sessionId !== undefined;
+  const waitingStops: ApprovalStop[] = inSession
     ? sessionWaitingApprovals(withoutHeld(shared.data, archiving.hidden, profile.id), sessionId, todos).map(item => ({ id: item.id, machineKey: profile.id }))
-    : approvalStops(board, list, sort);
+    : approvalStops(board, 'waiting', sort);
+  const stops = list === 'waiting' ? waitingStops : approvalStops(board, list, sort);
   const current: ApprovalStop = { id: notifyId, machineKey: profile.id };
   // The order this approval last showed in, so one that leaves the list is followed by the one after it.
   const [before, setBefore] = useState<readonly ApprovalStop[]>([]);
@@ -96,6 +97,11 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
     // This one belongs to the machine being left, so it goes rather than sit under the switch. A
     // recording here ends first, and its words go into this approval before the switch closes it.
     else afterWords(() => openFromApprovals(stop, list, profile.id, 'replace'));
+  };
+  // From one its agent has, Next approval goes to what waits on the person, not to another that waits on an agent.
+  const stepOnward = list !== 'agent' ? step : (stop: ApprovalStop) => {
+    if (stop.machineKey === profile.id) router.setParams({ ...approvalParams(stop.id), list: undefined });
+    else afterWords(() => openFromApprovals(stop, 'waiting', profile.id, 'replace'));
   };
   // Each approval's open part, kept here for the folded Duo, whose strip picks it outside the page.
   const [parts, setParts] = useState<Readonly<Record<string, ApprovalPart>>>({});
@@ -134,9 +140,9 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
       const found = cardOf(key);
       if (!found) return <PageSkeleton />;
       // Next approval goes where a swipe left and the down arrow go: the deck's next still listed.
-      const walk = { ...walkApprovals(stops, found.stop, before), onward: onwardFrom(deckStops, stops, found.stop) };
+      const walk = { ...walkApprovals(stops, found.stop, before), onward: list === 'agent' ? walkApprovals(waitingStops, found.stop, []).onward : onwardFrom(deckStops, stops, found.stop) };
       return <StartsOver key={found.card.id} onStart={() => showPart(found.card.id, 'questions')}><ApprovalPage item={found.card} shared={snapshot} walk={walk} beside={wide && workspace.kind !== 'none'}
-        rail={folded} opens={open => { if (open) openers.set(found.card.id, open); else openers.delete(found.card.id); }} part={partOf(found.card.id)} onPart={part => showPart(found.card.id, part)} onStep={step} onLeave={leave} leaveTitle={leaveTitle} onRefresh={() => shared.refetch()} /></StartsOver>;
+        rail={folded} opens={open => { if (open) openers.set(found.card.id, open); else openers.delete(found.card.id); }} part={partOf(found.card.id)} onPart={part => showPart(found.card.id, part)} onStep={stepOnward} onLeave={leave} leaveTitle={leaveTitle} onRefresh={() => shared.refetch()} /></StartsOver>;
     };
     content = <ApprovalDeck deck={deck} routeId={routeKey} order={order} renderCard={renderCard} isDone={key => (cardOf(key)?.card.state ?? 'waiting') !== 'waiting'} />;
   } else if (shared.data) {

@@ -1,3 +1,4 @@
+import type { NotifyItem } from './types/notify';
 import type { TodoActivity } from './types/todos';
 
 /**
@@ -19,7 +20,7 @@ import type { TodoActivity } from './types/todos';
 export type TodoThreadApprovalState = 'waiting' | 'answered' | 'closed';
 
 /** One approval linked to the to-do, as the thread needs it. */
-export interface TodoThreadApproval {
+export interface TodoThreadApproval extends Pick<NotifyItem, 'createdAt' | 'revision' | 'talk'> {
   id: string;
   /** "Q-11". */
   qn?: string;
@@ -33,7 +34,6 @@ export interface TodoThreadApproval {
   answer?: string;
   /** How many options it offers. */
   optionCount?: number;
-  createdAt: number;
   resolvedAt?: number;
 }
 

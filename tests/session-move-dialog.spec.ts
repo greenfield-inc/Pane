@@ -441,9 +441,10 @@ test(`the machine a Session left shows it moved, moving and arriving, with a rea
     initialPanels: [movedTab('t-move', 'p-move', 'implementer', 0, { at: iso, by: 'move', machine: 'studio-b' })],
     initialUiState: { expandedProjects: [1] },
   });
-  await expect(page.getByTestId('orchestration-session-release')).toContainText('Moving to studio-b');
+  await expect(page.getByTestId('orchestration-session-release')).toHaveAccessibleName(/Moving to studio-b/);
+  await expect(page.getByTestId('row-icon-moving')).toHaveCount(2);
   const arriving = page.getByTestId('orchestration-session-incoming');
-  await expect(arriving).toContainText('Arriving from build-box');
+  await expect(arriving).toHaveAccessibleName(/Arriving from build-box/);
   await expect(arriving).toHaveAttribute('aria-disabled', 'true');
 
   await page.getByTestId('sidebar-archive-button').click();
@@ -477,9 +478,9 @@ test(`All machines shows a Session moving and one arriving on their own machine`
     sessionRecord('incoming', 'Docs refresh', { move: mark('arriving', 'studio-a') }),
   ], [sessionRecord('alpha', 'Pane UI/UX improvements', { archived: true, move: mark('moved', 'studio-b') })]);
   const rows = page.getByTestId('all-machines-session-row');
-  await expect(rows.filter({ hasText: 'Release train' })).toContainText('Moving to studio-b');
-  await expect(rows.filter({ hasText: 'Docs refresh' })).toContainText('Arriving from studio-a');
-  await expect(page.getByRole('button', { name: 'Session Docs refresh on build-box (Arriving from studio-a)' })).toHaveAttribute('aria-disabled', 'true');
+  await expect(rows.filter({ hasText: 'Release train' }).getByRole('button', { name: 'Session Release train on build-box. Moving to studio-b', exact: true })).toBeVisible();
+  await expect(page.getByTestId('row-icon-moving')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: /^Session Docs refresh on build-box\. Arriving from studio-a/ })).toHaveAttribute('aria-disabled', 'true');
   await page.getByTestId('sidebar-archive-button').click();
   await expect(page.getByTestId('archived-orchestration-session-alpha')).toContainText('Moved to studio-b');
   await page.getByTestId('archived-orchestration-session-alpha').getByRole('button', { name: /Pane UI\/UX improvements/ }).click();

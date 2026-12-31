@@ -49,7 +49,7 @@ export interface SheetGroup {
 type Placement =
   | { command: KeyboardShortcutId; label?: string }
   | { commands: readonly KeyboardShortcutId[]; label: string }
-  | { run: 'switch-session-' | 'panel-tab-'; label: string }
+  | { run: 'switch-session-' | 'switch-group-' | 'panel-tab-'; label: string }
   | { reference: string };
 
 const PLACEMENTS = {
@@ -59,7 +59,8 @@ const PLACEMENTS = {
     { command: 'focus-next-region' }, { command: 'focus-previous-region' },
     { command: 'cycle-session-next-0' }, { command: 'cycle-session-prev-0' },
     { command: 'cycle-sidebar-session-next' }, { command: 'cycle-sidebar-session-prev' },
-    { run: 'switch-session-', label: 'Switch to Pane 1–9' }, { command: 'open-settings' },
+    { run: 'switch-session-', label: 'Switch to Pane 1–9' },
+    { run: 'switch-group-', label: 'Switch to group 1–9' }, { command: 'switch-group-all' }, { command: 'open-settings' },
   ],
   tabs: [
     { command: 'cycle-tab-next-d' }, { command: 'cycle-tab-prev-a' }, { run: 'panel-tab-', label: 'Switch to tab 1–9' },
@@ -92,6 +93,7 @@ const PLACEMENTS = {
   ],
   view: [
     { command: 'toggle-sidebar' }, { command: 'toggle-detail-panel' }, { command: 'toggle-terminal' },
+    { command: 'toggle-split', label: 'Open or close the split beside a Session’s chat (set your own key)' },
     { commands: ['scroll-focused-surface-up', 'scroll-focused-surface-down'], label: 'Scroll focused surface up / down' },
     { commands: ['page-focused-surface-up', 'page-focused-surface-down'], label: 'Page focused surface up / down' },
   ],

@@ -65,4 +65,9 @@ export interface PanelAgentStatusEvent {
   turnEndedWithText?: boolean;
   /** On blocked: the screen lines of the prompt the agent waits on. */
   screenLines?: string[];
+  /**
+   * On a chat tab's blocked when its agent couldn't start: why. There is nothing to answer, so the
+   * sidebar marks the Pane instead of saying it needs you. An older host leaves it out.
+   */
+  couldNotStart?: string;
 }

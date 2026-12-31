@@ -3,24 +3,25 @@ import { useHotkey } from '../../hooks/useHotkey';
 import { usePanelStore } from '../../stores/panelStore';
 import { useSessionStore } from '../../stores/sessionStore';
 import { browserExpandId, collapseExpandedTab, toggleExpandedTab, useExpandedTabStore } from '../../stores/expandedTabStore';
+import { inLayout } from '../approvals/cardWebPages';
 import { isTypingTarget } from '../../utils/typingTarget';
 import { useNavigationStore } from '../../stores/navigationStore';
-import { isFindRootShown, innermostFirst } from '../find/findRouter';
+import { hitTest, isFindRootShown, innermostFirst } from '../find/findRouter';
 import { coveredByMaximize, expandTargets, resolveExpandTarget } from './expandTargets';
 
 let lastInteractedId: string | null = null;
 
 function shownTargets() {
-  const hit = (x: number, y: number) => document.elementFromPoint(x, y);
   // One a maximized region covers isn't offered (K-3).
   return innermostFirst(Array.from(expandTargets()).filter(([, target]) => !coveredByMaximize(target)).map(([id, target]) => ({ id, root: target.root() })))
-    .filter((entry): entry is { id: string; root: Element } => entry.root !== null && isFindRootShown(entry.root, hit));
+    .filter((entry): entry is { id: string; root: Element } => entry.root !== null && isFindRootShown(entry.root, hitTest));
 }
 
 function targetIdContaining(node: EventTarget | null): string | null {
   if (!(node instanceof Node)) return null;
+  const placed = inLayout(node);
   for (const [id, target] of expandTargets()) {
-    if (target.root()?.contains(node)) return id;
+    if (target.root()?.contains(placed)) return id;
   }
   return null;
 }
@@ -28,7 +29,7 @@ function targetIdContaining(node: EventTarget | null): string | null {
 /** The tab the shortcut expands: the one with focus, else the one last used, else the focused split's tab. */
 function resolveFocusedExpandTarget(): string | null {
   const activeElement = document.activeElement;
-  const active = activeElement && activeElement !== document.body && activeElement !== document.documentElement ? activeElement : null;
+  const active = activeElement && activeElement !== document.body && activeElement !== document.documentElement ? inLayout(activeElement) : null;
   const sessionId = useSessionStore.getState().activeSessionId;
   const activePanelId = sessionId ? usePanelStore.getState().activePanels[sessionId] : undefined;
   return resolveExpandTarget<Node>({

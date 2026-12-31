@@ -215,7 +215,7 @@ const PLACES: Array<{ place: string; go: (page: Page) => Promise<void>; empty?: 
   { place: 'a paused Session', go: async page => { await sessionRow(page, 'paused').click(); await expect(shownTile(page)).toHaveAttribute('data-session-tile', 'paused'); } },
   { place: 'a Session that did not open', go: async page => { await sessionRow(page, 'broken').click(); await expect(page.getByText('Broken import could not be opened').first()).toBeVisible(); } },
   { place: 'Approvals', go: async page => { await page.getByTestId('approvals-nav').click(); await expect(page.getByTestId('approvals-nav')).toHaveAttribute('aria-pressed', 'true'); } },
-  { place: 'Resources', go: async page => { await sidebar(page).getByRole('button', { name: 'Resources', exact: true }).click(); } },
+  { place: 'Resources', go: async page => { await page.getByTestId('resources-button').click(); } },
 ];
 
 for (const { place, go, empty } of PLACES) {
@@ -712,8 +712,7 @@ test.describe('New opens as asked, whatever it was last used for', () => {
     await openApp(page, { notifySnapshot: { ...approvals, items: [{ ...question, source: { paneId: 'shop', panelId: 'shop-agent', name: 'checkout-latency', agent: 'Claude' } }] } });
     await paneRow(page, 'refund-emails').click();
     await page.getByTestId('approvals-nav').click();
-    await page.getByTestId('approval-tab').filter({ hasText: "checkout-latency's tab" }).click();
-    await expect(page.getByTestId('approvals-origin')).toContainText('checkout-latency');
+    await expect(page.getByTestId('approvals-nav')).toHaveAttribute('aria-pressed', 'true');
     await newButton(page).click();
     await choosePane(page);
     await expect(project(page)).toHaveValue('2');

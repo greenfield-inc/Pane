@@ -3,18 +3,23 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 import Svg, { Path } from 'react-native-svg';
 
-import { answerMarkdown, approvalTimeline, foldedTalk, submittedNote, type ApprovalRound, type VersionChange } from '@shared/approvalConversation';
-import { speakerName, talkLine, type TalkLine } from '@shared/approvalTalk';
+import { splitAttached } from '@shared/attachedFiles';
+import { answerMarkdown, approvalTimeline, foldedTalk, LONG_MESSAGE, newestReply, plainAnswer, submittedNote, type ApprovalRound, type VersionChange } from '@shared/approvalConversation';
+import { askingAgent, speakerName, speakerProfile, talkLine, type TalkLine } from '@shared/approvalTalk';
+import type { AgentFarmProfileList } from '@shared/types/agentFarmProfiles';
 import type { NotifyItem } from '@shared/types/notify';
 
+import { useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useClock } from '@/features/home/HomeNotes';
 import { rowTime } from '@/features/home/homeSessions';
 import { WorkingRing } from '@/features/home/SessionRows';
 import { useLinkRenderer } from '@/features/links/LinkMenu';
-import { LOGO_PATHS } from '@/features/newSession/ProfileAvatar';
+import { LOGO_PATHS, ProfileAvatar } from '@/features/newSession/ProfileAvatar';
+import { PICTURES_READ, profilePicture, type ProfilePictures } from '@/features/newSession/profilePictures';
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
+import { CommentFiles } from './CommentFiles';
 import { useCommentGoing } from './commentsGoing';
 
 /** The marks down the line, and the room between one and its words. */
@@ -32,9 +37,10 @@ export function ApprovalConversation({ item, latest = false, add }: { item: Noti
   const [showAll, setShowAll] = useState(false);
   const going = useCommentGoing(item);
   const timeline = approvalTimeline(item);
-  const status: TalkLine | null = going ? { text: `Sending to ${item.source.agent}`, moving: true, tone: 'muted' } : talkLine(item);
+  const status: TalkLine | null = going ? { text: `Sending to ${askingAgent(item)}`, moving: true, tone: 'muted' } : talkLine(item);
   if (timeline.length === 0 && !going && !add) return null;
   const fold = foldedTalk(timeline);
+  const newest = newestReply(timeline);
   const from = latest ? Math.max(0, timeline.length - 1) : showAll ? 0 : fold.from;
   return (
     <View testID="approval-conversation">
@@ -44,11 +50,12 @@ export function ApprovalConversation({ item, latest = false, add }: { item: Noti
           <Text testID="approval-conversation-earlier" variant="rowValue" tone="accent" accessibilityRole="button" onPress={() => setShowAll(true)}>{`Show ${fold.earlier} earlier ${fold.earlier === 1 ? 'comment' : 'comments'}`}</Text>
         </TalkRow>
       ) : null}
-      {timeline.slice(from).map(entry => {
-        if ('round' in entry) return <Round key={`v${entry.round.version}`} round={entry.round} item={item} now={now} />;
+      {timeline.slice(from).map((entry, at) => {
+        const whole = from + at === newest;
+        if ('round' in entry) return <Round key={`${item.id}:v${entry.round.version}`} round={entry.round} item={item} now={now} whole={whole} />;
         const { said } = entry;
-        const at = rowTime(said.at, now);
-        return said.by ? <Answer key={said.id} item={item} by={said.by} at={at} text={said.text} /> : <You key={said.id} text={said.text} at={at} note={submittedNote(said)} />;
+        const time = rowTime(said.at, now);
+        return said.by ? <Answer key={`${item.id}:${said.id}`} item={item} by={said.by} at={time} text={said.text} whole={whole} /> : <You key={`${item.id}:${said.id}`} approval={item.id} text={said.text} at={time} note={submittedNote(said)} />;
       })}
       {going ? <You text={going} at="now" /> : null}
       {status ? <Status line={status} item={item} /> : null}
@@ -92,40 +99,86 @@ function TalkRow({ mark, small = false, children }: { mark: ReactNode; small?: b
   );
 }
 
-function You({ text, at, note }: { text: string; at?: string; note?: string }) {
+/** `approval` is absent while the words are on their way. */
+function You({ approval, text, at, note }: { approval?: string; text: string; at?: string; note?: string }) {
   const { colors } = useTheme();
+  const { words, files } = splitAttached(text);
   return (
     <TalkRow mark={<View style={[styles.mark, styles.round, { backgroundColor: withAlpha(colors.accent, 0.14) }]}><Icon ios="person.fill" android="person" size={14} color={colors.accentText} /></View>}>
       <View style={[styles.you, { backgroundColor: colors.surfaceRaised, borderColor: colors.cardBorder }]}>
         <Name name="You" at={at} />
-        {text ? <Text testID="approval-said" variant="body" accessibilityLabel={`You wrote, ${text}`} selectable>{text}</Text> : null}
+        {words ? (
+          <LongWords text={words}>
+            {lines => <Text testID="approval-said" variant="body" accessibilityLabel={`You wrote, ${words}`} selectable numberOfLines={lines}>{words}</Text>}
+          </LongWords>
+        ) : null}
+        <CommentFiles approval={approval} files={files} />
         {note ? <Text testID="approval-submitted" variant="rowDetail" tone="muted">{note}</Text> : null}
       </View>
     </TalkRow>
   );
 }
 
-function AgentMark({ item }: { item: NotifyItem }) {
-  const { colors } = useTheme();
-  const logo = LOGO_PATHS[item.source.agent.toLowerCase()];
+/**
+ * A long message shows its first lines and "Show all". `children` draws the words, in that many lines
+ * when given. `whole`: the agent's newest reply, which stays open, also once a newer one comes while
+ * it is on screen.
+ */
+export function LongWords({ text, whole = false, children }: { text: string; whole?: boolean; children: (lines?: number) => ReactNode }) {
+  const [open, setOpen] = useState(whole);
+  // At least this many; the count below adds the lines that wrap.
+  const [drawn, setDrawn] = useState(() => text.split('\n').length);
+  const long = !whole && drawn > LONG_MESSAGE.over;
   return (
-    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.mark, styles.agent, { backgroundColor: colors.skeleton }]}>
-      {logo ? <Svg width={17} height={17} viewBox="0 0 24 24"><Path d={logo} fill={colors.text} /></Svg>
-        : <Text variant="rowDetail" maxScale={1} style={styles.bold}>{item.source.agent.charAt(0).toUpperCase()}</Text>}
+    <View style={styles.long}>
+      {children(long && !open ? LONG_MESSAGE.shown : undefined)}
+      {whole ? null : (
+        // Unseen, to count the lines: a text held to a few reports no more than those.
+        <View style={styles.counted} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <Text variant="body" onTextLayout={({ nativeEvent }) => setDrawn(nativeEvent.lines.length)}>{text}</Text>
+        </View>
+      )}
+      {long ? <Text testID="approval-long-words" variant="rowValue" tone="accent" accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)}>{open ? 'Show less' : 'Show all'}</Text> : null}
     </View>
   );
+}
+
+/** `by` said the words beside it; without it, whoever has the person's. */
+export function AgentMark({ item, by, size = MARK }: { item: NotifyItem; by?: string; size?: number }) {
+  const { colors } = useTheme();
+  const profile = speakerProfile(item, by);
+  if (profile) return <ProfileMark profile={profile} size={size} />;
+  const logo = LOGO_PATHS[item.source.agent.toLowerCase()];
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.mark, { width: size, height: size, borderRadius: size * 0.29, backgroundColor: colors.skeleton }]}>
+      {logo ? <Svg width={size * 0.6} height={size * 0.6} viewBox="0 0 24 24"><Path d={logo} fill={colors.text} /></Svg>
+        : <Text variant={size < MARK ? 'caption' : 'rowDetail'} maxScale={1} style={styles.bold}>{item.source.agent.charAt(0).toUpperCase()}</Text>}
+    </View>
+  );
+}
+
+/** The profile's picture from the card's own computer, and until it comes its initials. */
+function ProfileMark({ profile, size }: { profile: string; size: number }) {
+  // A Read only phone is refused both reads.
+  const quiet = { meta: { onScreen: false }, refetchOnWindowFocus: false, refetchOnReconnect: false, enabled: !useReadOnlyHost() };
+  const profiles = useInvokeQuery<AgentFarmProfileList>('chat-tab:profiles', [], { retry: false, staleTime: 60_000, ...quiet });
+  const pictures = useInvokeQuery<ProfilePictures>('profiles:photos', [], { ...PICTURES_READ, ...quiet });
+  const title = profiles.data?.profiles.find(entry => entry.ref === profile.split(':')[0])?.title;
+  return <ProfileAvatar profileRef={profile} title={title} picture={profilePicture(pictures.data, profile)} size={size} />;
 }
 
 function Name({ name, at }: { name: string; at?: string }) {
   return <Text variant="rowValue" style={styles.bold}>{name}{at ? <Text variant="rowDetail" tone="muted">{`  ${at}`}</Text> : null}</Text>;
 }
 
-function Answer({ item, by, at, putAs, text }: { item: NotifyItem; by: string; at: string; putAs?: string; text: string }) {
+function Answer({ item, by, at, putAs, text, whole }: { item: NotifyItem; by: string; at: string; putAs?: string; text: string; whole: boolean }) {
   return (
-    <TalkRow mark={<AgentMark item={item} />}>
+    <TalkRow mark={<AgentMark item={item} by={by} />}>
       <Name name={speakerName(item, by)} at={at} />
       {putAs ? <Text testID="approval-put-as" variant="subhead" tone="secondary" selectable>{`On your question, as the agent put it: ${putAs}`}</Text> : null}
-      <AgentWords text={text} />
+      <LongWords text={plainAnswer(text)} whole={whole}>
+        {lines => (lines ? <Text testID="approval-answered" variant="body" selectable numberOfLines={lines}>{plainAnswer(text)}</Text> : <AgentWords text={text} />)}
+      </LongWords>
     </TalkRow>
   );
 }
@@ -169,12 +222,12 @@ function Status({ line, item }: { line: TalkLine; item: NotifyItem }) {
   );
 }
 
-function Round({ round, item, now }: { round: ApprovalRound; item: NotifyItem; now: number }) {
+function Round({ round, item, now, whole }: { round: ApprovalRound; item: NotifyItem; now: number; whole: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      {round.said ? <You text={round.said} /> : null}
-      <Answer item={item} by={round.by} at={rowTime(round.at, now)} putAs={round.putAs} text={round.lines.join('\n')} />
+      {round.said ? <You approval={item.id} text={round.said} /> : null}
+      <Answer item={item} by={round.by} at={rowTime(round.at, now)} putAs={round.putAs} text={round.lines.join('\n')} whole={whole} />
       {round.summary ? (
         <TalkRow small mark={<Icon ios="pencil" android="edit" size={16} />}>
           <Text testID="approval-see-changes" variant="rowValue" tone="muted" accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)}>
@@ -212,9 +265,11 @@ const styles = StyleSheet.create({
   mark: { width: MARK, height: MARK, alignItems: 'center', justifyContent: 'center' },
   small: { height: 22 },
   round: { borderRadius: MARK / 2 },
-  agent: { borderRadius: 8 },
   words: { flex: 1, minWidth: 0, gap: 2, paddingTop: 3, paddingBottom: 16 },
   answer: { gap: 8 },
+  long: { gap: 2 },
+  // Outside the layout, so it never lengthens the page; a height here would also limit the lines counted.
+  counted: { position: 'absolute', left: 0, right: 0, top: 0, opacity: 0 },
   smallWords: { paddingTop: 1, paddingBottom: 12 },
   you: { borderRadius: 14, borderWidth: StyleSheet.hairlineWidth * 2, paddingHorizontal: 14, paddingVertical: 10, gap: 2, marginTop: -3 },
   status: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 22 },

@@ -125,6 +125,19 @@ describe('panel activation', () => {
 
     expect(await lastUsed()).toBe(page.id);
     expect(activationRequests()).toEqual([{ sessionId, panelId: page.id, placement: 'split' }]);
+    expect(page.metadata.shownAt).toBeTruthy();
+  });
+
+  it('records when a tab was asked for beside the chat, before the request, and forgets it for a plain tab', async () => {
+    const u = await tab('U');
+    send.mockReset();
+
+    await panelManager.setActivePanel(sessionId, u, 'split');
+    expect(send.mock.calls.map(([channel]) => channel)).toEqual(['panel:updated', 'panel:activeChanged']);
+    expect(databaseService.getPanel(u)?.metadata.shownAt).toBeTruthy();
+
+    await panelManager.setActivePanel(sessionId, u, 'tab');
+    expect(databaseService.getPanel(u)?.metadata.shownAt).toBeUndefined();
   });
 
   it('creates a client tab as last used without moving other clients', async () => {
@@ -190,5 +203,21 @@ describe('panel activation', () => {
 
     expect(await lastUsed()).toBe(u);
     expect(activationRequests()).toEqual([]);
+  });
+
+  it('makes a popup\'s tab an ordinary one when Pane starts again, however it ended', async () => {
+    const popup = await panelManager.createPanel({ sessionId, type: 'browser', title: 'pay.example', initialState: { customState: { currentUrl: 'https://pay.example/', signInPopup: true } }, activate: false });
+    vi.resetModules();
+    const { panelManager: restarted } = await import('./panelManager');
+    const { databaseService: saved } = await import('./database');
+    expect(restarted.getPanel(popup.id)?.state.customState).toEqual({ currentUrl: 'https://pay.example/' });
+    expect(saved.getPanel(popup.id)?.state.customState).toEqual({ currentUrl: 'https://pay.example/' });
+  });
+
+  it('forgets the page that opened a tab once the tab saves the page it loaded', async () => {
+    const openedFrom = { url: 'https://example.com/account?id=7', policy: 'strict-origin-when-cross-origin', to: 'https://pay.example/' };
+    const tab = await panelManager.createPanel({ sessionId, type: 'browser', title: 'pay.example', initialState: { customState: { currentUrl: 'https://pay.example/', openedFrom } }, activate: false });
+    await registry.invoke('panels:update', [tab.id, { state: { customState: { currentUrl: 'https://pay.example/' } } }]);
+    expect(databaseService.getPanel(tab.id)?.state.customState).toEqual({ currentUrl: 'https://pay.example/' });
   });
 });

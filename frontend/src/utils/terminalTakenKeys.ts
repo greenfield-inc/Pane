@@ -68,7 +68,7 @@ function leavesTerminal(id: string): { fullScreen: boolean; withShortcutsOff: bo
   if (action) return action;
   const entry = getCatalogEntry(id);
   if (!entry || (!entry.releaseFromTerminal && !entry.releaseInTui)) return null;
-  return { fullScreen: entry.releaseInTui, withShortcutsOff: false };
+  return { fullScreen: entry.releaseInTui === true, withShortcutsOff: false };
 }
 
 export function terminalTakenKeys(input: TerminalTakenKeysInput): TerminalTakenKeys {

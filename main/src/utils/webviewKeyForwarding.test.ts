@@ -189,3 +189,15 @@ describe('webviewKeysToForward: remapped Find', () => {
     expect(webviewKeysToForward(cmdM, twoStep, both, 1_100)).toEqual([cmdK, cmdM]);
   });
 });
+
+describe('shouldForwardWebviewKey: Session Group keys', () => {
+  const control1 = key('Digit1', '1', { control: true });
+  const alt1 = key('Digit1', '1', { alt: true });
+
+  it('takes them from the page only while Session Groups is on', () => {
+    for (const [input, context] of [[control1, browserTab], [alt1, windowsTab]] as const) {
+      expect(shouldForwardWebviewKey(input, { ...context, config: { sessionGroupsEnabled: true } })).toBe(true);
+      expect(shouldForwardWebviewKey(input, context)).toBe(false);
+    }
+  });
+});

@@ -11,7 +11,8 @@ interface Host {
   queue: Pick<NotifyQueue, 'ask' | 'withdraw' | 'find'>;
   settings(): AppConfig;
   alwaysSwitch(): Promise<void>;
-  available(): Promise<string[]>;
+  /** The agents that can start in this Session, on the account it would use for each. */
+  available(session: OrchestrationSessionRecord): Promise<string[]>;
   blocked(panelId: string): boolean;
   replying(panelId: string): boolean;
   toChat(panelId: string, conversationId?: string): Promise<string>;
@@ -92,7 +93,7 @@ export function startUsageHandoffs(host: Host): () => void {
     };
     try {
       if (signal.aborted || !eligible(session, limit, config)) return;
-      const agent = destination(session, limit, config, await host.available());
+      const agent = destination(session, limit, config, await host.available(session));
       if (!agent || signal.aborted) return;
       const ref = limit.previous ?? plainProfileRef(agent);
       if (!ref) return;
@@ -119,7 +120,8 @@ export function startUsageHandoffs(host: Host): () => void {
         always = !returning && result.answer === ALWAYS;
         if (!always && result.answer !== label) return;
       }
-      const available = await host.available();
+      session = await read();
+      const available = await host.available(session);
       session = await read();
       if (signal.aborted || destination(session, limit, host.settings(), available) !== agent
         || session.panelIds[session.agent] !== panelId || sessions.leadConversation(panelId) !== conversationId) return;

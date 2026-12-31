@@ -1,7 +1,7 @@
 /**
  * The Settings › Advanced › Experimental switches that follow the person to their other computers,
- * by their key in config. Left out: "Use this Mac from your phone" (`remoteScreenEnabled`), which hands
- * control of one Mac to phones, and Auto-continue Sessions, which starts agents' turns on that
+ * by their key in config. Left out: "Use this Mac from your phone" (`remoteScreenEnabled`) and "Use this
+ * Mac from your other computers" (`remoteScreenComputersEnabled`), which hand control of one Mac over, and Auto-continue Sessions, which starts agents' turns on that
  * computer's plan.
  */
 export const SYNCED_EXPERIMENTAL_SWITCHES = [
@@ -9,6 +9,8 @@ export const SYNCED_EXPERIMENTAL_SWITCHES = [
   'notesEnabled',
   'sessionGroupsEnabled',
   'sessionProfilesEnabled',
+  'sessionWorkersEnabled',
+  'sessionWorkersInExistingEnabled',
 ] as const;
 
 export type SyncedExperimentalSwitch = typeof SYNCED_EXPERIMENTAL_SWITCHES[number];

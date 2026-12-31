@@ -46,6 +46,7 @@ import { registerExportHandlers } from './export';
 import { registerSetupHandlers } from './setup';
 import { registerTodoHandlers } from './todos';
 import { registerProfileHandlers } from './profiles';
+import { registerSessionEventHandlers } from './sessionEvents';
 import { registerAgentMessageHandlers } from './agentMessages';
 import { registerMissionControlHandlers } from './missionControl';
 import { createDaemonBridgeRouter, registerDaemonBridgeHandlers } from './daemon';
@@ -60,6 +61,7 @@ import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import path from 'path';
 import { registerSharedCredentialHandlers } from './sharedCredentials';
+import { registerAgentAccountHandlers } from './agentAccounts';
 import { registerPaneSecretHandlers } from './paneSecrets';
 import { registerCustomThemeHandlers } from './customTheme';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
@@ -130,6 +132,7 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
   registerConfigHandlers(ipcMain, services, commandRegistry);
   registerMobilePushHandlers(ipcMain, services, commandRegistry);
   registerSharedCredentialHandlers(services, commandRegistry);
+  registerAgentAccountHandlers(ipcMain, services, commandRegistry);
   registerPaneSecretHandlers(ipcMain, commandRegistry);
   registerDeviceHandlers(ipcMain, services, commandRegistry);
   registerBrowserHandlers({
@@ -226,6 +229,7 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
   registerTodoHandlers(ipcMain, services, commandRegistry);
   registerProfileHandlers(ipcMain, services, undefined, commandRegistry);
   registerAgentMessageHandlers(ipcMain, services, commandRegistry);
+  registerSessionEventHandlers(services, commandRegistry, notify);
   registerMissionControlHandlers(ipcMain, services, commandRegistry);
   registerOnboardingHandlers(ipcMain, services);
   registerDaemonBridgeHandlers(ipcMain, bridgeRouter);

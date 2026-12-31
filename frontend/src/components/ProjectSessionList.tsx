@@ -13,7 +13,10 @@ import { AddProjectDialog } from './AddProjectDialog';
 import ProjectSettings from './ProjectSettings';
 import { Dropdown } from './ui/Dropdown';
 import { Tooltip } from './ui/Tooltip';
-import { AgentActivityDot, AgentStatusDot, PausedGlyph } from './ui/AgentStatusDot';
+import { AgentStatusDot } from './ui/AgentStatusDot';
+import { PaneRowMarks, RowNotesTooltip } from './RowNotes';
+import { notesAreBold, spokenRow, type RowNote } from '../utils/rowNotes';
+import { useLocalPaneNotes } from '../hooks/useRowNotes';
 import { resumeIfOpenResumes } from '../utils/pause';
 import type { DropdownItem } from './ui/Dropdown';
 import { useSessionAgentDisplayStatus, useBlockedAgentCount } from '../hooks/useAgentStatus';
@@ -25,11 +28,9 @@ import { cn } from '../utils/cn';
 import { paneIconColor } from '../utils/paneIconColor';
 import type { Session } from '../types/session';
 import type { GitStatus } from '../../../shared/types/session';
-import type { AgentDisplayStatus } from '../../../shared/types/agentStatus';
 import type { Project } from '../types/project';
 import { usePanelStore } from '../stores/panelStore';
 import { useAttentionInboxStore } from '../stores/attentionInboxStore';
-import { paneHasWaitingQuestion, useNotifyStore } from '../stores/notifyStore';
 import { rollupSessionAgentState } from '../../../shared/utils/agentStatus';
 import { OrchestrationSessionNav } from './OrchestrationSessionNav';
 import { DELETE_PROJECT_EFFECT, confirmPaneArchive, deleteProject } from './archiveConfirm';
@@ -38,6 +39,8 @@ import { useApprovalsNav } from './approvals/useApprovalsNav';
 import { toggleApprovals } from './approvals/approvalsNavigation';
 import { TodosNavRow } from './todos/TodosNavRow';
 import { ProfilesNavRow } from './profiles/ProfilesNavRow';
+import { SidebarSectionHeader } from './SidebarSectionHeader';
+import { SIDEBAR_NAV_ROW, SIDEBAR_ROW } from './sidebarRow';
 import { SSH_HOSTS_SESSION_ID } from '../../../shared/types/sshHosts';
 import { DropLine, useRowReorder, type ReorderList, type RowReorder } from '../hooks/useRowReorder';
 import { useErrorStore } from '../stores/errorStore';
@@ -52,13 +55,6 @@ import {
   groupSessionsByProject,
   mainSessionIdsByProject,
 } from '../utils/sessionOrdering';
-
-const SIDEBAR_ROW_BASE = 'flex w-[calc(100%-1rem)] items-center text-left transition-colors';
-const SIDEBAR_ROW_PADDING = 'mx-2 px-2';
-const SIDEBAR_ROW_GAP = 'gap-2';
-export const SIDEBAR_SECTION_ROW = 'pane-sidebar-projects-header sticky bottom-0 z-30 mt-3 flex h-8 w-full shrink-0 items-center justify-between gap-2 bg-surface-secondary pl-4 pr-3 py-1';
-export const SIDEBAR_SECTION_LABEL = 'truncate text-[10px] font-semibold uppercase tracking-wider leading-4 text-text-tertiary';
-export const SIDEBAR_SECTION_TOGGLE = 'group/section relative z-20 flex min-h-4 min-w-0 flex-1 items-center justify-between gap-2 text-left text-text-tertiary transition-colors hover:text-text-primary focus-visible:text-text-primary';
 
 function projectChanged() {
   window.dispatchEvent(new Event('project-changed'));
@@ -86,6 +82,8 @@ interface ProjectSessionListProps {
   onSshHostsSectionExpandedChange: (expanded: boolean) => void;
   sessionsSectionExpanded: boolean;
   onSessionsSectionExpandedChange: (expanded: boolean) => void;
+  inGroupsSectionExpanded: boolean;
+  onInGroupsSectionExpandedChange: (expanded: boolean) => void;
   showRemoteDesktopLink?: boolean;
   onRemoteDesktopClick?: () => void;
   remoteDesktopTooltip?: string;
@@ -103,6 +101,8 @@ export const ProjectSessionList = memo(function ProjectSessionList({
   onSshHostsSectionExpandedChange,
   sessionsSectionExpanded,
   onSessionsSectionExpandedChange,
+  inGroupsSectionExpanded,
+  onInGroupsSectionExpandedChange,
   showRemoteDesktopLink = false,
   onRemoteDesktopClick,
   remoteDesktopTooltip,
@@ -440,10 +440,7 @@ export const ProjectSessionList = memo(function ProjectSessionList({
               navigateToPaneChat();
             }}
             className={cn(
-              SIDEBAR_ROW_BASE,
-              SIDEBAR_ROW_GAP,
-              SIDEBAR_ROW_PADDING,
-              'h-7 rounded-md text-[13px] hover:bg-surface-hover hover:text-text-primary',
+              SIDEBAR_NAV_ROW,
               activeView === 'pane-chat'
                 ? 'bg-surface-hover text-text-primary'
                 : 'text-text-secondary',
@@ -470,10 +467,7 @@ export const ProjectSessionList = memo(function ProjectSessionList({
               navigateToMissionControl();
             }}
             className={cn(
-              SIDEBAR_ROW_BASE,
-              SIDEBAR_ROW_GAP,
-              SIDEBAR_ROW_PADDING,
-              'h-7 rounded-md text-[13px] hover:bg-surface-hover hover:text-text-primary',
+              SIDEBAR_NAV_ROW,
               activeView === 'mission-control'
                 ? 'bg-surface-hover text-text-primary'
                 : 'text-text-secondary',
@@ -499,7 +493,7 @@ export const ProjectSessionList = memo(function ProjectSessionList({
             <button
               type="button"
               onClick={onRemoteDesktopClick}
-              className={cn(SIDEBAR_ROW_BASE, SIDEBAR_ROW_GAP, SIDEBAR_ROW_PADDING, 'h-7 rounded-md text-[13px] text-text-secondary hover:bg-surface-hover hover:text-text-primary')}
+              className={cn(SIDEBAR_NAV_ROW, 'text-text-secondary')}
             >
               <Monitor className="h-3.5 w-3.5" />
               <span>Remote Desktop</span>
@@ -515,37 +509,19 @@ export const ProjectSessionList = memo(function ProjectSessionList({
           onPinnedSectionExpandedChange={onPinnedSectionExpandedChange}
           sessionsSectionExpanded={sessionsSectionExpanded}
           onSessionsSectionExpandedChange={onSessionsSectionExpandedChange}
+          inGroupsSectionExpanded={inGroupsSectionExpanded}
+          onInGroupsSectionExpandedChange={onInGroupsSectionExpandedChange}
         />
 
         <SshHostsSection expanded={sshHostsSectionExpanded} onExpandedChange={onSshHostsSectionExpandedChange} />
 
-        <div className={SIDEBAR_SECTION_ROW}>
-          <button
-            type="button"
-            onClick={() => onRepositoriesSectionExpandedChange(!repositoriesSectionExpanded)}
-            data-sidebar-item
-            className={SIDEBAR_SECTION_TOGGLE}
-          >
-            <span className={SIDEBAR_SECTION_LABEL}>{inboxActive ? 'Inbox' : 'Projects'}</span>
-            <span className="flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center opacity-0 transition-opacity group-hover/section:opacity-100 group-focus-visible/section:opacity-100">
-              {repositoriesSectionExpanded ? (
-                <ChevronDown className="h-3.5 w-3.5 text-current" />
-              ) : (
-                <ChevronRight className="h-3.5 w-3.5 text-current" />
-              )}
-            </span>
-          </button>
-          <button
-            type="button"
-            data-testid="new-project"
-            aria-label="New project"
-            title="New project"
-            onClick={() => setShowAddProjectDialog(true)}
-            className="needs-full-access inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-text-tertiary hover:bg-surface-hover hover:text-text-primary focus:outline-none focus:ring-2 focus:ring-interactive"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-        </div>
+        <SidebarSectionHeader
+          label={inboxActive ? 'Inbox' : 'Projects'}
+          expanded={repositoriesSectionExpanded}
+          onToggle={() => onRepositoriesSectionExpandedChange(!repositoriesSectionExpanded)}
+          add={{ label: 'New project', testId: 'new-project', onClick: () => setShowAddProjectDialog(true) }}
+          className="pane-sidebar-projects-header sticky bottom-0 z-30"
+        />
 
         {repositoriesSectionExpanded && inboxActive && (
           <div data-testid="attention-inbox">
@@ -616,7 +592,8 @@ export const ProjectSessionList = memo(function ProjectSessionList({
               {/* Project header */}
               <div
                 className={cn(
-                  "group/project relative mx-2 flex min-h-7 items-center gap-1.5 rounded-md pl-2 pr-1 py-0.5 transition-colors hover:bg-surface-hover",
+                  SIDEBAR_ROW,
+                  "group/project relative gap-1.5 pl-2 pr-1 transition-colors hover:bg-surface-hover",
                   dragOverProjectId === project.id && dragProjectId !== project.id && "bg-interactive/20",
                   dragProjectId === project.id && "opacity-50"
                 )}
@@ -645,7 +622,7 @@ export const ProjectSessionList = memo(function ProjectSessionList({
                 <span className="pointer-events-none relative z-10 flex h-4 w-3 flex-shrink-0 items-center text-text-tertiary">
                   {isExpanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
                 </span>
-                <span className="pointer-events-none relative z-10 min-w-0 flex-1 truncate text-[13px] font-semibold text-text-primary">{project.name}</span>
+                <span className="pointer-events-none relative z-10 min-w-0 flex-1 truncate font-semibold text-text-primary">{project.name}</span>
                 <div
                   className="relative z-10 flex-shrink-0 opacity-0 group-hover/project:opacity-100 group-focus-within/project:opacity-100 transition-opacity ml-auto"
                 >
@@ -671,7 +648,7 @@ export const ProjectSessionList = memo(function ProjectSessionList({
                     e.stopPropagation();
                     handleNewSession(project);
                   }}
-                  className="needs-full-access relative z-10 inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-text-tertiary hover:text-text-primary hover:bg-surface-hover transition-colors"
+                  className="needs-full-access relative z-10 inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-text-tertiary opacity-0 transition-opacity hover:bg-surface-hover hover:text-text-primary group-hover/project:opacity-100 group-focus-within/project:opacity-100"
                   aria-label={`New pane in ${project.name}`}
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -767,10 +744,7 @@ export function ApprovalsNavRow() {
       title={nav.title}
       onClick={toggleApprovals}
       className={cn(
-        SIDEBAR_ROW_BASE,
-        SIDEBAR_ROW_GAP,
-        SIDEBAR_ROW_PADDING,
-        'h-[var(--pane-sidebar-row-height,1.75rem)] my-[var(--pane-sidebar-row-gap,0px)] rounded-md text-[length:var(--pane-sidebar-row-text,13px)] hover:bg-surface-hover hover:text-text-primary',
+        SIDEBAR_NAV_ROW,
         nav.open ? 'bg-surface-hover text-text-primary' : 'text-text-secondary',
       )}
     >
@@ -812,23 +786,15 @@ function SshHostsSection({ expanded, onExpandedChange }: { expanded: boolean; on
 
   return (
     <div className="contents ph-no-capture" role="group" aria-label="SSH hosts">
-      <div data-testid="ssh-hosts-section-header" className="mt-3 flex h-8 w-full shrink-0 items-center justify-between gap-2 pl-4 pr-3 py-1">
-        <button
-          type="button"
-          aria-expanded={expanded}
-          onClick={() => {
-            if (!expanded) void refresh();
-            onExpandedChange(!expanded);
-          }}
-          data-sidebar-item
-          className={SIDEBAR_SECTION_TOGGLE}
-        >
-          <span className={SIDEBAR_SECTION_LABEL}>SSH hosts</span>
-          <span className="flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center opacity-0 transition-opacity group-hover/section:opacity-100 group-focus-visible/section:opacity-100">
-            {expanded ? <ChevronDown className="h-3.5 w-3.5 text-current" /> : <ChevronRight className="h-3.5 w-3.5 text-current" />}
-          </span>
-        </button>
-      </div>
+      <SidebarSectionHeader
+        label="SSH hosts"
+        expanded={expanded}
+        onToggle={() => {
+          if (!expanded) void refresh();
+          onExpandedChange(!expanded);
+        }}
+        testId="ssh-hosts-section-header"
+      />
       {expanded && rows.map(alias => (
         <div key={alias} className="group/ssh-host relative">
           <button
@@ -842,10 +808,8 @@ function SshHostsSection({ expanded, onExpandedChange }: { expanded: boolean; on
               if (configured.has(alias)) open(alias, true);
             }}
             className={cn(
-              SIDEBAR_ROW_BASE,
-              SIDEBAR_ROW_GAP,
-              SIDEBAR_ROW_PADDING,
-              'h-7 rounded-md pr-8 text-[13px] hover:bg-surface-hover hover:text-text-primary',
+              SIDEBAR_NAV_ROW,
+              'pr-8',
               activeView === 'ssh' && activeHost === alias ? 'bg-surface-hover text-text-primary' : 'text-text-secondary',
             )}
           >
@@ -857,12 +821,12 @@ function SshHostsSection({ expanded, onExpandedChange }: { expanded: boolean; on
             aria-label={`New terminal on ${alias}`}
             title={`New terminal on ${alias}`}
             onClick={() => open(alias, true)}
-            className="peer absolute right-3 top-0.5 inline-flex h-6 w-6 items-center justify-center rounded text-text-tertiary opacity-0 hover:bg-surface-hover hover:text-text-primary focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-interactive group-hover/ssh-host:opacity-100"
+            className="peer absolute right-3 top-1/2 -translate-y-1/2 inline-flex h-6 w-6 items-center justify-center rounded text-text-tertiary opacity-0 hover:bg-surface-hover hover:text-text-primary focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-interactive group-hover/ssh-host:opacity-100"
           >
             <Plus className="h-3.5 w-3.5" />
           </button>}
           {/* The open-tab dot and the hover "+" share one fixed box, so neither shifts the row. */}
-          {openHosts.has(alias) && <span className={cn('pointer-events-none absolute right-3 top-0.5 flex h-6 w-6 items-center justify-center', configured.has(alias) && 'group-hover/ssh-host:invisible peer-focus-visible:invisible')}>
+          {openHosts.has(alias) && <span className={cn('pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 flex h-6 w-6 items-center justify-center', configured.has(alias) && 'group-hover/ssh-host:invisible peer-focus-visible:invisible')}>
             <span data-testid="ssh-host-open-dot" role="img" aria-label="Open tab" className="h-1.5 w-1.5 rounded-full bg-interactive" />
           </span>}
         </div>
@@ -892,7 +856,7 @@ function AttentionInboxToggle({ sessions, members, showAll, onShowAllChange }: {
       data-testid="attention-inbox-toggle"
       aria-label={showAll ? 'Show only Panes that need you' : 'Show all Panes'}
       onClick={() => onShowAllChange(!showAll)}
-      className={cn(SIDEBAR_ROW_BASE, SIDEBAR_ROW_GAP, SIDEBAR_ROW_PADDING, 'h-7 rounded-md text-[12px] text-text-tertiary hover:bg-surface-hover hover:text-text-primary')}
+      className="mx-2 flex h-7 w-[calc(100%-1rem)] items-center gap-2 rounded-md px-2 text-left text-[12px] text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-primary"
     >
       <span className="min-w-0 flex-1 truncate tabular-nums">{showAll ? `${members.size} need you` : summary}</span>
       <span className="flex-shrink-0 font-medium">{showAll ? 'Inbox only' : 'Show all'}</span>
@@ -901,19 +865,6 @@ function AttentionInboxToggle({ sessions, members, showAll, onShowAllChange }: {
 }
 
 // --- Session row button content ---
-
-/** Same footprint as AgentStatusDot, so the swap never shifts the row. */
-function NotifyWaitingDot({ className }: { className?: string }) {
-  return (
-    <span className={cn('inline-flex h-3 w-3 flex-shrink-0 items-center justify-center', className)} role="status" aria-label="Notify question waiting">
-      <span className="h-2 w-2 rounded-full bg-status-warning ring-status ring-status-warning/20" />
-    </span>
-  );
-}
-
-function NotifyWaitingLabel() {
-  return <span className="ml-auto shrink-0 pl-1 text-[11px] text-status-warning-on-tint">Waiting</span>;
-}
 
 export const SessionRowContent = memo(function SessionRowContent({
   session,
@@ -924,11 +875,10 @@ export const SessionRowContent = memo(function SessionRowContent({
   dels,
   displayName,
   repositoryName,
-  showActivity,
-  showUnviewedCompleted,
-  agentDisplayStatus,
+  notes,
+  waiting,
   rowLayout,
-  notifyWaiting,
+  offline = false,
 }: {
   session: Session;
   gs: GitStatus | undefined;
@@ -938,27 +888,25 @@ export const SessionRowContent = memo(function SessionRowContent({
   dels: number;
   displayName?: string;
   repositoryName?: string;
-  showActivity: boolean;
-  showUnviewedCompleted: boolean;
-  agentDisplayStatus: AgentDisplayStatus;
+  /** What the row says: its marks, and a bold name for a question or work finished and not looked at. */
+  notes: readonly RowNote[];
+  /** Approvals waiting from this Pane. */
+  waiting: number;
   rowLayout: SidebarPaneRowLayout;
-  /** A Notify question from this Pane is waiting: an amber dot and "Waiting". */
-  notifyWaiting: boolean;
+  /** Its computer has been away for five minutes: the row is gray. */
+  offline?: boolean;
 }) {
   const title = displayName || gs?.prTitle || session.name || 'Untitled';
-  // A paused Pane is grayed out in place: muted name and icon, the pause glyph in the dot's box, no Waiting mark.
-  const paused = Boolean(session.paused);
-  const waiting = notifyWaiting && !paused;
-  const statusIndicator = (className?: string) => paused
-    ? <PausedGlyph size="sm" className={cn('flex-shrink-0', className)} />
-    : waiting
-      ? <NotifyWaitingDot className={className} />
-      : <AgentStatusDot status={agentDisplayStatus} size="sm" className={cn('flex-shrink-0', className)} />;
-  const titleTone = paused ? 'font-normal text-text-muted' : 'font-medium text-text-primary';
-  const branchIconColor = paused ? 'text-text-disabled' : iconColor;
+  const titleClass = cn(
+    'min-w-0 truncate text-[13px]',
+    notesAreBold(notes) ? 'font-semibold' : 'font-normal',
+    offline ? 'text-text-muted' : 'text-text-primary',
+    notes.some(note => note.key === 'working') && 'animate-sidebar-active-label',
+  );
+  const branchIconColor = cn('pane-row-fades', iconColor);
   const prNumber = gs?.prNumber;
   const PullRequestIcon = gs?.prIsDraft ? GitPullRequestDraft : GitPullRequest;
-  const trailingLabel = waiting && <NotifyWaitingLabel />;
+  const marks = <PaneRowMarks notes={notes} waiting={waiting} />;
   const showMetadata = Boolean(prNumber || hasDiff || session.worktreeOwnership === 'external');
   // The repository yields all its space before the Pane name gives up any.
   const repositoryLabel = repositoryName ? (
@@ -973,19 +921,13 @@ export const SessionRowContent = memo(function SessionRowContent({
         ) : (
           <GitBranch className={`w-3.5 h-3.5 flex-shrink-0 ${branchIconColor}`} />
         )}
-        {statusIndicator()}
         <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <span className={cn(
-            'min-w-0 truncate text-[13px] decoration-status-info decoration-2 underline-offset-4',
-            titleTone,
-            showActivity && !paused && 'animate-sidebar-active-label',
-            showUnviewedCompleted && 'underline decoration-dashed'
-          )}>
+          <span className={titleClass}>
             {title}
           </span>
           {repositoryLabel}
         </span>
-        {trailingLabel}
+        {marks}
       </div>
     );
   }
@@ -997,19 +939,13 @@ export const SessionRowContent = memo(function SessionRowContent({
       ) : (
         <GitBranch className={`mt-0.5 w-3.5 h-3.5 flex-shrink-0 ${branchIconColor}`} />
       )}
-      {statusIndicator('mt-0.5')}
       <div className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-baseline gap-1.5">
-          <span className={cn(
-            'min-w-0 truncate text-[13px] leading-5 decoration-status-info decoration-2 underline-offset-4',
-            titleTone,
-            showActivity && !paused && 'animate-sidebar-active-label',
-            showUnviewedCompleted && 'underline decoration-dashed'
-          )}>
+          <span className={cn(titleClass, 'leading-5')}>
             {title}
           </span>
           {repositoryLabel}
-          {trailingLabel}
+          {marks}
         </span>
         {showMetadata && (
           <span className="mt-1.5 flex min-w-0 items-center gap-1.5 text-[10px] font-semibold leading-3">
@@ -1038,27 +974,32 @@ export const SessionRowContent = memo(function SessionRowContent({
 type RowMenu = CompactSessionMenuState & { archive: () => void; togglePinned: () => void };
 
 function MainSessionRow({ project, sessionId }: { project: Project; sessionId: string }) {
-  const status = useSessionAgentDisplayStatus(sessionId);
   const selected = useNavigationStore(s => s.activeView === 'project' && s.activeProjectId === project.id);
+  const { notes, waiting } = useLocalPaneNotes({ id: sessionId }, selected);
+  const name = `${project.name} (Main)`;
   const navigateToProject = useNavigationStore(s => s.navigateToProject);
   return (
-    <button
-      type="button"
-      data-sidebar-item
-      data-sidebar-key={`main-${project.id}`}
-      data-sidebar-selected={selected || undefined}
-      aria-current={selected ? 'page' : undefined}
-      aria-label={`${project.name} (Main)`}
-      onClick={() => navigateToProject(project.id)}
-      className={cn(
-        'mx-2 flex w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-1 pl-6 pr-2 text-left text-[13px] font-medium text-text-primary',
-        selected ? 'bg-surface-selected' : 'hover:bg-surface-hover'
-      )}
-    >
-      <GitBranch className="h-3.5 w-3.5 shrink-0 text-text-tertiary" />
-      {status === 'unknown' ? <AgentActivityDot active={false} size="sm" /> : <AgentStatusDot status={status} size="sm" />}
-      <span className="truncate">{project.name} (Main)</span>
-    </button>
+    <RowNotesTooltip name={name} notes={notes}>
+      <button
+        type="button"
+        data-sidebar-item
+        data-sidebar-key={`main-${project.id}`}
+        data-sidebar-selected={selected || undefined}
+        aria-current={selected ? 'page' : undefined}
+        aria-label={spokenRow(name, notes)}
+        onClick={() => navigateToProject(project.id)}
+        className={cn(
+          SIDEBAR_ROW,
+          'gap-1.5 pl-6 pr-2 text-left text-text-primary',
+          notesAreBold(notes) && 'font-semibold',
+          selected ? 'bg-surface-selected' : 'hover:bg-surface-hover'
+        )}
+      >
+        <GitBranch className="h-3.5 w-3.5 shrink-0 text-text-tertiary" />
+        <span className="truncate">{name}</span>
+        <PaneRowMarks notes={notes} waiting={waiting} />
+      </button>
+    </RowNotesTooltip>
   );
 }
 
@@ -1092,9 +1033,7 @@ const SessionRow = memo(function SessionRow({
 }: SessionRowProps) {
   const initialGitStatusRequestRef = useRef<string | null>(null);
 
-  const hasUnviewedCompletedActivity = usePanelStore(s => Boolean(s.unviewedCompletedActivity[session.id]));
-  const agentDisplayStatus = useSessionAgentDisplayStatus(session.id);
-  const notifyWaiting = useNotifyStore(s => paneHasWaitingQuestion(s.snapshot, session.id));
+  const { notes, waiting } = useLocalPaneNotes(session, isActive);
 
   // Queue the initial refresh even when cached status is available, so cached
   // PR state is corrected by the background git/PR refresh path.
@@ -1128,7 +1067,6 @@ const SessionRow = memo(function SessionRow({
   const adds = (gs?.commitAdditions ?? 0) + (gs?.additions ?? 0);
   const dels = (gs?.commitDeletions ?? 0) + (gs?.deletions ?? 0);
   const hasDiff = adds > 0 || dels > 0;
-  const showActivity = agentDisplayStatus === 'working';
   const accessibleName = displayName || gs?.prTitle || session.name || 'Untitled';
   const openButtonRef = useRef<HTMLButtonElement>(null);
   // The dialog names the Pane as this row does, and focus comes back to the row when it closes.
@@ -1160,7 +1098,7 @@ const SessionRow = memo(function SessionRow({
     >
       {reorder && <DropLine edge={reorder.indicator} />}
       <Tooltip
-        content={<SessionDetailTooltip session={session} gitStatus={session.gitStatus} showName showDiffStats={false} globalIndex={globalIndex} />}
+        content={<SessionDetailTooltip session={session} gitStatus={session.gitStatus} notes={notes} showName showDiffStats={false} globalIndex={globalIndex} />}
         side="right"
         interactive
       >
@@ -1170,9 +1108,9 @@ const SessionRow = memo(function SessionRow({
           data-row-open
           data-sidebar-item
           data-sidebar-key={`pane-${session.id}`}
-          onClick={() => { resumeIfOpenResumes({ kind: 'pane', id: session.id }, Boolean(session.paused)); onClick(); }}
+          onClick={() => { resumeIfOpenResumes({ kind: 'pane', id: session.id }, session.paused); onClick(); }}
           aria-current={isActive ? 'page' : undefined}
-          aria-label={accessibleName}
+          aria-label={spokenRow(accessibleName, notes)}
           className="absolute inset-0 z-0 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-interactive"
         />
       </Tooltip>
@@ -1186,11 +1124,9 @@ const SessionRow = memo(function SessionRow({
           dels={dels}
           displayName={accessibleName}
           repositoryName={repositoryName}
-          showActivity={showActivity}
-          showUnviewedCompleted={hasUnviewedCompletedActivity && !isActive && !showActivity}
-          agentDisplayStatus={agentDisplayStatus}
+          notes={notes}
+          waiting={waiting}
           rowLayout={rowLayout}
-          notifyWaiting={notifyWaiting}
         />
       </div>
 

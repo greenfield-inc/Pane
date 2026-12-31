@@ -1,6 +1,7 @@
 import { readFile } from 'fs/promises';
 import path from 'path';
 import { expect, it } from 'vitest';
+import { WORKER_NOTE } from './sessionWorkersGuide';
 import { SkillCacheManager } from './skillCacheManager';
 
 it('puts repository Git restrictions and human approval ahead of the worker brief', async () => {
@@ -19,4 +20,10 @@ it('puts repository Git restrictions and human approval ahead of the worker brie
   expect(brief).toContain('/commit');
   expect(brief).toContain('runpane report --state blocked --question');
   expect(brief).toMatch(/wait for .*explicit approval/i);
+});
+
+it('gives a worker started with runpane start the same rule, since its orchestrator never sees the skill', () => {
+  expect(WORKER_NOTE).toMatch(/CLAUDE\.local\.md, CLAUDE\.md and AGENTS\.md/);
+  expect(WORKER_NOTE).toMatch(/rules take precedence over this brief/);
+  expect(WORKER_NOTE).toMatch(/wait for .*explicit approval/);
 });

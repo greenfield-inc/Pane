@@ -6,6 +6,7 @@ import {
   effectiveCatalogChord,
   isBoundChordForEvent,
   isTuiReleasableChordForEvent,
+  pageTakesChord,
   KEY_SEQUENCE_TIMEOUT_MS,
   useHotkeyStore,
   useKeySequenceStore,
@@ -85,6 +86,17 @@ describe('hotkeyStore keyboard shortcut preference', () => {
     }
     useConfigStore.setState({ config: null });
     vi.unstubAllGlobals();
+  });
+
+  it.each([true, false])('gives a drawn page the chords a page in a tab gets, and keeps Pane\'s and the menu\'s (Mac: %s)', (mac) => {
+    platform.mac = mac;
+    useConfigStore.setState({ config: {} });
+    const takes = (key: string) => pageTakesChord(keyboardEvent({ key, code: `Key${key.toUpperCase()}`, ctrlKey: !mac, metaKey: mac }, { tagName: 'INPUT', isContentEditable: false, closest: () => null }, () => {}));
+    expect(['i', 'u', 'k', 's'].filter(key => !takes(key))).toEqual([]);
+    // The sidebar's key and Find are Pane's over a page in a tab too.
+    expect(['b', 'f', 'g', 'v'].filter(key => takes(key))).toEqual([]);
+    // Cmd+Q, Cmd+H and Cmd+M are the Mac menu's; elsewhere Ctrl+H is the page's (find and replace).
+    expect(['q', 'h', 'm'].filter(key => takes(key))).toEqual(mac ? [] : ['q', 'h', 'm']);
   });
 
   it('does not execute or prevent disabled Pane shortcuts', () => {
@@ -314,6 +326,18 @@ describe('hotkeyStore keyboard shortcut preference', () => {
     expect(second).not.toHaveBeenCalled();
     expect(preventDefault).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith('[hotkeyStore] Ambiguous chord', 'mod+x', ['open-settings', 'new-session']);
+  });
+
+  it('takes Alt+digit from a text field off macOS, where Option+digit types a character', () => {
+    const action = vi.fn();
+    const altOne = () => press(keyboardEvent({ key: '1', code: 'Digit1', altKey: true }, { tagName: 'TEXTAREA', isContentEditable: false, classList: { contains: () => false }, closest: () => null }, vi.fn()));
+    useConfigStore.setState({ config: { keyboardShortcutOverrides: { 'switch-group-1': 'alt+1' } } });
+    useHotkeyStore.getState().register({ id: 'switch-group-1', label: 'Switch to group 1', category: 'navigation', action });
+    altOne();
+    expect(action).toHaveBeenCalledTimes(1);
+    platform.mac = true;
+    altOne();
+    expect(action).toHaveBeenCalledTimes(1);
   });
 
   it('keeps terminal interception mount-independent and follows remaps', () => {

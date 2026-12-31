@@ -20,6 +20,9 @@ export const ALLOWED_CDP_METHODS: ReadonlySet<string> = new Set([
   'Page.captureScreenshot',
   'Page.getLayoutMetrics',
   'Input.dispatchMouseEvent',
+  // A person's typing in another site's frame, and only in a page that has its own window (inOtherSitesFrame).
+  'Input.dispatchKeyEvent',
+  'Input.insertText',
   'Runtime.evaluate',
   'Runtime.terminateExecution',
   // A secret's fill: a world made in the page's current document, and calls on its handle.
@@ -59,6 +62,11 @@ export interface BrowserPageContents extends DebuggableContents, Pick<ZoomableCo
   setAudioMuted(muted: boolean): void;
   /** Inserts text at the page's focus, whether or not the page has the window's focus. */
   insertText(text: string): Promise<void>;
+  /** The frame with the page's focus, and the page's own; a frame from another site runs in another process. */
+  readonly focusedFrame?: { processId: number } | null;
+  readonly mainFrame?: { processId: number };
+  /** The window that holds a tab's own view; a page in a window of its own has none. */
+  readonly hostWebContents?: { id: number } | null;
   /** Sends a key to the page, whether or not it has the window's focus. */
   sendInputEvent(event: KeyInput): void;
   executeJavaScriptInIsolatedWorld(worldId: number, scripts: { code: string }[], userGesture?: boolean): Promise<JsonValue>;
@@ -159,14 +167,14 @@ export const WAIT_MAX_MS = 120_000;
 const MODIFIERS = new Map([['alt', 1], ['control', 2], ['ctrl', 2], ['meta', 4], ['cmd', 4], ['command', 4], ['shift', 8]]);
 /** A key as Electron's sendInputEvent takes it. */
 interface KeyInput { type: 'keyDown' | 'char' | 'keyUp'; keyCode: string; modifiers?: Array<'alt' | 'control' | 'meta' | 'shift'> }
-/** A key: Electron's name for it, and the text it types. */
-interface NamedKey { electron: string; text?: string }
+/** A key: Electron's name for it, its Windows key code (the debugger's name for it), and the text it types. */
+interface NamedKey { electron: string; code: number; text?: string }
 const NAMED_KEYS = new Map<string, NamedKey>([
-  ['Enter', { electron: 'Return', text: '\r' }], ['Tab', { electron: 'Tab' }], ['Escape', { electron: 'Escape' }],
-  ['Backspace', { electron: 'Backspace' }], ['Delete', { electron: 'Delete' }],
-  ['ArrowLeft', { electron: 'Left' }], ['ArrowUp', { electron: 'Up' }], ['ArrowRight', { electron: 'Right' }], ['ArrowDown', { electron: 'Down' }],
-  ['Home', { electron: 'Home' }], ['End', { electron: 'End' }], ['PageUp', { electron: 'PageUp' }], ['PageDown', { electron: 'PageDown' }],
-  [' ', { electron: 'Space', text: ' ' }], ['Space', { electron: 'Space', text: ' ' }],
+  ['Enter', { electron: 'Return', code: 13, text: '\r' }], ['Tab', { electron: 'Tab', code: 9 }], ['Escape', { electron: 'Escape', code: 27 }],
+  ['Backspace', { electron: 'Backspace', code: 8 }], ['Delete', { electron: 'Delete', code: 46 }],
+  ['ArrowLeft', { electron: 'Left', code: 37 }], ['ArrowUp', { electron: 'Up', code: 38 }], ['ArrowRight', { electron: 'Right', code: 39 }], ['ArrowDown', { electron: 'Down', code: 40 }],
+  ['Home', { electron: 'Home', code: 36 }], ['End', { electron: 'End', code: 35 }], ['PageUp', { electron: 'PageUp', code: 33 }], ['PageDown', { electron: 'PageDown', code: 34 }],
+  [' ', { electron: 'Space', code: 32, text: ' ' }], ['Space', { electron: 'Space', code: 32, text: ' ' }],
 ]);
 const MODIFIER_NAMES = [[1, 'alt'], [2, 'control'], [4, 'meta'], [8, 'shift']] as const;
 /** Editing commands a modifier chord runs (macOS runs them from its menu, which a sent key never reaches). */
@@ -205,6 +213,11 @@ export function agentInputInFlight(webContentsId: number): boolean {
  */
 export function driverSendingKey(webContentsId: number): boolean {
   return drivers.get(webContentsId)?.sendingKey ?? false;
+}
+
+/** The agent (by its tab) whose call is opening what this page opens now; undefined when the person may have. */
+export function agentOpening(webContentsId: number): string | undefined {
+  return drivers.get(webContentsId)?.callingAgent();
 }
 
 /** How long a page may focus itself with the activation a click gave it (Chromium's is 5 s). */
@@ -248,6 +261,8 @@ export class PageDriver {
   private dispatching = 0;
   private lastDispatchEnd = 0;
   private lastPersonInput = 0;
+  /** The agent's call that acts on the page now. */
+  private call: { agent: string; startedAt: number } | undefined;
   /** When the driver last sent a press, and those it sent that the page has not reported yet, oldest first. */
   private lastSentPress = -Infinity;
   private readonly pressesInFlight: object[] = [];
@@ -345,6 +360,19 @@ export class PageDriver {
   /** Whether input the page sees now came from the agent (so it never reads as the person's). */
   isAgentInput(now = Date.now()): boolean {
     return this.dispatching > 0 || now - this.lastDispatchEnd < SETTLE_MS * 2;
+  }
+
+  /** An agent's call that acts on the page starts; the returned function ends it. */
+  beginCall(agent: string): () => void {
+    const call = { agent, startedAt: Date.now() };
+    this.call = call;
+    return () => { if (this.call === call) this.call = undefined; };
+  }
+
+  /** The agent whose call runs now, unless a click of the person's may still be opening things. */
+  callingAgent(): string | undefined {
+    const { call } = this;
+    return call && Math.max(this.lastPersonInput, this.lastPersonPress) < call.startedAt - CLICK_ACTIVATION_MS ? call.agent : undefined;
   }
 
   /** Whether input the page sees now is the person's, sent from another screen (personInput). */
@@ -840,11 +868,11 @@ export class PageDriver {
         // Ctrl+X cuts on any computer: that screen may not be a Mac.
         const cut = takes && input.key.toLowerCase() === 'x';
         const before = takes ? decodeOptionalBoundary(await this.page('selection', cut).catch(() => null), boundary.string) : undefined;
-        if (!cut && !usesClipboard(input.key, input.modifiers)) await this.key(input.key, input.modifiers);
+        if (!cut && !usesClipboard(input.key, input.modifiers)) await (this.inOtherSitesFrame() ? this.keyInFrame(input.key, input.modifiers) : this.key(input.key, input.modifiers));
         return takes ? before ?? '' : undefined;
       }
       case 'text':
-        if (input.text) await this.contents.insertText(input.text);
+        if (input.text) await (this.inOtherSitesFrame() ? this.send('Input.insertText', { text: input.text }) : this.contents.insertText(input.text));
         return undefined;
       case 'navigate':
         // Only web pages, as for agents: a screen never makes the host open a file: or app link.
@@ -1284,6 +1312,31 @@ export class PageDriver {
     return outcome;
   }
 
+  /**
+   * The focus is in a frame from another site, as card fields often are: Electron's input reaches only
+   * the page's own process, never that frame. The debugger's does, but goes to Pane's window for a
+   * page shown in it, so this is only for a page in a window of its own.
+   */
+  private inOtherSitesFrame(): boolean {
+    const { focusedFrame, mainFrame, hostWebContents } = this.contents;
+    return !hostWebContents && !!focusedFrame && !!mainFrame && focusedFrame.processId !== mainFrame.processId;
+  }
+
+  private async keyInFrame(key: string, modifiers: number): Promise<void> {
+    const named = NAMED_KEYS.get(key) ?? singleKey(key);
+    if (!named) return;
+    const chord = (modifiers & ~8) !== 0;
+    const command = chord ? CHORD_COMMANDS.get(key.toLowerCase()) : undefined;
+    const event = { key, modifiers, windowsVirtualKeyCode: named.code };
+    this.sendingKey = true;
+    try {
+      await this.send('Input.dispatchKeyEvent', named.text && !chord ? { ...event, type: 'keyDown', text: named.text } : { ...event, type: 'rawKeyDown', commands: command ? [command] : [] });
+      await this.send('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+    } finally {
+      this.sendingKey = false;
+    }
+  }
+
   private async key(key: string, modifiers: number): Promise<void> {
     const named = NAMED_KEYS.get(key) ?? singleKey(key);
     if (!named) throw new PaneError('ERR_BROWSER_INVALID_REQUEST', `"${key}" is not a key Pane knows. Nothing ran.`, 'Use a key name such as Enter, Tab, Escape, ArrowDown, or one character, with modifiers joined by + (Shift+Tab, Meta+A).');
@@ -1423,5 +1476,5 @@ export function electronKey(key: string): { electron: string; text?: string } | 
 /** One character as a key, which types itself. */
 function singleKey(key: string): NamedKey | undefined {
   if ([...key].length !== 1) return undefined;
-  return { electron: key, text: key };
+  return { electron: key, code: /^[a-z0-9]$/i.test(key) ? key.toUpperCase().charCodeAt(0) : 0, text: key };
 }

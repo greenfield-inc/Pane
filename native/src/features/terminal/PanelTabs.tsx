@@ -26,6 +26,7 @@ export const TAB_TYPES: Record<ToolPanelType, { ios: SFSymbol; android: AndroidS
   dashboard: { ios: 'square.grid.2x2', android: 'dashboard', label: 'dashboard' },
   'setup-tasks': { ios: 'checklist', android: 'checklist', label: 'setup tasks' },
   device: { ios: 'iphone', android: 'smartphone', label: 'device' },
+  computer: { ios: 'desktopcomputer', android: 'desktop_windows', label: 'computer' },
 };
 /** A Session's Overview, which Pane draws itself. */
 const OVERVIEW = { ios: 'square.grid.2x2', android: 'dashboard', label: 'live board' } as const;

@@ -1,3 +1,4 @@
+import { ONLY_TO_ANSWER } from '../../../../shared/agentMessagePresentation';
 import { messageRef, type AgentMessageRecord } from '../../../../shared/types/agentMessages';
 
 export { AGENT_REPLY_RULE, REPLY_RULE_PHRASES } from '../../../../shared/types/agentMessages';
@@ -7,14 +8,20 @@ export { AGENT_REPLY_RULE, REPLY_RULE_PHRASES } from '../../../../shared/types/a
  * names the message and the command that answers it, as to-do lines do.
  */
 
-/** The last line of a message one agent sent another: how to answer so the sender sees it. */
-function replyRouteLine(number: number, senderName: string): string {
-  return `Reply with runpane reply ${messageRef(number)} "…": it reaches ${senderName}, who never sees your own chat.`;
+/** The command that reaches an agent on another computer: its Session's orchestrator, or its tab. */
+export function sendThereCommand(machine: string, to: { sessionId?: string; panelId: string }): string {
+  return `runpane workspace ${machine} agents send ${to.sessionId ? `--session ${to.sessionId}` : `--panel ${to.panelId}`} --no-expect-report --yes --text "…"`;
 }
 
-/** The message as Pane types it: the sender's text, then the reply line. */
-export function withReplyRoute(body: string, number: number, senderName: string): string {
-  return `${body.replace(/\s+$/u, '')}\n\n${replyRouteLine(number, senderName)}`;
+/** The last line of a message one agent sent another: how to answer so the sender sees it. */
+function replyRouteLine(number: number, senderName: string, expectReply: boolean): string {
+  const command = `runpane reply ${messageRef(number)} "…"`;
+  return `${expectReply ? `Reply with ${command}: it reaches ${senderName}` : `No reply is needed; ${command} reaches ${senderName}${ONLY_TO_ANSWER}`}, who never sees your own chat.`;
+}
+
+/** The message as Pane types it: the sender's text, then the reply line, which `runpane send` words as optional. */
+export function withReplyRoute(body: string, number: number, senderName: string, expectReply = true): string {
+  return `${body.replace(/\s+$/u, '')}\n\n${replyRouteLine(number, senderName, expectReply)}`;
 }
 
 /** Why a reply could not be typed, as its record keeps it. */
@@ -42,7 +49,11 @@ export function undeliveredNext({ ref, replyTo, receiver, undeliveredReason }: A
   return `It can't reach ${name}: ${undeliveredReason ?? 'its tab is gone'}. Pass it on another way, such as runpane notify.`;
 }
 
-/** A reply as Pane types it into the original sender's tab: always, even when a waiting command returned it too. */
-export function replyLine(original: number, reply: number, body: string, fromName: string): string {
-  return `reply: ${messageRef(original)} → "${body.trim()}" (from ${fromName}) [${messageRef(reply)}; answer it with runpane reply ${messageRef(reply)} "…"] — if a waiting command already returned this reply, act on it once.`;
+/**
+ * A reply as Pane types it into the original sender's tab: always, even when a waiting command returned it too.
+ * It names the command that answers it only when it asks for an answer: agents follow that command every time.
+ */
+export function replyLine(original: number, reply: number, body: string, fromName: string, { expectReply = false, fromPane = false } = {}): string {
+  const line = `reply: ${messageRef(original)} → "${body.trim()}" (from ${fromName}) [${messageRef(reply)}`;
+  return fromPane ? `${line}]` : `${line}${expectReply ? `; answer it with runpane reply ${messageRef(reply)} "…"` : ''}] — if a waiting command already returned this reply, act on it once.`;
 }

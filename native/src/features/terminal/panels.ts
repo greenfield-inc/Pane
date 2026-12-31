@@ -35,6 +35,7 @@ const PHONE_TABS = {
   editor: { view: 'editor', column: 'right' },
   logs: { view: 'logs', column: 'right' },
   device: { view: 'device', column: 'right' },
+  computer: { view: 'placeholder', column: 'right', title: 'Computer', reason: 'This computer’s screen shows in Pane on your Mac.' },
   notes: { view: 'placeholder', column: 'right', title: 'Notes', reason: 'Notes are written and drawn on the computer.' },
   dashboard: { view: 'placeholder', column: 'right', title: 'Dashboard', reason: 'The dashboard’s charts and lists show on the computer.' },
   'setup-tasks': { view: 'placeholder', column: 'right', title: 'Setup tasks', reason: 'Setup tasks run once, on the computer.' },
@@ -107,6 +108,7 @@ const STRIP_GROUP: Record<ToolPanelType, number> = {
   dashboard: 4,
   'setup-tasks': 4,
   device: 1,
+  computer: 1,
 };
 
 /**

@@ -12,6 +12,8 @@ export interface ChatRendering {
   queued?: (text: string) => string | undefined;
   /** The line under a person's message that a trigger sent ("Trigger, scheduled by you on Wednesday"), or undefined. */
   fromTrigger?: (text: string, startedAt?: string) => string | undefined;
+  /** The agent's name, for what Pane says about it ("Pane told Claude there's news"). */
+  agent?: string;
   /** The Pane the chat's web links open in (LinkPopover, Settings > Links); without one they open in the system browser. */
   paneId?: string;
 }
@@ -19,12 +21,10 @@ export const ChatBlocksContext = createContext<ChatRendering>({});
 
 /**
  * The agent's photo in the chat (T-63 round 5), given by the desktop's chat tab while Profiles is
- * on: beside each reply when the chat is at least 800 px wide, else with its name at the top.
+ * on: beside each reply when the chat is at least 800 px wide.
  * `current` is the profile the tab runs now; `avatar` draws a profile ref's photo.
  */
 export interface ChatPhoto {
   current?: string;
   avatar: (ref: string, size: number) => ReactNode;
-  /** The name and ref shown at the top of a narrow chat, for the current profile. */
-  heading: ReactNode;
 }

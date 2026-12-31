@@ -7,7 +7,8 @@ import { PaneError } from '../../../shared/paneError';
 import type { PaneDaemonCaller } from '../../../shared/types/daemon';
 import type { BrowserPanelState, ToolPanel } from '../../../shared/types/panels';
 import { PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
-import { WAIT_DEFAULT_MS, type BrowserPageContents } from '../services/browser/pageDriver';
+import { watchForBlockPage } from '../services/browser/blockPage';
+import { agentOpening, WAIT_DEFAULT_MS, type BrowserPageContents } from '../services/browser/pageDriver';
 import { registerBrowserHandlers, TOUCH_HOLD_MS, type BrowserHoldSettings, type BrowserHost, type BrowserLogins, type BrowserServices, type TabDownload } from './browser';
 import { readFileSync } from 'fs';
 import type { PaneLoginUse } from '../../../shared/types/paneSecrets';
@@ -205,7 +206,9 @@ function setup(initial: ToolPanel[] = [], options: { cursors?: string[]; held?: 
     // As Chromium does: a page whose window is resized while it is captured never hears the new size.
     sizeHidden: (id, size) => {
       const page = pages.get(id);
-      if (!page || !options.mounted?.includes(id)) return;
+      // SAFETY: browserTab builds every tab's customState as a BrowserPanelState.
+      const state = tabs.find(tab => tab.id === id)?.state.customState as BrowserPanelState | undefined;
+      if (!page || !(options.mounted?.includes(id) || state?.signInPopup)) return;
       const { width, height } = size ?? { width: 1280, height: 800 };
       options.sized?.push(`${width}x${height}`);
       page.window = { width, height };
@@ -379,6 +382,27 @@ describe('browser tools: which tabs', () => {
       await call(fixture, 'snapshot', { tab: 'persons' }, caller);
       expect(await call(fixture, 'click', { tab: 'persons', ref: 'e2' }, caller)).toMatchObject({ ok: true, tab: 'persons' });
     }
+  });
+
+  it('counts what a page opens during an agent\'s call as that agent\'s, unless the person just used the page', async () => {
+    const fixture = setup([browserTab('persons', 'pane-a')]);
+    const page = fixture.pages.get('persons');
+    if (!page) throw new Error('the tab has a page');
+    const openers: Array<string | undefined> = [];
+    const answer = page.debugger.sendCommand;
+    page.debugger.sendCommand = async (method, given) => {
+      if (method === 'Runtime.evaluate') openers.push(agentOpening(page.id));
+      return answer(method, given);
+    };
+    const evaluate = async () => { openers.length = 0; await call(fixture, 'evaluate', { tab: 'persons', expression: 'open("/receipt")' }); return new Set(openers); };
+    expect(await evaluate()).toEqual(new Set(['claude-a']));
+    expect(agentOpening(page.id)).toBeUndefined();
+    const later = Date.now() + 60_000;
+    vi.spyOn(Date, 'now').mockReturnValue(later);
+    page.emit('input-event', {}, { type: 'mouseDown' });
+    vi.spyOn(Date, 'now').mockReturnValue(later + 4_500);
+    expect(await evaluate()).toEqual(new Set([undefined]));
+    vi.restoreAllMocks();
   });
 
   it('closes only the agent\'s own tabs', async () => {
@@ -649,6 +673,21 @@ describe('browser tabs: the screens that watch them', () => {
     expect((await listed(fixture))[0]).toMatchObject({ asleep: true, watching: [] });
   });
 
+  it('by default keeps a page past 15 minutes after the last screen leaves, and sleeps it at 30', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const held: string[] = [];
+    const fixture = setup([browserTab('persons', 'pane-a')], { held });
+    await fromAfar(fixture, 'persons', 'phone-1', phone);
+    await fromAfar(fixture, 'persons', 'phone-1', null);
+    await vi.advanceTimersByTimeAsync(16 * 60_000);
+    expect(held).toEqual(['persons']);
+    await vi.advanceTimersByTimeAsync(14 * 60_000 - 1);
+    expect(held).toEqual(['persons']);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(held).toEqual([]);
+  });
+
   it('counts a screen that stopped reporting as gone', async () => {
     const held: string[] = [];
     const fixture = setup([browserTab('persons', 'pane-a')], { held, holds });
@@ -851,6 +890,15 @@ describe('browser tabs: the size of a page main hosts', () => {
     };
     return { fixture, page, sized, fill, shoot };
   }
+
+  it('sizes the page of a new tab a page opened to its tab', async () => {
+    const popup = browserTab('popup', 'pane-a');
+    popup.state.customState = { currentUrl: 'https://pay.example/', signInPopup: true };
+    const sized: string[] = [];
+    const fixture = setup([popup], { sized, holds });
+    await fixture.registry.invoke('browser:watch', ['popup', 'host-window', { kind: 'desktop', onScreen: true, width: 640, height: 900 }]);
+    await vi.waitFor(() => expect(sized).toEqual(['640x900']));
+  });
 
   it('gives the page a size that came while it was being captured', async () => {
     const { page, fill, shoot } = await hosted();
@@ -1294,6 +1342,21 @@ describe('browser tabs: streaming a page to another screen', () => {
     expect(view.signIn).toBeUndefined();
   });
 
+  it('tells the agent in one line that a site refused Pane\'s browser', async () => {
+    const fixture = setup([browserTab('mine', 'pane-a', 'claude-a')], { holds });
+    const page = fixture.pages.get('mine');
+    if (!page) throw new Error('The tab has no page.');
+    Object.assign(page, { executeJavaScriptInIsolatedWorld: async (_world: number, [{ code }]: { code: string }[]) => (code.includes('document.title +')
+      ? 'Access Denied\nReference #18.1a2b3c4d\nhttps://errors.edgesuite.net/18.1a2b3c4d' : { snapshot: '', truncated: false, url: 'http://localhost:4173/', title: 'Access Denied' }) });
+    watchForBlockPage(page, () => undefined);
+    page.emit('did-navigate', {}, 'http://localhost:4173/', 403);
+    page.emit('dom-ready');
+    const refused = expect.stringMatching(/^This site refused Pane's browser\..*don't retry\.$/);
+    expect(await call(fixture, 'snapshot', {})).toMatchObject({ note: refused });
+    expect(await call(fixture, 'navigate', { url: 'http://localhost:4173/' })).toMatchObject({ note: refused });
+    expect(await call(fixture, 'open', { url: 'http://localhost:4173/' })).toMatchObject({ next: refused });
+  });
+
   it('says a tab is asleep, so the screen offers to wake it', async () => {
     const fixture = setup([browserTab('mine', 'pane-a', 'claude-a')], { held: [], holds: { ...holds, idleMs: 50 } });
     await call(fixture, 'snapshot', {});
@@ -1473,7 +1536,7 @@ describe('browser tools: filling a secret', () => {
     popup.state.customState = { currentUrl: SITE, signInPopup: true };
     const { logins, used } = savedLogins();
     const fixture = setup([browserTab('opener', 'pane-a', undefined, SITE), popup], { logins, openers: { popup: 'opener' } });
-    expect(await code(call(fixture, 'fill', { ...request, tab: 'popup' }))).toBe('ERR_BROWSER_LOGIN_POPUP');
+    await expect(call(fixture, 'fill', { ...request, tab: 'popup' })).rejects.toMatchObject({ code: 'ERR_BROWSER_LOGIN_POPUP', next: expect.stringContaining('browser_open') });
     await call(fixture, 'evaluate', { tab: 'popup', expression: '1' });
     expect(await code(call(fixture, 'fill', { ...request, tab: 'opener' }))).toBe('ERR_BROWSER_LOGIN_SCRIPTED');
     expect(used).toEqual([]);

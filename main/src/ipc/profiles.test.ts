@@ -58,6 +58,14 @@ const CALLS: Array<[string, unknown[]]> = [
   // The saved-aside plugin notice (#1740 review F-3).
   ['profiles:dismiss-recovery', ['greenfield-0.0.9-2026-11-27T00-00-00-000Z']],
   ['profiles:open-recovery', ['greenfield-0.0.9-2026-11-27T00-00-00-000Z']],
+  // The gallery.
+  ['profiles:gallery-state', []],
+  ['profiles:gallery-search', ['', 0]],
+  ['profiles:gallery-page', ['@a/b']],
+  ['profiles:gallery-preview', ['@a/b']],
+  ['profiles:gallery-accept', ['subscribe', '@a/b', 'f']],
+  ['profiles:gallery-change', ['remove', '@a/b']],
+  ['profiles:gallery-merge', ['@a/b']],
   // Sync (PR 6).
   ['profiles:sync-status', []],
   ['profiles:sync-now', []],

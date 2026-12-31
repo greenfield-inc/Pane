@@ -15,6 +15,18 @@ export function approvalListedAt(item: Pick<NotifyItem, 'createdAt' | 'revision'
   return Math.max(item.createdAt, item.revision?.at ?? 0, item.reopened?.at ?? 0);
 }
 
+/** When the agent last answered on the card: its latest version, or its latest words. Undefined while it is as it was asked. */
+function approvalUpdatedAt(item: Pick<NotifyItem, 'revision' | 'talk'>): number | undefined {
+  const said = item.talk?.filter(entry => entry.by !== undefined).at(-1)?.at;
+  return item.revision || said !== undefined ? Math.max(item.revision?.at ?? 0, said ?? 0) : undefined;
+}
+
+/** The time an open approval shows everywhere: "1h" since it was asked, or "updated 3m" once its agent updated it. The person's own comment changes nothing. */
+export function approvalTime(item: Pick<NotifyItem, 'createdAt' | 'revision' | 'talk'>, format: (at: number) => string): string {
+  const updated = approvalUpdatedAt(item);
+  return updated === undefined ? format(item.createdAt) : `updated ${format(updated).replace('Yesterday', 'yesterday')}`;
+}
+
 /** Sort comparator: the most recently listed first; by id on a tie, so same-millisecond cards never swap. */
 export function newestFirst(a: Pick<NotifyItem, 'id' | 'createdAt' | 'revision' | 'reopened'>, b: Pick<NotifyItem, 'id' | 'createdAt' | 'revision' | 'reopened'>): number {
   return approvalListedAt(b) - approvalListedAt(a) || a.id.localeCompare(b.id);

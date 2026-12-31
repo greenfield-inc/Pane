@@ -11,6 +11,7 @@
  * work the same way.
  */
 import { create } from 'zustand';
+import { inLayout } from '../components/approvals/cardWebPages';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useProfilesStore } from '../stores/profilesStore';
 import { allowPageFocus } from './pageFocusGuard';
@@ -52,7 +53,7 @@ let returnTarget: HTMLElement | null = null;
 let lastStopElement: HTMLElement | null = null;
 
 function regionOf(element: Element | null): FocusRegion | null {
-  const value = element?.closest('[data-focus-region]')?.getAttribute('data-focus-region');
+  const value = element && inLayout(element).closest('[data-focus-region]')?.getAttribute('data-focus-region');
   // SAFETY: REGIONS holds exactly the FocusRegion values, checked just before.
   return value && REGIONS.has(value) ? (value as FocusRegion) : null;
 }
@@ -136,7 +137,8 @@ function coversRect(outer: FocusStop['rect'], inner: FocusStop['rect']): boolean
     && inner.top >= outer.top - slack && inner.bottom <= outer.bottom + slack;
 }
 
-function stopElementFor(element: Element): HTMLElement | null {
+function stopElementFor(target: Element): HTMLElement | null {
+  const element = inLayout(target);
   return element.closest<HTMLElement>('[data-panel-group-id]')
     ?? element.closest<HTMLElement>('[data-focus-region="right-panel"], [data-focus-region="terminal"], [data-focus-region="approvals"]')
     ?? element.closest<HTMLElement>('[data-focus-region="sidebar"]')
@@ -198,11 +200,9 @@ function focusInside(container: HTMLElement): boolean {
 /**
  * The focused tile of the Session layout, if Sessions are shown. Focus that
  * enters any other tile selects that tile's Session, so whatever Enter or a
- * tab key moves focus to is looked for only inside this one. A Session shown
- * beside something else (an approval's origin, `data-session-inline`) is not
- * a layout tile.
+ * tab key moves focus to is looked for only inside this one.
  */
-const LAYOUT_TILE = '[data-session-tile]:not([data-session-inline])';
+const LAYOUT_TILE = '[data-session-tile]';
 
 function focusedSessionTile(): HTMLElement | null {
   return queryShown(`${LAYOUT_TILE}[data-session-focused="true"]`)[0] ?? null;
@@ -326,7 +326,7 @@ export function focusActiveTabSoon(): void {
 
 /** The approval column within `scope` that holds keyboard focus, if any. */
 export function focusedApprovalColumn(scope: Element | null): HTMLElement | null {
-  const column = document.activeElement?.closest<HTMLElement>('[data-focus-region="approvals"]') ?? null;
+  const column = document.activeElement && inLayout(document.activeElement).closest<HTMLElement>('[data-focus-region="approvals"]');
   return column && scope?.contains(column) ? column : null;
 }
 
@@ -340,8 +340,7 @@ export function approvalColumnTabCount(column: HTMLElement): number {
 
 /**
  * The tab keys (next, previous, a number) show another of the column's tabs:
- * Decide, Explainer, the references, the origin chat. Focus stays
- * in the column; if it was in the tab that went away, it lands on the tab
+ * Decide, Explainer, the references. Focus stays in the column; if it was in the tab that went away, it lands on the tab
  * just shown, so the next tab key still reaches Pane (an Explainer frame or a
  * page would keep it).
  */

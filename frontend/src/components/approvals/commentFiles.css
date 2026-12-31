@@ -1,0 +1,9 @@
+/* The files sent with a comment (CommentFiles.tsx): the comment box's chips, under the words. An approval has no
+   chat around it to give the chip's border its color, and the card is as dark as the usual one. */
+.comment-files { --chat-border:var(--color-border-hover); display:flex; flex-wrap:wrap; gap:8px; margin:6px 0 4px; }
+.comment-files .chat-attachment[data-kind] { min-height:44px; max-width:min(22rem,100%); padding-right:12px; background:var(--color-bg-primary); color:var(--color-text-primary); font-size:13px; line-height:1.4; text-align:left; animation:none; }
+.comment-files .chat-attachment-icon { color:var(--color-text-secondary); margin-left:4px; }
+.comment-files .chat-attachment-icon[data-picture] { width:32px; height:32px; margin-left:0; }
+.comment-files .chat-attachment-status { color:var(--color-text-secondary); }
+.comment-files button.chat-attachment:hover { border-color:var(--color-focus-ring); }
+.comment-files button.chat-attachment:focus-visible { outline:2px solid var(--color-focus-ring); outline-offset:-2px; }

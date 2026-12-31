@@ -7,6 +7,7 @@ import { Kbd } from './Kbd';
 import { initialActiveIndex } from './dropdownNavigation';
 import { usePortalContainer } from '../../contexts/PortalContainerContext';
 import { useGlassExit } from '../../hooks/useGlassExit';
+import { PAGE_KEPT_FOCUS_EVENT } from '../../services/pageFocusGuard';
 import { Tooltip } from './Tooltip';
 import { Check } from 'lucide-react';
 
@@ -27,6 +28,8 @@ export interface DropdownItem {
   shortcut?: string;
   /** Draws a divider above this item. */
   separatorBefore?: boolean;
+  /** A small heading above this item, for the items from here on. */
+  groupLabel?: string;
   /** Overrides the menu's `closeOnSelect` for this item. */
   closeOnSelect?: boolean;
   /**
@@ -44,8 +47,8 @@ export interface DropdownProps {
   // Items
   items: DropdownItem[];
   selectedId?: string;
-  /** How the selected item is marked: a dot (default) or a check. */
-  selectedMark?: 'dot' | 'check';
+  /** How the selected item is marked: a dot (default) or a check, at its end or before its label. */
+  selectedMark?: 'dot' | 'check' | 'check-first';
   /** A small label above the items. */
   header?: ReactNode;
   
@@ -63,6 +66,8 @@ export interface DropdownProps {
   
   // Optional footer content (e.g., settings button)
   footer?: ReactNode | ((controls: { close: () => void }) => ReactNode);
+  /** The submenu one of the items opened, as a `TerminalPopover` with `submenu`. */
+  submenu?: (controls: { close: () => void }) => ReactNode;
   /** Accessible name for a footer-only form; exposes a nonmodal dialog. */
   formLabel?: string;
   
@@ -119,6 +124,7 @@ export function Dropdown({
   contextMenu = false,
   menuLabel,
   footer,
+  submenu,
   formLabel,
   className,
   menuClassName,
@@ -273,7 +279,8 @@ export function Dropdown({
       const rect = el.getBoundingClientRect();
       const viewportHeight = window.innerHeight;
       const viewportWidth = window.innerWidth;
-      const rectKey = `${rect.top},${rect.left},${rect.width},${rect.height},${viewportWidth},${viewportHeight}`;
+      const menuWidth = contentRef.current?.offsetWidth ?? 224;
+      const rectKey = `${rect.top},${rect.left},${rect.width},${rect.height},${viewportWidth},${viewportHeight},${menuWidth}`;
       if (rectKey === lastRectKey) return;
       lastRectKey = rectKey;
 
@@ -300,7 +307,6 @@ export function Dropdown({
       // left edge, `*-right` from its right edge; either way the menu flips to
       // the side that keeps it inside the viewport (a trigger beside the window
       // controls has no room to its left).
-      const menuWidth = contentRef.current?.offsetWidth ?? 224;
       const wantsLeft = position === 'bottom-left' || position === 'top-left';
       const fitsLeftAligned = rect.left + menuWidth <= viewportWidth - 8;
       const fitsRightAligned = rect.right - menuWidth >= 8;
@@ -344,7 +350,8 @@ export function Dropdown({
     const handleClickOutside = (event: MouseEvent) => {
       if (event.target && event.target instanceof Node) {
         const inTrigger = dropdownRef.current?.contains(event.target);
-        const inContent = contentRef.current?.contains(event.target);
+        const inContent = contentRef.current?.contains(event.target)
+          || (event.target instanceof Element && event.target.closest('[data-terminal-popover-submenu]') !== null);
         if (!inTrigger && !inContent) {
           handleClose();
         }
@@ -355,10 +362,13 @@ export function Dropdown({
     const timer = setTimeout(() => {
       document.addEventListener('mousedown', handleClickOutside);
     }, 0);
+    // A press in a browser tab's page reaches only the page.
+    window.addEventListener(PAGE_KEPT_FOCUS_EVENT, handleClose);
 
     return () => {
       clearTimeout(timer);
       document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener(PAGE_KEPT_FOCUS_EVENT, handleClose);
     };
   }, [isOpen, handleClose]);
 
@@ -475,6 +485,9 @@ export function Dropdown({
                         item.trailing !== undefined && 'pr-14',
                       )}
                     >
+                      {selectedMark === 'check-first' && (
+                        <span className="flex h-4 w-4 flex-shrink-0 items-center justify-center">{isSelected && <Check className="h-3.5 w-3.5 text-interactive" aria-hidden="true" />}</span>
+                      )}
                       {item.leading ? (
                         <div className={cn('flex flex-shrink-0 items-center', item.disabled && 'opacity-50')}>{item.leading}</div>
                       ) : (Icon && (
@@ -489,7 +502,7 @@ export function Dropdown({
                         )}
                       </div>
                       {item.shortcut && <Kbd variant="inline" className="shrink-0 pl-3">{formatKeyDisplay(item.shortcut)}</Kbd>}
-                      {isSelected && selectedMark === 'check' ? (
+                      {selectedMark === 'check-first' ? null : isSelected && selectedMark === 'check' ? (
                         <div className="flex items-center justify-center w-5 h-5 flex-shrink-0">
                           <Check className="w-3.5 h-3.5 text-interactive" aria-hidden="true" />
                         </div>
@@ -508,6 +521,7 @@ export function Dropdown({
                     ) : separateVariants && index > 0 && items[index - 1].variant !== item.variant && (
                       <div className="h-2" />
                     )}
+                    {item.groupLabel && <div role="presentation" className="px-2.5 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.04em] text-text-tertiary">{item.groupLabel}</div>}
 
                     {item.trailing !== undefined ? (
                       <div className="group/item relative">
@@ -529,6 +543,7 @@ export function Dropdown({
                   {footer instanceof Function ? footer({ close: handleClose }) : footer}
                 </>
               )}
+              {!menu.closing && submenu?.({ close: handleClose })}
             </div>
         </div>,
         portalContainer ?? document.body

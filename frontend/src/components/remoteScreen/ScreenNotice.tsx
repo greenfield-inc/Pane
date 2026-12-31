@@ -4,8 +4,8 @@ import type { RemoteScreenNoticeState } from '../../../../shared/types/remoteScr
 import { watchTheme } from '../notify/NotifyWindow';
 
 /**
- * The window at the top right of this Mac while a phone shows its screen (screen.html): first the
- * two macOS switches with Turn on, then "<phone> is using this Mac" with Stop for as long as it does.
+ * The window at the top right of this Mac while a phone or the person's other computer shows its screen (screen.html): first the
+ * two macOS switches with Turn on, then "<device> is using this Mac" with Stop for as long as it does.
  */
 export function ScreenNotice() {
   const [state, setState] = useState<RemoteScreenNoticeState | null>(null);
@@ -41,14 +41,14 @@ export function ScreenNotice() {
   return (
     <div className="p-3">
       <div data-testid="screen-setup" className="rounded-2xl bg-surface-primary p-4 shadow-modal ring-1 ring-border-secondary">
-        <div className="text-[15px] font-semibold text-text-primary">Open this Mac from your phone</div>
+        <div className="text-[15px] font-semibold text-text-primary">Open this Mac’s screen on another device</div>
         <p className="mt-1 text-[12.5px] leading-snug text-text-tertiary">
-          {state.phone} is asking. macOS asks you to turn on two things for Pane, once. Only your own phones linked with Full access can use it.
+          {state.phone} is asking. macOS asks you to turn on two things for Pane, once. Only your own phones and computers linked with Full access can use it.
         </p>
         <div className="mt-3 divide-y divide-border-secondary rounded-xl ring-1 ring-border-secondary">
-          <Row icon={<Monitor className="h-4 w-4" />} title="Screen Recording" detail="Shows this screen on your phone"
+          <Row icon={<Monitor className="h-4 w-4" />} title="Screen Recording" detail="Shows this screen there"
             on={state.permissions.screenRecording} onTurnOn={() => act?.('screenRecording')} testID="screen-setup-recording" />
-          <Row icon={<MousePointer2 className="h-4 w-4" />} title="Accessibility" detail="Lets your phone click and type"
+          <Row icon={<MousePointer2 className="h-4 w-4" />} title="Accessibility" detail="Lets you click and type from there"
             on={state.permissions.accessibility} onTurnOn={() => act?.('accessibility')} testID="screen-setup-accessibility" />
         </div>
       </div>

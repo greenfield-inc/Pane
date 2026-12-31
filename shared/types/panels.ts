@@ -1,3 +1,4 @@
+import { isAccountId, type AccountId } from './agentAccounts';
 import type { ChatPanelState } from './chatTab';
 import type { CustomCommandResume } from './customCommandResume';
 import type { DiffScope } from './gitDiff';
@@ -26,7 +27,7 @@ export interface ToolPanel {
 }
 
 /** `chat`: an agent tab that runs Claude or Codex over ACP, with no terminal (see chatTab.ts). */
-export type ToolPanelType = 'terminal' | 'chat' | 'diff' | 'explorer' | 'editor' | 'logs' | 'dashboard' | 'setup-tasks' | 'browser' | 'notes' | 'device';
+export type ToolPanelType = 'terminal' | 'chat' | 'diff' | 'explorer' | 'editor' | 'logs' | 'dashboard' | 'setup-tasks' | 'browser' | 'notes' | 'device' | 'computer';
 
 export interface ToolPanelState {
   isActive: boolean;
@@ -148,6 +149,8 @@ export interface TerminalPausedMark {
   arriving?: boolean;
   /** `move` only: the agent was mid-turn when Stop now interrupted it. */
   interrupted?: boolean;
+  /** `move` only: the pause a terminal tab had before, put back when the move's hold ends here. */
+  before?: TerminalPausedMark;
 }
 
 /** The pause mark of a terminal tab, if Pause stopped it. */
@@ -212,6 +215,14 @@ export function commandOf(panel: Pick<ToolPanel, 'type' | 'state'>): TerminalCom
   return (panel.state.customState as TerminalPanelState | undefined)?.command;
 }
 
+/** The account a sign-in tab signs in to; undefined for every other tab. */
+export function accountSignInOf(panel: Pick<ToolPanel, 'type' | 'state'>): AccountId | undefined {
+  if (panel.type !== 'terminal') return undefined;
+  // SAFETY: a terminal panel's custom state is the TerminalPanelState contract.
+  const id = (panel.state.customState as TerminalPanelState | undefined)?.accountSignIn;
+  return id && isAccountId(id) ? id : undefined;
+}
+
 /** A running command may have no reliable executable name. */
 export type TerminalCloseCheck = { state: 'idle' | 'unknown' } | { state: 'running'; names: string[] };
 
@@ -263,6 +274,8 @@ export interface TerminalPanelState {
   wasInterrupted?: boolean;          // Whether this terminal was active when app shutdown occurred
   /** The tab runs this one command instead of an interactive shell (`runpane run`). Host-owned. */
   command?: TerminalCommand;
+  /** The tab's command signs in to this account (AccountId), so it runs on that account's folder. Host-owned. */
+  accountSignIn?: string;
   /** Set by Pause and cleared only by an explicit resume; while set, nothing starts this tab. Host-owned. */
   paused?: TerminalPausedMark;
   updateResumeHold?: string;         // Update operation that stopped the panel; released by explicit resume, or when the panel starts after that update ended.
@@ -287,6 +300,8 @@ export interface TerminalPanelState {
   agentSessionId?: string;           // Agent-generated session ID for resuming conversations
   /** Latest `runpane report` from this panel's agent. */
   agentReport?: TerminalAgentReport;
+  /** When the first message after a done report was sent to this panel's agent. */
+  askedAt?: string;
   /**
    * The conversation the tab's Claude last reported from its SessionStart hook (`runpane panels conversation`,
    * D-269), and the launch it reported from. Pane is sure of it only while that launch is the one running.
@@ -462,6 +477,8 @@ export interface SetupTasksPanelState {
 export interface BrowserPanelState {
   currentUrl?: string;
   isPopup?: boolean;
+  /** The page whose link opened this tab (Electron's Referrer), sent as the referrer when the tab loads `to`; gone once it has. */
+  openedFrom?: { url: string; policy: 'default' | 'unsafe-url' | 'no-referrer-when-downgrade' | 'no-referrer' | 'origin' | 'strict-origin-when-cross-origin' | 'same-origin' | 'strict-origin'; to: string };
   /** Set when an agent reopens this page (runpane panels open); the tab reloads to show the latest file. */
   reopenedAt?: string;
   reopenedWithFocus?: boolean;
@@ -482,10 +499,11 @@ export interface BrowserPanelState {
    */
   agentUse?: 'used' | 'typed';
   /**
-   * The tab is a sign-in popup another tab opened while nobody saw it on this computer (another
-   * screen streamed the opener, or the host has no window). Its page lives only on the host, still
-   * linked to its opener, so every screen streams it, the host's own window included, and the tab
-   * closes when the popup does. Only main writes it.
+   * The tab holds a page another tab opened and stays linked to: a sign-in popup nobody would see as
+   * a window on this computer (another screen streamed the opener, or the host has no window), a new
+   * tab a form was sent to, or one opened blank. Its page lives only on the host, so every screen
+   * streams it, the host's own window included, and the tab closes when the page does. Only main writes it,
+   * and it lasts only as long as that page: a restart or a move makes it an ordinary tab.
    */
   signInPopup?: true;
 }
@@ -512,12 +530,14 @@ export interface ToolPanelMetadata {
    * as tabs). Ignored once the panel is in the stored layout.
    */
   openPlacement?: PanelOpenPlacement;
+  /** When the host last asked for this tab beside the conversation. A desktop that comes to the Session or Pane later shows it then. */
+  shownAt?: string;
   /**
    * The login of the teammate whose request created this panel. Its processes
    * start without secret variables, also after a respawn or restart.
    */
   teammate?: string;
-  /** The tab this one takes over from (Switch to chat), so it opens in that tab's slot. */
+  /** The tab this one takes over from: Switch to chat, which opens it in that tab's slot, or a handoff to another Pane. */
   replacesPanelId?: string;
   /**
    * Who opened this tab through runpane (`panels open`, `panels create`, `agents start`,
@@ -538,7 +558,8 @@ export type PanelOpenPlacement = 'split' | 'tab';
 
 /**
  * Payload of `panel:activeChanged`: the host or an agent asks clients to bring
- * a tab forward. Only clients already showing `sessionId` follow it; a client's
+ * a tab forward. Clients already showing `sessionId` follow it at once, the others
+ * by the tab's `shownAt` when they next show it (`split` only); a client's
  * own tab click never produces one. `placement` is set when `runpane panels
  * open` opens or reopens the tab.
  */
@@ -632,12 +653,15 @@ interface PanelCapabilityRegistry {
   browser: PanelCapabilities;
   notes: PanelCapabilities;
   device: PanelCapabilities;
+  computer: PanelCapabilities;
 }
 
 // Panel Registry - Currently only terminal is implemented
 export const PANEL_CAPABILITIES: PanelCapabilityRegistry = {
   /** A phone simulator or emulator's live screen (docs/DEVICES.md); one per platform per Pane. */
   device: { canEmit: [], canConsume: [], singleton: false, canAppearInProjects: true, canAppearInWorktrees: true },
+  /** Another computer's screen (docs/REMOTE_SCREEN.md), opened from a Session's plus menu. */
+  computer: { canEmit: [], canConsume: [], singleton: false, canAppearInProjects: true, canAppearInWorktrees: true },
   notes: { canEmit: [], canConsume: [], singleton: true, canAppearInProjects: true, canAppearInWorktrees: true },
   terminal: {
     canEmit: ['terminal:exit'],
@@ -754,6 +778,8 @@ export interface SessionPanelLayout {
   focusedGroupId?: string;
   /** Id of the group that is zoomed (fills the stage); null/undefined when not zoomed. */
   zoomedGroupId?: string | null;
+  /** The newest `ToolPanelMetadata.shownAt` this layout has followed, by the host's clock. */
+  shownAt?: string;
 }
 
 const panelGroupSchema: BoundarySchema<PanelGroupNode> = boundary.object({
@@ -790,6 +816,7 @@ const sessionPanelLayoutSchema: BoundarySchema<SessionPanelLayout> = boundary.ob
   root: panelLayoutNodeSchema,
   focusedGroupId: boundary.optional(boundary.string),
   zoomedGroupId: boundary.optional(boundary.nullable(boundary.string)),
+  shownAt: boundary.optional(boundary.string),
 });
 
 /** Returns null for anything that is not a version 1 layout tree. */

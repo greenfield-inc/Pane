@@ -34,6 +34,7 @@ if (params.has('several')) {
     { title: 'When does a key expire?', choices: [{ label: 'After a day', recommended: true }, { label: 'Never' }] },
   ];
 }
+if (params.has('comments')) Object.assign(item, { title: 'Merge it?', choices: [{ label: 'Merge' }, { label: 'Wait' }], takesComments: true });
 const snapshot: NotifySnapshot = {
   settings: DEFAULT_NOTIFY_SETTINGS, items: [item], queue: [item.id], hidden: [], strip: null, stripSurface: null, pausedUntil: null,
   shortcutRegistered: true, showOutsideSupported: true, firstRun: false, instructionFiles: [], cardsOn: { kind: 'any' }, thisMachine: null,

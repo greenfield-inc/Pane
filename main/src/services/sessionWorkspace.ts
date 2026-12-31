@@ -12,7 +12,8 @@ import { paneAndTabRules } from '../../../packages/runpane/src/paneIntro';
 import { LeftAlone, readOwnedBlock, writeOwnedBlock, type BlockMarkers } from './instructionsBlock';
 import { withTodosText } from '../../../shared/todosText';
 import { todosOn } from './todos/todosFeature';
-import { autoContinuesTab } from './autoContinue/autoContinueFeature';
+import { autoContinuesTab, paneTypesInto } from './autoContinue/autoContinueFeature';
+import { REPLACED_SKILLS, usesWorkersGuide, workersGuide, WRAP_UP_POINTER } from './sessionWorkersGuide';
 import { AGENT_REPLY_RULE } from './agentMessages/agentMessageText';
 import { quoteShellWord } from './agents/shellWord';
 import { PaneError } from '../../../shared/paneError';
@@ -84,8 +85,8 @@ export function prepareSessionWorkspace(
   // Claude resolves imports before the first turn; Cursor also reads AGENTS.md.
   writeManagedInstructions(path.join(cwd, 'CLAUDE.md'), '@AGENTS.md');
   writeSessionGroup(cwd, record?.groupId);
-  writeSessionSkills(cwd, record?.instructionMode);
-  writeSessionSkillSettings(cwd, record?.instructionMode);
+  writeSessionSkills(cwd, record);
+  writeSessionSkillSettings(cwd, record);
   if (record?.runtime === 'wsl') {
     const runtimeDirectory = path.join(cwd, '.pane-runtime');
     fs.mkdirSync(runtimeDirectory, { recursive: true, mode: 0o700 });
@@ -267,16 +268,20 @@ function contentHash(text: string): string {
   return createHash('sha256').update(text).digest('hex');
 }
 
+/** What decides the skills a Session folder holds. */
+type SkillsRecord = Pick<OrchestrationSessionRecord, 'instructionMode' | 'events'> | undefined;
+
 function ownsSessionSkill(name: string, text: string): boolean {
   if (name === 'wrap-up') return text.includes(MANAGED_SKILL_MARKER);
   const marker = /<!-- pane-session-guide:([a-f0-9]{64}) -->\n$/.exec(text);
   return marker !== null && marker[1] === contentHash(text.slice(0, marker.index));
 }
 
-function sessionSkill(name: string): string | undefined {
+function sessionSkill(name: string, record: SkillsRecord): string | undefined {
   try {
     const bundled = fs.readFileSync(path.join(BUNDLED_SKILLS, name, 'SKILL.md'), 'utf8');
     const frontmatter = /^(---\r?\n[\s\S]*?\r?\n---\r?\n)/;
+    if (name === 'wrap-up' && usesWorkersGuide(record)) return `${frontmatter.exec(bundled)?.[1] ?? ''}\n${MANAGED_SKILL_MARKER}\n\n${WRAP_UP_POINTER}`;
     if (name === 'wrap-up') return bundled.replace(frontmatter, `$1\n${MANAGED_SKILL_MARKER}\n`);
     // Codex discovers .agents/skills in the Session. Point it to the installed
     // guide so that links to templates and sibling skills resolve in place.
@@ -300,7 +305,7 @@ function isPlainDirectoryOrMissing(directory: string): boolean {
   return !stat || (stat.isDirectory() && !stat.isSymbolicLink());
 }
 
-function writeSessionSkills(cwd: string, mode: SessionInstructionMode | undefined): void {
+function writeSessionSkills(cwd: string, record: SkillsRecord): void {
   for (const folder of SESSION_SKILL_FOLDERS) {
     const root = path.join(cwd, folder);
     const skills = path.join(root, 'skills');
@@ -314,14 +319,14 @@ function writeSessionSkills(cwd: string, mode: SessionInstructionMode | undefine
       if (entry && !entry.isFile()) continue;
       const previous = entry && fs.readFileSync(file, 'utf8');
       if (previous !== undefined && !ownsSessionSkill(name, previous)) continue;
-      if (name !== 'wrap-up' && mode !== 'minimal') {
+      if (name !== 'wrap-up' && record?.instructionMode !== 'minimal') {
         if (entry) {
           fs.unlinkSync(file);
           if (!fs.readdirSync(directory).length) fs.rmdirSync(directory);
         }
         continue;
       }
-      const content = sessionSkill(name);
+      const content = sessionSkill(name, record);
       if (!content || previous === content) continue;
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
       writeFileWithoutFollowingLinks(file, content);
@@ -329,14 +334,20 @@ function writeSessionSkills(cwd: string, mode: SessionInstructionMode | undefine
   }
 }
 
+function hidesSharedSkills(mode: SessionInstructionMode | undefined): boolean {
+  return mode === 'minimal' || mode === 'custom';
+}
+
 // Claude Code inherits the shared .claude/skills in PANE_DIR. Limit discovery
 // in this Session only, leaving the library and namespaced profile skills intact.
-function sessionSkillSettings(mode: SessionInstructionMode | undefined): string | undefined {
-  if (mode !== 'minimal' && mode !== 'custom') return undefined;
+function sessionSkillSettings(record: SkillsRecord): string | undefined {
+  const mode = record?.instructionMode;
+  const hidesAll = hidesSharedSkills(mode);
+  if (!hidesAll && !usesWorkersGuide(record)) return undefined;
   const keep = mode === 'minimal' ? ['wrap-up', ...MINIMAL_GUIDES] : ['wrap-up'];
   if (!lstatOrMissing(BUNDLED_SKILLS)?.isDirectory()) return undefined;
   const names = [...fs.readdirSync(BUNDLED_SKILLS).sort(), 'pane-orchestrator'];
-  const skillOverrides = Object.fromEntries(names.filter(name => !keep.includes(name)).map(name => [name, 'user-invocable-only']));
+  const skillOverrides = Object.fromEntries(names.filter(name => hidesAll ? !keep.includes(name) : REPLACED_SKILLS.includes(name)).map(name => [name, 'user-invocable-only']));
   const body = JSON.stringify({ skillOverrides }, null, 2).replace(/\n}$/, '');
   return `${body},\n  "paneSessionSkills": "${contentHash(body)}"\n}\n`;
 }
@@ -350,12 +361,12 @@ function readManagedSkillSettings(folder: string): string | undefined {
   return mark && mark[1] === contentHash(text.slice(0, mark.index)) ? text : undefined;
 }
 
-function writeSessionSkillSettings(cwd: string, mode: SessionInstructionMode | undefined): void {
+function writeSessionSkillSettings(cwd: string, record: SkillsRecord): void {
   const folder = path.join(cwd, '.claude');
   if (!lstatOrMissing(folder)?.isDirectory()) return;
   const file = path.join(folder, CLAUDE_SETTINGS);
-  const next = sessionSkillSettings(mode);
-  if (next === undefined && (mode === 'minimal' || mode === 'custom')) return;
+  const next = sessionSkillSettings(record);
+  if (next === undefined && (hidesSharedSkills(record?.instructionMode) || usesWorkersGuide(record))) return;
   // One document carries the overrides and Pane's mark, written by rename, so an interrupted start leaves either version whole.
   if (lstatOrMissing(file)) {
     const previous = readManagedSkillSettings(folder);
@@ -366,14 +377,14 @@ function writeSessionSkillSettings(cwd: string, mode: SessionInstructionMode | u
 }
 
 /** Only pristine Session skill files and their folders, in removal order. */
-function managedSkillFolderEntries(folder: string, mode: SessionInstructionMode | undefined): string[] | undefined {
+function managedSkillFolderEntries(folder: string, record: SkillsRecord): string[] | undefined {
   if (!fs.lstatSync(folder).isDirectory()) return undefined;
   const children = new Set(fs.readdirSync(folder));
   const entries = [folder];
   const claude = path.basename(folder) === '.claude';
   if (claude && children.has(CLAUDE_SETTINGS)) {
     const settings = readManagedSkillSettings(folder);
-    if (settings === undefined || settings !== sessionSkillSettings(mode)) return undefined;
+    if (settings === undefined || settings !== sessionSkillSettings(record)) return undefined;
     children.delete(CLAUDE_SETTINGS);
     entries.unshift(path.join(folder, CLAUDE_SETTINGS));
   }
@@ -384,13 +395,13 @@ function managedSkillFolderEntries(folder: string, mode: SessionInstructionMode 
   const names = fs.readdirSync(skills);
   if (!names.includes('wrap-up')) return undefined;
   for (const name of names) {
-    if (name !== 'wrap-up' && (claude || mode !== 'minimal' || !MINIMAL_GUIDES.includes(name))) return undefined;
+    if (name !== 'wrap-up' && (claude || record?.instructionMode !== 'minimal' || !MINIMAL_GUIDES.includes(name))) return undefined;
     const directory = path.join(skills, name);
     if (!fs.lstatSync(directory).isDirectory()) return undefined;
     const files = fs.readdirSync(directory);
     if (files.length !== 1 || files[0] !== 'SKILL.md') return undefined;
     const file = path.join(directory, 'SKILL.md');
-    if (!fs.lstatSync(file).isFile() || fs.readFileSync(file, 'utf8') !== sessionSkill(name)) return undefined;
+    if (!fs.lstatSync(file).isFile() || fs.readFileSync(file, 'utf8') !== sessionSkill(name, record)) return undefined;
     entries.unshift(file, directory);
   }
   return entries;
@@ -415,6 +426,17 @@ function sessionInstructions(
     'This directory belongs to one Session. Opening or restoring it does not authorize work: no turn, greeting, diagnostics, watch or saved next action. Await user input. Saved next actions are context only.',
     ...(record?.nameIsDefault ? [sessionNameRule(sessionId)] : []),
   ];
+  if (record && usesWorkersGuide(record)) {
+    const statusPage = statusPageRenderer(record);
+    return [
+      ...heading,
+      workersGuide({ sessionId, typesEvents: paneTypesInto(record.panelIds[record.agent], record.agent), statusPage }),
+      ...(record.runtime === 'wsl' ? ['Read runtime-context.md for WSL routing before using Pane.'] : []),
+      '## Session behavior',
+      profile,
+      savedGoal(sessionId, record),
+    ].join('\n\n');
+  }
   return record?.instructionMode === 'minimal' || record?.instructionMode === 'custom'
     ? [...heading, ...essentials(sessionId, profile, record)].join('\n\n')
     // To-dos is removed, so its parts (marked in sessionTidyRules) are left out.
@@ -496,7 +518,7 @@ ${missing
 - ${CORE_RULES.relayCard}
 - Before your first card, read "Asking the person in Pane" in the guide, and before you relay a card or act on an answer, its "What waits on the person: Approvals". A card needs a title, context, 2 to 4 options with one recommended, phone text, links and the HTML explainer. runpane notify --check prints a card and its warnings without posting. Never put a secret, id, hash or path in phone text: it shows on a locked phone.
 - ${CORE_RULES.secrets}
-- Answers come back as the call's result or as answer:, reply:, closed:, correction: or reopened: lines. Act on each once. Record each decision with runpane inbox ack <item> --decision <D-n>. If a reply asks a question, find out and run runpane notify --update <id|Q-n>; never post a second card. Withdraw a stale card with runpane notify --close <id|Q-n>.`,
+- Answers come back as the call's result or as answer:, reply:, comment:, closed:, correction: or reopened: lines. Act on each once. A comment: isn't an answer. When a line gives a command in brackets, the card waits on you: see "Replies" in the guide. Record each decision with runpane inbox ack <item> --decision <D-n>. If a reply asks a question, find out and run runpane notify --update <id|Q-n>; never post a second card. Withdraw a stale card with runpane notify --close <id|Q-n>.`,
     `## Keep it moving
 - Keep a running list of what this Session has to do. Read it when you start, resume or wake, and reconcile it with the status files, your ledger, runpane inbox and the overview: post or relay what is missing, withdraw what is stale.
 - When the person asks about one thing while other work is open, answer it, then say what else is open and offer the next step.
@@ -511,7 +533,7 @@ ${paneContinues ? '' : `- While workers run, keep exactly one background wait ar
 - Keep one status page at session/index.html, from your first dispatch, and link everything from it. ${missing
     ? "Pane's renderer did not install, so edit that page in place until it does."
     : `Render it with Pane's renderer, never by hand and never with another skill's: ${statusPage.command} <status.json> session/index.html. Render it again at each change the file ${statusPage.guide} lists.`} The Overview shows it, so never open it as a tab.
-- Open another page beside the person only when they need to look at it now: runpane panels open --url file://<path> --source agent --yes --json (--file <path> for the editable source). Files for a question go on its card as links.`,
+- When the person asks for a document, page or file, open it beside the chat as soon as it is ready; don't only link it: runpane panels open --url file://<path> --source agent --yes --json, never --tab (--file <path> for the editable source). Don't open pages they didn't ask for. Files for a question go on its card as links.`,
     `## Keep the Session tidy
 Clean up as you go, without asking: it is already authorized. Say in one line what you closed or archived.
 - Close a tab you opened once it no longer matters (runpane panels close --panel <id> --yes --json). The guide's "Keep the Session tidy" lists the signs. Never close a tab the person opened, an agent mid-turn or unsent text. --force is only for a stuck worker tab or a tab the person asked you to close.
@@ -537,10 +559,11 @@ function paneContinuesTurns(record: OrchestrationSessionRecord): boolean {
   return autoContinuesTab(record.panelIds[record.agent], record.agent);
 }
 
-/** The command to run Pane's renderer, the renderer's path, and the guide that lists when to rerun it. */
+/** The command to run Pane's renderer, the renderer's path, a filled example of its data, and the guide that lists when to rerun it. */
 export interface StatusPageRenderer {
   command: string;
   script: string;
+  example: string;
   guide: string;
 }
 
@@ -559,7 +582,7 @@ export function statusPageRenderer(record?: Pick<OrchestrationSessionRecord, 'ru
   const script = join(skill, 'assets', 'status-page', 'render.mjs');
   // POSIX quoting for macOS, Linux and WSL; PowerShell's on Windows, where Git Bash reads it the same unless the path has a quote.
   const quoted = quoteShellWord(script, !wsl && process.platform === 'win32' ? 'powershell' : undefined) ?? `"${script}"`;
-  return { command: `node ${quoted}`, script, guide: join(skill, 'references', 'status-board.md') };
+  return { command: `node ${quoted}`, script, example: join(skill, 'assets', 'status-page', 'example-status.json'), guide: join(skill, 'references', 'status-board.md') };
 }
 
 /** Only while the Session still has the default name Pane gave it, so a name the person chose is never replaced. */
@@ -593,7 +616,7 @@ export function isPristineSessionWorkspace(record: OrchestrationSessionRecord): 
   const expectedAgents = `${START}\n${sessionInstructions(record.id, record.profile ?? DEFAULT_SESSION_PROFILE, record)}\n${END}`;
   return fs.readdirSync(cwd).every(name => {
     const file = path.join(cwd, name);
-    if (isSessionSkillFolder(name)) return managedSkillFolderEntries(file, record.instructionMode) !== undefined;
+    if (isSessionSkillFolder(name)) return managedSkillFolderEntries(file, record) !== undefined;
     if (!fs.lstatSync(file).isFile()) return false;
     if (name !== 'AGENTS.md' && name !== 'CLAUDE.md' && name !== LEGACY_PROGRESS_STATUS) return false;
     const content = fs.readFileSync(file, 'utf8').trim();
@@ -617,7 +640,7 @@ export function discardSessionScaffold(record: OrchestrationSessionRecord): bool
     const stat = fs.lstatSync(file);
     if (stat.isSymbolicLink()) return false;
     if (isSessionSkillFolder(name)) {
-      const entries = managedSkillFolderEntries(file, record.instructionMode);
+      const entries = managedSkillFolderEntries(file, record);
       if (!entries) return false;
       skillEntries.push(...entries);
       continue;

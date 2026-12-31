@@ -149,7 +149,7 @@ function receiver(f, options = {}) {
   const paneDir = options.paneDir ?? f.env.PANE_DIR;
   fs.writeFileSync(config, JSON.stringify({ paneDir, log, ready, repoPath: options.repoPath ?? f.root,
     createError: options.createError, reposError: options.reposError, ownedPane: options.ownedPane,
-    sender: options.sender, screenText: options.screenText, receiverResumeId: options.receiverResumeId,
+    sender: options.sender, projectLimit: options.projectLimit, screenText: options.screenText, receiverResumeId: options.receiverResumeId,
     blocked: options.blocked, notReady: options.notReady, extraPanels: options.extraPanels, features: options.features, item: options.item ?? { ok: true, sessionId: 'test-pane', panelId: 'test-panel', initialInput:{delivered:true,submitted:true,inputBytes:20,verifiedSubmitted:true,delivery:{state:'taken',evidence:'transcript'}} } }));
   const child = spawn(process.execPath, [path.join(__dirname, 'fixtures', 'runpane-handoff-daemon.cjs'),
     path.join(dist, 'daemonClient.js'), config], { env: f.env, stdio: 'ignore' });
@@ -181,23 +181,24 @@ test('receiver starts at immutable sender commit and uses selected local Pane di
 
 test('a handoff on this machine from inside a Pane opens the receiver as a tab in that Pane, not a new Pane', (t) => {
   const f=fixture(t); fs.writeFileSync(path.join(f.root,'note.md'),filled());
-  const calls=receiver(f); f.env.PANE_SESSION_ID='sender-pane';
+  const calls=receiver(f); f.env.PANE_SESSION_ID='sender-pane'; f.env.PANE_PANEL_ID='sender-panel';
   const result=f.run();
   assert.equal(result.status,0,result.stderr);
   assert.equal(calls().some(a=>a.channel==='runpane:panes:create'),false);
   const tab=calls().find(a=>a.channel==='runpane:panels:create');
   assert.equal(tab.args[0].paneId,'sender-pane');
+  assert.equal(tab.args[0].replacesPanelId,'sender-panel','the new tab takes over the sender\'s worker name');
   assert.match(tab.args[0].tool.initialInput,/^Read the handoff note at .* and continue the work it describes/);
   assert.equal(JSON.parse(result.stdout).receiver.route,'tab');
 });
 
 test('a handoff from a Pane that does not own this checkout gets its own Pane and says why', (t) => {
   const f=fixture(t); fs.writeFileSync(path.join(f.root,'note.md'),filled());
-  const calls=receiver(f,{ownedPane:{id:'sender-pane',worktreePath:path.join(os.tmpdir())}}); f.env.PANE_SESSION_ID='sender-pane';
+  const calls=receiver(f,{ownedPane:{id:'sender-pane',worktreePath:path.join(os.tmpdir())}}); f.env.PANE_SESSION_ID='sender-pane'; f.env.PANE_PANEL_ID='sender-panel';
   const result=f.run();
   assert.equal(result.status,0,result.stderr);
   assert.equal(calls().some(a=>a.channel==='runpane:panels:create'),false);
-  assert.ok(calls().some(a=>a.channel==='runpane:panes:create'));
+  assert.equal(calls().find(a=>a.channel==='runpane:panes:create').args[0].panes[0].replacesPanelId,'sender-panel','the new Pane takes over the sender\'s worker name');
   const out=JSON.parse(result.stdout); assert.equal(out.receiver.route,'new-pane'); assert.match(out.receiver.reason,/does not own .* so the receiver gets its own new Pane/);
 });
 
@@ -829,7 +830,8 @@ const runToRemote = (f, ...args) => spawnSync(process.execPath, [cli, 'handoff',
 
 test('a handoff to another machine copies the sender\'s session into its store and resumes the same id there', (t) => {
   const f = fixture(t); fs.writeFileSync(path.join(f.root, 'note.md'), filled());
-  receiver(f, { sender: { agentType: 'claude', resumeId: SENDER, resumeSource: 'agent' } });
+  const projectLimit = { group: 'Client', projects: [{ key: 'example.invalid/acme/app', name: 'app' }], panes: [] };
+  receiver(f, { projectLimit, sender: { agentType: 'claude', resumeId: SENDER, resumeSource: 'agent' } });
   const claude = claudeSession(f);
   const remote = remoteMachine(f, { screenText: `● Done.\n  ${LAST} now.` });
   const result = runToRemote(f);
@@ -841,7 +843,9 @@ test('a handoff to another machine copies the sender\'s session into its store a
   const copy = path.join(remote.home, '.claude', 'projects', 'C--work-app', `${SENDER}.jsonl`);
   assert.deepEqual(fs.readFileSync(copy), fs.readFileSync(claude.transcript));
   assert.deepEqual(claude.calls(), [], 'nothing is forked when the session moves to another machine');
-  const create = remote.calls().find(c => c.channel === 'runpane:panes:create').args[0].panes[0];
+  const request = remote.calls().find(c => c.channel === 'runpane:panes:create').args[0];
+  assert.deepEqual(request.projectLimit, projectLimit, 'the other machine is told which projects the sender\'s group keeps it to');
+  const create = request.panes[0];
   assert.equal(create.resume, SENDER);
   assert.equal(create.tool.initialInput, undefined);
   const moved = remote.calls().find(c => c.channel === 'runpane:panels:submit').args[0];

@@ -6,10 +6,13 @@ import path from 'path';
 import { pathToFileURL } from 'url';
 import type { ConfigManager } from '../configManager';
 import type { AppConfig } from '../../types/config';
+import { approvalHolder } from '../../../../shared/approvalStatus';
+import { agentTrouble, readWithoutReply, troubleWords } from '../../../../shared/approvalTalk';
 import {
   countsAsWaiting,
   DEFAULT_NOTIFY_SETTINGS,
   isTabLink,
+  type NotifyAgentState,
   type NotifyCaller,
   type NotifyCommand,
   type NotifyInstructionsFile,
@@ -29,6 +32,7 @@ import {
   type NotifyTodoLink,
 } from '../../../../shared/types/notify';
 import { htmlPagePath, type CardFields } from './cardCheck';
+import type { QuestionEvent } from '../../daemon/mobilePushSender';
 import { type NotifyQueueEnvironment, NotifyQueue, type MoveStayed } from './notifyQueue';
 import { PaneError, paneErrorText, reasonOf } from '../../../../shared/paneError';
 import { teammateSecretRefusal } from '../../../../shared/types/paneSecrets';
@@ -41,6 +45,7 @@ import type { ApprovalStore } from '../approvals/approvalStore';
 import type { JsonStoreImportOutcome } from '../../database/jsonStoreImport';
 import type { SessionInboxEnded } from '../sessionInbox';
 import { workerCard } from './workerContext';
+import { keepingPictures } from './choicePictures';
 import { agentConfig } from '../../../../shared/agents';
 import { todosEnabled } from '../todos/todosFeature';
 
@@ -89,12 +94,14 @@ export interface NotifyServiceDependencies {
   startLease?: (item: NotifyItem, machineId: string | null) => Promise<NotifyLeaseGranted>;
   /** Reads a saved machine's state again, after it refused or missed a command. */
   refreshMachine: (machineId: string) => Promise<void>;
-  /** The phone alert: sent about 90 s after a question starts ringing if it's still waiting, cleared when it stops (D-144). */
-  onQuestion?: (event: { item: NotifyItem; open: boolean }) => void;
+  /** The phone alert: a question started ringing, or stopped. */
+  onQuestion?: (event: QuestionEvent) => void;
   /** WSL distros Pane runs agents in (its WSL projects'), whose homes get the instructions too. */
   wslDistros?: () => string[];
   /** The Session a Pane (and tab) works in; Approvals files each item under it. */
   sessionOf?: (paneId: string, panelId?: string) => NotifySession | undefined;
+  /** The named profile a tab runs, if any. */
+  profileOf?: (panelId: string) => string | undefined;
   /** The project a Pane belongs to. */
   projectOf?: (paneId: string) => string | undefined;
   /** A Session's name and state, archived too; undefined once it's gone. */
@@ -127,6 +134,11 @@ export interface NotifyServiceDependencies {
   onAskersChanged?: (listener: () => void) => () => void;
   /** Types into an asker's tab once an agent is at its prompt; outcomes as NotifyQueueEnvironment's. */
   typeIntoTab?: NotifyQueueEnvironment['typeIntoTab'];
+  takesEvents?: NotifyQueueEnvironment['takesEvents'];
+  answerCollected?: NotifyQueueEnvironment['answerCollected'];
+  eventUnread?: NotifyQueueEnvironment['eventUnread'];
+  /** What the agent in a tab is doing; undefined where Pane can't see it. */
+  agentState?: (panelId: string) => Promise<NotifyAgentState | undefined>;
   /** Seconds since the person last used this computer; Infinity while its screen is locked. Absent: in use. */
   idleSeconds?: () => number;
   /**
@@ -148,15 +160,11 @@ export interface NotifyServiceDependencies {
 const IN_USE_SECONDS = 120;
 /** How often Pane re-reads that, while it matters (`inUseMatters`). */
 const IN_USE_POLL_MS = 5_000;
+/** How often Pane re-reads what an agent is doing while the person waits on its words. */
+const READERS_POLL_MS = 2_000;
 const SWEEP_MS = 60_000;
 /** Bursts of Pane and Session events settle before one sweep. */
 const SWEEP_SETTLE_MS = 500;
-
-/** The phone is pushed for what's still waiting after this long (D-144; tests shorten it). */
-function pushAfterMs(): number {
-  const configured = Number(process.env.PANE_APPROVALS_PUSH_AFTER_MS);
-  return Number.isFinite(configured) && configured > 0 ? configured : 90_000;
-}
 
 /**
  * Pane Notify in the main process: the queue plus every surface that shows it (the floating
@@ -176,14 +184,14 @@ export class NotifyService {
   /** One WSL sync at a time, in the order the settings changed. */
   private wslSync: Promise<void> = Promise.resolve();
   private lastShared = '';
-  private lastStates = new Map<string, boolean>();
-  private readonly pushTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  private readonly pushed = new Set<string>();
+  private lastStates = new Map<string, NotifyItem>();
   private mainWindowFocused = false;
   private readonly stoppers: Array<() => void> = [];
   private readonly timers: Array<ReturnType<typeof setInterval>> = [];
   private sweepTimer?: ReturnType<typeof setTimeout>;
   private inUseTimer?: ReturnType<typeof setInterval>;
+  private readersTimer?: ReturnType<typeof setTimeout>;
+  private readingAgents = false;
   /** When each item last came back ready again, as the phone was last told. */
   private readyAgainSeen = new Map<string, number>();
 
@@ -203,6 +211,7 @@ export class NotifyService {
       sessionOf: deps.sessionOf,
       savedMachineIds: () => (deps.configManager.getConfig().remoteDaemon?.client.computers ?? []).map(computer => computer.id),
       projectOf: deps.projectOf,
+      profileOf: deps.profileOf,
       store: deps.store,
       askerGone: (item) => this.askerGone(item),
       askerClosing: deps.askerClosing,
@@ -210,6 +219,9 @@ export class NotifyService {
       inUse: deps.idleSeconds ? () => (deps.idleSeconds?.() ?? 0) < IN_USE_SECONDS : undefined,
       cardsOn: deps.cardsOn,
       typeIntoTab: deps.typeIntoTab,
+      takesEvents: deps.takesEvents,
+      answerCollected: deps.answerCollected,
+      eventUnread: deps.eventUnread,
       tabAlive: deps.tabAlive,
       workerQuestionGone: (inboxId) => {
         try {
@@ -233,6 +245,7 @@ export class NotifyService {
     this.queue.on('change', () => {
       this.scheduleBroadcast();
       this.syncInUsePoll();
+      this.followReaders();
     });
     this.queue.on('chime', () => this.sendToMainWindow('notify:chime'));
     const onConfigUpdated = (config: AppConfig) => {
@@ -273,6 +286,7 @@ export class NotifyService {
     this.timers.push(setInterval(() => this.queue.sweep(), SWEEP_MS));
     for (const timer of this.timers) timer.unref?.();
     this.queue.sweep();
+    this.followReaders();
     this.scheduleBroadcast();
   }
 
@@ -336,8 +350,7 @@ export class NotifyService {
         // Its files are over there: the same path here is another file.
         links: machine ? card.links?.map(link => ('path' in link ? { ...link, machine } : link)) : card.links,
         context: card.context,
-        choices: card.choices,
-        questions: card.questions,
+        ...(machine ? keepingPictures({ choices: card.choices, questions: card.questions }, () => false) : { choices: card.choices, questions: card.questions }),
         compact: card.compact,
         asSent: card.asSent,
         todo: this.workerTodo(entry.panelId, entry.report?.todo, machine),
@@ -429,6 +442,28 @@ export class NotifyService {
     this.queue.pollInUse();
   }
 
+  /** Reads what the agents holding the person's words are doing, for as long as any does. */
+  private followReaders(): void {
+    if (this.readersTimer || this.readingAgents || this.queue.wordsReaders().length === 0) return;
+    this.readingAgents = true;
+    void this.readAgents().finally(() => {
+      this.readingAgents = false;
+      if (this.queue.wordsReaders().length === 0) return;
+      this.readersTimer = setTimeout(() => {
+        this.readersTimer = undefined;
+        this.followReaders();
+      }, READERS_POLL_MS);
+      this.readersTimer.unref?.();
+    });
+  }
+
+  private async readAgents(): Promise<void> {
+    for (const { id, panelId } of this.queue.wordsReaders()) {
+      const state = panelId ? await this.deps.agentState?.(panelId).catch(() => undefined) : undefined;
+      this.queue.noteAgent(id, state);
+    }
+  }
+
   private scheduleSweep(): void {
     if (this.sweepTimer) return;
     this.sweepTimer = setTimeout(() => {
@@ -457,7 +492,7 @@ export class NotifyService {
     if (update !== undefined) {
       return this.queue.update(reader, update, {
         asked: asked ?? '', whatChanged: whatChanged ?? '',
-        title: question.title, context: question.context, choices: question.choices, questions: question.questions, links: question.links, compact: question.compact,
+        title: question.title, context: question.context, choices: question.choices, questions: question.questions, links: question.links, compact: question.compact, summaryPage: question.summaryPage,
       }, returnAfterMs, signal);
     }
     // D-79: in a Pane Session only the orchestrator asks the person; a worker asks its orchestrator.
@@ -466,7 +501,10 @@ export class NotifyService {
     if (session && !session.orchestrator && !relays && this.settings().enabled) {
       return Promise.resolve({
         unavailable: 'Not shown to the person: in a Pane Session, only the orchestrator asks the person.',
-        next: `Ask the ${session.name} orchestrator instead: run runpane report --state blocked --question "<your question>", then wait for its answer or carry on with anything that doesn't depend on it.`,
+        // A relayed question changes nothing here: only Pane's own card, asked for by the orchestrator, lets the group in.
+        next: question.secretGroup
+          ? `Ask the ${session.name} orchestrator to run runpane secrets request --project ${question.secretGroup.project} --name ${question.secretGroup.name} --title "<text>" --reason "<why>", which asks the person. Reach it with runpane report --state blocked --question "<that command, and why you need it>".`
+          : `Ask the ${session.name} orchestrator instead: run runpane report --state blocked --question "<your question>", then wait for its answer or carry on with anything that doesn't depend on it.`,
       });
     }
     return this.queue.ask({
@@ -557,7 +595,9 @@ export class NotifyService {
   }
 
   /** The `notify:remote-command` daemon command: another screen or a phone acts on this machine's question. */
-  async runRemote(command: NotifyRemoteCommand, device: string, teammate: string | null): Promise<void> {
+  async runRemote(command: NotifyRemoteCommand, device: string, teammate: string | null, ownerDevice = false): Promise<void> {
+    // Checked before it is passed on too: the next machine would take this one for the sender.
+    if (!(ownerDevice && command.type === 'answer' && command.inWindow)) this.queue.refuseGuarded(command);
     if (command.type === 'open-link') {
       await this.openLink(command.id, command.index, command.paneId);
       return;
@@ -566,7 +606,7 @@ export class NotifyService {
     const target = this.queue.remoteTarget(command.id);
     if (target) {
       // The other machine sees this one as the sender, so a teammate's answer to a secret card stops here.
-      if (teammate && target.ui === 'secret') throw teammateSecretRefusal(teammate, 'answer a secret card');
+      if (teammate && target.ownerOnly) throw teammateSecretRefusal(teammate, 'answer a secret card');
       if (!target.online) throw new PaneError('ERR_APPROVALS_MACHINE_OFFLINE', `${target.machine} is offline, so this item can't change. Nothing was sent.`, `Try again when ${target.machine} is back.`);
       await this.deps.sendToMachine(target.machineId, { ...command, id: target.id });
       return;
@@ -585,7 +625,7 @@ export class NotifyService {
   private async runOnMachine(command: Exclude<Extract<NotifyCommand, { id: string }>, { type: 'open-in-pane' | 'open-link' | 'open-url' | 'ask-agent' | 'open-resources' }>): Promise<void> {
     const target = this.queue.remoteTarget(command.id);
     if (!target) return;
-    if (command.type === 'close' || command.type === 'reopen' || command.type === 'override') {
+    if (command.type === 'close' || command.type === 'reopen' || command.type === 'override' || command.type === 'comment') {
       if (!target.online) {
         throw new PaneError('ERR_APPROVALS_MACHINE_OFFLINE', `${target.machine} is offline, so this item can't change. Nothing was sent.`, `Try again when ${target.machine} is back.`);
       }
@@ -609,6 +649,8 @@ export class NotifyService {
         return;
       }
       machineCommand = { ...command, id: target.id, after };
+    } else if (command.type === 'answer' && this.queue.find(command.id)?.profileUpdate) {
+      machineCommand = { ...command, id: target.id, inWindow: true };
     } else {
       machineCommand = { ...command, id: target.id };
     }
@@ -692,7 +734,7 @@ export class NotifyService {
     for (const timer of this.timers) clearInterval(timer);
     clearTimeout(this.sweepTimer);
     clearInterval(this.inUseTimer);
-    for (const timer of this.pushTimers.values()) clearTimeout(timer);
+    clearTimeout(this.readersTimer);
     this.queue.dispose();
     if (this.shortcut) globalShortcut.unregister(this.shortcut);
     if (!this.deps.headless) this.showBadge(0);
@@ -913,10 +955,10 @@ export class NotifyService {
     if (!this.windows.isRoundOpen()) this.queue.setRoundOpen(false);
     this.tray.update({
       settings: snapshot.settings,
-      waiting: this.queue.waitingItems().filter(item => item.staleSince === undefined && !item.quiet),
+      waiting: this.queue.waitingItems().filter(ringing),
       paused: snapshot.pausedUntil !== null,
     });
-    this.showBadge(snapshot.settings.enabled ? snapshot.items.filter(item => countsAsWaiting(item) && !item.quiet).length : 0);
+    this.showBadge(snapshot.settings.enabled ? snapshot.items.filter(item => countsAsWaiting(item) && approvalHolder(item) !== 'agent' && !item.quiet).length : 0);
     this.announce(unannounced);
     this.sendToMainWindow('notify:snapshot', snapshot);
     for (const contents of this.windows.webContents()) contents.send('notify:snapshot', snapshot);
@@ -939,7 +981,7 @@ export class NotifyService {
     if (!first) return;
     const open = () => { void this.openInPane(first.id); };
     if (items.length === 1 && first.machineHealth) this.deps.alert?.(`${first.machine}: ${first.title}`, first.context ?? '', open);
-    else if (items.length === 1) this.deps.alert?.(`${first.source.name} ${first.readyAgain ? 'updated its question' : 'needs your answer'}`, first.title, open);
+    else if (items.length === 1) this.deps.alert?.(agentTrouble(first) ? troubleWords(first) : `${first.source.name} ${first.readyAgain ? 'updated its question' : 'needs your answer'}`, first.title, open);
     else this.deps.alert?.(`${items.length} approvals are waiting`, first.title, () => this.navigate('inbox'));
   }
 
@@ -972,58 +1014,37 @@ export class NotifyService {
   }
 
   /**
-   * The machine holding an item pushes the phone (it can't wake itself), about 90 s after the item
-   * starts ringing and only if it's still waiting (D-144). Quiet and stale items never push.
+   * The machine holding an item pushes the phone (it can't wake itself) as the item starts ringing;
+   * the push waits while the person is active (`MobilePushSender`). Quiet and stale items never push.
    */
   private followPush(state: NotifySharedState): void {
+    const previous = this.lastStates;
+    this.lastStates = new Map(state.items.map(item => [item.id, item]));
+    const troubled = new Set(state.items.filter(item => this.queue.cameBackInTrouble(previous.get(item.id), item)).map(item => item.id));
     if (!this.deps.onQuestion) return;
     const onQuestion = this.deps.onQuestion;
-    const previous = this.lastStates;
-    this.lastStates = new Map(state.items.map(item => [item.id, ringing(item)]));
+    const ask = (item: NotifyItem) => onQuestion({
+      item, open: true,
+      current: () => this.queue.sharedState().items.find(now => now.id === item.id && ringing(now)),
+      // A restart alerts for what no phone heard of.
+      sent: () => this.queue.markPushed(item.id),
+    });
     for (const item of state.items) {
       if (item.state === 'info') continue;
-      // Ready again is a follow-up the person started: the phone hears only when no computer is in use (D-244).
       if (item.readyAgain !== undefined && item.state === 'waiting' && this.readyAgainSeen.get(item.id) !== item.readyAgain) {
         this.readyAgainSeen.set(item.id, item.readyAgain);
         // An item first seen on this start was already told about before it.
-        if (previous.has(item.id) && !this.inUse()) onQuestion({ item, open: true });
+        if (previous.has(item.id)) ask(item);
       }
       const open = ringing(item);
-      if (open === previous.get(item.id)) continue;
-      if (open) {
-        if (item.pushed || this.pushTimers.has(item.id)) continue;
-        const left = Math.max(0, item.createdAt + pushAfterMs() - Date.now());
-        const timer = setTimeout(() => {
-          this.pushTimers.delete(item.id);
-          this.pushed.add(item.id);
-          this.queue.markPushed(item.id);
-          onQuestion({ item, open: true });
-          // A question that just started ringing (out of its orchestrator's first call) gets the whole wait.
-        }, previous.has(item.id) ? pushAfterMs() : left);
-        timer.unref?.();
-        this.pushTimers.set(item.id, timer);
-        continue;
-      }
-      const timer = this.pushTimers.get(item.id);
-      if (timer) {
-        clearTimeout(timer);
-        this.pushTimers.delete(item.id);
-      }
-      // Only an alert that went out needs taking back.
-      if (this.pushed.delete(item.id) || item.pushed) onQuestion({ item, open: false });
+      const before = previous.get(item.id);
+      if (before && open === ringing(before)) continue;
+      if (!open) onQuestion({ item, open: false });
+      else if (troubled.has(item.id) || (!item.pushed && !readWithoutReply(item))) ask(item);
     }
     for (const id of previous.keys()) {
-      if (this.lastStates.has(id)) continue;
-      this.readyAgainSeen.delete(id);
-      this.pushed.delete(id);
-      clearTimeout(this.pushTimers.get(id));
-      this.pushTimers.delete(id);
+      if (!this.lastStates.has(id)) this.readyAgainSeen.delete(id);
     }
-  }
-
-  private inUse(): boolean {
-    const idle = this.deps.idleSeconds?.();
-    return idle === undefined || idle < IN_USE_SECONDS;
   }
 
   private sendToMainWindow(channel: string, ...args: unknown[]): void {
@@ -1040,7 +1061,7 @@ const UNREACHABLE_CODES = new Set(['ERR_REMOTE_OFFLINE', 'ERR_REMOTE_TRANSPORT',
 
 /** Waiting on the person, and allowed to interrupt them. */
 function ringing(item: NotifyItem): boolean {
-  return item.state === 'waiting' && !item.quiet && item.staleSince === undefined;
+  return approvalHolder(item) === 'you' && !item.quiet && item.staleSince === undefined;
 }
 
 function notifySettings(config: AppConfig): NotifySettings {

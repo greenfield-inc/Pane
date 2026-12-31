@@ -37,6 +37,7 @@ import type { MovedApproval } from '../notify/notifyService';
 import { MoveReceiver, type WriteRequest, type WriteResult } from './transfer';
 import { isRegeneratedSessionFile, isTextFile, isVerbatimSessionFile } from './sessionFolder';
 import { unreadableSnapshots } from '../agentFarm/sessionSnapshot';
+import { usesWorkersGuide } from '../sessionWorkersGuide';
 import { agentFarmProfileOf, movedLine, profileChecks, tabAgentFarmLaunch } from './rules';
 import { MoveLedger, type CommitPlan, type JournalRecord, type LedgerEntry, type LedgerTab, type UndoStep } from './ledger';
 import { windowsProgramToStart } from '../../utils/windowsProgram';
@@ -858,6 +859,9 @@ export class MoveImporter {
           delete state.problem;
           delete state.turn;
           state.paused = paused;
+        } else if (tab.type === 'browser') {
+          // A popup's page stays on the source, so here its tab is an ordinary one.
+          delete state.signInPopup;
         }
         if (tab.buffers) {
           const buffers = decodeBoundary(JSON.parse(await fs.promises.readFile(this.receiver.filePath(moveId, tab.buffers), 'utf8')), panelBuffersSchema);
@@ -917,7 +921,7 @@ export class MoveImporter {
     return {
       sessionId: String(manifest.session.id), source: manifest.source.machine, tabs,
       told: tabs.filter(tab => orchestratorPanels.has(tab.id) || tab.working).map(tab => tab.id),
-      movedLine: movedLine(manifest.source.machine, thisMachineName(), job.map!),
+      movedLine: movedLine(manifest.source.machine, thisMachineName(), job.map!, usesWorkersGuide({ events: manifest.session.events === true ? true : undefined })),
       setAside: [...job.setAside], leftovers: [...job.conversations.flatMap(placed => placed.leftovers), ...job.keptIgnored],
       approvals: manifest.approvals.length, leftBehind, missingEnv, previewsNotCarried,
       // Shown here only once the move commits, with this machine's paths and bound to the tabs it made:
@@ -952,7 +956,8 @@ export class MoveImporter {
     // The tab as it was is saved beside the record first, so a restart can still put it back.
     this.ledger.saveSide(job.status.moveId, panel.id, toJsonObject({
       id: panel.id, sessionId: panel.sessionId, type: panel.type, title: panel.title,
-      customState: panel.state.customState ?? {}, metadata: panel.metadata ?? {},
+      // A popup's page closes with its tab, which comes back as an ordinary one.
+      customState: { ...panel.state.customState, signInPopup: undefined }, metadata: panel.metadata ?? {},
     }));
     this.journal(job, `tab ${panel.title}`, { kind: 'putBackPanel', panelId: panel.id });
     if (this.tabs.isTerminalInitialized(panel.id)) await this.tabs.destroyTerminal(panel.id).catch(() => undefined);

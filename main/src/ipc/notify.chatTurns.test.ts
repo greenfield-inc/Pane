@@ -35,6 +35,12 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
     });
   });
 
+  it("a card the Session's chat asks from its shell names the chat's agent", { timeout: 60_000 }, async () => {
+    const pane = await startPane();
+    pane.shellAsk('Q-1: go on?');
+    await expect.poll(() => pane.queue().snapshot().items.map(item => item.source.agent), POLL).toEqual(['Claude']);
+  });
+
   it('a last reply that ends after the person opened the Session makes it unread', { timeout: 60_000 }, async () => {
     vi.stubEnv('SCRIPTED_AGENT_REPLY_MS', '700');
     const pane = await startPane();

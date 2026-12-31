@@ -16,8 +16,8 @@ export function firstRead(hostId: string, sessionId: string): boolean {
 }
 
 /** The arguments of a Session's reads; `chatTabs` tells the host this app can open a chat orchestrator (D-203). */
-export const sessionViewArgs = (sessionId: string) => [{ sessionId }, { chatTabs: true, chatAgents: true }];
-export const panelListArgs = (paneId: string) => [paneId, { chatTabs: true, chatAgents: true }];
+export const sessionViewArgs = (sessionId: string) => [{ sessionId }, { chatTabs: true, chatAgents: true, computerTabs: true }];
+export const panelListArgs = (paneId: string) => [paneId, { chatTabs: true, chatAgents: true, computerTabs: true }];
 
 /**
  * Reads what a Session shows first (its details, tabs and newest messages) in one call that changes

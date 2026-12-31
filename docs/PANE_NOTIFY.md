@@ -14,7 +14,7 @@ side of it, and keeps its name in the CLI, the MCP server and the code.
 
 | `ui` | Card | Result |
 | --- | --- | --- |
-| `options` | The question and 1 to 9 `choices` (`{label, detail?, recommended?}`; `image` is deprecated and ignored; `needsText` is deprecated: accepted, and such a choice is picked and sent like any other; omit it), or 2 to 4 `questions` (`{title, choices}`, one pick each) instead. Approvals inside Pane shows four, then **More**. | `{answer, note?}` (`answers[]` too for several questions: one per question, a pick or the person's own words), or `{reply, picks?, id, next}` when the person typed something ([Replies](#replies-and-new-versions)) |
+| `options` | The question and 1 to 9 `choices` (`{label, detail?, recommended?, image?}`; `image` is a picture of the option, [below](#pages-and-pictures); `needsText` is deprecated: accepted, and such a choice is picked and sent like any other; omit it), or 2 to 4 `questions` (`{title, choices}`, one pick each) instead. Approvals inside Pane shows four, then **More**. | `{answer, note?}` (`answers[]` too for several questions: one per question, a pick or the person's own words), or `{reply, picks?, id, next}` when the person typed something ([Replies](#replies-and-new-versions)) |
 | `approve` | Deny and Approve, plus a disclosure with the preformatted `detail`. `detailLabel` names the disclosure (up to 40 characters; default **Show details**). The phone app has no disclosure: it shows `detail` open, in full. | `{approved, note?}`. A lease card (an approve card with a lease section, posted by `runpane secrets lease`) returns `{status: "leased", project, names, leaseId, expiresAt, machines}` or `{status: "declined"}` instead. |
 | `ask` | A text field, with optional `suggestions` as chips above it. | `{answer}` |
 | `secret` | A masked field with **Save securely** and **Decline**. Created only by `runpane secrets request` (MCP `secrets_request`), never with `notify --ui`. The host saves the value as a [Pane secret](PANE_SECRETS.md) and drops it; it never reaches the agent, history or other screens. No Undo. | `{status: "saved", project, name}` or `{status: "declined"}` |
@@ -27,7 +27,9 @@ its question and `why`, adds its `files` as links, and turns an `ask` with no
 `suggestions` into an `options` card with the question's `options` as choices;
 other JSON shows one `summary`, `step` or `title` line, or none. On `--update`
 the new context is read the same way, but the card keeps its `ui`, and its
-choices and links unless the update passes them. Prose stays as written, even
+choices and links unless the update passes them (`--choices`, `--questions`, `--links`), and its Explainer page
+unless the context names one in `summary`. A context with a `summary` page and no words for
+the person keeps the card's text. Prose stays as written, even
 when it starts with `[` or `{`. A card shows up to 6 links; when a status file's `files` add more, the context's
 last line names the rest (`More links: …`). Any card also
 takes up to 6 `links` (`--links`), related files and pages shown as chips:
@@ -113,9 +115,13 @@ A link can also be a Pane tab the person must act in, such as a browser tab
 stopped on a sign-in page or a terminal waiting at a prompt:
 `{"label":"Sign-in tab","panel":"<panel-id>"}`, with `pane` only for a tab that
 is not on this computer. Opening it in Approvals shows that tab itself, live,
-beside the card; "Open in Pane" goes to it in its own Pane. On a card from
-another machine it offers "View it live on <machine>", which opens that
-machine's Pane on that tab the way View live does. On the phone it picks the
+beside the card; "Open in Pane" goes to it in its own Pane, or in its Session
+when it is one of the Session's own tabs. While the card shows a tab, the tab's
+own place says so instead of drawing it twice. On a card from another machine it
+offers "View it live on <machine>", which opens that machine's Pane or Session on
+that tab the way View live does. A tab that can't show says why: it was closed, its
+Pane or Session is archived, its computer is offline or not connected, or no Pane
+or Session there has it. On the phone it picks the
 tab beside the approval, or opens its Pane. A worker names the tab with
 `runpane report --state blocked --act-in <panel-id>` (a tab of its own Pane):
 the card then shows "Open <tab title>" as its main action under the title, and
@@ -388,8 +394,8 @@ asker stopped waiting").
   clicking it, or pressing ⌃⇧Space while Pane is in front, opens the Approvals
   screen in the main area, and clicking the row again returns you to the view
   you left. The sidebar keeps the Sessions list,
-  Panes with a waiting item show an amber "Waiting", and each Session row
-  shows an amber count of the approvals waiting from it. The row's count is the sum of every Session's count plus items not in a
+  and each Session and Pane row shows an amber count of the approvals waiting
+  from it. The row's count is the sum of every Session's count plus items not in a
   Session, across saved machines; in the one-machine sidebar its tooltip says
   how many of them wait on other machines. Beside
   it, the queue has **Waiting** and **Done today** tabs and a **Group by** menu,
@@ -403,14 +409,14 @@ asker stopped waiting").
   its full name and its waiting count. Under a Session's header a row shows only
   its question, on up to two lines; elsewhere it also names who asked and where. Waiting sorts by when it was asked and Done today by when it was
   answered. A new item never moves the selection or the selected row. The
-  list stays compact rows, each with a chip for "Reading your reply…" or
-  "Updated · ready again". The selected item opens
+  list stays compact rows, each with a chip for "Claude replied" or "Updated · ready again", and a line
+  when an agent couldn't answer the person's comment. The ones an agent has sit
+  on a shelf under the list instead ([While an agent has it](#while-an-agent-has-it)). The selected item opens
   in **the approval column** beside the list (see below); its pager follows
-  the list as grouped. The column's last tab is the chat where it was asked,
-  live: an orchestrator's item shows the Session's orchestrator tab, so you
-  can ask it about the item in its own composer; a worker's prompt or a
-  standalone item shows the asking Pane's tabs, with **Open in Pane** (or
-  **Open on <machine>** for another machine's item). Below about 1,100px wide,
+  the list as grouped. **Go to Session** in the column's header opens the
+  Session an orchestrator's item came from; **Go to Pane** opens a worker's or
+  a standalone item's Pane, on the tab that asked. Another machine's opens on
+  that machine. Below about 1,100px wide,
   the list stacks above the column. After a pick, the column shows "Sent:
   …" with **Undo** for 3 seconds; the item then moves to **Done today**,
   which lists the last 24 hours, updates (`ui info`) included. **Archive**
@@ -429,29 +435,30 @@ asker stopped waiting").
   message** sends the close at once with the typed or dictated message as
   its reason. A close the computer refuses shows why
   under its row until dismissed. Permission prompts, relayed questions
-  and items on an unreachable machine have no archive. Under Most
-  recent, once a typed reply is with an agent, Waiting splits into **Waiting
-  on you** and **With the agent**, each row naming who reads the reply. Inside Pane there is no
+  and items on an unreachable machine have no archive. Inside Pane there is no
   Notify row in the sidebar.
 - **The approval column**: one tabbed column for an approval, the same on
-  every surface. Its header pages through what's waiting (‹ n of N ›, dots, ←
-  and → while it has focus) and ✕ closes it. On the Approvals screen ✕ is
+  every surface. Its one header row pages through what's waiting (‹ n of N ›, ←
+  and → while it has focus), holds the tabs, and ✕ closes it. On the Approvals screen ✕ is
   **Dismiss**: the column closes without answering, the item stays in the list
   and no other item opens until you pick a
   row; keyboard focus goes to that row. Its tabs are **Decide** (the
   subtitle, each question with its why and options, recommended ones
-  marked but none selected until you pick, the references and one reply box that grows up to half the
+  marked but none selected until you pick, what was said and changed since it was asked, and one reply box that grows up to half the
   column; see [Picking, typing and sending](#picking-typing-and-sending)), **Explainer** (one HTML page: the asker's own, an `.html` passed as a
   worker's `--summary-file` or `summary` in `needs_you`, else one Pane writes
   from the card and the worker's status file; it renders walled off with no
   network, the same on the Mac and from another machine, and with scripts off
   in the web app and on the phone; see [Pages and pictures](#pages-and-pictures)),
-  each linked file (in the document viewer), URL (in the
-  in-app browser) or other approval (in place, with Back), and the chat where
-  it was asked, left out when you're already in it. In a **Session**, the
+  the linked files (in the document viewer), URLs (in the
+  in-app browser) and other approvals (in place, with Back). Beside them,
+  **Go to Session** or **Go to Pane** opens where it was asked, left out when
+  you're already in it. Two or more links share a **Files** tab with their
+  count, which lists them in a row over the open one. In a **Session**, the
   column lays over the Session's right split view without resizing it, and ✕
-  ("Back to <tab>") shows the split again as it was; with no split open it
-  opens a split of its own, and ✕ ("Close split") collapses it. A new
+  ("Back to <tab>") shows the split again as it was; with the split closed it
+  opens it, and ✕ ("Close split") closes it again. The divider stays, and drags,
+  under an open approval. A new
   approval asked while the Session is shown opens there on its own, once,
   unless the column already shows one; it never moves keyboard focus. A
   worker's question waits while its orchestrator may answer it and opens when
@@ -463,7 +470,7 @@ asker stopped waiting").
   question is one Tab stop: ↑ ↓ move and pick, 1–9, Space or ↩ pick in the
   focused question (never clearing a pick), Tab goes to the next question and
   then the reply box, and ⌘↩ sends from anywhere in the approval. That is the
-  whole hint: "1–9 picks · ⌘↩ sends" (D-653). Nothing is picked for the
+  whole hint: "1–9 picks", then what ⌘↩ sends once there is something to send (D-653). Nothing is picked for the
   person, recommended or not. ⌥⌘A (Ctrl+K Ctrl+A on Windows and Linux)
   opens it from the chat and goes back again; ⇧⌘A opens or closes Approvals
   while Pane is in front. ⌘F finds text in Decide, the Explainer and each
@@ -481,12 +488,11 @@ asker stopped waiting").
   with the column's. Its ✕ (**Dismiss**) takes the card out of that chat
   without answering it (and closes the column if it was open there): it
   keeps waiting in Approvals, and comes back to the chat only when it changes
-  (a new version, a reply or ready again). Focus moves to the next card (the
+  (a new version, a comment, a reply or ready again). Focus moves to the next card (the
   one before when it was last), or to the message box when none is left. The chat's own AskUserQuestion isn't docked: the chat
   already shows Claude's card, and Approvals and the phone keep the copy.
-  **Send** closes the column, and a status line in the chat names the agent
-  reading the reply ("okta-sso-account is reading your reply to Q-42"), then
-  how it was taken, with **Reopen**. "Taken as your answer" shows only on that
+  A line above the card says which approvals wait on their agent
+  ([While an agent has it](#while-an-agent-has-it)), then how the last reply was taken, with **Reopen**. "Taken as your answer" shows only on that
   approval, its row and that line. The card open in the column has a darker
   grey outline and an **open** label. In a Session, the chat tab is live too: an orchestrator's item shows its
   Session, and a worker's or a Pane's item shows the tab that asked.
@@ -548,6 +554,22 @@ waiting through a snooze or reminder.
 
 ### Pages and pictures
 
+An option can carry a picture: `image`, an image file on the asking machine, in
+full or relative to the folder it was asked in. It shows with the option and
+opens full screen, on the desktop in the image viewer below. Only its own
+approval can read it, and only as a PNG, JPEG, GIF, WebP or SVG of at most 8 MiB
+(`main/src/ipc/linkedFiles.ts`; the phone draws no SVG). When it can't be read,
+or the phone or computer runs a Pane from before pictures, the option shows as it
+does without one. A worker's card on another machine leaves its pictures out.
+
+In the desktop app a card's web link (`url`) shows its page under a bar with Back,
+Forward and the page's title and host. The page stays open while the person is
+elsewhere, so a sign-in that lives in the open page lasts: one app-level layer holds
+it (`CardWebPageLayer`, on the pattern of `BrowserLayer`) and every place the card is
+open shows that same page. At most five are kept. One left hidden goes after 30
+minutes, or once its card is answered, gone or links another address
+(`frontend/src/components/approvals/cardWebPages.ts`).
+
 An approval's HTML pages (its Explainer and each linked `.html`) are pages the
 asker wrote, so Pane runs them like a browser tab with walls (D-680). In the
 desktop app each page is served from memory at its own `pane-page://` address
@@ -567,11 +589,24 @@ this machine's own loopback ports (fixed STUN bytes, which the page can't
 choose). `alert()`, `confirm()` and `print()` do nothing. Only the person's own clicks count: a click the page's script
 makes opens no link and no viewer. Its own scripts run: a lightbox, tabs or a
 slider work as they would in a browser, and `#` links scroll within the page.
-A link that leaves the page (`http`, `https`, `mailto`) opens as
-Settings › Links says. The web app, whose own policy allows no inline
+A link to another page opens in the same place, with Back and Forward in the bar
+above it: the pages left stay loaded, so Back finds each where it was
+(`frontend/src/components/approvals/pageTrail.ts`). A web link opens there in the
+in-app browser's own session, and its own pages are part of the same Back;
+Cmd-click (Ctrl-click) and `mailto` links open as Settings › Links says. A link to
+another local page (relative or `file:`) is read by the machine that holds the
+approval (`notify:linked-page`, `main/src/services/pageAssets/linkedPage.ts`)
+and walled off like the first. It opens only an `.html` or `.htm` file, by its
+real path, inside the approval's folders (the asking Pane's worktree, its Session's folder) or the
+folder of the approval's page the person started from; a page reached by a link
+adds no folder. Any other link says in one line why it didn't open, in place of
+the page: the page clicked in goes behind it either way, so its script can't tell
+a file that opened from one that didn't. A machine with an older Pane can't serve
+a second page, and the line says to update it. The web app, whose own policy allows no inline
 scripts, shows the page with scripts off in a sandboxed frame; there too a
-`#` link scrolls within the page (it used to blank it), and links that leave
-open in a new browser tab. The phone also shows pages with scripts off. A tap
+`#` link scrolls within the page (it used to blank it), web links
+open in a new browser tab, and a link to another local page says it opens only in
+the desktop app. The phone also shows pages with scripts off. A tap
 on a picture there (except an icon, an SVG or a picture that links to the web)
 opens it over the whole screen, in place of any lightbox of the page's own:
 pinch to zoom, swipe between that page's pictures, and a tap, a swipe down or ✕
@@ -581,7 +616,7 @@ over each picture (`native/src/features/pages/pagePictures.ts`).
 A click on a plain picture in a page (not inside a link, button or control,
 at least 48 px), or on a linked image file, opens Pane's **image viewer** over
 the approval's own split (over the expanded page when one is expanded). It walks every picture in the approval, the
-Explainer's first, then each linked page and image file in tab order: ← →
+options' own first, then the Explainer's, then each linked page and image file in tab order: ← →
 (and the on-screen arrows) step and wrap, Home and End jump, F or Space
 switch between Fit and Full size (a long screenshot opens at Full size), and
 Esc or ✕ close it and give focus back. Each picture is captioned with its
@@ -591,6 +626,15 @@ picture the sending machine shrank to fit 16 MiB (marked
 approval (`notify:page-image`, the same files and scope as the page); a
 machine running an older Pane can't send it, and the viewer says "Reduced to
 send".
+
+A file sent with a comment or an answer travels as a path on a line of its own,
+which is what the agent reads. Every screen shows it as a chip under the words instead
+(`shared/attachedFiles.ts`), in the talk, on the finished approval and in the
+Session's chat; a one-line quote of an answer gives only its words, or the file's
+name. A picture's chip opens that comment's pictures in the same viewers; other
+files' chips don't open. The pictures come from `notify:comment-image`, which
+serves only a path in the person's own comments or answer on that approval, inside the folders Pane keeps sent files in,
+PNG, JPEG, GIF or WebP, up to 16 MiB.
 
 ## Where approvals are kept
 
@@ -625,7 +669,11 @@ for the items they clear. If a relayed answer is waiting for a busy or offline
 worker and Pane has yet to type it, acknowledging the item stops retries and
 returns the answer and reason in `undelivered`. Otherwise Pane keeps trying.
 For a relayed answer or typed reply, the first unsuccessful check after 30
-seconds ends retries and records the reason in `runpane inbox`.
+seconds ends retries and records the reason in `runpane inbox`. A comment or
+submission its worker hasn't taken by then goes to the relay when that can read
+it, and otherwise keeps waiting for the worker. An orchestrator that gets
+events (`runpane next`) never reads the inbox, so for its cards Pane keeps
+trying the worker's tab instead.
 
 If Pane is typing or the text is still in the input box, wait for delivery
 or check the inbox again. When the agent takes the text and the input box
@@ -689,17 +737,113 @@ first is still being typed into its reader's tab is typed after it, and is the
 answer. A reply still waiting for a busy tab is replaced by a newer one, and
 only the newer line is typed. The same rule holds on every
 surface: the round sends anything typed as a reply too,
-except on a permission prompt, whose note stays a note.
+except on a permission prompt, whose note stays a note. On a card that takes
+comments, words are never the answer by themselves: see below.
+
+**Comment, or submit and move on.** On a card its agent can answer in words, the
+column has **Add a comment** under the last options, which opens a box with
+**Comment** (or ↩), and **Submit** (or ⌘↩) in the bar at the bottom. Submit
+always takes what is typed along, so Comment is never needed first; with words
+in the box it reads **Submit with comment**:
+
+- A comment is typed as `comment: Q-20 → "…" [not an answer; reply: runpane
+  notify --update Q-20 --what-changed "…" (keep it short; Markdown bold and
+  bullets work)] (by you)`, or returned by the open
+  call with `comment: true`. The card stays open and is with the agent until it answers
+  ([While an agent has it](#while-an-agent-has-it)).
+- Submit with picks alone is an answer, as above. With words, or with a comment
+  still unanswered, the `reply:` line carries
+  `[when done: … --took Q-20 answer; to reply: … --update …]`. `--took` finishes
+  the card; `--update` gives it back to the person. `--update` with only
+  `--what-changed` replies in words and makes no new version. An agent that stopped, is at its
+  limit or asks something in its own tab can't act on the words, so picks alone are then the answer,
+  except on a card that is hard to undo.
+- An answer takes along, as its note, everything the person said that no agent has read:
+  `answer: Q-20 → Grid — "Why not the list?" (by you)`. Words already in the tab's input box, or
+  recorded as an event, arrive as their own line instead.
+- The card draws the agent's words as Markdown, each plain line a paragraph of its own;
+  no picture loads from the network, and only web links open (mail ones too on the desktop). The person's words stay as typed.
+- On a card that is hard to undo (`--hard-to-undo`, or a merge, release, publish,
+  deploy, migration, payment, refund, purchase or deletion named in its title or an option), the
+  line says not to act on the pick, and `--took` is refused
+  (`ERR_NOTIFY_REPLY_FIRST`) until the words are answered. The person then
+  submits again.
+- A pick waits until the card shows the comment sent before it. A submission
+  without words whose comment is no longer open when it arrives is refused as
+  changed (`ERR_NOTIFY_CHANGED`), and the card stays waiting.
+- `--took` finishes the card only when the submission was the last thing the
+  person said. With more said since, the card stays open for that.
+- When the agent's turn ends (at rest for 20 seconds after it read the words)
+  with neither command, a safe pick with nothing said after it goes to Done with "didn't confirm", and
+  anything else goes back to the person, as "Claude read this. No reply." At its
+  usage limit even a safe pick goes back. Where Pane can't see the agent, 15
+  minutes after delivery stands for the end of its turn. A late `--took` or
+  `--update` still works, once.
+- When the agent stops (it exited or crashed) before it answered a comment, the
+  comment is sent again once its tab is back.
+- Words no agent has read when the card's Session or tab goes are kept on it as
+  an answer that wasn't delivered.
+
+### While an agent has it
+
+After a comment, or Submit with words, the approval is the agent's to answer. It is one
+rule, `approvalHolder` in `shared/approvalStatus.ts`, worked out from the card's `talk` and
+what its agent is doing (`talkStatus`), which every count, list and alert reads:
+
+| The agent | The approval |
+| --- | --- |
+| Has the words, or is working | With the agent: out of Approvals' count, the Session row and title bar, the app badge and the phone. It stays open and can be answered |
+| Hasn't answered after 15 minutes | "No answer yet", in amber. Still not counted |
+| Replied or updated the card | Back and counted, and it alerts |
+| Stopped, reached its usage limit, or asks something in its own tab | Back and counted, in amber, and it alerts once for what the person said |
+| Read it and ended its turn without a reply | Back and counted, in grey: "Claude read this. No reply." No alert |
+| Can't be seen by Pane | With the agent for 15 minutes from the comment, then back and counted |
+
+- **Approvals** keeps them on a shelf under the list, "Waiting on Claude", in every sort, two
+  rows high before it scrolls. The phone has them under **With agents**, with an amber clock on
+  the tab once one has waited 15 minutes.
+- **The open approval** stays open after a comment and says who has it and for how long. With
+  nothing picked or typed its button is **Next approval**; a pick makes it **Submit** again. When a
+  reply or trouble arrives on another card, one line offers to open it. The card being read, the
+  focus and the caret stay where they are.
+- **In a Session** its compact card gives its place to the next one that needs the person, and one
+  line above the message box says what waits: "Waiting on Claude · Q-20 · 4m", several folded
+  into one with the longest wait. On the phone its card in the chat shrinks to one row.
+
+The phone has the same **Add a comment** and **Submit**. The pop-up card and the
+round keep one Send, which submits. What it sends is one rule for all of them
+(`submitCommand` in `shared/approvalTalk.ts`). A phone alert's own buttons
+answer with their pick, whatever was said before.
+
+The words live in the card's saved `talk`. Claude's own questions, permission
+prompts and secrets keep their one Send, which means what it always has, and so
+does every card of a computer too old to take comments (`takesComments`).
 
 **Who reads a reply**, in order:
 
 1. The asker: its open call, else its tab (a busy tab gets it when it's next
-   idle).
-2. For a worker's question an orchestrator relayed, that orchestrator's tab.
+   idle, unless a call starts to wait on the card first: that call gets it).
+2. For a worker's question an orchestrator relayed, that orchestrator: its open
+   relay call, else its tab.
 3. None: the approval reads "No agent can read replies right now. You can
-   still pick an option." The reply stays unread, and picks still answer.
+   still pick an option." The reply stays unread, and picks still answer. It
+   goes out once a reader is back.
 
-A reader that turns out gone passes the reply to the next one.
+Comments and submissions go the same way. A reader that turns out gone, or on a
+computer that is offline, passes the words to the next one. While a pick with
+words is on its way, the card stays the version the person picked on:
+`--update` with a new version is refused (`ERR_NOTIFY_ANSWERED`), and a relay
+changes nothing.
+
+| The asker | Answer (picks alone) | Comment, or Submit with words |
+| --- | --- | --- |
+| Has a call waiting | The call returns it | The call returns it; the card stays open |
+| Tab at its prompt | Typed once | Typed once; the card stays open |
+| Tab busy, or its agent stopped | Typed when it's next at its prompt | The same; for a relayed worker question, the relay after 30 seconds, unless it gets events |
+| Tab closed | "Its tab closed", on the answered card | The relaying orchestrator, else unread |
+| On a computer that is offline | Typed when it's back | The relaying orchestrator, else unread and typed when it's back |
+| On a computer that never confirmed it | Never sent again; the card says to check the tab | The same; the card goes back to the person |
+| Typed, but still in the agent's input box after 30 seconds | Never typed again; the card says to check the tab until the line goes out | The same; the card is back with the person until then |
 
 For a relayed worker question that the worker reads, the orchestrator's relay
 call gets the reply as its answer. When the worker updates the card for it, Pane
@@ -718,29 +862,33 @@ runpane notify --update Q-20 --asked "Can it be undone?" \
 ```
 
 `--update` takes an item id or Q-n and no `--ui`, and reopens an answered
-approval as its new version. `--took` is deprecated: it is accepted, checks
-that the caller is the reader, and changes nothing. A Q-n that names cards from two askers, or
+approval as its new version. `--took <id|Q-n> answer` finishes a card the person
+submitted with words; on any other it changes nothing. A Q-n that names cards from two askers, or
 about two Sessions, that the caller reads is
 refused with `ERR_NOTIFY_AMBIGUOUS` and both ids, unless only one of their
 replies came to the caller; run it again with the id. It needs `--what-changed` (one line per
 change), and `--asked` (the person's question) when it answers a question they
-typed; an update of your own, such as a trigger's next run refreshing its card,
-leaves `--asked` out and shows no "You asked". A reply the caller never read
+typed (Pane keeps their own words beside it and shows those); an update of your own, such as a trigger's next run refreshing its card,
+leaves `--asked` out. A reply the caller never read
 (one the person typed after the run that asked had exited, so it waited unread,
 or one another reader took) isn't lost that way: Pane saves its words as the
 new version's `--asked` and adds a warning to the result quoting them. The
 reader of a reply still has to pass `--asked`, and the refusal quotes the reply
 so nothing is hidden. It replaces whichever of
 `--title`, `--context`, `--choices`, `--questions`
-and `--links` it passes. When the title changes, Pane derives the phone headline
-from the new title unless you pass `--headline` again. Check any commit or version
-in the buttons. To change a label, pass the full list with `--choices` and give
-the reworded choice its old label in `"was"`.
+and `--links` it passes. To add or replace the Explainer page, pass
+`--context '{"needs_you":{"summary":"/abs/page.html"}}'`, with `why` to change the text
+too; after editing the page's file, pass the same path again and open screens read it again.
+When the title changes, Pane derives the phone headline from the new title unless you pass
+`--headline` again. Check any commit or version in the buttons. To change a label, pass the
+full list with `--choices` and give the reworded choice its old label in `"was"`.
 `--update` then waits for the answer like any notify call (`waiting` and
 `unavailable` work the same). It never adds a second approval.
 
 **Versions.** Each `--update` saves a new version on the same item: the
-question asked, What changed, who changed it and when. An item keeps at most 10
+question asked, What changed, who changed it and when. "See what changed" lists the Explainer as added or
+replaced when its path changed. For the same path it lists nothing, since Pane keeps no copy to compare:
+name the change in `--what-changed`. An earlier version's page isn't kept. An item keeps at most 10
 versions; older ones fold into the oldest. They live in the item's saved JSON,
 so older items simply have none.
 
@@ -760,9 +908,10 @@ before versions were sent.
 | State | Shows |
 | --- | --- |
 | Waiting, no reply | Waiting |
+| A comment, or a submission with words | "Waiting on <agent>": see [While an agent has it](#while-an-agent-has-it) |
 | Reply waiting for a busy reader | "<reader> is reading your reply…", naming the reader for every kind ("okta-sso-account", "The Doozy orchestrator") |
 | Reply delivered | "Taken as your answer" |
-| Updated | "Updated · ready again": your question quoted ("You asked", when the update answers one), What changed and by whom, choices marked NEW or REMOVED, and a collapsed **Earlier version**. A new version clears what was picked and keeps what was typed (D-653) |
+| Updated | A short conversation under the options (`shared/approvalConversation.ts`): what you typed, the asker's What changed lines, and "Changed 2 options and 1 file · See what changed", which lists the differences. When there are no words of yours to read above an answer, the asker's `--asked` shows as the asker's, never as a quote. One line runs from the options through each comment and change to "Add a comment", and a talk longer than six messages folds the older ones behind "Show N earlier comments". A message of more than eight lines shows its first six and "Show all"; the agent's newest reply never folds. Only the list row says "Claude replied", or "Updated · ready again" with no comment before it. A new version clears what was picked and keeps what was typed (D-653); on a card that takes comments a pick stays unless its own option changed |
 | No reader | "No agent can read replies right now. You can still pick an option." |
 | A chat tab's built-in question | "Sent to <agent>": the typed reply is its answer |
 | A chat tab's built-in question that takes only its choices | "Sent to <agent>": words that name no choice skip the question and go to the chat as your message; beside a pick, the pick answers and the words follow as a message |
@@ -828,17 +977,20 @@ Alerts interrupt you on the device you're using (D-144):
   never its tab's "needs your input" too. While Dictate runs, it shows a tab's prompt as that tab
   needing input, so Pane sends nothing more for it; every other approval still
   notifies from Pane.
-- **The app badge** counts what you can answer now, as Approvals does, on the Dock (macOS) or the launcher
+- **The app badge** counts what needs you now, as Approvals does (not one its agent has), on the Dock (macOS) or the launcher
   (Linux desktops that support it). On Windows it is a dot on the taskbar button.
-- **The phone** gets a push about 90 seconds after an approval arrives, only if
-  it is still waiting. Answering it, closing it or turning Approvals off cancels
-  the push.
+- **The phone** gets a push only when you're away: 30 seconds after the last key or
+  mouse input on every computer Pane hears from, or as soon as they lock or sleep
+  ([When an alert waits](NATIVE_MOBILE.md#when-an-alert-waits)). When you're away
+  already, an approval pushes as it arrives. Answering it, closing it or turning
+  Approvals off first cancels the push.
 - A worker's question rings once its orchestrator relays it or after 10 minutes.
 - **An updated approval is quiet** (D-244): "Updated · ready again" shows as a
   notice on the computer in use (a silent system notification while Pane is in the
   background), with no chime, plus its badges and counts. The
-  phone gets a push only when no computer is in use. You started the follow-up,
-  so it doesn't ring like a new approval.
+  phone's push waits until you're away, like any other. You started the follow-up,
+  so it doesn't ring like a new approval. One whose agent stopped, reached its limit or
+  asks something in its own tab after your comment alerts the same way.
 - A computer can ring only for machines it has saved; the phone push still
   arrives.
 - **Show cards on** (Settings → Approvals) moves the system notification
@@ -895,8 +1047,8 @@ the agent:
   the screen shows what is waiting there now.
 - **Your phone**: the Pane app lists approvals on home's **Needs you** tile, in
   the same three sorts (chosen on its sort sheet), and an item opens as the
-  first tab, before its references and its Session's tabs and chat. A question still waiting after
-  about 90 seconds sends one alert to every phone signed
+  first tab, before its references and its Session's tabs and chat. A question still waiting when
+  you're away from your computer sends one alert to every phone signed
   in to the host in the Pane app with notifications allowed and **Needs
   Input** on. The alert reads the card's headline, who asked (the Pane's
   name, or the folder name for a call from outside Pane; on iPhone the line
@@ -912,6 +1064,11 @@ the agent:
   credentials (`PANE_APNS_*` or the shared ones for iPhone, FCM for Android;
   see [NATIVE_MOBILE.md](NATIVE_MOBILE.md)); without them nothing is sent and
   the question still waits on every screen.
+- **A gallery profile's update that can do more**
+  ([the profile gallery](CHAT_TABS.md#the-profile-gallery)) is accepted only in a Pane
+  window. Accept from anywhere else is refused with `ERR_NOTIFY_NEEDS_WINDOW`. It
+  counts as hard to undo and takes no comments, since Pane asks it itself: an Accept with a
+  note installs nothing until the note is cleared and Accept is chosen again.
 - **A headless host** (`runpane install daemon`, remote setup, workspace
   hosts) has no screen of its own: it creates no round window, tray icon or
   shortcut, and its questions show on every desktop that has it saved and on
@@ -1023,7 +1180,7 @@ Pane still works: its card shows the folder name and hides Open in Pane.
 
 macOS, Windows and Linux on X11 show the round over other apps. In a Wayland
 session Pane runs as a native Wayland app and can't place a window over other
-apps. Questions show in Approvals inside Pane, with its sidebar count, Waiting dots,
+apps. Questions show in Approvals inside Pane, with its sidebar counts,
 the chime and, in the background, the system notification. The tray icon and its dot work; GNOME needs the AppIndicator
 extension, which Ubuntu turns on by default. On GNOME 46 (Ubuntu 24.04), which
 has no global-shortcut portal, ⌃⇧Space doesn't reach Pane from other apps;

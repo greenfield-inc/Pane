@@ -28,4 +28,14 @@ describe('ChatProblem', () => {
     const elsewhere = renderToStaticMarkup(<ChatProblem problem={refused} agent="Claude" busy={false} onRestart={noop} onSignIn={noop} onInstall={noop} />);
     expect(elsewhere).not.toContain('Reload profile and restart<');
   });
+
+  // A phone has no sign-in dialog, and a terminal tab for an added account's sign-in is refused (PR #2235).
+  it('offers to sign in to an account only where the dialog is', () => {
+    const signedOut = { code: 'signed-out' as const, message: 'The account Claude · side isn\'t signed in.', next: 'On that computer, sign in to it.' };
+    const phone = renderToStaticMarkup(<ChatProblem problem={signedOut} agent="Claude" busy={false} onRestart={noop} onSignIn={noop} onInstall={noop} />);
+    expect(phone).toContain('On that computer, sign in to it.');
+    expect(phone).not.toContain('>Sign in');
+    const desktop = renderToStaticMarkup(<ChatProblem problem={signedOut} agent="Claude" busy={false} signsInHere onRestart={noop} onSignIn={noop} onInstall={noop} />);
+    expect(desktop).toContain('>Sign in…<');
+  });
 });

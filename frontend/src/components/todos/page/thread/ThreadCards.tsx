@@ -1,6 +1,8 @@
 import { useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { ArrowUp, Bell, ChevronDown, ChevronRight, ChevronUp, Circle, CircleAlert, CircleCheck, CircleDashed, CircleHelp, CirclePause, Clock, ExternalLink, File, GripVertical, Moon, Paperclip, X } from 'lucide-react';
 import type { TodoActivity, TodoDetail } from '../../../../../../shared/types/todos';
+import { approvalTime } from '../../../../../../shared/approvalOrder';
+import { withoutPaths } from '../../../../../../shared/attachedFiles';
 import { commentAttachments, type TodoThreadApproval, type TodoThreadComment, type TodoThreadDelivery, type TodoThreadFile, type TodoThreadFold, type TodoThreadReply, type TodoThreadRun } from '../../../../../../shared/todoThread';
 import { MarkdownPreview } from '../../../MarkdownPreview';
 import { relativeAge } from '../../../notify/notifyFormat';
@@ -60,7 +62,9 @@ function EventIcon({ icon }: { icon: TodoEventIcon }) {
 
 /** An event's words: the author's name set off, and an attachment it names as a link. */
 function EventWords({ event, ctx }: { event: TodoActivity; ctx: ThreadContext }) {
-  const body = event.body;
+  // An answer it quotes can carry files: their paths are for the agent.
+  const [, answered = '', answer = ''] = /^(You answered [^:]*: )([\s\S]*)$/u.exec(event.body) ?? [];
+  const body = answer ? answered + withoutPaths(answer) : event.body;
   const label = attachedLabel(body);
   const attachment = label ? attachmentNamed(ctx.detail, label) : undefined;
   const lead = event.authorKind !== 'pane' && body.startsWith(`${event.authorName} `) ? event.authorName : '';
@@ -333,7 +337,7 @@ export function ApprovalCard({ approval, ctx }: { approval: TodoThreadApproval; 
   const onOpen = onOpenApproval ? () => onOpenApproval(approval.id) : undefined;
   const head = approval.qn ?? 'Approval';
   const meta = waiting
-    ? [approval.qn, `${approval.askerName ?? 'an agent'} asks you`, relativeAge(approval.createdAt, ctx.now), approval.optionCount ? `${approval.optionCount} options` : ''].filter(Boolean).join(' · ')
+    ? [approval.qn, `${approval.askerName ?? 'an agent'} asks you`, approvalTime(approval, (at) => relativeAge(at, ctx.now)), approval.optionCount ? `${approval.optionCount} options` : ''].filter(Boolean).join(' · ')
     : [approval.state === 'answered' ? 'by you' : '', relativeAge(approval.resolvedAt ?? approval.createdAt, ctx.now)].filter(Boolean).join(' · ');
   const title = waiting ? approval.question
     : approval.state === 'answered' ? `${head} answered: ${approval.answer ?? 'answered'}`

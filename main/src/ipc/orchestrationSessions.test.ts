@@ -19,9 +19,9 @@ describe('orchestration-sessions:create', () => {
       registry,
     );
 
-    await registry.invokeRemote('orchestration-sessions:create', [{ name: 'New chat', nameFromFirstMessage: true, agent: 'codex', isPinned: true }]);
+    await registry.invokeRemote('orchestration-sessions:create', [{ name: 'New chat', nameFromFirstMessage: true, agent: 'codex', isPinned: true, accounts: { codex: 'codex/team' } }]);
 
-    expect(create.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ name: 'New chat', nameFromFirstMessage: true, isPinned: true }));
+    expect(create.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ name: 'New chat', nameFromFirstMessage: true, isPinned: true, accounts: { codex: 'codex/team' } }));
   });
 });
 
@@ -39,8 +39,29 @@ describe('orchestration-sessions:runtimes', () => {
 
     const result = await registry.invokeRemote('orchestration-sessions:runtimes', []);
 
-    expect(result).toEqual({ success: true, data: expect.objectContaining({ promptAtLaunch: false, chatTabs: true, chatChoices: {} }) });
+    expect(result).toEqual({ success: true, data: expect.objectContaining({ promptAtLaunch: false, chatTabs: true, chatChoices: expect.any(Object) }) });
     posix.mockRestore();
+  });
+});
+
+describe('orchestration-sessions:preview-schedule', () => {
+  it('says which time zone the runs are in and that triggers can stop, for a dialog on another computer', async () => {
+    const registry = new PaneCommandRegistry();
+    registerOrchestrationSessionHandlers(
+      // SAFETY: The handlers only call ipcMain.handle, and this test invokes the registry directly.
+      { handle: () => undefined } as IpcMain,
+      // SAFETY: The preview channel reads no service.
+      {} as AppServices,
+      registry,
+    );
+    // Not TZ: on Windows the process's clock stays in that zone after it is unset, for every later file.
+    const options = new Intl.DateTimeFormat().resolvedOptions();
+    const zone = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({ ...options, timeZone: 'Asia/Tokyo' });
+
+    const result = await registry.invokeRemote('orchestration-sessions:preview-schedule', ['0 9 * * *']);
+
+    expect(result).toEqual({ success: true, data: expect.objectContaining({ ok: true, zone: 'Asia/Tokyo', stops: true }) });
+    zone.mockRestore();
   });
 });
 

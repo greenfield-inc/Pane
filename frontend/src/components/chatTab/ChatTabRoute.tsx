@@ -15,6 +15,7 @@ import type { SaveChatFile } from './chatAttachments';
 import { uploadFileToHost } from '../../utils/hostUpload';
 import type { ChatTurnActions } from './ChatTurns';
 import { SessionApprovalCards } from '../approvals/SessionApprovalCards';
+import { openSessionApproval } from '../../stores/approvalColumnStore';
 import { referencedFile } from './chatReferences';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
 import ChatTabPanel from './ChatTabPanel';
@@ -55,6 +56,7 @@ export function ChatTabRoute({ panel }: { panel: ToolPanel }) {
   const root = useSessionStore(store => store.sessions.find(session => session.id === panel.sessionId)?.worktreePath);
   const actions = useMemo<ChatTurnActions>(() => ({
     onOpenWorker: (paneId: string, panelId?: string) => { void openWorkerTab(paneId, panelId); },
+    onOpenApproval: sessionId ? itemId => openSessionApproval(sessionId, itemId) : undefined,
     onViewDiff: file => void openFileInEditor({ sessionId: panel.sessionId, filePath: worktreeRelative(file, cwd), pin: true, diff: { kind: 'scope', scope: { kind: 'session' } } })
       .catch(error => showActionError('Could not open the diff', error)),
     onOpenFile: async file => {
@@ -72,13 +74,13 @@ export function ChatTabRoute({ panel }: { panel: ToolPanel }) {
       },
       open: panelId => { void openPaneTarget({ paneId: panel.sessionId, panelId }); },
     },
-  }), [cwd, root, panel.id, panel.sessionId, deviceTabs]);
+  }), [cwd, root, panel.id, panel.sessionId, sessionId, deviceTabs]);
   // Links in the chat open beside it, in this Pane (Settings > Links).
   // A message a trigger sent says so under it.
   const triggerSent = usePlacedSession(sessionId ? { sessionId } : null)?.triggerSent;
   const fromTrigger = useTriggerLines(triggerSent);
   const rendering = useMemo<ChatRendering>(() => ({ paneId: panel.sessionId, fromTrigger }), [panel.sessionId, fromTrigger]);
-  // The agent's photo beside its replies, or at the top of a narrow chat (T-63 round 5; Profiles on only).
+  // The agent's photo beside its replies (T-63 round 5; Profiles on only).
   const photo = useChatPhoto(state);
   return <ChatTabPanel
     rendering={rendering}

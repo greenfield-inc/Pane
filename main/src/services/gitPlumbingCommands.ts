@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import path from 'path';
 import { archivePathKey } from './archiveCleanupFilesystem';
 import { WSLContext, linuxToUNCPath } from '../utils/wslUtils';
+import type { PathResolver } from '../utils/pathResolver';
 
 /**
  * Optimized git commands using plumbing (low-level) commands
@@ -98,17 +99,21 @@ export async function fastCheckWorkingDirectory(cwd: string, wslContext?: WSLCon
 
 /**
  * The text of `<worktreePath>/.git/HEAD` (or of the linked worktree's `gitdir:` target) and the
- * git folder it is in, or undefined on any read error.
+ * git folder it is in, or undefined on any read error. A WSL worktree and its `gitdir:` target are
+ * Linux paths, read through the distribution's Windows share.
  */
-async function readGitHead(worktreePath: string): Promise<{ gitDir: string; head: string } | undefined> {
-  const dotGitPath = path.join(worktreePath, '.git');
+async function readGitHead(worktreePath: string, resolver?: PathResolver): Promise<{ gitDir: string; head: string } | undefined> {
+  const wsl = resolver?.environment === 'wsl' ? resolver : undefined;
+  const paths = wsl ? path.posix : path;
+  const readText = (file: string) => fs.promises.readFile(wsl ? wsl.toFileSystem(file) : file, 'utf8');
+  const dotGitPath = paths.join(worktreePath, '.git');
   let gitDir = dotGitPath;
   try {
-    const pointer = (await fs.promises.readFile(dotGitPath, 'utf8')).trim();
+    const pointer = (await readText(dotGitPath)).trim();
     if (!pointer.startsWith('gitdir:')) return undefined;
     const target = pointer.slice('gitdir:'.length).trim();
     if (!target) return undefined;
-    gitDir = path.resolve(worktreePath, target);
+    gitDir = paths.resolve(worktreePath, target);
   } catch (error) {
     // SAFETY: Node filesystem errors carry the optional errno code.
     const code = (error as NodeJS.ErrnoException)?.code;
@@ -116,15 +121,15 @@ async function readGitHead(worktreePath: string): Promise<{ gitDir: string; head
   }
 
   try {
-    return { gitDir, head: (await fs.promises.readFile(path.join(gitDir, 'HEAD'), 'utf8')).trim() };
+    return { gitDir, head: (await readText(paths.join(gitDir, 'HEAD'))).trim() };
   } catch {
     return undefined;
   }
 }
 
 /** The checked-out branch, or undefined on a detached HEAD, reftable (`.invalid`) or a read error. */
-async function readBranchFromGitHead(worktreePath: string): Promise<string | undefined> {
-  const head = (await readGitHead(worktreePath))?.head;
+export async function readBranchFromGitHead(worktreePath: string, resolver?: PathResolver): Promise<string | undefined> {
+  const head = (await readGitHead(worktreePath, resolver))?.head;
   if (!head?.startsWith('ref: refs/heads/')) return undefined;
   const branch = head.slice('ref: refs/heads/'.length).trim();
   return !branch || branch === '.invalid' ? undefined : branch;
@@ -152,10 +157,10 @@ export async function currentCommit(cwd: string, runner: Pick<CommandRunner, 'ex
 /**
  * The branch checked out in `cwd`, or '' on a detached HEAD, as `git branch --show-current` prints it.
  * Read from the worktree's HEAD file when it names one, and from git otherwise (a detached HEAD, a
- * folder inside a repository, WSL, reftable). Rejects when git can't answer.
+ * folder inside a repository, reftable, WSL without a `resolver`). Rejects when git can't answer.
  */
-export async function currentBranch(cwd: string, runner: Pick<CommandRunner, 'execFile' | 'wslContext'>): Promise<string> {
-  const known = runner.wslContext ? undefined : await readBranchFromGitHead(cwd);
+export async function currentBranch(cwd: string, runner: Pick<CommandRunner, 'execFile' | 'wslContext'>, resolver?: PathResolver): Promise<string> {
+  const known = runner.wslContext && !resolver ? undefined : await readBranchFromGitHead(cwd, resolver);
   return known ?? (await runner.execFile('git', ['branch', '--show-current'], cwd, { silent: true })).stdout.trim();
 }
 

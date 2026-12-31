@@ -24,13 +24,15 @@ import { LegendList } from '@/features/layout/scrollBar';
 import { useSteadyRows } from '@/features/layout/steadyRows';
 import { InColumn, screenId, useOpenFromHome, useRail, useWideLayout } from '@/features/layout/wideLayout';
 import { Notice } from '@/features/panes/PaneKit';
+import { useSidebarSections } from '@/features/panes/sidebarSections';
 import { usePaneActions } from '@/features/panes/usePaneActions';
 import { markNextFrame } from '@/features/perf/perfMarks';
 import { useLiveMarks, useValueMark } from '@/features/perf/usePerfMarks';
-import { useAssignGroup, useChosenGroup, useSessionGroups, useSnooze } from '@/features/sessionGroups/hooks';
+import { useChosenGroup, useMoveToGroup, useSessionGroups, useSnooze } from '@/features/sessionGroups/hooks';
 import { DragGhost } from '@/features/sessionGroups/DragToGroup';
 import { GroupTiles } from '@/features/sessionGroups/GroupTiles';
-import { groupCounts, listedRows, snoozedRows } from '@/features/sessionGroups/sessionGroups';
+import { AllInGroupsNote, InGroupsHeader } from '@/features/sessionGroups/InGroups';
+import { groupCounts, listedRows, snoozedRows, tilesToList } from '@/features/sessionGroups/sessionGroups';
 import { SnoozedSection } from '@/features/sessionGroups/SnoozeParts';
 import { useReadAhead } from '@/features/sessions/useReadAhead';
 import { useTheme } from '@/theme';
@@ -100,13 +102,23 @@ export function HomeScreen() {
   const { groups, hostHasGroups } = useSessionGroups();
   const chosenGroup = useChosenGroup();
   const group = chosenGroup?.id ?? null;
-  const assignGroup = useAssignGroup();
+  const moveToGroup = useMoveToGroup();
   const reorderOf = useReorderRows('home');
   const { wake } = useSnooze();
   const [snoozedOpen, setSnoozedOpen] = useState(true);
-  const rows = listedRows(filterSessions(sessions, filter, query), group);
+  const found = filterSessions(sessions, filter, query);
+  const [tiles, tile] = tilesToList(groups, group, query, filter);
+  const { own, grouped } = listedRows(found, tiles, tile);
+  const snoozed = snoozedRows(found, tiles, tile);
+  const inGroupsOpen = useSidebarSections(state => state.expanded.inGroups);
+  const rows = inGroupsOpen ? [...own, ...grouped] : own;
+  const items: HomeItem[] = [
+    ...own.map(asItem),
+    ...(own.length === 0 && snoozed.length === 0 && grouped.length > 0 ? [{ kind: 'all-in-groups' as const, key: 'all-in-groups' }] : []),
+    ...(grouped.length > 0 ? [{ kind: 'in-groups' as const, key: 'in-groups', count: grouped.length }] : []),
+    ...(inGroupsOpen ? grouped.map(asItem) : []),
+  ];
   useReadAhead(rows);
-  const snoozed = snoozedRows(filterSessions(sessions, filter, query), group);
   const searching = query.trim().length > 0;
   const none = sessions.length === 0 ? noSessions(feeds) : undefined;
   const loading = none === 'loading';
@@ -171,9 +183,9 @@ export function HomeScreen() {
 
   const listRef = useRef<LegendListRef>(null);
   const focusList = useFocusList(listRef);
-  const { steppedBack, getFixedItemSize } = useSteadyRows(listRef, keyOfRow);
+  const { steppedBack, getFixedItemSize } = useSteadyRows(listRef, keyOfItem);
   const place = `${all ? 'all' : currentKey}:${filter}`;
-  const scroll = useHomePlace(listRef, { list: searching ? undefined : place, keys: rows.map(row => row.key), inView: focused, steppedBack });
+  const scroll = useHomePlace(listRef, { list: searching ? undefined : place, keys: items.map(item => item.key), inView: focused, steppedBack });
 
   // The rail's counts and recent rows are read only while it shows.
   const openedOnPhone = useOpenedOnPhone(state => state.opened);
@@ -205,7 +217,7 @@ export function HomeScreen() {
     );
   }
 
-  const groupTiles = <GroupTiles groups={groups} counts={groupCounts(sessions)} />;
+  const groupTiles = <GroupTiles groups={groups} counts={groupCounts(sessions, groups)} />;
   const offline = offlineShown(feeds, dismissed);
   const problems = feeds.filter(feed => feed.error || sessionsMissed(feed));
   // The bar speaks for a connection that is coming back or needs pairing again; the note for one that is gone.
@@ -255,13 +267,14 @@ export function HomeScreen() {
             ref={listRef}
             // Each machine and filter keeps its own place. An emptied list is a new one too: after its
             // last row was archived, Legend List drew none of the rows that came back.
-            key={`${place}:${rows.length === 0 ? 'empty' : 'rows'}`}
+            key={`${place}:${items.length === 0 ? 'empty' : 'rows'}`}
             testID="sessions-list"
-            data={rows}
-            keyExtractor={keyOfRow}
+            data={items}
+            keyExtractor={keyOfItem}
+            getItemType={item => item.kind}
             estimatedItemSize={83}
             getFixedItemSize={getFixedItemSize}
-            extraData={[now, openNow, chipMachines, steppedBack, groups.length]}
+            extraData={[now, openNow, chipMachines, steppedBack, groups, tile, inGroupsOpen]}
             {...scroll.start}
             maintainVisibleContentPosition={{ data: true, shouldRestorePosition: row => scroll.staysInPlace(row.key) }}
             onScroll={event => scroll.onScroll(event.nativeEvent.contentOffset.y)}
@@ -292,7 +305,10 @@ export function HomeScreen() {
                 : group !== null && filter === 'all'
                   ? null
                   : <Empty testID="sessions-none-here" title={filter === 'working' ? 'Nothing working' : 'No Sessions here'} message={filter === 'working' ? 'Sessions show here while their agents work.' : 'Sessions on this machine show here.'} />}
-            renderItem={({ item: row }) => {
+            renderItem={({ item }) => {
+              if (item.kind === 'in-groups') return <InGroupsHeader count={item.count} open={inGroupsOpen} />;
+              if (item.kind === 'all-in-groups') return <AllInGroupsNote />;
+              const { row } = item;
               const onCurrent = row.machineKey === currentKey && !row.stale;
               const { session } = row;
               return (
@@ -311,8 +327,10 @@ export function HomeScreen() {
                       pause: { paused: row.paused, onToggle: () => actions.setSessionPaused(session.id, !row.paused) },
                       snooze: hostHasGroups ? { snoozed: false, onPress: () => router.push({ pathname: '/snooze', params: { sessionId: session.id, name: session.name } }) } : undefined,
                     } : undefined}
-                    onDropOnGroup={onCurrent && groups.length > 0 ? target => void assignGroup(session.id, target).catch((error: unknown) => toastFailure('Couldn’t move the Session', error)) : undefined}
-                    reorder={onCurrent ? reorderOf(rows, row) : undefined}
+                    onDropOnGroup={onCurrent && groups.length > 0 ? target => void moveToGroup(session, target) : undefined}
+                    group={tile === null ? groups.find(one => one.id === session.groupId) : undefined}
+                    // In groups follows the tiles' order, so its rows drag onto a tile only.
+                    reorder={onCurrent && !grouped.includes(row) ? reorderOf(own, row) : undefined}
                   />
                 </OpenMark>
               );
@@ -335,7 +353,10 @@ export function HomeScreen() {
   );
 }
 
-const keyOfRow = (row: SessionRow) => row.key;
+/** A line of Home's list: a Session, the In groups header, or the note in place of an empty No group. */
+type HomeItem = { kind: 'row'; key: string; row: SessionRow } | { kind: 'in-groups'; key: string; count: number } | { kind: 'all-in-groups'; key: string };
+const asItem = (row: SessionRow): HomeItem => ({ kind: 'row', key: row.key, row });
+const keyOfItem = (item: HomeItem) => item.key;
 
 /** Home with no Session to list, and what to do about it. A failed read already says so above. */
 function NoSessions({ none, machine, canCreate, onRetry }: { none: ReturnType<typeof noSessions>; machine?: string; canCreate: boolean; onRetry: () => void }) {

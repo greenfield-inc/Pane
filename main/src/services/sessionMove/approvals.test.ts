@@ -28,6 +28,11 @@ describe('bindMovedApprovals (T-44)', () => {
     expect(item.summaryPage).toBeUndefined();
   });
 
+  it('keeps an option\'s picture only when the move brought its file', () => {
+    const [{ item }] = bindMovedApprovals([{ item: card({ choices: [{ label: 'Bar', image: '/b/worktrees/p1/bar.png' }, { label: 'Column', image: '/b/elsewhere/column.png' }] }) }], scope);
+    expect(item.choices).toEqual([{ label: 'Bar', image: '/b/worktrees/p1/bar.png' }, { label: 'Column' }]);
+  });
+
   it('refuses a card whose asker is a tab this move didn\'t bring, or a question from another Session or tab', () => {
     expect(() => bindMovedApprovals([{ item: card({ source: { name: 'x', agent: 'Claude', panelId: 'some-local-tab' } }) }], scope)).toThrow(/didn't come with it/);
     expect(() => bindMovedApprovals([{ item: card({ source: { name: 'x', agent: 'Claude', paneId: '__owner__', panelId: 't-agent' } }) }], scope)).toThrow(/didn't come with it/);

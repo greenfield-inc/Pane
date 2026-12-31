@@ -6,7 +6,7 @@ import { resetPaneRuntimeForTests, setPaneRuntime, type PaneRuntime, type PaneWe
 import { PaneCommandRegistry } from '../../daemon/commandRegistry';
 import { panelManager } from '../panelManager';
 import { SHARED_BROWSER_PARTITION } from '../../../../shared/constants/browserPartitions';
-import { closeHostedPagesWithWindow, electronBrowserHost, isBrowserPageHost, reportWindowMounts, resumeHostingPages } from './browserHost';
+import { closeHostedPagesWithWindow, electronBrowserHost, isBrowserPageHost, popupTabFor, reportWindowMounts, resumeHostingPages, setBrowserTabsQuitting } from './browserHost';
 
 type PermissionRule = Parameters<Electron.Session['setPermissionRequestHandler']>[0];
 type AskedPermission = Parameters<NonNullable<PermissionRule>>[1];
@@ -62,8 +62,11 @@ const tab: ToolPanel = { id: 'mine', sessionId: 'pane-a', type: 'browser', title
 function hostBesideWindow() {
   const appWindow = new FakeWindow();
   FakeWindow.made = [];
-  const host = electronBrowserHost(() => (appWindow.isDestroyed() ? null : appWindow.asWindow()), new PaneCommandRegistry(), new EventEmitter());
-  return { host, appWindow };
+  const commands = new PaneCommandRegistry();
+  const deleted: string[] = [];
+  commands.register('panels:delete', async (panelId: string) => { deleted.push(panelId); return { success: true }; });
+  const host = electronBrowserHost(() => (appWindow.isDestroyed() ? null : appWindow.asWindow()), commands, new EventEmitter());
+  return { host, appWindow, deleted };
 }
 
 describe('the pages main hosts for browser tabs (#1961)', () => {
@@ -109,6 +112,25 @@ describe('the pages main hosts for browser tabs (#1961)', () => {
     };
     for (const permission of ['media', 'geolocation', 'clipboard-read', 'notifications', 'openExternal'] as const) expect(granted(permission)).toEqual([[false]]);
     expect(granted('fullscreen')).toEqual([[true]]);
+  });
+
+  it('asks the person in the tab when a page drawn as a picture wants to open an app', async () => {
+    let rule: PermissionRule = null;
+    vi.mocked(session.fromPartition).mockReturnValue(partial<Electron.Session>({ setPermissionRequestHandler: given => { rule = given; }, setPermissionCheckHandler: () => undefined }));
+    const { host, appWindow } = hostBesideWindow();
+    const notices = vi.fn();
+    Object.assign(appWindow.webContents, { send: notices });
+    let openHandler: Parameters<Electron.WebContents['setWindowOpenHandler']>[0] | undefined;
+    vi.mocked(BrowserWindow).mockImplementation(function (options?: Electron.BrowserWindowConstructorOptions) {
+      const made = new FakeWindow(options);
+      Object.assign(made.webContents, { setWindowOpenHandler: (given: typeof openHandler) => { openHandler = given; } });
+      return made.asWindow();
+    });
+    const page = host.mount(tab);
+    if (page) rule?.(page, 'openExternal', vi.fn(), partial<Electron.OpenExternalPermissionRequest>({ externalURL: 'zoommtg://zoom.us/join' }));
+    openHandler?.(partial<Electron.HandlerDetails>({ url: 'slack://open', disposition: 'foreground-tab' }));
+    const asked = notices.mock.calls.filter(([channel]) => channel === 'browser-panel:notice').map(([, payload]) => payload);
+    expect(asked).toMatchObject([{ panelId: 'mine', notice: { kind: 'app', scheme: 'zoommtg' } }, { panelId: 'mine', notice: { kind: 'app', scheme: 'slack' } }]);
   });
 
   it.each(['win32', 'linux'] as const)("closes the pages it hosts when Pane's window closes on %s, so Pane quits and can open again", (platform) => {
@@ -190,6 +212,32 @@ describe('the pages main hosts for browser tabs (#1961)', () => {
     expect(host.windowMountsTabs()).toBeUndefined();
     appWindow.destroy();
     expect(host.windowMountsTabs()).toBe(false);
+  });
+
+  it('opens a new tab as a tab of this computer, saving where its page went while the tab was being made', async () => {
+    const { deleted } = hostBesideWindow();
+    // Another computer's tab, shown in this window: its page never goes there.
+    expect(popupTabFor({ panelId: 'elsewhere' }, true)).toBeUndefined();
+    // A sign-in popup the person can see stays a window.
+    expect(popupTabFor({ panelId: 'mine' }, false)).toBeUndefined();
+    const made: ToolPanel = { ...tab, id: 'new', state: { isActive: true, customState: { currentUrl: 'about:blank', signInPopup: true } } };
+    vi.spyOn(panelManager, 'createPanel').mockResolvedValue(made);
+    vi.mocked(panelManager.getPanel).mockImplementation(id => (id === 'new' ? made : tab));
+    const update = vi.spyOn(panelManager, 'updatePanel').mockResolvedValue(undefined);
+    const openTab = () => popupTabFor({ panelId: 'mine' }, true)?.({ url: 'about:blank', options: {}, opener: { panelId: 'mine', sessionId: 'pane-a' }, openerUrl: 'https://example.com/', asTab: true });
+    expect(openTab()).toBe(FakeWindow.made[0].webContents);
+    expect(FakeWindow.made[0].options.show).toBe(false);
+    FakeWindow.made[0].webContents.getURL = () => 'https://pay.example/';
+    await vi.waitFor(() => expect(update).toHaveBeenCalledWith('new', { state: { isActive: true, customState: { currentUrl: 'https://pay.example/', signInPopup: true } } }));
+    // Quitting closes its window and keeps the tab; a page that closes itself takes its tab along.
+    setBrowserTabsQuitting(true);
+    FakeWindow.made[0].destroy();
+    setBrowserTabsQuitting(false);
+    expect(deleted).toEqual([]);
+    openTab();
+    await vi.waitFor(() => expect(isBrowserPageHost(FakeWindow.made[1].asWindow())).toBe(true));
+    FakeWindow.made[1].destroy();
+    await vi.waitFor(() => expect(deleted).toEqual(['new']));
   });
 
   it('tells a window that switches back to this computer which tabs main hosts, so it draws them as streams', () => {

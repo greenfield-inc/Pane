@@ -1,4 +1,4 @@
-"""`runpane sessions snooze|wake|send-later|add-trigger|remove-trigger` and `runpane groups ...`, like the npm CLI's sessionGroups.ts, line for line."""
+"""`runpane sessions snooze|wake|send-later|add-trigger|remove-trigger|stop-trigger` and `runpane groups ...`, like the npm CLI's sessionGroups.ts, line for line."""
 from __future__ import annotations
 
 import base64
@@ -24,6 +24,14 @@ def _env(name: str) -> Optional[str]:
 
 def _print_json(value: Any) -> None:
     print(json.dumps(value, indent=2, ensure_ascii=False))
+
+
+def _assert_host_stops_triggers(parsed: Any) -> None:
+    """A Pane from before triggers could stop drops the limit and would run the trigger forever, so it is refused first."""
+    doctor = invoke_daemon("runpane:doctor", [], parsed.pane_dir)
+    if "trigger-stops" in ((doctor.get("daemon") or {}).get("features") or []):
+        return
+    raise RunpaneError("ERR_RUNPANE_TRIGGER_STOPS_UNSUPPORTED", f"Pane {(doctor.get('app') or {}).get('version')} is too old for triggers that stop by themselves. Nothing was changed.", "Update Pane with `runpane update` and restart it, then run this again.")
 
 
 def run_session_timer(parsed: Any) -> int:
@@ -55,10 +63,21 @@ def run_session_timer(parsed: Any) -> int:
             "cron": cron or None, "name": parsed.name, "message": parsed.message, "why": parsed.group_flags.get("why"),
             "compact": parsed.group_flags.get("compact"), "compactMessage": parsed.group_flags.get("compactMessage"),
         })
-    elif verb == "remove-trigger":
+        times = parsed.group_flags.get("times")
+        if times is not None and not re.fullmatch(r"[0-9]+", times.strip()):
+            raise RunpaneError("ERR_RUNPANE_TRIGGER_FIELDS", "runpane sessions add-trigger --times takes a whole number of runs. Nothing was scheduled.", "Pass a number such as --times 4.")
+        request.update({"limit": None if times is None else int(times), "until": parsed.snooze_until})
+        stops = request["limit"] is not None or request["until"] is not None
+        if at and stops:
+            raise RunpaneError("ERR_RUNPANE_TRIGGER_FIELDS", "runpane sessions add-trigger takes --times and --until only with --cron: --at runs once. Nothing was scheduled.", usage)
+        if stops:
+            _assert_host_stops_triggers(parsed)
+    elif verb in ("remove-trigger", "stop-trigger"):
         if not (parsed.group_flags.get("trigger") or "").strip():
-            raise RunpaneError("ERR_RUNPANE_TRIGGER_FIELDS", "runpane sessions remove-trigger needs --trigger. Nothing was deleted.", "Run `runpane sessions get` for its triggers, then pass --trigger <id|name>.")
-        request["trigger"] = parsed.group_flags["trigger"]
+            raise RunpaneError("ERR_RUNPANE_TRIGGER_FIELDS", f"runpane sessions {verb} needs --trigger. Nothing was {'stopped' if verb == 'stop-trigger' else 'deleted'}.", "Run `runpane sessions get` for its triggers, then pass --trigger <id|name>.")
+        request.update({"trigger": parsed.group_flags["trigger"], "why": parsed.group_flags.get("why")})
+        if verb == "stop-trigger":
+            _assert_host_stops_triggers(parsed)
     request = {key: value for key, value in request.items() if value is not None}
     result = invoke_daemon(f"runpane:sessions:{verb}", [request], parsed.pane_dir)
     if parsed.json:

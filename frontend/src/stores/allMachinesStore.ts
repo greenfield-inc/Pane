@@ -73,6 +73,8 @@ const READS_FOR_EVENT = {
   'profiles:changed': [],
   // A Session member's report, for the main process's Session journal; nothing to refresh here.
   'workspace:entry': [],
+  // Settings > Accounts reads them itself while it is open.
+  'accounts:changed': [],
   // Machine health is read by the Resources page itself; the sidebar lists need nothing.
   'resource-monitor:machine-health-changed': [],
   'resource-monitor:machine-inventory-changed': [],
@@ -104,6 +106,9 @@ interface OfflineNotice {
 export interface AllMachinesLayout extends SeededArrangement {
   open: string[];
 }
+
+/** The layout's `open` key for In groups, the section under the No group tile; it starts folded. */
+export const IN_GROUPS_OPEN = 'section:in-groups';
 
 const DEFAULT_LAYOUT: AllMachinesLayout = { sessions: null, panes: {}, open: ['section:sessions', 'section:projects'], seeded: [] };
 
@@ -142,6 +147,8 @@ interface AllMachinesState {
   askMachinePassword: ((machineName: string) => void) | null;
   /** Shown in place of the Pane view after opening a row on an offline machine. */
   offlineNotice: OfflineNotice | null;
+  /** The outages whose banner the person closed, by `outageKey`. */
+  dismissedOutages: string[];
   /** Bumped when a machine's offline grace ends and at each later phase of its outage, so its rows change on time. */
   clock: number;
   /** This computer's arrangement and open rows. */
@@ -190,6 +197,7 @@ export const useAllMachinesStore = create<AllMachinesState>((set, get) => {
   switchMachine: null,
   askMachinePassword: null,
   offlineNotice: null,
+  dismissedOutages: [],
   clock: 0,
   layout: DEFAULT_LAYOUT,
   setEnabled: (enabled) => {
@@ -391,6 +399,11 @@ export function isMachineDimmed(machine: MachineState | undefined, now = Date.no
   if (!machine || machine.status !== 'offline') return false;
   const since = Date.parse(machine.offlineSince ?? '');
   return !Number.isFinite(since) || now - since >= OFFLINE_GRACE_MS;
+}
+
+/** Names one outage, so a banner dismissed for it returns only when the machine answers and drops again. */
+export function outageKey(machineId: string, since: string | null): string {
+  return `${machineId} ${since}`;
 }
 
 /** When an offline machine was last heard from: the start of its outage. The time it was called offline when that is not known. */

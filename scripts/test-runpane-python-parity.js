@@ -287,7 +287,7 @@ sys.exit(main(${JSON.stringify(argv)}))
       assert.equal(cli.status, 0, cli.stderr);
       assert.equal(cli.stderr.trim(), warning);
       if (json) assert.deepEqual(JSON.parse(cli.stdout), result);
-      else assert.equal(cli.stdout.trim(), 'Opened browser panel t1 in pane p1 (split): file:///work/page/index.html');
+      else assert.equal(cli.stdout.trim(), "Opened browser panel t1 in pane p1 (split, selected; Pane can't tell whether it is on screen): file:///work/page/index.html");
     }
   }
 });
@@ -457,7 +457,7 @@ print(json.dumps(refused))
   const expected = names.filter(name => !documented(name));
   assert.deepEqual(refused, expected);
   // Python leaves these to the npm CLI, and says so when they run.
-  assert.deepEqual(pythonRefused, expected.filter(name => !/^(browser|devices) /.test(name)));
+  assert.deepEqual(pythonRefused, expected.filter(name => !/^((browser|devices) |(start|send|next)$)/.test(name)));
   for (const name of ['panes push', 'groups delete', 'sessions pause', 'secrets delete', 'run']) assert.ok(expected.includes(name), name);
 });
 

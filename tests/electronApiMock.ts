@@ -107,6 +107,7 @@ export type ElectronApiMockOptions = {
     sessionSortAscending: boolean;
     pinnedSectionExpanded: boolean;
     repositoriesSectionExpanded: boolean;
+    inGroupsSectionExpanded: boolean;
   }>;
   initialExecutions?: JsonObject[];
   diffManifests?: Record<string, DiffManifest>;
@@ -188,6 +189,8 @@ export type ElectronApiMockOptions = {
   machineConnections?: { machines: MachineState[]; reads: Record<string, Record<string, JsonValue>> };
   /** machines:latency answers by machine, in ms, over the route its machine state names; `pending` never answers. Absent: null (no answer). */
   machineLatency?: Record<string, number | null | 'pending'>;
+  /** sessions.get answers by Pane id, as main gives them: the Pane, or why there is none. Others keep the generic empty answer. */
+  sessionReads?: Record<string, { data: JsonObject } | { error: string } | { throws: string }>;
   /** machines:run answers by machine, then command type. Absent: `{ success: true }`. */
   machineRunAnswers?: Record<string, Record<string, JsonValue>>;
   /** Phone access (QR pairing). Absent: off; turning it on reaches `ready` at once with 10-minute codes. */
@@ -365,8 +368,8 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     const configState: JsonObject = {
       remoteDaemon: clone(remoteDaemonConfig),
       defaultOrchestratorAgent: 'claude',
-      // Pause defaults, as configManager seeds them: resume-on-open off, auto-pause on at 48 hours.
-      resumePausedOnOpen: false,
+      // Pause defaults, as configManager seeds them: resume-on-open and auto-pause on at 48 hours.
+      resumePausedOnOpen: true,
       autoPauseEnabled: true,
       autoPauseAfterHours: 48,
       ...clone(mockOptions.appearance.defaults),
@@ -535,6 +538,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       pinnedSectionExpanded: true,
       repositoriesSectionExpanded: true,
       sessionsSectionExpanded: true,
+      inGroupsSectionExpanded: false,
       expandedSessions: [] satisfies string[],
       archivedSectionExpanded: false,
       expandedArchivedProjects: [] satisfies number[],
@@ -1140,9 +1144,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     });
     /** What Settings asked of paneSecrets; values are never recorded. */
     type PaneSecretCall =
-      | { action: 'set' | 'delete' | 'moveToOnePassword'; project: string; name: string; website?: PaneSecretWebsite }
-      | { action: 'setReference'; project: string; name: string; reference: string; website?: PaneSecretWebsite }
-      | { action: 'edit'; project: string; name: string; website?: PaneSecretEdit['website']; newValue?: true }
+      | { action: 'set' | 'delete' | 'moveToOnePassword'; project: string; name: string; website?: PaneSecretWebsite; groups?: string[] | null }
+      | { action: 'setReference'; project: string; name: string; reference: string; website?: PaneSecretWebsite; groups?: string[] | null }
+      | { action: 'edit'; project: string; name: string; website?: PaneSecretEdit['website']; groups?: PaneSecretEdit['groups']; newValue?: true }
       | { action: 'startLease'; request: SecretLeaseStartRequest }
       | { action: 'endLease'; leaseId: string }
       | { action: 'endAllLeases' | 'listVaults' }
@@ -1165,19 +1169,25 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     let leaseCount = 0;
     const paneSecretsApi = {
       list: () => Promise.resolve({ success: true, data: clone(paneSecrets) }),
-      set: (project: string, name: string, _value: string, website?: PaneSecretWebsite) => {
-        paneSecretCalls.push(website ? { action: 'set', project, name, website } : { action: 'set', project, name });
+      set: (project: string, name: string, _value: string, website?: PaneSecretWebsite, groups?: string[] | null) => {
+        paneSecretCalls.push({ action: 'set', project, name, ...(website && { website }), ...(groups !== undefined && { groups }) });
         const replaced = paneSecrets.secrets.some(sameSecret(project, name));
         paneSecrets.secrets = [
           ...paneSecrets.secrets.filter((secret) => !sameSecret(project, name)(secret)),
-          { project, name, ...listedSites(website), updatedAt: new Date().toISOString(), machine: 'this-mac' },
+          { project, name, ...listedSites(website), ...(groups && { groups }), updatedAt: new Date().toISOString(), machine: 'this-mac' },
         ];
         return Promise.resolve({ success: true, data: replaced });
       },
-      edit: (project: string, name: string, { value, website }: PaneSecretEdit) => {
+      edit: (project: string, name: string, { value, website, groups }: PaneSecretEdit) => {
         const call: PaneSecretCall = { action: 'edit', project, name };
         if (website) call.website = website;
         if (value) call.newValue = true;
+        if (groups) {
+          call.groups = groups;
+          const regroup = <T extends { project: string; name: string; groups?: string[] }>(secret: T) => (sameSecret(project, name)(secret) ? { ...secret, groups: groups.to ?? undefined } : secret);
+          paneSecrets.secrets = paneSecrets.secrets.map(regroup);
+          paneSecrets.references = paneSecrets.references.map(regroup);
+        }
         paneSecretCalls.push(call);
         const stamp = { updatedAt: new Date().toISOString(), machine: 'this-mac' };
         if (!website) {
@@ -1201,8 +1211,8 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         paneSecrets.references = paneSecrets.references.filter((secret) => !sameSecret(project, name)(secret));
         return Promise.resolve({ success: true, data: true });
       },
-      setReference: (project: string, name: string, reference: string, website?: PaneSecretWebsite) => {
-        paneSecretCalls.push(website ? { action: 'setReference', project, name, reference, website } : { action: 'setReference', project, name, reference });
+      setReference: (project: string, name: string, reference: string, website?: PaneSecretWebsite, groups?: string[] | null) => {
+        paneSecretCalls.push({ action: 'setReference', project, name, reference, ...(website && { website }), ...(groups !== undefined && { groups }) });
         const replaced = paneSecrets.secrets.some(sameSecret(project, name));
         addReference(project, name, reference, website);
         return Promise.resolve({ success: true, data: replaced });
@@ -2064,6 +2074,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         saveImages: (_draftId: string, files: Array<{ name: string }>) => Promise.resolve(files.map((file) => `/tmp/pane-images/${file.name}`)),
         // The SSH view's hidden Session; other ids keep the generic empty answer.
         get: (sessionId: string) => {
+          const read = mockOptions.sessionReads?.[sessionId];
+          if (read && 'throws' in read) return Promise.reject(new Error(read.throws));
+          if (read) return Promise.resolve(clone('data' in read ? { success: true, data: read.data } : { success: false, error: read.error }));
           if (sessionId !== '__ssh_hosts_session__') return success();
           if (sshSessionReadFailures-- > 0) return Promise.resolve({ success: false, error: 'Remote Pane did not answer' });
           return success({ ...clone(paneChatSession), id: sessionId, name: 'SSH' });
@@ -2431,10 +2444,11 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           uiState.sessionSortAscending = ascending;
           return success();
         },
-        saveSidebarSectionExpanded: (section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'archived', expanded: boolean) => {
+        saveSidebarSectionExpanded: (section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'inGroups' | 'archived', expanded: boolean) => {
           if (section === 'pinned') uiState.pinnedSectionExpanded = expanded;
           else if (section === 'repositories') uiState.repositoriesSectionExpanded = expanded;
           else if (section === 'sessions') uiState.sessionsSectionExpanded = expanded;
+          else if (section === 'inGroups') uiState.inGroupsSectionExpanded = expanded;
           else if (section === 'archived') uiState.archivedSectionExpanded = expanded;
           return success();
         },
@@ -2613,8 +2627,8 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           emit('permission:request', request);
         },
         // Stands in for `runpane panes focus`.
-        emitPaneFocusRequested(paneId: string) {
-          emit('pane:focus-requested', { paneId });
+        emitPaneFocusRequested(paneId: string, panelId?: string) {
+          emit('pane:focus-requested', { paneId, panelId });
         },
         // Names the host that host-keyed ui state reads and writes, as main's active profile does.
         /** The connected computer, as main reports it. */

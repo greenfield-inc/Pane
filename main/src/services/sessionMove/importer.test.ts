@@ -734,6 +734,21 @@ describe('MoveImporter with file preview tabs (T-42)', { timeout: BUILD_TIMEOUT_
     expect(tabs.panels.get('web')?.state.customState).toEqual({ currentUrl: own });
   });
 
+  it('makes a popup\'s tab an ordinary one where it arrives, and where a cancelled move puts it back', async () => {
+    const tabs = memoryTabs();
+    const { services } = fakeServices(target, undefined, tabs.panels);
+    const popup = previewTab('web', 'https://example.invalid/');
+    popup.state = { ...popup.state, signInPopup: true };
+    await tabs.createPanel({ id: 'web', sessionId: 'elsewhere', type: 'browser', title: 'here', initialState: { customState: { currentUrl: 'https://here.invalid/', signInPopup: true } } });
+    const importer = new MoveImporter(services, new PaneCommandRegistry(), path.join(root, 'moves'), tabs);
+    const moveId = newMoveId();
+    await stage(importer, manifest(moveId, [{ ...ownerWithAgent(), tabs: [popup] }]), {});
+    expect((await buildRemotely(importer, moveId)).stage).toBe('built');
+    expect(tabs.panels.get('web')?.state.customState).toEqual({ currentUrl: 'https://example.invalid/' });
+    await importer.abort(moveId);
+    expect(tabs.panels.get('web')?.state.customState).toEqual({ currentUrl: 'https://here.invalid/' });
+  });
+
   it('a remote edit still cannot point a browser tab at a file', () => {
     const registry = new PaneCommandRegistry();
     registry.register('panels:create', () => memoryTabs().createPanel({ sessionId: 'p1', type: 'browser', initialState: { customState: { currentUrl: 'file:///etc/passwd' } } }));

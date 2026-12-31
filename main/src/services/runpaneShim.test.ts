@@ -175,6 +175,40 @@ describe('the agent-farm shim', () => {
     expect(agentFarm(state, ['run', 'greenfield/planner', '--', '--resume', 'x']).stdout.trim()).toBe(`AF run|greenfield/planner|--config-root|${configRoot}|--|--resume|x NODE=1`);
   });
 
+  it.skipIf(process.platform === 'win32')('refuses to accept what a gallery profile can do from a terminal, while the gallery is on', () => {
+    const state = installWithAgentFarm();
+    const accept = ['update', '@night-owls/night-shift', '--accept', 'f2'];
+    expect(agentFarm(state, accept).stdout).toContain('AF update|@night-owls/night-shift|--accept|f2');
+    fs.mkdirSync(configRoot, { recursive: true });
+    fs.writeFileSync(path.join(configRoot, 'settings.json'), JSON.stringify({ registry: { url: 'http://127.0.0.1:9' } }));
+    const refused = agentFarm(state, accept);
+    expect(refused).toMatchObject({ status: 2, stdout: '' });
+    expect(refused.stderr).toContain('accepted in Pane, not in a terminal');
+    expect(agentFarm(state, ['update', '@night-owls/night-shift']).stdout).toContain('AF update|@night-owls/night-shift');
+  });
+
+  it.skipIf(process.platform === 'win32')('points to Pane when a gallery change needs a yes, while the gallery is on', () => {
+    fs.writeFileSync(entry, "console.error('error:', 'Nothing was changed.\\nTo accept exactly this version: agent-farm update x --accept f2');\n");
+    const state = installWithAgentFarm();
+    const update = () => agentFarm(state, ['update', '@night-owls/night-shift']).stderr.trim();
+    expect(update()).toContain('--accept f2');
+    fs.mkdirSync(configRoot, { recursive: true });
+    fs.writeFileSync(path.join(configRoot, 'settings.json'), JSON.stringify({ registry: { url: 'http://127.0.0.1:9' } }));
+    expect(update()).toBe('error: Nothing was changed.\nTo accept it, the person opens Profiles in Pane, reads what it can do and accepts it there.');
+  });
+
+  it.skipIf(process.platform === 'win32')('gives a gallery change no terminal to ask in, while the gallery is on', () => {
+    const terminal = path.join(root, 'terminal.cjs');
+    fs.writeFileSync(terminal, "Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });\n");
+    fs.writeFileSync(entry, "console.log(String(process.stdin.isTTY));\n");
+    const state = installWithAgentFarm();
+    const asks = (command: string) => spawnSync(path.join(state.binDir, 'agent-farm'), [command, '@night-owls/night-shift'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', NODE_OPTIONS: `--require ${terminal}` } }).stdout.trim();
+    expect(asks('update')).toBe('true');
+    fs.mkdirSync(configRoot, { recursive: true });
+    fs.writeFileSync(path.join(configRoot, 'settings.json'), JSON.stringify({ registry: { url: 'http://127.0.0.1:9' } }));
+    expect(['install', 'subscribe', 'update', 'run'].map(asks)).toEqual(['false', 'false', 'false', 'true']);
+  });
+
   // T-83 P3: Agent Farm prints child launches with argv[1] as the CLI, so it must be the shim, not Electron's cli.js.
   it.skipIf(process.platform === 'win32')('names the agent-farm shim as the CLI Agent Farm prints in child launches', () => {
     fs.writeFileSync(entry, 'console.log(process.argv[1]);\n');

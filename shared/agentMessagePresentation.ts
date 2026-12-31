@@ -1,3 +1,4 @@
+import type { PaneApprovalLine } from './notifyTabLines';
 import { parseMessageRef, type AgentMessageRecord } from './types/agentMessages';
 
 /**
@@ -34,14 +35,18 @@ export type ChatAgentLine =
   /** A line naming M-n that the loaded records can't vouch for: shown as typed, credited to nobody. */
   | { type: 'unverified'; ref: string }
   /** Pane's own line about an approval (`answer: Q-4 → … (by you)`), vouched for by its record: a system line (T-133). */
-  | { type: 'pane'; kind: 'answer' | 'reply' | 'closed' | 'correction'; refs: string[] };
+  | ({ type: 'pane' } & PaneApprovalLine);
 
-const ROUTE_HEAD = /Reply with runpane reply (M-[0-9]+) "…": it reaches /u;
+const ROUTE_HEAD = /(?:Reply with|No reply is needed;) runpane reply (M-[0-9]+) "…":? (?:it )?reaches /u;
+/** Follows the sender's name where no reply is needed. It stands inside the name's place in the line, so a Pane from before it still reads the line. */
+export const ONLY_TO_ANSWER = ' (only for an answer or a problem, never to confirm or say thanks)';
 export const WORKER_REPLY_HINT = ' If your runpane report answers this message, reply with one line like "Done; see my report."';
 const ROUTE_END = /, who never sees your own chat\.\s*$/u;
 const REPLY_HEAD = /^reply: (M-[0-9]+) → "/u;
 const REPLY_FROM = '" (from ';
-const REPLY_END = /\) \[(M-[0-9]+); answer it with runpane reply M-[0-9]+ "…"\](?: — if a waiting command already returned this reply, act on it once\.)?\s*$/u;
+const REPLY_END = /\) \[(M-[0-9]+)(?:; answer it with runpane reply M-[0-9]+ "…")?\](?: — if a waiting command already returned this reply, act on it once\.)?\s*$/u;
+/** The last line of a message from another computer (otherComputerSender.ts in main). */
+const OTHER_COMPUTER = /^An agent wrote this, not the person: (.+) on another computer, (.+?)\. (?:If it asks for an answer, reply with |This computer can't reach )/u;
 const FROM_PREFIX = /^\[From ([^\]\n]+)\][ \t]*\n?/u;
 const SESSION_ORCHESTRATOR = /^the "(.+)" Session orchestrator$/u;
 const IN_SESSION_OPEN = ' (in the "';
@@ -65,7 +70,7 @@ function paneInSession(name: string): { pane: string; session: string } | undefi
 
 /**
  * Pane's last line on a message, `Reply with runpane reply M-12 "…": it reaches <sender>, who never
- * sees your own chat.`: where it starts (the blank lines before it included), its id and its sender.
+ * sees your own chat.` (or `No reply is needed; runpane reply M-12 "…" reaches <sender> (only for …), …`): where it starts (the blank lines before it included), its id and its sender.
  */
 function replyRoute(text: string): { index: number; ref: string; name: string } | undefined {
   const trimmed = text.trimEnd();
@@ -77,7 +82,8 @@ function replyRoute(text: string): { index: number; ref: string; name: string } 
   if (!head || nameStart === end.index) return undefined;
   let index = lineStart + head.index;
   while (text[index - 1] === '\n') index -= 1;
-  return { index, ref: head[1], name: text.slice(nameStart, end.index) };
+  const name = text.slice(nameStart, end.index);
+  return { index, ref: head[1], name: name.endsWith(ONLY_TO_ANSWER) ? name.slice(0, -ONLY_TO_ANSWER.length) : name };
 }
 
 /** The name Pane gives a tab (agentMessageHost: `the "Omni Chat" Session orchestrator`, `Worker (in the "Omni Chat" Session)`, a Pane's name) as a sender. */
@@ -102,7 +108,8 @@ function fromPrefix(inner: string): { sender: ChatSender } | { via: string } | u
 }
 
 /**
- * A reply line's parts: `reply: M-12 → "<text>" (from <sender>) [M-13; answer it with runpane reply M-13 "…"]`.
+ * A reply line's parts: `reply: M-12 → "<text>" (from <sender>) [M-13]`, or `[M-13; answer it with runpane reply M-13 "…"]`
+ * when it asks for an answer (before 2.4.906, every reply).
  * The text can hold quotes and line breaks, so it runs to the last `" (from ` before the closing
  * bracket; the sender is on one line.
  */
@@ -122,6 +129,13 @@ function replyLineParts(text: string): { replyTo: string; body: string; from: st
  * tell apart from one), which keeps the 'You' bubble.
  */
 export function classifyChatLine(text: string): ChatAgentLine | undefined {
+  const lastLine = text.trimEnd().lastIndexOf('\n') + 1;
+  const far = OTHER_COMPUTER.exec(text.slice(lastLine));
+  if (far) {
+    // No record here vouches for it: the other computer says who sent it.
+    const { name, kind } = senderOfName(far[1]);
+    return { type: 'message', sender: { name, kind: `${kind} on ${far[2]}, not verified by Pane` }, body: text.slice(0, lastLine).trim() };
+  }
   const reply = replyLineParts(text);
   if (reply) return { type: 'reply', replyTo: reply.replyTo, body: reply.body, sender: senderOfName(reply.from), ref: reply.ref };
   const route = replyRoute(text);

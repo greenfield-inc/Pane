@@ -73,7 +73,7 @@ describe("an approval's Explainer page", () => {
       const page = await summaryPage({ ...q80, summaryPage: file }, theme);
       return page.kind === 'page' ? page.html : '';
     };
-    expect(await shown('dark')).toContain('<style>@media (min-width:0){p{color:#fff}p::after{content:"(prefers-color-scheme: dark)"}}</style><picture><source srcset="data:," media="(max-width:0)"></picture><p>(prefers-color-scheme: dark)</p>');
+    expect(await shown('dark')).toContain('<style>@media (min-height:0){p{color:#fff}p::after{content:"(prefers-color-scheme: dark)"}}</style><picture><source srcset="data:," media="(max-width:0)"></picture><p>(prefers-color-scheme: dark)</p>');
     expect(await shown('light')).toContain('<style>@media (max-width:0){p{color:#fff}p::after{content:"(prefers-color-scheme: dark)"}}</style><picture><source srcset="data:," media="(min-width:0)"></picture><p>(prefers-color-scheme: dark)</p>');
   });
 

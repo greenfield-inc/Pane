@@ -22,6 +22,8 @@ export interface ProjectViewActions {
   canSplit?: () => boolean;
   split?: (direction: 'row' | 'column') => void;
   toggleTerminal?: () => void;
+  /** Open or close the split every Session shares; absent in a tile. */
+  toggleSplit?: () => void;
 }
 
 interface ProjectViewActionsState {

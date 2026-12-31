@@ -18,7 +18,8 @@ interface MachineMarkProps {
   /** One or two letters, from `MachineEntry.letters`. */
   letters: string;
   slot: number;
-  presence?: MachinePresence;
+  /** `struck`: offline, in a row. The colour stays and a line runs corner to corner behind the letters. */
+  presence?: MachinePresence | 'struck';
   size: MachineMarkSize;
   className?: string;
 }
@@ -38,7 +39,7 @@ export function machineMarkTitle(machine: { name: string; os: MachineOs | null }
 
 /**
  * A machine's letters in its colour: on a soft tile, or bare at `logo` size.
- * Pulsing while reconnecting, dimmed when it cannot be reached.
+ * Pulsing while reconnecting, dimmed or, in a row, struck when it cannot be reached.
  */
 export function MachineMark({ letters, slot, presence = 'solid', size, className }: MachineMarkProps) {
   const { tile, one, two } = SIZES[size];
@@ -46,6 +47,10 @@ export function MachineMark({ letters, slot, presence = 'solid', size, className
   // A row mark stays an 18px square, and widens for wide letters (WW) instead of clipping them.
   const style: CSSProperties = size === 'row' ? { minWidth: tile, height: tile, paddingInline: 1, color } : { width: tile, height: tile, color };
   if (size !== 'logo') style.backgroundColor = `color-mix(in srgb, ${color} 16%, transparent)`;
+  const struck = presence === 'struck';
+  // Opaque under the line, so the letters' own outline can hide it around them.
+  const fill = size === 'logo' ? 'var(--color-surface-secondary)' : `color-mix(in srgb, ${color} 16%, var(--color-surface-secondary))`;
+  if (struck && size !== 'logo') style.backgroundColor = fill;
   if (size === 'rail') style.boxShadow = `inset 0 0 0 1.5px color-mix(in srgb, ${color} 70%, transparent)`;
   return (
     <span
@@ -53,13 +58,28 @@ export function MachineMark({ letters, slot, presence = 'solid', size, className
       data-presence={presence}
       data-testid="machine-mark"
       className={cn(
-        'pane-machine-mark inline-flex flex-none items-center justify-center overflow-hidden',
+        'pane-machine-mark inline-flex flex-none items-center justify-center',
+        struck ? 'relative' : 'overflow-hidden',
         size === 'lg' ? 'rounded-lg' : size === 'logo' || size === 'row' ? 'rounded' : 'rounded-md',
         className,
       )}
       style={style}
     >
-      <span className={cn('pane-machine-letters font-semibold leading-none tracking-tight', letters.length > 1 ? two : one)}>{letters}</span>
+      {struck && (
+        <svg data-testid="machine-mark-line" viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
+          <path d="M2 98L98 2" stroke="currentColor" strokeWidth={Math.max(1.35, tile * 0.075)} vectorEffect="non-scaling-stroke" strokeLinecap="round" />
+        </svg>
+      )}
+      <span
+        className={cn('pane-machine-letters font-semibold leading-none tracking-tight', struck && 'relative', letters.length > 1 ? two : one)}
+        style={struck ? {
+          WebkitTextStroke: `${Math.max(2, tile * 0.1)}px ${fill}`,
+          paintOrder: 'stroke fill',
+          background: `linear-gradient(${fill}, ${fill}) center / 100% 78% no-repeat`,
+        } : undefined}
+      >
+        {letters}
+      </span>
     </span>
   );
 }
@@ -67,13 +87,13 @@ export function MachineMark({ letters, slot, presence = 'solid', size, className
 /**
  * A list row's machine as its 18px mark, read as "on travel-laptop" (the command palette's rows;
  * the All machines sidebar tints its rows instead). A machine that just stopped answering pulses
- * its mark and reads "on travel-laptop, reconnecting"; one gone longer dims it and reads
+ * its mark and reads "on travel-laptop, reconnecting"; one gone longer strikes it through and reads
  * "on travel-laptop, offline". The rest of the row keeps its own look.
  */
 export function MachineRowMark({ machine, outage = null, className }: { machine: { name: string; letters: string; slot: number }; outage?: MarkOutage | null; className?: string }) {
   return (
     <span role="img" aria-label={`on ${machine.name}${outage ? `, ${outage}` : ''}`} data-testid="machine-row-mark" className={cn('inline-flex flex-none', className)}>
-      <MachineMark letters={machine.letters} slot={machine.slot} size="row" presence={outage === 'reconnecting' ? 'pulsing' : outage ? 'dimmed' : 'solid'} />
+      <MachineMark letters={machine.letters} slot={machine.slot} size="row" presence={outage === 'reconnecting' ? 'pulsing' : outage ? 'struck' : 'solid'} />
     </span>
   );
 }

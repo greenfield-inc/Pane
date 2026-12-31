@@ -3,14 +3,15 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 import type { NotifyItem } from '@shared/types/notify';
 
-import { draw, textOf } from '@/testing/miniReact';
+import { draw, miniReact, textOf } from '@/testing/miniReact';
 
-const phone = vi.hoisted(() => ({ undoing: false, live: true, copying: [] as string[], target: null as unknown, opened: [] as unknown[], sent: [] as unknown[], said: [] as string[], wanted: null as unknown, offers: [] as unknown[], links: null as unknown }));
+const phone = vi.hoisted(() => ({ undoing: false, live: true, copying: [] as string[], target: null as unknown, opened: [] as unknown[], sent: [] as unknown[], said: [] as string[], wanted: null as unknown, offers: [] as unknown[], answers: {} as Record<string, unknown>, links: null as unknown }));
 
+vi.mock('./CommentFiles', () => ({ CommentFiles: () => null }));
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
 vi.mock('react-native', () => ({ AccessibilityInfo: { announceForAccessibility: (message: string) => void phone.said.push(message) }, ActivityIndicator: 'ActivityIndicator', Pressable: 'Pressable', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }), StyleSheet: { create: <T>(styles: T) => styles, absoluteFill: {}, hairlineWidth: 1 } }));
 vi.mock('expo-clipboard', () => ({ setStringAsync: () => Promise.resolve() }));
-vi.mock('@/daemon', () => ({ useDaemon: () => ({ profile: { id: 'host-1', label: 'Mac mini' } }) }));
+vi.mock('@/daemon', () => ({ useReadOnlyHost: () => false, useInvokeQuery: (channel: string) => ({ data: phone.answers[channel] }), useDaemon: () => ({ profile: { id: 'host-1', label: 'Mac mini' } }) }));
 vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', withAlpha: (color: string) => color, useTheme: () => ({ radius: {}, colors: {} }) }));
 vi.mock('@/ui', () => ({ Icon: 'Icon', Text: 'Text', pressedOpacity: () => 1 }));
 vi.mock('@/ui/toast', () => ({ showToast: () => undefined }));
@@ -29,9 +30,9 @@ vi.mock('./OptionPicture', () => ({ OptionPicture: 'OptionPicture' }));
 vi.mock('react-native-marked', () => ({ useMarkdown: (text: string) => [createElement('Markdown', { key: 'words' }, text)] }));
 vi.mock('@/features/links/LinkMenu', () => ({ useLinkRenderer: (_code: unknown, options: unknown) => { phone.links = options; } }));
 vi.mock('react-native-svg', () => ({ default: 'Svg', Path: 'Path' }));
-vi.mock('@/features/home/HomeNotes', () => ({ useClock: () => 1 }));
+vi.mock('@/features/home/HomeNotes', () => ({ useClock: () => Date.now() }));
 vi.mock('@/features/home/SessionRows', () => ({ WorkingRing: 'WorkingRing' }));
-vi.mock('@/features/newSession/ProfileAvatar', () => ({ LOGO_PATHS: {} }));
+vi.mock('@/features/newSession/ProfileAvatar', () => ({ LOGO_PATHS: {}, ProfileAvatar: 'ProfileAvatar' }));
 vi.mock('@/features/home/homeSessions', () => ({ rowTime: () => 'now' }));
 vi.mock('./Answering', () => ({ useAnsweringState: () => ({ live: phone.live, target: phone.target, setTarget: () => undefined, wanted: phone.wanted, bringIntoView: (itemId: string, at: number) => { phone.wanted = { itemId, at }; } }) }));
 vi.mock('./ReplyUploads', () => ({ useReplyUploads: () => ({ receipts: [], copying: phone.copying }) }));
@@ -41,6 +42,8 @@ vi.mock('./SessionApprovalsPill', () => ({ openSessionApproval: (...opened: unkn
 vi.mock('./useSendAnswer', () => ({ useSendAnswer: (_item: NotifyItem, reply: { read: () => { answer: unknown } }) => ({ sending: phone.undoing, busy: phone.undoing, undoing: phone.undoing, send: () => void phone.sent.push(reply.read().answer), sendPicks: (picks: string[]) => void phone.sent.push({ picks }), undo: () => undefined }) }));
 
 const { AnswerCard } = await import('./AnswerCard');
+const { LongWords } = await import('./ApprovalConversation');
+const { SessionWaitingLine } = await import('./SessionWaitingLine');
 const { TapGuard } = await import('./tapGuard');
 const { setBoxText } = await import('@/features/notify/replyDrafts');
 
@@ -201,6 +204,20 @@ it('draws an agent’s words as Markdown, a paragraph a line, and the person’s
   expect(words('approval-answered')).toBe('One\n\n**two**');
 });
 
+it('names an agent with a profile by it, with its computer’s picture, and an orchestrator that answers for it by its own', () => {
+  const svg = '<svg><path d="M0 0"/></svg>';
+  phone.answers = { 'chat-tab:profiles': { profiles: [{ ref: 'garden/lead', title: 'Head gardener' }] }, 'profiles:photos': { profiles: { 'garden/lead': `data:image/svg+xml;base64,${btoa(svg)}` } } };
+  item = { ...item, takesComments: true, source: { ...item.source, profile: 'garden/lead' }, talkStatus: { kind: 'working' }, talk: [
+    { id: 'a', text: 'Done', at: 1, by: 'lead' }, { id: 'b', text: 'Asked it', at: 2, by: 'the Garden orchestrator' }, { id: 'c', text: 'And now?', at: 3, state: 'delivered' },
+  ] };
+  const faces = card().filter(element => element.type === 'ProfileAvatar').map(element => element.props);
+  expect(faces).toEqual([0, 1].map(() => ({ profileRef: 'garden/lead', title: 'Head gardener', picture: svg, size: 28 })));
+  const said = card().filter(element => element.type === 'Text').map(element => textOf(element));
+  expect(said).toContain('Garden lead  now');
+  expect(said).toContain('The Garden orchestrator  now');
+  expect(words('approval-talk-status')).toBe('Garden lead is working on it');
+});
+
 it('shows the talk on one line, with older comments folded and where the last one stands', () => {
   const said = Array.from({ length: 8 }, (_, at) => ({ id: `t${at}`, text: `Comment ${at}`, at, ...(at % 2 ? { by: 'lead' } : { state: 'delivered' as const, ended: 'answered' as const }) }));
   item = { ...item, takesComments: true, talk: [...said, { id: 'last', text: 'And on a small phone?', at: 9, state: 'delivered' }], talkStatus: { kind: 'working' } };
@@ -210,6 +227,72 @@ it('shows the talk on one line, with older comments folded and where the last on
   expect(texts('approval-answered')).toEqual(['Comment 3', 'Comment 5', 'Comment 7']);
   expect(phone.links).toEqual({ linked: true });
   expect(words('approval-talk-status')).toBe('Claude is working on it');
+  expect(card().some(element => element.type === 'ProfileAvatar')).toBe(false);
   expect(card().some(element => element.type === 'WorkingRing')).toBe(true);
   expect(find(`answer-send-${item.id}`)?.props.accessibilityLabel).toMatch(/^Submit/);
+});
+
+it('folds the person’s long comments and an older long reply to six lines, and never the newest reply', () => {
+  const long = Array.from({ length: 9 }, (_, at) => `- Line ${at + 1}`).join('\n');
+  item = { ...item, talk: [{ id: 'a', text: long, at: 1, by: 'lead' }, { id: 'b', text: long, at: 2 }, { id: 'c', text: long, at: 3, by: 'lead' }, { id: 'd', text: long.split('\n').slice(1).join('\n'), at: 4 }] };
+  const shown = (testID: string) => card().filter(element => element.props.testID === testID);
+  expect(shown('approval-said').map(element => element.props.numberOfLines)).toEqual([6, undefined]);
+  expect(shown('approval-answered').map(element => element.props.numberOfLines)).toEqual([6, undefined]);
+  // All of the words are there, for a screen reader too; an older reply shows without its Markdown marks.
+  expect(shown('approval-said').map(element => textOf(element))[0]).toBe(long);
+  expect(textOf(shown('approval-answered')[0])).toBe(long.replaceAll('- ', '• '));
+  expect(shown('approval-long-words').map(element => [textOf(element), element.props.accessibilityState])).toEqual([['Show all', { expanded: false }], ['Show all', { expanded: false }]]);
+});
+
+it('folds by the lines as drawn, and opens and folds again', () => {
+  const box = miniReact.create();
+  const shown = () => {
+    let lines: number | undefined;
+    const drawn = draw(miniReact.render(box, () => LongWords({ text: 'One long paragraph', children: count => { lines = count; return null; } })));
+    const button = drawn.find(element => element.props.testID === 'approval-long-words');
+    // SAFETY: the unseen text counts its lines, and the button's onPress takes nothing.
+    return { lines, button, count: (total: number) => (drawn.find(element => element.props.onTextLayout)!.props.onTextLayout as (event: object) => void)({ nativeEvent: { lines: Array(total).fill({}) } }), press: () => (button!.props.onPress as () => void)() };
+  };
+  expect(shown()).toMatchObject({ lines: undefined, button: undefined });
+  shown().count(8);
+  expect(shown()).toMatchObject({ lines: undefined, button: undefined });
+  shown().count(9);
+  expect(shown().lines).toBe(6);
+  shown().press();
+  expect(shown().lines).toBeUndefined();
+  expect(textOf(shown().button)).toBe('Show less');
+  shown().press();
+  expect(shown().lines).toBe(6);
+});
+
+const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000;
+const commented = (id: string, title: string, minutes: number, kind: 'working' | 'stopped' = 'working'): NotifyItem =>
+  ({ ...item, id, title, takesComments: true, talk: [{ id: `${id}-t`, text: 'Why?', at: minutesAgo(minutes), state: 'delivered' }], talkStatus: { kind } });
+
+it('shrinks to one row in the chat while its agent has a comment, and gets its buttons back when the agent stops', () => {
+  item = commented('held', 'Ship it?', 1);
+  expect(words(`answer-open-${item.id}`)).toBeUndefined();
+  const heldRow = () => textOf(find('answer-held-held', true));
+  expect(heldRow()).toBe('Ship it?Waiting on Claude · now');
+  item = commented('held', 'Ship it?', 26);
+  expect(heldRow()).toBe('Ship it?No answer yet, now');
+  item = commented('held', 'Ship it?', 26, 'stopped');
+  expect(find('answer-held-held', true)).toBeUndefined();
+  expect(find('answer-open-held', true)).toBeDefined();
+  expect(textOf(find('answer-back-held', true))).toBe('Claude stopped');
+});
+
+it('folds the approvals an agent has into one line over the message box, which opens the longest wait', () => {
+  const opened: string[] = [];
+  const line = (...approvals: NotifyItem[]) => draw(createElement(SessionWaitingLine, { approvals, onOpen: id => void opened.push(id) })).find(element => element.props.testID === 'session-waiting-line');
+  expect(line(item)).toBeUndefined();
+  const [four, nine] = [commented('b', 'Q-20: Which page?', 4), commented('a', 'Q-19: Ask for a phone number?', 9)];
+  expect(textOf(line(item, four))).toBe('Waiting on Claude · Q-20 · nowOpen');
+  const both = line(four, nine);
+  expect(textOf(both)).toBe('Waiting on Claude · Q-19, Q-20 · nowOpen');
+  // SAFETY: the line's onPress takes nothing here.
+  (both?.props.onPress as () => void)();
+  expect(opened).toEqual(['a']);
+  expect(textOf(line(four, commented('c', 'Q-9: Zoom?', 26)))).toBe('No answer yet · Q-9 · now · 1 moreOpen');
+  expect(textOf(line(commented('b', 'Q-20: Which page?', 4, 'stopped'), nine))).toBe('Claude stopped · Q-20Open');
 });

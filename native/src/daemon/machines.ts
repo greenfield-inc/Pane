@@ -58,8 +58,8 @@ export function useMachineQuery<T>(
 export const CREATE_ON_MACHINE = ['create-on-machine'];
 
 /**
- * How long a create on another machine waits for its reply: the host allows `runpane:panes:create`
- * 120 seconds for the worktree and its setup, plus 10 for the network.
+ * How long a create on another machine waits for its reply. Checking out a big repository can take
+ * longer; the host still finishes the Pane and starts its agent.
  */
 export const CREATE_TIMEOUT_MS = 130_000;
 

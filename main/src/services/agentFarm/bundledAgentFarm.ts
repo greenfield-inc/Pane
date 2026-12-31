@@ -10,7 +10,7 @@ import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } fro
 import { hashDirectory } from '../skillCacheManager';
 import { syncedPluginEdits } from './profileSyncFile';
 import { writeRecoveryNote } from './agentFarmRecovery';
-import { linkedAgentRefs, panePluginFiles, panePluginInstalled, parseProfileListJson, profileListEntries, writePanePluginSource } from './agentFarmProfiles';
+import { linkedAgentRefs, panePluginFiles, panePluginInstalled, parseProfileListJson, profileListEntries, withGalleryNames, writePanePluginSource } from './agentFarmProfiles';
 import { PANE_PROFILE_PLUGIN } from '../../../../shared/agentProfiles';
 import type { AgentFarmProfileList } from '../../../../shared/types/agentFarmProfiles';
 import { parseSnapshotCreated, type SessionSnapshot } from './sessionSnapshot';
@@ -143,7 +143,7 @@ export async function listPaneAgentFarmProfiles(paneDir: string, env: NodeJS.Pro
   const agentFarm = paneAgentFarmProcess(paneDir, ['profiles', 'list', '--json'], { env, profiles: true });
   if (!agentFarm) return { profiles: [], error: `This Pane build does not include ${AGENT_FARM_PACKAGE}, so it has no Agent Farm profiles. Reinstall Pane from runpane.com.` };
   try {
-    const listed = parseProfileListJson(await run(agentFarm));
+    const listed = await withGalleryNames(agentFarmConfigRoot(paneDir), parseProfileListJson(await run(agentFarm)));
     return { profiles: profileListEntries(listed), linked: linkedAgentRefs(listed) };
   } catch (error) {
     const reason = decodeOptionalBoundary(error, boundary.object({ stderr: boundary.string }))?.stderr.trim().split('\n').at(-1) || reasonOf(error);
@@ -186,11 +186,11 @@ function runFailure(error: Parameters<typeof reasonOf>[0]): string {
 }
 
 /**
- * `agent-farm run <ref> [--snapshot <folder>] --explain` in `cwd` with Pane's own Agent Farm: resolves the
+ * `agent-farm run <args> --explain` in `cwd` with Pane's own Agent Farm: resolves the
  * launch and starts nothing (T-171, D4-A). Undefined when it would start; else why not.
  */
-export async function explainPaneAgentFarmLaunch(paneDir: string, ref: string, snapshot: string | undefined, cwd: string, env: NodeJS.ProcessEnv = process.env, run: AgentFarmRunner = runAgentFarm): Promise<string | undefined> {
-  const agentFarm = paneAgentFarmProcess(paneDir, ['run', ref, ...(snapshot ? ['--snapshot', snapshot] : []), '--explain'], { env, profiles: true });
+export async function explainPaneAgentFarmLaunch(paneDir: string, args: string[], cwd: string, env: NodeJS.ProcessEnv = process.env, run: AgentFarmRunner = runAgentFarm): Promise<string | undefined> {
+  const agentFarm = paneAgentFarmProcess(paneDir, ['run', ...args, '--explain'], { env, profiles: true });
   if (!agentFarm) return `this Pane build does not include ${AGENT_FARM_PACKAGE}`;
   try {
     await run({ ...agentFarm, cwd });

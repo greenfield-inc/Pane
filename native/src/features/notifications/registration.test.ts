@@ -9,7 +9,7 @@ import { createWriteGate, preferencesFrom, registerEverywhere, registerForPush, 
 const ready: RemoteMobilePushStatus = { platform: 'ios', registration: 'not-registered', provider: 'ready', code: 'PUSH_READY', message: 'APNs delivery is configured.' };
 const notConfigured: RemoteMobilePushStatus = { platform: 'ios', registration: 'not-registered', provider: 'missing-config', code: 'ERR_APNS_NOT_CONFIGURED', message: 'This host has no valid APNs configuration.' };
 const registered: RemoteMobilePushStatus = { ...ready, registration: 'registered', needsInputEnabled: true, completedEnabled: true };
-const allOn = { needsInputEnabled: true, completedEnabled: true };
+const allOn = { needsInputEnabled: true, completedEnabled: true, onlyWhenAway: true };
 
 function fakeDeps(overrides: Partial<PushDeps> & { status?: RemoteMobilePushStatus; permission?: 'granted' | 'denied' | 'undetermined' } = {}) {
   const invoke = vi.fn(async (channel: string) => {
@@ -36,7 +36,7 @@ describe('registerForPush', () => {
     const { deps, invoke, request } = fakeDeps();
     await expect(registerForPush(deps, 'host-1', allOn)).resolves.toEqual({ state: 'registered', status: registered });
     expect(request).toHaveBeenCalledOnce();
-    expect(invoke).toHaveBeenCalledWith('mobile:push-register', [{ platform: 'ios', token: 'apns-token', installationId: 'install-1', hostProfileId: 'host-1', notifyButtons: true, needsInputEnabled: true, completedEnabled: true }]);
+    expect(invoke).toHaveBeenCalledWith('mobile:push-register', [{ platform: 'ios', token: 'apns-token', installationId: 'install-1', hostProfileId: 'host-1', notifyButtons: true, ...allOn }]);
   });
 
   it('tells the host a widget is placed, so the host wakes this phone when its agents change state', async () => {
@@ -113,12 +113,12 @@ describe('registerEverywhere', () => {
     const mac = host('mac');
     const pc = host('pc');
     const { deps, request } = device();
-    const results = await registerEverywhere(deps, [mac.computer, pc.computer], { needsInputEnabled: false, completedEnabled: true });
+    const results = await registerEverywhere(deps, [mac.computer, pc.computer], { needsInputEnabled: false, completedEnabled: true, onlyWhenAway: false });
     expect(results).toEqual({ mac: { state: 'registered', status: registered }, pc: { state: 'registered', status: registered } });
     expect(request).toHaveBeenCalledOnce();
     for (const [computer, profileId] of [[mac, 'mac'], [pc, 'pc']] as const) {
       expect(computer.invoke).toHaveBeenCalledWith('mobile:push-register', [
-        { platform: 'ios', token: 'apns-token', installationId: 'install-1', hostProfileId: profileId, notifyButtons: true, needsInputEnabled: false, completedEnabled: true },
+        { platform: 'ios', token: 'apns-token', installationId: 'install-1', hostProfileId: profileId, notifyButtons: true, needsInputEnabled: false, completedEnabled: true, onlyWhenAway: false },
       ]);
     }
   });
@@ -160,12 +160,12 @@ describe('registerEverywhere', () => {
 
   it('starts the phone\'s switches off for any kind a computer already had off, once every computer has answered', () => {
     expect(preferencesFrom({ mac: switches(true, false), pc: switches(false, true) }))
-      .toEqual({ preferences: { needsInputEnabled: false, completedEnabled: false }, complete: true });
+      .toEqual({ preferences: { needsInputEnabled: false, completedEnabled: false, onlyWhenAway: true }, complete: true });
   });
 
   it('keeps the phone\'s switches provisional while a computer that may have them off can\'t be read', () => {
     expect(preferencesFrom({ mac: switches(true, true), pc: { state: 'unreachable', message: 'offline' } }))
-      .toEqual({ preferences: { needsInputEnabled: true, completedEnabled: true }, complete: false });
+      .toEqual({ preferences: allOn, complete: false });
     expect(preferencesFrom({ mac: switches(true, true), pc: { state: 'error', message: 'refused', code: 'ERR_MOBILE_PUSH_PAIRING_REQUIRED' } }).complete).toBe(false);
   });
 

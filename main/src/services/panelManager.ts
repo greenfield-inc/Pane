@@ -142,6 +142,11 @@ class PanelManager {
         databaseService.deletePanel(panel.id);
         return;
       }
+      // The page a popup's tab held ended with the last run, however that ended: it is an ordinary tab now.
+      if (panel.type === 'browser' && panel.state?.customState && 'signInPopup' in panel.state.customState) {
+        panel.state.customState = { ...panel.state.customState, signInPopup: undefined };
+        databaseService.updatePanel(panel.id, { state: panel.state });
+      }
       // Cache the panel
       this.panels.set(panel.id, panel);
     });
@@ -227,6 +232,9 @@ class PanelManager {
         teammate: teammatePaneCaller() ?? request.metadata?.teammate,
       };
       
+      const shouldActivate = request.activate !== false;
+      if (shouldActivate && request.announceActivation && metadata.openPlacement === 'split') metadata.shownAt = new Date().toISOString();
+
       // Create panel object
       const panel: ToolPanel = {
         id: panelId,
@@ -237,7 +245,6 @@ class PanelManager {
         metadata
       };
       
-      const shouldActivate = request.activate !== false;
       this.forgetPanelList(request.sessionId);
       if (shouldActivate) {
         databaseService.createPanelAndSetActive(panel);
@@ -407,6 +414,8 @@ class PanelManager {
         if (current?.driver && !('driver' in update)) customState = { ...customState, driver: current.driver };
         if (current?.pageSize && !('pageSize' in update)) customState = { ...customState, pageSize: current.pageSize };
         if (current?.agentUse && !('agentUse' in update)) customState = { ...customState, agentUse: current.agentUse };
+        // The page that opened the tab is only for its first load: a save without it follows that load.
+        if (current?.openedFrom && !('openedFrom' in update)) customState = { ...customState, openedFrom: undefined };
         updates = { ...updates, state: { ...updates.state, customState } };
       } else if (panel.type === 'chat' && updates.state?.customState) {
         // A chat tab's state belongs to the host's chat runtime (commitChatTab);
@@ -538,6 +547,9 @@ class PanelManager {
    */
   async setActivePanel(sessionId: string, panelId: string, placement?: PanelOpenPlacement): Promise<void> {
     await this.rememberActivePanel(sessionId, panelId);
+    // Before the request, so a client that follows it knows it has.
+    const panel = placement && this.getPanel(panelId);
+    if (panel) await this.updatePanel(panelId, { metadata: { ...panel.metadata, shownAt: placement === 'split' ? new Date().toISOString() : undefined } });
     this.announceActivation({ sessionId, panelId, placement });
   }
 

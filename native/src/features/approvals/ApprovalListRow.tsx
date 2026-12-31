@@ -1,20 +1,23 @@
 import { useEffect, useEffectEvent, type ReactNode, type RefObject } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
+import { approvalTime } from '@shared/approvalOrder';
 import { originLine } from '@shared/approvalReceipts';
+import { heldWords, noAnswerYet, waitingSince } from '@shared/approvalStatus';
 import type { NotifyItem } from '@shared/types/notify';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
 import { Focusable } from '@/features/controller/Focusable';
 import { rowTime } from '@/features/home/homeSessions';
 import { WorkingRing } from '@/features/home/SessionRows';
-import { inTerminalMessage, replyStateLine, type ReplyTone } from '@/features/notify/notifyQuestions';
+import { backLine, inTerminalMessage, type ReplyTone } from '@/features/notify/notifyQuestions';
 import { useApprovalReply } from '@/features/notify/replyDrafts';
 import { RowTouch } from '@/features/panes/RowTouch';
 import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from '@/features/panes/SwipeRow';
 import { monoFontFamily, useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
+import { AgentMark } from './ApprovalConversation';
 import { doneDetail, rowAnswers, rowCommand } from './approvalRules';
 import { questionSubtitle } from './approvals';
 import { usePicksWithWords } from './ReplyVoice';
@@ -33,9 +36,8 @@ interface RowBase {
  * A question that waits on the person: its title, two lines of why (a longer one ends in …, and the row opens the rest), what it would run, and its answers
  * one tap away. Once answered it leaves the list; the toast has Undo.
  */
-export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machine, canAnswer, onArchive, ...row }: RowBase & {
+export function WaitingApprovalRow({ item, fresh, origin, machineName, machine, canAnswer, onArchive, ...row }: RowBase & {
   item: NotifyItem;
-  at: number;
   /** New since the person last looked. */
   fresh: boolean;
   /** Says whose it is, where the list has no Session above it. */
@@ -51,7 +53,7 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
   const reply = useApprovalReply(item);
   const answer = useSendAnswer(item, reply, machine);
   const sendPicks = usePicksWithWords(reply.card, answer.sendPicks);
-  const status = replyStateLine(item);
+  const status = backLine(item);
   const tones: Record<ReplyTone, string> = { success: colors.success, warning: colors.warning, accent: colors.accentText, muted: colors.textSecondary };
   const offered = rowAnswers(item);
   const command = rowCommand(item);
@@ -63,7 +65,7 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
       title={item.title}
       // Nobody answers what they can't read: beside answers the title wraps. A permission prompt names what it would run there.
       wholeTitle={offered.kind === 'answers' || item.agentPrompt !== undefined}
-      at={at}
+      time={approvalTime(item, at => rowTime(at, row.now))}
       leading={<View style={styles.dotSlot}>{fresh ? <View testID={`${row.testID}-new`} style={[styles.dot, { backgroundColor: colors.accent }]} /> : null}</View>}
       spoken={[fresh ? 'New' : undefined, item.title, from, subtitle, command?.text, status?.text, machineName]}
       onArchive={onArchive ? { swipeId: item.id, archive: onArchive } : undefined}
@@ -82,7 +84,12 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
       {from ? <Text variant="rowDetail" tone="secondary" numberOfLines={1}>{from}</Text> : null}
       {subtitle ? <Text testID={`${row.testID}-subtitle`} variant="subhead" tone="muted" numberOfLines={2}>{subtitle}</Text> : null}
       {command ? <Text testID={`${row.testID}-command`} variant="footnote" tone="secondary" numberOfLines={command.whole ? undefined : 2} style={styles.command}>{command.text}</Text> : null}
-      {status ? <Text testID={`${row.testID}-status`} variant="rowDetail" numberOfLines={1} style={{ color: tones[status.tone] }}>{status.text}</Text> : null}
+      {status ? (
+        <View style={styles.status}>
+          <AgentMark item={item} size={18} />
+          <Text testID={`${row.testID}-status`} variant="rowDetail" numberOfLines={1} style={[styles.shrink, { color: tones[status.tone] }]}>{status.text}</Text>
+        </View>
+      ) : null}
     </Row>
   );
 }
@@ -94,7 +101,7 @@ export function PermissionRow({ title, detail, at, fresh, machineName, ...row }:
     <Row
       {...row}
       title={title}
-      at={at}
+      time={rowTime(at, row.now)}
       leading={<View style={styles.dotSlot}>{fresh ? <View style={[styles.dot, { backgroundColor: colors.accent }]} /> : null}</View>}
       spoken={[fresh ? 'New' : undefined, title, detail, machineName]}
       below={<View style={styles.chips}><Chip testID={`${row.testID}-open`} title="Review" spoken={`Review, ${title}`} opens onPress={row.onPress} /></View>}
@@ -104,12 +111,21 @@ export function PermissionRow({ title, detail, at, fresh, machineName, ...row }:
   );
 }
 
-/** An approval whose agent is reading the person's reply. */
+/** An approval whose agent has the person's words: who, for how long, and in which Session. */
 export function WithAgentRow({ item, machineName, ...row }: RowBase & { item: NotifyItem; machineName?: string }) {
-  const status = replyStateLine(item)?.text ?? 'An agent is reading your reply';
+  const { colors } = useTheme();
+  const late = noAnswerYet(item, row.now);
+  const words = heldWords(item, row.now);
+  const from = [item.source.session?.name, machineName].filter(Boolean).join(' · ');
   return (
-    <Row {...row} title={item.title} leading={<View style={styles.ring}><WorkingRing size={16} /></View>} spoken={[item.title, status, machineName]}>
-      <Text testID={`${row.testID}-status`} variant="subhead" tone="muted" numberOfLines={2}>{status}</Text>
+    <Row {...row} title={item.title} quiet time={rowTime(waitingSince(item), row.now)} spoken={[item.title, words, from]}
+      leading={<View style={styles.ring}>{late ? <Icon ios="clock" android="schedule" size={16} color={colors.warning} /> : <WorkingRing size={16} />}</View>}>
+      <View style={styles.status}>
+        <AgentMark item={item} size={18} />
+        <Text testID={`${row.testID}-status`} variant="rowDetail" tone="muted" numberOfLines={1} style={styles.shrink}>
+          <Text variant="rowDetail" tone="muted" style={late && { color: colors.warning }}>{words}</Text>{from ? ` · ${from}` : ''}
+        </Text>
+      </View>
     </Row>
   );
 }
@@ -123,7 +139,7 @@ export function DoneRow({ item, at, machineName, ...row }: RowBase & { item: Not
     <Row
       {...row}
       title={item.title}
-      at={at}
+      time={rowTime(at, row.now)}
       leading={<View style={styles.ring}><Icon ios={answered ? 'checkmark' : 'xmark'} android={answered ? 'check' : 'close'} size={18} color={answered ? colors.success : colors.textMuted} /></View>}
       spoken={[answered ? 'Answered' : 'Closed', item.title, detail, machineName]}
     >
@@ -132,10 +148,12 @@ export function DoneRow({ item, at, machineName, ...row }: RowBase & { item: Not
   );
 }
 
-function Row({ title, wholeTitle = false, at, leading, spoken, below, onArchive, onPress, now, last, testID, children }: RowBase & {
+function Row({ title, wholeTitle = false, quiet = false, time, leading, spoken, below, onArchive, onPress, last, testID, children }: RowBase & {
   title: string;
   wholeTitle?: boolean;
-  at?: number;
+  /** Nothing to do here now: a lighter title. */
+  quiet?: boolean;
+  time?: string;
   leading: ReactNode;
   spoken: (string | undefined)[];
   /** Controls of its own, under the part that opens the approval. */
@@ -146,7 +164,6 @@ function Row({ title, wholeTitle = false, at, leading, spoken, below, onArchive,
   const theme = useTheme();
   const { colors } = theme;
   const { fontScale } = useWindowDimensions();
-  const time = at === undefined ? undefined : rowTime(at, now);
   const swipe = onArchive ? { onArchive: onArchive.archive } : undefined;
   const accessibility = useSwipeRowAccessibility(swipe);
   const menu = useRowMenu(title, onPress, swipe);
@@ -165,7 +182,7 @@ function Row({ title, wholeTitle = false, at, leading, spoken, below, onArchive,
             style={({ pressed }) => [styles.text, { opacity: pressedOpacity(pressed) }]}
           >
             <View style={styles.titleLine}>
-              <Text variant="rowValue" numberOfLines={wholeTitle ? undefined : fontScale > 1.5 ? 3 : 1} style={[styles.fill, styles.bold]}>{title}</Text>
+              <Text variant="rowValue" tone={quiet ? 'secondary' : 'primary'} numberOfLines={wholeTitle ? undefined : fontScale > 1.5 ? 3 : 1} style={[styles.fill, !quiet && styles.bold]}>{title}</Text>
               {time ? <Text variant="rowDetail" tone="muted" maxScale={1.5} style={styles.time}>{time}</Text> : null}
             </View>
             {children}
@@ -215,7 +232,7 @@ const styles = StyleSheet.create({
   dotSlot: { width: 8, height: 20, marginTop: 12, justifyContent: 'center' },
   dot: { width: 8, height: 8, borderRadius: 4 },
   ring: { width: 18, height: 20, marginTop: 12, justifyContent: 'center' },
-  hidden: { opacity: 0 },
+  status: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 3 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: -3, paddingBottom: 12 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '100%', minHeight: 34, borderRadius: 17, borderWidth: 1, paddingHorizontal: 13, paddingVertical: 5 },
 });

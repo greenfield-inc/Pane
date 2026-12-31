@@ -97,9 +97,21 @@ export const CLAUDE_MANIFEST: AgentManifest = {
       priority: 1050,
       region: 'after_last_horizontal_rule',
       visibleBlocker: true,
-      contains: ['accessing workspace:', 'yes, i trust this folder'],
+      contains: ['yes, i trust this folder'],
+      any: [{ contains: ['accessing workspace:'] }, { contains: ['trust this folder?', 'files here can run code'] }],
       // Live only while its footer is the last thing on screen: after "No, exit"
       // the screen stays in scrollback above a shell prompt.
+      regex: [/esc to cancel\s*$/i],
+    },
+    {
+      // The same question for a whole repository (since 2.1.354). Its own id: the Session view's
+      // banner calls Pane's own folder safe to trust, which says nothing about a repository around it.
+      id: 'repository_trust_prompt',
+      state: 'blocked',
+      priority: 1050,
+      region: 'after_last_horizontal_rule',
+      visibleBlocker: true,
+      contains: ['trust this repository?', 'yes, i trust this repository'],
       regex: [/esc to cancel\s*$/i],
     },
     {

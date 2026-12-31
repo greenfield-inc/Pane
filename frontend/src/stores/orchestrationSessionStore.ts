@@ -50,6 +50,11 @@ interface OrchestrationSessionState {
    * the app made itself or a create's own: how a page or a create under way tells you moved on.
    */
   personSelections: number;
+  /**
+   * The Session the person last opened (a row, search, a notification, a link), a new object each
+   * time: the sidebar shows the tile that lists it. Not one a resting cursor settled on by itself.
+   */
+  opened: { sessionId: string } | null;
   selectionVisits: Record<string, number>;
   /** Bumps on every host switch, so host-scoped UI state (such as a pending Undo) can tell hosts apart. */
   hostRevision: number;
@@ -122,6 +127,12 @@ let loadSequence = 0;
 let operationGeneration = 0;
 let createSequence = 0;
 let refreshSequence = 0;
+/** The newest refresh shown. One that started before it is out of date; a later one replaces it. */
+let shownRefresh = 0;
+/** The list changed some other way: refreshes already reading are out of date. */
+function retireRefreshes(): void {
+  shownRefresh = refreshSequence;
+}
 let pendingSelectionGeneration: number | null = null;
 /** An acknowledgement can replace the rows only while they are the rows it started from. */
 let listsApplied = 0;
@@ -202,6 +213,7 @@ function landedState(state: OrchestrationSessionState, { sessionId, quiet }: { s
     selectedSessionId: sessionId,
     quietSessionId: quiet ? sessionId : undefined,
     selectionRevision: state.selectionRevision + 1,
+    opened: quiet ? state.opened : { sessionId },
     selectionVisits: { ...state.selectionVisits, [sessionId]: (state.selectionVisits[sessionId] ?? 0) + 1 },
     selectionError: null,
   };
@@ -244,7 +256,7 @@ async function saveSelection(selector: OrchestrationSessionSelector, generation:
     // A newer list (including a background creation) owns the rows. The click still owns the selection.
     const intended = data.sessions.find(session => session.id === selector.sessionId || session.name === selector.name);
     if (listsBefore === listsApplied) {
-      refreshSequence += 1;
+      retireRefreshes();
       applyList(data, intended?.id);
     } else if (intended) {
       // A link can name a Session missing from the rows being moved. Read its
@@ -279,6 +291,7 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
   selectionError: null,
   selectionRevision: 0,
   personSelections: 0,
+  opened: null,
   selectionVisits: {},
   hostRevision: 0,
   cursorSessionId: undefined,
@@ -302,7 +315,7 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
   invalidateHost: () => {
     landing = landing && landing.kind !== 'held' ? { ...landing, kind: 'restoring' } : undefined;
     operationGeneration += 1;
-    refreshSequence += 1;
+    retireRefreshes();
     pendingSelectionGeneration = null;
     preferredSessionId = undefined;
     loadPromise = null;
@@ -330,7 +343,7 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
     const resume = options?.resume !== false;
     const listsBefore = listsApplied;
     // What the cursor showed becomes the selection in the same render: the tile keeps it.
-    set(state => ({ selectedSessionId: intended.id, cursorSessionId: undefined, quietSessionId: resume ? undefined : intended.id, selectionRevision: state.selectionRevision + 1, personSelections: state.personSelections + 1, availability: 'ready', error: null, selectionError: null }));
+    set(state => ({ selectedSessionId: intended.id, cursorSessionId: undefined, quietSessionId: resume ? undefined : intended.id, selectionRevision: state.selectionRevision + 1, personSelections: state.personSelections + 1, opened: resume ? { sessionId: intended.id } : state.opened, availability: 'ready', error: null, selectionError: null }));
     try {
       const result = await openSessionView({ sessionId: intended.id, internalSessionId: intended.internalSessionId, hostId }, { select: true, resume });
       // `resume: false` leaves it to main (#1777 review F-2). The chat stops being quiet only when main
@@ -339,7 +352,7 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
       if (!resume && result.chatStarted === true && generation === operationGeneration && get().quietSessionId === intended.id) set({ quietSessionId: undefined });
       // A list that landed meanwhile (a rename, an archive) is newer than this one: keep it.
       if (generation === operationGeneration && result.list && listsApplied === listsBefore) {
-        refreshSequence += 1;
+        retireRefreshes();
         applyList(result.list, intended.id);
       }
     } catch (error) {
@@ -397,22 +410,25 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
 
     try {
       const data = ensureSuccess(await API.orchestrationSessions.list(), 'Failed to refresh Sessions');
-      if (generation !== operationGeneration || sequence !== refreshSequence) {
-        if (options?.throwOnError && generation === operationGeneration) throw new Error('Session list changed during restoration; retrying the current view.');
-        return;
+      if (generation !== operationGeneration) return;
+      // A newer list that already answered stays; this read may still have a selection to adopt from it.
+      const outOfDate = sequence <= shownRefresh;
+      if (outOfDate && !options?.adoptServerSelection) return;
+      if (!outOfDate) {
+        shownRefresh = sequence;
+        listsApplied += 1;
       }
-      listsApplied += 1;
       set((state) => {
-        const landed = takeLanding(data.sessions);
-        const sessions = keepUnchanged(state.sessions, data.sessions);
+        const sessions = outOfDate ? state.sessions : keepUnchanged(state.sessions, data.sessions);
+        const landed = takeLanding(sessions);
         if (landed) return { sessions, availability: state.availability === 'idle' ? 'ready' : state.availability, error: null, ...landedState(state, landed) };
         // Adopting starts from this desktop's own choice and falls back to the
         // host's last-used Session only when it has none.
         const selectedSessionId = options?.adoptServerSelection && mayAdoptSelection
-          ? activeSessionIdFromList(data.sessions, state.selectedSessionId)
-            ?? activeSessionIdFromList(data.sessions, preferredSessionId)
-            ?? activeSessionIdFromList(data.sessions, data.selectedSessionId)
-          : activeSessionIdFromList(data.sessions, state.selectedSessionId);
+          ? activeSessionIdFromList(sessions, state.selectedSessionId)
+            ?? activeSessionIdFromList(sessions, preferredSessionId)
+            ?? activeSessionIdFromList(sessions, data.selectedSessionId)
+          : activeSessionIdFromList(sessions, state.selectedSessionId);
         return {
           sessions,
           selectedSessionId,
@@ -462,9 +478,12 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
     }
     const generation = ++operationGeneration;
     pendingSelectionGeneration = generation;
+    // The Session named by a link may not be listed yet; the sidebar follows it once it is.
+    const openedId = source === 'person' ? intended?.id ?? selector.sessionId : undefined;
     set(state => ({
       selectionRevision: state.selectionRevision + 1,
       personSelections: state.personSelections + (source === 'person' ? 1 : 0),
+      opened: openedId ? { sessionId: openedId } : state.opened,
       selectionError: null, cursorSessionId: undefined, quietSessionId: undefined,
       ...(intended && !isArchivedOrchestrationSession(intended) && {
         selectedSessionId: intended.id, availability: 'ready' as const, error: null,
@@ -487,6 +506,8 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
     const { id } = view.session;
     const sessions = [view.session, ...get().sessions.filter(session => session.id !== id)];
     listsApplied += 1;
+    // A list read before the Session existed must not take its row away.
+    retireRefreshes();
     if (sequence !== createSequence || !stayed()) {
       set({ sessions, availability: 'ready', error: null });
       void get().refresh();
@@ -539,12 +560,12 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
     const listed = new Set(sessionIds);
     const previous = get().sessions.flatMap(session => listed.has(session.id) ? [session.id] : []);
     // A list read before this move must not briefly put the old order back.
-    refreshSequence += 1;
+    retireRefreshes();
     set(state => ({ sessions: moveWithinOwnPlaces(state.sessions, sessionIds, session => session.id) }));
     try {
       const data = ensureSuccess(await API.orchestrationSessions.reorder(sessionIds), 'Failed to save the Session order');
       if (generation !== operationGeneration || move !== listsApplied) return;
-      refreshSequence += 1;
+      retireRefreshes();
       listsApplied += 1;
       set(state => ({ sessions: data.sessions, selectedSessionId: activeSessionIdFromList(data.sessions, state.selectedSessionId) }));
     } catch (error) {
@@ -564,3 +585,9 @@ keepSessionListsFrom(() => {
 useOrchestrationSessionStore.subscribe((state, previous) => {
   if (state.availability === 'ready' && (state.sessions !== previous.sessions || previous.availability !== 'ready')) noteSessionListShown();
 });
+
+/** The tab holding a Session's conversation, by the internal session its tabs belong to; undefined for a Pane. */
+export function sessionConversationId(internalSessionId: string): string | undefined {
+  const record = useOrchestrationSessionStore.getState().sessions.find(session => session.internalSessionId === internalSessionId);
+  return record?.panelIds[record.agent];
+}

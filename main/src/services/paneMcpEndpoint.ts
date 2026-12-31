@@ -252,14 +252,10 @@ export function grantPaneMcp(tab: PaneMcpTab): Record<string, string> | undefine
  */
 export function withPaneMcpConfig(panelId: string, agentType: string | undefined, command: string, shellType: string | undefined): string {
   const agent = agentType ? agentConfig(agentType) : undefined;
-  const flag = agent?.terminal.paneMcpConfigFlag;
-  if (!agent || !flag || !current?.granted(panelId)) return command;
+  if (!agent || !current?.granted(panelId)) return command;
   const file = path.join(getAppSubdirectory('mcp'), 'pane-http.json');
-  const spans: Array<{ start: number; end: number }> = [];
-  const tokens = tokenizeShellCommand(command, process.platform, spans);
-  const word = quoteShellWord(`${flag}=${file}`, shellType);
-  const executable = path.basename(tokens?.[0] ?? '').replace(/\.(exe|cmd)$/i, '').toLowerCase();
-  if (!tokens || !word || !agent.executables.some(name => name.toLowerCase() === executable) || tokens.includes('--strict-mcp-config') || command.includes(file)) return command;
+  const withFile = withMcpConfigFile(agentType, command, shellType, file);
+  if (withFile === command) return command;
   const content = `${JSON.stringify(MCP_CONFIG, null, 2)}\n`;
   try {
     mkdirSync(path.dirname(file), { recursive: true });
@@ -268,6 +264,19 @@ export function withPaneMcpConfig(panelId: string, agentType: string | undefined
     console.warn(`[PaneMcp] ${agent.label} keeps its stdio Pane tools: ${file} could not be written (${error instanceof Error ? error.message : String(error)}).`);
     return command;
   }
+  return withFile;
+}
+
+/** `command` with one more file of MCP servers, or unchanged where withPaneMcpConfig says so. */
+export function withMcpConfigFile(agentType: string | undefined, command: string, shellType: string | undefined, file: string): string {
+  const agent = agentType ? agentConfig(agentType) : undefined;
+  const flag = agent?.terminal.paneMcpConfigFlag;
+  if (!agent || !flag) return command;
+  const spans: Array<{ start: number; end: number }> = [];
+  const tokens = tokenizeShellCommand(command, process.platform, spans);
+  const word = quoteShellWord(`${flag}=${file}`, shellType);
+  const executable = path.basename(tokens?.[0] ?? '').replace(/\.(exe|cmd)$/i, '').toLowerCase();
+  if (!tokens || !word || !agent.executables.some(name => name.toLowerCase() === executable) || tokens.includes('--strict-mcp-config') || command.includes(file)) return command;
   return `${command.slice(0, spans[0].end)} ${word}${command.slice(spans[0].end)}`;
 }
 

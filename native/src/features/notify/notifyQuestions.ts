@@ -1,5 +1,6 @@
-import { approvalStatus } from '@shared/approvalStatus';
-import { isSubmission } from '@shared/approvalTalk';
+import { approvalHolder, approvalStatus } from '@shared/approvalStatus';
+import { askingAgent, backNote, isSubmission, wordsReader } from '@shared/approvalTalk';
+import { withoutPaths } from '@shared/attachedFiles';
 import type { NotifyAnswer, NotifyItem, NotifySharedState, NotifyUi } from '@shared/types/notify';
 
 /** The desktop card's kind labels (frontend/src/components/notify/notifyFormat.ts). */
@@ -11,14 +12,14 @@ export const NOTIFY_KIND_LABEL = {
   info: 'Update',
 } satisfies Record<NotifyUi, string>;
 
-/** Questions still waiting for an answer, oldest first. */
+/** Questions that wait on the person, oldest first. */
 export function waitingQuestions(state: NotifySharedState | undefined): NotifyItem[] {
-  return (state?.items ?? []).filter(item => item.state === 'waiting').sort((a, b) => a.createdAt - b.createdAt);
+  return (state?.items ?? []).filter(item => approvalHolder(item) === 'you').sort((a, b) => a.createdAt - b.createdAt);
 }
 
 /** An agent prompt whose agent stopped waiting on Pane: only its terminal can answer it now. */
 export function inTerminalMessage(item: NotifyItem): string {
-  return `${item.source.agent} is asking in the terminal now. Open the Pane to answer.`;
+  return `${askingAgent(item)} is asking in the terminal now. Open the Pane to answer.`;
 }
 
 /** How a reply's status line is coloured: green taken as the answer, amber asked about, blue ready again. */
@@ -44,13 +45,19 @@ export function replyStateLine(item: NotifyItem): { text: string; tone: ReplyTon
   return status ? { text: status.text, tone: status.tone === 'info' ? 'accent' : status.tone } : null;
 }
 
+/** On a row or a short card of the person's: who replied, why nobody did, or where their reply stands. */
+export function backLine(item: NotifyItem): { text: string; tone: ReplyTone } | null {
+  if (item.state === 'waiting' && item.readyAgain !== undefined && item.talk?.length) return { text: `${wordsReader(item)} replied`, tone: 'accent' };
+  return backNote(item) ?? replyStateLine(item);
+}
+
 export function replyStatus(item: NotifyItem): ReplyStatus | null {
   // A submission's place is in the talk, beside its words.
   if (item.state === 'waiting' && isSubmission(item)) return null;
   const line = replyStateLine(item);
   const reply = item.reply;
   if (!line || !reply || (item.state === 'waiting' && item.readyAgain !== undefined)) return line;
-  const quote = `You wrote: “${reply.text}”${reply.picks?.some(Boolean) ? ` (picked: ${reply.picks.filter(Boolean).join(' · ')})` : ''}`;
+  const quote = `You wrote: “${withoutPaths(reply.text)}”${reply.picks?.some(Boolean) ? ` (picked: ${reply.picks.filter(Boolean).join(' · ')})` : ''}`;
   return { ...line, detail: quote };
 }
 

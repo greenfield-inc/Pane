@@ -11,6 +11,9 @@
  * A key binding is one chord, or two chords separated by a space for a
  * two-step key ("mod+k mod+s", D-250). The first step of a two-step key must
  * hold `mod` or `ctrl` so ordinary typing can never start one.
+ *
+ * A letter, digit or punctuation key needs `mod` or `ctrl`, except Alt+digit:
+ * off macOS it types nothing (see {@link isAltDigitChord}).
  */
 export type KeyPlatform = 'mac' | 'other';
 
@@ -90,6 +93,11 @@ function canonicalKey(key: string): string | null {
   return NAMED_KEYS.get(key.toLowerCase()) ?? null;
 }
 
+/** Alt+digit alone: a command key on Windows and Linux; on macOS Option+digit types a character ("¡"). */
+export function isAltDigitChord(chord: string): boolean {
+  return /^alt\+[0-9]$/.test(chord);
+}
+
 export function canonicalChord(parts: readonly string[]): string {
   const modifiers = MODIFIER_ORDER.filter(modifier =>
     parts.some(part => part.toLowerCase() === modifier)
@@ -127,11 +135,12 @@ function parseSingleChord(input: string): ChordParseResult {
 
   const key = canonicalKey(keys[0]);
   if (!key) return { ok: false, reason: 'unsupported-key' };
-  if (key.length === 1 && !modifiers.includes('mod') && !modifiers.includes('ctrl')) {
+  const chord = canonicalChord([...modifiers, key]);
+  if (key.length === 1 && !modifiers.includes('mod') && !modifiers.includes('ctrl') && !isAltDigitChord(chord)) {
     return { ok: false, reason: 'bare-printable' };
   }
 
-  return { ok: true, chord: canonicalChord([...modifiers, key]) };
+  return { ok: true, chord };
 }
 
 /** Parses one chord or a two-step key into its canonical form. */
@@ -204,6 +213,8 @@ interface PressedModifiers {
 
 function chordFromParts(key: string, code: string, modifiers: PressedModifiers): string {
   if (MODIFIER_KEYS.has(key)) return '';
+  // Windows types characters with Alt and the number pad (Alt+0233 is "é").
+  if (modifiers.alt && !modifiers.mod && /^Numpad[0-9]$/.test(code)) return '';
   const parts: string[] = [];
   if (modifiers.mod) parts.push('mod');
   if (modifiers.ctrl) parts.push('ctrl');

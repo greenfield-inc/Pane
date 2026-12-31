@@ -4,12 +4,14 @@ import remarkGfm from 'remark-gfm';
 import type { Session } from '../types/session';
 import type { GitStatus } from '../../../shared/types/session';
 import { formatTimeAgo } from '../../../shared/utils/timestampUtils';
-import { pausedLabel, pausedReason } from '../utils/pause';
-import type { TerminalPausedMark } from '../../../shared/types/panels';
+import type { RowNote } from '../utils/rowNotes';
+import { RowNoteLines } from './RowNotes';
 
 interface SessionDetailTooltipProps {
   session: Session;
   gitStatus?: GitStatus;
+  /** What its row's marks mean, first. */
+  notes: readonly RowNote[];
   /** Hide session name when it's already visible inline (default: true) */
   showName?: boolean;
   /** Hide diff stats when they're already visible inline (default: true) */
@@ -18,7 +20,7 @@ interface SessionDetailTooltipProps {
   globalIndex?: number;
 }
 
-export function SessionDetailTooltip({ session, gitStatus, showName = true, showDiffStats = true, globalIndex }: SessionDetailTooltipProps) {
+export function SessionDetailTooltip({ session, gitStatus, notes, showName = true, showDiffStats = true, globalIndex }: SessionDetailTooltipProps) {
   const gs = gitStatus ?? session.gitStatus;
   const branch = session.worktreePath?.replace(/\\/g, '/').split('/').pop() || '';
   const createdDate = new Date(session.createdAt).toLocaleDateString(undefined, {
@@ -55,9 +57,9 @@ export function SessionDetailTooltip({ session, gitStatus, showName = true, show
 
   return (
     <div className="max-w-xs space-y-1.5">
-      {session.paused && (
+      {notes.length > 0 && (
         <>
-          <PausedTooltipLines mark={session.paused} />
+          <RowNoteLines notes={notes} />
           <div className="border-t border-border-primary" />
         </>
       )}
@@ -173,17 +175,6 @@ export function SessionDetailTooltip({ session, gitStatus, showName = true, show
           </div>
         </>
       )}
-    </div>
-  );
-}
-
-/** "Paused 2 days ago" and, for an auto-pause, the idle threshold that applied. */
-export function PausedTooltipLines({ mark }: { mark: TerminalPausedMark }) {
-  const reason = pausedReason(mark);
-  return (
-    <div className="text-[11px] leading-snug">
-      <p className="font-semibold text-text-primary">{pausedLabel(mark)}</p>
-      {reason && <p className="text-text-secondary">{reason}</p>}
     </div>
   );
 }

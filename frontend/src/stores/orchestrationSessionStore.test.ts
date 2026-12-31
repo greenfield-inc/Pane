@@ -20,18 +20,43 @@ async function setup() {
 }
 beforeEach(() => { vi.clearAllMocks(); });
 
-it('does not acknowledge required restoration when a newer Session refresh is still pending', async () => {
-  const first = deferred<ReturnType<typeof reply>>();
-  const newer = deferred<ReturnType<typeof reply>>();
-  list.mockReturnValueOnce(first.promise).mockReturnValueOnce(newer.promise);
-  const store = await setup();
-  const required = store.getState().refresh({ throwOnError: true });
-  const rejection = expect(required).rejects.toThrow('Session list changed during restoration');
-  const background = store.getState().refresh();
-  first.resolve(reply('a'));
-  await rejection;
-  newer.resolve(reply('b'));
-  await background;
+describe('required restoration while newer refreshes keep starting', () => {
+  it('finishes on its own answer when a newer refresh is still pending, which then replaces it', async () => {
+    const first = deferred<ReturnType<typeof reply>>();
+    const newer = deferred<ReturnType<typeof reply>>();
+    list.mockReturnValueOnce(first.promise).mockReturnValueOnce(newer.promise);
+    const store = await setup();
+    const required = store.getState().refresh({ throwOnError: true });
+    const background = store.getState().refresh();
+    first.resolve({ success: true, data: { sessions: [sessions[0]], selectedSessionId: 'a' } });
+    await required;
+    expect(store.getState().sessions).toHaveLength(1);
+    newer.resolve(reply('a'));
+    await background;
+    expect(store.getState().sessions).toHaveLength(2);
+  });
+
+  it('keeps a newer list that answered first, and still selects the host\'s Session', async () => {
+    const first = deferred<ReturnType<typeof reply>>();
+    list.mockReturnValueOnce(first.promise).mockResolvedValueOnce(reply('b'));
+    const store = await setup();
+    store.getState().invalidateHost();
+    const required = store.getState().refresh({ adoptServerSelection: true, throwOnError: true });
+    await store.getState().refresh();
+    first.resolve({ success: true, data: { sessions: [sessions[1]], selectedSessionId: 'b' } });
+    await required;
+    expect(store.getState().sessions).toHaveLength(2);
+    expect(store.getState().selectedSessionId).toBe('b');
+  });
+
+  it('still fails when the host cannot be read', async () => {
+    list.mockResolvedValue({ success: false, error: 'Remote connection interrupted' });
+    const store = await setup();
+    const required = store.getState().refresh({ throwOnError: true });
+    const background = store.getState().refresh();
+    await expect(required).rejects.toThrow('Remote connection interrupted');
+    await background;
+  });
 });
 
 describe('Session intent ownership', () => {
@@ -749,5 +774,41 @@ describe('creating a Session', () => {
     expect(await done).toMatchObject({ kind: 'host-changed' });
     expect(select).not.toHaveBeenCalled();
     expect(store.getState()).toMatchObject({ sessions: [], selectedSessionId: undefined });
+  });
+});
+
+describe('a list read that started before a change here', () => {
+  // SAFETY: These tests read only record ids and names.
+  const created = { id: 'c', name: 'C' } as OrchestrationSessionRecord;
+  const older = () => ({ success: true, data: { sessions, selectedSessionId: 'a' } });
+
+  it('does not take away the row of a Session created meanwhile', async () => {
+    const store = await setup();
+    const create = vi.fn().mockResolvedValue({ success: true, data: { session: created } });
+    vi.stubGlobal('window', { electronAPI: { orchestrationSessions: { select, list, create } } });
+    const reading = deferred<ReturnType<typeof older>>();
+    list.mockReturnValueOnce(reading.promise);
+    list.mockReturnValueOnce(new Promise(() => {}));
+    const refreshing = store.getState().refresh();
+    // The person went elsewhere meanwhile, so the new Session is only listed.
+    await store.getState().create({ name: 'C' }, { opens: () => false });
+    reading.resolve(older());
+    await refreshing;
+    expect(store.getState().sessions.map(session => session.id)).toEqual(['c', 'a', 'b']);
+  });
+
+  it('does not replace the list a selection answered with', async () => {
+    const store = await setup();
+    const reading = deferred<ReturnType<typeof older>>();
+    list.mockReturnValueOnce(reading.promise);
+    const answer = deferred<ReturnType<typeof reply>>();
+    select.mockReturnValueOnce(answer.promise);
+    const selecting = store.getState().select({ sessionId: 'b' });
+    const refreshing = store.getState().refresh();
+    answer.resolve({ success: true, data: { sessions: [...sessions, created], selectedSessionId: 'b' } });
+    await selecting;
+    reading.resolve(older());
+    await refreshing;
+    expect(store.getState().sessions.map(session => session.id)).toEqual(['a', 'b', 'c']);
   });
 });

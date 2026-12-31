@@ -1390,8 +1390,8 @@ export class SessionManager extends EventEmitter {
 
   /** The environment variables of the project that owns this Pane, for any process Pane starts in it. */
   /** The project's variables for a process `teammate` started (null: the owner). */
-  resolveProjectEnv(sessionId: string, teammate: string | null): Promise<ResolvedProjectEnv> {
-    return this.projectEnv.resolveForSession(sessionId, teammate);
+  resolveProjectEnv(sessionId: string, teammate: string | null, panelId?: string): Promise<ResolvedProjectEnv> {
+    return this.projectEnv.resolveForSession(sessionId, teammate, panelId);
   }
 
   /** Run project cleanup commands in the same environment as setup commands. */

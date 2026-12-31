@@ -2,10 +2,13 @@ import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDec
 import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
 import { getPaneEventSink } from '../core/runtime';
 import {
+  accountNamesSchema,
+  applyAccountNames,
   applyExperimentalSwitches,
   applyNotifySwitch,
   applySharedCredentials,
   experimentalSwitchesSchema,
+  readAccountNames,
   readExperimentalSwitches,
   readNotifySwitch,
   readSharedCredentials,
@@ -45,6 +48,8 @@ export function registerSharedCredentialHandlers(
     const incoming = decodeBoundary(input, sharedCredentialsSchema);
     const { changed } = await applySharedCredentials(configManager, incoming);
     const changedSecrets = [
+      // First, so a secret kept to its groups is here before its shared copy goes.
+      ...(incoming.paneLimitedSecrets ? await secrets.applyLimitedFromSync(incoming.paneLimitedSecrets) : []),
       ...(incoming.paneSecrets ? await secrets.applyFromSync(incoming.paneSecrets) : []),
       ...(incoming.paneSecretReferences ? await secrets.applyReferencesFromSync(incoming.paneSecretReferences) : []),
       ...(incoming.paneLogins ? await secrets.applyLoginsFromSync(incoming.paneLogins) : []),
@@ -76,5 +81,16 @@ export function registerSharedCredentialHandlers(
     const { switches, changed } = await applyExperimentalSwitches(configManager, decodeBoundary(input, experimentalSwitchesSchema));
     if (changed) getPaneEventSink().send('remote:settings-changed');
     return switches;
+  });
+  // The names of the person's accounts, never a login, with the same callers.
+  commandRegistry.register('accounts:names:get', (_input: PaneCommandValue, trusted: PaneCommandValue) => {
+    decodeBoundary(trusted, trustedSchema);
+    return readAccountNames(configManager.getConfig());
+  });
+  commandRegistry.register('accounts:names:apply', async (input: PaneCommandValue, trusted: PaneCommandValue) => {
+    decodeBoundary(trusted, trustedSchema);
+    const { names, changed } = await applyAccountNames(configManager, decodeBoundary(input, accountNamesSchema));
+    if (changed) getPaneEventSink().send('remote:settings-changed');
+    return names;
   });
 }

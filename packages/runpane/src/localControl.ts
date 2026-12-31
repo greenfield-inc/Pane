@@ -5,7 +5,7 @@ import type { Readable } from 'node:stream';
 import { stdin as input, stdout as output } from 'node:process';
 import { createInterface } from 'node:readline/promises';
 import { boundary, decodeBoundary } from './boundaryDecoder';
-import { invokeDaemon, PaneDaemonClientError, routedOtherMachine, routedOtherMachineId } from './daemonClient';
+import { callersProjectLimit, invokeDaemon, messageSender, PANE_CREATE_TIMEOUT_MS, PaneDaemonClientError, routedOtherMachine, routedOtherMachineId } from './daemonClient';
 import { confirmMutation } from './daemonActions';
 import { RunpaneError, describeFailure } from './errors';
 import { RUNPANE_CONTRACT } from './generated/contract';
@@ -101,7 +101,7 @@ interface OrchestrationSessionRecord {
   /** Set while snoozed: it wakes at `until` and sends `message`. */
   snooze?: { until: string; message?: string; at: string };
   /** Messages Pane sends the Session's agent once (`at`) or on a schedule (`cron`), each with who set it and its last runs, newest first. */
-  triggers?: Array<{ id: string; name: string; prompt: string; cron?: string; at?: string; setBy?: { by: string; at: string; agent?: string; why?: string }; scheduleText?: string; enabled: boolean; compact?: true; compactMessage?: string; nextRunAt?: string; waiting?: { at: string }; runs: Array<{ at: string; status: string; detail: string }> }>;
+  triggers?: Array<{ id: string; name: string; prompt: string; cron?: string; at?: string; setBy?: { by: string; at: string; agent?: string; why?: string }; scheduleText?: string; enabled: boolean; compact?: true; compactMessage?: string; limit?: number; until?: string; sentRuns?: number; stopped?: { at: string; by: string; agent?: string; said?: string }; nextRunAt?: string; waiting?: { at: string }; runs: Array<{ at: string; status: string; detail: string }> }>;
   /** When its Claude agent checks back by itself. */
   checkBack?: { at: string; reason?: string };
   /** Its Session Group, if any. */
@@ -374,6 +374,8 @@ interface PaneCreateRequest {
   callerPanelId?: string;
   associateSession?: string;
   noAssociate?: boolean;
+  /** For another computer: the only projects this tab's Session Group opens new Panes in. */
+  projectLimit?: JsonValue;
   expectReport?: boolean;
   /** `agents start --todo <T-n>`: the to-do the new agent works on. */
   todo?: string;
@@ -400,6 +402,7 @@ interface PaneAdoptRequest {
   callerPanelId?: string;
   associateSession?: string;
   noAssociate?: boolean;
+  projectLimit?: JsonValue;
 }
 
 interface PaneCreateItem {
@@ -412,6 +415,8 @@ interface PaneCreateItem {
   tool: PaneToolSpec;
   /** A native session id the new Pane's agent resumes, as panes adopt --resume. */
   resume?: string;
+  /** The tab a handoff came from: the new Pane's agent takes over its worker name. */
+  replacesPanelId?: string;
 }
 
 type PaneToolSpec =
@@ -419,7 +424,7 @@ type PaneToolSpec =
   | { command: string; agentType?: RunpaneAgent; title?: string; initialInput?: string; initialInputAsFilePointer?: boolean; initialInputAttachments?: string[] };
 
 interface PromptWarning {
-  code: 'leading-bang-runs-shell' | 'leading-hash-memory' | 'leading-slash-command' | 'leading-at-mention';
+  code: 'leading-bang-runs-shell' | 'leading-hash-memory' | 'leading-slash-command' | 'leading-at-mention' | 'no-sender';
   message: string;
 }
 
@@ -953,6 +958,8 @@ interface PanelCreateRequest {
   chat?: { agent?: string; profile?: string; args?: Record<string, string>; parent?: string; initialInput?: string; title?: string; fullAccess?: boolean; mode?: string; model?: string; effort?: string };
   /** A native session id the new tab resumes, as panes adopt --resume. */
   resume?: string;
+  /** handoff: the tab the new one takes over from. */
+  replacesPanelId?: string;
   noFocus?: boolean;
   focus?: boolean;
   source?: 'user' | 'agent';
@@ -962,6 +969,7 @@ interface PanelCreateRequest {
   expectReport?: boolean;
   /** `agents start --todo <T-n>`: the to-do the new agent works on. */
   todo?: string;
+  projectLimit?: JsonValue;
 }
 
 /** The report Pane waits for after `--expect-report`. */
@@ -1029,6 +1037,8 @@ interface PanelInputRequest {
   agentOnly?: boolean;
   /** panels submit `--await-reply`: Pane holds the reply for this call from before the message is typed. */
   awaitReply?: boolean;
+  /** panels submit to another computer: the agent's tab here that sends it. */
+  from?: JsonValue;
 }
 
 interface PanelInputResult {
@@ -1720,6 +1730,8 @@ const orchestrationSessionRecordSchema: BoundarySchema<OrchestrationSessionRecor
     id: boundary.nonEmptyString, name: boundary.string, prompt: boundary.string, cron: boundary.optional(boundary.string), at: boundary.optional(boundary.string), scheduleText: boundary.optional(boundary.string),
     setBy: boundary.optional(boundary.object({ by: boundary.string, at: boundary.string, agent: boundary.optional(boundary.string), why: boundary.optional(boundary.string) })),
     enabled: boundary.boolean, compact: boundary.optional(boundary.literal(true)), compactMessage: boundary.optional(boundary.string), nextRunAt: boundary.optional(boundary.string),
+    limit: boundary.optional(boundary.number), until: boundary.optional(boundary.string), sentRuns: boundary.optional(boundary.number),
+    stopped: boundary.optional(boundary.object({ at: boundary.string, by: boundary.string, agent: boundary.optional(boundary.string), said: boundary.optional(boundary.string) })),
     waiting: boundary.optional(boundary.object({ at: boundary.string })),
     runs: boundary.array(boundary.object({ at: boundary.string, status: boundary.string, detail: boundary.string })),
   }))),
@@ -2996,6 +3008,57 @@ function formatLockLine(lock: LockRecord): string {
   return `${lock.name} [${scope}] held by ${formatLockOwner(lock.owner)} until ${lock.expiresAt}${note}`;
 }
 
+const sessionWorkersResultSchema = boundary.object({
+  ok: boundary.literal(true),
+  session: boundary.object({ id: boundary.string, name: boundary.string }),
+  workers: boundary.array(boundary.object({
+    name: boundary.string,
+    state: boundary.string,
+    since: boundary.nullable(boundary.string),
+    detail: boundary.optional(boundary.string),
+    agent: boundary.optional(boundary.string),
+    branch: boundary.optional(boundary.string),
+    pr: boundary.optional(boundary.object({ number: boundary.number, url: boundary.optional(boundary.string), state: boundary.optional(boundary.string) })),
+    machine: boundary.optional(boundary.string),
+    paneId: boundary.string,
+    panelId: boundary.string,
+  })),
+  problems: boundary.array(boundary.string),
+});
+
+/** The Session whose workers a command is about: --session, else the one this terminal orchestrates. */
+export function requireWorkersSession(parsed: ParsedArgs, env: NodeJS.ProcessEnv): string {
+  const sessionId = inboxSession(parsed, env);
+  if (!sessionId) {
+    throw new RunpaneError('ERR_WORKERS_SESSION_REQUIRED', `runpane ${parsed.command} needs a Session.`, 'Pass --session <id|name>; `runpane sessions list` has them.');
+  }
+  return sessionId;
+}
+
+export function readWorkers(parsed: ParsedArgs, sessionId: string): Promise<ReturnType<typeof sessionWorkersResultSchema.decode>> {
+  return invokeDaemon('runpane:sessions:workers', [{ sessionId }], sessionWorkersResultSchema, { paneDir: parsed.paneDir });
+}
+
+export async function runWorkers(parsed: ParsedArgs, env: NodeJS.ProcessEnv = process.env): Promise<number> {
+  const result = await readWorkers(parsed, requireWorkersSession(parsed, env));
+  if (parsed.json) {
+    printJson(result);
+    return 0;
+  }
+  if (result.workers.length === 0) console.log(`${result.session.name} has no workers.`);
+  else {
+    const rows = result.workers.map(worker => [
+      worker.machine ? `${worker.name} (${worker.machine})` : worker.name, worker.state,
+      worker.since ? new Date(worker.since).toLocaleString('sv-SE') : '-', worker.branch ?? '-', worker.pr ? `#${worker.pr.number}` : '-', worker.detail ?? '',
+    ]);
+    const table = [['NAME', 'STATE', 'SINCE', 'BRANCH', 'PR', ''], ...rows];
+    const widths = table[0].map((_, column) => Math.max(...table.map(row => row[column].length)));
+    for (const row of table) console.log(row.map((cell, column) => cell.padEnd(widths[column])).join('  ').trimEnd());
+  }
+  for (const problem of result.problems) console.error(problem);
+  return 0;
+}
+
 function sessionSelectorFromParsed(parsed: ParsedArgs): SessionSelectorValue {
   const sessionId = parsed.sessionId?.trim();
   if (!sessionId) throw new Error('Named Session id or name is required via --session.');
@@ -3329,7 +3392,7 @@ export async function runPanesCreate(parsed: ParsedArgs): Promise<number> {
 
   const result = await invokeDaemon('runpane:panes:create', [request], paneCreateResultSchema, {
     paneDir: parsed.paneDir,
-    timeoutMs: (parsed.timeoutMs ?? 120_000) + (parsed.readyTimeoutMs ?? 30_000) + 10_000,
+    timeoutMs: (parsed.timeoutMs ?? PANE_CREATE_TIMEOUT_MS) + (parsed.readyTimeoutMs ?? 30_000) + 10_000,
   });
   if (joinSession && remoteMachine) await joinRemoteMembers(parsed, result, joinSession, remoteMachine);
   if (parsed.waitForResult) {
@@ -3416,6 +3479,7 @@ export async function runPanesAdopt(parsed: ParsedArgs): Promise<number> {
     request.noFocus = Boolean(parsed.noFocus);
   }
   if (parsed.source === 'user' || parsed.source === 'agent') request.source = parsed.source;
+  if (routedOtherMachine()) request.projectLimit = await callersProjectLimit(parsed.paneDir);
   await confirmPaneAdopt(parsed, request);
   const result = await invokeDaemon('runpane:panes:adopt', [request], paneCreateResultSchema, {
     paneDir: parsed.paneDir,
@@ -3645,7 +3709,7 @@ export async function runPanelsOpen(parsed: ParsedArgs): Promise<number> {
     printJson(result);
   } else {
     const target = result.url ?? result.filePath ?? result.title;
-    console.log(`${result.reused ? 'Reused' : 'Opened'} ${result.type} panel ${result.panelId} in pane ${result.paneId} (${result.placement}): ${target}`);
+    console.log(`${result.reused ? 'Reused' : 'Opened'} ${result.type} panel ${result.panelId} in pane ${result.paneId} (${result.placement}, ${parsed.noFocus ? 'not selected' : 'selected'}; Pane can't tell whether it is on screen): ${target}`);
   }
   for (const line of panelOpenWarningLines(result.warnings)) console.error(line);
 
@@ -4225,14 +4289,26 @@ function clip(text: string, tail = false): string {
   return tail ? `…${text.slice(text.length - MAX_INBOX_DETAIL_LENGTH + 1)}` : `${text.slice(0, MAX_INBOX_DETAIL_LENGTH - 1)}…`;
 }
 
+export const NO_SENDER_WARNING: PromptWarning = {
+  code: 'no-sender',
+  message: "Pane can't tell who sent this. It arrives as if the person typed it, and no reply will come back. "
+    + 'An agent sends from its own Pane tab, with `runpane workspace <machine> agents send` for another computer (never `workspace <machine> exec`). '
+    + 'That computer must be marked as the person\'s own in Settings > Remote Access > Computers, and this one\'s Pane must be up to date.',
+};
+
 export async function runPanelsSubmit(parsed: ParsedArgs): Promise<number> {
   const request = { ...buildPanelInputRequest(parsed, 'submit'), operationId: randomUUID() };
   await confirmPanelInput(parsed, request, 'submit');
+  const sender = await messageSender(parsed.paneDir, parsed.source);
+  request.from = sender.from;
 
   const result = await invokeDaemon('runpane:panels:submit', [request], panelSubmitResultSchema, {
     paneDir: parsed.paneDir,
   });
+  const unmarked = sender.unknown && routedOtherMachine() !== null;
+  if (unmarked) result.warnings = [...result.warnings ?? [], NO_SENDER_WARNING];
   if (parsed.waitForResult && result.ok) {
+    if (unmarked) console.error(`Warning (${NO_SENDER_WARNING.code}): ${NO_SENDER_WARNING.message}`);
     return waitForDispatchResult(parsed, { paneId: result.paneId, panelId: result.panelId, since: result.generation, epoch: result.epoch });
   }
   if (parsed.awaitReply && result.ok) {
@@ -4612,6 +4688,12 @@ function chatSettingFlags(parsed: ParsedArgs): string[] {
 }
 
 export async function buildPanelCreateRequest(parsed: ParsedArgs): Promise<PanelCreateRequest> {
+  const request = await readPanelCreateRequest(parsed);
+  if (routedOtherMachine()) request.projectLimit = await callersProjectLimit(parsed.paneDir);
+  return request;
+}
+
+async function readPanelCreateRequest(parsed: ParsedArgs): Promise<PanelCreateRequest> {
   // --model and --effort name a handoff's receiver; on these two commands they are the chat tab's own.
   const ownsChatSettings = parsed.command === 'panels create' || parsed.command === 'agents start';
   if (!parsed.paneId) {
@@ -4681,7 +4763,14 @@ function resolvePinnedOverride(parsed: ParsedArgs): boolean | undefined {
   return parsed.pinned ? true : undefined;
 }
 
-export async function buildPaneCreateRequest(parsed: ParsedArgs): Promise<PaneCreateRequest> {
+/** `toOtherComputer`: the request goes there though daemon calls stay here, as in a handoff. */
+export async function buildPaneCreateRequest(parsed: ParsedArgs, toOtherComputer = routedOtherMachine() !== null): Promise<PaneCreateRequest> {
+  const request = await readPaneCreateRequest(parsed);
+  if (toOtherComputer) request.projectLimit = await callersProjectLimit(parsed.paneDir);
+  return request;
+}
+
+async function readPaneCreateRequest(parsed: ParsedArgs): Promise<PaneCreateRequest> {
   // A new Pane opens a terminal agent, which would start on its own settings without a word.
   const chatOnly = parsed.command === 'panes create' || parsed.command === 'agents start' ? chatSettingFlags(parsed) : [];
   if (chatOnly.length) {
@@ -4758,7 +4847,7 @@ export async function buildPaneCreateRequest(parsed: ParsedArgs): Promise<PaneCr
   return request;
 }
 
-const remoteAssociationResultSchema = boundary.object({
+export const remoteAssociationResultSchema = boundary.object({
   machine: boundary.object({ id: boundary.string, label: boundary.string }),
   warning: boundary.optional(boundary.object({ code: boundary.string, message: boundary.string, next: boundary.string })),
 });
@@ -4826,7 +4915,7 @@ async function confirmRepoAdd(parsed: ParsedArgs, request: RepoAddRequest): Prom
   }
 }
 
-async function buildToolSpec(parsed: ParsedArgs, command = 'panes create'): Promise<PaneToolSpec> {
+export async function buildToolSpec(parsed: ParsedArgs, command = 'panes create'): Promise<PaneToolSpec> {
   const initialInput = resolveInitialInput(parsed);
   if (parsed.asFilePointer && initialInput === undefined) {
     throw new Error(`--as-file-pointer needs a prompt: pass --prompt or --initial-input-file to runpane ${command}.`);
@@ -5196,7 +5285,7 @@ async function askAgentChoice(): Promise<RunpaneAgent> {
   }
 }
 
-function readInputSource(source: string): string {
+export function readInputSource(source: string): string {
   if (source === '-') {
     return fs.readFileSync(0, 'utf8');
   }

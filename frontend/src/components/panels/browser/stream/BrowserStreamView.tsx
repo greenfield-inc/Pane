@@ -27,7 +27,7 @@ const LONG_PRESS_MS = 550;
 const TAP_SLOP_PX = 8;
 /** Named keys a screen sends to the page as keys; printable text arrives through the text field. */
 const PAGE_KEYS = new Set(['Enter', 'Tab', 'Escape', 'Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
-/** Editing chords (with Cmd or Ctrl) the page gets; every other chord stays Pane's hotkey. */
+/** Editing chords (with Cmd or Ctrl) a page on any computer gets. One on this computer gets more (`takesChord`); the rest stay Pane's hotkeys. */
 const EDIT_CHORDS = new Set(['a', 'c', 'x', 'z']);
 /**
  * The text field always holds this zero-width character, so a phone keyboard's Backspace on an
@@ -59,6 +59,10 @@ interface BrowserStreamViewProps {
   onPersonInput?: () => void;
   /** A paired desktop keeps the host page open through a sign-in, even while the agent is idle. */
   onTakeOver?: () => void;
+  /** Whether the page gets a Cmd or Ctrl press beyond the editing ones, for a page on this computer. */
+  takesChord?: (event: globalThis.KeyboardEvent) => boolean;
+  /** Pastes this computer's clipboard into a page on it, for an image (text goes as text). */
+  onPasteImage?: () => void;
   /** Opens a URL in this screen's own browser (Open in your browser). */
   openOutside: (url: string) => void;
 }
@@ -69,7 +73,7 @@ interface BrowserStreamViewProps {
  * and goes to the host in order. Shows who drives, the agent's cursor, the page's dialogs and file
  * pickers, downloads and why the stream stopped.
  */
-export function BrowserStreamView({ client, panelId, stream, hostName, phone = false, keyboardRef, onPersonInput, onTakeOver, openOutside }: BrowserStreamViewProps) {
+export function BrowserStreamView({ client, panelId, stream, hostName, phone = false, keyboardRef, onPersonInput, onTakeOver, takesChord, onPasteImage, openOutside }: BrowserStreamViewProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const keysRef = useRef<HTMLInputElement>(null);
@@ -328,13 +332,22 @@ export function BrowserStreamView({ client, panelId, stream, hostName, phone = f
     const chord = event.metaKey || event.ctrlKey;
     if (chord) {
       // Editing chords and chords on named keys (Cmd+Left, Cmd+Backspace, Cmd+Enter) go to the page;
-      // paste reads this screen's clipboard (the paste event); every other chord stays Pane's.
+      // paste reads this screen's clipboard (the paste event); the others are Pane's, or go where `takesChord` says.
       if (PAGE_KEYS.has(event.key)) {
         event.preventDefault();
         send({ kind: 'key', key: event.key, modifiers: modifiersOf(event) });
         return;
       }
-      if (!EDIT_CHORDS.has(event.key.toLowerCase())) return;
+      if (!EDIT_CHORDS.has(event.key.toLowerCase())) {
+        if (!takesChord?.(event.nativeEvent)) return;
+        event.preventDefault();
+        // Pane's hotkeys listen on the window, and this key is the page's.
+        event.stopPropagation();
+        // Option changes the letter on a Mac (Cmd+Option+1 types "¡"): the page gets the key itself.
+        const plain = event.altKey ? /^(?:Key|Digit)(.)$/.exec(event.code)?.[1].toLowerCase() : undefined;
+        send({ kind: 'key', key: plain ?? event.key, modifiers: modifiersOf(event) });
+        return;
+      }
       event.preventDefault();
       send({ kind: 'key', key: event.key.toLowerCase(), modifiers: modifiersOf(event) });
       return;
@@ -464,6 +477,7 @@ export function BrowserStreamView({ client, panelId, stream, hostName, phone = f
           event.preventDefault();
           const text = event.clipboardData.getData('text/plain');
           if (text) send({ kind: 'text', text });
+          else if (event.clipboardData.files.length > 0) onPasteImage?.();
         }}
       />
       <div className={cn('pointer-events-none absolute inset-0 flex flex-col items-center border-2 transition-colors duration-200', agentDriving ? 'border-interactive' : 'border-transparent')} data-testid="browser-agent-overlay" data-driving={agentDriving ? 'agent' : view?.driver?.by ?? 'none'}>

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PaneError } from '../../../shared/paneError';
 import { triggerFailed, type SessionTrigger, type SessionTriggerInput, type SessionTriggerSent } from '../../../shared/types/sessionTrigger';
-import { SessionTriggerRunner, computedTrigger, pausedTrigger, savedTrigger, takeDue, type SessionWithTriggers, type TriggerSend } from './sessionTriggers';
+import { SessionTriggerRunner, computedTrigger, pausedTrigger, savedTrigger, stoppedTrigger, takeDue, type SessionWithTriggers, type TriggerSend } from './sessionTriggers';
 
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -186,6 +186,82 @@ describe('savedTrigger', () => {
     expect(pausedTrigger(trigger({ waiting: { at: iso(at(15, 7, 30)) } }))).toMatchObject({ enabled: false, runs: [{ status: 'skipped' }] });
     expect(pausedTrigger(trigger({ waiting: { at: iso(at(15, 7, 30)), manual: true } })).waiting).toBeDefined();
     expect(computedTrigger(trigger({ enabled: false }), at(15, 7)).nextRunAt).toBeUndefined();
+  });
+});
+
+describe('a trigger that stops by itself', () => {
+  const HOUR = 60 * 60_000;
+  const hourly = (fields: Partial<SessionTrigger> = {}) => trigger({ cron: '0 * * * *', countedTo: iso(at(15, 7)), limit: 2, ...fields });
+  const input: SessionTriggerInput = { name: 'Morning brief', prompt: 'Write the brief.', cron: '0 * * * *', compact: false, enabled: true };
+  const session = { name: 'Docs', agent: 'claude' as const, triggers: [] };
+
+  it('tells each run which one it is and how to say it is done, and stops with the last one', async () => {
+    const { runner, session: ran, sent, notes, pass } = setupRunner([hourly({ until: 'the file is here' })], [], 'claude', at(15, 8));
+    await pass();
+    expect(sent[0]).toBe('Write the brief.\n\n(Pane trigger "Morning brief", run 1 of 2. It stops when the file is here. Once that is so, stop it: runpane sessions stop-trigger --session s1 --trigger t1 --why "<what you found>")');
+    // The chat finds its trigger by the text that was sent.
+    expect(notes[0].text).toBe(sent[0]);
+    expect(ran.triggers[0]).toMatchObject({ enabled: true, sentRuns: 1 });
+    await pass(HOUR);
+    expect(sent[1]).toContain('run 2 of 2.');
+    expect(ran.triggers[0]).toMatchObject({ enabled: false, sentRuns: 2, stopped: { at: iso(at(15, 9)), by: 'limit' } });
+    // Never again: not on time, not after a long sleep, and nothing keeps the timer up for it.
+    await pass(HOUR);
+    await pass(90 * 24 * HOUR);
+    expect(sent).toHaveLength(2);
+    expect(runner.soonest()).toBe(Infinity);
+  });
+
+  it('counts only runs that were sent: not failed, skipped or Run now', async () => {
+    const { session: ran, sent, pass } = setupRunner([hourly()], [{ state: 'failed', reason: 'Sign in again.' }], 'claude', at(15, 8));
+    await pass();
+    expect(ran.triggers[0].sentRuns).toBeUndefined();
+    // Asleep over three runs: the last still goes, the two before it are skipped.
+    await pass(3 * HOUR);
+    expect(ran.triggers[0].runs.map(run => run.status)).toEqual(['ok', 'skipped', 'skipped', 'failed']);
+    expect(ran.triggers[0].sentRuns).toBe(1);
+    ran.triggers = [{ ...ran.triggers[0], waiting: { at: iso(at(15, 11, 5)), manual: true } }];
+    await pass(5 * 60_000);
+    expect(sent.at(-1)).toContain("an extra run, which doesn't count");
+    expect(ran.triggers[0]).toMatchObject({ enabled: true, sentRuns: 1 });
+  });
+
+  it('sends one saved before limits as it always did, and never stops it', async () => {
+    const { session: ran, sent, pass } = setupRunner([hourly({ limit: undefined })], [], 'claude', at(15, 8));
+    for (let hour = 0; hour < 5; hour += 1) await pass(hour === 0 ? 0 : HOUR);
+    expect(sent).toEqual(Array(5).fill('Write the brief.'));
+    expect(ran.triggers[0].enabled).toBe(true);
+  });
+
+  it('skips a scheduled run that waits when it is stopped, and starts again from no runs', () => {
+    const stopped = stoppedTrigger(hourly({ sentRuns: 1, waiting: { at: iso(at(15, 8)), late: 'busy' } }), { at: iso(at(15, 8, 5)), by: 'agent', agent: 'Claude' });
+    expect(stopped).toMatchObject({ enabled: false, runs: [{ status: 'skipped', detail: 'Stopped before it was sent' }] });
+    expect(takeDue(stopped, at(16, 8), MACHINE)).toBeNull();
+    // Changing it leaves it stopped, even to a limit below its runs.
+    expect(savedTrigger('t1', { ...input, limit: 1, enabled: false }, stopped, session, at(15, 9))).toMatchObject({ stopped: stopped.stopped, sentRuns: 1, limit: 1 });
+    const again = savedTrigger('t1', input, stopped, session, at(15, 9));
+    expect(again).toMatchObject({ enabled: true, limit: 2, countedTo: iso(at(15, 9)) });
+    expect(again.stopped).toBeUndefined();
+    expect(again.sentRuns).toBeUndefined();
+    // Pausing and resuming isn't starting again.
+    expect(savedTrigger('t1', input, hourly({ sentRuns: 1, enabled: false }), session, at(15, 9)).sentRuns).toBe(1);
+  });
+
+  it('keeps its limit when a client that knows of none saves it, and drops it when told to', () => {
+    const previous = hourly({ limit: 4, until: 'the file is here', sentRuns: 2, setBy: { by: 'agent', at: iso(at(15, 7)), stops: true } });
+    expect(savedTrigger('t1', input, previous, session, at(15, 9))).toMatchObject({ limit: 4, until: 'the file is here', sentRuns: 2, setBy: { stops: true } });
+    const changed = savedTrigger('t1', { ...input, limit: null }, previous, session, at(15, 9));
+    expect(changed).toMatchObject({ until: 'the file is here' });
+    expect(changed.limit).toBeUndefined();
+    expect(changed.setBy?.stops).toBeUndefined();
+    // Given a time, it runs once and has nothing to stop.
+    expect(savedTrigger('t1', { ...input, cron: undefined, at: iso(at(16, 9)) }, previous, session, at(15, 9)).limit).toBeUndefined();
+  });
+
+  it.each<[string, Partial<SessionTriggerInput>]>([
+    ['a date', { until: 'Friday' }], ['no words', { until: ' ' }], ['no runs', { limit: 0 }], ['half a run', { limit: 1.5 }], ['runs already sent', { limit: 2 }], ['a one-time trigger', { cron: undefined, at: iso(at(16, 9)), limit: 3 }],
+  ])('refuses %s as its limit', (_name, fields) => {
+    expect(() => savedTrigger('t1', { ...input, ...fields }, hourly({ limit: 4, sentRuns: 2 }), session, at(15, 9))).toThrow(expect.objectContaining({ code: 'ERR_TRIGGER_STOPS' }));
   });
 });
 

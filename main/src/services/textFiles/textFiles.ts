@@ -256,7 +256,9 @@ export class TextFiles {
       return text;
     };
     const memory = this.memoryOf(ref);
-    const raw = Date.now() - Number(stat.mtimeMs) > FRESH_MS ? await read() : await settle(read, memory.raw);
+    let raw = await read();
+    // Its age is taken after the read: the file can be emptied just before it.
+    if (Date.now() - Number((await file.stat()).mtimeMs) <= FRESH_MS) raw = await settle(read, memory.raw);
     memory.raw = raw;
     return { raw, text: toLf(raw), stat };
   }

@@ -1,11 +1,13 @@
-import { BrowserDownload } from '../../documents/DownloadButton';
+import { useBrowserDownload } from '../../documents/DownloadButton';
 import React, { useState, useRef, useEffect, useCallback, useMemo, useReducer } from 'react';
-import { ArrowLeft, ArrowRight, RotateCw, Loader2, ChevronDown, Copy, Check, FileCode, ExternalLink, Radio } from 'lucide-react';
-import type { ToolPanel, BrowserPanelState } from '../../../../../shared/types/panels';
-import { cn } from '../../../utils/cn';
+import { Download, FileCode, ExternalLink, Printer, Radio } from 'lucide-react';
+import type { ToolPanel, BrowserPanelState, PanelOpener } from '../../../../../shared/types/panels';
 import { panelApi } from '../../../services/panelApi';
 import { usePanelStore } from '../../../stores/panelStore';
+import { useReadOnlyHost } from '../../../stores/readOnlyHostStore';
 import { useResizable } from '../../../hooks/useResizable';
+import type { ListeningPortsSnapshot } from '../../../../../shared/types/listeningPorts';
+import { restingAddress } from './restingAddress';
 import { normalizeUrl, WEBVIEW_ALLOW_POPUPS, webviewPartition } from './browserUrl';
 import { BROWSER_NAVIGATE_EVENT, browserPageFor, browserPagePhase, browserPageReducer, isSavedUrlRequest, navigateRequestAction, saveAnswered, worktreeFileOf, type BrowserNavigateRequest, type PendingSaves } from './browserNavigation';
 import { useSessionStore } from '../../../stores/sessionStore';
@@ -15,34 +17,36 @@ import type { ZoomStep } from '../../../../../shared/utils/zoomSteps';
 import { useListeningPorts } from '../../../hooks/useListeningPorts';
 import { useConfigStore } from '../../../stores/configStore';
 import { useRemoteRuntimeState } from '../../../hooks/useRemoteRuntimeState';
-import { Dropdown } from '../../ui/Dropdown';
 import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../../ui/Skeleton';
 import { PortsList } from './PortsList';
 import { RefusedFilesNotice, type FileRefusal } from './RefusedFilesNotice';
 import { TabNotices, type ShownTabNotice } from './TabNotices';
+import { forgetAppOffer } from '../../../stores/appOfferStore';
 import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../../../../shared/types/browser';
 import { FindBar } from '../../find/FindBar';
 import { usePanelFind } from '../../find/usePanelFind';
 import { closeFind, getFindBar, reportFindResult, setFindQuery, useFindBar } from '../../find/findController';
 import { createBrowserFindAdapter } from './browserFind';
 import { AgentOverlay } from './AgentDriving';
-import { BrowserZoomControls, useBrowserZoomKeys } from './BrowserZoom';
-import { ExpandButton } from '../../expand/ExpandButton';
+import { useBrowserZoomKeys } from './BrowserZoom';
+import { BrowserBar } from './BrowserBar';
+import { usePrintTab } from './usePrintTab';
 import { registerExpandTarget } from '../../expand/expandTargets';
 import { useGuestEscape } from '../../expand/guestEscape';
 import { browserExpandId } from '../../../stores/expandedTabStore';
 
-const COPIED_FEEDBACK_MS = 1500;
-
-/** Where main draws the DevTools view: the placeholder's box in device pixels. */
-function devToolsBounds(placeholder: HTMLElement) {
+/**
+ * Where main draws the DevTools view: the placeholder's box in device pixels. The view is native, over
+ * everything in the window, so it has no size while a menu of the bar is open.
+ */
+function devToolsBounds(placeholder: HTMLElement, menuOpen: boolean) {
   const rect = placeholder.getBoundingClientRect();
   const scaleFactor = window.devicePixelRatio || 1;
   return {
     x: Math.round(rect.x * scaleFactor),
     y: Math.round(rect.y * scaleFactor),
-    width: Math.round(rect.width * scaleFactor),
-    height: Math.round(rect.height * scaleFactor),
+    width: menuOpen ? 0 : Math.round(rect.width * scaleFactor),
+    height: menuOpen ? 0 : Math.round(rect.height * scaleFactor),
   };
 }
 /** The most notices a tab shows at once; older ones drop off. */
@@ -58,11 +62,14 @@ interface BrowserPanelProps {
 const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive }) => {
   // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
   const currentUrlFromPanelState = (panel.state.customState as BrowserPanelState | undefined)?.currentUrl;
-  const [inputUrl, setInputUrl] = useState(currentUrlFromPanelState ?? '');
+  const [address, setAddress] = useState(currentUrlFromPanelState ?? '');
   const [isLoading, setIsLoading] = useState(false);
   // A host's file page is copied over the relay first, so a click can take seconds; further clicks wait for it.
   const [openingExternally, setOpeningExternally] = useState(false);
   const [urlError, setUrlError] = useState('');
+  // The last page that loaded, while the tab shows one that didn't.
+  const [goBackTo, setGoBackTo] = useState<string | null>(null);
+  const lastLoadedRef = useRef<string | null>(null);
   const [refusals, setRefusals] = useState<FileRefusal[]>([]);
   const [notices, setNotices] = useState<ShownTabNotice[]>([]);
   // Pages whose sign-in line the person dismissed or used: a repeat refusal stays quiet until the page loads again.
@@ -71,10 +78,12 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   const [canGoForward, setCanGoForward] = useState(false);
   const [devToolsOpen, setDevToolsOpen] = useState(false);
   const [fileSession, setFileSession] = useState<{ panelId: string; partition: string | null } | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [portsMenuOpen, setPortsMenuOpen] = useState(false);
-  // The active tab shows the ports: the Ports count, and the list when no page is open or in the Ports menu.
-  const ports = useListeningPorts({ onScreen: isActive, listed: isActive && (!currentUrlFromPanelState || portsMenuOpen) });
+  // A menu of the bar is open.
+  const [menuOpen, setMenuOpen] = useState(false);
+  // The bar shows the list of every port.
+  const [portsListed, setPortsListed] = useState(false);
+  // The active tab shows the ports: the list when no page is open or from the bar, and the Pane a page runs in.
+  const { snapshot: ports, refresh: refreshPorts } = useListeningPorts({ onScreen: isActive, listed: isActive && (!currentUrlFromPanelState || portsListed) });
   // Null until the config loads: until then this desktop may be remote.
   const remoteMode = useConfigStore((state) => (state.config ? state.config.remoteDaemon?.client.mode === 'remote' : null));
   const isRemoteMode = remoteMode === true;
@@ -124,6 +133,8 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   const phase = browserPagePhase(page, target, { needed: isFileUrl || isHostFileUrl, prepared: fileSession?.panelId === panel.id });
   // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
   const reopenedAt = (panel.state.customState as BrowserPanelState | undefined)?.reopenedAt;
+  // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
+  const openedFrom = (panel.state.customState as BrowserPanelState | undefined)?.openedFrom;
   // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
   const driver = (panel.state.customState as BrowserPanelState | undefined)?.driver;
   // Only the computer that runs the page gives its view a screen's size; another desktop's copy fills its tab.
@@ -194,6 +205,8 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   const [shownUrl, setShownUrl] = useState(currentUrlFromPanelState);
   const worktreePath = useSessionStore((state) => state.sessions.find(session => session.id === panel.sessionId)?.worktreePath);
   const sourceFile = worktreeFileOf(shownUrl, worktreePath);
+  const download = useBrowserDownload(panel.id, shownUrl);
+  const readOnlyHost = useReadOnlyHost();
   const sourceUrlRef = useRef(currentUrlFromPanelState ?? '');
   // A URL this tab asked the guest to load whose navigation hasn't landed yet.
   const pendingLoadRef = useRef<string | null>(null);
@@ -265,7 +278,8 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
       if (!result.success) setUrlError(`Unable to zoom this page: ${result.error ?? 'it did not answer'}`);
     });
   }, [pageWcId]);
-  useBrowserZoomKeys(findRootRef, panel.id, zoomPage);
+  const zoomKeyFocus = useBrowserZoomKeys(panel.id, zoomPage);
+  const print = usePrintTab(panel.id, setUrlError);
   const findOpen = useFindBar(panel.id).open;
   // Main forwards Escape from the page only while this tab's bar is open.
   const syncFindActive = useCallback((open: boolean) => {
@@ -340,7 +354,8 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     }, 2000);
   }, []);
 
-  const navigateTo = useCallback((rawUrl: string) => {
+  /** False when the text is not an address the tab can load. */
+  const navigateTo = useCallback((rawUrl: string): boolean => {
     const normalized = normalizeUrl(rawUrl);
     let parsed: URL | null = null;
     try {
@@ -350,7 +365,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     }
     if (!parsed || !['http:', 'https:', 'file:'].includes(parsed.protocol)) {
       setUrlError('Enter a valid http, https, or file URL');
-      return;
+      return false;
     }
     setUrlError('');
     setIsLoading(true);
@@ -370,16 +385,19 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     if (lastNavigationUrlRef.current !== normalized) pendingLoadRef.current = normalized;
     sourceUrlRef.current = normalized;
     dispatchPage({ type: 'navigate', url: normalized, target: targetOfRef.current(normalized) });
-    setInputUrl(normalized);
+    setAddress(normalized);
     persistState(normalized);
+    return true;
   }, [persistState]);
 
+  // Not which session: a new one after a reconnect keeps the page and #part the person was on.
+  const hasRemoteFileSession = Boolean(fileSession?.partition);
   useEffect(() => {
     // A navigation's debounced persistence is an echo, not a new load request.
     // Reassigning src here resets the guest's navigation history.
     // A host changing its file entry to HTTP also changes the guest's session,
     // even if the client already followed a link to that exact HTTP page.
-    const endsRemoteFileSession = Boolean(fileSession?.partition) && !isHostFileUrl;
+    const endsRemoteFileSession = hasRemoteFileSession && !isHostFileUrl;
     const requested = isSavedUrlRequest(currentUrlFromPanelState, {
       shownUrl: lastNavigationUrlRef.current,
       pendingSaves: pendingSavesRef.current,
@@ -387,7 +405,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     });
     if (!currentUrlFromPanelState || (!requested && !endsRemoteFileSession)) return;
     navigateTo(currentUrlFromPanelState);
-  }, [currentUrlFromPanelState, isHostFileUrl, fileSession?.partition, navigateTo]);
+  }, [currentUrlFromPanelState, isHostFileUrl, hasRemoteFileSession, navigateTo]);
 
   // An agent reopened this page after rewriting it; show the new content.
   const lastReopenedAt = useRef(reopenedAt);
@@ -400,6 +418,40 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
       // Not dom-ready yet: the load in flight already reads the rewritten file.
     }
   }, [reopenedAt]);
+
+  // Host files that failed while disconnected, now that the same computer is back (main says so once
+  // per connection). Only the page this tab still shows loads again; one still loading is checked when it stops.
+  const reconnectedFilesRef = useRef(new Set<string>());
+  const reloadReconnected = useCallback(async () => {
+    const guest = webviewRef.current;
+    const files = reconnectedFilesRef.current;
+    if (!guest || !webviewReadyRef.current || files.size === 0 || guest.isLoading()) return;
+    const shown = guest.getURL().split('#')[0];
+    const failed = files.has(shown);
+    files.clear();
+    if (!failed) return;
+    // A connection over another address needs a new session: the old one refuses every load.
+    const { partition }: { partition: string | null } = await window.electronAPI.invoke('browser-panel:prepare-file', panel.id);
+    // No partition: the window left that computer, and this one's disk must not answer for it.
+    if (partition === null || webviewRef.current !== guest || guest.getURL().split('#')[0] !== shown) return;
+    if (partition === guest.partition) {
+      guest.reload();
+      return;
+    }
+    navigateTo(guest.getURL());
+    setFileSession({ panelId: panel.id, partition });
+  }, [panel.id, navigateTo]);
+  useEffect(() => {
+    const handler = (event: Event) => {
+      // SAFETY: The preload bridge is the only sender of this event.
+      const { panelId, url: file } = (event as CustomEvent<{ panelId: string; url: string }>).detail;
+      if (panelId !== panel.id) return;
+      reconnectedFilesRef.current.add(file);
+      void reloadReconnected();
+    };
+    window.addEventListener('browser-panel:file-reconnected', handler);
+    return () => window.removeEventListener('browser-panel:file-reconnected', handler);
+  }, [panel.id, reloadReconnected]);
 
   const handleBack = () => {
     webviewRef.current?.goBack();
@@ -442,7 +494,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     if (devToolsPageRef.current !== pageWcId) {
       // First open, or the webview remounted as a new page: main removed the old page's view with it.
       devToolsPageRef.current = pageWcId;
-      void window.electronAPI?.invoke('browser-panel:open-devtools-inline', pageWcId, devToolsBounds(el))
+      void window.electronAPI?.invoke('browser-panel:open-devtools-inline', pageWcId, devToolsBounds(el, menuOpen))
         // A call that was refused outright drew nothing either.
         .catch((error: Error) => ({ success: false, error: error.message }))
         .then((result: { success?: boolean; error?: string } | undefined) => {
@@ -453,9 +505,9 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
           setUrlError(result.error || 'Pane could not open DevTools for this page');
         });
     } else {
-      window.electronAPI?.invoke('browser-panel:resize-devtools', pageWcId, devToolsBounds(el));
+      window.electronAPI?.invoke('browser-panel:resize-devtools', pageWcId, devToolsBounds(el, menuOpen));
     }
-  }, [devToolsOpen, devToolsWidth, pageWcId, isActive]);
+  }, [devToolsOpen, devToolsWidth, pageWcId, isActive, menuOpen]);
 
   // Update DevTools overlay bounds whenever the placeholder div changes size.
   // ResizeObserver catches ALL layout changes — window resize, bottom pane expanding,
@@ -467,7 +519,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
 
     const observer = new ResizeObserver(() => {
       if (devToolsPageRef.current === null) return;
-      window.electronAPI?.invoke('browser-panel:resize-devtools', devToolsPageRef.current, devToolsBounds(el));
+      window.electronAPI?.invoke('browser-panel:resize-devtools', devToolsPageRef.current, devToolsBounds(el, menuOpen));
     });
     observer.observe(el);
     // Also observe the parent container — when the detail panel collapses/expands,
@@ -475,24 +527,31 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     // placeholder's own size stays the same, so we need both.
     if (el.parentElement) observer.observe(el.parentElement);
     return () => observer.disconnect();
-  }, [devToolsOpen]);
+  }, [devToolsOpen, menuOpen]);
 
-  const openPort = (port: number) => navigateTo(`http://localhost:${port}`);
+  // The list may be a minute old: a port that has stopped since must not replace the page.
+  const openPort = async (port: number) => {
+    const before = [sourceUrlRef.current, lastNavigationUrlRef.current].join();
+    const now: ListeningPortsSnapshot | null = await window.electronAPI.invoke('ports:list').catch(() => null);
+    // The tab went elsewhere meanwhile.
+    if ([sourceUrlRef.current, lastNavigationUrlRef.current].join() !== before) return;
+    if (!now || now.unsupportedHost || now.ports.some(listed => listed.port === port)) navigateTo(`http://localhost:${port}`);
+    else setUrlError(`Nothing is listening on port ${port} any more.`);
+  };
+  const goBack = (loaded: string) => {
+    // The tab isn't showing that page now, so this is a new load even when its src still names it.
+    lastNavigationUrlRef.current = undefined;
+    navigateTo(loaded);
+  };
 
   // The address this computer opens the page at, so it works pasted into a browser here.
-  const handleCopyUrl = () => {
-    const guestUrl = webviewRef.current?.getURL();
-    void navigator.clipboard.writeText(guestUrl || (target.kind === 'load' ? target.url : url)).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), COPIED_FEEDBACK_MS);
-    }, (error: Error) => console.error('[BrowserPanel] Failed to copy URL:', error));
-  };
+  const copyText = () => webviewRef.current?.getURL() || (target.kind === 'load' ? target.url : url);
 
   // The page the tab shows now, in host form: main maps a host port to where this computer reaches it.
   // A target the tab can't load never navigates, so the tab's own address names it.
   const externalUrl = target.kind === 'load' ? shownUrl || url : url;
   const isLocalPage = hasFileProtocol(externalUrl);
-  // Why the button can't open this page, shown as its tooltip and, on a click, under the address bar; null when it can.
+  // Why Open in your browser can't open this page, shown under it in the menu and, on a click, under the bar; null when it can.
   // A remote desktop opens a copy of a host file page, so only the page type matters there.
   const openExternalBlock = ((): string | null => {
     if (!externalUrl) return 'Open a page first';
@@ -528,11 +587,6 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
       .catch((error: Error) => setUrlError(error.message || 'Unable to open this file'));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    navigateTo(inputUrl);
-  };
-
   // Wire webview events to each <webview> element that mounts.
   useEffect(() => {
     if (!webview) return;
@@ -558,8 +612,9 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
       pendingLoadRef.current = null;
       if (currentUrl && currentUrl !== 'about:blank') {
         lastNavigationUrlRef.current = currentUrl;
+        lastLoadedRef.current = currentUrl;
         setShownUrl(currentUrl);
-        setInputUrl(currentUrl);
+        setAddress(currentUrl);
         // A remote desktop's copy keeps its navigations (links, redirects to its own sign-in page) to
         // itself: saving them would move the host's page, where an agent may be working. An address
         // the person enters still goes to the tab (navigateTo).
@@ -573,6 +628,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     // A new document drops the previous page's load errors.
     const onDidNavigateDocument = () => {
       setUrlError('');
+      setGoBackTo(null);
       setRefusals([]);
       // A sign-in line belongs to the page it offers; a new page starts without it.
       signInsHandledRef.current.clear();
@@ -582,8 +638,16 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     const onDidFailLoad = (event: Electron.DidFailLoadEvent) => {
       if (!event.isMainFrame || event.errorCode === -3) return;
       // A failed load sends no did-navigate, but the tab now shows its address.
-      setShownUrl(toHostUrlRef.current(webview.getURL()));
+      const failed = toHostUrlRef.current(webview.getURL());
+      setShownUrl(failed);
       setIsLoading(false);
+      const loaded = lastLoadedRef.current;
+      if (loaded && loaded !== failed) {
+        setGoBackTo(loaded);
+        // A restart must not bring the dead page back. A remote desktop's own navigations are never saved.
+        if (remoteModeRef.current) clearTimeout(persistTimeoutRef.current);
+        else persistState(loaded);
+      }
       setUrlError(`Unable to load this page: ${event.errorDescription}`);
     };
     const onDidStopLoading = () => {
@@ -591,6 +655,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
       setIsLoading(false);
       setCanGoBack(webview.canGoBack());
       setCanGoForward(webview.canGoForward());
+      void reloadReconnected();
     };
 
     webview.addEventListener('did-attach', register);
@@ -619,7 +684,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
       webview.removeEventListener('did-fail-load', onDidFailLoad);
       webview.removeEventListener('did-stop-loading', onDidStopLoading);
     };
-  }, [webview, panel.id, panel.sessionId, findAdapter, persistState, rerunOpenFind, syncFindActive]);
+  }, [webview, panel.id, panel.sessionId, findAdapter, persistState, reloadReconnected, rerunOpenFind, syncFindActive]);
 
   // Listen for popup-requested events from the main process.
   // Uses stopImmediatePropagation so only the originating browser panel handles the event,
@@ -627,7 +692,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   useEffect(() => {
     const handler = (e: Event) => {
       // SAFETY: The registered DOM/custom-event source establishes this target and detail shape.
-      const { url: guestPopupUrl, sourceSessionId, sourcePanelId } = (e as CustomEvent<{ url: string; sourceSessionId: string; sourcePanelId: string }>).detail;
+      const { url: guestPopupUrl, referrer, sourceSessionId, sourcePanelId, openedBy } = (e as CustomEvent<{ url: string; referrer: Electron.Referrer; sourceSessionId: string; sourcePanelId: string; openedBy?: PanelOpener }>).detail;
       if (sourceSessionId !== panel.sessionId || sourcePanelId !== panel.id) return;
       const popupUrl = toHostUrlRef.current(guestPopupUrl);
       e.stopImmediatePropagation();
@@ -637,7 +702,8 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
         sessionId: panel.sessionId,
         type: 'browser',
         title,
-        initialState: { customState: { currentUrl: popupUrl, isPopup: true } }
+        initialState: { customState: { currentUrl: popupUrl, isPopup: true, openedFrom: { ...referrer, to: popupUrl } } },
+        ...(openedBy && { metadata: { openedBy } }),
       }).then(newPanel => {
         addPanel(newPanel);
         requestActivation({ sessionId: panel.sessionId, panelId: newPanel.id, openerPanelId: panel.id });
@@ -669,6 +735,8 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
       // SAFETY: The preload bridge is the only sender of this event.
       const { panelId, notice } = (e as CustomEvent<{ panelId: string; notice: BrowserTabNotice }>).detail;
       if (panelId !== panel.id) return;
+      // Shown here, so a drawn view of this tab doesn't ask again.
+      if (notice.kind === 'app') forgetAppOffer(panelId, notice.id);
       if (notice.kind === 'sign-in' && signInsHandledRef.current.has(notice.url)) return;
       setNotices(current => {
         // A sign-in stopped again (a link, then its redirect) keeps one line.
@@ -755,167 +823,51 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   }, [panel.sessionId, panel.id, requestActivation, navigateTo]);
 
   return (
-    <div ref={findRootRef} className="flex flex-col h-full bg-bg-primary">
-      {/* Browser chrome: in a narrow split the last tools wrap to a second row, so the address keeps its room. */}
-      <div className="flex flex-wrap items-center gap-1.5 px-2 py-1.5 border-b border-border-primary bg-bg-chrome flex-shrink-0">
-        <button
-          onClick={handleBack}
-          disabled={!canGoBack}
-          className={cn(
-            'p-1 rounded enabled:hover:bg-surface-hover transition-colors',
-            !canGoBack && 'opacity-30 cursor-not-allowed'
-          )}
-          title="Back"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-        </button>
-        <button
-          onClick={handleForward}
-          disabled={!canGoForward}
-          className={cn(
-            'p-1 rounded enabled:hover:bg-surface-hover transition-colors',
-            !canGoForward && 'opacity-30 cursor-not-allowed'
-          )}
-          title="Forward"
-        >
-          <ArrowRight className="w-3.5 h-3.5" />
-        </button>
-        <button
-          onClick={handleRefresh}
-          disabled={!url}
-          className={cn(
-            'p-1 rounded enabled:hover:bg-surface-hover transition-colors',
-            !url && 'opacity-30 cursor-not-allowed'
-          )}
-          title="Refresh"
-        >
-          {isLoading ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          ) : (
-            <RotateCw className="w-3.5 h-3.5" />
-          )}
-        </button>
-        <button
-          onClick={handleToggleDevTools}
-          disabled={!url}
-          className={cn(
-            'p-1 rounded enabled:hover:bg-surface-hover transition-colors',
-            !url && 'opacity-30 cursor-not-allowed',
-            devToolsOpen && 'bg-surface-hover text-text-primary'
-          )}
-          title="Toggle DevTools"
-          aria-pressed={devToolsOpen}
-        >
-          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <polyline points="16 18 22 12 16 6" />
-            <polyline points="8 6 2 12 8 18" />
-          </svg>
-        </button>
-        <form
-          onSubmit={handleSubmit}
-          className={cn(
-            'flex flex-1 min-w-36 items-center rounded bg-bg-primary border border-border-primary',
-            'focus-within:border-border-focus',
-            urlError && 'border-red-500'
-          )}
-        >
-          <input
-            type="text"
-            value={inputUrl}
-            onChange={(e) => { setInputUrl(e.target.value); setUrlError(''); }}
-            placeholder="Enter a URL (e.g. localhost:3000)"
-            className="min-w-0 flex-1 bg-transparent px-2.5 py-1 text-sm text-text-primary placeholder-text-tertiary focus:outline-none"
-          />
-          {tunnelHost && (
-            <span
-              className="mr-1 max-w-[40%] flex-shrink-0 truncate rounded bg-surface-secondary px-1.5 text-[11px] leading-5 text-text-tertiary"
-              title={`This page runs on ${tunnelHost}, reached through Pane's connection`}
-            >
-              on {tunnelHost}
-            </span>
-          )}
-        </form>
-        <BrowserDownload panelId={panel.id} url={shownUrl} />
-        <button
-          type="button"
-          onClick={handleCopyUrl}
-          disabled={!url}
-          className={cn(
-            'p-1 rounded enabled:hover:bg-surface-hover transition-colors',
-            !url && 'opacity-30 cursor-not-allowed'
-          )}
-          title="Copy URL"
-        >
-          {copied ? <Check className="w-3.5 h-3.5 text-status-success" /> : <Copy className="w-3.5 h-3.5" />}
-        </button>
-        <button
-          type="button"
-          onClick={handleOpenExternal}
-          disabled={!externalUrl}
-          className={cn(
-            'p-1 rounded enabled:hover:bg-surface-hover transition-colors',
-            !externalUrl && 'opacity-30 cursor-not-allowed'
-          )}
-          aria-busy={openingExternally}
-          title={openingExternally ? 'Opening in your browser…' : openExternalBlock ? `Can't open in your browser: ${openExternalBlock}` : 'Open in your browser'}
-        >
-          <ExternalLink className="w-3.5 h-3.5" />
-        </button>
-        {sourceFile && (
-          <button
-            type="button"
-            onClick={handleViewSource}
-            className={cn(
-              'flex flex-shrink-0 items-center gap-1 rounded border border-border-primary px-2 py-1 text-xs text-text-secondary',
-              'transition-colors hover:bg-surface-hover hover:text-text-primary'
-            )}
-            title={`Open ${sourceFile} in the editor`}
-          >
-            <FileCode className="h-3 w-3" />
-            View source
-          </button>
-        )}
-        {url && (
-          <Dropdown
-            className="flex-shrink-0"
-            position="bottom-right"
-            width="auto"
-            menuClassName="w-96"
-            items={[]}
-            onOpenChange={setPortsMenuOpen}
-            footer={({ close }) => (
-              <PortsList
-                snapshot={ports}
-                currentPort={loopbackPortOf(inputUrl)}
-                canOpen={onHost}
-                onOpen={port => {
-                  close();
-                  openPort(port);
-                }}
-              />
-            )}
-            trigger={
-              <button
-                type="button"
-                className={cn(
-                  'flex items-center gap-1 rounded border border-border-primary px-2 py-1 text-xs text-text-secondary',
-                  'transition-colors hover:bg-surface-hover hover:text-text-primary',
-                  'aria-expanded:bg-surface-hover aria-expanded:text-text-primary'
-                )}
-                title={`Listening ports on ${viewingRemoteHost ? ports?.host ?? 'the host' : 'this machine'}`}
-              >
-                Ports
-                <span className="tabular-nums text-text-tertiary">{ports?.ports.length ?? ''}</span>
-                <ChevronDown className="h-3 w-3" />
-              </button>
-            }
-          />
-        )}
-        <div className="ml-auto flex flex-shrink-0 items-center gap-1.5">
-          <BrowserZoomControls zoom={zoom} onZoom={zoomPage} unavailable={zoomUnavailable} />
-          <ExpandButton id={expandId} />
-        </div>
-      </div>
+    <div ref={findRootRef} {...zoomKeyFocus} className="flex flex-col h-full bg-bg-primary">
+      <BrowserBar
+        shown={isActive}
+        address={address}
+        placeholder="Enter a URL (e.g. localhost:3000)"
+        addressInvalid={urlError !== ''}
+        onNavigate={navigateTo}
+        onEditAddress={() => setUrlError('')}
+        runsOn={tunnelHost ? { label: `on ${tunnelHost}`, title: `This page runs on ${tunnelHost}, reached through Pane's connection` } : undefined}
+        canGoBack={canGoBack}
+        canGoForward={canGoForward}
+        loading={isLoading}
+        onBack={handleBack}
+        onForward={handleForward}
+        onRefresh={handleRefresh}
+        copyText={copyText}
+        actions={[
+          {
+            label: openingExternally ? 'Opening in your browser…' : 'Open in your browser',
+            icon: ExternalLink,
+            detail: externalUrl && openExternalBlock ? `Can't open: ${openExternalBlock}` : undefined,
+            busy: openingExternally,
+            disabled: !externalUrl,
+            onClick: handleOpenExternal,
+          },
+          ...(sourceFile ? [{ label: 'Open file in the editor', icon: FileCode, title: `Open ${sourceFile} in the editor`, onClick: handleViewSource }] : []),
+          ...(download.name && !readOnlyHost ? [{ label: 'Download', icon: Download, title: `Download ${download.name}`, busy: download.busy, disabled: download.busy, onClick: () => void download.save() }] : []),
+          { label: 'Print…', icon: Printer, disabled: pageWcId === null, onClick: print },
+        ]}
+        ports={{
+          snapshot: ports,
+          canOpen: onHost,
+          where: viewingRemoteHost ? ports?.host ?? 'the host' : 'this computer',
+          onOpen: openPort,
+          refresh: refreshPorts,
+          onListed: setPortsListed,
+        }}
+        devTools={{ open: devToolsOpen, onToggle: () => { void handleToggleDevTools(); } }}
+        zoom={zoom}
+        zoomUnavailable={zoomUnavailable}
+        onZoom={zoomPage}
+        expandId={expandId}
+        onMenuOpen={setMenuOpen}
+      />
+      {download.error}
 
       {onViewLive && (
         <div className="flex flex-shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border-primary bg-bg-chrome px-3 py-1 text-xs text-text-secondary">
@@ -929,6 +881,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
       {urlError && (
         <div className="text-xs text-red-500 px-2 py-1 bg-bg-primary border-b border-border-primary">
           {urlError}
+          {goBackTo && <button type="button" className="ml-1.5 font-medium text-interactive hover:underline" onClick={() => goBack(goBackTo)}>Go back to {Object.values(restingAddress(goBackTo)).join('')}</button>}
         </div>
       )}
       {refusals.length > 0 && <RefusedFilesNotice refusals={refusals} onDismiss={() => setRefusals([])} />}
@@ -990,6 +943,8 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
           {phase === 'ready' && <webview
             key={fileSession?.partition ?? 'local'}
             ref={attachWebview}
+            // Electron reads it as it loads src, so it comes first and goes once the tab is elsewhere.
+            httpreferrer={openedFrom?.to === url ? JSON.stringify(openedFrom) : undefined}
             src={page.webviewSrc?.src}
             partition={webviewPartition(fileSession)}
             {...WEBVIEW_ALLOW_POPUPS}

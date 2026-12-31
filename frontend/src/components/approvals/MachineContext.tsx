@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { NotifyItem } from '../../../../shared/types/notify';
-import { cn } from '../../utils/cn';
 import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../ui/Skeleton';
 import { FittedImage } from '../documents/DocumentView';
 import { RemoteFileCard } from '../documents/FileCard';
@@ -8,7 +7,7 @@ import type { FileBytesSource } from '../documents/useFileSave';
 import { PdfDocument } from '../documents/PdfDocument';
 import { FIND_FRAME_ATTRIBUTE } from '../find/surfaceFind';
 import { SUMMARY_FRAME_SANDBOX, withSummaryPolicy } from '../../../../shared/utils/summaryPolicy';
-import { machineDocFailure, machineFileLinks, readMachineDoc, readMachineFileBytes, type MachineDoc } from './machineDoc';
+import { machineDocFailure, readMachineDoc, readMachineFileBytes, type MachineDoc } from './machineDoc';
 import type { PageImageSource } from '../../../../shared/types/approvalPage';
 import { ApprovalPageFrame, type ApprovalPageFrameProps } from './ApprovalPageFrame';
 import { openImageViewer } from './imageViewer/imageViewerStore';
@@ -93,38 +92,4 @@ export function MachineDocument({ item, path, label, machine, page }: { item: Pi
   };
   const readBytes = useCallback(() => readMachineFileBytes({ machineId }, path), [machineId, path]);
   return <MachineDocView doc={doc} label={label} machine={machine} onRetry={retry} path={path} readBytes={readBytes} page={page} />;
-}
-
-/**
- * Beside another machine's item (J21): its linked documents, read from that machine. This
- * computer's terminals never mount for it. The header above names the Session and opens it there.
- */
-export function MachineContext({ item, machine, connectedName }: { item: NotifyItem; machine: string; connectedName: string }) {
-  const docs = machineFileLinks(item);
-  const [shown, setShown] = useState(0);
-  const doc = docs[Math.min(shown, docs.length - 1)];
-  if (!doc) {
-    return (
-      <div className="m-auto max-w-sm text-center text-[13px] text-text-secondary" data-testid="approvals-elsewhere">
-        <p>{connectedName} runs on {machine}.</p>
-      </div>
-    );
-  }
-  return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="approvals-elsewhere">
-      {docs.length > 1 && (
-        <div role="tablist" aria-label="Documents" className="scrollbar-thin flex h-9 shrink-0 items-end gap-1 overflow-x-auto border-b border-border-primary px-3">
-          {docs.map((candidate, index) => (
-            <button key={candidate.path} type="button" role="tab" aria-selected={candidate.path === doc.path} onClick={() => setShown(index)}
-              className={cn('inline-flex h-9 shrink-0 items-center border-b-2 px-2.5 text-[13px]', candidate.path === doc.path ? 'border-text-primary font-medium text-text-primary' : 'border-transparent text-text-secondary hover:text-text-primary')}>
-              <span className="max-w-[180px] truncate">{candidate.label}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <MachineDocument key={doc.path} item={item} path={doc.path} label={doc.label} machine={machine} />
-      </div>
-    </div>
-  );
 }

@@ -73,7 +73,7 @@ const commands = (page: Page) => page.evaluate(() => (window as MockWindow).__pa
 const configUpdates = (page: Page) => page.evaluate(() => (window as MockWindow).__paneTestElectronMock.getConfigUpdates());
 
 test.describe('Approvals in the main window', () => {
-  test('the sidebar row counts what waits, Panes and Sessions say Waiting, and nothing covers the work', async ({ page }) => {
+  test('the sidebar row counts what waits, each Pane row its own, and nothing covers the work', async ({ page }) => {
     // Main says the strip would show inside Pane: Approvals draws no strip or docked card there.
     await boot(page, { ...notifyFixture(), stripSurface: 'pane' });
     const badge = page.getByTestId('approvals-nav');
@@ -86,9 +86,11 @@ test.describe('Approvals in the main window', () => {
     await expect(page.getByTestId('notify-dock')).toHaveCount(0);
 
     const row = (name: string) => page.locator('.group\\/session', { hasText: name });
-    await expect(row('auth-refactor')).toContainText('Waiting');
-    await expect(row('billing-migration')).toContainText('Waiting');
-    await expect(row('sms-retry')).not.toContainText('Waiting');
+    const count = (name: string) => row(name).getByTestId('pane-row-marks');
+    await expect(count('auth-refactor')).toHaveText('1');
+    await expect(count('billing-migration')).toHaveText('1');
+    await expect(count('sms-retry')).toHaveText('');
+    await expect(page.getByTestId('sidebar')).not.toContainText('Waiting');
   });
 
   test('Approvals groups by Session by default, opens the selected item in the column beside the list, and answers it', async ({ page }) => {
@@ -109,8 +111,8 @@ test.describe('Approvals in the main window', () => {
     const column = page.getByTestId('approval-column');
     await expect(column.getByTestId('approval-title')).toHaveText('Which session store should the refactor use?');
     await expect(column.getByTestId('approval-pager')).toHaveText('1 of 3');
-    // Decide first, then Explainer, each reference, and the chat where it was asked (D-224).
-    await expect(column.getByTestId('approval-tab')).toHaveText(['Decide', 'Explainer', 'plan.html', 'PR #812', "auth-refactor's tab"]);
+    // Decide first, then Explainer, its files under one tab, and the chat where it was asked (D-224).
+    await expect(column.getByTestId('approval-tab')).toHaveText(['Decide', 'Explainer', /^Files\s*2$/]);
     // Nothing starts picked, recommended or not, and Send waits for a pick (D-385).
     await expect(column.locator('[role="radio"][aria-checked="true"]')).toHaveCount(0);
     await expect(column.getByTestId('approval-send')).toBeDisabled();
@@ -149,7 +151,6 @@ test.describe('Approvals in the main window', () => {
     await expect(column.getByTestId('approval-title')).toHaveText('Which session store should the refactor use?');
     const dismiss = column.getByRole('button', { name: 'Dismiss' });
     await expect(dismiss).toBeVisible();
-    await expect(dismiss).toHaveText('Dismiss');
     await dismiss.click();
 
     // Nothing answered: it only leaves the floating strip, and the next approval down the list opens.
@@ -225,15 +226,6 @@ test.describe('Approvals in the main window', () => {
     await header.getByTestId('approvals-group-menu').click();
     await page.getByRole('menuitem', { name: 'Archive all' }).click();
     await expect(page.getByTestId('approvals-queue').getByTestId('approvals-row')).toHaveCount(1);
-  });
-
-  test('a worker item shows its Pane in the column\'s origin tab', async ({ page }) => {
-    await boot(page);
-    await page.getByTestId('approvals-nav').click();
-    await page.getByTestId('approval-tab').filter({ hasText: "auth-refactor's tab" }).click();
-    const beside = page.getByTestId('approvals-origin');
-    await expect(beside).toContainText('Pane');
-    await expect(beside).toContainText('auth-refactor');
   });
 
   const remoteApproval = () => {
@@ -325,7 +317,7 @@ test.describe('Approvals in the main window', () => {
     await expect(column.getByTestId('approvals-doc-failed')).toContainText("Couldn't reach qa-mini");
   });
 
-  test("a worker item shows its Pane on the asking tab, not the tab the Pane last showed", async ({ page }) => {
+  test("Go to Pane opens a worker's Pane on the asking tab, not the tab the Pane last showed", async ({ page }) => {
     const tab = (id: string, title: string, active: boolean) => ({
       id, sessionId: 'pane-auth', type: 'logs', title,
       state: { isActive: active, hasBeenViewed: true },
@@ -341,9 +333,9 @@ test.describe('Approvals in the main window', () => {
     await page.getByRole('button', { name: 'Home' }).first().click();
 
     await page.getByTestId('approvals-nav').click();
-    await page.getByTestId('approval-tab').filter({ hasText: "auth-refactor's tab" }).click();
-    const beside = page.getByTestId('approvals-origin');
-    await expect(beside.getByRole('tab', { name: /Asking tab/ })).toHaveAttribute('aria-selected', 'true');
+    await page.getByRole('button', { name: 'Go to Pane' }).click();
+    await expect(page.getByTestId('approval-column')).toHaveCount(0);
+    await expect(page.getByRole('tab', { name: /Asking tab/ })).toHaveAttribute('aria-selected', 'true');
   });
 
   test('a suggestion fills the one reply box and waits for Send; typed text goes as a reply', async ({ page }) => {

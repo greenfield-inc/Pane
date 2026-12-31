@@ -612,7 +612,7 @@ describe('NotifyQueue across machines', () => {
       ['Which session store should the refactor use?', 'mac-studio'],
     ]);
     expect(laptop.snapshot().strip).toEqual({ kind: 'question', itemId: laptopId });
-    expect(laptop.remoteTarget(hostKey)).toEqual({ machineId: 'studio', machine: 'mac-studio', online: true, id: hostId, ui: 'options' });
+    expect(laptop.remoteTarget(hostKey)).toEqual({ machineId: 'studio', machine: 'mac-studio', online: true, id: hostId, ownerOnly: false });
     expect(laptop.remoteTarget(laptopId)).toBeNull();
 
     laptop.startSendingHere(hostKey);

@@ -7,14 +7,12 @@
 
 import { isReadOnlyHost, useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import React, { useCallback, useEffect, useState, useRef, useMemo, useSyncExternalStore } from 'react';
-import { Pause, Pencil, Play, Radio, Square, X } from 'lucide-react';
+import { Keyboard, Pencil, Radio, X } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { isImeComposing } from '../../utils/ime';
 import { ToolPanel, LogsPanelState, commandOf, pausedMarkOf, type BrowserPanelState } from '../../../../shared/types/panels';
 import { offersViewLive, streamChoices, streamingKey, viewLive } from '../../../../shared/utils/streamChoice';
 import { Dropdown, type DropdownItem } from '../ui/Dropdown';
-import { runPauseAction } from '../../utils/pause';
-import { runCommandAgain } from '../../utils/runCommandAgain';
 import { useHotkeyStore } from '../../stores/hotkeyStore';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 import { Tooltip } from '../ui/Tooltip';
@@ -31,10 +29,12 @@ import { editorPanelState, pinEditorPanel } from '../../services/openFileInEdito
 import { isChatTabsEnabled, useConfigStore } from '../../stores/configStore';
 import { SwitchToChatDialog } from './SwitchToChat';
 import { switchToChatMenuItems } from './switchToChatMenu';
+import { copyConversationItems, pauseItems } from './tabMenuItems';
 import { useChatAgents } from '../../stores/chatAgentsStore';
 import { ChatTabIcon } from '../chatTab/chatPhoto';
 import { expandMenuItem } from '../expand/expandMenu';
-import { browserExpandId, useExpandedTabStore } from '../../stores/expandedTabStore';
+import { browserExpandId, computerExpandId, useExpandedTabStore } from '../../stores/expandedTabStore';
+import { useComputerScreens } from '../../stores/computerScreens';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -85,9 +85,6 @@ export interface PanelTabStripProps {
   /** Stable group/strip namespace used for tab and tabpanel relationships. */
   idNamespace: string;
 }
-
-/** Resume's play mark is filled, as in the Pane and Session menus. */
-const FilledPlay = ({ className }: { className?: string }) => <Play className={cn(className, 'fill-current')} />;
 
 // ---------------------------------------------------------------------------
 // Component
@@ -141,6 +138,8 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
   // The menus' Expand reads Collapse while one of these tabs is expanded.
   useExpandedTabStore(state => state.expandedId);
   const readOnly = useReadOnlyHost();
+  // The tab whose computer this window's keyboard goes to.
+  const keyboardPanelId = useComputerScreens(state => (state.keys === null ? undefined : state.screens[state.keys]?.live?.panelId));
   const [switchingPanel, setSwitchingPanel] = useState<ToolPanel | null>(null);
   const hotkeys = useHotkeyStore(s => s.hotkeys);
   const hotkeyDisplay = useCallback((id: string) => {
@@ -365,11 +364,7 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
         const isDragged = panel.id === draggedPanelId;
         const isCompactTab = panel.type === 'diff' || panel.type === 'explorer' || panel.type === 'browser';
         const isPreviewTab = editorPanelState(panel)?.isPreview === true;
-        const pausedMark = pausedMarkOf(panel);
-        const isPaused = pausedMark !== undefined;
-        const command = commandOf(panel);
-        // A tab its Session's move stopped starts again only through the move.
-        const movePaused = pausedMark?.by === 'move';
+        const isPaused = pausedMarkOf(panel) !== undefined;
         const shortcutHint = shortcutHints[index];
         const tabId = getPanelTabId(idNamespace, panel.id);
         const tabPanelId = getPanelTabPanelId(idNamespace, panel.id);
@@ -405,33 +400,29 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
               if (!isPermanent && !isDiffPanel) { event.stopPropagation(); startRename(panel); }
             }}
             onKeyDown={(event) => handleTabKeyDown(event, index)}
-            className="absolute inset-0 z-0 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-focus-ring-subtle"
+            className="absolute inset-0 z-0"
           />
         ) : null;
 
         // The hover tooltip stays hidden while this tab's right-click menu is open, so it never covers the menu.
         const tooltipTab = tooltipContent && tabButton ? <Tooltip content={menuPanelId === panel.id ? null : tooltipContent} side="bottom">{tabButton}</Tooltip> : tabButton;
         const onMenuOpenChange = (open: boolean) => setMenuPanelId(open ? panel.id : current => (current === panel.id ? null : current));
-        // Right-click: View live (a page from another computer an agent used), Expand (a browser tab), rename, switch to chat, pause or resume,
+        // Right-click: View live (a page from another computer an agent used), Expand (a browser or computer tab), rename, switch to chat, pause or resume,
         // then close past a divider. A disabled tab offers none.
         // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
         const page = panel.type === 'browser' ? panel.state.customState as BrowserPanelState | undefined : undefined;
         // Only a tab this desktop streams from another computer has a choice (StreamedBrowserPanel).
         const choice = streamChoices.all().get(panel.id);
         const live = choice !== undefined && offersViewLive(choice, page);
-        const menuItems: DropdownItem[] = isDisabled || readOnly ? [] : [
+        const copyItems = copyConversationItems(panel, chatAgents);
+        const menuItems: DropdownItem[] = isDisabled ? [] : readOnly ? copyItems : [
           ...(live ? [{ id: 'view-live', label: 'View live', icon: Radio, onClick: () => { viewLive(panel.id, page); onPanelSelect(panel); } }] : []),
           // Fill the window with this tab, then back (T-161); it is shown first so it is the one that expands.
-          ...(panel.type === 'browser' ? [expandMenuItem(browserExpandId(panel.id), () => onPanelSelect(panel))] : []),
+          ...(panel.type === 'browser' || panel.type === 'computer' ? [expandMenuItem((panel.type === 'browser' ? browserExpandId : computerExpandId)(panel.id), () => onPanelSelect(panel))] : []),
           ...(!isPermanent && !isDiffPanel ? [{ id: 'rename', label: 'Rename tab…', icon: Pencil, onClick: () => startRename(panel) }] : []),
+          ...copyItems,
           ...switchToChatMenuItems(panel, chatTabsEnabled, chatAgents, () => setSwitchingPanel(panel)),
-          ...(panel.type === 'terminal' && !movePaused ? [command?.finishedAt
-            ? { id: 'run-again', label: 'Run again', icon: FilledPlay, onClick: () => void runCommandAgain(panel) }
-            : command
-            ? { id: 'pause', label: 'Stop command', icon: Square, onClick: () => void runPauseAction({ kind: 'panel', id: panel.id, command: true }, true) }
-            : isPaused
-            ? { id: 'resume', label: 'Resume tab', icon: FilledPlay, onClick: () => void runPauseAction({ kind: 'panel', id: panel.id }, false) }
-            : { id: 'pause', label: 'Pause tab', icon: Pause, onClick: () => void runPauseAction({ kind: 'panel', id: panel.id }, true) }] : []),
+          ...pauseItems(panel, 'tab'),
           ...(!isPermanent ? [{ id: 'close', label: 'Close tab', icon: X, separatorBefore: true, onClick: () => closePanel(panel) }] : []),
         ];
         const contextualTab = tooltipTab && menuItems.length > 0
@@ -515,6 +506,7 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
                   isPreviewTab && "italic",
                   isPaused && (isActive ? "text-text-secondary" : "text-text-tertiary"),
                 )}>{displayTitle}{panel.progress && <span className="font-normal text-text-secondary"> · {panel.progress}</span>}</span>
+                {panel.id === keyboardPanelId && <Keyboard className="h-3.5 w-3.5 flex-shrink-0 text-interactive" role="img" aria-label="Has your keyboard" />}
                 {presentation?.badge && (
                   <span className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-status-warning px-[5px] text-[11px] font-semibold tabular-nums text-text-on-status-warning" title={presentation.badge.label} data-testid="panel-tab-badge">
                     {presentation.badge.count}

@@ -1,7 +1,9 @@
 import type { DeviceInput } from '../../shared/types/devices';
 import type { PaneSecretEdit, PaneSecretWebsite, SecretLeaseStartRequest } from '../../shared/types/paneSecrets';
+import { MOVED_LOOPS_SEEN_EVENT, type MovedLoopsNotice } from '../../shared/types/loop';
 import type { SessionTriggerInput } from '../../shared/types/sessionTrigger';
 import type { SessionGroupInput } from '../../shared/types/sessionGroups';
+import type { AccountId, AccountVendor } from '../../shared/types/agentAccounts';
 import type { TodoAction, TodoCreateInput } from '../../shared/types/todos';
 import type { TestNotificationResult } from '../../shared/types/notifications';
 import type { SetupFile, SetupSectionId } from '../../shared/types/setupTransfer';
@@ -15,7 +17,7 @@ import { LAUNCH_INTRO_ARG } from '../../shared/constants/launchIntro';
 import { forwardedKeydownInit, type ForwardedKey } from '../../shared/utils/forwardedKey';
 import { SESSION_LIST_SUMMARY } from '../../shared/types/orchestrationSession';
 import type { ProfileSyncStatus } from '../../shared/types/profileSync';
-import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL } from '../../shared/types/browser';
+import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_PRINT_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL } from '../../shared/types/browser';
 import {
   WINDOW_CONTROLS_OVERLAY_ARG,
   type WindowControlsOverlayColors,
@@ -54,6 +56,7 @@ import type { PanelAgentStatusEvent } from '../../shared/types/agentStatus';
 import type { NotifyCommand, NotifyNavigateTarget, NotifySnapshot, NotifyWindowSize } from '../../shared/types/notify';
 import type { RemoteScreenNoticeAction, RemoteScreenNoticeState } from '../../shared/types/remoteScreenNotice';
 import type { LinkedDocument } from '../../shared/types/linkedDocument';
+import type { ComputerScreenEvent, ComputerScreensApi } from '../../shared/types/computerScreen';
 import type { MachineCommand, MachineConnectionsEvent, MachineLatency, MachineReadChannel, MachineResult, MachineState } from '../../shared/types/machineConnections';
 import { MACHINE_MIRROR_CHANNELS, type MachineChatEvent, type MachineMirrorListing } from '../../shared/types/machineMirror';
 import type { SessionSnapshot } from '../../shared/types/sessionSnapshot';
@@ -251,6 +254,8 @@ const DOM_EVENT_CHANNELS = [
   // Escape pressed in a page (a browser tab's, an approval's) while the Pane find bar searching it is open.
   'browser-panel:find-escape',
   'browser-panel:file-refused',
+  // A browser tab's host file failed while disconnected, and its computer is connected again.
+  'browser-panel:file-reconnected',
   // A line under a browser tab's address bar: an app link to confirm, a sign-in sent out, a download.
   BROWSER_TAB_NOTICE_CHANNEL,
   // View live from a browser tab's page menu.
@@ -258,6 +263,8 @@ const DOM_EVENT_CHANNELS = [
   // A browser tab's zoom changed, and a zoom key meant for its page.
   BROWSER_PAGE_ZOOM_CHANNEL,
   BROWSER_PAGE_ZOOM_KEY_CHANNEL,
+  // The print key pressed in a browser tab.
+  BROWSER_PRINT_KEY_CHANNEL,
   // A docs page's link that opens a new window.
   'docs:open-link',
 ];
@@ -379,6 +386,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     parseYaml: (source: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:parse-yaml', source),
     dismissRecovery: (id: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:dismiss-recovery', id),
     openRecovery: (id: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:open-recovery', id),
+    /** The gallery, when a registry is set: browsing, and installing exactly the version `galleryPreview` showed. */
+    galleryState: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:gallery-state'),
+    gallerySearch: (query: string, offset: number): Promise<IPCResponse> => ipcRenderer.invoke('profiles:gallery-search', query, offset),
+    galleryPage: (profile: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:gallery-page', profile),
+    galleryPreview: (profile: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:gallery-preview', profile),
+    galleryAccept: (command: string, profile: string, fingerprint: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:gallery-accept', command, profile, fingerprint),
+    galleryChange: (change: string, profile: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:gallery-change', change, profile),
+    galleryMerge: (profile: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:gallery-merge', profile),
     syncStatus: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:sync-status'),
     syncNow: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:sync-now'),
     /** Each computer's sync state, whenever a sync starts or ends (T-63 PR 6). */
@@ -389,10 +404,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** Settings → Secrets: this computer's Pane secret store. Values go in only; nothing returns one. */
   paneSecrets: {
     list: (): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:list'),
-    set: (project: string, name: string, value: string, website?: PaneSecretWebsite): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set', project, name, value, website),
+    set: (project: string, name: string, value: string, website?: PaneSecretWebsite, groups?: string[] | null): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set', project, name, value, website, groups),
     edit: (project: string, name: string, edit: PaneSecretEdit): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:edit', project, name, edit),
     delete: (project: string, name: string): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:delete', project, name),
-    setReference: (project: string, name: string, reference: string, website?: PaneSecretWebsite): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set-reference', project, name, reference, website),
+    setReference: (project: string, name: string, reference: string, website?: PaneSecretWebsite, groups?: string[] | null): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:set-reference', project, name, reference, website, groups),
     startLease: (request: SecretLeaseStartRequest): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:start-lease', request),
     endLease: (leaseId: string): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:end-lease', leaseId),
     endAllLeases: (): Promise<IPCResponse> => ipcRenderer.invoke('pane-secrets:end-all-leases'),
@@ -570,9 +585,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     list: (): Promise<IPCResponse> => invokeIpc('orchestration-sessions:list', SESSION_LIST_SUMMARY),
     select: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:select', selector, SESSION_LIST_SUMMARY),
     create: (input: OrchestrationSessionCreateInput): Promise<IPCResponse> => invokeIpc('orchestration-sessions:create', input, { chatTabs: true, chatAgents: true, select: false }),
-    get: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:get', selector, { chatTabs: true, chatAgents: true }),
-    peek: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:peek', selector, { chatTabs: true, chatAgents: true }),
-    open: (selector: OrchestrationSessionSelector, options?: { select?: boolean }): Promise<IPCResponse> => invokeIpc('orchestration-sessions:open', selector, { chatTabs: true, chatAgents: true }, options ?? {}),
+    get: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:get', selector, { chatTabs: true, chatAgents: true, computerTabs: true }),
+    peek: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:peek', selector, { chatTabs: true, chatAgents: true, computerTabs: true }),
+    open: (selector: OrchestrationSessionSelector, options?: { select?: boolean }): Promise<IPCResponse> => invokeIpc('orchestration-sessions:open', selector, { chatTabs: true, chatAgents: true, computerTabs: true }, options ?? {}),
     update: (selector: OrchestrationSessionSelector, input: OrchestrationSessionUpdateInput): Promise<IPCResponse> => invokeIpc('orchestration-sessions:update', selector, input),
     reorder: (sessionIds: string[]): Promise<IPCResponse> => invokeIpc('orchestration-sessions:reorder', { sessionIds }, SESSION_LIST_SUMMARY),
     setAgent: (selector: OrchestrationSessionSelector, agent: PaneChatAgent): Promise<IPCResponse> => invokeIpc('orchestration-sessions:set-agent', selector, agent),
@@ -593,14 +608,39 @@ contextBridge.exposeInMainWorld('electronAPI', {
     seeTrigger: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:see-trigger', selector, { id }),
   },
 
+  // The one-time dialog about loops that became Session triggers: this computer's only.
+  movedLoops: {
+    get: (): Promise<IPCResponse<MovedLoopsNotice | null>> => invokeIpc('moved-loops:get'),
+    seen: (): Promise<IPCResponse> => invokeIpc('moved-loops:close'),
+    onSeen: onSignal(MOVED_LOOPS_SEEN_EVENT),
+  },
+
   // Session Groups: the tiles above the Sessions list (docs/SESSIONS.md)
   sessionGroups: {
     list: (): Promise<IPCResponse> => invokeIpc('session-groups:list'),
+    projects: (): Promise<IPCResponse> => invokeIpc('session-groups:projects'),
     create: (input: SessionGroupInput): Promise<IPCResponse> => invokeIpc('session-groups:create', input),
     update: (group: string, input: SessionGroupInput): Promise<IPCResponse> => invokeIpc('session-groups:update', { group }, input),
     delete: (group: string): Promise<IPCResponse> => invokeIpc('session-groups:delete', { group }),
     reorder: (ids: string[]): Promise<IPCResponse> => invokeIpc('session-groups:reorder', { ids }),
     assign: (sessionIds: string[], group: string | null): Promise<IPCResponse> => invokeIpc('session-groups:assign', { sessionIds, group }),
+  },
+
+  // Claude and ChatGPT accounts: names, defaults and what each vendor's tool says; never a login.
+  accounts: {
+    list: (): Promise<IPCResponse> => invokeIpc('accounts:list'),
+    status: (id: AccountId): Promise<IPCResponse> => invokeIpc('accounts:status', { id }),
+    add: (vendor: AccountVendor, name: string): Promise<IPCResponse> => invokeIpc('accounts:add', { vendor, name }),
+    rename: (id: AccountId, name: string): Promise<IPCResponse> => invokeIpc('accounts:rename', { id, name }),
+    remove: (id: AccountId): Promise<IPCResponse> => invokeIpc('accounts:remove', { id }),
+    setDefault: (id: AccountId): Promise<IPCResponse> => invokeIpc('accounts:set-default', { id }),
+    signIn: (id: AccountId, paneId?: string): Promise<IPCResponse> => invokeIpc('accounts:sign-in', paneId ? { id, paneId } : { id }),
+    startSignIn: (id: AccountId, elsewhere: boolean): Promise<IPCResponse> => invokeIpc('accounts:sign-in-start', { id, elsewhere }),
+    readSignIn: (run: string, from: number): Promise<IPCResponse> => invokeIpc('accounts:sign-in-read', { run, from }),
+    typeInSignIn: (run: string, data: string): Promise<IPCResponse> => invokeIpc('accounts:sign-in-type', run, data),
+    stopSignIn: (run: string, keep = false): Promise<IPCResponse> => invokeIpc('accounts:sign-in-stop', { run, keep }),
+    forTab: (panelId: string): Promise<IPCResponse> => invokeIpc('accounts:for-tab', { panelId }),
+    leftBehind: (id: AccountId, sessionId?: string): Promise<IPCResponse> => invokeIpc('accounts:left-behind', sessionId ? { id, sessionId } : { id }),
   },
 
   // Token usage, cost and rate-limit reporting
@@ -948,7 +988,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     saveExpandedProjects: (projectIds: number[]): Promise<IPCResponse> => invokeIpc('ui-state:save-expanded-projects', projectIds),
     saveExpandedFolders: (folderIds: string[]): Promise<IPCResponse> => invokeIpc('ui-state:save-expanded-folders', folderIds),
     saveSessionSortAscending: (ascending: boolean): Promise<IPCResponse> => invokeIpc('ui-state:save-session-sort-ascending', ascending),
-    saveSidebarSectionExpanded: (section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'archived', expanded: boolean): Promise<IPCResponse> => invokeIpc('ui-state:save-sidebar-section-expanded', section, expanded),
+    saveSidebarSectionExpanded: (section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'inGroups' | 'archived', expanded: boolean): Promise<IPCResponse> => invokeIpc('ui-state:save-sidebar-section-expanded', section, expanded),
     saveExpandedSessions: (sessionIds: string[]): Promise<IPCResponse> => invokeIpc('ui-state:save-expanded-sessions', sessionIds),
     saveExpandedArchivedProjects: (projectIds: number[]): Promise<IPCResponse> => invokeIpc('ui-state:save-expanded-archived-projects', projectIds),
     // Per-host navigation memory. The caller names the host because the renderer
@@ -991,6 +1031,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onPaneOpenLink: on<[target: PaneLinkTarget]>('pane:open-link'),
     onRemoteSettingsChanged: onSignal('remote:settings-changed'),
     onSessionGroupsChanged: onSignal('session-groups:changed'),
+    onAccountsChanged: onSignal('accounts:changed'),
     onTodosChanged: onSignal('todos:changed'),
     onAgentMessagesChanged: onSignal('agent-messages:changed'),
     onPaneFocusRequested: on<[data: RunpanePaneFocusRequestedEvent]>('pane:focus-requested'),
@@ -1097,7 +1138,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   panels: {
     createPanel: (sessionId: string, type: string, name: string, config?: JsonObject, metadata?: JsonObject): Promise<IPCResponse> =>
       invokeIpc('panels:create', { sessionId, type, title: name, initialState: config, metadata }),
-    getSessionPanels: (sessionId: string): Promise<IPCResponse> => invokeIpc('panels:list', sessionId, { chatTabs: true, chatAgents: true }),
+    getSessionPanels: (sessionId: string): Promise<IPCResponse> => invokeIpc('panels:list', sessionId, { chatTabs: true, chatAgents: true, computerTabs: true }),
     deletePanel: (panelId: string): Promise<IPCResponse> => invokeIpc('panels:delete', panelId),
     renamePanel: (panelId: string, name: string): Promise<IPCResponse> => invokeIpc('panels:update', panelId, { title: name }),
     setActivePanel: (sessionId: string, panelId: string): Promise<IPCResponse> => invokeIpc('panels:set-active', sessionId, panelId),
@@ -1219,6 +1260,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
       };
     },
   },
+
+  // Other computers' screens shown as tabs in this window
+  computerScreens: {
+    check: machineId => ipcRenderer.invoke('computer-screen:check', machineId),
+    open: (machineId, takeOver) => ipcRenderer.invoke('computer-screen:open', machineId, takeOver),
+    close: machineId => ipcRenderer.send('computer-screen:close', machineId),
+    send: (machineId, input) => ipcRenderer.send('computer-screen:send', machineId, input),
+    keys: (machineId, keys) => ipcRenderer.send('computer-screen:keys', machineId, keys),
+    paste: machineId => ipcRenderer.send('computer-screen:paste', machineId),
+    onEvent: on<[event: ComputerScreenEvent]>('computer-screen:event'),
+  } satisfies ComputerScreensApi,
 
   // The desktop mirror of the owner's other machines (T-116 PR 6), and the one remote chat this window shows.
   machineMirror: {

@@ -38,6 +38,7 @@ import {
   type AgentFarmRunner,
   type BundledAgentFarm,
 } from './bundledAgentFarm';
+import { isGalleryPlugin } from './agentFarmProfiles';
 import { agentFarmReason, checkRelative, writeAtomic } from './profileEditor';
 import { readProfileSync, writeProfileSync, type ProfileSyncFileData } from './profileSyncFile';
 
@@ -69,7 +70,7 @@ const WATCHED = new Set(['.plugins', 'plugins', 'profile-overrides']);
 const INSTALL_LOCK_RECHECK_MS = 500;
 /** An install lock older than this was left by a killed install, so it no longer holds a sync back. */
 const INSTALL_LOCK_ABANDONED_MS = 10 * 60_000;
-const receiptSchema = boundary.object({ name: boundary.string, layout: boundary.optional(boundary.number) });
+const receiptSchema = boundary.object({ name: boundary.string, layout: boundary.optional(boundary.number), gallery: boundary.optional(boundary.jsonObject) });
 
 /** An error that means the path isn't there, as opposed to a read that failed. */
 function notThere(error: NodeJS.ErrnoException | null | undefined): boolean {
@@ -360,7 +361,8 @@ export class ProfileSyncHost {
       if (only && !await present(path.join(folder, file)).catch(() => true)) continue;
       try {
         const receipt = decodeOptionalBoundary(JSON.parse(await fs.readFile(path.join(this.configRoot, '.plugins', file), 'utf8')), receiptSchema);
-        if (receipt?.layout === 2 && receipt.name === name) names.push(name);
+        // A gallery profile never syncs: each computer installs its own, with its own yes and its own list of pulled versions.
+        if (receipt?.layout === 2 && receipt.name === name && !receipt.gallery) names.push(name);
         else unsure.add(name);
       } catch {
         unsure.add(name);
@@ -645,6 +647,7 @@ export class ProfileSyncHost {
   }
 
   private async applyUnlocked({ plugin, record, transferId, pack, force }: ProfileSyncApplyRequest): Promise<ProfileSyncApplyResult> {
+    if (await isGalleryPlugin(this.configRoot, plugin)) throw new PaneError('PROFILE_SYNC_REFUSED', `${plugin} here comes from the gallery, so your other computer's profile of that name wasn't synced to it.`, 'Rename one of them, or remove the gallery profile here.');
     const data = await this.refreshUnlocked(false, new Set([plugin]));
     const current = data.plugins[plugin];
     if (current && !isNewerSave(record, current) && !sameSave(record, current)) return { applied: false, record: current };

@@ -52,5 +52,7 @@ export function useApprovalHotkeys(): void {
     enabled: canSendFocusedApproval,
     action: sendFocusedApproval,
     showInPalette: false,
+    // Send moves on to the next approval, whose saved pick a held key would send too.
+    oncePerPress: true,
   });
 }

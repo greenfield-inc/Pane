@@ -6,7 +6,7 @@ import type { AppConfig } from '../../types/config';
 import { NotifyService } from './notifyService';
 import { NotifyQueue } from './notifyQueue';
 import { PaneError } from '../../../../shared/paneError';
-import { DEFAULT_NOTIFY_SETTINGS } from '../../../../shared/types/notify';
+import { DEFAULT_NOTIFY_SETTINGS, type NotifyAgentState } from '../../../../shared/types/notify';
 import Database from 'better-sqlite3-multiple-ciphers';
 import type { TerminalAgentReport } from '../../../../shared/types/panels';
 import type { RunpaneInboxItem } from '../../../../shared/types/runpaneOrchestration';
@@ -65,7 +65,6 @@ describe('NotifyService in-use poll', () => {
   });
 
   it('starts fresh phone alerts for a card that left this machine and came back', async () => {
-    vi.stubEnv('PANE_APPROVALS_PUSH_AFTER_MS', '1000');
     const queue = service.queue;
     void queue.ask({ question: { ui: 'approve', title: 'Ready?' }, source: { name: 'feature', agent: 'Claude', paneId: 'p1', panelId: 'one' } });
     await vi.advanceTimersByTimeAsync(1100);
@@ -84,21 +83,21 @@ describe('NotifyService in-use poll', () => {
     await vi.advanceTimersByTimeAsync(10);
     queue.run({ type: 'answer', id, answer: { approved: true }, version: 3 });
     await vi.advanceTimersByTimeAsync(10);
-    expect(onQuestion.mock.calls.map(([event]) => event.open)).toEqual([true]);
+    // It rings, its new version rings again, and the answer takes the alert back.
+    expect(onQuestion.mock.calls.map(([event]) => event.open)).toEqual([true, true, false]);
   });
 
   it('cancels only the answered phone alert even if sharing the answer fails', async () => {
-    vi.stubEnv('PANE_APPROVALS_PUSH_AFTER_MS', '1000');
     for (const panelId of ['one', 'two']) {
       void service.queue.ask({ question: { ui: 'approve', title: panelId }, source: { name: 'feature', agent: 'Claude', paneId: 'p1', panelId } });
     }
     await vi.advanceTimersByTimeAsync(10);
-    const [id, waiting] = service.queue.snapshot().queue;
+    const [id] = service.queue.snapshot().queue;
+    onQuestion.mockClear();
     publish.mockImplementationOnce(() => { throw new Error('offline'); });
     service.queue.run({ type: 'answer', id, answer: { approved: true } });
     await vi.advanceTimersByTimeAsync(1100);
-    expect(onQuestion).toHaveBeenCalledOnce();
-    expect(onQuestion).toHaveBeenCalledWith(expect.objectContaining({ item: expect.objectContaining({ id: waiting }), open: true }));
+    expect(onQuestion.mock.calls.map(([event]) => [event.item.id, event.open])).toEqual([[id, false]]);
   });
 
   it('does not read whether the computer is in use while nothing waits', async () => {
@@ -288,6 +287,66 @@ describe('NotifyService in the background', () => {
       void service.queue.ask({ question: { ui: 'ask', title: 'Deploy now?' }, source: { name: 'feature', agent: 'Claude', paneId: 'p1', panelId: 't2' } });
       await settle();
       expect(alerts.slice(1).map(({ title, body }) => [title, body])).toEqual([['feature needs your answer', 'Deploy now?']]);
+    } finally {
+      service.dispose();
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe('an approval that waits on its agent', () => {
+  it.each([['after its first alert', true], ['whose first alert never went out', false]])('leaves the badge and the phone, and comes back with an alert for trouble, once, and none for a comment only read (%s)', async (_when, sentFirst) => {
+    vi.stubEnv('PANE_DISABLE_OS_INTEGRATION', '1');
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
+    class FakeConfigManager extends EventEmitter {
+      getConfig(): AppConfig { return { machineId: 'mini' }; }
+    }
+    const alerts: string[] = [];
+    const pushes: boolean[] = [];
+    let state: NotifyAgentState = 'working';
+    const service = new NotifyService({
+      // SAFETY: NotifyService reads only getConfig() and 'config-updated' from its ConfigManager.
+      configManager: new FakeConfigManager() as ConfigManager,
+      getMainWindow: () => null,
+      findPane: () => undefined,
+      rendererArguments: () => [],
+      headless: false,
+      machine: 'mini',
+      publish: () => {},
+      sendToMachine: async () => {},
+      refreshMachine: async () => {},
+      alert: (title) => { alerts.push(title); },
+      agentState: async () => state,
+      onQuestion: ({ open, sent }) => { pushes.push(open); if (sentFirst) sent?.(); },
+    });
+    const { queue } = service;
+    const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+    const badge = () => vi.mocked(app.setBadgeCount).mock.lastCall?.[0];
+    const now = async (next: NotifyAgentState) => { state = next; queue.noteAgent('c1', next); await settle(); };
+    const comment = async (text: string) => { queue.run({ type: 'comment', id: 'c1', text, version: 1 }); await settle(); };
+    try {
+      void queue.ask({ id: 'c1', question: { ui: 'options', title: 'Q-20: Which page?', choices: [{ label: 'Grid' }, { label: 'List' }] }, source: { name: 'feature', agent: 'Claude', paneId: 'p1', panelId: 't1' } });
+      await settle();
+      expect([badge(), pushes, alerts.length]).toEqual([1, [true], 1]);
+      await comment('Does it fit?');
+      expect([badge(), pushes, alerts.length]).toEqual([0, [true, false], 1]);
+      await now('limit');
+      expect([badge(), pushes]).toEqual([1, [true, false, true]]);
+      expect(alerts[1]).toBe('Claude is at its usage limit');
+      // The same words in and out of trouble again: counted, and no second alert.
+      await now('working');
+      await now('prompt');
+      expect([badge(), alerts.length]).toEqual([1, 2]);
+
+      await now('working');
+      const before = pushes.filter(Boolean).length;
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+      await now('idle');
+      vi.mocked(Date.now).mockReturnValue(Date.now() + 21_000);
+      await now('idle');
+      expect(queue.snapshot().items[0].talk?.[0].ended).toBe('silent');
+      expect([badge(), alerts.length, pushes.filter(Boolean).length]).toEqual([1, 2, before]);
     } finally {
       service.dispose();
       vi.restoreAllMocks();

@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdir, mkdtemp, rm, writeFile } from 'fs/promises';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { CommandRunner } from '../../utils/commandRunner';
@@ -576,4 +576,86 @@ describe('removeWorktreeAtPath reports a worktree removed only when its folder i
     }
   });
 });
+});
+
+describe('createWorktree when the checkout fails', () => {
+  let repo: string;
+  let runner: CommandRunner;
+  const git = async (...args: string[]) => (await runner.execFile('git', args, repo, { silent: true })).stdout.trim();
+  const create = (branch: string) =>
+    new WorktreeManager().createWorktree(repo, 'feature', branch, 'main', undefined, new PathResolver({ path: repo }), runner);
+  const branches = () => git('for-each-ref', '--format=%(refname:short)', 'refs/heads/');
+  const folder = () => join(repo, 'worktrees', 'feature');
+
+  /** Runs `during` in place of the first `git worktree add`, which gets its real arguments and limit. */
+  function onCheckout(during: (add: (limit?: number) => Promise<void>) => Promise<void>) {
+    const execFile = runner.execFile.bind(runner);
+    const limits: Array<number | undefined> = [];
+    vi.spyOn(runner, 'execFile').mockImplementation(async (file, args, cwd, options) => {
+      if (args[0] !== 'worktree' || args[1] !== 'add' || limits.length > 0) return execFile(file, args, cwd, options);
+      limits.push(options?.timeout);
+      await during(async limit => { await execFile(file, args, cwd, { ...options, timeout: limit ?? options?.timeout }); });
+      throw Object.assign(new Error('Command failed: git worktree add'), { killed: true });
+    });
+    return limits;
+  }
+
+  beforeEach(async () => {
+    repo = await mkdtemp(join(tmpdir(), 'pane-checkout-'));
+    runner = new CommandRunner({ path: repo });
+    await git('init', '--initial-branch=main');
+    for (const [key, value] of [['user.name', 'Test'], ['user.email', 'test@example.com'], ['commit.gpgsign', 'false']]) await git('config', key, value);
+    await writeFile(join(repo, '.gitattributes'), '*.txt filter=slow\n');
+    for (let file = 0; file < 30; file++) await writeFile(join(repo, `${file}.txt`), `${file}\n`);
+    await git('add', '-A');
+    await git('commit', '-m', 'init');
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await rm(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+
+  it('gives a big repository ten minutes, then says so plainly and lets the same name be tried again', async () => {
+    await git('config', 'filter.slow.smudge', 'sleep 0.2; cat');
+    // The real git, stopped by the real limit partway, only sooner.
+    const limits = onCheckout(add => add(2_500));
+
+    await expect(create('agents/feature')).rejects.toThrow(
+      /^Checking out this repository's files took longer than 10 minutes, so Pane stopped it; try again when the computer is less busy\.$/u);
+    expect(limits).toEqual([600_000]);
+    expect(await branches()).toBe('main');
+    await expect(stat(folder())).rejects.toThrow('ENOENT');
+
+    await git('config', '--unset', 'filter.slow.smudge');
+    await expect(create('agents/feature')).resolves.toMatchObject({ worktreePath: folder() });
+    expect(await branches()).toBe('agents/feature\nmain');
+  }, 60_000);
+
+  it("removes what a git that couldn't clean up left, its locked registration too", async () => {
+    onCheckout(async add => { await add(); await git('worktree', 'lock', folder()); });
+
+    await expect(create('agents/feature')).rejects.toThrow('try again');
+    expect(await branches()).toBe('main');
+    await expect(stat(folder())).rejects.toThrow('ENOENT');
+    expect(await git('worktree', 'list', '--porcelain')).not.toContain('feature');
+  }, 30_000);
+
+  it('keeps a folder and a branch that were there before', async () => {
+    await git('branch', 'agents/feature');
+    await mkdir(folder(), { recursive: true });
+    await writeFile(join(folder(), 'mine.md'), 'mine');
+
+    await expect(create('agents/feature')).rejects.toThrow('already exists');
+    await expect(create('agents/other')).rejects.toThrow('already exists');
+    expect(await readFile(join(folder(), 'mine.md'), 'utf8')).toBe('mine');
+    expect(await branches()).toBe('agents/feature\nmain');
+  }, 30_000);
+
+  it('keeps the branch it made once that has a commit of its own', async () => {
+    onCheckout(async add => { await add(); await runner.execFile('git', ['commit', '--allow-empty', '-m', 'work'], folder(), { silent: true }); });
+
+    await expect(create('agents/feature')).rejects.toThrow('try again');
+    expect(await git('log', '-1', '--format=%s', 'agents/feature')).toBe('work');
+  }, 30_000);
 });

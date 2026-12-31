@@ -167,6 +167,20 @@ describe('profile sync: every save reaches the other computers', () => {
   }, 60_000);
 });
 
+describe('profile sync: gallery profiles', () => {
+  it('never sends one, and never installs another computer\'s profile over one', async () => {
+    const a = computer('air', 'a');
+    const b = computer('studio', 'b');
+    await installFixture(a.paneDir);
+    await installFixture(b.paneDir, 'labtest', 'PEAR');
+    const receipt = path.join(agentFarmConfigRoot(b.paneDir), '.plugins', 'labtest.json');
+    writeFileSync(receipt, JSON.stringify({ ...JSON.parse(readFileSync(receipt, 'utf8')), gallery: { profile: '@night-owls/labtest' } }));
+    await desktop(a, [b]).syncNow();
+    expect(readFileSync(WRITER(a.paneDir), 'utf8')).toContain('APPLE');
+    expect(readFileSync(WRITER(b.paneDir), 'utf8')).toContain('PEAR');
+  });
+});
+
 describe('profile sync: review fixes (fix round 2)', () => {
   it('never records a deletion when a receipt or the receipts folder can\'t be read (F-1)', async () => {
     const a = computer('studio', 'a-id');

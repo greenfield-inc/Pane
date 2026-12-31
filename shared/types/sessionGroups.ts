@@ -1,4 +1,5 @@
 import { boundary, type BoundarySchema } from '../validation/boundaryDecoder';
+import { accountChoicesSchema, type AccountChoices } from './agentAccounts';
 
 /**
  * Session Groups (docs/SESSIONS.md, "Session Groups"): named sets of Sessions shown as tiles above the
@@ -42,6 +43,27 @@ export interface SessionGroupGlyph {
   at: number;
 }
 
+/** A project a group opens new Panes in. `key` is the same on every computer that has the project; `name` is what it was called where it was ticked. */
+export interface GroupProject {
+  key: string;
+  name: string;
+}
+
+/** What a group's Sessions may use, beside its secrets. */
+export interface SessionGroupPermissions {
+  /** The accounts its agents sign in with; a vendor that isn't named uses the computer's default. */
+  accounts?: DatedChoice<AccountChoices>;
+  /** The only projects its Sessions open new Panes in; null for any. */
+  projects?: DatedChoice<GroupProject[] | null>;
+}
+
+/** A choice synced on its own, like `glyph`: neither an older Pane's edit to the group nor another choice made elsewhere loses it. */
+interface DatedChoice<Choice> {
+  chosen: Choice;
+  /** Epoch ms of the last change. */
+  at: number;
+}
+
 export interface SessionGroup {
   id: string;
   name: string;
@@ -53,6 +75,7 @@ export interface SessionGroup {
   color: string;
   /** Markdown each Session's agent in the group reads when it starts. */
   instructions?: string;
+  permissions?: SessionGroupPermissions;
   /** Tile order, lowest first. */
   position: number;
   /** Epoch ms of the last change, on the computer where it happened: the newest wins in sync. */
@@ -70,6 +93,10 @@ export interface SessionGroupInput {
   icon?: SessionGroupIconInput;
   color?: string;
   instructions?: string;
+  /** Replaces the group's accounts. */
+  accounts?: AccountChoices;
+  /** Replaces its projects; null for any. */
+  projects?: GroupProject[] | null;
 }
 
 export const SESSION_GROUP_CHANNELS = {
@@ -84,6 +111,8 @@ export const SESSION_GROUP_CHANNELS = {
   reorder: 'session-groups:reorder',
   /** `{ sessionIds, group }` (an id or name, or null): moves Sessions into a group (out of any other) or out of all. */
   assign: 'session-groups:assign',
+  /** This computer's projects, as a group names them (`GroupProject[]`). */
+  projects: 'session-groups:projects',
   /** Every group, deleted ones included, for sync between computers. */
   state: 'session-groups:state',
   /** Takes another computer's groups; newer ones replace these. */
@@ -165,6 +194,22 @@ const sessionGroupIconInputSchema: BoundarySchema<SessionGroupIconInput> = bound
 
 const colorSchema = boundary.refine(boundary.string, value => /^#[0-9a-fA-F]{6}$/.test(value), 'expected a #rrggbb colour');
 
+const groupProjectSchema: BoundarySchema<GroupProject> = boundary.object({ key: boundary.nonEmptyString, name: boundary.nonEmptyString });
+
+/** The only projects a group opens new Panes in, as a Session's computer sends them to the one that makes the Pane. */
+export interface ProjectLimit {
+  group: string;
+  projects: GroupProject[];
+  /** The Panes the Session already has, on any computer: new tabs in them stay allowed. */
+  panes: string[];
+}
+
+export const projectLimitSchema: BoundarySchema<ProjectLimit> = boundary.object({
+  group: boundary.nonEmptyString,
+  projects: boundary.array(groupProjectSchema),
+  panes: boundary.array(boundary.nonEmptyString),
+});
+
 export const sessionGroupSchema: BoundarySchema<SessionGroup> = boundary.object({
   id: boundary.nonEmptyString,
   name: boundary.nonEmptyString,
@@ -173,6 +218,10 @@ export const sessionGroupSchema: BoundarySchema<SessionGroup> = boundary.object(
   glyph: boundary.optional(boundary.object({ name: boundary.nullable(boundary.nonEmptyString), letter: boundary.string, at: boundary.number })),
   color: colorSchema,
   instructions: boundary.optional(boundary.string),
+  permissions: boundary.optional(boundary.object({
+    accounts: boundary.optional(boundary.object({ chosen: accountChoicesSchema, at: boundary.number })),
+    projects: boundary.optional(boundary.object({ chosen: boundary.nullable(boundary.array(groupProjectSchema)), at: boundary.number })),
+  })),
   position: boundary.number,
   updatedAt: boundary.number,
   deleted: boundary.optional(boundary.literal(true)),
@@ -184,25 +233,30 @@ export const sessionGroupInputSchema: BoundarySchema<SessionGroupInput> = bounda
   icon: boundary.optional(sessionGroupIconInputSchema),
   color: boundary.optional(colorSchema),
   instructions: boundary.optional(boundary.string),
+  accounts: boundary.optional(accountChoicesSchema),
+  projects: boundary.optional(boundary.nullable(boundary.array(groupProjectSchema))),
 });
 
 /**
  * Merges groups from several computers: per id, the newest change wins (equal times: the deleted one,
- * then the larger JSON). The picked icon is merged by its own time, so a group changed on an older
- * Pane, which drops the icon, gets it back from any computer that has it.
+ * then the larger JSON). The picked icon and each permission are merged by their own times, so a group
+ * changed on an older Pane, which drops them, gets them back from any computer that has them.
  */
 export function mergeSessionGroups(...lists: ReadonlyArray<readonly SessionGroup[]>): SessionGroup[] {
   const byId = new Map<string, SessionGroup>();
   for (const group of lists.flat()) {
     const current = byId.get(group.id);
     if (!current) { byId.set(group.id, group); continue; }
-    const glyph = newerGlyph(group.glyph, current.glyph);
-    byId.set(group.id, { ...(newer(group, current) ? group : current), ...(glyph && { glyph }) });
+    const glyph = latest(group.glyph, current.glyph);
+    const accounts = latest(group.permissions?.accounts, current.permissions?.accounts);
+    const projects = latest(group.permissions?.projects, current.permissions?.projects);
+    const permissions = (accounts || projects) && { ...(accounts && { accounts }), ...(projects && { projects }) };
+    byId.set(group.id, { ...(newer(group, current) ? group : current), ...(glyph && { glyph }), ...(permissions && { permissions }) });
   }
   return [...byId.values()].sort(byPosition);
 }
 
-function newerGlyph(first: SessionGroupGlyph | undefined, second: SessionGroupGlyph | undefined): SessionGroupGlyph | undefined {
+function latest<Part extends { at: number }>(first: Part | undefined, second: Part | undefined): Part | undefined {
   if (!first || !second) return first ?? second;
   if (first.at !== second.at) return first.at > second.at ? first : second;
   return JSON.stringify(first) > JSON.stringify(second) ? first : second;
@@ -211,8 +265,8 @@ function newerGlyph(first: SessionGroupGlyph | undefined, second: SessionGroupGl
 function newer(candidate: SessionGroup, current: SessionGroup): boolean {
   if (candidate.updatedAt !== current.updatedAt) return candidate.updatedAt > current.updatedAt;
   if (Boolean(candidate.deleted) !== Boolean(current.deleted)) return Boolean(candidate.deleted);
-  const withoutGlyph = (group: SessionGroup) => JSON.stringify({ ...group, glyph: undefined });
-  return withoutGlyph(candidate) > withoutGlyph(current);
+  const rest = (group: SessionGroup) => JSON.stringify({ ...group, glyph: undefined, permissions: undefined });
+  return rest(candidate) > rest(current);
 }
 
 export function byPosition(first: SessionGroup, second: SessionGroup): number {
@@ -226,4 +280,33 @@ export function findSessionGroup(groups: readonly SessionGroup[], selector: stri
   return live.find(group => group.id === wanted)
     ?? live.find(group => group.name === wanted)
     ?? live.find(group => group.name.toLocaleLowerCase() === wanted.toLocaleLowerCase());
+}
+
+/** The group whose tile lists a Session; null (the first tile) also for one whose group is gone. */
+export function tileOfSession(session: { groupId?: string }, groups: readonly Pick<SessionGroup, 'id'>[]): string | null {
+  return groups.some(group => group.id === session.groupId) ? session.groupId ?? null : null;
+}
+
+/** One tile's rows, and the other tiles' that wait under In groups. */
+export interface TileList<Row> { own: Row[]; grouped: Row[] }
+
+/**
+ * What the chosen tile lists. The first tile (`chosen` null) is All while there are no groups; then
+ * it is No group, and `grouped` holds the rest for its "In groups" section, by the tiles' order. Pass
+ * no groups with Session Groups off.
+ */
+export function listForTile<Row>(
+  rows: readonly Row[], groups: readonly Pick<SessionGroup, 'id'>[], chosen: string | null | undefined, sessionOf: (row: Row) => { groupId?: string },
+): TileList<Row> {
+  if (chosen) return { own: rows.filter(row => sessionOf(row).groupId === chosen), grouped: [] };
+  return {
+    own: rows.filter(row => tileOfSession(sessionOf(row), groups) === null),
+    grouped: groups.flatMap(group => rows.filter(row => sessionOf(row).groupId === group.id)),
+  };
+}
+
+/** What the note says once Sessions have moved, "Moved Loyalty points to Storefront"; `from` is the one group they all left, if it was one. */
+export function groupMoveMessage(names: readonly string[], to: { name: string } | undefined, from: { name: string } | undefined): string {
+  const what = names.length === 1 ? names[0] || 'Session' : `${names.length} Sessions`;
+  return to ? `Moved ${what} to ${to.name}` : `Moved ${what} out of ${from?.name ?? 'their groups'}`;
 }

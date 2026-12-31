@@ -99,7 +99,7 @@ function Column() {
         <textarea aria-label="Chat composer" className="h-20 rounded border border-border-primary bg-surface-primary p-2 text-text-primary" />
       </div>
       <div className="flex min-w-0 flex-1 border-l border-border-primary" data-focus-region="approvals">
-        <ApprovalColumn surface="approvals" itemId={itemId} order={order} onSelect={setItemId} groupLabel="Pane UI/UX improvements approvals" items={shown} />
+        <ApprovalColumn surface="approvals" itemId={itemId} order={order} onSelect={setItemId} items={shown} />
       </div>
     </div>
   );
@@ -117,7 +117,7 @@ function SessionChat() {
       </div>
       {open && (
         <div className="flex w-1/2 min-w-0 border-l border-border-primary" data-focus-region="approvals">
-          <ApprovalColumn surface={`session:${SESSION_ID}`} itemId={open.itemId} order={sessionApprovals(items, SESSION_ID).map((item) => item.id)} onSelect={(id) => openSessionApproval(SESSION_ID, id)} groupLabel="Pane UI/UX improvements approvals" />
+          <ApprovalColumn surface={`session:${SESSION_ID}`} itemId={open.itemId} order={sessionApprovals(items, SESSION_ID).map((item) => item.id)} onSelect={(id) => openSessionApproval(SESSION_ID, id)} />
         </div>
       )}
     </div>
@@ -129,7 +129,7 @@ if (surface === 'session') useNavigationStore.setState({ activeView: 'pane-chat'
 createRoot(document.getElementById('root')!).render(
   <ThemeProvider>
     <Hotkeys />
-    {surface === 'screen' ? <div className="flex h-screen"><ApprovalsView paneView={null} /></div> : surface === 'session' ? <SessionChat /> : <Column />}
+    {surface === 'screen' ? <div className="flex h-screen"><ApprovalsView /></div> : surface === 'session' ? <SessionChat /> : <Column />}
     <KeySequenceHint />
   </ThemeProvider>,
 );

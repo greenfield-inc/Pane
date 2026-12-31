@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import { chatTurns, waitingToolIds } from '@shared/chatTabPresentation';
-import { answerLine } from '@shared/notifyTabLines';
+import { answerLine, paneApprovalLine } from '@shared/notifyTabLines';
 import type { AgentChatMessage } from '@shared/types/agentChat';
 import type { NotifyItem } from '@shared/types/notify';
 import type { SessionFile } from '@shared/types/sessionFiles';
 
-import { paneApprovalLine } from './approvalLines';
 import { chatRows, splitFencedBlocks, whileLive } from './chatRows';
 
 const messages: AgentChatMessage[] = [

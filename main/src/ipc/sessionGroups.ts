@@ -9,10 +9,12 @@ import {
   SESSION_GROUPS_CHANGED_EVENT,
   sessionGroupInputSchema,
   sessionGroupSchema,
+  type GroupProject,
   type SessionGroup,
   type SessionGroupIconInput,
   type SessionGroupInput,
 } from '../../../shared/types/sessionGroups';
+import { groupProjects } from '../services/groupProjects';
 import { sessionGroupStore } from '../services/sessionGroups';
 import { getAppDirectory } from '../utils/appDirectory';
 import { getPaneEventSink } from '../core/runtime';
@@ -54,6 +56,7 @@ export function registerSessionGroupHandlers(ipcMain: IpcMain, services: AppServ
     store.apply(decodeBoundary(value, applySchema).groups);
     return store.all();
   });
+  register(SESSION_GROUP_CHANNELS.projects, () => groupProjects(services.databaseService.getAllProjects()));
   register(SESSION_GROUP_CHANNELS.create, value => store.create(normalizeInput(decodeBoundary(value, sessionGroupInputSchema))));
   register(SESSION_GROUP_CHANNELS.update, (selector, value) => store.update(decodeBoundary(selector, selectorSchema).group, normalizeInput(decodeBoundary(value, sessionGroupInputSchema))));
   register(SESSION_GROUP_CHANNELS.delete, async selector => {
@@ -72,7 +75,7 @@ export function registerSessionGroupHandlers(ipcMain: IpcMain, services: AppServ
 }
 
 /** What a Session Groups channel answers with. */
-type GroupAnswer = boolean | SessionGroup | SessionGroup[] | { group: SessionGroup | null; sessionIds: string[] };
+type GroupAnswer = boolean | SessionGroup | SessionGroup[] | GroupProject[] | { group: SessionGroup | null; sessionIds: string[] };
 
 async function safely(operation: () => Promise<GroupAnswer>): Promise<object> {
   try {

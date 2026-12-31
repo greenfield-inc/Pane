@@ -48,6 +48,10 @@ At startup the persisted config selects Electron's `nativeTheme` source. Main pa
 
 On Linux, System depends on the desktop environment and Chromium exposing `prefers-color-scheme`. Desktops that do not publish an appearance preference may remain on their reported default slot.
 
+## Local pages
+
+A local HTML page in a browser tab or an approval gets dark scroll bars, checkboxes and fields when Pane is dark, if it has a `prefers-color-scheme: dark` rule and never declares `color-scheme` (`shared/localPageScheme.ts`). A page that declares it anywhere, in CSS or a `<meta>`, keeps its own. Pages with no dark rule and web sites are unchanged.
+
 ## Custom theme
 
 An agent can restyle Pane when the person asks ("Tone down Pane's borders"). It writes one Custom theme, `custom-theme.json` in Pane's data folder beside `config.json`, through `runpane theme set` or the `theme_set` MCP tool. Pane restyles the main window and notify cards within a second, terminal colours included, with no restart.

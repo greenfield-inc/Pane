@@ -33,7 +33,7 @@ export interface WebviewKeyInput {
 
 type WebviewKeyConfig = Pick<
   AppConfig,
-  'keyboardShortcutsEnabled' | 'commandPaletteShortcutEnabled' | 'keyboardShortcutOverrides' | 'terminalShortcuts' | 'customCommands'
+  'keyboardShortcutsEnabled' | 'commandPaletteShortcutEnabled' | 'keyboardShortcutOverrides' | 'terminalShortcuts' | 'customCommands' | 'sessionGroupsEnabled'
 >;
 
 export interface WebviewKeyContext {
@@ -69,6 +69,7 @@ function interceptionSetsFor(config: WebviewKeyConfig, platform: KeyPlatform): I
       overrides: config.keyboardShortcutOverrides,
       terminalShortcuts: config.terminalShortcuts,
       customCommands: config.customCommands,
+      sessionGroupsEnabled: config.sessionGroupsEnabled,
       keyPlatform: platform,
     });
     byPlatform.set(platform, sets);

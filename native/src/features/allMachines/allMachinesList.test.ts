@@ -127,13 +127,14 @@ describe('buildAllMachinesList', () => {
       { id: 'a', createdAt: 1, title: 'a', ui: 'approve', state: 'waiting', source: inSession },
       { id: 'held', createdAt: 2, title: 'held', ui: 'approve', state: 'sent', source: inSession },
       { id: 'old', createdAt: 3, title: 'old', ui: 'approve', state: 'waiting', staleSince: 9, source: inSession },
+      { id: 'commented', createdAt: 4, title: 'commented', ui: 'approve', state: 'waiting', talk: [{ id: 't', text: 'Why?', at: Date.now(), state: 'delivered' }], talkStatus: { kind: 'working' }, source: inSession },
     ];
     const list = buildAllMachinesList([
       studio,
       { ...build, offlineSince: 1_000, snapshot: { ...build.snapshot!, notify: { ...build.snapshot!.notify!, items }, sessions: [session('s-1', 'Spring sale launch', [], '2026-10-30T09:10:00Z')] } },
     ], '');
-    // One waiting question and one permission request; the held answer and the stale item don't count.
-    expect(list.offline).toEqual([{ key: 'profile-build', name: 'build-box', waiting: 2 }]);
+    // One waiting question, one whose agent can't be read any more, and one permission request; the held answer and the stale item don't count.
+    expect(list.offline).toEqual([{ key: 'profile-build', name: 'build-box', waiting: 3 }]);
     expect(list.waiting.map(row => row.machineKey)).toEqual(['profile-studio']);
     expect(list.staleQuestions).toEqual([]);
   });

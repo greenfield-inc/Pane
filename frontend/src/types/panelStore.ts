@@ -11,6 +11,7 @@ export interface PanelStore {
   agentStatus: Record<string, AgentState>;    // panelId -> detected agent state (blocked/working/idle)
   agentStatusSession: Record<string, string>; // panelId -> sessionId (so status rolls up without panels loaded)
   agentStatusReason: Record<string, string | null>; // panelId -> rule id behind the last status event
+  couldNotStart: Record<string, string>; // panelId -> why its agent couldn't start; means something only while its agentStatus is blocked
   agentStatusSnapshotVersion: number; // Snapshots and terminal endings silently rebaseline notification subscribers
   lastFinish: { panelId: string } | null; // The last tab whose agent worked and went idle: a new object each time
   lastActivityAt: Record<string, string>;     // panelId -> last PTY output timestamp
@@ -32,7 +33,7 @@ export interface PanelStore {
   updatePanelState: (panel: ToolPanel) => void;
   setActivityStatus: (panelId: string, status: 'active' | 'idle', lastActivityAt?: string) => void;
   clearActivityStatus: (panelId: string) => void;
-  setAgentStatus: (panelId: string, sessionId: string, state: AgentState, reason?: string | null) => void;
+  setAgentStatus: (panelId: string, sessionId: string, state: AgentState, reason?: string | null, couldNotStart?: string) => void;
   clearAgentStatus: (panelId: string) => void;
   /** Drop every per-panel status entry, without needing the session id. */
   forgetPanel: (panelId: string) => void;

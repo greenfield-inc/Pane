@@ -123,3 +123,23 @@ it('keeps a reply unread when an unrelayed linked worker has lost its tab', asyn
   expect(queue.sharedState().items).toMatchObject([{ state: 'waiting', reply: { state: 'unread' } }]);
   queue.dispose();
 });
+
+it.each([['a comment', undefined, 'comment: '], ['a submission', ['EU'], 'reply: ']])('types %s into the linked worker once it is back, once', async (_what, picks, line) => {
+  const start = await remoteWorkerHost();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const queue = start();
+  connectWorker('offline');
+  queue.addWorkerQuestion({ ...workerQuestion(), choices: [{ label: 'EU' }, { label: 'US' }] });
+  queue.run({ type: 'comment', id: 'in-1', text: 'Check latency', version: 1, ...(picks && { picks, submit: true }) });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(queue.sharedState().items).toMatchObject([{ state: 'waiting', talk: [{ state: 'unread' }] }]);
+
+  const online = connectWorker();
+  for (let sweeps = 0; sweeps < 2; sweeps += 1) {
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(1);
+  }
+  expect(online).toEqual([['studio', 'notify:type-into-tab', { panelId: 'far-tab', text: expect.stringContaining(`${line}Q-1 → "Check latency"`) }]]);
+  expect(queue.sharedState().items).toMatchObject([{ state: 'waiting', talk: [{ state: 'delivered' }] }]);
+  queue.dispose();
+});

@@ -50,11 +50,12 @@ export async function openLocalFolder(folder: string): Promise<void> {
 /**
  * On macOS, shell.openExternal can fail silently due to permission/entitlement issues.
  * The native `open` command works reliably. `--` keeps the target from being read as a flag.
+ * The error leaves the target out: callers log it, and a sign-in link must not be logged.
  */
 function openOnMac(target: string): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     execFile('open', ['--', target], (error) => {
-      if (error) reject(error);
+      if (error) reject(new Error(`macOS could not open it (open: ${error.code ?? error.signal ?? 'failed'})`));
       else resolve();
     });
   });

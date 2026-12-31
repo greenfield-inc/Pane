@@ -414,6 +414,15 @@ describe('HostHub', () => {
     expect(cards('unread')).toMatchObject([{ key: 'studio:a1', replyId: 'r1' }]);
   });
 
+  it('leaves out a card whose agent has the comment, until the agent stops', async () => {
+    const commented = (id: string, kind: 'working' | 'stopped') => item(id, 1, { talk: [{ id: 't1', text: 'Why?', at: Date.now(), state: 'delivered' as const }], talkStatus: { kind } });
+    const a = host('https://studio.tail1.ts.net:8443', [commented('a1', 'working'), commented('a2', 'stopped')]);
+    const { hub: one } = hub([a]);
+    await until(() => one.cards().length > 0);
+    expect(one.cards().map(card => card.itemId)).toEqual(['a2']);
+    one.stop();
+  });
+
   it('sends a key once and says to look when no answer comes back', async () => {
     const a = host('https://studio.tail1.ts.net:8443');
     a.deduplicates = true;

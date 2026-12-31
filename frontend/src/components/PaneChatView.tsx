@@ -23,6 +23,7 @@ import { SwitchToChatPaletteEntry } from './panels/SwitchToChat';
 import { PanelContainer } from './panels/PanelContainer';
 import { DropOverlay } from './panels/DropOverlay';
 import { SessionWorkspacePanels } from './SessionWorkspacePanels';
+import { SessionHeaderName } from './SessionNameMenu';
 import { SessionTodosTab } from './todos/SessionTodosTab';
 import { showSessionTodo } from './todos/sessionTodosTabMemory';
 import { SessionTodosSidebar } from './todos/SessionTodosSidebar';
@@ -43,12 +44,12 @@ import {
 } from '../stores/orchestrationSessionStore';
 import { useSessionWorkspaceLayoutStore } from '../stores/sessionWorkspaceLayoutStore';
 import { usePanelStore } from '../stores/panelStore';
+import { heldPlaceholderId, showHeldSplit, useHeldSplitStore } from '../stores/heldSplitStore';
 import { useNavigationStore } from '../stores/navigationStore';
 import { shownSnapshot, useSessionTodosWaiting, useShownHostId, useTodosEnabled, useTodosStore } from '../stores/todosStore';
 import { TodoStatusIcon } from './todos/TodoStatusIcon';
 import { openTodo } from './todos/todosNavigation';
 import { todoForSession } from './todos/page/todoSessionLink';
-import { configuredAgent } from '../../../shared/agents';
 import { useHotkey } from '../hooks/useHotkey';
 import { readDraggedSessionId, startSessionDrag, useDraggedSessionId } from '../utils/sessionDrag';
 import type { DropZone, LayoutDirection } from '../utils/layoutTree';
@@ -433,10 +434,8 @@ interface SessionTileProps {
   onDropSession: (tileId: string, sessionId: string, zone: DropZone) => void;
   /** Absent while the window shows a single Session: the last tile never closes. */
   onClose?: (tileId: string) => void;
-  inline?: boolean;
 }
 
-const ignoreTileEvent = () => undefined;
 /** A Session shown live (not from the cursor's cache), as it always was. */
 const NOT_PEEKING: SessionShow = { peeking: false, startsAgents: true };
 /** The same, landed on by a rest on another machine: a paused chat stays paused (T-132). */
@@ -494,17 +493,6 @@ function useNativeWindowFocus(): boolean {
 }
 
 /**
- * One Session shown live beside something else (Approvals' right side): the same workspace as
- * its tile, with its orchestrator tab, chat or terminal, and its tab controls kept inside it.
- */
-export function SessionBeside({ sessionId }: { sessionId: string }) {
-  const tile = useMemo((): SessionTileNode => ({ type: 'session', id: `beside-${sessionId}`, sessionId }), [sessionId]);
-  // Shown here because the person settled on its approval: reading it here reads it.
-  useReadWhileShown(useOrchestrationSessionStore(state => state.sessions.find(session => session.id === sessionId)));
-  return <SessionTile tile={tile} isFocused tiled={false} inline draggedSessionId={null} onFocus={ignoreTileEvent} onDropSession={ignoreTileEvent} />;
-}
-
-/**
  * One Session filling its region of the window: its own live terminal, its own
  * tab splits, its own navigation. Tiles stay mounted whether focused or not.
  */
@@ -516,7 +504,6 @@ function SessionTile({
   onFocus,
   onDropSession,
   onClose,
-  inline,
   maximized = false,
   hidden = false,
   onToggleMaximize,
@@ -524,7 +511,7 @@ function SessionTile({
   const sessionId = tile.sessionId;
   const hostId = useConfigStore(state => state.config ? getActiveRemoteHostId(state.config.remoteDaemon) : undefined);
   // Arrow keys open chat Sessions (T-87): the tile paints from the Session view cache.
-  const cached = useCursorFollowEnabled() && !inline;
+  const cached = useCursorFollowEnabled();
   // Another machine's Session under the cursor shows, read-only, in the focused tile (T-116 PR 6).
   // Deferred: drawing it never holds the next key press (D-6); a newer press interrupts the draw.
   const remoteTarget = useDeferredValue(useRemoteSessionView(state => state.target));
@@ -634,14 +621,13 @@ function SessionTile({
 
   const chrome: SessionTileChrome = useMemo(() => ({
     tiled,
-    inline,
     isFocused,
     maximized,
     hidden,
     onToggleMaximize: onToggleMaximize ? () => onToggleMaximize(tile.id) : undefined,
     onDragStart: handleDragStart,
     onClose: onClose ? () => onClose(tile.id) : undefined,
-  }), [handleDragStart, hidden, inline, isFocused, maximized, onClose, onToggleMaximize, tile.id, tiled]);
+  }), [handleDragStart, hidden, isFocused, maximized, onClose, onToggleMaximize, tile.id, tiled]);
 
   // A tile already showing the dragged Session has nothing to offer it.
   const isDragSource = draggedSessionId === sessionId;
@@ -654,8 +640,6 @@ function SessionTile({
         'relative flex h-full w-full flex-1 min-w-0 min-h-0 flex-col overflow-hidden bg-bg-primary',
       )}
       data-session-tile={sessionId}
-      // A Session shown beside something else (SessionBeside) is not a tile of the layout.
-      data-session-inline={inline || undefined}
       data-session-focused={isFocused}
       onMouseDownCapture={focusThisTile}
       onFocusCapture={focusThisTile}
@@ -836,7 +820,7 @@ function SessionTileFallback({ record, error, isLoading, chrome, onRetry }: {
     <div className="flex h-full min-h-0 flex-col">
       <SessionTileHeader name={name ?? 'Session'} chrome={chrome} />
       {isLoading ? (
-        <SavedSessionSkeleton record={record} name={name ?? 'Session'} chromeInline={chrome.tiled || Boolean(chrome.inline)} />
+        <SavedSessionSkeleton record={record} name={name ?? 'Session'} chromeInline={chrome.tiled} />
       ) : (
         <div className="flex min-h-0 flex-1 items-center justify-center p-4 text-center">
           <div>
@@ -850,18 +834,14 @@ function SessionTileFallback({ record, error, isLoading, chrome, onRetry }: {
   );
 }
 
-/** The agent tab's title, as the host names it, for a Session not open yet. */
-function agentTabTitle(record: OrchestrationSessionSummary | undefined): string {
-  return record ? `${record.name} · ${configuredAgent(record.agent).title}` : 'Session';
-}
-
 /** A Session's workspace skeleton, in the layout this window last showed it with. */
 function SavedSessionSkeleton({ record, name, chromeInline }: { record?: OrchestrationSessionSummary; name: string; chromeInline: boolean }) {
   const internalId = record?.internalSessionId;
   const layout = usePanelStore(state => (internalId ? state.layouts[internalId] : undefined));
   const panels = usePanelStore(state => (internalId ? state.panels[internalId] : undefined));
-  return <SessionWorkspaceSkeleton name={name} tabTitle={agentTabTitle(record)} agentPanelId={record?.panelIds[record.agent]}
-    chain={internalId} layout={layout} panels={panels} chromeInline={chromeInline} />;
+  const { open, share } = useHeldSplitStore();
+  return <SessionWorkspaceSkeleton name={name} tabTitle={name} agentPanelId={record?.panelIds[record.agent]}
+    chain={internalId} layout={layout && internalId && !chromeInline ? showHeldSplit(layout, open, share, heldPlaceholderId(internalId)) : layout} panels={panels} chromeInline={chromeInline} />;
 }
 
 /** Before the Sessions list arrives: the selected Session's workspace, if it is known yet. */
@@ -877,8 +857,6 @@ function OpeningSessionSkeleton() {
 interface SessionTileChrome {
   /** False while the window shows a single Session. */
   tiled: boolean;
-  /** Shown beside something else (Approvals): its tab controls stay inside it, with no tile header. */
-  inline?: boolean;
   isFocused: boolean;
   /** Maximized over the other tiles (P4). */
   maximized?: boolean;
@@ -895,11 +873,14 @@ interface SessionTileChrome {
  * A tile's title row, and the handle it is dragged by: the same gesture as a
  * tab, one level up.
  */
-function SessionTileHeader({ name, chrome, error, actions }: {
+function SessionTileHeader({ name, chrome, error, sessionId, actionsRef }: {
   name: string;
   chrome: SessionTileChrome;
   error?: string | null;
-  actions?: React.ReactNode;
+  /** The Session shown, once it is open: its name opens its conversation's menu. */
+  sessionId?: string;
+  /** Where the open Session puts its controls. */
+  actionsRef?: (element: HTMLDivElement | null) => void;
 }) {
   // The window title already names a single Session, including native frames.
   if (!chrome.tiled) {
@@ -922,12 +903,12 @@ function SessionTileHeader({ name, chrome, error, actions }: {
       <div className="flex min-w-0 items-center gap-2">
         <Terminal className="h-4 w-4 flex-shrink-0 text-text-tertiary" />
         <div className="min-w-0">
-          <h1 className="truncate text-sm font-semibold text-text-primary">{name}</h1>
+          <h1 className="truncate text-sm font-semibold text-text-primary">{sessionId ? <SessionHeaderName sessionId={sessionId} name={name} /> : name}</h1>
         </div>
         {error && <span role="alert" className="truncate text-xs text-status-error">{error}</span>}
       </div>
       <div className="flex flex-shrink-0 items-center gap-1">
-        {actions}
+        <div ref={actionsRef} className="flex items-center gap-0.5" />
         {chrome.onClose && (
           <Tooltip content="Stop tiling this Session" side="bottom">
             <button
@@ -995,6 +976,7 @@ interface NamedSessionWorkspaceProps {
 
 function NamedSessionWorkspace({ view, error, chrome, onOverviewUpdate, onRetry }: NamedSessionWorkspaceProps) {
   const [showSettings, setShowSettings] = useState(false);
+  const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
   const [statusAnnouncement, setStatusAnnouncement] = useState('');
   const showsTrustPrompt = usePanelStore(state => state.agentStatus[view.panel.id] === 'blocked'
     && state.agentStatusReason[view.panel.id] === 'workspace_trust_prompt');
@@ -1009,11 +991,10 @@ function NamedSessionWorkspace({ view, error, chrome, onOverviewUpdate, onRetry 
 
   const approvalOpen = useApprovalColumnStore(state => state.open[`session:${view.session.id}`] !== undefined);
   const todosWaiting = useSessionTodosWaiting(view.session.id);
-  // A new approval opens beside the chat on its own; shown inside another approval's column, it doesn't (D-114).
-  useEffect(() => (chrome.inline ? undefined : openNewSessionApprovals(view.session.id, view.panel.id)), [chrome.inline, view.session.id, view.panel.id]);
+  // A new approval opens beside the chat on its own (D-114).
+  useEffect(() => openNewSessionApprovals(view.session.id, view.panel.id), [view.session.id, view.panel.id]);
   const sessionControls = (<>
-    {/* Shown inside another approval's column (its origin tab), the Session doesn't open approvals of its own. */}
-    {!chrome.inline && <SessionApprovalsButton sessionId={view.session.id} />}
+    <SessionApprovalsButton sessionId={view.session.id} />
     {chrome.isFocused && <SwitchToChatPaletteEntry key={view.panel.id} panel={view.panel} view="session" />}
     <Tooltip content="Session settings" side="bottom">
       <button type="button" aria-label="Session settings" onClick={() => setShowSettings(true)}
@@ -1026,22 +1007,23 @@ function NamedSessionWorkspace({ view, error, chrome, onOverviewUpdate, onRetry 
   return (
     <div data-session-content-id={view.session.id} className="pane-chat-shell flex-1 flex min-h-0 flex-col overflow-hidden bg-bg-primary">
       <LiveRegion>{statusAnnouncement}</LiveRegion>
-      <SessionTileHeader name={view.session.name} chrome={chrome} error={error} />
+      <SessionTileHeader name={view.session.name} chrome={chrome} error={error} sessionId={view.session.id} actionsRef={setHeaderSlot} />
       <TodoBreadcrumb session={view.session} />
       {showSettings && <SessionSettingsDialog record={newestFullRecord(view.session, overview?.session)} onClose={() => setShowSettings(false)} onSave={saveOverview} />}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <SessionProvider session={view.internalSession}>
-          <SessionWorkspacePanels agentPanel={view.panel} agentPanelIds={Object.values(view.session.panelIds)}
+          <SessionWorkspacePanels session={view.session} agentPanel={view.panel} agentPanelIds={Object.values(view.session.panelIds)}
             toolbarActions={sessionControls}
             stageNotice={showsTrustPrompt && <FolderTrustNotice />}
-            approval={chrome.inline ? undefined : {
+            approval={{
               open: approvalOpen,
               onClose: () => useApprovalColumnStore.getState().close(`session:${view.session.id}`),
               render: (closeLabel, onClose, focused) => (
-                <SessionApprovalColumn sessionId={view.session.id} sessionName={view.session.name} inChat={view.panel.id} closeLabel={closeLabel} onClose={onClose} focused={focused} />
+                <SessionApprovalColumn sessionId={view.session.id} inChat={view.panel.id} closeLabel={closeLabel} onClose={onClose} focused={focused} />
               ),
             }}
-            chromeInline={chrome.tiled || chrome.inline}
+            chromeInline={chrome.tiled}
+            headerSlot={headerSlot}
             focusWithin={chrome.isFocused}
             hidden={chrome.hidden}
             tileMaximized={chrome.maximized}

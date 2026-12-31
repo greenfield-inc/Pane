@@ -119,7 +119,7 @@ export function registerChatTabHandlers(ipcMain: IpcMain, services: AppServices,
         if (context?.pathResolver.environment === 'wsl' || context?.commandRunner.wslContext) return 'Chat tabs do not run in WSL projects yet.';
         return undefined;
       },
-      projectEnv: panel => services.sessionManager.resolveProjectEnv(panel.sessionId, panel.metadata?.teammate ?? null),
+      projectEnv: panel => services.sessionManager.resolveProjectEnv(panel.sessionId, panel.metadata?.teammate ?? null, panel.id),
       scratchDirectory: panel => paneScratchDirectory(panel.sessionId),
     },
   });

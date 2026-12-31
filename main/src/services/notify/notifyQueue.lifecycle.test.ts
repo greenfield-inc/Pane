@@ -471,6 +471,25 @@ describe('NotifyQueue with its store', () => {
     expect(typed).toEqual([]);
   });
 
+  it('keeps trying a busy worker when its orchestrator gets events, since that one never reads the inbox', async () => {
+    const queue = queueWith({ takesEvents: panelId => panelId === 'orch' });
+    tabState = 'busy';
+    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-1: which region?', source: worker, at: Date.now() });
+    const relay = queue.ask({ relays: 'in-1', source: orchestrator, question: ask('Q-1: which region?') });
+    queue.run({ type: 'answer', id: 'in-1', answer: { text: 'us-east' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    await expect(relay).resolves.toMatchObject({ answer: 'us-east' });
+    await vi.advanceTimersByTimeAsync(60_000);
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.readItem('in-1')?.undelivered).toBeUndefined();
+    tabState = 'delivered';
+    queue.sweep();
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toEqual([['w1', 'answer: Q-1 → us-east (by you)']]);
+  });
+
   it.each([false, true])('reports an answer behind a busy close for a relay without a tab (restart %s)', async restart => {
     let queue = queueWith();
     tabState = 'busy';
@@ -651,6 +670,42 @@ describe('NotifyQueue with its store', () => {
     expect(typed).toEqual([['w1', 'answer: Q-39 → Run (by you)']]);
     expect(queue.recordDecision('in-1', 'D-147')).toBe(true);
     expect(item(queue, 'in-1')?.decision).toBe('D-147');
+  });
+
+  it('a card posted without waiting returns its id at once, and its answer and a relayed one reach an orchestrator that gets events', async () => {
+    const collected: string[] = [];
+    const queue = queueWith({ takesEvents: panelId => panelId === 'orch', answerCollected: id => collected.push(id) });
+    const posted = await queue.ask({ question: ask('Q-40: ship?'), source: orchestrator, returnAfterMs: 0 });
+    expect(posted).toMatchObject({ waiting: true });
+    const id = 'id' in posted ? posted.id : '';
+    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
+    expect(await queue.ask({ relays: 'in-1', question: ask('Q-39: run the script?'), source: orchestrator, returnAfterMs: 0 })).toMatchObject({ waiting: true, id: 'in-1' });
+    queue.run({ type: 'answer', id, answer: { text: 'yes' } });
+    queue.run({ type: 'answer', id: 'in-1', answer: { text: 'run' } });
+    await vi.advanceTimersByTimeAsync(3_010);
+    expect(typed.sort()).toEqual([['orch', 'answer: Q-39 → run (by you)'], ['orch', 'answer: Q-40 → yes (by you)'], ['w1', 'answer: Q-39 → run (by you)']]);
+    await queue.ask({ resume: id, source: orchestrator });
+    expect(collected).toEqual([`${id}:1:`]);
+  });
+
+  it('names the version and the reply with each line, so the same words on a new version are not a repeat', async () => {
+    const lines: Array<[string | undefined, string]> = [];
+    const collected: string[] = [];
+    const queue = queueWith({ takesEvents: () => true, answerCollected: key => collected.push(key), typeIntoTab: async (_panelId, text, _paneId, _staged, key) => { lines.push([key, text]); return 'delivered'; } });
+    const posted = await queue.ask({ question: ask('Q-41: merge?'), source: orchestrator, returnAfterMs: 0 });
+    const id = 'id' in posted ? posted.id : '';
+    const say = async (version: number) => {
+      queue.run({ type: 'answer', id, version, answer: { picks: [''], text: 'go ahead' } });
+      await vi.advanceTimersByTimeAsync(3_010);
+    };
+    await say(1);
+    void queue.update({ panelId: 'orch' }, id, { asked: 'go ahead', whatChanged: 'A check failed since.' }, 0);
+    await say(2);
+    expect(lines.map(([, text]) => text)).toEqual(['reply: Q-41 → "go ahead" (by you)', 'reply: Q-41 → "go ahead" (by you)']);
+    expect(lines[0][0]).toMatch(new RegExp(`^${id}:1:.+`, 'u'));
+    expect(lines[1][0]).toMatch(new RegExp(`^${id}:2:.+`, 'u'));
+    await queue.ask({ resume: id, source: orchestrator });
+    expect(collected).toEqual([`${id}:2:`]);
   });
 
   it("a relay call that ends lets go of the worker's card, which keeps waiting and still answers the worker", async () => {

@@ -8,6 +8,7 @@ import { useHotkey } from '../../hooks/useHotkey';
 import { usePanelStore } from '../../stores/panelStore';
 import { useSessionStore } from '../../stores/sessionStore';
 import { closeFind, getFindBar, getFindTarget, getFindTargets, openFind, refreshFind, stepFind } from './findController';
+import { CARD_PAGE_ATTRIBUTE, inLayout } from '../approvals/cardWebPages';
 import { isTypingTarget } from '../../utils/typingTarget';
 import { FIND_FRAME_ATTRIBUTE, FIND_WEBVIEW_ATTRIBUTE, guestId, markWebviewReady, prepareFindFrame } from './surfaceFind';
 
@@ -100,7 +101,11 @@ export function isFindRootShown<N extends LaidOut<N>>(element: N | null, hit: (x
   return element.contains(top) || top.contains(element);
 }
 
-const hitTest = (x: number, y: number): Element | null => document.elementFromPoint(x, y);
+/** What is drawn at a point, as part of the surface it belongs to. */
+export const hitTest = (x: number, y: number): Element | null => {
+  const top = document.elementFromPoint(x, y);
+  return top && inLayout(top);
+};
 
 function areaOf(root: Element | null): number {
   const rect = root?.getBoundingClientRect();
@@ -113,8 +118,9 @@ function targetsInnermostFirst() {
 
 function targetIdContaining(node: EventTarget | null): string | null {
   if (!(node instanceof Node)) return null;
+  const placed = inLayout(node);
   for (const { id, root } of targetsInnermostFirst()) {
-    if (root?.contains(node)) return id;
+    if (root?.contains(placed)) return id;
   }
   return null;
 }
@@ -132,7 +138,7 @@ function resolveFocusedFindPanelId(): string | null {
     ? activeElement
     : null;
   const id = resolveFindPanelId<Node>({
-    active,
+    active: active && inLayout(active),
     // Embedded pages keep their keys too. A terminal's own textarea counts as a field; the rest of .xterm never did.
     activeIsEditable: isTypingTarget(active, { frames: true, terminals: false }),
     // Monaco has its own find; the Files tree uses Cmd/Ctrl+F as its filter.
@@ -178,8 +184,9 @@ export function useFindHotkeys(): void {
       if (!(event.target instanceof Element) || !event.target.hasAttribute(FIND_WEBVIEW_ATTRIBUTE)) return;
       markWebviewReady(event.target);
       // Only a page inside a searchable surface gives Pane its find keys; any other keeps its own.
+      // A card's web page is one even if the person left before it loaded.
       const id = guestId(event.target);
-      if (id !== null && targetIdContaining(event.target)) void window.electronAPI?.invoke('browser-panel:set-pane-find', id);
+      if (id !== null && (targetIdContaining(event.target) || event.target.closest(`[${CARD_PAGE_ATTRIBUTE}]`))) void window.electronAPI?.invoke('browser-panel:set-pane-find', id);
     };
     const onWebviewLoaded = (event: Event) => {
       if (!(event.target instanceof Element) || !event.target.hasAttribute(FIND_WEBVIEW_ATTRIBUTE)) return;

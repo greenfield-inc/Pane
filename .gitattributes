@@ -15,6 +15,9 @@
 *.yml text eol=lf
 *.yaml text eol=lf
 
+# Captured terminal screens - always LF, as a terminal's rows are
+main/src/services/agentStatus/__fixtures__/screens/**/*.txt text eol=lf
+
 # Shell scripts - always LF
 *.sh text eol=lf
 

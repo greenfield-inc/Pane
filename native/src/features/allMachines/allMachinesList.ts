@@ -214,8 +214,9 @@ export function buildAllMachinesList(machines: readonly MachineFeed[], query: st
       recent.push({ ...base('session', session.id), type: 'session', session, paneCount, activeAt: timeOf(session.updatedAt) ?? 0, openedAt: timeOf(session.openedAt) });
     }
     // A machine that isn't online shows one row with its count, never cards you can't act on.
+    // One its agent has counts too: whether that agent stopped can't be read.
     if (machine.offlineSince !== undefined) {
-      const count = asked.filter(item => item.state === 'waiting' && !isWithAgent(item)).length + pending.length;
+      const count = asked.filter(item => item.state === 'waiting').length + pending.length;
       if (count > 0) offline.push({ key: machine.key, name: machine.name, waiting: count });
       continue;
     }

@@ -6,6 +6,7 @@ import { boundary, decodeOptionalBoundary } from '../../../../../shared/validati
 import { notifyApi } from '../../../stores/notifyStore';
 import { isTypingTarget } from '../../../utils/typingTarget';
 import { cn } from '../../../utils/cn';
+import { readCommentImage } from '../commentImages';
 import { hostItemId } from '../summaryPage';
 import { allImages, opensFull, placeOf, step, type ViewerImage } from './approvalImages';
 import { closeImageViewer, useImageViewerStore } from './imageViewerStore';
@@ -25,8 +26,9 @@ const pageImageSchema = boundary.union(
   boundary.object({ kind: boundary.literal('missing'), message: boundary.string }),
 );
 
-/** The original of a shrunk image, read from the machine holding the approval; never rejects. */
+/** The original of a shrunk image, or a comment's picture, read from the machine holding the approval; never rejects. */
 async function readOriginal(item: NotifyItem, image: ViewerImage): Promise<PageImageRead> {
+  if (image.original && 'file' in image.original) return readCommentImage(item, image.original.file);
   const read = notifyApi()?.read;
   if (!read || !image.original) return { kind: 'missing', message: 'This screen has no connection to read the original through.' };
   try {
@@ -58,6 +60,7 @@ export function ApprovalImageViewer({ item }: { item: NotifyItem }) {
   const open = useImageViewerStore((state) => state.open);
   const showing = open?.itemId === item.id ? open : null;
   if (!showing) return null;
+  if (showing.list) return <ImageViewer key={showing.tabKey} list={showing.list} start={showing} readOriginal={(image) => readOriginal(item, image)} onClose={closeImageViewer} />;
   return <ApprovalImages key={`${showing.tabKey}\0${showing.src.length}\0${showing.src.slice(-64)}`} item={item} tabKey={showing.tabKey} src={showing.src} />;
 }
 
@@ -79,6 +82,9 @@ function ApprovalImages({ item, tabKey, src }: { item: NotifyItem; tabKey: strin
   const loading = tabs.length === 0 || tabs.some((tab) => tab.images === undefined);
   return <ImageViewer list={list} start={{ tabKey, src }} loading={loading} readOriginal={(image) => readOriginal(item, image)} onClose={closeImageViewer} />;
 }
+
+/** A comment's pictures have no `src` of their own, so the tab tells them apart. */
+const keyOf = (image: ViewerImage) => `${image.tabKey}\0${image.src}`;
 
 interface ImageViewerProps {
   list: readonly ViewerImage[];
@@ -147,11 +153,12 @@ export function ImageViewer({ list, start, loading = false, readOriginal, onClos
 
   // A shrunk image: its original is asked for once, and shown when it comes.
   useEffect(() => {
-    if (!readOriginal || !image?.original || originals.has(image.src)) return;
-    setOriginals((map) => new Map(map).set(image.src, 'loading'));
-    void readOriginal(image).then((answer) => setOriginals((map) => new Map(map).set(image.src, answer)));
+    if (!readOriginal || !image?.original || originals.has(keyOf(image))) return;
+    setOriginals((map) => new Map(map).set(keyOf(image), 'loading'));
+    void readOriginal(image).then((answer) => setOriginals((map) => new Map(map).set(keyOf(image), answer)));
   }, [image, readOriginal, originals]);
-  const original = image ? originals.get(image.src) : undefined;
+  const original = image ? originals.get(keyOf(image)) : undefined;
+  const missing = original && original !== 'loading' && original.kind === 'missing' ? original.message : undefined;
   const shown = original && original !== 'loading' && original.kind === 'image' ? original.dataUrl : image?.src;
   const reduced = Boolean(image?.original) && !(original && original !== 'loading' && original.kind === 'image');
 
@@ -164,7 +171,7 @@ export function ImageViewer({ list, start, loading = false, readOriginal, onClos
   };
 
   const position = list.length > 0 ? `${index + 1} / ${list.length}` : '1 / 1';
-  const caption = image ? [image.caption, image.tab].filter(Boolean).join(' · ') : '';
+  const caption = image ? [...new Set([image.caption, image.tab])].filter(Boolean).join(' · ') : '';
   return (
     <div ref={rootRef} role="dialog" aria-modal="true" aria-label="Image viewer" tabIndex={-1}
       className="absolute inset-0 z-50 flex min-h-0 flex-col bg-bg-primary outline-none" data-testid="approval-image-viewer" data-mode={mode} data-index={index} data-total={list.length}>
@@ -179,9 +186,9 @@ export function ImageViewer({ list, start, loading = false, readOriginal, onClos
           <ChevronRight className="h-4 w-4" aria-hidden="true" />
         </button>
         <span className="min-w-0 flex-1 truncate text-text-primary" data-testid="approval-image-caption">{caption}</span>
-        {reduced && (
+        {reduced && (image?.src || !missing) && (
           <span className="shrink-0 rounded bg-surface-tertiary px-1.5 py-px text-[11.5px] text-text-secondary" data-testid="approval-image-reduced"
-            title={original && original !== 'loading' && original.kind === 'missing' ? original.message : 'Getting the original'}>
+            title={missing ?? 'Getting the original'}>
             {original === 'loading' || original === undefined ? 'Getting the original…' : 'Reduced to send'}
           </span>
         )}
@@ -202,6 +209,7 @@ export function ImageViewer({ list, start, loading = false, readOriginal, onClos
           if (event.target instanceof HTMLImageElement) toggle();
           else if (mode === 'fit') onClose();
         }} data-testid="approval-image-stage">
+        {!shown && missing && <p className="flex h-full items-center justify-center p-4 text-[13px] text-text-secondary" role="status">{missing}</p>}
         {shown && (mode === 'fit' ? (
           <div className="flex h-full w-full items-center justify-center p-4">
             <img src={shown} alt={image?.caption ?? ''} onLoad={onLoad} draggable={false}

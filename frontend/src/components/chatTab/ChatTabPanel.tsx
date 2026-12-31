@@ -4,7 +4,7 @@ import {
   AssistantRuntimeProvider, ComposerPrimitive, ThreadPrimitive, type ThreadMessage,
   useAuiState, useExternalStoreRuntime, useThreadViewport, useThreadViewportStore,
 } from '@assistant-ui/react';
-import { ArrowDown, ArrowRightToLine, ArrowUp, Eraser, ListPlus, Paperclip, Square } from 'lucide-react';
+import { ArrowDown, ArrowRightToLine, ArrowUp, ListPlus, Paperclip, Square } from 'lucide-react';
 import type { AgentChatPermission, AgentChatReceipt } from '../../../../shared/types/agentChat';
 import type { ChatTabClient, ChatTabSend } from '../../../../shared/types/chatTab';
 import { chatTurns, messageTime, steeredMessageId, waitingToolIds, workerNotes, workingAgents, type ChatWorkerLine, type WorkingAgent } from '../../../../shared/chatTabPresentation';
@@ -20,6 +20,7 @@ import { ChatPermissionCard } from './ChatPermissionCard';
 import { editGeneration, messageEdit, type MessageEdit } from '../../../../shared/chatTabEdit';
 import { EditMessageDialog } from './EditMessageDialog';
 import { ChatTurnView, WorkerNoteLine, type ChatTurnActions } from './ChatTurns';
+import { readCommentImage } from '../approvals/commentImages';
 import { ImageViewer } from '../approvals/imageViewer/ApprovalImageViewer';
 import type { ViewerImage } from '../approvals/imageViewer/approvalImages';
 import { ChatBlocksContext, type ChatPhoto, type ChatRendering } from './chatRendering';
@@ -46,13 +47,11 @@ import { AttachmentAlert, ComposerAttachments } from '../agentChat/ComposerAttac
 import { useAttachmentInput } from '../agentChat/useAttachmentInput';
 import { ComposerTooltip } from '../agentChat/ComposerTooltip';
 import type { UploadProgress } from '../../../../shared/chunkedUpload';
-import { ChatCopyButton } from './ChatCopyButton';
 import { attachAgain, clearSentMessage, draftAttachments, keptDrafts, returnSentAttachments, sentMessages, shownComposers } from './chatDrafts';
 import type { DraftPlace } from './keptDrafts';
 import { useDraftFill, useKeptDraft } from './useKeptDraft';
 import { useChatAgents } from '../../stores/chatAgentsStore';
 import { chatAgentLabel } from '../../../../shared/chatAgentMenu';
-import { conversationMarkdown } from '../../../../shared/chatTabMarkdown';
 import { FindBar } from '../find/FindBar';
 import { useSurfaceFind } from '../find/surfaceFind';
 import { useFindBarOpen } from '../find/findController';
@@ -65,11 +64,15 @@ import { AgentMessagesContext, useAgentMessageRecords, useAgentMessagesView } fr
 import { routedTexts, sentMessagesByTurn } from '../../../../shared/agentMessagePresentation';
 import { approvalsTypedInto } from '../../../../shared/notifyTabLines';
 import { selectNotifyItems, useNotifyStore } from '../../stores/notifyStore';
+import type { NotifyItem } from '../../../../shared/types/notify';
 import '../agentChat/agentChat.css';
 import './chatTab.css';
 import { noteSendConfirmed, useControllerTarget } from '../../controller/controllerTargets';
 import { isImeComposing } from '../../utils/ime';
 import { reportActionFailure } from '../../stores/errorStore';
+import { startAccountSignIn } from '../../stores/accountsStore';
+import { useCommittedRef } from '../../hooks/useCommittedRef';
+import type { AccountId } from '../../../../shared/types/agentAccounts';
 
 const megabytes = (bytes: number) => `${Math.round(bytes / (1024 * 1024))} MB`;
 
@@ -113,9 +116,10 @@ function ScrollToLatest({ viewer, hasNewer, follow }: { viewer: ChatTabViewer; h
 /**
  * The dock (cards, input, status row) floats over the conversation, which shows through the
  * gaps around it (T-137). The conversation pads its end by the dock's height so its last line
- * scrolls fully above it, and the input may grow to 40% of the chat's height.
+ * scrolls fully above it, and the input may grow to 40% of the chat's height. A chat at its end
+ * stays there when the dock grows.
  */
-function useDockSize(rootRef: RefObject<HTMLElement | null>, footerRef: RefObject<HTMLElement | null>) {
+function useDockSize(rootRef: RefObject<HTMLElement | null>, footerRef: RefObject<HTMLElement | null>, viewportRef: RefObject<HTMLElement | null>) {
   const [phone, setPhone] = useState(false);
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -127,7 +131,10 @@ function useDockSize(rootRef: RefObject<HTMLElement | null>, footerRef: RefObjec
     const observer = new ResizeObserver(entries => {
       for (const entry of entries) {
         const dock = entry.target === footer;
+        const viewport = viewportRef.current;
+        const atEnd = dock && viewport !== null && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 4;
         root.style.setProperty(dock ? '--chat-dock-height' : '--chat-height', `${entry.borderBoxSize[0].blockSize}px`);
+        if (atEnd) viewport.scrollTop = viewport.scrollHeight;
         // Measure the footer because switching layouts changes the row's own width (D-118).
         if (dock) setPhone(entry.contentRect.width < 480);
       }
@@ -135,7 +142,7 @@ function useDockSize(rootRef: RefObject<HTMLElement | null>, footerRef: RefObjec
     observer.observe(root);
     observer.observe(footer, { box: 'border-box' });
     return () => observer.disconnect();
-  }, [rootRef, footerRef]);
+  }, [rootRef, footerRef, viewportRef]);
   return phone;
 }
 
@@ -319,7 +326,7 @@ export interface ChatTabPanelProps {
    * of `workers`.
    */
   working?: readonly WorkingAgent[];
-  /** The agent's photo beside its replies, or with its name at the top of a narrow chat (T-63 round 5). */
+  /** The agent's photo beside its replies (T-63 round 5). */
   photo?: ChatPhoto;
   /**
    * Shown read-only from another machine (T-116 PR 6): nothing here acts on the chat. The message
@@ -399,7 +406,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   // ⌘F searches the whole loaded conversation and the cards docked under it (approvals, questions).
   const findRootRef = useRef<HTMLDivElement>(null);
   const footerRef = useRef<HTMLDivElement>(null);
-  const phone = useDockSize(findRootRef, footerRef);
+  const phone = useDockSize(findRootRef, footerRef, viewportRef);
   useSurfaceFind(panelId, findRootRef);
   const { record: recordAnchor, recordImmediate } = useWindowAnchor(viewportRef, snapshot.transcript?.start, messages.length, !!snapshot.hasNewer);
   const onViewportScroll = () => {
@@ -469,6 +476,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   // Reading a chat starts no agent for a read-only viewer, so one nobody opened has no transcript to wait for.
   const notRunning = readOnly && !snapshot.transcript && !view?.problem && (view?.status === 'idle' || view?.status === 'stopped');
   const agentName = view ? chatAgentLabel(catalog, view.agent) : 'the agent';
+  const blocks = useMemo<ChatRendering>(() => ({ ...rendering, agent: agentName }), [rendering, agentName]);
   const commands = useMemo(() => menuCommands(view?.commands ?? [], clearable), [view?.commands, clearable]);
   // The same set while the names stay the same, so a published view does not re-render every message.
   const skillsRef = useRef<{ key: string; set: ReadonlySet<string> }>({ key: '', set: new Set() });
@@ -772,15 +780,18 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     setBusy(true);
     try { await operation(); viewer.setError(undefined); } catch (error) { viewer.setError(ipcErrorMessage(error, 'Pane did not say why.')); } finally { setBusy(false); }
   };
-  /** The whole conversation, not only the window on screen. */
-  const copyConversation = async () => {
-    try {
-      return conversationMarkdown(chatTurns(await viewer.allMessages(), { running: working }), agentName);
-    } catch (error) {
-      viewer.setError(`Could not copy the conversation: ${ipcErrorMessage(error, 'Pane did not say why.')}`);
-      throw error;
-    }
-  };
+  // A chat whose account was signed in starts again by itself. One of another computer's has its account there, so it signs in in its own terminal.
+  const canRestart = !readOnly && !(stoppedNotice && stopped);
+  const [signInAccount, setSignInAccount] = useState<AccountId>();
+  const signedOut = view?.problem?.code === 'signed-out';
+  useEffect(() => {
+    if (!signedOut) return;
+    let current = true;
+    void window.electronAPI?.accounts?.forTab?.(panelId).then(answer => { if (current) setSignInAccount(answer.data?.id); }, () => undefined);
+    return () => { current = false; setSignInAccount(undefined); };
+  }, [signedOut, panelId]);
+  const restartSignedIn = useCommittedRef(() => { if (canRestart && connected) void act(() => client.restart(panelId)); });
+  useEffect(() => signInAccount && window.electronAPI?.events?.onAccountsChanged?.(() => restartSignedIn.current()), [signInAccount, restartSignedIn]);
   const configure = (id: string, value: string) => void act(() => client.configure(panelId, id, value));
   const answerPermission = (permission: AgentChatPermission, optionId: string) => void act(() => client.permission(panelId, permission.id, optionId));
   const clearConversation = () => {
@@ -841,13 +852,15 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     setText: text => { viewer.setDraft(text); runtime.thread.composer.setText(text); },
     runPaneCommand: openPicker, sessions: clearable && !!view, hostId: machine?.id, draftOwner: viewer,
   });
-  const [viewing, setViewing] = useState<{ images: ViewerImage[]; at: number }>();
+  const [viewing, setViewing] = useState<{ images: ViewerImage[]; at: number; item?: NotifyItem }>();
+  const viewingItem = viewing?.item;
   const [editing, setEditing] = useState<MessageEdit>();
   const editable = !disabled && !busy && client.editMessage ? editGeneration(view, snapshot.transcript?.generation) : undefined;
   const turnActions = useMemo<ChatTurnActions>(() => ({
     ...actions,
     onEditMessage: editable === undefined ? undefined : message => setEditing(messageEdit(message, editable)),
     onOpenPicture: (pictures, at) => setViewing({ images: pictures.map(({ src }, index) => ({ src, caption: 'Attached to your message', tab: '', tabKey: String(index) })), at }),
+    onOpenCommentImages: (item, images, at) => setViewing({ item, images, at }),
   }), [actions, editable]);
   const menuOpen = !!composerMenu.menu;
   const composer = runtime.thread.composer;
@@ -891,7 +904,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   return <AssistantRuntimeProvider runtime={runtime}>
     <ThreadPrimitive.Root ref={findRootRef} className="agent-chat chat-tab relative flex h-full min-h-0 flex-col" data-photo={photo ? "" : undefined} data-status={view?.status ?? 'starting'} data-link-pane={rendering.paneId} {...upload.dragProps}>
       <FindBar panelId={panelId} />
-      {viewing && <ImageViewer list={viewing.images} start={viewing.images[viewing.at]} onClose={() => setViewing(undefined)} />}
+      {viewing && <ImageViewer list={viewing.images} start={viewing.images[viewing.at]} readOriginal={viewingItem && (({ tabKey }) => readCommentImage(viewingItem, tabKey))} onClose={() => setViewing(undefined)} />}
       {upload.dragging && <div className="chat-drop" aria-hidden>
         <div className="chat-drop-card">
           <Paperclip className="chat-drop-icon" />
@@ -902,9 +915,9 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
         </div>
       </div>}
       {view?.problem && stoppedNotice && stopped && !view.problem.action ? stoppedNotice : view?.problem && <ChatProblem problem={view.problem} agent={agentName} busy={busy || !connected || readOnly}
-        restart={!readOnly && !(stoppedNotice && stopped)}
+        restart={canRestart} signsInHere={signInAccount !== undefined}
         onRestart={() => void act(() => client.restart(panelId))}
-        onSignIn={() => void act(() => client.signIn(panelId))}
+        onSignIn={() => { if (signInAccount) startAccountSignIn(signInAccount); else void act(() => client.signIn(panelId)); }}
         onInstall={url => void reportActionFailure('Could not open the link', window.electronAPI?.openExternal(url))}
         onReloadProfile={onReloadProfile ? () => void act(onReloadProfile) : undefined} />}
       {view?.banner && <ChatSwitchBanner banner={view.banner} busy={busy || !connected || readOnly}
@@ -921,14 +934,6 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
         upload.dismiss();
         keptDrafts?.dismissMissing(viewer);
       }} />
-      {turns.length > 0 && <div className="chat-header-bar">
-        {/* A narrow chat has no room beside its replies: the photo and name sit here instead (chatTab.css). */}
-        {photo?.current && <div className="chat-header-who" data-testid="chat-header-who">{photo.avatar(photo.current, 22)}{photo.heading}</div>}
-        {clearable && <button type="button" className="needs-full-access chat-copy chat-copy-all" disabled={disabled} title="Start a fresh conversation in this tab (/clear)" onClick={requestClear}>
-          <Eraser className="h-3.5 w-3.5" aria-hidden /><span>Clear</span>
-        </button>}
-        <ChatCopyButton label="Copy conversation" className="chat-copy chat-copy-all" showLabel text={copyConversation} />
-      </div>}
       <ThreadPrimitive.Viewport ref={viewportRef} onScroll={onViewportScroll} aria-label="Conversation messages" role="region" className="chat-viewport" scrollToBottomOnRunStart={false} scrollToBottomOnInitialize={!turnWindow.restoredAway} autoScroll={!snapshot.hasNewer && !paged}>
         <div className="chat-column">
           {(snapshot.transcript?.start ?? 0) > 0 && earlierNote && <p role="status" className="chat-notice self-center" data-testid="chat-earlier-note">{earlierNote}</p>}
@@ -942,7 +947,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           )}
           {!snapshot.transcript && !view?.problem && (view?.status === 'starting' || !view) && <p role="status" className="chat-notice">Starting {agentName}…</p>}
           <SkeletonSwap loading={!snapshot.transcript && !view?.problem && !!view && view.status !== 'starting' && !notRunning} skeleton={<TurnsSkeleton />}>
-            <ChatBlocksContext.Provider value={rendering}><ChatReferencesContext.Provider value={references}><AgentMessagesContext.Provider value={agentMessages}>
+            <ChatBlocksContext.Provider value={blocks}><ChatReferencesContext.Provider value={references}><AgentMessagesContext.Provider value={agentMessages}>
               {turns.length > 0 && <div ref={attachList} className="chat-turns">
                 {turnWindow.before > 0 && <div key="before" aria-hidden style={{ height: turnWindow.before }} />}
                 {turns.slice(turnWindow.range.start, turnWindow.range.end).map((turn, offset) => {
@@ -979,7 +984,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           <button type="button" className="chat-button chat-button-outline" onClick={() => setConfirmClear(false)}>Cancel</button>
           <button type="button" className="chat-button chat-button-primary" disabled={disabled} onClick={clearConversation}>Clear</button>
         </dialog>}
-        <ChatQueue queue={view?.queue ?? []} working={working} steers={view?.sendNowSteers} disabled={disabled} label={rendering.queued}
+        <ChatQueue queue={view?.queue ?? []} working={working} steers={view?.sendNowSteers} disabled={disabled} agent={agentName} label={rendering.queued}
           onRemove={operationId => void act(() => client.unqueue(panelId, operationId))}
           onSendNow={operationId => void act(() => client.sendNow(panelId, operationId))}
           onEdit={editQueued} />

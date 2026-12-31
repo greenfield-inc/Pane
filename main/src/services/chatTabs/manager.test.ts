@@ -124,6 +124,20 @@ describe('chat tab manager', () => {
     expect(manager.view('p1').promptSuggestion).toBeUndefined();
   });
 
+  it('never offers one of the lines Pane types as the person\'s next message', async () => {
+    const { manager, store, directory } = harness();
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    const offered = async (operationId: string, text: string) => {
+      manager.send('p1', { operationId, text: `suggest say ${text}` });
+      await expect.poll(() => manager.receipt('p1', operationId)?.state).toBe('completed');
+      return manager.view('p1').promptSuggestion;
+    };
+    const typed = ['[From Pane] New events: run runpane next', '[From Pane, To-dos] T-1 is yours.', 'answer: Q-4 → Yes (by you)', 'reply: M-12 → "Yes." (from Billing)'];
+    for (const [index, text] of typed.entries()) expect(await offered(`pane-${index}`, text), text).toBeUndefined();
+    expect(await offered('person', 'answer the open question')).toBe('answer the open question');
+  });
+
   it('hides predictions live and turns off both adapter generators on the next launch', async () => {
     const { manager, store, directory, states } = harness();
     store.add('p1', newTab(directory));
@@ -641,6 +655,18 @@ describe('chat tab manager', () => {
     expect(manager.agentChoices()).not.toHaveProperty('codex');
   });
 
+  it('still lists them after Pane restarts, before any chat is opened', { timeout: 30_000 }, async () => {
+    const { manager, store, directory } = harness();
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    manager.send('p1', { operationId: 'a', text: 'hello' });
+    await expect.poll(() => readdirSync(path.join(directory, 'spool'), { recursive: true }).some(file => String(file).endsWith('recent.json')), { timeout: 10_000 }).toBe(true);
+    await manager.stopAll();
+    const restarted = harness(store, {}, directory, { savedTabs: () => ['gone', 'p1'] }).manager;
+    expect(restarted.agentChoices().claude?.model?.options.map(option => option.value)).toEqual(['default', 'fast']);
+    expect(restarted.isRunning('p1')).toBe(false);
+  });
+
   it('stops a tab created with a setting its agent does not offer, with the opening message unsent (#1828)', async () => {
     const { manager, store, directory } = harness();
     store.add('p1', { ...newTab(directory), initialInput: 'hello', initialChoices: { model: 'opus-9' } });
@@ -681,14 +707,32 @@ describe('chat tab manager', () => {
   });
 
   it('explains a signed-out agent and does not retry by itself', async () => {
-    const { manager, store, directory } = harness(new MemoryStore(), { SCRIPTED_AGENT_SIGNED_OUT: '1' });
+    const { manager, store, directory, sent } = harness(new MemoryStore(), { SCRIPTED_AGENT_SIGNED_OUT: '1' });
     store.add('p1', newTab(directory));
     await expect(manager.ensure('p1')).rejects.toBeDefined();
     const view = manager.view('p1');
+    // The sidebar tells this from a question by the reason, live and in the snapshot a new window reads.
+    expect(sent.filter(entry => entry.channel === 'panel:agentStatus').at(-1)?.payload).toMatchObject({ state: 'blocked', couldNotStart: view.problem?.message });
+    expect(manager.startProblem('p1')).toBe(view.problem?.message);
     expect(view.status).toBe('stopped');
     expect(view.problem).toMatchObject({ code: 'signed-out', action: 'sign-in' });
     expect(view.problem?.next).toMatch(/claude auth login/);
     expect(manager.isRunning('p1')).toBe(false);
+  });
+
+  it('offers no sign-in tab for an added account, whether it is refused before the start or by the agent', async () => {
+    const agent = harness(new MemoryStore(), { SCRIPTED_AGENT_SIGNED_OUT: '1' });
+    const resolve = agent.launcher.resolve;
+    agent.launcher.resolve = async (...input) => ({ ...await resolve(...input), addedAccount: true });
+    const refused = harness();
+    refused.launcher.resolve = async () => { throw new PaneError('ACCOUNT_SIGNED_OUT', 'The account isn\'t signed in.', 'Sign in.'); };
+    for (const { manager, store, directory } of [agent, refused]) {
+      store.add('p1', newTab(directory));
+      await expect(manager.ensure('p1')).rejects.toBeDefined();
+      const problem = manager.view('p1').problem;
+      expect(problem).toMatchObject({ code: 'signed-out', next: expect.stringContaining('Settings > Accounts') });
+      expect(problem?.action).toBeUndefined();
+    }
   });
 
   it('turns a missing agent into the not-installed state', async () => {

@@ -4,6 +4,7 @@ import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { canClose } from '@shared/approvalReceipts';
+import { noAnswerYet } from '@shared/approvalStatus';
 
 import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
 import { checkingWaiting, feedsAnswered, missedWaiting, type WaitingRow } from '@/features/allMachines/allMachinesList';
@@ -40,7 +41,7 @@ const SCROLL_KEY = 'approvals';
 type Tab = 'waiting' | 'agent' | 'answered';
 
 /**
- * Approvals, from Home's button: what waits on you in the chosen sort, what an agent is reading,
+ * Approvals, from Home's button: what waits on you in the chosen sort, what agents have your comment on,
  * and what was answered today. Every machine's on All machines, else the one the phone is on.
  * Panes waiting in their terminal (D-81) and permission requests wait here too. While it shows,
  * nothing here counts as new.
@@ -111,7 +112,6 @@ export function ApprovalsScreen() {
         <WaitingApprovalRow
           {...shared(row, index, rows)}
           item={row.item}
-          at={row.at}
           fresh={fresh}
           origin={origin}
           machine={here ? null : machine?.profile ?? null}
@@ -181,7 +181,7 @@ export function ApprovalsScreen() {
       <View testID="approvals-with-agent" style={styles.first}>
         <Card rows={tabs.agents} keyOf={row => row.key} render={(row, index) => (row.type === 'question' ? <WithAgentRow {...shared(row, index, tabs.agents)} item={row.item} /> : null)} />
       </View>
-    ) : <Empty testID="approvals-agent-empty" title="Nothing with an agent" message="When you reply in your own words, it waits here while the agent reads it." />,
+    ) : <Empty testID="approvals-agent-empty" title="Nothing with an agent" message="When you comment on an approval, it waits here until the agent replies." />,
     answered: tabs.done.length > 0 ? (
       <View testID="approvals-done" style={styles.first}>
         <Card rows={tabs.done} keyOf={row => row.key} render={(row, index) => (row.type === 'question' ? <DoneRow {...shared(row, index, tabs.done)} item={row.item} at={row.at} /> : null)} />
@@ -210,7 +210,7 @@ export function ApprovalsScreen() {
         onSelect={setTab}
         items={[
           { id: 'waiting', title: 'Waiting', count: tabs.waiting.filter(row => row.waiting).length + inTerminal.length, alert: true },
-          { id: 'agent', title: 'With agents', count: tabs.agents.length, counts: tabs.agents.length === 1 ? 'approval' : 'approvals' },
+          { id: 'agent', title: 'With agents', count: tabs.agents.length, late: tabs.agents.some(row => row.type === 'question' && noAnswerYet(row.item, now)), counts: tabs.agents.length === 1 ? 'approval' : 'approvals' },
           { id: 'answered', title: 'Done today', count: tabs.done.length, counts: tabs.done.length === 1 ? 'approval' : 'approvals' },
         ]}
       />

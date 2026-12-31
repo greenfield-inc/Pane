@@ -294,6 +294,7 @@ describe('the Done today group', () => {
   it('shows its receipt before its question on the row', () => {
     expect(questionDetail(closed)).toBe('Closed by Autopilot: stale · Question closed');
     expect(questionDetail(item('byYou', 1, { state: 'answered', answerSummary: 'Approved' }))).toBe('Approved · Question byYou');
+    expect(questionDetail(item('sent', 1, { state: 'sent', answerSummary: '/home/mara/.pane/files/pane-1_1766850000000_ab12cd/photo.png' }))).toBe('Sent: photo.png');
   });
 
   it('labels a card by what happened to it', () => {
@@ -416,6 +417,16 @@ describe('Waiting on you and With the agent (P7)', () => {
     expect(waitingCounts(entries).total).toBe(3);
     expect(itemEntry(reading, 'mac')).toMatchObject({ waiting: false, withAgent: true });
     expect(itemEntry(plain, 'mac').withAgent).toBeUndefined();
+  });
+
+  it('counts a commented approval only once it is the person\'s again', () => {
+    const talk: NotifyItem['talk'] = [{ id: 't1', text: 'Why?', at: Date.now(), state: 'delivered' }];
+    const commented = item('commented', 1_000, { ui: 'options', takesComments: true, talk, talkStatus: { kind: 'working' } });
+    const counted = (entry: NotifyItem) => waitingCounts([itemEntry(entry, 'mac')]).total;
+    expect(counted(commented)).toBe(0);
+    for (const kind of ['stopped', 'limit', 'prompt'] as const) expect(counted({ ...commented, talkStatus: { kind } })).toBe(1);
+    expect(counted({ ...commented, talk: [{ ...talk[0], ended: 'silent' }] })).toBe(1);
+    expect(counted({ ...commented, readyAgain: 2 })).toBe(1);
   });
 
   it('keeps each list\'s sort: By project groups With the agent the same way', () => {

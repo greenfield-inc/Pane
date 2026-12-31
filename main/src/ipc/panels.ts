@@ -551,7 +551,7 @@ const DAEMON_PANEL_CHANNELS = [
   'terminal:upload-exists',
 ] as const;
 
-const clientOptions = boundary.object({ chatTabs: boundary.optional(boundary.boolean), chatAgents: boundary.optional(boundary.boolean) });
+const clientOptions = boundary.object({ chatTabs: boundary.optional(boundary.boolean), chatAgents: boundary.optional(boundary.boolean), computerTabs: boundary.optional(boundary.boolean) });
 
 /**
  * Whether a client can show a chat tab running `agent`. Phone apps released before chat tabs
@@ -565,9 +565,14 @@ export function clientShowsChatTab(options: PaneCommandValue | undefined, agent:
   return decoded?.chatTabs === true && (decoded.chatAgents === true || agentConfig(agent)?.chat?.legacyClients === true);
 }
 
-/** A Pane's tabs as `panels:list` gives them to this client: chat tabs only when it can show them. */
+/**
+ * A Pane's tabs as `panels:list` gives them to this client: chat tabs only when it can show them, and another
+ * computer's screen only when it says so (`{ computerTabs: true }`), since released phone apps crash on that kind.
+ */
 export function panelsForClient(sessionId: string, options: PaneCommandValue | undefined): ToolPanel[] {
-  return panelManager.getPanelsForSession(sessionId).filter(panel => panel.type !== 'chat' || clientShowsChatTab(options, decodeChatPanelState(panel.state.customState)?.agent ?? ''));
+  const showsComputers = decodeOptionalBoundary(options, clientOptions)?.computerTabs === true;
+  return panelManager.getPanelsForSession(sessionId).filter(panel => (panel.type !== 'computer' || showsComputers)
+    && (panel.type !== 'chat' || clientShowsChatTab(options, decodeChatPanelState(panel.state.customState)?.agent ?? '')));
 }
 
 /** The host's last-used tab layout of a Pane, or null when it has none or it is unreadable. */
@@ -680,7 +685,8 @@ export function registerPanelHandlers(
     for (const sessionId of sessionIds) {
       for (const panel of panelManager.getPanelsForSession(sessionId)) {
         if (panel.type === 'chat') {
-          statuses.push({ panelId: panel.id, sessionId, state: getChatTabManager().agentState(panel.id), reason: null });
+          const couldNotStart = getChatTabManager().startProblem(panel.id);
+          statuses.push({ panelId: panel.id, sessionId, state: getChatTabManager().agentState(panel.id), reason: null, ...(couldNotStart !== undefined && { couldNotStart }) });
           continue;
         }
         if (panel.type !== 'terminal') continue;

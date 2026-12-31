@@ -75,8 +75,8 @@ function mod(platform: TerminalPlatform): Mods {
 }
 
 const interception = {
-  mac: buildInterceptionSets({ keyPlatform: 'mac' }),
-  other: buildInterceptionSets({ keyPlatform: 'other' }),
+  mac: buildInterceptionSets({ keyPlatform: 'mac', sessionGroupsEnabled: true }),
+  other: buildInterceptionSets({ keyPlatform: 'other', sessionGroupsEnabled: true }),
 };
 
 /**
@@ -105,7 +105,7 @@ function context(
     ...rest,
     pane: {
       commandEnabled: Boolean(chord) && (sets.bound.has(chord) || sets.sequences.has(chord) || sets.tuiReleasable.has(chord)),
-      releasableFromTui: sets.tuiReleasable.has(chord),
+      releasableFromTui: (rest.isCliPanel ? sets.agentReleasable : sets.tuiReleasable).has(chord),
       sequencePending: false,
       ...pane,
     },
@@ -128,6 +128,17 @@ const terminal = (action: string) => ({ owner: 'terminal', action });
 const plainShell = { isTuiActive: false, isCliPanel: false };
 const agentTui = { isTuiActive: true, isCliPanel: true };
 const otherTui = { isTuiActive: true, isCliPanel: false };
+
+describe('Session Group keys', () => {
+  it.each(PLATFORMS)('%s: a shell and an agent give them up, any other full-screen program keeps them', platform => {
+    const event = press('Digit6', platform === 'mac' ? { ctrl: true } : { alt: true });
+    expect(decide(event, platform, plainShell)).toEqual(PANE);
+    expect(decide(event, platform, agentTui)).toEqual(PANE);
+    expect(decide(event, platform, otherTui)).toEqual(PROGRAM);
+    // No group at that place: its command is off, so the shell gets the key.
+    expect(decide(event, platform, { ...plainShell, pane: { commandEnabled: false } })).toEqual(PROGRAM);
+  });
+});
 
 describe('terminal actions on every platform and layout', () => {
   const cases = PLATFORMS.flatMap(platform => LAYOUT_NAMES.map(layout => ({ platform, layout })));

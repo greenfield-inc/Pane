@@ -334,7 +334,7 @@ it.each([
     return { success: true, data: popup };
   });
   const workspace = view === 'worktree' ? <SessionView /> : (
-    <SessionWorkspacePanels agentPanel={tab('first')} agentPanelIds={['first']}
+    <SessionWorkspacePanels session={{ id: 'session', name: 'Session' }} agentPanel={tab('first')} agentPanelIds={['first']}
       overviewContent={() => null} changesContent={null} todosContent={null} />
   );
   await act(async () => root.render(<ThemeProvider>{workspace}<BrowserPanel panel={tab('source')} isActive={false} /></ThemeProvider>));
@@ -344,7 +344,8 @@ it.each([
     }));
   });
   if (first === 'response') act(() => created(popup));
-  expect(groups().map(group => group.panelIds)).toEqual([['first', 'chosen'], ['source', 'popup']]);
+  // A Session keeps its chat alone on the left.
+  expect(groups().map(group => group.panelIds)).toEqual(view === 'worktree' ? [['first', 'chosen'], ['source', 'popup']] : [['first'], ['source', 'chosen', 'popup']]);
   expect(groups()[1].activePanelId).toBe('popup');
   expect(usePanelStore.getState().activePanels.s).toBe('popup');
   await act(async () => requestBrowserNavigation({ sessionId: 's', panelId: 'source', url: 'https://example.org' }));

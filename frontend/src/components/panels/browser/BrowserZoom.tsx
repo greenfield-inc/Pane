@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useEffect, useRef, type FocusEvent } from 'react';
 import { ZoomIn, ZoomOut } from 'lucide-react';
 import { BROWSER_PAGE_ZOOM_KEY_CHANNEL } from '../../../../../shared/types/browser';
 import { BROWSER_ZOOM_MAX, type ZoomStep } from '../../../../../shared/utils/zoomSteps';
@@ -7,7 +7,7 @@ import { cn } from '../../../utils/cn';
 const BUTTON = 'flex-shrink-0 rounded p-1 transition-colors hover:bg-surface-hover aria-disabled:cursor-not-allowed aria-disabled:opacity-30 aria-disabled:hover:bg-transparent';
 
 /**
- * Zoom out, the page's zoom (click for 100%) and zoom in, on a browser tab's toolbar.
+ * Zoom out, the page's zoom (click for 100%) and zoom in, in a browser tab's … menu.
  * `unavailable` says why the page can't zoom now; empty while there is no page to say it of.
  * The buttons use aria-disabled: a disabled button drops the focus the zoom keys follow.
  */
@@ -36,38 +36,36 @@ export function BrowserZoomControls({ zoom, onZoom, unavailable }: { zoom: numbe
 }
 
 /**
- * The zoom keys while focus is in this tab but not in its page (the toolbar, find, a streamed
- * page). Main takes the keys before this window sees them, so the tab tells main when it has focus,
- * and main sends the zoom back here instead of zooming the window.
+ * The zoom keys while focus is in this tab but not in its page (the bar and its menus, find, a
+ * streamed page). Main takes the keys before this window sees them, so the tab tells main when it has
+ * focus, and main sends the zoom back here instead of zooming the window. The tab's root takes the
+ * returned handlers: React's focus events also reach it from the bar's menus, drawn outside it.
  */
-export function useBrowserZoomKeys(root: RefObject<HTMLElement | null>, panelId: string, onZoom: (step: ZoomStep) => void): void {
+export function useBrowserZoomKeys(panelId: string, onZoom: (step: ZoomStep) => void) {
   const zoomRef = useRef(onZoom);
   useEffect(() => { zoomRef.current = onZoom; });
+  const focused = useRef(false);
+  const report = (now: boolean) => {
+    if (focused.current === now) return;
+    focused.current = now;
+    void window.electronAPI?.invoke('browser-panel:set-focused', panelId, now);
+  };
   useEffect(() => {
-    const element = root.current;
-    if (!element) return;
-    let focused = false;
-    const report = (now: boolean) => {
-      if (focused === now) return;
-      focused = now;
-      void window.electronAPI?.invoke('browser-panel:set-focused', panelId, now);
-    };
-    const onFocusIn = () => report(true);
-    const onFocusOut = (event: FocusEvent) => report(event.relatedTarget instanceof Node && element.contains(event.relatedTarget));
     const onKey = (event: Event) => {
       // SAFETY: preload dispatches this event with main's payload.
       const detail = (event as CustomEvent<{ panelId: string; step: ZoomStep }>).detail;
       if (detail.panelId === panelId) zoomRef.current(detail.step);
     };
-    element.addEventListener('focusin', onFocusIn);
-    element.addEventListener('focusout', onFocusOut);
     window.addEventListener(BROWSER_PAGE_ZOOM_KEY_CHANNEL, onKey);
-    if (element.contains(document.activeElement)) report(true);
     return () => {
-      element.removeEventListener('focusin', onFocusIn);
-      element.removeEventListener('focusout', onFocusOut);
       window.removeEventListener(BROWSER_PAGE_ZOOM_KEY_CHANNEL, onKey);
-      report(false);
+      if (!focused.current) return;
+      focused.current = false;
+      void window.electronAPI?.invoke('browser-panel:set-focused', panelId, false);
     };
-  }, [root, panelId]);
+  }, [panelId]);
+  return {
+    onFocus: () => report(true),
+    onBlur: (event: FocusEvent<HTMLElement>) => report(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)),
+  };
 }

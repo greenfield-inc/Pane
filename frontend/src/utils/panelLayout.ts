@@ -90,17 +90,16 @@ export function findGroupContainingPanel(root: PanelLayoutNode, panelId: string)
   return null;
 }
 
-/** A popup follows its opener even if its creation event placed it in a different split. */
-export function activateRequestedPanel(layout: SessionPanelLayout, request: TabActivationRequest): SessionPanelLayout {
+/** A popup follows its opener even if its creation event placed it in a different split; a page an agent opened shows beside the chat. */
+export function activateRequestedPanel(layout: SessionPanelLayout, request: TabActivationRequest, panel: Pick<ToolPanel, 'id' | 'metadata'>, chatId?: string): SessionPanelLayout {
   const { panelId, openerPanelId, placement } = request;
+  if (placement === 'split') return showPageBeside(layout, panel, chatId);
   let root = layout.root;
   const opener = openerPanelId && findGroupContainingPanel(root, openerPanelId);
   if (opener) {
     if (!opener.panelIds.includes(panelId)) {
       root = movePanel(root, panelId, { groupId: opener.id, index: opener.panelIds.length });
     }
-  } else if (placement === 'split') {
-    root = showPanelInSplit(root, panelId);
   } else {
     const group = findGroup(root, layout.focusedGroupId ?? '') ?? primaryGroup(root);
     root = addPanelToGroup(root, group.id, panelId);
@@ -193,8 +192,8 @@ export function addPanelToGroup(
  * Where a tab created outside this client's own menu goes, without showing it. A tab that replaces
  * another (Switch to chat) goes right after it, so it holds that tab's slot once that tab closes.
  */
-export function placeCreatedPanel(root: PanelLayoutNode, focusedGroupId: string, panel: Pick<ToolPanel, 'id' | 'metadata'>): PanelLayoutNode {
-  if (panel.metadata?.openPlacement === 'split') return placePanelInSplit(root, panel.id, false);
+export function placeCreatedPanel(root: PanelLayoutNode, focusedGroupId: string, panel: Pick<ToolPanel, 'id' | 'metadata'>, chatId?: string): PanelLayoutNode {
+  if (panel.metadata?.openPlacement === 'split') return placePanelInSplit(root, panel.id, false, chatId);
   const replaced = panel.metadata?.replacesPanelId;
   const group = replaced ? findGroupContainingPanel(root, replaced) : null;
   if (!replaced || !group || allPanelIds(root).includes(panel.id)) return addPanelToGroup(root, focusedGroupId, panel.id, { activate: false });
@@ -231,18 +230,29 @@ export function applyPanelReplacements(root: PanelLayoutNode, panels: ReadonlyAr
   return next;
 }
 
+/** The conversation's group: the one holding `chatId`, or the primary group where no tab is the conversation. */
+function chatGroup(root: PanelLayoutNode, chatId?: string): PanelGroupNode {
+  return (chatId && findGroupContainingPanel(root, chatId)) || primaryGroup(root);
+}
+
+/** The groups on the right side (the last column of a side-by-side root), without the conversation's. */
+function rightGroups(root: PanelLayoutNode, chatId?: string): PanelGroupNode[] {
+  const right = root.type === 'split' && root.direction === 'row' ? root.children.at(-1) : undefined;
+  const chat = chatGroup(root, chatId);
+  return right ? allGroups(right).filter(group => group.id !== chat.id) : [];
+}
+
 /**
- * Open a panel beside the primary group: as a tab in the last other group, or
- * in a new right-hand group when the layout has only one. Idempotent like
+ * Open a panel on the right side: as a tab in its last group, or in a new
+ * right-hand column when there is none beside the conversation. Idempotent like
  * addPanelToGroup.
  */
-export function placePanelInSplit(root: PanelLayoutNode, panelId: string, activate = true): PanelLayoutNode {
+export function placePanelInSplit(root: PanelLayoutNode, panelId: string, activate = true, chatId?: string): PanelLayoutNode {
   if (allPanelIds(root).includes(panelId)) return root;
-  const primary = primaryGroup(root);
-  const side = allGroups(root).filter(group => group.id !== primary.id).pop();
-  return side
-    ? addPanelToGroup(root, side.id, panelId, { activate })
-    : splitGroup(root, primary.id, panelId, 'row', true);
+  const side = rightGroups(root, chatId).pop();
+  if (side) return addPanelToGroup(root, side.id, panelId, { activate });
+  const column: PanelGroupNode = { type: 'group', id: newId(), panelIds: [panelId], activePanelId: panelId };
+  return normalize({ type: 'split', id: newId(), direction: 'row', children: [root, column], sizes: [0.5, 0.5] });
 }
 
 /**
@@ -280,19 +290,67 @@ export function sessionTodosTabId(sessionId: string): string {
 }
 
 /**
- * Show a panel beside the primary group for an agent's split request. Unlike
- * placePanelInSplit, a tab already in the primary group moves out to the side
- * group (shown there), unless it is that group's only tab. A tab already in a
- * side group stays where it is.
+ * Show a panel on the right side for an agent's split request. Unlike
+ * placePanelInSplit, a tab that is anywhere else moves there, unless it is the
+ * conversation or the only tab in its group. A tab already there stays where it is.
  */
-export function showPanelInSplit(root: PanelLayoutNode, panelId: string): PanelLayoutNode {
-  const primary = primaryGroup(root);
-  if (!primary.panelIds.includes(panelId)) return placePanelInSplit(root, panelId);
-  if (primary.panelIds.length === 1) return root;
-  const side = allGroups(root).filter(group => group.id !== primary.id).pop();
-  return side
-    ? movePanel(root, panelId, { groupId: side.id, index: side.panelIds.length })
-    : movePanel(root, panelId, { groupId: primary.id, edge: 'right' });
+export function showPanelInSplit(root: PanelLayoutNode, panelId: string, chatId?: string): PanelLayoutNode {
+  const chat = chatGroup(root, chatId);
+  if (panelId === chatId || (chat.panelIds.length === 1 && chat.panelIds[0] === panelId)) return root;
+  if (rightGroups(root, chatId).some(group => group.panelIds.includes(panelId))) return root;
+  return placePanelInSplit(removePanelFromLayout(root, panelId) ?? root, panelId, true, chatId);
+}
+
+/**
+ * A Session's layout with its conversation alone on the left and every other tab on the right (the later
+ * columns), as the row split older desktops and phones read. The same layout when it already is. Tabs that
+ * shared the left side join the right side's last group, and the tab that was in front there stays in front.
+ */
+export function keepChatAlone(layout: SessionPanelLayout, chatId: string): SessionPanelLayout {
+  const { root } = layout;
+  const row = root.type === 'split' && root.direction === 'row' ? root : null;
+  const columns = row ? row.children.map((node, index) => ({ node, size: row.sizes[index] ?? 1 })) : [{ node: root, size: 1 }];
+  const first = columns[0].node;
+  if (first.type === 'group' && first.panelIds.length === 1 && first.panelIds[0] === chatId) return layout;
+
+  // Without the conversation (its agent changed), no column is its side: all of them stay on the right.
+  const left = allPanelIds(root).includes(chatId) ? columns.shift() : undefined;
+  const others = columns.flatMap(({ node, size }) => {
+    const rest = removePanelFromLayout(node, chatId);
+    return rest ? [{ node: rest, size }] : [];
+  });
+  const chat: PanelGroupNode = { type: 'group', id: (left && findGroupContainingPanel(left.node, chatId)?.id) ?? newId(), panelIds: [chatId], activePanelId: chatId };
+  const strays = left ? allPanelIds(left.node).filter(id => id !== chatId) : [];
+  const alone = normalize({
+    type: 'split', id: row?.id ?? newId(), direction: 'row',
+    children: [chat, ...others.map(column => column.node)],
+    sizes: [left?.size ?? others.reduce((sum, column) => sum + column.size, 0), ...others.map(column => column.size)],
+  });
+  const placed = strays.reduce((node, id) => placePanelInSplit(node, id, false, chatId), alone);
+
+  const shown = findGroup(root, layout.focusedGroupId ?? '')?.activePanelId ?? chatId;
+  const front = strays.includes(shown) ? shown
+    : left && others.length === 0 ? allGroups(left.node).map(group => group.activePanelId).find(id => id !== null && strays.includes(id)) : undefined;
+  const next = front ? activatePanelInLayout({ ...layout, root: placed }, front) : { ...layout, root: placed };
+  return { ...next, focusedGroupId: (findGroupContainingPanel(placed, shown) ?? chat).id };
+}
+
+/**
+ * Bring a page an agent opened forward on the right side. Focus stays in the group that has it, so the
+ * keys keep going where the person types.
+ */
+export function showPageBeside(layout: SessionPanelLayout, page: Pick<ToolPanel, 'id' | 'metadata'>, chatId?: string): SessionPanelLayout {
+  const shown = activatePanelInLayout({ ...layout, root: showPanelInSplit(layout.root, page.id, chatId) }, page.id);
+  return { ...shown, focusedGroupId: layout.focusedGroupId, shownAt: page.metadata.shownAt ?? layout.shownAt };
+}
+
+/** Bring forward the pages agents opened since this desktop last showed the layout, the newest last. The same layout when there are none. */
+export function showWaitingPages(layout: SessionPanelLayout, panels: ReadonlyArray<Pick<ToolPanel, 'id' | 'metadata'>>, chatId?: string): SessionPanelLayout {
+  const seen = layout.shownAt ?? '';
+  const at = (panel: Pick<ToolPanel, 'metadata'>) => panel.metadata?.shownAt ?? '';
+  return panels.filter(panel => at(panel) > seen)
+    .sort((a, b) => (at(a) < at(b) ? -1 : 1))
+    .reduce((current, page) => showPageBeside(current, page, chatId), layout);
 }
 
 // ---------------------------------------------------------------------------
@@ -464,6 +522,20 @@ export function movePanel(
 // ---------------------------------------------------------------------------
 
 /**
+ * Put a tab that left the layout back where it was in `before`: exactly, when nothing else moved since, else in the
+ * group it was in, else in the right split. It becomes that group's active tab, and the group has focus.
+ */
+export function restorePanelToLayout(now: SessionPanelLayout, panelId: string, before: SessionPanelLayout): SessionPanelLayout {
+  const without = (root: PanelLayoutNode) => removePanelFromLayout(root, panelId);
+  const placing = (node: PanelLayoutNode | null): string => (!node ? '' : node.type === 'group' ? `[${node.panelIds.join()}]` : `${node.direction}(${node.children.map(placing).join()})`);
+  const rest = without(now.root);
+  if (placing(rest) === placing(without(before.root))) return activatePanelInLayout({ ...now, root: before.root }, panelId);
+  const group = findGroupContainingPanel(before.root, panelId);
+  const root = rest && group && findGroup(rest, group.id) ? addPanelToGroup(rest, group.id, panelId) : placePanelInSplit(rest ?? now.root, panelId);
+  return activatePanelInLayout({ ...now, root }, panelId);
+}
+
+/**
  * Remove a panel id from the layout. Returns null if the tree collapses entirely.
  */
 export function removePanelFromLayout(
@@ -506,6 +578,7 @@ export function reconcile(
   layout: SessionPanelLayout,
   livePanelIds: string[],
   splitPanelIds: ReadonlySet<string> = new Set(),
+  chatId?: string,
 ): ReconciledPanelLayout {
   const liveSet = new Set(livePanelIds);
   let changed = false;
@@ -551,7 +624,7 @@ export function reconcile(
   for (const id of unassigned) {
     if (!splitPanelIds.has(id)) continue;
     changed = true;
-    root = placePanelInSplit(root, id, false);
+    root = placePanelInSplit(root, id, false, chatId);
   }
   if (orphans.length > 0) {
     changed = true;

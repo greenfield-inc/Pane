@@ -25,6 +25,13 @@ describe('RemoteInputQueue lifecycle', () => {
     expect(host).toBe('hello');
   });
 
+  it.each(['accounts:sign-in-type', 'accounts:own:sign-in-type'])('keeps what is typed into a sign-in in order too (%s)', async channel => {
+    const received: unknown[][] = [];
+    const queue = new RemoteInputQueue(async (_channel, args) => { received.push(args); });
+    await Promise.all([queue.invoke(channel, ['run-1', 'code']), queue.invoke(channel, ['run-1', '\r'])]);
+    expect(received).toEqual([['run-1', 'code'], ['run-1', '\r']]);
+  });
+
   it('ignores late completions after cancellation when new input is already pending', async () => {
     const finish: Array<() => void> = [];
     const send = vi.fn((_channel: string, _args: unknown[], _signal?: AbortSignal) =>

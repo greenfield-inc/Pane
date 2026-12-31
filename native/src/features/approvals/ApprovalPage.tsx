@@ -2,6 +2,7 @@ import * as Haptics from 'expo-haptics';
 import { useEffect, useImperativeHandle, useState, type ComponentProps, type ReactNode, type Ref } from 'react';
 import { Pressable, RefreshControl, StyleSheet, View } from 'react-native';
 
+import { approvalTime } from '@shared/approvalOrder';
 import { notifyAnswerCommand, type NotifyItem, type NotifySharedState } from '@shared/types/notify';
 
 import { useDaemon } from '@/daemon';
@@ -25,7 +26,7 @@ import { showToast } from '@/ui/toast';
 
 import { ActivityPart } from './ActivityPart';
 import { QuestionActions } from './ApprovalActions';
-import { OnwardFooter } from './ApprovalFooter';
+import { HeldLine, OnwardFooter } from './ApprovalFooter';
 import { openApprovalLink } from './approvalLinks';
 import { activityLines, approvalFrom, approvalParts, asksQuestions, submittedAsItStands, type ApprovalPart } from './approvalRules';
 import { connectedLink, isWithAgent, summaryItemId } from './approvals';
@@ -163,7 +164,7 @@ function Page({ item, shared, walk, beside, part, onPart: setPart, rail = false,
     return (
       <View testID="approval-card" style={[styles.fill, { backgroundColor: colors.background }]}>
         {head}
-        <View style={[styles.fill, styles.page]}><SummaryTab notifyId={explainer} /></View>
+        <View style={[styles.fill, styles.page]}><SummaryTab notifyId={explainer} item={item} /></View>
         {rail ? null : <CornerClose floats />}
       </View>
     );
@@ -184,16 +185,17 @@ function Page({ item, shared, walk, beside, part, onPart: setPart, rail = false,
     );
   } else body = <ElsewhereLines item={item} beside={beside} />;
 
-  // An agent reading the last reply leaves nothing to do here, unless the person answers it after all.
-  const reading = steps && isWithAgent(item) && (submittedAsItStands(item, reply.picks, reply.text) || !names.some(question => question.answered));
+  // With its agent there is nothing to do here, unless the person answers it after all.
+  const reading = steps && isWithAgent(item) && !reply.text.trim() && (submittedAsItStands(item, reply.picks, reply.text) || !names.some(question => question.answered));
   // The Duo's is a thumb button.
   const close = rail ? null : <CornerClose />;
+  const line = waiting ? <HeldLine item={item} now={now} /> : undefined;
   let footer: ReactNode = null;
   if (closing) footer = answering ? <View style={styles.composer}><AnswerComposer key={answering.target.box} item={item} target={answering.target} onDone={answering.done} /></View> : <View style={styles.closing}><CloseWithMessage item={item} /></View>;
   else if (part === 'questions') {
     if (answering) footer = <View style={[styles.composer, writes && styles.joined]}><AnswerComposer key={answering.target.box} item={item} target={answering.target} onDone={answering.done} /></View>;
-    else if (steps && !reading) footer = <QuestionsFooter item={item} reply={reply} copying={uploads.copying} answer={answer} at={at} onAt={setQuestionAt} close={close} />;
-    else if (!waiting || reading || item.relay || item.agentPrompt?.inTerminal) footer = <OnwardFooter walk={walk} onStep={onStep} onLeave={onLeave} leaveTitle={leaveTitle} close={close} />;
+    else if (steps && !reading) footer = <QuestionsFooter item={item} reply={reply} copying={uploads.copying} answer={answer} at={at} onAt={setQuestionAt} close={close} line={line} beside={rail} />;
+    else if (!waiting || reading || item.relay || item.agentPrompt?.inTerminal) footer = <OnwardFooter walk={walk} onStep={onStep} onLeave={onLeave} leaveTitle={leaveTitle} close={close} line={line} beside={rail} />;
   }
   // Offline, Questions has a note in place of its bar.
   const floats = !rail && !answering && !closing && (footer === null || (part === 'questions' && steps && !online));
@@ -235,7 +237,7 @@ function ApprovalHead({ item, machine, now, part }: { item: NotifyItem; machine:
   const [whole, setWhole] = useState(false);
   const { target } = connectedLink(item, machine);
   const from = approvalFrom(item);
-  const where = `${machine} · ${rowTime(item.createdAt, now)}`;
+  const where = `${machine} · ${approvalTime(item, at => rowTime(at, now))}`;
   const origin = `${from} · ${where}`;
   const openOrigin = target && (() => {
     if (target.kind === 'session') openOnce({ pathname: '/session/[sessionId]', params: { sessionId: target.sessionId } });

@@ -4,26 +4,27 @@ import { evaluateInMain } from './isolatedPane';
 /**
  * Runs `script` in the approval page shown now. The desktop shows an approval's page walled off
  * (D-680): a <webview> at its own pane-page:// address, whose newest live one is the page on screen.
+ * `guest` names another one by its web contents id (a page Back returned to, a web page in place).
  */
-export async function inApprovalPage<Value>(app: ElectronApplication, script: string): Promise<Value> {
-  return evaluateInMain(app, async ({ webContents }, source) => {
+export async function inApprovalPage<Value>(app: ElectronApplication, script: string, guest?: number): Promise<Value> {
+  return evaluateInMain(app, async ({ webContents }, [source, id]) => {
     const pages = webContents.getAllWebContents()
-      .filter(contents => contents.getType() === 'webview' && !contents.isDestroyed() && contents.getURL().startsWith('pane-page://') && !contents.isLoading())
+      .filter(contents => contents.getType() === 'webview' && !contents.isDestroyed() && (id === undefined ? contents.getURL().startsWith('pane-page://') : contents.id === id) && !contents.isLoading())
       .sort((a, b) => b.id - a.id);
     if (!pages[0]) throw new Error('no approval page is shown');
     // SAFETY: each caller's script answers the Value it names (executeJavaScript answers `any`).
     return pages[0].executeJavaScript(source) as Promise<Value>;
-  }, script);
+  }, [script, guest] as const);
 }
 
 /**
  * A real click (Chromium's input path, as a mouse reaches the page) on the element `selector` finds
  * in the approval page shown now: scrolled into view, then clicked at its centre.
  */
-export async function clickInApprovalPage(app: ElectronApplication, selector: string): Promise<void> {
-  await evaluateInMain(app, async ({ webContents }, wanted) => {
+export async function clickInApprovalPage(app: ElectronApplication, selector: string, guest?: number): Promise<void> {
+  await evaluateInMain(app, async ({ webContents }, [wanted, id]) => {
     const page = webContents.getAllWebContents()
-      .filter(contents => contents.getType() === 'webview' && !contents.isDestroyed() && contents.getURL().startsWith('pane-page://') && !contents.isLoading())
+      .filter(contents => contents.getType() === 'webview' && !contents.isDestroyed() && (id === undefined ? contents.getURL().startsWith('pane-page://') : contents.id === id) && !contents.isLoading())
       .sort((a, b) => b.id - a.id)[0];
     if (!page) throw new Error('no approval page is shown');
     // SAFETY: the script answers the element's centre, or null.
@@ -46,5 +47,5 @@ export async function clickInApprovalPage(app: ElectronApplication, selector: st
     } finally {
       if (!attached) page.debugger.detach();
     }
-  }, selector);
+  }, [selector, guest] as const);
 }

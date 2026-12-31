@@ -20,7 +20,9 @@ import type { MemoryRelief } from '../services/machineHealth/memoryRelief';
 import type { OtherApps } from '../services/machineHealth/otherApps';
 import type { ApprovalStore } from '../services/approvals/approvalStore';
 import type { TodoService } from '../services/todos/todoService';
+import type { SessionEvents } from '../services/sessionEvents/sessionEvents';
 import type { AgentMessageService } from '../services/agentMessages/agentMessageService';
+import type { LoopMoveResult } from '../services/loops/loopMove';
 import type { SessionSnapshotService } from '../services/sessionSnapshots';
 import type { JsonStoreImportOutcome } from '../database/jsonStoreImport';
 
@@ -57,6 +59,9 @@ export interface DaemonHostServices extends CoreServices {
   todoService?: TodoService;
   /** T-104: agent-to-agent messages (M-n) and their replies. */
   agentMessageService?: AgentMessageService;
+  sessionEvents?: SessionEvents;
+  /** This start's move of loops to Session triggers, and what the person still has to be told about it. */
+  movedLoops?: Promise<LoopMoveResult>;
   /** Host snapshots of this machine's chat Sessions for the owner's other machines (T-116 PR 4). */
   sessionSnapshots?: SessionSnapshotService;
 }

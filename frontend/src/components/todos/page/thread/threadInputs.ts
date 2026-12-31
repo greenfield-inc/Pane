@@ -30,7 +30,7 @@ export function todoThreadApprovals(items: readonly NotifyItem[], approvalIds: r
     if (!item || seen.has(id)) continue;
     seen.add(id);
     const view = approvalCardView(item);
-    const approval: TodoThreadApproval = { id, question: view.question, state: view.state, createdAt: item.createdAt };
+    const approval: TodoThreadApproval = { id, question: view.question, state: view.state, createdAt: item.createdAt, revision: item.revision, talk: item.talk };
     if (view.qn) approval.qn = view.qn;
     if (item.source.panelId) approval.askerTab = item.source.panelId;
     // Pane's own cards (a reminder, a stuck to-do) are asked by Pane, not by the to-do.

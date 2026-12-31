@@ -7,7 +7,7 @@ import type { SessionTrigger } from '../shared/types/sessionTrigger';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import type { TailnetMachineList } from '../shared/types/workspaceAccess';
 import type { NotifySnapshot } from '../shared/types/notify';
-import type { OrchestrationPanePr, OrchestrationSessionOverview, SessionSnooze } from '../shared/types/orchestrationSession';
+import type { OrchestrationPanePr, OrchestrationSessionOverview, OrchestrationSessionSummary, SessionRuntimes, SessionSnooze } from '../shared/types/orchestrationSession';
 import type { SessionInstructionMode } from '../shared/types/sessionProfile';
 import type { CustomCommandResume } from '../shared/types/customCommandResume';
 
@@ -56,6 +56,7 @@ export type UiSessionFixture = {
   launchCommand?: string;
   customResume?: CustomCommandResume | null;
   profile?: string;
+  accounts?: OrchestrationSessionSummary['accounts'];
   instructionMode?: SessionInstructionMode;
   internalSessionId: string;
   panelIds: Record<'claude' | 'codex' | 'cursor', string>;
@@ -83,12 +84,17 @@ export type UiSessionFixture = {
   isPinned: boolean;
   snooze?: SessionSnooze;
   triggers?: SessionTrigger[];
+  checkBack?: OrchestrationSessionSummary['checkBack'];
+  paused?: OrchestrationSessionSummary['paused'];
+  chatPaused?: true;
 };
 
 export type SessionFixtureOptions = {
   projects?: JsonObject[];
   activeProjectId?: number;
   distributions?: string[];
+  /** What `orchestration-sessions:runtimes` lists for New Session's model menu; absent from an older Pane. */
+  chatChoices?: SessionRuntimes['chatChoices'];
   listDelayMs?: number;
   getDelayMs?: number;
   overviewPanes?: Record<string, UiPaneOverviewFixture[]>;
@@ -99,6 +105,7 @@ export type SessionFixtureOptions = {
   tailnetMachines?: TailnetMachineList;
   notifySnapshot?: NotifySnapshot;
   initialPanels?: JsonObject[];
+  chatMessages?: ElectronApiMockOptions['chatMessages'];
   launchChat?: { paneId: string; panelId: string };
   initialLayout?: JsonObject;
   /** Machines for All machines (T-45): the other machines, their reads, and this computer's name. */
@@ -106,6 +113,7 @@ export type SessionFixtureOptions = {
   /** Saved machines, for a Session that meets another machine's. */
   machineConnections?: ElectronApiMockOptions['machineConnections'];
   computers?: ElectronApiMockOptions['computers'];
+  sessionReads?: ElectronApiMockOptions['sessionReads'];
   /** The host's Session activity baseline (orchestration-sessions:activity-list); absent, the host has none. */
   sessionActivity?: Array<{ sessionId: string; state: 'working' | 'idle'; workingPanes: number }>;
   /** This computer's Agent Farm profiles, for the New Session palette (T-63). */
@@ -203,18 +211,20 @@ export async function installSessionsFixture(
     tailnetMachines: fixtureOptions.tailnetMachines,
     notifySnapshot: fixtureOptions.notifySnapshot,
     initialPanels: fixtureOptions.initialPanels,
+    chatMessages: fixtureOptions.chatMessages,
     launchChat: fixtureOptions.launchChat,
     initialLayout: fixtureOptions.initialLayout,
     machineConnections: fixtureOptions.machineConnections,
     computers: fixtureOptions.computers,
+    sessionReads: fixtureOptions.sessionReads,
     agentFarmProfiles: fixtureOptions.agentFarmProfiles,
     profileEditor: fixtureOptions.profileEditor,
     ...fixtureOptions.machines,
   });
-  await page.addInitScript(({ seed, listDelayMs, getDelayMs, overviewPanes, overviewFacts, distributions, sessionActivity }: { seed: UiSessionFixture[]; listDelayMs: number; getDelayMs: number; overviewPanes: Record<string, UiPaneOverviewFixture[]>; overviewFacts: Record<string, UiOverviewFacts>; distributions: string[]; sessionActivity: Array<{ sessionId: string; state: 'working' | 'idle'; workingPanes: number }> | null }) => {
+  await page.addInitScript(({ seed, listDelayMs, getDelayMs, overviewPanes, overviewFacts, distributions, chatChoices, sessionActivity }: { seed: UiSessionFixture[]; listDelayMs: number; getDelayMs: number; overviewPanes: Record<string, UiPaneOverviewFixture[]>; overviewFacts: Record<string, UiOverviewFacts>; distributions: string[]; chatChoices: SessionRuntimes['chatChoices']; sessionActivity: Array<{ sessionId: string; state: 'working' | 'idle'; workingPanes: number }> | null }) => {
     type SessionRecord = UiSessionFixture;
     type Selector = { sessionId?: string; name?: string };
-    type Update = Partial<Pick<SessionRecord, 'name' | 'goal' | 'context' | 'decisions' | 'blockers' | 'nextAction' | 'archived' | 'isPinned' | 'launchCommand' | 'profile' | 'customResume'>> & { expectedRevision?: number };
+    type Update = Partial<Pick<SessionRecord, 'name' | 'goal' | 'context' | 'decisions' | 'blockers' | 'nextAction' | 'archived' | 'isPinned' | 'launchCommand' | 'profile' | 'customResume' | 'accounts'>> & { expectedRevision?: number };
     type Response<Value> = { success: true; data: Value };
 
     const clone = <Value>(value: Value): Value => structuredClone(value);
@@ -327,7 +337,7 @@ export async function installSessionsFixture(
     };
 
     const api = {
-      runtimes: async () => success({ distributions }),
+      runtimes: async () => success({ distributions, chatChoices, accountChoice: true }),
       activityList: sessionActivity ? async () => success(clone(sessionActivity)) : undefined,
       list: async () => {
         const selected = selectedSessionId && sessions.find(session => session.id === selectedSessionId && !session.archived)
@@ -425,6 +435,7 @@ export async function installSessionsFixture(
           launchCommand: input.launchCommand ?? record.launchCommand,
           customResume: input.customResume !== undefined ? input.customResume : record.customResume,
           profile: input.profile ?? record.profile,
+          accounts: input.accounts ?? record.accounts,
           instructionMode: input.instructionMode ?? record.instructionMode,
           revision: record.revision + 1,
           updatedAt: new Date().toISOString(),
@@ -574,6 +585,15 @@ export async function installSessionsFixture(
         record.updatedAt = new Date().toISOString();
         window.dispatchEvent(new CustomEvent('orchestration-sessions-changed', { detail: { sessionId, kind: 'updated' } }));
       },
+      // Stands in for the host's profile check: the Session's profile changed since it took it, or a Reload cleared that.
+      setOrchestrationProfileChanged: (sessionId: string, value: boolean) => {
+        const record = find({ sessionId });
+        if (value) record.agentProfileChanged = true;
+        else delete record.agentProfileChanged;
+        record.revision += 1;
+        persistState();
+        window.dispatchEvent(new CustomEvent('orchestration-sessions-changed', { detail: { sessionId, kind: 'updated' } }));
+      },
       emitOrchestrationChanged: (kind = 'updated') => window.dispatchEvent(new CustomEvent('orchestration-sessions-changed', { detail: { sessionId: selectedSessionId, kind } })),
       getOrchestrationSelectedSessionId: () => selectedSessionId,
       getOrchestrationRecord: (sessionId: string) => clone(sessions.find(session => session.id === sessionId) ?? null),
@@ -598,7 +618,7 @@ export async function installSessionsFixture(
         selectedSessionId = sessions.find(session => !session.archived)?.id;
       },
     });
-  }, { seed: initialSessions, listDelayMs: fixtureOptions.listDelayMs ?? 0, getDelayMs: fixtureOptions.getDelayMs ?? 0, overviewPanes: fixtureOptions.overviewPanes ?? {}, overviewFacts: fixtureOptions.overviewFacts ?? {}, distributions: fixtureOptions.distributions ?? [], sessionActivity: fixtureOptions.sessionActivity ?? null });
+  }, { seed: initialSessions, listDelayMs: fixtureOptions.listDelayMs ?? 0, getDelayMs: fixtureOptions.getDelayMs ?? 0, overviewPanes: fixtureOptions.overviewPanes ?? {}, overviewFacts: fixtureOptions.overviewFacts ?? {}, distributions: fixtureOptions.distributions ?? [], chatChoices: fixtureOptions.chatChoices, sessionActivity: fixtureOptions.sessionActivity ?? null });
 }
 
 export async function dismissStartupDialogs(page: Page): Promise<void> {
@@ -606,6 +626,82 @@ export async function dismissStartupDialogs(page: Page): Promise<void> {
   if (await analyticsDecline.isVisible({ timeout: 3000 }).catch(() => false)) await analyticsDecline.click();
   const getStarted = page.getByRole('button', { name: 'Get Started' });
   if (await getStarted.isVisible({ timeout: 2000 }).catch(() => false)) await getStarted.click();
+}
+
+/** Where a Session row's own parts sit: all but its bolt, its "…" and the mark its Panes chevron takes the place of. */
+export async function sessionRowParts(row: Locator): Promise<Record<string, JsonObject[]>> {
+  return row.evaluate(element => {
+    const boxes = (selector: string) => [...element.querySelectorAll(selector)].map(part => {
+      const { x, y, width, height } = part.getBoundingClientRect();
+      return { x, y, width, height, text: part.textContent ?? '' };
+    });
+    return {
+      row: [{ x: element.getBoundingClientRect().x, width: element.getBoundingClientRect().width }],
+      name: boxes('span.truncate'),
+      spinner: boxes('[data-testid="session-activity-icon"]'),
+      count: boxes('[data-testid="session-approvals-slot"]'),
+    };
+  });
+}
+
+/** Where each Session row's count sits: its centre, measured from the first row's left edge. */
+export async function countColumns(rows: Locator): Promise<number[]> {
+  return rows.evaluateAll(elements => {
+    const left = elements[0].getBoundingClientRect().x;
+    return elements.flatMap(row => [...row.querySelectorAll('[data-testid="session-approvals-slot"] > *')]).map(count => {
+      const { x, width } = count.getBoundingClientRect();
+      return Math.round((x + width / 2 - left) * 10) / 10;
+    });
+  });
+}
+
+/**
+ * Every pair of neighbouring rows is one distance apart, New and the rows under it as much as the Sessions, and
+ * all share New's left and right edges, as do Search and the group tiles above it, whether or not the list is long enough to scroll.
+ */
+export async function expectEvenRows(page: Page): Promise<void> {
+  const window = page.viewportSize()!;
+  const list = page.locator('.pane-sidebar-list');
+  for (const height of [window.height, 420]) {
+    await page.setViewportSize({ width: window.width, height });
+    await list.evaluate(element => { element.scrollTop = 0; });
+    if (height === 420) expect(await list.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+    const lists = await page.getByTestId('sidebar').evaluate(sidebar => {
+      const boxes = (selector: string) => [...sidebar.querySelectorAll(selector)].map(row => row.getBoundingClientRect());
+      const nav = boxes('[data-sidebar-key="new"], [data-testid="approvals-nav"], [data-testid="todos-nav"], [data-testid="profiles-nav"], [data-testid="mission-control-nav"]');
+      const sessions = boxes('[data-sidebar-row]');
+      const above = boxes('[data-sidebar-key="search"], [data-testid="session-group-tiles"] > :first-child');
+      const round = (value: number) => Math.round(value * 10) / 10;
+      const steps = (rows: DOMRect[]) => rows.slice(1).map((row, index) => round(row.y - rows[index].y));
+      // A step past two rows is a section heading, which keeps its own space.
+      return { above: above.length, nav: nav.length, steps: [...steps(nav), ...steps(sessions).filter(step => step < 80)], edges: [...above, ...nav, ...sessions].map(row => `${round(row.left)}-${round(row.right)}`) };
+    });
+    expect(lists.above).toBeGreaterThan(0);
+    expect(lists.nav).toBeGreaterThan(1);
+    expect(lists.steps.length).toBeGreaterThan(lists.nav);
+    expect(new Set(lists.steps), `rows ${lists.steps.join(', ')} apart`).toEqual(new Set([39]));
+    expect(new Set(lists.edges), `edges ${lists.edges.join(', ')}`).toHaveProperty('size', 1);
+  }
+  await page.setViewportSize(window);
+}
+
+/** Sidebar widths and app zooms the row marks are checked at; a zoomed app lays out in a smaller window of bigger pixels. */
+export const ROW_MARK_VIEWS = [1, 1.1].flatMap(zoom => [200, 500].map(sidebar => ({ zoom, sidebar })));
+
+/** `count` approvals waiting from one Session, the first of them ready again when asked. */
+export function waitingApprovals(session: { id: string; name: string }, count: number, readyAgain = false): NotifySnapshot['items'] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `q-${session.id}-${index}`, ui: 'approve' as const, title: 'Apply migration?', source: { name: 'checkout', agent: 'Claude', session },
+    state: 'waiting' as const, createdAt: 1_790_000_000_000 + index, ...(readyAgain && index === 0 && { readyAgain: 1_790_000_000_500 }),
+  }));
+}
+
+/** A Session's repeating trigger. */
+export function triggerFixture(id: string, name: string, fields: Partial<SessionTrigger> = {}): SessionTrigger {
+  return {
+    id, name, prompt: 'Draft the notes.', cron: '0 9 * * 1-5', enabled: true, countedTo: '2026-09-16T12:00:00.000Z', runs: [],
+    nextRunAt: '2099-01-05T09:00:00.000Z', scheduleText: 'Every weekday at 9:00 AM', ...fields,
+  };
 }
 
 export async function layoutBox(locator: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
