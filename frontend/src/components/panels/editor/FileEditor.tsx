@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo, useImperativeHandle, type Ref } from 'react';
 import { ChevronRight, ChevronDown, File, FileCode, Folder, RefreshCw, Plus, Trash2, FolderPlus, Search, X, Eye, Copy, FolderOpen, Pencil, Clipboard, ClipboardPaste, CopyPlus } from 'lucide-react';
 import { useTree } from '@headless-tree/react';
 import { asyncDataLoaderFeature, selectionFeature, hotkeysCoreFeature, expandAllFeature } from '@headless-tree/core';
@@ -28,6 +28,17 @@ interface FileItem {
 
 const ROOT_ID = '\0root';
 const MAX_FILE_SIZE = 15 * 1024 * 1024; // 15MB
+
+// Each completed write should repaint only the count, even in a large tree.
+function UploadStatus({ adjust }: { adjust: Ref<(delta: number) => void> }) {
+  const [left, setLeft] = useState(0);
+  useImperativeHandle(adjust, () => delta => setLeft(count => count + delta), []);
+  return (
+    <LiveRegion visuallyHidden={false} className="min-w-0 flex-1 truncate text-xs tabular-nums text-text-secondary">
+      {left > 0 ? `${left} upload${left === 1 ? '' : 's'} left` : ''}
+    </LiveRegion>
+  );
+}
 
 function highlighted(text: string, ranges: MatchRange[], start = 0) {
   const parts = [];
@@ -146,7 +157,7 @@ export function HeadlessFileTree({
   const newItemInputRef = useRef<HTMLInputElement>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [dragOverPath, setDragOverPath] = useState<string | null>(null);
-  const [uploadsLeft, setUploadsLeft] = useState(0);
+  const adjustUploads = useRef<(delta: number) => void>(null);
   const [selectedItems, setSelectedItems] = useState<string[]>([]);
   const [clipboard, setClipboard] = useState<{ paths: string[]; mode: 'copy' | 'cut' } | null>(null);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
@@ -654,7 +665,7 @@ export function HeadlessFileTree({
     }
 
     // A second drop can start while the first is still writing.
-    setUploadsLeft(count => count + validFiles.length);
+    adjustUploads.current?.(validFiles.length);
     const failed: string[] = [];
     for (const file of validFiles) {
       try {
@@ -663,7 +674,7 @@ export function HeadlessFileTree({
       } catch {
         failed.push(`${file.name} (Failed to read file)`);
       }
-      setUploadsLeft(count => count - 1);
+      adjustUploads.current?.(-1);
     }
     const errors: string[] = [];
     if (oversized.length) errors.push(`Too large (max 15MB): ${oversized.map(f => f.name).join(', ')}`);
@@ -835,9 +846,7 @@ export function HeadlessFileTree({
     >
       <div role="group" aria-label="Files" className="flex items-center gap-2 p-2 border-b border-border-primary">
         <span className="text-sm font-medium text-text-primary">Files</span>
-        <LiveRegion visuallyHidden={false} className="min-w-0 flex-1 truncate text-xs tabular-nums text-text-secondary">
-          {uploadsLeft > 0 ? `${uploadsLeft} upload${uploadsLeft === 1 ? '' : 's'} left` : ''}
-        </LiveRegion>
+        <UploadStatus adjust={adjustUploads} />
         <div className="flex shrink-0 gap-1">
           <button
             onClick={() => setShowSearch(prev => !prev)}
