@@ -336,10 +336,18 @@ export class SkillCacheManager {
     config: Pick<AppConfig, 'agentContext'>,
     projects: Pick<Project, 'wsl_enabled' | 'wsl_distribution'>[] = [],
   ): Promise<void> {
+    const distros = projects.flatMap(project => project.wsl_enabled && project.wsl_distribution
+      ? [project.wsl_distribution] : []);
+    const changed = await this.reportHomeSkill(syncPaneHomeSkill(config));
+    const wsl = this.reportHomeSkill(syncPaneHomeSkill(config, [], distros));
+    // This can boot WSL, so startup waits only when the Windows copies changed: then the WSL ones are out of date too.
+    if (changed) await wsl;
+  }
+
+  /** Whether any copy was written or removed; a failed sync counts, since it can't tell. */
+  private async reportHomeSkill(sync: ReturnType<typeof syncPaneHomeSkill>): Promise<boolean> {
     try {
-      const distros = projects.flatMap(project => project.wsl_enabled && project.wsl_distribution
-        ? [project.wsl_distribution] : []);
-      const results = await syncPaneHomeSkill(config, undefined, distros);
+      const results = await sync;
       for (const result of results) {
         if (result.outcome === 'user-owned' || result.outcome === 'unsafe') {
           console.warn(`[SkillCache] Left ${result.skillPath} alone (${result.outcome}); Pane only manages files it marked`);
@@ -347,8 +355,10 @@ export class SkillCacheManager {
           console.warn(`[SkillCache] Left ${result.skillPath} alone; a newer Pane wrote it`);
         }
       }
+      return results.some(result => result.outcome === 'written' || result.outcome === 'removed');
     } catch (error) {
       console.warn('[SkillCache] Failed to sync the Pane home skill', error);
+      return true;
     }
   }
 
