@@ -321,12 +321,9 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   void (async () => {
     for (const project of databaseService.getAllProjects()) {
       if (project.id === activeProject?.id) continue; // Done above; twice at once could write its line twice.
-      try {
-        const context = sessionManager.getProjectContextByProjectId(project.id);
-        if (context) await Promise.race([worktreeManager.excludeWorktreeFolder(project.path, project.worktree_folder || undefined, context.pathResolver, context.commandRunner), delay(5_000, undefined, { ref: false })]);
-      } catch (error) {
-        console.warn(`[Main] Could not hide the worktree folder of ${project.path} from git status:`, error);
-      }
+      const context = sessionManager.getProjectContextByProjectId(project.id);
+      if (context) await Promise.race([worktreeManager.excludeWorktreeFolder(project.path, project.worktree_folder || undefined, context.pathResolver, context.commandRunner), delay(5_000, undefined, { ref: false })])
+        .catch(error => console.warn(`[Main] Could not hide the worktree folder of ${project.path} from git status:`, error));
     }
   })();
 

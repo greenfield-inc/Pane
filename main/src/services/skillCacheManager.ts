@@ -379,7 +379,6 @@ export class SkillCacheManager {
   /**
    * Installs (or, when the setting is off, removes) Pane's managed skill in
    * the user's home skill folders. Best effort: a failure never blocks startup.
-   * WSL homes follow unawaited: reaching one can boot its distro.
    */
   async syncHomeSkill(
     config: Pick<AppConfig, 'agentContext'>,
@@ -388,7 +387,7 @@ export class SkillCacheManager {
     const distros = projects.flatMap(project => project.wsl_enabled && project.wsl_distribution
       ? [project.wsl_distribution] : []);
     const home = this.reportHomeSkill(syncPaneHomeSkill(config));
-    void this.reportHomeSkill(syncPaneHomeSkill(config, [], distros));
+    void this.reportHomeSkill(syncPaneHomeSkill(config, [], distros)); // Not awaited: it can boot WSL.
     await home;
   }
 
