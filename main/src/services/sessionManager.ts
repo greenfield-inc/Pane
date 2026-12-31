@@ -347,9 +347,9 @@ export class SessionManager extends EventEmitter {
     this.emit('sessions-loaded', this.toSessions(visibleDbSessions));
   }
 
-  /** Converts many Panes with one read of every tab's pause mark. */
+  /** Converts many Panes with one read of their tabs' pause marks. */
   private toSessions(dbSessions: DbSession[]): Session[] {
-    const marks = dbSessions.length > 1 ? this.pausedMarks() : undefined;
+    const marks = this.pausedMarks(dbSessions.map(dbSession => dbSession.id));
     return dbSessions.map(dbSession => this.convertDbSessionToSession(dbSession, marks));
   }
 
@@ -357,7 +357,7 @@ export class SessionManager extends EventEmitter {
    * Each Pane's paused mark: set when the Pane has terminal tabs and every one is paused, as the
    * latest of their marks. Read from the marks alone, so no tab state is parsed.
    */
-  private pausedMarks(sessionIds?: readonly string[]): Map<string, TerminalPausedMark | null> {
+  private pausedMarks(sessionIds: readonly string[]): Map<string, TerminalPausedMark | null> {
     const marks = new Map<string, TerminalPausedMark | null>();
     for (const row of this.db.getTerminalPauseMarks(sessionIds)) {
       const previous = marks.get(row.session_id);
@@ -369,7 +369,7 @@ export class SessionManager extends EventEmitter {
     return marks;
   }
 
-  private convertDbSessionToSession(dbSession: DbSession, pausedMarks?: Map<string, TerminalPausedMark | null>): Session {
+  private convertDbSessionToSession(dbSession: DbSession, pausedMarks = this.pausedMarks([dbSession.id])): Session {
     const toolTypeFromDb = dbSession.tool_type;
     const normalizedToolType: 'claude' | 'none' = toolTypeFromDb === 'none'
         ? 'none'
@@ -403,7 +403,7 @@ export class SessionManager extends EventEmitter {
       // Model is now managed at panel level
       toolType: normalizedToolType,
       archived: Boolean(dbSession.archived),
-      paused: (pausedMarks ?? this.pausedMarks([dbSession.id])).get(dbSession.id) ?? undefined,
+      paused: pausedMarks.get(dbSession.id) ?? undefined,
       isHidden: !!dbSession.is_hidden,
       baseCommit: dbSession.base_commit,
       baseBranch: dbSession.base_branch,
