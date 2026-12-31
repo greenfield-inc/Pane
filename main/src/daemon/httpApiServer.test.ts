@@ -1308,7 +1308,42 @@ describe('PaneRemoteHttpApiServer', () => {
     await revoked.ended;
     await expect(revoked.nextEvent(50)).rejects.toThrow('Timed out');
     expect(server.getConnectedClients()).toHaveLength(2);
+
+    const cyclic: object[] = [];
+    cyclic.push(cyclic);
+    expect(() => sink.send('notes:changed', cyclic)).toThrow('circular');
     expect(() => sink.send('notes:changed', { count: 1n })).toThrow('BigInt');
+    sink.send('notes:changed', { note: 'after' });
+    expect(JSON.parse((await full.nextEvent()).data.join('\n'))).toStrictEqual(envelope('notes:changed', [{ note: 'after' }]));
+  });
+
+  it('never serializes an event whose only client may not see it or was revoked', async () => {
+    const config = createEnabledRemoteConfig();
+    config.host.clients = [
+      { id: 'reader', label: 'Reader', createdAt: '2026-12-01T00:00:00.000Z', access: 'read', tokenHash: hashDeviceToken('pane_read_reader', 'read') },
+    ];
+    const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), createConfigManagerStub(config));
+    activeServers.push(server);
+    await server.start();
+    const reader = await openEventStream(server, 'pane_read_reader');
+    await reader.nextEvent();
+    await reader.nextEvent();
+    const toJSON = vi.fn(() => ({ panelId: 'panel-1', output: 'x' }));
+
+    server.getEventSink().send('notes:changed', { toJSON });
+    expect(toJSON).not.toHaveBeenCalled();
+    expect(server.getConnectedClients()).toHaveLength(1);
+
+    server.getEventSink().send('terminal:output', { panelId: 'panel-1', toJSON });
+    expect(toJSON).toHaveBeenCalledTimes(1);
+    expect(JSON.parse((await reader.nextEvent()).data.join('\n'))).toMatchObject({ channel: 'terminal:output' });
+
+    config.host.clients.pop();
+    server.getEventSink().send('terminal:output', { panelId: 'panel-1', toJSON });
+    expect(toJSON).toHaveBeenCalledTimes(1);
+    expect(server.getConnectedClients()).toHaveLength(0);
+    await reader.ended;
+    await expect(reader.nextEvent(50)).rejects.toThrow('Timed out');
   });
 
   it('keeps a runtime\'s terminal viewers when its stale stream closes after it reconnected', async () => {

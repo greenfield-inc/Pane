@@ -92,6 +92,14 @@ describe('decodeBoundaryAll', () => {
     expect(JSON.stringify(decodeBoundary(JSON.parse(`[${text}]`), boundary.json))).toBe(`[${text}]`);
   });
 
+  it('keeps a declared __proto__ field as own data, and does not read an inherited one', () => {
+    const schema = boundary.object({ ['__proto__']: boundary.optional(boundary.json) });
+    const decoded = decodeBoundary(JSON.parse('{"__proto__":{"__proto__":{"deep":true}}}'), schema);
+    expect(Object.getPrototypeOf(decoded)).toBe(Object.prototype);
+    expect(JSON.stringify(decoded)).toBe('{"__proto__":{"__proto__":{"deep":true}}}');
+    expect(Object.hasOwn(decodeBoundary({}, schema), '__proto__')).toBe(false);
+  });
+
   it('F-1: rejects JSON nested past the depth limit with a decode error, not a stack overflow', () => {
     const deep = JSON.parse(`{"x":${'['.repeat(20_000)}0${']'.repeat(20_000)}}`);
     expect(() => decodeBoundary(deep, boundary.jsonObject)).toThrow(BoundaryDecodeError);
@@ -109,6 +117,11 @@ describe('decodeBoundaryAll', () => {
     expect(() => decodeBoundary({ data: nested(511) }, either)).not.toThrow();
     expect(() => decodeBoundary({ data: nested(512) }, either)).toThrow('input: did not match any allowed shape');
     expect(() => decodeBoundary({ data: nested(20_000) }, either)).toThrow(BoundaryDecodeError);
+
+    expect(decodeOptionalBoundary(nested(512), boundary.json)).toStrictEqual(nested(512));
+    expect(decodeOptionalBoundary(nested(513), boundary.json)).toBeUndefined();
+    expect(decodeOptionalBoundary({ data: nested(511) }, either)).toStrictEqual({ data: nested(511) });
+    expect(decodeOptionalBoundary({ data: nested(512) }, either)).toBeUndefined();
   });
 
   it('rejects values JSON cannot hold, naming where they are', () => {

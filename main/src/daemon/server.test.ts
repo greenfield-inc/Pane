@@ -2,12 +2,14 @@ import fs from 'fs';
 import net from 'net';
 import os from 'os';
 import path from 'path';
+import { createInterface } from 'readline';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PaneDaemonFrame } from '../../../shared/types/daemon';
 import { PaneCommandRegistry } from './commandRegistry';
 import { encodePaneDaemonFrame, PaneDaemonFrameDecoder } from './socketFraming';
 import { isPaneDaemonListening, PaneDaemonServer } from './server';
 import { PaneError } from '../../../shared/paneError';
+import type { JsonValue } from '../../../shared/validation/boundaryDecoder';
 
 interface TestClient {
   socket: net.Socket;
@@ -166,7 +168,7 @@ describe('PaneDaemonServer', () => {
   it('answers with an error when a result has no JSON form, and with no result when there is none', async () => {
     const cyclic: object[] = [];
     cyclic.push(cyclic);
-    const results = [cyclic, { count: 1n }, () => 1, undefined];
+    const results = [cyclic, { count: 1n }, () => 1, Symbol('x'), undefined];
     const registry = new PaneCommandRegistry();
     registry.register('sessions:get-all', async () => results.shift());
     const server = new PaneDaemonServer(registry, createTempAppDirectory());
@@ -182,7 +184,48 @@ describe('PaneDaemonServer', () => {
     await expect(ask(1)).resolves.toMatchObject({ id: 1, ...refused('circular') });
     await expect(ask(2)).resolves.toMatchObject({ id: 2, ...refused('BigInt') });
     await expect(ask(3)).resolves.toMatchObject({ id: 3, ...refused('JSON transport value is not serializable') });
-    await expect(ask(4)).resolves.toStrictEqual({ type: 'response', id: 4, ok: true });
+    await expect(ask(4)).resolves.toMatchObject({ id: 4, ...refused('JSON transport value is not serializable') });
+    await expect(ask(5)).resolves.toStrictEqual({ type: 'response', id: 5, ok: true });
+  });
+
+  it('sends results and events in their JSON form', async () => {
+    const value = { toJSON: () => ({ at: new Date(0), gone: undefined, rows: [undefined, 1] }) };
+    const registry = new PaneCommandRegistry();
+    registry.register('sessions:get-all', async () => value);
+    const server = new PaneDaemonServer(registry, createTempAppDirectory());
+    activeServers.push(server);
+    await server.start();
+    const client = await connectClient(server);
+    const sent = { at: '1970-01-01T00:00:00.000Z', rows: [null, 1] };
+
+    client.socket.write(encodePaneDaemonFrame({ type: 'request', id: 1, channel: 'sessions:get-all', args: [] }));
+    await expect(client.nextFrame()).resolves.toStrictEqual({ type: 'response', id: 1, ok: true, result: sent });
+    server.getEventSink().send('session:created', value);
+    await expect(client.nextFrame()).resolves.toStrictEqual({ type: 'event', channel: 'session:created', args: [sent] });
+  });
+
+  it('delivers a frame 512 levels deep, and the receiver refuses one of 513 and reads the next', async () => {
+    const nested = (levels: number): JsonValue => JSON.parse(`${'['.repeat(levels)}0${']'.repeat(levels)}`);
+    // The frame around a result is one level itself.
+    const results = [nested(511), nested(512), 'after'];
+    const registry = new PaneCommandRegistry();
+    registry.register('sessions:get-all', async () => results.shift());
+    const server = new PaneDaemonServer(registry, createTempAppDirectory());
+    activeServers.push(server);
+    await server.start();
+    const socket = net.createConnection(server.getEndpoint().path);
+    activeSockets.push(socket);
+    const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
+    const decoder = new PaneDaemonFrameDecoder();
+    const ask = async (id: number) => {
+      socket.write(encodePaneDaemonFrame({ type: 'request', id, channel: 'sessions:get-all', args: [] }));
+      return `${(await lines.next()).value}\n`;
+    };
+
+    expect(decoder.push(await ask(1))).toStrictEqual([{ type: 'response', id: 1, ok: true, result: nested(511) }]);
+    const tooDeep = await ask(2);
+    expect(() => decoder.push(tooDeep)).toThrow('frame does not match Pane daemon protocol');
+    expect(decoder.push(await ask(3))).toStrictEqual([{ type: 'response', id: 3, ok: true, result: 'after' }]);
   });
 
   it('keeps the code and next step a handler reports', async () => {

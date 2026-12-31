@@ -443,6 +443,10 @@ export class PaneRemoteHttpApiServer {
             if (terminalOutputPanelId !== null && !this.isPanelVisibleToClient(client.visibilityPrefix, terminalOutputPanelId)) {
               continue;
             }
+            if (!this.isStillAdmitted(client)) {
+              this.dropEventClient(clientConnectionId);
+              continue;
+            }
             if (argsJson === undefined) {
               argsJson = stringifyJsonTransport(args);
               timestamp = new Date().toISOString();
@@ -458,10 +462,6 @@ export class PaneRemoteHttpApiServer {
               frame = fullFrame ??= formatDaemonEvent(channel, argsJson, timestamp);
             }
             if (!frame) continue;
-            if (!this.isStillAdmitted(client)) {
-              this.dropEventClient(clientConnectionId);
-              continue;
-            }
 
             try {
               writeRawSseFrame(client.stream, frame);
