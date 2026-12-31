@@ -158,6 +158,17 @@ describe('uploadInChunks', () => {
       .rejects.toThrow(new UploadRefusedError('Upload checksum mismatch'));
   });
 
+  it('stops at once when this device can no longer read the file', async () => {
+    const host = fakeHost();
+    const gone = { ...memoryFile(text), read: async () => { throw new Error('ENOENT'); } };
+
+    const failure = uploadInChunks({ invoke: host.invoke, file: gone, sessionId: 's1', uploadId: 'upload-1', wait: noWait });
+
+    await expect(failure).rejects.toBeInstanceOf(UploadRefusedError);
+    await expect(failure).rejects.toThrow('note.txt could not be read on this device (ENOENT). Attach it again.');
+    expect(host.calls).toEqual(['terminal:upload-start']);
+  });
+
   it('reports a host without chunked upload instead of retrying', async () => {
     const host = fakeHost({}, new Error('No Pane daemon command registered for channel "terminal:upload-start"'));
 

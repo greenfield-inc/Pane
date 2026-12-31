@@ -57,14 +57,19 @@ function onMachine(target: FirstMessageTarget): string {
 export const optionsPage = (target: FirstMessageTarget): string => (target.imagesAnywhere ? 'Session options' : 'More options');
 
 /** Why images can't go with the first message there, or undefined when they can. */
-export function imagesBlocked(target: FirstMessageTarget): string | undefined {
+export const imagesBlocked = (target: FirstMessageTarget): string | undefined => attachmentsBlocked(target, 'images');
+
+/** The same for documents and other files, whose paths go in the message: a phone copies them to the new Session's machine. */
+export const filesBlocked = (target: FirstMessageTarget): string | undefined => attachmentsBlocked(target, 'files');
+
+function attachmentsBlocked(target: FirstMessageTarget, what: 'images' | 'files'): string | undefined {
   if (!target.here && !target.imagesAnywhere) return 'Images can be attached when the Session runs on this computer. Pick it in Run on, or attach them in the Session\'s chat.';
   if (!target.here && target.runtimes === null) return checkingRuntimes(target);
-  if (!chatTabsOn(target)) return `Images go to a chat tab. Turn on Chat tabs in Settings › AI & Agents${onMachine(target)} to attach them.`;
-  if (target.wsl) return `A Session in WSL runs in a terminal, which takes no images. Set Run agent in to Windows in ${optionsPage(target)}, or remove them.`;
+  if (!chatTabsOn(target)) return `${what === 'images' ? 'Images' : 'Files'} go to a chat tab. Turn on Chat tabs in Settings › AI & Agents${onMachine(target)} to attach them.`;
+  if (target.wsl) return `A Session in WSL runs in a terminal, which takes no ${what}. Set Run agent in to Windows in ${optionsPage(target)}, or remove them.`;
   if (!opensInChat(target)) {
     const why = !agentConfig(target.agent)?.chat ? `${agentLabel(target.agent)} runs in a terminal` : 'its launch settings run it in a terminal';
-    return `This Session can't take images: ${why}, which takes no images. Pick an agent that runs in a chat, or remove them.`;
+    return `This Session can't take ${what}: ${why}, which takes no ${what}. Pick an agent that runs in a chat, or remove them.`;
   }
   return undefined;
 }

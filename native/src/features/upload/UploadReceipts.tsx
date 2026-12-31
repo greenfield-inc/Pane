@@ -11,32 +11,35 @@ import type { UploadReceipt } from './useUploads';
 
 export interface UploadReceiptsProps {
   receipts: readonly UploadReceipt[];
+  /** What a copied file's receipt says: where its path went. */
+  done?: string;
   onCancel: (id: string) => void;
   onRetry: (id: string) => void;
 }
 
 /** One line per upload above the input: progress the host has confirmed, then done, paused or failed. */
-export function UploadReceipts({ receipts, onCancel, onRetry }: UploadReceiptsProps) {
+export function UploadReceipts({ receipts, done = 'Path inserted at the cursor', onCancel, onRetry }: UploadReceiptsProps) {
   if (receipts.length === 0) return null;
   return (
     <View style={styles.list} testID="upload-receipts">
-      {receipts.map(receipt => <Receipt key={receipt.id} receipt={receipt} onCancel={onCancel} onRetry={onRetry} />)}
+      {receipts.map(receipt => <Receipt key={receipt.id} receipt={receipt} done={done} onCancel={onCancel} onRetry={onRetry} />)}
     </View>
   );
 }
 
-function Receipt({ receipt, onCancel, onRetry }: { receipt: UploadReceipt; onCancel: (id: string) => void; onRetry: (id: string) => void }) {
+function Receipt({ receipt, done, onCancel, onRetry }: { receipt: UploadReceipt; done: string; onCancel: (id: string) => void; onRetry: (id: string) => void }) {
   const theme = useTheme();
   const { colors } = theme;
   const { profile } = useDaemon();
   const percent = receipt.totalBytes > 0 ? Math.floor((receipt.receivedBytes / receipt.totalBytes) * 100) : 0;
+  const size = formatBytes(receipt.totalBytes);
   const detail = {
-    queued: 'waiting',
-    uploading: [`${percent}%`, `${formatBytes(receipt.receivedBytes)} of ${formatBytes(receipt.totalBytes)}`, formatTimeLeft(receipt.secondsLeft)]
+    queued: `waiting · ${size}`,
+    uploading: [`${percent}%`, `${formatBytes(receipt.receivedBytes)} of ${size}`, formatTimeLeft(receipt.secondsLeft)]
       .filter(Boolean).join(' · '),
     retrying: receipt.paused ? `Paused, retrying · ${percent}%` : `Reconnecting · ${percent}%`,
     failed: receipt.error ?? 'Upload failed',
-    done: `on ${profile.label}`,
+    done: `${size} on ${profile.label}`,
   }[receipt.state];
   const showRetry = receipt.state === 'failed' || receipt.paused;
 
@@ -59,7 +62,7 @@ function Receipt({ receipt, onCancel, onRetry }: { receipt: UploadReceipt; onCan
           {receipt.state === 'done' ? <Text variant="footnote" tone="muted">{` · ${detail}`}</Text> : null}
         </Text>
         {receipt.state === 'done' ? (
-          <Text variant="footnote" tone="muted">Path inserted at the cursor</Text>
+          <Text variant="footnote" tone="muted">{done}</Text>
         ) : (
           <Text variant="footnote" tone={receipt.state === 'failed' ? 'danger' : 'muted'} numberOfLines={receipt.state === 'failed' ? 2 : 1}>{detail}</Text>
         )}

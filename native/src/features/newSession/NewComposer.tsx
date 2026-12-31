@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
+import { formatBytes } from '@shared/utils/formatBytes';
 import { dictationPreview } from '@shared/voice/dictationMic';
 
 import { scaleType, useTheme } from '@/theme';
@@ -12,7 +13,7 @@ import { insertAtSelection } from '../composer/insertText';
 import { useHardwareKeyboard } from '../composer/useHardwareKeyboard';
 import { Focusable } from '../controller/Focusable';
 import { ContentReceiver } from '../receive/ContentReceiver';
-import { IMAGES_ONLY } from '../receive/received';
+import { ANY_FILE } from '../receive/received';
 import type { ReceivedContent } from '../../../modules/pane-content';
 import { DictationKeys } from '../voice/DictationKeys';
 import { DictationMic, RecordingTime } from '../voice/DictationMic';
@@ -20,6 +21,7 @@ import { DictationSheets, useDictationSheets } from '../voice/DictationSheets';
 import { useVoiceDictation } from '../voice/useVoiceDictation';
 import { VoiceAudio } from '../voice/VoiceAudio';
 import { VoiceMessage } from '../voice/VoiceMessage';
+import type { DraftFile } from './newDrafts';
 
 export interface NewComposerProps {
   text: string;
@@ -33,7 +35,10 @@ export interface NewComposerProps {
   onFinished: (message: boolean) => void;
   images: readonly ChatDraftImage[];
   onRemoveImage: (key: string) => void;
-  /** Images are still being read from the library. */
+  /** Files to copy to the Session's machine once it exists. */
+  files: readonly DraftFile[];
+  onRemoveFile: (key: string) => void;
+  /** Attachments are still being read from the library or picker. */
   readingImages: boolean;
   onAttach: () => void;
   onReceive: (content: ReceivedContent) => void;
@@ -56,7 +61,7 @@ export interface NewComposerProps {
  * New Session's message box, in the chat composer's shape (ChatTabComposer.tsx draws that one, which
  * belongs to a running chat). An empty message is fine: the Session then waits for its first one.
  */
-export function NewComposer({ text, onText, onDictated, onDictating, finishing, onFinished, images, onRemoveImage, readingImages, onAttach, onReceive, pinned, onPinned, model, opensModel = false, onModel, busy, blocked, onSubmit }: NewComposerProps) {
+export function NewComposer({ text, onText, onDictated, onDictating, finishing, onFinished, images, onRemoveImage, files, onRemoveFile, readingImages, onAttach, onReceive, pinned, onPinned, model, opensModel = false, onModel, busy, blocked, onSubmit }: NewComposerProps) {
   const theme = useTheme();
   const { chat, colors } = theme;
   const autocorrect = useAutocorrectInputProps();
@@ -85,22 +90,35 @@ export function NewComposer({ text, onText, onDictated, onDictating, finishing, 
   const openPlus = () => showActionMenu({
     title: 'Add to this Session',
     actions: [
-      { label: 'Attach images', icon: { ios: 'photo', android: 'image' }, onPress: onAttach },
+      { label: 'Attach photos or files', icon: { ios: 'paperclip', android: 'attach_file' }, onPress: onAttach },
       { label: pinned ? 'Don’t pin on start' : 'Pin on start', icon: { ios: pinned ? 'pin.slash' : 'pin', android: 'keep' }, onPress: () => onPinned(!pinned) },
     ],
   });
   return (
-    <ContentReceiver accepts={IMAGES_ONLY} enabled={!busy} radius={24} onReceive={onReceive}>
+    <ContentReceiver accepts={ANY_FILE} enabled={!busy} radius={24} onReceive={onReceive}>
       {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
       {voice.error ? <VoiceMessage testID="new-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}
       <View style={[styles.box, { backgroundColor: chat.card, borderColor: chat.border }]}>
-        {images.length > 0 || readingImages ? (
+        {images.length > 0 || files.length > 0 || readingImages ? (
           <ScrollView horizontal testID="new-images" keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbs}>
+            {/* From its bytes: a dropped or pasted image's own copy is already deleted. */}
             {images.map((image, index) => (
               <View key={image.key} style={styles.thumb}>
-                <Image accessibilityLabel={`Attached image ${index + 1}`} source={{ uri: image.uri }} style={[styles.thumbImage, { backgroundColor: chat.muted }]} />
+                <Image accessibilityLabel={`Attached image ${index + 1}`} source={{ uri: `data:${image.mimeType};base64,${image.data}` }} style={[styles.thumbImage, { backgroundColor: chat.muted }]} />
                 <Pressable testID="new-image-remove" accessibilityRole="button" accessibilityLabel={`Remove image ${index + 1}`} disabled={busy} onPress={() => onRemoveImage(image.key)} style={styles.thumbRemove}>
                   <View style={[styles.thumbBadge, { backgroundColor: chat.primary }]}><Icon ios="xmark" android="close" size={10} color={chat.onPrimary} /></View>
+                </Pressable>
+              </View>
+            ))}
+            {files.map(({ key, file }) => (
+              <View key={key} testID="new-file" style={[styles.file, { backgroundColor: chat.muted, borderColor: chat.border }]}>
+                <Icon ios="doc" android="description" size={16} color={chat.mutedForeground} />
+                <View style={styles.fileBody}>
+                  <Text variant="footnote" numberOfLines={1} style={{ color: chat.foreground }}>{file.name}</Text>
+                  <Text variant="caption" tone="muted" numberOfLines={1}>{formatBytes(file.size)}</Text>
+                </View>
+                <Pressable testID="new-file-remove" accessibilityRole="button" accessibilityLabel={`Remove ${file.name}`} disabled={busy} onPress={() => onRemoveFile(key)} style={styles.fileRemove}>
+                  <Icon ios="xmark" android="close" size={12} color={chat.mutedForeground} />
                 </Pressable>
               </View>
             ))}
@@ -127,7 +145,7 @@ export function NewComposer({ text, onText, onDictated, onDictating, finishing, 
         <View style={styles.actions}>
           {recording ? <View style={styles.time}><RecordingTime startedAt={voice.startedAt} /></View> : (
             <Focusable enabled={!busy} onActivate={openPlus}>
-              <Pressable testID="new-plus" accessibilityRole="button" accessibilityLabel="Attach images or pin" disabled={busy} onPress={openPlus} android_ripple={ripple}
+              <Pressable testID="new-plus" accessibilityRole="button" accessibilityLabel="Attach photos, files or pin" disabled={busy} onPress={openPlus} android_ripple={ripple}
                 style={({ pressed }) => [styles.target, { opacity: busy ? 0.5 : pressedOpacity(pressed) }]}>
                 <Icon ios="plus" android="add" size={20} color={chat.foreground} />
               </Pressable>
@@ -180,6 +198,9 @@ const styles = StyleSheet.create({
   thumbs: { gap: 8, paddingHorizontal: 4, paddingTop: 4 },
   thumb: { width: 64, height: 64 },
   thumbImage: { width: 56, height: 56, borderRadius: 8, marginTop: 8 },
+  file: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: 190, height: 56, borderRadius: 8, borderWidth: 1, paddingHorizontal: 8, marginTop: 8 },
+  fileBody: { flexShrink: 1, minWidth: 0 },
+  fileRemove: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   reading: { alignItems: 'center', justifyContent: 'center' },
   thumbRemove: { position: 'absolute', top: -4, right: -6, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   thumbBadge: { width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },

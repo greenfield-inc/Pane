@@ -7,12 +7,23 @@ import { useHostsStore } from '@/auth/hostsStore';
 
 import type { ChatDraftImage } from '../chatTab/chatComposer';
 import { composerDraftStore } from '../composer/composerDrafts';
+import { discardReceived } from '../receive/discard';
+import type { PickedFile } from '../upload/pickFiles';
+
+/** A file attached to the draft. The same file can be attached twice, so each has a key of its own. */
+export interface DraftFile {
+  key: string;
+  file: PickedFile;
+}
 
 /** What the person has written and picked for a Session. It outlives a change of machine, and New itself. */
 export interface SessionDraft {
   text: string;
   images: ChatDraftImage[];
-  readingImages: boolean;
+  /** Files to copy to the Session's machine once it exists. Never saved to the phone's storage. */
+  files: DraftFile[];
+  /** How many picks or drops are still being read: Create waits for all of them. */
+  reading: number;
   /** Who it is to (a `SessionChoice` key); null follows the last Session made. */
   toKey: string | null;
   name: string;
@@ -26,11 +37,11 @@ export interface SessionDraft {
   wsl: { machineKey: string; distribution: string } | null;
 }
 
-export const newSessionDraft = (): SessionDraft => ({ text: '', images: [], readingImages: false, toKey: null, name: '', goal: '', launch: null, wsl: null });
+export const newSessionDraft = (): SessionDraft => ({ text: '', images: [], files: [], reading: 0, toKey: null, name: '', goal: '', launch: null, wsl: null });
 
 /** Whether leaving New would lose something the person wrote or attached, rather than only picks. */
 const written = (draft: SessionDraft) =>
-  [draft.text, draft.name, draft.goal].some(text => text.trim().length > 0) || draft.images.length > 0 || draft.readingImages || draft.behavior !== undefined;
+  [draft.text, draft.name, draft.goal].some(text => text.trim().length > 0) || draft.images.length > 0 || draft.files.length > 0 || draft.reading > 0 || draft.behavior !== undefined;
 
 /** What was typed, as it is kept with the composers' drafts for the next start of the app. Pictures and picks are not. */
 const SAVED_WORDS = 'new-session';
@@ -175,10 +186,17 @@ useNewDrafts.subscribe(({ session, sending, restored, demo, problem, machineKey,
   // The demo keeps nothing.
   if (!restored || demo || useHostsStore.getState().demo) return;
   // On its way, it may be a Session already: an app that ends now doesn't offer it again. A create that failed saves it back.
-  const kept = !sending && written({ ...session, images: [], readingImages: false });
+  const kept = !sending && written({ ...session, images: [], files: [], reading: 0 });
   const { text, name, goal, behavior } = session;
   const words = { text, name, goal, behavior, machineKey: machineKey ?? shownKey ?? undefined, mayExistOn: problem?.unconfirmed ? problem.machineKey : undefined };
   composerDraftStore.update(SAVED_WORDS, kept ? JSON.stringify(words) : '');
+});
+
+// A dropped or pasted file is a copy made for the draft: once no draft holds it (taken out, sent or dropped with the draft), it goes.
+useNewDrafts.subscribe(({ session }, { session: before }) => {
+  if (session.files === before.files) return;
+  const held = new Set(session.files.map(({ file }) => file.uri));
+  for (const { file } of before.files) if (!held.has(file.uri)) discardReceived(file.uri);
 });
 
 /** A failure belongs to the computer and the draft it happened with; one that may have gone through stays in view, also in the next New. */

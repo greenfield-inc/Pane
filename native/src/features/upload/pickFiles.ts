@@ -22,19 +22,23 @@ export async function pickFiles(source: AttachSource): Promise<PickedFile[]> {
     if (picked.canceled) return [];
     return picked.result.map(file => toPickedFile(file.uri, file.name, file.type || 'application/octet-stream'));
   }
+  return (await pickAssets(source)).map(assetFile);
+}
+
+/** Opens Photos or the Camera, for assets in a format agents can read. Resolves to none when the person cancels. */
+export async function pickAssets(source: 'photos' | 'camera', mediaTypes: ImagePicker.MediaType[] = ['images', 'videos']): Promise<ImagePicker.ImagePickerAsset[]> {
   if (source === 'camera') {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
     if (!permission.granted) throw new Error('Allow camera access in Settings to take a photo.');
   }
   const result = source === 'camera'
     ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1 })
-    : await ImagePicker.launchImageLibraryAsync(libraryOptions(['images', 'videos']));
-  if (result.canceled) return [];
-  return (await readablePhotos(result.assets)).map(assetFile);
+    : await ImagePicker.launchImageLibraryAsync(libraryOptions(mediaTypes));
+  return result.canceled ? [] : readablePhotos(result.assets);
 }
 
-/** The photo library picker as both pickers open it: several at once, each as stored. */
-export function libraryOptions(mediaTypes: ImagePicker.MediaType[]): ImagePicker.ImagePickerOptions {
+/** How the photo library opens: several at once, each as stored. */
+function libraryOptions(mediaTypes: ImagePicker.MediaType[]): ImagePicker.ImagePickerOptions {
   return {
     mediaTypes,
     quality: 1,
@@ -54,7 +58,7 @@ const READABLE_IMAGE_TYPES = new Set<string>(CHAT_IMAGE_TYPES);
  * The picked assets, with each photo stored in a format agents can't read (HEIC, ProRAW, TIFF)
  * as a JPEG. One at a time: a full-size photo takes about 50 MB to decode.
  */
-export async function readablePhotos(assets: ImagePicker.ImagePickerAsset[]): Promise<ImagePicker.ImagePickerAsset[]> {
+async function readablePhotos(assets: ImagePicker.ImagePickerAsset[]): Promise<ImagePicker.ImagePickerAsset[]> {
   const readable: ImagePicker.ImagePickerAsset[] = [];
   for (const asset of assets) {
     const mimeType = asset.mimeType?.toLowerCase();

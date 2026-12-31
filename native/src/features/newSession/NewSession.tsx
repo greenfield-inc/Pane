@@ -1,5 +1,4 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { File } from 'expo-file-system';
 import { useEffect, useEffectEvent, useState } from 'react';
 import { Alert, Pressable, StyleSheet, View } from 'react-native';
 
@@ -22,17 +21,23 @@ import { showToast } from '@/ui/toast';
 import { addToChatDraft } from '../chatTab/chatDraftAdditions';
 import { ChatTabSettings } from '../chatTab/ChatTabSettings';
 import { noteFirstMessage } from '../chatTab/firstMessage';
-import { pickChatImages, type PickedChatImages } from '../chatTab/pickChatImages';
+import { pickChatAttachments } from '../chatTab/pickChatImages';
+import type { ChatAttachments } from '../chatTab/routeAttachments';
 import { Focusable } from '../controller/Focusable';
+import { isDemoProfile } from '../demo/demoHost';
+import { explainDemoLimit } from '../demo/explainDemoLimit';
 import { rowTime } from '../home/homeSessions';
 import { useMachinePrefs } from '../machines/machinePrefs';
 import type { Machine } from '../machines/machines';
 import { Notice } from '../panes/PaneKit';
 import { ComposerSheet } from '../composer/ComposerSheet';
-import { chatImagesFrom } from '../receive/received';
+import { discardReceived } from '../receive/discard';
+import { receiveForChat } from '../receive/receiveForChat';
+import { AttachSheet } from '../upload/AttachSheet';
+import type { AttachSource } from '../upload/pickFiles';
 import { sessionsUnavailable } from '../sessions/hooks';
 import { sessionViewArgs } from '../sessions/sessionAhead';
-import { withAttempt } from './attempt';
+import { newId, withAttempt } from './attempt';
 import { createSession, sessionRequests } from './createSession';
 import { NewComposer } from './NewComposer';
 import { modelChoice, variantLabel, type ModelChoice } from './modelChoice';
@@ -83,6 +88,7 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
   const drafts = useNewDrafts();
   const { session: draft, patchSession: patch, sendAsked, sendTaken, dictated, began, sent } = drafts;
   const [sheet, setSheet] = useState<'to' | 'launch' | 'runtime' | 'model' | null>(null);
+  const [attaching, setAttaching] = useState(false);
   const [imageProblem, setImageProblem] = useState<string>();
 
   const sessions = useMachineQuery<OrchestrationSessionListResult<OrchestrationSessionSummary>>(profile, 'orchestration-sessions:list', [], { retry: false });
@@ -104,11 +110,12 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
   const launchCommand = draft.launch && (!draft.launch.saved || !savedCommands || savedCommands.some(saved => saved.command === draft.launch?.command)) ? draft.launch.command : null;
   const hasText = draft.text.trim().length > 0;
   const hasImages = draft.images.length > 0;
+  const hasFiles = draft.files.length > 0;
   const { choices, to, profilesNote, profilesFailed, launch, target } = sessionOptions({
     machine: { name: machine.name, agents: affordances.data?.sessionAgents ?? ALL_AGENTS, profiles: machineRead(profiles), runtimes: machineRead(runtimes), pins: affordances.data?.pinnedProfiles },
-    toKey: draft.toKey ?? newTo, wslDistribution, launchCommand, hasMessage: hasText || hasImages,
+    toKey: draft.toKey ?? newTo, wslDistribution, launchCommand, hasMessage: hasText || hasImages || hasFiles,
   });
-  const blocked = createBlockedReason({ machineUnavailable: block?.message, readingImages: draft.readingImages, hasImages, hasText, to, launch, target });
+  const blocked = createBlockedReason({ machineUnavailable: block?.message, readingImages: draft.reading > 0, hasImages, hasFiles, hasText, to, launch, target });
   const defaultName = nextOrchestrationSessionName(sessions.data?.sessions ?? []);
   const model: ModelChoice = to
     ? modelChoice({ to, profiles: profiles.data?.profiles ?? [], runtimes: machineRead(runtimes), inChat: opensInChat(target), machineName: machine.name, remembered: newChoices })
@@ -121,7 +128,7 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
       if (!to) throw new Error(`${machine.name} has no agent that can run a Session. Install one there, then try again.`);
       const result = await withAttempt(made, machine.key, attempt => createSession({
         input: { ...sessionCreateInput({ to, startPinned: pinned, goal: made.goal, launch, profile: made.behavior, wslDistribution: wslDistribution || undefined }), ...model.input, ...(groupId && { groupId }) },
-        name: made.name, defaultName, text, images: made.images, keepDraft: addToChatDraft,
+        name: made.name, defaultName, text, images: made.images, files: made.files.map(({ file }) => file), keepDraft: addToChatDraft,
         ...sessionRequests({ command: send, ...repeatable, profile, name: machine.name, attempt, before: sessions.data?.sessions.map(session => session.id), timeoutMs: CREATE_TIMEOUT_MS }),
       }));
       // Until the chat has it, the new Session shows the message instead of an empty conversation.
@@ -161,18 +168,27 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
     if (sendAsked === newKey) sendDictated();
   }, [sendAsked, newKey]);
 
-  const addImages = async (read: () => Promise<PickedChatImages>) => {
-    patch({ readingImages: true });
+  const demo = isDemoProfile(profile);
+  const addAttachments = async (read: Promise<ChatAttachments>) => {
+    patch(current => ({ reading: current.reading + 1 }));
     setImageProblem(undefined);
     try {
-      const picked = await read();
-      patch(current => ({ images: [...current.images, ...picked.images] }));
-      setImageProblem(picked.problem);
+      const { images, files, problem } = await read;
+      if (demo && files.length) {
+        for (const { uri } of files) discardReceived(uri);
+        explainDemoLimit('Sending files');
+      }
+      patch(current => ({ images: [...current.images, ...images], files: [...current.files, ...(demo ? [] : files.map(file => ({ key: newId(), file })))] }));
+      setImageProblem(problem);
     } catch (error) {
-      setImageProblem(`${error instanceof Error ? error.message : 'The images couldn’t be read.'} No image was attached: try again, or choose another image.`);
+      setImageProblem(`${error instanceof Error ? error.message : 'The attachment couldn’t be read.'} Nothing was attached: try again, or choose another file.`);
     } finally {
-      patch({ readingImages: false });
+      patch(current => ({ reading: Math.max(0, current.reading - 1) }));
     }
+  };
+  const attachFrom = (source: AttachSource) => {
+    if (demo && source === 'files') return explainDemoLimit('Sending files');
+    void addAttachments(pickChatAttachments(source, ATTACHMENT_ROUTES));
   };
 
   if (sessionsUnavailable(sessions.error)) {
@@ -244,9 +260,11 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
           text={draft.text} onText={text => patch({ text })} onDictating={onDictating} finishing={finishing} onFinished={onFinished}
           onDictated={(insert, send) => dictated(newKey, insert, send)}
           images={draft.images} onRemoveImage={key => patch(current => ({ images: current.images.filter(image => image.key !== key) }))}
-          readingImages={draft.readingImages}
-          onAttach={() => void addImages(pickChatImages)}
-          onReceive={content => (content.files.length ? void addImages(() => chatImagesFrom(content.files, uri => new File(uri).base64())) : setImageProblem(content.error))}
+          files={draft.files}
+          onRemoveFile={key => patch(current => ({ files: current.files.filter(file => file.key !== key) }))}
+          readingImages={draft.reading > 0}
+          onAttach={() => setAttaching(true)}
+          onReceive={content => (content.files.length ? void addAttachments(receiveForChat(content, ATTACHMENT_ROUTES)) : setImageProblem(content.error))}
           pinned={pinned} onPinned={next => patch({ pinned: next })}
           model={model.kind === 'none' ? undefined : model.label}
           opensModel={model.kind === 'variants' || (model.kind === 'agent' && !!model.controls)}
@@ -295,9 +313,15 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
           <Text testID="new-session-model-note" variant="footnote" tone="muted" style={styles.sheetNote}>You can change these in the Session’s chat later.</Text>
         </ComposerSheet>
       ) : null}
+      <AttachSheet visible={attaching} onClose={() => setAttaching(false)}
+        destination={machine.name} onPick={attachFrom}
+        note={`Any file type and size, several at once. Photos go in your message; other files are copied to ${machine.name} when the Session is created.`} />
     </>
   );
 }
+
+/** Every attachment is taken; where the new Session can't have it, Create says why. */
+const ATTACHMENT_ROUTES = { inlineImages: true, files: true };
 
 const GROUPS = { agents: 'Agents', profiles: 'Profiles', other: 'Other agents' } as const;
 

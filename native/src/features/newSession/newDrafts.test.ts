@@ -12,6 +12,10 @@ vi.mock('../composer/composerDrafts', async () => {
 });
 vi.mock('@/auth/hostsStore', () => ({ useHostsStore: { getState: () => ({ demo: phone.demo, profiles: phone.computers.map(id => ({ id, label: `the ${id}` })) }) } }));
 
+const deleted = vi.hoisted(() => [] as string[]);
+vi.mock('../receive/discard', () => ({ discardReceived: (uri: string) => void deleted.push(uri) }));
+
+import type { PickedFile } from '../upload/pickFiles';
 import { withAttempt } from './attempt';
 import { newBack, newSessionDraft, oneAtATime, savedBehavior, shownProblem, useNewDrafts } from './newDrafts';
 
@@ -28,6 +32,38 @@ const restart = () => {
   drafts().setShownKey(drafts().machineKey ?? phone.computers[0]);
   return drafts().session;
 };
+
+describe('files attached to the Session being written', () => {
+  // SAFETY: a draft only reads where its files are.
+  const file = (key: string, uri: string) => ({ key, file: { uri } as PickedFile });
+  beforeEach(() => {
+    write({ files: [file('1', 'a'), file('2', 'a'), file('3', 'b')] });
+    deleted.length = 0;
+  });
+
+  it('lose their copy once no attachment uses it', () => {
+    write({ files: drafts().session.files.filter(({ key }) => key !== '1') });
+    expect(deleted).toEqual([]);
+    write({ files: drafts().session.files.filter(({ key }) => key !== '2') });
+    expect(deleted).toEqual(['a']);
+  });
+
+  it('keep it through a create that fails, and lose it once the Session exists', () => {
+    const made = drafts().session;
+    drafts().began();
+    drafts().failed({ machineKey: 'mac', draft: made, message: 'offline', unconfirmed: false });
+    drafts().left('a');
+    expect(deleted).toEqual([]);
+    drafts().sent(made);
+    expect(deleted).toEqual(['a', 'a', 'b']);
+  });
+
+  it('lose it with a draft whose computer was removed from the phone', () => {
+    phone.computers = ['mini'];
+    drafts().entered('b');
+    expect(deleted).toContain('b');
+  });
+});
 
 describe('the Session being written', () => {
   it('waits for the next New, with its computer, whatever closes the screen', () => {

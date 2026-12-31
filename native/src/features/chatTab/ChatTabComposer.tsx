@@ -142,7 +142,7 @@ export function ChatTabComposer({ box, agent, placeholder, disabled, pending, st
       {...shown} />
     <View style={styles.actions}>
       {recording ? <View style={styles.time}><RecordingTime startedAt={voice.startedAt} /></View>
-        : canAttach && <ComposerPrimitive.AddAttachment testID="chat-attach" accessibilityLabel="Attach image" disabled={disabled} onPress={onAttach} android_ripple={ripple}
+        : canAttach && <ComposerPrimitive.AddAttachment testID="chat-attach" accessibilityLabel="Attach photo or file" disabled={disabled} onPress={onAttach} android_ripple={ripple}
         style={({ pressed }) => [styles.target, { opacity: disabled ? 0.5 : pressedOpacity(pressed) }]}>
         <View style={[styles.round, { backgroundColor: theme.chat.muted }]}><Icon ios="plus" android="add" size={18} color={theme.chat.foreground} /></View>
       </ComposerPrimitive.AddAttachment>}

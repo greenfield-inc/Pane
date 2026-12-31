@@ -1,7 +1,7 @@
 import { DEFAULT_PANE_CHAT_AGENT } from '../types/paneChat';
 import type { OrchestrationSessionCreateInput } from '../types/orchestrationSession';
 import { profileDisplayName } from '../profileAvatar';
-import { imagesBlocked, optionsPage, textBlocked, type FirstMessageTarget } from './firstMessageDelivery';
+import { filesBlocked, imagesBlocked, optionsPage, textBlocked, type FirstMessageTarget } from './firstMessageDelivery';
 import { sessionChoiceInput, type SessionChoice } from './sessionChoices';
 
 /** The rules of New Session, shared by the desktop page and the phone screen. */
@@ -46,10 +46,12 @@ export function sessionLaunch({ to, edited, hasMessage }: {
 }
 
 /** Why Create can't run yet, or undefined. The draft stays as it is until it can all be delivered. */
-export function createBlockedReason({ machineUnavailable, readingImages, hasImages, hasText, to, launch, target }: {
+export function createBlockedReason({ machineUnavailable, readingImages, hasImages, hasFiles = false, hasText, to, launch, target }: {
   machineUnavailable: string | undefined;
   readingImages: boolean;
   hasImages: boolean;
+  /** Files other than images, which only the phone attaches here. */
+  hasFiles?: boolean;
   hasText: boolean;
   to: SessionChoice | undefined;
   launch: SessionLaunch;
@@ -57,12 +59,12 @@ export function createBlockedReason({ machineUnavailable, readingImages, hasImag
 }): string | undefined {
   if (machineUnavailable) return machineUnavailable;
   if (readingImages) return 'Reading the attached images…';
-  const images = hasImages ? imagesBlocked(target) : undefined;
-  if (images) return images;
+  const attachments = (hasImages ? imagesBlocked(target) : undefined) ?? (hasFiles ? filesBlocked(target) : undefined);
+  if (attachments) return attachments;
   if (hasText && launch.customResume && !to?.profileRef) {
     return `A Session that resumes with a custom command can't take a first message. Its resume template comes from Settings › AI Agents: change the launch command in ${optionsPage(target)}, or remove the message.`;
   }
-  return hasText && !hasImages ? textBlocked(target) : undefined;
+  return hasText && !hasImages && !hasFiles ? textBlocked(target) : undefined;
 }
 
 /** The agent a choice runs, for the checks above: a profile still being read has none yet. */

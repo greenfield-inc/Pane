@@ -79,7 +79,7 @@ vi.mock('@/features/perf/usePerfMarks', () => ({ useJourneyMark: () => undefined
 vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', scaleType: (style: object) => style, useTheme: () => ({ uiScale: 1, colors: {}, chat: {} }) }));
 vi.mock('@/ui', () => ({ failureHaptic: () => undefined, EmptyState: Nothing, ErrorState: Nothing, Icon: Nothing, KeyboardList: Children, LatestButton: Latest, pressedOpacity: () => 1, Skeleton: Nothing, SkeletonSwap: Children, SelectableText: Nothing, Text: Nothing }));
 vi.mock('@/features/panes/RowTouch', () => ({ RowTouch: Children, useRowPress: () => ({}) }));
-vi.mock('@/features/composer/ComposerSheet', () => ({ ComposerSheet: Nothing }));
+vi.mock('@/features/composer/ComposerSheet', () => ({ ComposerSheet: Nothing, useAfterSheetCloses: () => ({ afterClose: (run: () => void) => run(), onDismiss: () => undefined }) }));
 vi.mock('@/features/controller/focusContext', async () => ({ ColumnActive: (await import('react')).createContext(true) }));
 vi.mock('@/features/controller/rumble', () => ({ rumbleOnConfirm: () => undefined }));
 vi.mock('@/features/controller/useControllerActions', () => ({ useControllerActions: () => undefined }));
@@ -95,8 +95,10 @@ vi.mock('@/features/links/LinkMenu', () => ({ MessageLongPress: Children, Sidewa
 vi.mock('@/features/demo/demoHost', () => ({ isDemoProfile: () => false }));
 vi.mock('@/features/upload/UploadReceipts', () => ({ UploadReceipts: Nothing }));
 vi.mock('@/features/receive/ContentReceiver', () => ({ ContentReceiver: Children }));
-vi.mock('@/features/receive/received', () => ({ IMAGES_ONLY: [] }));
+vi.mock('@/features/receive/received', () => ({ IMAGES_ONLY: [], ANY_FILE: [] }));
+vi.mock('@/features/receive/discard', () => ({ discardReceived: () => undefined }));
 vi.mock('@/features/receive/useTakeShare', () => ({ useTakeShare: () => undefined }));
+vi.mock('@/features/upload/pickFiles', () => ({ toPickedFile: (uri: string, name: string, mimeType: string) => ({ uri, name, mimeType, size: 1, md5: '', isImage: mimeType.startsWith('image/'), read: async () => '' }) }));
 vi.mock('../../../modules/pane-menu', () => ({ nativeMenus: false }));
 vi.mock('./ChatCommandList', () => ({ ChatCommandList: Nothing }));
 vi.mock('./ChatTabComposer', () => ({ ChatTabComposer: Nothing }));

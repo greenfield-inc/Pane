@@ -11,6 +11,8 @@ import { drawn, drawTouchable, finger } from '@/testing/touch';
 import type { ListRowProps } from '@/ui/ListRow';
 
 import type { NewComposerProps } from './NewComposer';
+import type { ChatAttachments } from '../chatTab/routeAttachments';
+import type { AttachSheet } from '../upload/AttachSheet';
 import type { PickerSheetProps } from './PickerSheet';
 
 type Call = { channel: string; args: unknown[]; /** Sent so it can be found again (`useRepeatableCommand`), under this request id. */ repeatable?: string; answer: (value: unknown) => void };
@@ -21,6 +23,8 @@ const phone = vi.hoisted(() => ({
   machine: {} as Partial<Machine>, notice: null as ConnectionNotice | null, retries: 0,
   /** The text size, who redraws for it, and how often and where New drew its machine mark and its message box. */
   fontScale: 1, resized: new Set<() => void>(), marks: 0, boxes: 0, markScrolls: false, ends: 0, grew: undefined as (() => void) | undefined, sheets: {} as Record<string, unknown>, backs: [] as (() => boolean)[],
+  /** The attach sheet, the picks it opened (each answered by the test), the copies deleted, and what an alert said. */
+  attach: {} as unknown, picks: [] as { source: string; give: (picked: ChatAttachments) => void }[], deleted: [] as string[], alerts: [] as string[],
   /** The system's bars around the window, and the style of New's whole screen. */
   insets: {} as object, screen: {} as ViewStyle,
   /** The words of an unsent Session in the phone's file. */
@@ -43,11 +47,11 @@ vi.mock('react-native', async () => ({
     return createElement(Scrolls, { value: true }, createElement('RCTView', { testID }, children));
   }, TextInput: (props: TextInputProps) => { phone.inputs[props.testID ?? ''] = props; return null; }, Pressable: (await import('@/testing/touch')).Pressable,
   Switch: ({ testID, value, onValueChange }: { testID: string; value: boolean; onValueChange: (value: boolean) => void }) => createElement('RCTView', { testID, onTouchEnd: () => onValueChange(!value) }),
-  Alert: { alert: () => undefined }, BackHandler: { addEventListener: (_event: string, back: () => boolean) => { phone.backs.push(back); return { remove: () => void phone.backs.splice(phone.backs.indexOf(back), 1) }; } },
+  Alert: { alert: (title: string, message: string) => void phone.alerts.push(`${title}: ${message}`) }, BackHandler: { addEventListener: (_event: string, back: () => boolean) => { phone.backs.push(back); return { remove: () => void phone.backs.splice(phone.backs.indexOf(back), 1) }; } },
   useWindowDimensions: () => ({ height: 800, fontScale: useSyncExternalStore(redraw => { phone.resized.add(redraw); return () => phone.resized.delete(redraw); }, () => phone.fontScale) }), StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 },
 }));
 vi.mock('expo-haptics', () => ({ notificationAsync: () => undefined, selectionAsync: () => undefined, NotificationFeedbackType: {} }));
-vi.mock('expo-file-system', () => ({}));
+vi.mock('expo-file-system', () => ({ Directory: class {}, Paths: {}, File: class { constructor(readonly uri: string) {} parentDirectory = { delete: () => { phone.deleted.push(this.uri); } }; base64() { return Promise.resolve('AAAA'); } } }));
 vi.mock('../composer/composerDrafts', () => ({ composerDraftStore: { read: () => ({ text: phone.kept }), update: (_key: string, text: string) => { phone.kept = text; } } }));
 vi.mock('@/auth/hostsStore', () => ({ useHostsStore: { getState: () => ({ demo: false, profiles: [{ id: 'mac', label: 'MacBook' }, { id: 'mini', label: 'Mini' }] }) } }));
 vi.mock('expo-router', () => ({
@@ -77,7 +81,7 @@ vi.mock('@/ui', async () => {
 vi.mock('@/ui/Sheet', () => ({ SHEET_MAX_WIDTH: 640 }));
 vi.mock('@/ui/toast', () => ({ showToast: () => 1 }));
 vi.mock('@/daemon/machines', () => ({
-  CREATE_ON_MACHINE: ['create-on-machine'], CREATE_TIMEOUT_MS: 1,
+  CREATE_ON_MACHINE: ['create-on-machine'], CREATE_TIMEOUT_MS: 30_000,
   useMachineQuery: (_machine: unknown, channel: string) => ({ data: phone.reads[channel], error: null, isPending: false, isError: false, refetch: () => undefined }),
   useMachineCommand: () => (machine: unknown, channel: string, args: unknown[]) => phone.send(machine, channel, args),
   useRepeatableCommand: () => ({ send: phone.send }),
@@ -98,8 +102,9 @@ vi.mock('@/features/hosts/useConnectionPresence', () => ({ useConnectionPresence
 vi.mock('@/features/panes/PaneKit', () => ({ Notice: () => null }));
 vi.mock('@/features/sessions/hooks', () => ({ useSessions: () => ({}), sessionsUnavailable: () => false }));
 vi.mock('../chatTab/chatDraftAdditions', () => ({ addToChatDraft: () => undefined }));
-vi.mock('../chatTab/pickChatImages', () => ({}));
-vi.mock('../receive/received', () => ({}));
+vi.mock('../chatTab/pickChatImages', () => ({ pickChatAttachments: (source: string) => new Promise(give => { phone.picks.push({ source, give }); }) }));
+vi.mock('../upload/AttachSheet', () => ({ AttachSheet: (props: object) => { phone.attach = props; return null; } }));
+vi.mock('../upload/pickFiles', () => ({ toPickedFile: (uri: string, name: string, mimeType: string) => ({ uri, name, mimeType, size: 1, md5: '', isImage: mimeType.startsWith('image/'), read: async () => '' }) }));
 vi.mock('../composer/ComposerSheet', () => ({ ComposerSheet: ({ visible, children }: { visible: boolean; children: ReactNode }) => (visible ? children : null) }));
 vi.mock('../home/homeSessions', () => ({ rowTime: () => 'now' }));
 vi.mock('./ProfileAvatar', () => ({ ProfileAvatar: () => null }));
@@ -128,6 +133,7 @@ const tap = { x: 100, y: 40 };
 const drafts = () => useNewDrafts.getState();
 // SAFETY: the mocks above keep the props each was last drawn with.
 const composer = () => phone.composer as NewComposerProps;
+const attachSheet = () => phone.attach as Parameters<typeof AttachSheet>[0];
 const sheet = (testID: string) => phone.sheets[testID] as PickerSheetProps;
 const projects = (active: number) => [1, 2].map(id => ({ id, name: `repo-${id}`, active: id === active, sessions: [] }));
 /** Whether New keeps Android's Back to itself; otherwise the stack closes it. */
@@ -151,13 +157,15 @@ beforeEach(() => {
   vi.useFakeTimers();
   client = new QueryClient();
   Object.assign(phone, {
-    calls: [], groupId: undefined, said: [], list: {}, others: [], went: [], inFront: true, sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, fontScale: 1, ends: 0, composer: undefined,
+    calls: [], picks: [], alerts: [], groupId: undefined, said: [], list: {}, others: [], went: [], inFront: true, sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, fontScale: 1, ends: 0, composer: undefined,
     reads: {
       'sessions:get-all-with-projects': projects(1), 'projects:list-branches': [{ name: 'main', isCurrent: true, hasWorktree: false, isRemote: false }],
       'orchestration-sessions:list': { sessions: [] }, 'chat-tab:profiles': { profiles: [] }, 'orchestration-sessions:runtimes': { distributions: [], chatTabs: true }, 'remote:pwa-affordances': {},
     },
   });
   useNewDrafts.setState({ session: newSessionDraft(), restored: true, machineKey: null, shownKey: null, news: [], sendAsked: null, closing: null, sending: false, problem: null, mayLeave: false });
+  // The last test's draft goes here, and its copies with it.
+  phone.deleted = [];
 });
 afterEach(async () => {
   // New runs one create at a time, so each test's has to end before the next.
@@ -219,6 +227,114 @@ it('comes back after a restart on the computer the message was for, with the war
   expect(composer().text).toBe('Fix the cart');
   expect(['MacBook', 'Mini'].filter(name => phone.said.includes(name))).toEqual(['Mini']);
   expect(shownProblem(drafts(), 'mini')).toContain('may already be on Mini');
+});
+
+describe('attaching to a Session', () => {
+  const picked = (name: string, uri = `file:///picker/${name}`) => ({ uri, name, mimeType: 'application/pdf', size: 1, md5: '', isImage: false, read: async () => 'AA==' });
+  const pick = async (...files: ReturnType<typeof picked>[]) => {
+    attachSheet().onPick('files');
+    phone.picks.at(-1)?.give({ images: [], files });
+    await settle();
+  };
+  const copyOf = (name: string) => ({ uri: `file:///cache/pane-received/${name}/${name}`, name, mimeType: 'application/pdf', size: 1 });
+  const answer = async (channel: string, value: unknown) => {
+    expect(phone.calls.at(-1)?.channel).toBe(channel);
+    phone.calls.at(-1)?.answer(value);
+    await settle();
+  };
+
+  it('copies a dropped document to the new Session and sends its path, then deletes the phone\'s copy', async () => {
+    open('session');
+    await settle();
+    composer().onText('Read this');
+    composer().onReceive({ files: [copyOf('spec.pdf')] });
+    await settle();
+    expect(composer().files.map(({ file }) => file.name)).toEqual(['spec.pdf']);
+    finger('new-session-create', tap);
+    await settle();
+    expect(phone.calls[0].args[0]).not.toHaveProperty('openingPrompt');
+    await answer('orchestration-sessions:create', { session: { id: 's-1' }, internalSession: { id: 'pane-1' }, panel: { id: 'chat-1', type: 'chat' } });
+    expect(phone.calls.at(-1)?.args[0]).toMatchObject({ sessionId: 'pane-1', fileName: 'spec.pdf', keepName: true });
+    await answer('terminal:upload-start', { receivedBytes: 0 });
+    await answer('terminal:upload-chunk', { receivedBytes: 1 });
+    expect(phone.deleted).toEqual([]);
+    await answer('terminal:upload-commit', { filePath: '/host/spec.pdf' });
+    expect(phone.calls.at(-1)?.args).toMatchObject(['chat-1', { text: 'Read this\n/host/spec.pdf' }]);
+    await answer('chat-tab:send', { state: 'completed' });
+    expect(phone.went).toEqual(['replace']);
+    expect(phone.deleted).toEqual([copyOf('spec.pdf').uri]);
+    expect(phone.alerts).toEqual([]);
+  });
+
+  it('names the computer the Session will be on, not the one the phone is on', async () => {
+    Object.assign(phone, { others: [{ key: 'mini', name: 'Mini', profile: { id: 'mini', label: 'Mini', baseUrl: '' }, state: 'solid', current: false, readOnly: false }] });
+    open('session');
+    await settle();
+    sheet('new-machine-sheet').onPick('mini');
+    await settle();
+    expect(attachSheet()).toMatchObject({ destination: 'Mini', note: expect.stringContaining('copied to Mini when the Session is created') });
+  });
+
+  it('holds Create for a Session that starts in a terminal, until the file is out', async () => {
+    phone.reads['orchestration-sessions:runtimes'] = { distributions: ['Ubuntu'], chatTabs: true };
+    useNewDrafts.setState({ session: { ...newSessionDraft(), wsl: { machineKey: 'mac', distribution: 'Ubuntu' } } });
+    open('session');
+    await settle();
+    expect(composer().blocked).toBe(false);
+    await pick(picked('spec.pdf'));
+    expect(composer().blocked).toBe(true);
+    expect(phone.said).toContain('A Session in WSL runs in a terminal, which takes no files. Set Run agent in to Windows in Session options, or remove them.');
+    composer().onRemoveFile(composer().files[0].key);
+    await settle();
+    expect(composer().blocked).toBe(false);
+  });
+
+  it('takes out one of two attachments of the same file', async () => {
+    open('session');
+    await settle();
+    await pick(picked('spec.pdf'), picked('notes.pdf'));
+    await pick(picked('spec.pdf'));
+    composer().onRemoveFile(composer().files[0].key);
+    await settle();
+    expect(composer().files.map(({ file }) => file.name)).toEqual(['notes.pdf', 'spec.pdf']);
+  });
+
+  it('holds Create until every file being read is in, whichever ends first', async () => {
+    open('session');
+    await settle();
+    attachSheet().onPick('photos');
+    attachSheet().onPick('files');
+    await settle();
+    phone.picks[1].give({ images: [], files: [picked('spec.pdf')] });
+    await settle();
+    expect(composer()).toMatchObject({ readingImages: true, blocked: true });
+    phone.picks[0].give({ images: [], files: [picked('movie.pdf')] });
+    await settle();
+    expect(composer()).toMatchObject({ readingImages: false, blocked: false });
+    expect(composer().files).toHaveLength(2);
+  });
+
+  it('says what a drop left out, also when the rest came through', async () => {
+    open('session');
+    await settle();
+    composer().onReceive({ files: [copyOf('spec.pdf')], error: 'movie.mov is over 200 MB.' });
+    await settle();
+    expect(composer().files).toHaveLength(1);
+    expect(phone.said).toContain('movie.mov is over 200 MB.');
+  });
+
+  it('says the demo can\'t take files, and attaches none', async () => {
+    phone.machine = { profile: { id: 'mac', label: 'studio-mac', baseUrl: 'https://studio-mac.demo.invalid', token: '', transport: 'http+sse' } };
+    open('session');
+    await settle();
+    attachSheet().onPick('files');
+    expect(phone.picks).toEqual([]);
+    composer().onReceive({ files: [copyOf('spec.pdf')] });
+    await settle();
+    expect(phone.alerts).toEqual([expect.stringContaining('Sending files needs your computer'), expect.stringContaining('Sending files needs your computer')]);
+    expect(composer().files).toEqual([]);
+    expect(phone.deleted).toEqual([copyOf('spec.pdf').uri]);
+  });
 });
 
 describe('New, on Pane', () => {

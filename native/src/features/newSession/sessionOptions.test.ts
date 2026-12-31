@@ -13,7 +13,7 @@ const machine: SessionMachine = {
 };
 const options = (change: Partial<SessionMachine> = {}, rest = {}) =>
   sessionOptions({ machine: { ...machine, ...change }, toKey: null, wslDistribution: '', launchCommand: null, hasMessage: false, ...rest });
-const blocked = (made: ReturnType<typeof options>, has: { hasImages?: boolean; hasText?: boolean }) => createBlockedReason({
+const blocked = (made: ReturnType<typeof options>, has: { hasImages?: boolean; hasFiles?: boolean; hasText?: boolean }) => createBlockedReason({
   machineUnavailable: undefined, readingImages: false, hasImages: false, hasText: false, ...has, to: made.to, launch: made.launch, target: made.target,
 });
 
@@ -46,6 +46,13 @@ describe('New Session on the phone', () => {
     // Text goes as before; images need a chat that computer doesn't say it has.
     expect(blocked(old, { hasText: true })).toBeUndefined();
     expect(blocked(old, { hasImages: true })).toContain('on Mac mini');
+  });
+
+  it('takes files only where the Session opens in a chat', () => {
+    expect(blocked(options(), { hasFiles: true })).toBeUndefined();
+    expect(blocked(options({}, { wslDistribution: 'Ubuntu' }), { hasFiles: true })).toBe('A Session in WSL runs in a terminal, which takes no files. Set Run agent in to Windows in Session options, or remove them.');
+    expect(blocked(options({}, { launchCommand: 'my-wrapper codex' }), { hasFiles: true, hasText: true })).toContain('This Session can\'t take files: its launch settings run it in a terminal');
+    expect(blocked(options({ runtimes: { data: { distributions: [], chatTabs: false } } }), { hasFiles: true })).toBe('Files go to a chat tab. Turn on Chat tabs in Settings › AI & Agents on Mac mini to attach them.');
   });
 
   it('says so when the profiles couldn\'t be read, rather than quietly starting with another agent', () => {

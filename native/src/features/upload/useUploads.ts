@@ -35,6 +35,8 @@ export interface UploadTarget {
   card: string;
   box: string;
   paneId: string;
+  /** The file keeps its own name on the host, in a folder of its own (a chat attachment). */
+  keepName?: boolean;
   /** Called for each file as it starts. Its `land` gets the path; `end` says none will come; `again` is a Retry. */
   start: () => FileLanding;
 }
@@ -88,6 +90,7 @@ export function useUploads() {
         file: job.file,
         sessionId: job.target.paneId,
         uploadId: id,
+        keepName: job.target.keepName,
         signal: job.controller.signal,
         wait: (ms, signal) => new Promise<void>(resolve => {
           const timer = setTimeout(done, ms);
@@ -182,6 +185,7 @@ export function useUploads() {
       for (const job of running.values()) {
         job.controller.abort();
         job.landing.end();
+        discardReceived(job.file.uri);
       }
     };
   }, []);

@@ -15,20 +15,35 @@ const SOURCES: { source: AttachSource; label: string; ios: SFSymbol; android: An
   { source: 'files', label: 'Files', ios: 'folder', android: 'folder' },
 ];
 
-/** Photos, Camera or Files. Each picked file is copied to the host and its path goes into the draft. */
-export function AttachSheet({ visible, onClose, onPick }: { visible: boolean; onClose: () => void; onPick: (source: AttachSource) => void }) {
+const ALL_SOURCES: readonly AttachSource[] = ['photos', 'camera', 'files'];
+
+const DEFAULT_NOTE = "Any file type and size, several at once. Each file's host path goes into your message.";
+
+/** Photos, Camera or Files. What becomes of a picked file is the caller's, and `note` says it. */
+export function AttachSheet({ visible, onClose, onPick, destination, note = DEFAULT_NOTE, sources = ALL_SOURCES }: {
+  visible: boolean;
+  onClose: () => void;
+  onPick: (source: AttachSource) => void;
+  /** The computer the files go to; the one the phone is on without it. */
+  destination?: string;
+  /** The helper line under the tiles. */
+  note?: string;
+  /** Which sources to offer, in the order above. Defaults to all three. */
+  sources?: readonly AttachSource[];
+}) {
   const theme = useTheme();
   const { colors } = theme;
   const { profile } = useDaemon();
   const { afterClose, onDismiss } = useAfterSheetCloses();
+  const offered = SOURCES.filter(item => sources.includes(item.source));
   return (
     <ComposerSheet visible={visible} onClose={onClose} onDismiss={onDismiss} testID="attach-sheet">
       <View style={styles.header}>
         <Text variant="headline">Attach</Text>
-        <Text variant="subhead" tone="muted" numberOfLines={1} style={styles.shrink}> · copied to {profile.label}</Text>
+        <Text variant="subhead" tone="muted" numberOfLines={1} style={styles.shrink}> · copied to {destination ?? profile.label}</Text>
       </View>
       <View style={styles.grid}>
-        {SOURCES.map(item => (
+        {offered.map(item => (
           <Pressable
             key={item.source}
             testID={`attach-${item.source}`}
@@ -50,7 +65,7 @@ export function AttachSheet({ visible, onClose, onPick }: { visible: boolean; on
         ))}
       </View>
       <Text variant="footnote" tone="muted" style={styles.note}>
-        Any file type and size, several at once. Each file's host path goes into your message.
+        {note}
       </Text>
     </ComposerSheet>
   );
