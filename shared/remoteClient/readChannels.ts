@@ -45,9 +45,8 @@ export const REMOTE_READ_CHANNELS = new Set([
   'accounts:status',
   'accounts:own:list',
   'accounts:own:status',
-  // A machine's usage (Usage & Limits, the leaderboard); nothing on the host changes.
+  // A machine's usage (Usage & Limits); nothing on the host changes.
   'usage:get-report',
-  'usage:get-leaderboard-snapshot',
   // A device tab's screen, controls, log and frame rate: a remote tab reads them twice a second;
   // a frame is too large to keep as a write's answer, and nothing on the host changes.
   'devices:frame',

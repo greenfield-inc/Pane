@@ -12,8 +12,8 @@ import type { PaneCommandRegistry } from '../../daemon/commandRegistry';
 import type { ConfigManager } from '../configManager';
 import { OrchestrationSessionManager } from '../orchestrationSessionManager';
 import { OrchestrationSessionStore } from '../orchestrationSessionStore';
+import { databaseService } from '../database';
 import type { SessionManager } from '../sessionManager';
-import type { Session } from '../../types/session';
 import { createTodoHost } from './todoHost';
 
 const SESSIONS = 50;
@@ -49,9 +49,14 @@ describe('to-dos Session lookup budget', () => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-todo-session-budget-'));
     const store = new OrchestrationSessionStore(path.join(directory, 'orchestration-sessions.json'));
     store.write({ version: ORCHESTRATION_SESSION_STORE_VERSION, sessions: Array.from({ length: SESSIONS }, (_, index) => record(index)) });
-    const panes = new Map(Array.from({ length: SESSIONS }, (_, index) => [`pane${index}`, stub<Session>({ id: `pane${index}`, archived: false })]));
-    const sessionManager = stub<SessionManager>({ getSession: (id: string) => panes.get(id) });
-    manager = new OrchestrationSessionManager(stub<ConfigManager>({}), sessionManager, undefined, undefined, undefined, store);
+    for (let index = 0; index < SESSIONS; index += 1) {
+      databaseService.createSession({ id: `pane${index}`, name: `pane${index}`, initial_prompt: '', worktree_name: `pane${index}`, worktree_path: `/tmp/pane${index}`, project_id: null, tool_type: 'none' });
+    }
+    // Session 7's other Pane is archived; every other Session's is gone.
+    databaseService.createSession({ id: 'gone7', name: 'gone7', initial_prompt: '', worktree_name: 'gone7', worktree_path: '/tmp/gone7', project_id: null, tool_type: 'none' });
+    databaseService.archiveSession('gone7');
+    databaseService.createPanel({ id: 'o7', sessionId: 'pane7', type: 'terminal', title: 'Orchestrator' });
+    manager = new OrchestrationSessionManager(stub<ConfigManager>({}), stub<SessionManager>({}), undefined, undefined, undefined, store);
   });
   afterAll(() => fs.rmSync(directory, { recursive: true, force: true }));
 
@@ -59,6 +64,9 @@ describe('to-dos Session lookup budget', () => {
     const host = createTodoHost(stub<AppServices>({ orchestrationSessionManager: manager }), stub<PaneCommandRegistry>({}));
     expect(host.session('s7')).toEqual({ id: 's7', name: 'Session 7', orchestratorPanelId: 'o7', archived: false, paneIds: ['pane7'], agentId: 'claude' });
     expect(host.session('missing')).toBeNull();
+    expect([...host.sessionsById(['s8', 'missing', 's7']).values()].map(session => [session.id, session.paneIds])).toEqual([['s7', ['pane7']], ['s8', ['pane8']]]);
+    // Only a tab that exists has an agent: c7 is Session 7's id for a Codex it never started.
+    expect([...host.orchestratorAgents(['o7', 'c7', 'pane7-other'])]).toEqual([['o7', 'claude']]);
 
     const start = performance.now();
     for (let index = 0; index < LOOKUPS_PER_TICK; index += 1) host.session(`s${index % SESSIONS}`);

@@ -12,7 +12,7 @@ import type {
   PaneDaemonSuccessResponseFrame,
 } from '../../../shared/types/daemon';
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
-import { serializeJsonTransport } from './jsonTransport';
+import { stringifyJsonTransport } from './jsonTransport';
 import { toPaneDaemonError } from '../../../shared/paneError';
 
 const DAEMON_EVENT_PREFIXES = [
@@ -114,11 +114,7 @@ export class PaneDaemonServer {
         .filter(([, client]) => client.eventFilter === null || client.eventFilter.some(prefix => channel.startsWith(prefix)));
       if (interestedClients.length === 0) return;
 
-      const encodedFrame = encodePaneDaemonFrame({
-        type: 'event',
-        channel,
-        args: serializeJsonTransport(args, boundary.array(boundary.json)),
-      });
+      const encodedFrame = `{"type":"event","channel":${JSON.stringify(channel)},"args":${stringifyJsonTransport(args)}}\n`;
 
       for (const [clientId] of interestedClients) {
         this.writeFrame(clientId, encodedFrame);
@@ -358,8 +354,8 @@ export class PaneDaemonServer {
   }
 
   private async handleRequest(clientId: string, frame: PaneDaemonRequestFrame): Promise<void> {
-    const response = frame.channel === 'daemon:events'
-      ? this.buildEventFilterResponse(clientId, frame)
+    const encodedFrame = frame.channel === 'daemon:events'
+      ? encodePaneDaemonFrame(this.buildEventFilterResponse(clientId, frame))
       : await this.buildResponseFrame(frame, this.clients.get(clientId)?.lifetime.signal);
     const client = this.clients.get(clientId);
 
@@ -367,7 +363,7 @@ export class PaneDaemonServer {
       return;
     }
 
-    this.writeFrame(clientId, encodePaneDaemonFrame(response));
+    this.writeFrame(clientId, encodedFrame);
   }
 
   private buildEventFilterResponse(
@@ -459,22 +455,16 @@ export class PaneDaemonServer {
     }
   }
 
-  private async buildResponseFrame(
-    frame: PaneDaemonRequestFrame,
-    signal?: AbortSignal,
-  ): Promise<PaneDaemonSuccessResponseFrame | PaneDaemonErrorResponseFrame> {
+  /** The encoded response; a result with no JSON form answers with an error. */
+  private async buildResponseFrame(frame: PaneDaemonRequestFrame, signal?: AbortSignal): Promise<string> {
     try {
       const result = signal
         ? await this.commandRegistry.invokeConnected(frame.channel, frame.args, signal, frame.caller)
         : await this.commandRegistry.invoke(frame.channel, frame.args);
-      return {
-        type: 'response',
-        id: frame.id,
-        ok: true,
-        result: result === undefined ? undefined : serializeJsonTransport(result, boundary.json),
-      };
+      const resultField = result === undefined ? '' : `,"result":${stringifyJsonTransport(result)}`;
+      return `{"type":"response","id":${JSON.stringify(frame.id)},"ok":true${resultField}}\n`;
     } catch (error) {
-      return { type: 'response', id: frame.id, ok: false, error: toPaneDaemonError(error, 'ERR_DAEMON_REQUEST_FAILED') };
+      return encodePaneDaemonFrame({ type: 'response', id: frame.id, ok: false, error: toPaneDaemonError(error, 'ERR_DAEMON_REQUEST_FAILED') });
     }
   }
 }

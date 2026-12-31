@@ -54,9 +54,12 @@ describe('pasteIntoTerminal', () => {
     expect(to.saveClipboardImage).not.toHaveBeenCalled();
   });
 
-  it('asks the main process for an image even when there is text, and pastes its path', async () => {
-    const to = target({ saveClipboardImage: vi.fn(async () => '/tmp/pane/shot.png') });
+  it('asks the main process for an image even when there is text, and pastes its path when modes are ready', async () => {
+    let ready!: () => void;
+    const to = target({ saveClipboardImage: vi.fn(async () => '/tmp/pane/shot.png'), whenModesReady: send => { ready = send; } });
     await pasteIntoTerminal({ image: null, text: '[Image]' }, to);
+    expect(to.paste).not.toHaveBeenCalled();
+    ready();
     expect(to.paste).toHaveBeenCalledWith('/tmp/pane/shot.png\n');
   });
 

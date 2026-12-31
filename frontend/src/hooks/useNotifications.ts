@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useSessionStore } from '../stores/sessionStore';
 import { usePanelStore } from '../stores/panelStore';
-import { API } from '../utils/api';
+import { currentProjects } from './useProjects';
 import { useConfigStore } from '../stores/configStore';
-import { ToolPanel } from '../../../shared/types/panels';
 import type { AgentState } from '../../../shared/types/agentStatus';
 import { isDesktopAlertHandedOff } from './desktopAlertHandoff';
 import { countsAsWaiting, useNotifyStore } from '../stores/notifyStore';
@@ -59,6 +58,25 @@ function playBeep(): void {
   }
 }
 
+function findPanelContext(panelId: string) {
+  for (const [sessionId, panels] of Object.entries(usePanelStore.getState().panels)) {
+    const panel = panels.find(p => p.id === panelId);
+    if (!panel) continue;
+    const session = useSessionStore.getState().sessions.find(s => s.id === sessionId);
+    if (!session) return null;
+    const projectName = session.projectId
+      ? currentProjects()?.find(project => project.id === session.projectId)?.name
+      : undefined;
+    return {
+      session,
+      panelTarget: { paneId: session.id, panelId },
+      panelName: panel.title || 'Terminal',
+      body: projectName ? `${session.name} · ${projectName}` : session.name,
+    };
+  }
+  return null;
+}
+
 export function useNotifications() {
   const settings = useConfigStore((state) => state.config?.notifications) ?? {
     playSound: false,
@@ -109,23 +127,6 @@ export function useNotifications() {
 
   // The notification shown for each tag, so a newer one for the same tab replaces it.
   const shownNotificationsRef = useRef(new NotificationsByTag<Notification>());
-
-  // Project name cache keyed by project id, refreshed on mount and on project changes.
-  const projectNamesRef = useRef<Map<number, string>>(new Map());
-  useEffect(() => {
-    const loadProjects = async () => {
-      const res = await API.projects.getAll();
-      if (res.success && res.data) {
-        projectNamesRef.current = new Map(
-          // SAFETY: The named IPC/API channel contract establishes this response payload type.
-          (res.data as { id: number; name: string }[]).map((p) => [p.id, p.name])
-        );
-      }
-    };
-    loadProjects();
-    window.addEventListener('project-changed', loadProjects);
-    return () => window.removeEventListener('project-changed', loadProjects);
-  }, []);
 
   const requestPermission = useCallback(async (): Promise<boolean> => {
     if (!('Notification' in window)) {
@@ -193,35 +194,6 @@ export function useNotifications() {
   ) => {
     fireNotification(title, body, icon, tag);
   }, [fireNotification]);
-
-  /** Resolve a panel to its session + display names, or null when unknown. */
-  function findPanelContext(panelId: string) {
-    const panelStoreState = usePanelStore.getState();
-    let foundSessionId: string | undefined;
-    let foundPanel: ToolPanel | undefined;
-    for (const [sessionId, panels] of Object.entries(panelStoreState.panels)) {
-      const panel = panels.find((p) => p.id === panelId);
-      if (panel) {
-        foundSessionId = sessionId;
-        foundPanel = panel;
-        break;
-      }
-    }
-    if (!foundSessionId || !foundPanel) return null;
-
-    const session = useSessionStore.getState().sessions.find((s) => s.id === foundSessionId);
-    if (!session) return null;
-
-    const projectName = session.projectId
-      ? projectNamesRef.current.get(session.projectId) ?? ''
-      : '';
-    return {
-      session,
-      panelTarget: { paneId: session.id, panelId },
-      panelName: foundPanel.title || 'Terminal',
-      body: projectName ? `${session.name} · ${projectName}` : session.name,
-    };
-  }
 
   function maybeNotifyPanelIdle(panelId: string) {
     const currentSettings = settingsRef.current;

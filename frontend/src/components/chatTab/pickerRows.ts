@@ -32,8 +32,26 @@ export function stepPickable(rows: readonly ChatTabConversation[], index: number
 
 const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 
+/**
+ * Writes older dates as "Nov 3", or "Nov 3, 2025" with the year. Intl formatters are slow to
+ * build, so a list makes one of these per render: shared by its rows, and never older than the
+ * render, so a changed time zone shows on the next one.
+ */
+export function olderDateFormat(): (at: Date, withYear: boolean) => string {
+  let monthDay: Intl.DateTimeFormat | undefined;
+  let monthDayYear: Intl.DateTimeFormat | undefined;
+  return (at, withYear) => {
+    if (withYear) {
+      monthDayYear ??= new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+      return monthDayYear.format(at);
+    }
+    monthDay ??= new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+    return monthDay.format(at);
+  };
+}
+
 /** When a conversation last changed: "Just now", "2 min ago", "4 h ago", "Yesterday", "Nov 3", or "Nov 3, 2025". */
-export function conversationTime(iso: string | undefined, now: Date = new Date()): string {
+export function conversationTime(iso: string | undefined, now: Date = new Date(), formatOlder = olderDateFormat()): string {
   if (!iso) return '';
   const at = new Date(iso);
   const ms = now.getTime() - at.getTime();
@@ -45,7 +63,7 @@ export function conversationTime(iso: string | undefined, now: Date = new Date()
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
   if (sameDay(at, yesterday)) return 'Yesterday';
-  return at.toLocaleDateString('en-US', at.getFullYear() === now.getFullYear() ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
+  return formatOlder(at, at.getFullYear() !== now.getFullYear());
 }
 
 /** Enter opens the selection from the filter or the list; a focused button gets its own press instead (review F-5). */

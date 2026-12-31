@@ -1393,6 +1393,7 @@ export class ChatTabManager {
       const open = async () => {
         if (!state.acpSessionId) { await create(); return; }
         tab.loading = true;
+        transcript.startReplay();
         let failure: unknown;
         try { await runtime.load({ ...request, sessionId: state.acpSessionId }, tab.editing); }
         catch (error) { failure = error; }

@@ -182,25 +182,26 @@ function ClassicNewDialog({ projects, defaultProjectId, machines: entries, onSwi
       : kind === 'session' ? <OrchestrationSessionForm key={machine.id} isOpen header={header} onClose={onClose} onSubmittingChange={setIsSubmitting}
         machineName={formMachineName} machineId={machine.id} environment={environment} readRuntimes={otherRuntimes}
         onCreate={async ({ name: requestedName, ...input }) => {
+          const stayed = watchCreateDestination();
           if (onOtherMachine) {
-            const stayed = watchCreateDestination();
             const name = requestedName || nextOrchestrationSessionName(await readSessionNames(machine));
             const sessionId = await createSessionOn(machine, { ...input, name, nameFromFirstMessage: !requestedName });
             rememberNewMachine(machine.id);
             // Without the memory the switch still works; openCreatedSession then selects it after the restore.
-            await rememberOnMachine(machine.id, { kind: 'session', id: sessionId, name }).catch(() => undefined);
+            if (stayed()) await rememberOnMachine(machine.id, { kind: 'session', id: sessionId, name }).catch(() => undefined);
             onClose();
             if (stayed()) void openAfterSwitch(machine, entries, onSwitchMachine, () => openCreatedSession(sessionId));
             return;
           }
           if (!window.electronAPI?.orchestrationSessions) throw new Error('This host does not support Sessions.');
           const store = useOrchestrationSessionStore.getState();
-          await store.load();
-          const name = requestedName || nextOrchestrationSessionName(useOrchestrationSessionStore.getState().sessions);
-          await store.create({ ...input, name, nameFromFirstMessage: !requestedName });
+          const name = requestedName || nextOrchestrationSessionName(store.sessions);
+          const result = await store.create({ ...input, name, nameFromFirstMessage: !requestedName }, { opens: stayed });
           rememberNewMachine(machine.id);
-          useSessionStore.getState().setActiveSession(null);
-          useNavigationStore.getState().navigateToPaneChat();
+          if (result.kind === 'opened' && stayed()) {
+            void useSessionStore.getState().setActiveSession(null);
+            useNavigationStore.getState().navigateToPaneChat();
+          }
           onClose();
         }} />
       : repositoriesError ? notice(repositoriesError)

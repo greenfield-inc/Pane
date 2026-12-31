@@ -5,6 +5,7 @@ import { useErrorStore } from '../stores/errorStore';
 import { usePanelStore } from '../stores/panelStore';
 import { shownHostId, useConfigStore } from '../stores/configStore';
 import { useNavigationStore } from '../stores/navigationStore';
+import { clearProjects } from './useProjects';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { showSessionViewsOf } from '../stores/sessionViewCache';
 import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
@@ -13,6 +14,7 @@ import { useSessionWorkspaceLayoutStore } from '../stores/sessionWorkspaceLayout
 import { panelApi } from '../services/panelApi';
 import { openPaneTarget, openSessionTab } from '../components/terminal/openPaneLink';
 import { restoreHostNavigation, withHostNavigationWritesPaused } from '../utils/hostNavigationMemory';
+import { notePageOpened } from '../utils/personPlace';
 import { API } from '../utils/api';
 import { rememberPaneLayout } from '../utils/paneLayoutMemory';
 import { switchTodosHost } from '../stores/todosStore';
@@ -37,18 +39,28 @@ type ValidatedEventData = SessionEventData | SessionOutput;
 /** Fired once the window shows a machine it just switched to: that machine's lists, config and place are loaded. */
 const HOST_RESTORED_EVENT = 'pane:host-restored';
 
-/** Resolves true when the requested machine has finished loading, or false after `timeoutMs`. */
+/** A remote host accepts writes only after every window has acknowledged its restore. */
 export function nextHostRestored(machineId: string, timeoutMs: number, signal: AbortSignal): Promise<boolean> {
   return new Promise(resolve => {
+    let loaded = false;
+    let connected = machineId === LOCAL_MACHINE_ID;
     const finish = (restored: boolean) => {
+      stop?.();
       window.removeEventListener(HOST_RESTORED_EVENT, onRestored);
       signal.removeEventListener('abort', cancel);
       window.clearTimeout(timer);
       resolve(restored);
     };
     const onRestored = (event: Event) => {
-      if (event instanceof CustomEvent && event.detail === machineId) finish(true);
+      if (!(event instanceof CustomEvent) || event.detail !== machineId) return;
+      loaded = true;
+      if (connected) finish(true);
     };
+    const stop = connected ? undefined : API.remoteDaemon.onConnectionStateChanged(state => {
+      if (state.activeProfileId !== machineId) return;
+      connected = state.status === 'connected';
+      if (loaded && connected) finish(true);
+    });
     const cancel = () => finish(false);
     signal.addEventListener('abort', cancel);
     const timer = window.setTimeout(cancel, timeoutMs);
@@ -83,6 +95,7 @@ async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => v
     // takes back what is being typed there before the reset clears it (build 12).
     noteWindowHostReset();
     // Invalidate outgoing Session requests and tile memory before any host read.
+    clearProjects();
     useOrchestrationSessionStore.getState().invalidateHost();
     // The window has been on this machine before: its config, views and Sessions as last shown are
     // drawn now, and the reads below replace them (D-658).
@@ -392,6 +405,7 @@ export function useIPCEvents() {
       // A pane:// link that launched Pane can arrive before config has loaded.
       const config = useConfigStore.getState().config ?? await useConfigStore.getState().fetchConfig().catch(() => null);
       if (!config || getActiveRemoteHostId(config.remoteDaemon) !== null) return;
+      notePageOpened();
       if (await openSessionTab({ paneId, panelId })) return;
       // Same as clicking the Pane in the sidebar, which also leaves a repository or Sessions view.
       useNavigationStore.getState().navigateToSessions();
@@ -404,6 +418,7 @@ export function useIPCEvents() {
 
     // pane:// links. A host sends Pane links as pane:focus-requested; a remote-mode client sends them here.
     const unsubscribePaneOpenLink = window.electronAPI.events.onPaneOpenLink((target) => {
+      notePageOpened();
       if (target.kind === 'pane') {
         void openPaneTarget(target).catch(error => console.error('[useIPCEvents] Failed to open Pane link:', error));
         return;
@@ -584,20 +599,15 @@ export function useIPCEvents() {
     
     // Listen for batch git status events
     const unsubscribeGitStatusLoadingBatch = window.electronAPI.events.onGitStatusLoadingBatch?.((sessionIds: string[]) => {
-      const state = useSessionStore.getState();
-      const knownIds = new Set(state.sessions.map((s) => s.id));
-      const filteredIds = sessionIds.filter((id) => knownIds.has(id));
-      if (filteredIds.length > 0) {
-        const updates = filteredIds.map(sessionId => ({ sessionId, loading: true }));
-        state.setGitStatusLoadingBatch(updates);
+      useSessionStore.getState().setGitStatusLoadingBatch(sessionIds.map(sessionId => ({ sessionId, loading: true })));
 
-        // Dispatch custom events for each session
-        filteredIds.forEach(sessionId => {
-          window.dispatchEvent(new CustomEvent('git-status-loading', {
-            detail: { sessionId }
-          }));
-        });
-      }
+      // Dispatch custom events for each session
+      sessionIds.forEach(sessionId => {
+        gitStatusLoading.drain(sessionId);
+        window.dispatchEvent(new CustomEvent('git-status-loading', {
+          detail: { sessionId }
+        }));
+      });
     });
     if (unsubscribeGitStatusLoadingBatch) {
       unsubscribeFunctions.push(unsubscribeGitStatusLoadingBatch);
@@ -605,19 +615,17 @@ export function useIPCEvents() {
 
     const unsubscribeGitStatusUpdatedBatch = window.electronAPI.events.onGitStatusUpdatedBatch?.((updates: Array<{ sessionId: string; status: GitStatus }>) => {
       devLog.debug(`[useIPCEvents] Git status batch update: ${updates.length} sessions`);
-      const state = useSessionStore.getState();
-      const knownIds = new Set(state.sessions.map((s) => s.id));
-      const filtered = updates.filter((entry) => knownIds.has(entry.sessionId));
-      if (filtered.length > 0) {
-        state.updateSessionGitStatusBatch(filtered);
+      useSessionStore.getState().updateSessionGitStatusBatch(updates);
 
-        // Dispatch custom events for each session
-        filtered.forEach(({ sessionId, status }) => {
-          window.dispatchEvent(new CustomEvent('git-status-updated', {
-            detail: { sessionId, gitStatus: status }
-          }));
-        });
-      }
+      // Dispatch custom events for each session, also ones the store doesn't list (a Session's own Pane)
+      updates.forEach(({ sessionId, status }) => {
+        // A single event still held back is older than this batch.
+        gitStatusLoading.drain(sessionId);
+        gitStatusUpdated.drain(sessionId);
+        window.dispatchEvent(new CustomEvent('git-status-updated', {
+          detail: { sessionId, gitStatus: status }
+        }));
+      });
     });
     if (unsubscribeGitStatusUpdatedBatch) {
       unsubscribeFunctions.push(unsubscribeGitStatusUpdatedBatch);

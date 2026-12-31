@@ -197,6 +197,44 @@ describe('Session order', () => {
     expect(ids(store.getState().sessions)).toEqual(['a', 'd', 'c', 'b']);
   });
 
+  it('keeps the last move when an earlier click and a failed move return late', async () => {
+    const store = await orderStore();
+    const clicking = deferred<ReturnType<typeof reply>>();
+    const first = deferred<{ success: false; error: string }>();
+    select.mockReturnValueOnce(clicking.promise);
+    reorder.mockReturnValueOnce(first.promise).mockResolvedValueOnce({ success: true, data: { sessions: [four[3], four[1], four[2], four[0]] } });
+    const click = store.getState().select({ sessionId: 'b' });
+    const saving = store.getState().reorder(['b', 'a', 'd']);
+    await store.getState().reorder(['d', 'b', 'a']);
+    first.resolve({ success: false, error: 'disk full' });
+    await expect(saving).rejects.toThrow('disk full');
+    expect(ids(store.getState().sessions)).toEqual(['d', 'b', 'c', 'a']);
+    clicking.resolve({ success: true, data: { sessions: four, selectedSessionId: 'b' } });
+    await click;
+    expect(ids(store.getState().sessions)).toEqual(['d', 'b', 'c', 'a']);
+    expect(store.getState().selectedSessionId).toBe('b');
+  });
+
+  it('opens a linked Session missing from the rows being reordered', async () => {
+    const store = await orderStore();
+    const linked = { ...four[0], id: 'e', name: 'Linked' };
+    const earlier = { success: true, data: { sessions: [...four, linked], selectedSessionId: 'e' } };
+    const moved = { success: true, data: { sessions: [four[0], four[3], four[2], four[1], linked], selectedSessionId: 'a' } };
+    const opening = deferred<typeof earlier>();
+    const saving = deferred<typeof moved>();
+    select.mockReturnValueOnce(opening.promise);
+    reorder.mockReturnValueOnce(saving.promise);
+    list.mockResolvedValueOnce(moved);
+    const click = store.getState().select({ name: 'Linked' });
+    const move = store.getState().reorder(['d', 'b']);
+    opening.resolve(earlier);
+    await click;
+    saving.resolve(moved);
+    await move;
+    expect(ids(store.getState().sessions)).toEqual(['a', 'd', 'c', 'b', 'e']);
+    expect(store.getState().selectedSessionId).toBe('e');
+  });
+
   it('puts the order back and reports the failure when the host does not save it', async () => {
     reorder.mockResolvedValue({ success: false, error: 'disk full' });
     list.mockResolvedValue({ success: true, data: { sessions: four, selectedSessionId: 'a' } });
@@ -335,7 +373,7 @@ describe('landing on the Session pressed on another machine (T-128)', () => {
     store.getState().landOn('b');
     store.getState().invalidateHost();
     store.setState({ sessions });
-    const layout = store.getState().select({ sessionId: 'a' });
+    const layout = store.getState().select({ sessionId: 'a' }, 'restore');
     await store.getState().refresh({ adoptServerSelection: true });
     store.getState().preferSelection('b');
     layoutSelect.resolve(reply('a'));
@@ -355,6 +393,18 @@ describe('landing on the Session pressed on another machine (T-128)', () => {
 
     expect(store.getState().selectedSessionId).toBe('b');
     expect(store.getState().selectionRevision).toBeGreaterThan(0);
+  });
+
+  it('a click on the new host wins when the pressed Session first appears in the click reply', async () => {
+    const store = await setup();
+    list.mockResolvedValueOnce({ success: true, data: { sessions: [sessions[0]] } });
+    select.mockResolvedValueOnce(reply('a'));
+    store.getState().landOn('b');
+    store.getState().invalidateHost();
+    await store.getState().load();
+    store.getState().settleLanding();
+    await store.getState().select({ sessionId: 'a' });
+    expect(store.getState().selectedSessionId).toBe('a');
   });
 
   it('lands only once, so a later click on the new host is not undone', async () => {
@@ -380,7 +430,7 @@ describe('landing on the Session pressed on another machine (T-128)', () => {
     store.getState().invalidateHost();
     await store.getState().load();
     // The restored layout or first-run state picks the host's Onboarding Session after the list landed.
-    await store.getState().select({ sessionId: 'a' }, { automatic: true });
+    await store.getState().select({ sessionId: 'a' }, 'restore');
 
     expect(store.getState().selectedSessionId).toBe('b');
     expect(select).not.toHaveBeenCalled();
@@ -396,17 +446,17 @@ describe('landing on the Session pressed on another machine (T-128)', () => {
     store.getState().invalidateHost();
     await store.getState().refresh({ adoptServerSelection: true });
     await store.getState().refresh();
-    await store.getState().select({ sessionId: 'a' }, { automatic: true });
+    await store.getState().select({ sessionId: 'a' }, 'restore');
     store.getState().settleLanding();
     now.mockReturnValue(1_900);
-    await store.getState().select({ sessionId: 'a' }, { automatic: true });
+    await store.getState().select({ sessionId: 'a' }, 'restore');
     await store.getState().refresh({ adoptServerSelection: true });
     expect(store.getState().selectedSessionId).toBe('b');
     expect(select).not.toHaveBeenCalled();
 
     // A second after the restore ends, the layout may pick again.
     now.mockReturnValue(2_100);
-    await store.getState().select({ sessionId: 'a' }, { automatic: true });
+    await store.getState().select({ sessionId: 'a' }, 'restore');
     expect(store.getState().selectedSessionId).toBe('a');
     now.mockRestore();
   });
@@ -426,11 +476,11 @@ describe('landing on the Session pressed on another machine (T-128)', () => {
     // A later change notice lists it: the landing is taken now, after the restore.
     await store.getState().refresh();
     expect(store.getState().selectedSessionId).toBe('b');
-    await store.getState().select({ sessionId: 'a' }, { automatic: true });
+    await store.getState().select({ sessionId: 'a' }, 'restore');
     expect(store.getState().selectedSessionId).toBe('b');
 
     now.mockReturnValue(6_100);
-    await store.getState().select({ sessionId: 'a' }, { automatic: true });
+    await store.getState().select({ sessionId: 'a' }, 'restore');
     expect(store.getState().selectedSessionId).toBe('a');
     now.mockRestore();
   });
@@ -598,6 +648,7 @@ describe('creating a Session', () => {
     const store = await setup();
     vi.stubGlobal('window', { electronAPI: { orchestrationSessions: { select, list, create } } });
     list.mockResolvedValue(listed('new', 'a', 'b'));
+    select.mockImplementation(({ sessionId }: { sessionId: string }) => Promise.resolve(listed(sessionId, 'a', 'b')));
     const reply = deferred<ReturnType<typeof made>>();
     create.mockReturnValueOnce(reply.promise);
     return { store, reply };
@@ -608,12 +659,59 @@ describe('creating a Session', () => {
     store.setState({ selectionError: 'B could not be opened', cursorSessionId: 'b', quietSessionId: 'a' });
     const done = store.getState().create({ name: 'New' });
     reply.resolve(made('new'));
-    await done;
+    expect(await done).toMatchObject({ kind: 'opened' });
+    expect(select).toHaveBeenCalledWith({ sessionId: 'new' });
     expect(store.getState()).toMatchObject({
       selectedSessionId: 'new', selectionRevision: 1, selectionVisits: { new: 1 }, selectionError: null, cursorSessionId: undefined, quietSessionId: undefined,
     });
     // The page that asked for it reads this as its own doing, not as the person moving on.
     expect(store.getState().personSelections).toBe(0);
+  });
+
+  it('shows the other Sessions even when Send finishes before the first list and saving the selection fails', async () => {
+    const { store, reply } = await creating();
+    const initial = deferred<ReturnType<typeof listed>>();
+    list.mockReturnValueOnce(initial.promise).mockResolvedValueOnce(listed('a', 'new', 'b'));
+    select.mockRejectedValueOnce(new Error('disk full'));
+    store.getState().invalidateHost();
+    const loading = store.getState().load();
+    const creatingSession = store.getState().create({ name: 'New' });
+    reply.resolve(made('new'));
+    expect(await creatingSession).toMatchObject({ kind: 'opened' });
+    initial.resolve(listed('a', 'b'));
+    await loading;
+    await vi.waitFor(() => expect(store.getState().sessions.map(session => session.id)).toEqual(['a', 'new', 'b']));
+    expect(store.getState().selectedSessionId).toBe('new');
+  });
+
+  it('keeps the new row when a click during Send returns an older list', async () => {
+    const { store, reply } = await creating();
+    const click = deferred<ReturnType<typeof listed>>();
+    select.mockReturnValueOnce(click.promise);
+    const sending = store.getState().create({ name: 'New' });
+    const selecting = store.getState().select({ sessionId: 'b' });
+    reply.resolve(made('new'));
+    const result = await sending;
+    click.resolve(listed('b', 'a'));
+    await selecting;
+    expect(store.getState().sessions.map(session => session.id)).toContain('new');
+    expect(store.getState().selectedSessionId).toBe('b');
+    expect(result.kind).toBe('listed');
+    expect(select).toHaveBeenCalledExactlyOnceWith({ sessionId: 'b' });
+  });
+
+  it('opens Send when an earlier machine press finishes restoring under New', async () => {
+    const { store, reply } = await creating();
+    store.getState().landOn('b');
+    store.getState().invalidateHost();
+    list.mockResolvedValueOnce(listed('a', 'b'));
+    const sending = store.getState().create({ name: 'New' });
+    await store.getState().refresh({ adoptServerSelection: true });
+    expect(store.getState().selectedSessionId).toBe('b');
+    reply.resolve(made('new'));
+    await sending;
+    expect(store.getState().selectedSessionId).toBe('new');
+    expect(select).toHaveBeenCalledExactlyOnceWith({ sessionId: 'new' });
   });
 
   it('keeps it through a list, a rename and an automatic select that were already on their way', async () => {
@@ -627,7 +725,7 @@ describe('creating a Session', () => {
     list.mockReturnValueOnce(old.promise);
     const others = [
       store.getState().update({ sessionId: 'b' }, { name: 'Renamed' }),
-      store.getState().select({ sessionId: 'b' }, { automatic: true }),
+      store.getState().select({ sessionId: 'b' }, 'restore'),
       store.getState().refresh(),
     ];
     reply.resolve(made('new'));
@@ -673,7 +771,44 @@ describe('creating a Session', () => {
     const done = store.getState().create({ name: 'New' });
     store.getState().invalidateHost();
     reply.resolve(made('new'));
-    await done;
+    expect(await done).toMatchObject({ kind: 'host-changed' });
+    expect(select).not.toHaveBeenCalled();
     expect(store.getState()).toMatchObject({ sessions: [], selectedSessionId: undefined });
+  });
+});
+
+describe('a list read that started before a change here', () => {
+  // SAFETY: These tests read only record ids and names.
+  const created = { id: 'c', name: 'C' } as OrchestrationSessionRecord;
+  const older = () => ({ success: true, data: { sessions, selectedSessionId: 'a' } });
+
+  it('does not take away the row of a Session created meanwhile', async () => {
+    const store = await setup();
+    const create = vi.fn().mockResolvedValue({ success: true, data: { session: created } });
+    vi.stubGlobal('window', { electronAPI: { orchestrationSessions: { select, list, create } } });
+    const reading = deferred<ReturnType<typeof older>>();
+    list.mockReturnValueOnce(reading.promise);
+    list.mockReturnValueOnce(new Promise(() => {}));
+    const refreshing = store.getState().refresh();
+    // The person went elsewhere meanwhile, so the new Session is only listed.
+    await store.getState().create({ name: 'C' }, { opens: () => false });
+    reading.resolve(older());
+    await refreshing;
+    expect(store.getState().sessions.map(session => session.id)).toEqual(['c', 'a', 'b']);
+  });
+
+  it('does not replace the list a selection answered with', async () => {
+    const store = await setup();
+    const reading = deferred<ReturnType<typeof older>>();
+    list.mockReturnValueOnce(reading.promise);
+    const answer = deferred<ReturnType<typeof reply>>();
+    select.mockReturnValueOnce(answer.promise);
+    const selecting = store.getState().select({ sessionId: 'b' });
+    const refreshing = store.getState().refresh();
+    answer.resolve({ success: true, data: { sessions: [...sessions, created], selectedSessionId: 'b' } });
+    await selecting;
+    reading.resolve(older());
+    await refreshing;
+    expect(store.getState().sessions.map(session => session.id)).toEqual(['a', 'b', 'c']);
   });
 });

@@ -110,23 +110,14 @@ export interface LeaderboardResponse {
   generatedAtMs: number;
 }
 
-export interface LeaderboardRemoval {
-  installId: string;
-  machineId?: string;
-  submitSecret?: string;
-}
-
 export interface LeaderboardConfig {
   optIn: boolean;
   joinedAtMs?: number;
   lastSubmittedAtMs?: number;
   lastRank?: number;
   lastDisplayName?: string;
-  /** The machine last submitted and its secret, so leaving works while that machine is disconnected. */
-  lastMachineId?: string;
-  lastSubmitSecret?: string;
   /** An entry whose removal the server has not confirmed yet; retried after each usage scan. */
-  pendingLeave?: LeaderboardRemoval;
+  pendingLeave?: { installId: string };
 }
 
 /** Automatic submissions (after a usage scan, on opening the tab) keep this far apart. */

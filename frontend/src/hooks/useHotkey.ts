@@ -31,6 +31,9 @@ export function useHotkey(def: HotkeyDefinition): void {
 
   const disabledReasonRef = useCommittedRef(def.disabledReason);
 
+  // Unregistered only when the command goes: registering it again under a new label keeps its place.
+  useEffect(() => () => unregister(def.id), [def.id, unregister]);
+
   useEffect(() => {
     register({
       ...def,
@@ -38,7 +41,6 @@ export function useHotkey(def: HotkeyDefinition): void {
       enabled: def.enabled ? () => enabledRef.current!() : undefined,
       disabledReason: def.disabledReason ? () => disabledReasonRef.current?.() ?? null : undefined,
     });
-    return () => unregister(def.id);
     // oxlint-disable-next-line react/exhaustive-deps -- def is a new object every render; its fields are listed and its callbacks are read through refs
-  }, [def.id, def.keys, def.category, def.label, def.devOnly, register, unregister]);
+  }, [def.id, def.keys, def.category, def.label, def.devOnly, register]);
 }

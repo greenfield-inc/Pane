@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUp, Check, ChevronDown, ChevronLeft, Folder, Loader2, Monitor, Pin, SlidersHorizontal, X } from 'lucide-react';
 import { CONFIGURED_AGENT_IDS, agentLabel, isConfiguredAgent } from '../../../../shared/agents';
@@ -182,6 +182,11 @@ export function CreateNewPage(props: NewDialogProps) {
   return host ? createPortal(<CreateNewPageContent {...props} />, host) : null;
 }
 
+type Submission =
+  | { kind: 'editing' | 'left' }
+  | { kind: 'pane'; request: NewDialogProps['request'] }
+  | { kind: 'sending'; stayed: () => boolean };
+
 function CreateNewPageContent({ projects, defaultProjectId, machines: entries, onSwitchMachine, onClose, initialMode, fromProject, request }: NewDialogProps) {
   const formId = useId();
   const nameId = useId();
@@ -193,7 +198,14 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const updateConfig = useConfigStore(state => state.updateConfig);
   const [mode, setMode] = useState<CreateNewMode>(() => initialMode ?? rememberedMode());
   const [screen, setScreen] = useState<'main' | 'options'>('main');
-  const [busy, setBusy] = useState(false);
+  // A second Send can arrive before React paints. Publish the same transition to both handlers and UI.
+  const [submission, setSubmission] = useState<Submission>({ kind: 'editing' });
+  const currentSubmission = useRef(submission);
+  const transition = (next: Submission) => {
+    currentSubmission.current = next;
+    setSubmission(next);
+  };
+  const busy = submission.kind === 'sending' || submission.kind === 'pane';
   const [error, setError] = useState<string | null>(null);
   const [branchDropdownOpen, setBranchDropdownOpen] = useState(false);
   const [runOnOpen, setRunOnOpen] = useState(false);
@@ -212,21 +224,19 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   // Opened from a maximized sidebar, the page can take focus only once the main area is back (QA #1809 F-6).
   const sidebarMaximized = useNavigationStore(state => state.maximizedRegion === 'sidebar');
   useEffect(() => {
-    if (sidebarMaximized || document.activeElement?.closest('[data-testid="create-new-page"]')) return;
+    if (busy || sidebarMaximized || document.activeElement?.closest('[data-testid="create-new-page"]')) return;
     if (mode === 'session' && screen === 'main') toRef.current?.focus();
     else pageRef.current?.focus({ preventScroll: true });
-  }, [mode, screen, sidebarMaximized]);
-  // A create runs past the page: it may finish after you left, or after New was opened again (#1809 F-1).
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
-  const creating = useRef(false);
+  }, [busy, mode, request, screen, sidebarMaximized]);
+  const leave = () => {
+    currentSubmission.current = { kind: 'left' };
+    onClose();
+  };
+  useLayoutEffect(() => () => { currentSubmission.current = { kind: 'left' }; }, []);
   const [openedProjectId, renewProject] = useAsOpened(defaultProjectId);
   const [openedOnSessionId, renewSession] = useAsOpened(useOrchestrationSessionStore(state => state.selectedSessionId));
   useLeaveMainAreaPage({
-    onClose,
+    onClose: leave,
     escapeBlocked: busy || branchDropdownOpen || runOnOpen || accountOpen,
     onApprovalsLeft: () => {
       // Approvals showed the waiting question's own Pane; what you came from is back now.
@@ -294,8 +304,18 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const [name, setName] = useState('');
   const [message, setMessage] = useState(() => rememberedDraft().message);
   const [images, setImages] = useState(() => rememberedDraft().images);
-  // Kept until it is sent, so leaving the page loses nothing.
-  useEffect(() => { if (!creating.current) rememberDraft(message, images); }, [message, images]);
+  // New can be pressed again while the old request is still running. An idle draft stays put.
+  useLayoutEffect(() => {
+    if (currentSubmission.current.kind === 'sending') {
+      setMessage('');
+      setImages([]);
+      setName('');
+    }
+    if (currentSubmission.current.kind !== 'editing') transition({ kind: 'editing' });
+  }, [request]);
+  useEffect(() => {
+    if (currentSubmission.current.kind === 'editing') rememberDraft(message, images);
+  }, [message, images]);
   const [readingImages, setReadingImages] = useState(0);
   const [dragging, setDragging] = useState(false);
 
@@ -388,17 +408,17 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   };
 
   const createSession = async () => {
-    if (busy || creating.current || !machine) return;
+    if (currentSubmission.current.kind !== 'editing' || !machine) return;
     if (!to) { setError('Pick who the Session is to: an agent or a profile.'); toRef.current?.focus(); return; }
     // The draft stays as it is until it can all be delivered (F-1, F-2, F-4).
     if (createBlocked) {
       if (!checkingProfile) setError(createBlocked);
       return;
     }
-    const stayed = watchCreateDestination();
-    const opens = () => mounted.current && stayed();
-    setBusy(true);
-    creating.current = true;
+    const sending = { kind: 'sending', stayed: watchCreateDestination() } as const;
+    const ownsPage = () => currentSubmission.current === sending;
+    const opens = () => ownsPage() && sending.stayed();
+    transition(sending);
     setError(null);
     // On its way: New opened again meanwhile starts empty.
     rememberDraft('', []);
@@ -417,28 +437,41 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
       if (onOtherMachine) {
         const sessionName = typedName || nextOrchestrationSessionName(await readSessionNames(machine));
         const sessionId = await createSessionOn(machine, { ...input, name: sessionName, nameFromFirstMessage: !typedName, groupId: chosenGroupIdNow() ?? undefined });
-        rememberNewMachine(machine.id);
-        rememberTo(to.key);
-        await rememberOnMachine(machine.id, { kind: 'session', id: sessionId, name: sessionName }).catch(() => undefined);
-        if (!mounted.current) return;
-        onClose();
-        if (stayed()) void openAfterSwitch(machine, entries, onSwitchMachine, () => openCreatedSession(sessionId));
+        if (ownsPage()) {
+          rememberNewMachine(machine.id);
+          rememberTo(to.key);
+        }
+        if (opens()) await rememberOnMachine(machine.id, { kind: 'session', id: sessionId, name: sessionName }).catch(() => undefined);
+        if (opens()) void openAfterSwitch(machine, entries, onSwitchMachine, () => openCreatedSession(sessionId));
+        if (ownsPage()) onClose();
         return;
       }
       if (!window.electronAPI?.orchestrationSessions) throw new Error('This host does not support Sessions.');
       const store = useOrchestrationSessionStore.getState();
-      await store.load();
-      const sessionName = typedName || nextOrchestrationSessionName(useOrchestrationSessionStore.getState().sessions);
-      const view = await store.create({ ...input, name: sessionName, nameFromFirstMessage: !typedName }, { opens });
-      rememberNewMachine(machine.id);
-      rememberTo(to.key);
-      // As the old dialog did: an agent picked on its own, and launch settings you changed, become the defaults.
-      const defaults: Partial<AppConfig> = {};
-      if (!to.profileRef && input.agent && config?.defaultOrchestratorAgent !== input.agent) defaults.defaultOrchestratorAgent = input.agent;
-      // The command and the template it started with are saved together (#1762 F-1).
-      const launch = editedCommand !== undefined && !to.profileRef ? rememberedLaunchDefaults(config, editedCommand, input.customResume ?? null) : null;
-      if (launch) Object.assign(defaults, launch);
-      if (Object.keys(defaults).length > 0) void updateConfig(defaults).catch(() => undefined);
+      const sessionName = typedName || nextOrchestrationSessionName(store.sessions);
+      const result = await store.create({ ...input, name: sessionName, nameFromFirstMessage: !typedName }, { opens });
+      if (result.kind === 'host-changed') {
+        if (sendImages) {
+          const waiting = rememberedDraft();
+          if (!waiting.message && !waiting.images.length) rememberDraft(message, images);
+          useErrorStore.getState().showError({
+            title: 'Session created on the previous machine',
+            error: 'The machine changed before Pane could send your images. Reopen the Session there to send them.',
+          });
+        }
+        return;
+      }
+      const { view } = result;
+      if (ownsPage()) {
+        rememberNewMachine(machine.id);
+        rememberTo(to.key);
+        const defaults: Partial<AppConfig> = {};
+        if (!to.profileRef && input.agent && config?.defaultOrchestratorAgent !== input.agent) defaults.defaultOrchestratorAgent = input.agent;
+        // The command and the template it started with are saved together (#1762 F-1).
+        const launch = editedCommand !== undefined && !to.profileRef ? rememberedLaunchDefaults(config, editedCommand, input.customResume ?? null) : null;
+        if (launch) Object.assign(defaults, launch);
+        if (Object.keys(defaults).length > 0) void updateConfig(defaults).catch(() => undefined);
+      }
       if (sendImages) {
         const chat = window.electronAPI.chatTab;
         try {
@@ -459,22 +492,20 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
           });
         }
       }
-      // The submitted page is finished even if a newer machine press took over navigation.
-      if (!mounted.current) return;
-      if (stayed()) {
+      if (result.kind === 'opened' && opens()) {
         void useSessionStore.getState().setActiveSession(null);
         useNavigationStore.getState().navigateToPaneChat();
       }
-      onClose();
+      if (ownsPage()) onClose();
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : 'Pane could not create the Session and gave no reason. Try again.';
-      creating.current = false;
       const waiting = rememberedDraft();
       if (!waiting.message && waiting.images.length === 0) rememberDraft(message, images);
       // The page is gone, so its error line is too: say it where you are.
-      if (!mounted.current) { useErrorStore.getState().showError({ title: 'Session not created', error: text ? `${reason} Your message was: ${text}` : reason }); return; }
+      if (!ownsPage()) { useErrorStore.getState().showError({ title: 'Session not created', error: text ? `${reason} Your message was: ${text}` : reason }); return; }
       setError(reason);
-      setBusy(false);
+    } finally {
+      if (ownsPage()) transition({ kind: 'editing' });
     }
   };
 
@@ -770,10 +801,17 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
                 : repositoriesError ? paneNotice(repositoriesError)
                   : !repositories ? paneNotice(`Reading ${machine.name}'s repositories…`)
                     : !repository ? paneNotice(onOtherMachine ? `${machine.name} has no repositories yet. Switch to ${machine.name} and add one with the + beside Projects.` : 'A Pane needs a repository. Add one with the + beside Projects.')
-                      : paneCard(<CreatePaneForm key={machine.id} isOpen projectId={repository.id} projectName={repository.name} onClose={() => { if (mounted.current) onClose(); }}
+                      : paneCard(<CreatePaneForm key={machine.id} isOpen projectId={repository.id} projectName={repository.name} onClose={() => {
+                        const active = currentSubmission.current;
+                        if (active.kind === 'pane' && active.request === request) leave();
+                      }}
                         header={<></>} repositoryPicker={projectPicker} optionsScreen={screen === 'options'}
                         otherMachine={otherMachine} openedOnSessionId={openedOnSessionId} onSessionCreated={() => rememberNewMachine(machine.id)}
-                        onBranchDropdownOpenChange={setBranchDropdownOpen} onSubmittingChange={setBusy}
+                        onBranchDropdownOpenChange={setBranchDropdownOpen} onSubmittingChange={submitting => {
+                          const active = currentSubmission.current;
+                          if (submitting) transition({ kind: 'pane', request });
+                          else if (active.kind === 'pane' && active.request === request) transition({ kind: 'editing' });
+                        }}
                         renderFooter={({ formId: paneFormId, submitting, blocked }: CreatePaneFooterState) => paneFooter(screen === 'main' && createPaneButton({ type: 'submit', form: paneFormId }, submitting || !!(machineUnavailable ?? blocked), submitting, machineUnavailable ?? blocked))} />)}
           </div>
         </div>

@@ -15,6 +15,7 @@ import { formatDistanceToNow, isValidTimestamp } from '../../../shared/utils/tim
 import { ALL_THEME_OPTIONS, getThemeLabel } from '../../../shared/theme/themeCatalog';
 import { CUSTOM_THEME_ID } from '../../../shared/types/appearance';
 import type { Project } from '../types/project';
+import { useProjects } from '../hooks/useProjects';
 import type { Session } from '../types/session';
 import type { PreferredShell } from '../../../shared/types/config';
 import { useHostShellSettings } from '../hooks/useHostShellSettings';
@@ -247,35 +248,12 @@ export function HomePage() {
   const navigateToSessions = useNavigationStore(s => s.navigateToSessions);
 
   // null until the first load, so a returning user never sees the first-run card flash.
-  const [projects, setProjects] = useState<Project[] | null>(null);
+  const projects = useProjects();
   const [showAddProject, setShowAddProject] = useState(false);
   const [showCloneDialog, setShowCloneDialog] = useState(false);
   const { shells: availableShells, preferredShell, setPreferredShell } = useHostShellSettings();
 
   const uiScale = config?.uiScale ?? 1.0;
-
-  const loadProjects = useCallback(async () => {
-    try {
-      const result = await API.projects.getAll();
-      if (result.success && result.data) {
-        // SAFETY: The surrounding typed producer establishes the narrower value shape consumed here.
-        setProjects(result.data as Project[]);
-      }
-    } catch {
-      // Ignore transient IPC failures on home page
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadProjects();
-    const handler = () => void loadProjects();
-    window.addEventListener('project-changed', handler);
-    window.addEventListener('project-sessions-refresh', handler);
-    return () => {
-      window.removeEventListener('project-changed', handler);
-      window.removeEventListener('project-sessions-refresh', handler);
-    };
-  }, [loadProjects]);
 
   const recentSessions = useMemo(() => {
     return sessions

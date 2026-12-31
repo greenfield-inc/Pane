@@ -1171,6 +1171,9 @@ describe('RemotePaneClientController', () => {
       activeProfileId: 'profile-1',
     });
     expect(controller.shouldForwardLocalRendererEvent('session:created')).toBe(false);
+    expect(controller.shouldForwardLocalRendererEvent('git-status-updated-batch')).toBe(false);
+    expect(controller.shouldForwardLocalRendererEvent('git-status-loading-batch')).toBe(false);
+    expect(controller.shouldForwardLocalRendererEvent('session-log-batch')).toBe(false);
     expect(controller.shouldForwardLocalRendererEvent('window:focus-changed')).toBe(true);
     // Adding an SSH host always runs on this computer, so its progress is this window's to show.
     expect(controller.shouldForwardLocalRendererEvent('ssh:route-progress')).toBe(true);

@@ -57,10 +57,13 @@ const fetchErrorSchema = boundary.object({
   killed: boundary.optional(boundary.boolean),
 });
 
-/** Records a successful `git fetch --all` so creates right after it don't fetch again. */
-export function recordProjectFetch(projectPath: string): void {
+/**
+ * Records a successful `git fetch --all` so creates right after it don't fetch again.
+ * `requested`: the person or an agent pressed Fetch, so listeners hear of it even right after another fetch.
+ */
+export function recordProjectFetch(projectPath: string, requested = false): void {
   lastFetchAll.set(projectPath, Date.now());
-  notifyFetch(projectPath);
+  notifyFetch(projectPath, requested);
 }
 
 /** Something fetched part of the project (one remote, or a ref that is no Pane's base): its Panes may have moved. */
@@ -76,15 +79,15 @@ export async function recordFetchHead(projectPath: string, fetchHeadPath: string
   if (await readFetchHead(projectPath, fetchHeadPath, commandRunner)) notifyFetch(projectPath);
 }
 
-/** Calls `listener` after recorded fetches, once per burst. Returns a function that stops it. */
+/** Calls `listener` after recorded fetches: once per burst, and for every requested one. Returns a function that stops it. */
 export function onFetch(listener: (projectPath: string) => void): () => void {
   fetchListeners.add(listener);
   return () => fetchListeners.delete(listener);
 }
 
-function notifyFetch(projectPath: string): void {
+function notifyFetch(projectPath: string, requested = false): void {
   const now = Date.now();
-  if (now - (lastNotified.get(projectPath) ?? Number.NEGATIVE_INFINITY) < FETCH_NOTIFY_SETTLE_MS) return;
+  if (!requested && now - (lastNotified.get(projectPath) ?? Number.NEGATIVE_INFINITY) < FETCH_NOTIFY_SETTLE_MS) return;
   lastNotified.set(projectPath, now);
   for (const listener of fetchListeners) listener(projectPath);
 }

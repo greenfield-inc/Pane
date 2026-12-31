@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo, useImperativeHandle, type Ref } from 'react';
 import { ChevronRight, ChevronDown, File, FileCode, Folder, RefreshCw, Plus, Trash2, FolderPlus, Search, X, Eye, Copy, FolderOpen, Pencil, Clipboard, ClipboardPaste, CopyPlus } from 'lucide-react';
 import { useTree } from '@headless-tree/react';
 import { asyncDataLoaderFeature, selectionFeature, hotkeysCoreFeature, expandAllFeature } from '@headless-tree/core';
@@ -29,6 +29,17 @@ interface FileItem {
 const ROOT_ID = '\0root';
 const MAX_FILE_SIZE = 15 * 1024 * 1024; // 15MB
 
+// Each completed write should repaint only the count, even in a large tree.
+function UploadStatus({ adjust }: { adjust: Ref<(delta: number) => void> }) {
+  const [left, setLeft] = useState(0);
+  useImperativeHandle(adjust, () => delta => setLeft(count => count + delta), []);
+  return (
+    <LiveRegion visuallyHidden={false} className="min-w-0 flex-1 truncate text-xs tabular-nums text-text-secondary">
+      {left > 0 ? `${left} upload${left === 1 ? '' : 's'} left` : ''}
+    </LiveRegion>
+  );
+}
+
 function highlighted(text: string, ranges: MatchRange[], start = 0) {
   const parts = [];
   let offset = 0;
@@ -46,14 +57,16 @@ function useSidebarSearch(sessionId: string, pattern: string) {
   const [revision, setRevision] = useState(0);
   const refreshSearch = useCallback(() => setRevision(previous => previous + 1), []);
   const listing = useRef<{ sessionId: string; revision: number } | null>(null);
-  const [result, setResult] = useState<{ files: FileItem[]; error?: string }>();
+  const [result, setResult] = useState<{
+    sessionId: string; revision: number; pattern: string; files: FileItem[]; error?: string;
+  }>();
   const [active, setActive] = useState(0);
   const activeRow = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setResult(undefined);
     setActive(0);
     if (!pattern) {
+      setResult(undefined);
       listing.current = null;
       return;
     }
@@ -61,11 +74,14 @@ function useSidebarSearch(sessionId: string, pattern: string) {
     const timer = setTimeout(async () => {
       const fresh = listing.current?.sessionId !== sessionId || listing.current.revision !== revision;
       listing.current = { sessionId, revision };
+      const query = { sessionId, revision, pattern };
       try {
         const response = await window.electronAPI.invoke('file:search', { sessionId, pattern, sidebar: true, fresh });
-        if (!cancelled) setResult(response.success ? { files: response.files } : { files: [], error: response.error ?? 'Search failed' });
+        if (!cancelled) setResult(response.success
+          ? { ...query, files: response.files }
+          : { ...query, files: [], error: response.error ?? 'Search failed' });
       } catch (error) {
-        if (!cancelled) setResult({ files: [], error: error instanceof Error ? error.message : 'Search failed' });
+        if (!cancelled) setResult({ ...query, files: [], error: error instanceof Error ? error.message : 'Search failed' });
       }
     }, 100);
     return () => { cancelled = true; clearTimeout(timer); };
@@ -75,7 +91,9 @@ function useSidebarSearch(sessionId: string, pattern: string) {
     activeRow.current?.scrollIntoView({ block: 'nearest' });
   }, [active, result]);
 
-  return { result, active, setActive, activeRow, refreshSearch };
+  // Only typing can keep previous rows. A different worktree or a file change invalidates them.
+  const visible = result?.sessionId === sessionId && result.revision === revision ? result : undefined;
+  return { result: visible, active, setActive, activeRow, refreshSearch };
 }
 
 function containsEventTarget(container: Node, target: EventTarget | null): boolean {
@@ -130,14 +148,16 @@ export function HeadlessFileTree({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const pattern = showSearch ? searchQuery.trim() : '';
   const { result: search, active, setActive, activeRow, refreshSearch } = useSidebarSearch(sessionId, pattern);
-  const match = useMemo(() => filePathMatcher(pattern), [pattern]);
+  const pending = search?.pattern !== pattern;
+  const shownPattern = search?.pattern ?? pattern;
+  const match = useMemo(() => filePathMatcher(shownPattern), [shownPattern]);
   const [showNewItemDialog, setShowNewItemDialog] = useState<'file' | 'folder' | null>(null);
   const [newItemName, setNewItemName] = useState('');
   const [newItemParentPath, setNewItemParentPath] = useState('');
   const newItemInputRef = useRef<HTMLInputElement>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [dragOverPath, setDragOverPath] = useState<string | null>(null);
-  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+  const adjustUploads = useRef<(delta: number) => void>(null);
   const [selectedItems, setSelectedItems] = useState<string[]>([]);
   const [clipboard, setClipboard] = useState<{ paths: string[]; mode: 'copy' | 'cut' } | null>(null);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
@@ -547,7 +567,6 @@ export function HeadlessFileTree({
         setSelectedItems([createdItemPath]);
         revealItem(createdItemPath);
 
-        // AUTO-OPEN: Select and open the new file in editor — this is the bug fix
         if (!isFolder) {
           const newFile: FileItem = {
             name: newItemName,
@@ -645,30 +664,23 @@ export function HeadlessFileTree({
       return;
     }
 
-    setUploadStatus(`Uploading ${validFiles.length} file${validFiles.length > 1 ? 's' : ''}...`);
-
-    try {
-      const results: { success: boolean; name: string; error?: string; filePath?: string }[] = [];
-      for (const file of validFiles) {
-        results.push(await uploadFile(file, targetDir));
+    // A second drop can start while the first is still writing.
+    adjustUploads.current?.(validFiles.length);
+    const failed: string[] = [];
+    for (const file of validFiles) {
+      try {
+        const result = await uploadFile(file, targetDir);
+        if (!result.success) failed.push(result.error ? `${file.name} (${result.error})` : file.name);
+      } catch {
+        failed.push(`${file.name} (Failed to read file)`);
       }
-      const failed = results.filter(r => !r.success);
-
-      const errors: string[] = [];
-      if (oversized.length > 0) {
-        errors.push(`Too large (max 15MB): ${oversized.map(f => f.name).join(', ')}`);
-      }
-      if (failed.length > 0) {
-        errors.push(`Failed: ${failed.map(r => `${r.name}${r.error ? ` (${r.error})` : ''}`).join(', ')}`);
-      }
-      if (errors.length > 0) setError(errors.join('. '));
-
-      if (results.some(r => r.success)) {
-        refreshDirectory(targetDir);
-      }
-    } finally {
-      setUploadStatus(null);
+      adjustUploads.current?.(-1);
     }
+    const errors: string[] = [];
+    if (oversized.length) errors.push(`Too large (max 15MB): ${oversized.map(f => f.name).join(', ')}`);
+    if (failed.length) errors.push(`Failed: ${failed.join(', ')}`);
+    if (errors.length) setError(errors.join('. '));
+    if (failed.length < validFiles.length) refreshDirectory(targetDir);
   }, [refreshDirectory, uploadFile]);
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -832,10 +844,10 @@ export function HeadlessFileTree({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      <LiveRegion>{uploadStatus ?? ''}</LiveRegion>
-      <div className="flex items-center justify-between p-2 border-b border-border-primary">
+      <div role="group" aria-label="Files" className="flex items-center gap-2 p-2 border-b border-border-primary">
         <span className="text-sm font-medium text-text-primary">Files</span>
-        <div className="flex gap-1">
+        <UploadStatus adjust={adjustUploads} />
+        <div className="flex shrink-0 gap-1">
           <button
             onClick={() => setShowSearch(prev => !prev)}
             className={`p-1 rounded text-text-tertiary hover:text-text-primary ${showSearch ? 'bg-surface-tertiary' : 'hover:bg-surface-hover'}`}
@@ -875,7 +887,7 @@ export function HeadlessFileTree({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={(e) => {
-                if (!shortcutsActive || isImeComposing(e) || !search?.files.length) return;
+                if (!shortcutsActive || isImeComposing(e) || pending || !search?.files.length) return;
                 if (e.key === 'Enter') {
                   e.preventDefault();
                   openResult(search.files[active], 0);
@@ -902,7 +914,7 @@ export function HeadlessFileTree({
           </div>
           {pattern && (
             <div className="mt-1 text-xs text-text-tertiary">
-              ↑ ↓ to select • Enter to open • Esc to clear
+              {pending && search?.files.length ? 'Searching...' : '↑ ↓ to select • Enter to open • Esc to clear'}
             </div>
           )}
         </div>
@@ -942,13 +954,9 @@ export function HeadlessFileTree({
           {error}
         </div>
       )}
-      {uploadStatus && (
-        <div className="px-3 py-2 bg-interactive/20 text-text-primary text-sm border-b border-interactive/30">
-          {uploadStatus}
-        </div>
-      )}
       {pattern && (
-        <div className="flex-1 overflow-auto">
+        <div aria-busy={pending} inert={pending && !!search?.files.length}
+          className="flex-1 overflow-auto [&[inert]]:opacity-60">
           {search?.files.map((file, index) => {
             const parent = getParentPath(file.path);
             const nameStart = file.path.length - file.name.length;
@@ -1002,7 +1010,7 @@ export function HeadlessFileTree({
           })}
           {!search?.files.length && (
             <div role="status" className="p-4 text-text-secondary text-sm">
-              {search ? search.error ?? 'No matching files' : 'Searching...'}
+              {pending ? 'Searching...' : search?.error ?? 'No matching files'}
             </div>
           )}
         </div>

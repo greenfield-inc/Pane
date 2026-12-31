@@ -3,6 +3,8 @@ import { isReadOnlyHost, useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { useActiveMachineStore } from '../stores/activeMachineStore';
 import { clearSidebarRowSelection } from '../hooks/useRowSelection';
 import { NewDialog } from './NewDialog';
+import { dropSessionCursor } from '../services/sessionCursor';
+import { cancelRemoteEngage } from '../services/remoteEngage';
 import { onOpenNewDialogRequest } from '../utils/openNewDialog';
 import { onOpenNewPaneRequest, onOpenNewSessionRequest } from '../utils/openNewSession';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
@@ -37,6 +39,7 @@ import { PANE_CHAT_SESSION_ID } from '../../../shared/types/paneChat';
 import { API } from '../utils/api';
 import { showActionError } from '../stores/errorStore';
 import type { Project } from '../types/project';
+import { EMPTY_PROJECTS, refreshProjects, updateProjects, useProjects } from '../hooks/useProjects';
 import type { Session } from '../types/session';
 import { useSessionNavigationHotkeys } from '../hooks/useSessionNavigationHotkeys';
 import { useRemoteRuntimeState } from '../hooks/useRemoteRuntimeState';
@@ -442,8 +445,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
     });
   }, []);
 
-  // State for collapsed sidebar
-  const [projects, setProjects] = useState<Project[]>([]);
+  const projects = useProjects() ?? EMPTY_PROJECTS;
   const [showNewDialog, setShowNewDialog] = useState(false);
   // Profiles on (T-63): New Session (the + beside Sessions, Search, the shortcut) opens Create New as a Session.
   const [newDialogMode, setNewDialogMode] = useState<'session' | 'pane' | undefined>(undefined);
@@ -452,6 +454,9 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
   const [newDialogRequest, setNewDialogRequest] = useState(0);
   /** Every way into New says what it asks for, so nothing is left over from the last time it was open. */
   const openNew = useCallback(({ mode, projectId }: { mode?: 'session' | 'pane'; projectId?: number } = {}) => {
+    // Focusing To would otherwise settle the previous sidebar preview underneath New.
+    cancelRemoteEngage();
+    dropSessionCursor();
     clearSidebarRowSelection();
     setNewDialogMode(mode);
     setNewDialogProjectId(projectId);
@@ -520,35 +525,13 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
     }
   };
 
-  const loadProjects = useCallback(async () => {
-    try {
-      const response = await API.projects.getAll();
-      if (response.success && response.data) {
-        setProjects(response.data);
-      }
-    } catch (error) {
-      console.error('Failed to fetch projects:', error);
-    }
-  }, []);
-
-  // Fetch projects for collapsed sidebar rendering and always-mounted session hotkeys.
-  useEffect(() => {
-    loadProjects();
-    const unsubscribe = window.electronAPI.events.onSessionCreated(session => {
-      if (session.isMainRepo) void loadProjects();
-    });
-    window.addEventListener('project-changed', loadProjects);
-    window.addEventListener('project-sessions-refresh', loadProjects);
-    return () => {
-      unsubscribe();
-      window.removeEventListener('project-changed', loadProjects);
-      window.removeEventListener('project-sessions-refresh', loadProjects);
-    };
-  }, [loadProjects]);
+  useEffect(() => window.electronAPI.events.onSessionCreated(session => {
+    if (session.isMainRepo) void refreshProjects();
+  }), []);
 
   useEffect(() => window.electronAPI.events.onSessionDeleted(({ id }) => {
-    if (projects.some(project => project.mainSessionId === id)) void loadProjects();
-  }), [projects, loadProjects]);
+    if (projects.some(project => project.mainSessionId === id)) void refreshProjects();
+  }), [projects]);
 
   const activeProject = useMemo(() => {
     if (activeProjectId) return projects.find(p => p.id === activeProjectId);
@@ -1122,8 +1105,8 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
         <div className="pane-sidebar-list flex-1 overflow-y-auto overflow-x-hidden min-h-0">
           {allMachines ? <AllMachinesSidebar onNew={() => openNew()} /> : <ProjectSessionList
             projects={projects}
-            onProjectsChange={setProjects}
-            onProjectsRefresh={loadProjects}
+            onProjectsChange={updateProjects}
+            onProjectsRefresh={refreshProjects}
             pinnedSectionExpanded={sidebarSectionExpansion.pinned}
             repositoriesSectionExpanded={sidebarSectionExpansion.repositories}
             onPinnedSectionExpandedChange={handlePinnedSectionExpandedChange}

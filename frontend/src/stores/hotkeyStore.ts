@@ -80,7 +80,10 @@ interface GetAllOptions {
 interface HotkeyStore {
   /** How many pages cover the workspace now (the New Session page). */
   workspaceCovers: number;
+  /** A new map when a command comes, goes or changes key. A new label changes it in place: see `labelRevision`. */
   hotkeys: Map<string, EffectiveHotkeyDefinition>;
+  /** Counts label changes, for a view that shows labels (the command palette). */
+  labelRevision: number;
   register: (def: HotkeyDefinition) => void;
   unregister: (id: string) => void;
   getAll: (options?: GetAllOptions) => EffectiveHotkeyDefinition[];
@@ -482,16 +485,24 @@ function detachListener(): void {
 export const useHotkeyStore = create<HotkeyStore>((set, get) => ({
   hotkeys: new Map(),
   workspaceCovers: 0,
+  labelRevision: 0,
 
   register: (definition) => {
     set(state => {
-      const registered = new Map(state.hotkeys);
-      registered.set(definition.id, {
+      const current = state.hotkeys.get(definition.id);
+      const next: EffectiveHotkeyDefinition = {
         ...definition,
         ...(changesHost(definition.id) && { enabled: () => !isReadOnlyHost() && (definition.enabled?.() ?? true) }),
-        keys: '',
+        keys: current?.keys ?? '',
         registeredKeys: definition.keys,
-      });
+      };
+      // Same key, so the lookup index and every shown key stay right: views of keys need no render.
+      if (current && current.registeredKeys === next.registeredKeys && current.category === next.category && current.devOnly === next.devOnly) {
+        state.hotkeys.set(definition.id, next);
+        return { labelRevision: state.labelRevision + 1 };
+      }
+      const registered = new Map(state.hotkeys);
+      registered.set(definition.id, next);
       const rebuilt = rebuildIndex(registered);
       lookupIndex = rebuilt.index;
       attachListener();

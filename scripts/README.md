@@ -146,6 +146,21 @@ ELECTRON_RUN_AS_NODE=1 node_modules/.bin/electron scripts/benchmark-terminal-emu
 
 `PANES` and `SECONDS` override the defaults (8 and 10).
 
+## benchmark-terminal-restore-reuse.mjs
+
+Times the two screen reads Pane makes each time it shows a terminal, across the
+emulator worker thread: 6 quiet terminals of 1,600 lines and 8 of 2,400, plus
+two controls that must read the worker, terminals that all write before every
+visit and terminals visited for the first time. Pass a commit to compare it
+with the working tree. That also checks that every snapshot is byte-identical
+between them. It does not include drawing in the renderer.
+
+```bash
+node scripts/benchmark-terminal-restore-reuse.mjs origin/main
+```
+
+`PANE_REUSE_EMULATOR_RESTORE=0` turns the reuse off, here and in the app.
+
 ## benchmark-webgl-atlas.js
 
 Opens one xterm with the WebGL renderer and prints GPU and renderer memory,
@@ -167,6 +182,23 @@ patched 4096 px page cap for another size. `WEBGL_ADDON` points at another
 the terminal canvas plus the atlas reset times, to check frames for flashing
 glyphs.
 
+## benchmark-git-actions.mjs
+
+Times Commit, Fetch and Stash through the real git handlers and real git,
+comparing a commit with the working tree on two identical temporary repositories
+whose remote is on the same disk. For each action it prints the median wait Pane
+adds after git has finished, the time to the handler reply (the answer to the
+window's request), and the time to the manager event (`GitStatusManager` emits
+the new status). Neither includes drawing in the window. A fetch also refreshes
+the project's Panes through `onFetch`, as in the app. The script fails if the two
+versions publish a different status. No build is needed.
+
+```bash
+node scripts/benchmark-git-actions.mjs origin/main
+```
+
+A second argument sets the number of rounds (default 5, about a minute).
+
 ## benchmark-git-worktree-config.mjs
 
 Builds a 100,000-file repository with a Pane-style worktree, edits a file, and
@@ -180,6 +212,52 @@ node scripts/benchmark-git-worktree-config.mjs
 ```
 
 `FILES` and `RUNS` override the defaults (100000 and 10).
+
+## benchmark-mission-control-and-remote-sse.mjs
+
+Compares a commit with the working tree on two jobs the main process repeats:
+one Mission Control poll, and one second of terminal output sent to clients
+connected over HTTP while other terminals print in the background. It prints the
+median and mean time the main process spends on each, plus control rows where no
+gain is expected. It does not measure drawing or network delay. The script fails
+if the two versions return different tiles or deliver different events. No build
+is needed, but better-sqlite3 must be built for Node (`pnpm node:rebuild`).
+
+```bash
+node scripts/benchmark-mission-control-and-remote-sse.mjs origin/main
+```
+
+A second argument sets the number of rounds (default 15, about 20 seconds).
+
+## benchmark-workspace-journal.mjs
+
+Times one append to the saved workspace journal (`workspace-journal.json` and its
+`.log`), which the main process writes for each agent status change, exit and
+report, with 1,000 and 4,096 entries already saved. Pass a commit to compare it
+with the working tree. That also checks that both versions reload the same
+entries. Every run cuts the log at each byte and checks what loads.
+
+```bash
+node scripts/benchmark-workspace-journal.mjs origin/main
+```
+
+## benchmark-renderer-hot-paths.mjs
+
+Compares a commit with the working tree on three renderer paths: the
+conversation picker's rows (rebuilt on every arrow key), a chat image attached
+and sent, and a terminal (OSC 52) copy decoded. Both versions run the real
+modules on the same inputs and must return the same output. The rows marked
+`control` are small everyday inputs where little or no gain is expected, and
+`+ React` adds React's HTML render to the picker.
+
+```bash
+node --js-base-64 scripts/benchmark-renderer-hot-paths.mjs origin/main
+# In a browser, the engine Pane's window uses: open the printed address in Chrome 140+ or a Pane browser tab
+node scripts/benchmark-renderer-hot-paths.mjs origin/main --serve
+```
+
+The image path uses `Uint8Array.prototype.toBase64()`. Chromium has it; Node 24
+needs `--js-base-64`, and without it the image rows time the fallback.
 
 ## ci-background.sh
 

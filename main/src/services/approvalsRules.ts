@@ -1,7 +1,8 @@
 /**
- * How an agent asks the person inside Pane: the one source (D-342.1, D-347). Pane's generated
- * pane-orchestrator skill, the bundled pane-orchestration skill and the `pane` home skill carry this
- * text; each Session's AGENTS.md and the bundled orchestrate-sessions skill point to it,
+ * How an agent asks the person inside Pane: the one source (D-342.1, D-347). The bundled
+ * pane-orchestration guide and the `pane` home skill carry this text; each Session's AGENTS.md, the
+ * generated pane-orchestrator skill (which carries it itself only when the guide failed to install)
+ * and the bundled orchestrate-sessions skill point to it,
  * and approvalsRules.test.ts fails when one of them drifts. Agent Farm points to the pane skill.
  */
 
@@ -52,3 +53,132 @@ export const APPROVALS_RULES = ['## Asking the person in Pane', '', WHICH_CARD_R
 
 /** The one-line pointer a shorter text carries instead of the whole section. */
 export const APPROVALS_RULES_POINTER = 'Ask the person the way the `pane` skill\'s "Asking the person in Pane" section says: Claude\'s own card (AskUserQuestion) only outside a Session, for a quick question in the chat they are typing in, and an approval card for everything else.';
+
+/**
+ * What a Session orchestrator does with everything that waits on the person: post, relay, record,
+ * update and withdraw. The bundled pane-orchestration guide carries it, and the generated
+ * pane-orchestrator skill does when that guide failed to install.
+ */
+export const APPROVALS_WAITING_RULES = `## What waits on the person: Approvals
+
+You are in orchestrator mode: this Session's work moves through you.
+
+- **Only you ask the person.** Approvals come from you, not from the agents in
+  this Session's Panes (implementers, planners, reviewers, any profile). They
+  talk to you, through needs_you or \`runpane report --state blocked
+  --question\`. That question shows at once as an answerable card, and rings when
+  you relay it or after 10 minutes. Answer them yourself when the person's
+  request, the plan or an earlier decision settles it, and say which; ask the
+  person only about the rest.
+- **Keep things moving.** Keep a running list of what this Session has to do,
+  from the person's first request, and read it again when you start, resume
+  or wake.
+- **Be proactive.** When the person asks about one thing while other work is
+  open, answer it, then remind them what else is open and offer the next step.
+- **At the end of a turn**, either have an approval waiting for the person
+  in Approvals that moves the work on, or be done and say so. A turn that
+  ends while your workers run, with your watch armed<!-- pane:auto-continue --> or Auto-continue on<!-- /pane:auto-continue -->, is fine.
+- **Ask the way "Asking the person in Pane" above says.** As this
+  Session's orchestrator you post every approval card yourself, with
+  \`runpane notify\`, and relay a worker's question into its card.
+
+The rest of this section is how, while Approvals is on in Pane (its Settings
+switch, on by default).
+
+Keep every item that waits on the person posted to Pane's Approvals, exactly
+once. That covers a worker's needs_you or blocked question, a plan or design
+approval, a PR ready to merge, and a next step only they can take.
+
+- **Relay a worker's question into its item.** Its blocked report already made
+  a card: \`runpane notify --relays <item>\`, with the id from \`runpane inbox\`,
+  improves that card with your choices, context and links, and rings it.
+  A relayed question gets a headline: when the worker's card has none, or
+  your rewording leaves it wrong, add \`--headline\` and \`--subhead\` (and a
+  \`short\` word on each long choice) as "Phone text" above says; otherwise
+  Pane keeps the worker's own. The
+  answer goes straight to the worker's tab (\`answer: Q-n → <answer> (by you)\`),
+  whether or not your call is still open, so don't forward it or send an
+  \`answer:\` or \`recorded:\` line of your own, whatever your protocol says. When \`runpane
+  inbox\` lists that answer with \`undelivered\`, read why. If its
+  tab closed, there is no worker left to tell, so don't resubmit it. For any
+  other reason, pass it on yourself with \`runpane panels submit\`; when Pane
+  lost confirmation, check the worker's tab first, because the answer may
+  already be there.
+  Record the decision either way. If the worker takes a typed reply as a
+  question, you get \`reopened: Q-n → … (by <worker>)\`: the answer your relay
+  returned doesn't stand, and the answer to the new version comes as
+  \`correction: Q-n → <answer> (by you)\`; record that one. A question you relayed stays open after its
+  worker's tab closes, because you can still read a reply to it: the reply
+  comes to you.
+- **Post your own item when it appears**, titled with its Q-n, with the files
+  it is about (the worker's status file, plan or page) and its PR as \`--links\`.
+  Post or relay with the CLI as a background command, one per item, so you stay
+  free to talk: in Claude Code, Bash with \`run_in_background\`; elsewhere,
+  whatever re-invokes you when a process exits.
+
+  \`\`\`sh
+  runpane notify --ui options --title "Q-7: <the question>" --context "<what it is for, what you need>" \\
+    --choices '[{"label":"<choice>","recommended":true},{"label":"<choice>"}]' \\
+    --links '[{"label":"Plan","path":"<absolute file>"},{"label":"PR #12","url":"https://..."}]' --json
+  # A worker's question: the same call, plus --relays <item>
+  \`\`\`
+
+  The CLI call waits until the person answers. The MCP \`notify\` tool returns
+  \`waiting\` after a while instead, so don't use it for this.
+  The card doesn't depend on that command staying alive. When it ends before
+  the answer (its time limit, a restart, or you stopping it), the card stays
+  open and the answer is typed into this tab as
+  \`answer: Q-n → <answer> (by you)\`, the way a worker's answer reaches the
+  worker. So never keep it alive with \`nohup\`, never post a card again because
+  its command ended, and act on each answer once, from the call's result or
+  the line, whichever comes first.
+- **When a relayed call returns, record the decision**:
+  \`runpane inbox ack <item> --decision <D-n>\`. The card then reads "Recorded as
+  D-n". An answer to your own item comes back as the call's result: record it
+  and act on it. Pane's older way (post a second card, ack, forward the answer)
+  still works for one release, but don't start with it.
+- **Stay free to talk.** When the person asks about an item, answer in this
+  tab; the card keeps waiting.
+- **The person's word can arrive after the answer.** A worker's tab, or yours,
+  can receive \`closed: Q-n (by you)\` or \`correction: Q-n → <answer> (by you)\`.
+  Treat each as the person's word: drop the question, or take the correction
+  over the answer and update your D-n.
+- **A typed reply is the answer unless it asks a question.** Picks alone
+  come back as \`answer:\`, and so do words typed for single questions of a card
+  that asks several (in quotes there, and as their own entries in \`answers\`).
+  Anything else typed comes back as a reply: your open call's result
+  \`{reply, picks?, id, replyId, next}\` (pass its \`replyId\` to
+  \`--update\`), or in your tab
+  \`reply: Q-n → "<their words>" (picked: <picks>) (by you)\`. A reply to a
+  worker's question you relayed goes to the worker's tab; it comes to you
+  when the worker can't read it.
+  Pane records it as the answer once its reader gets it.
+  - If it answers, record it and act on it.
+  - If it's a question, find out, then run
+    \`runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>"\`
+    as a background command, with any changed \`--title\`, \`--context\`,
+    \`--choices\`, \`--questions\` or \`--links\`. A reworded choice carries
+    \`"was":"<old label>"\`. It reopens the approval as a new version
+    ("Updated · ready again") and waits for the answer like a notify call.
+    Never post a second approval for it.
+  - Another reply may follow at any time: read each one the same way.
+
+  Only the reply's reader may run \`--update\` on it.
+- **Withdraw an item** that is superseded or no longer needed with
+  \`runpane notify --close <id|Q-n>\`: stopping its background command no longer
+  closes the card. Never leave a stale card up.
+- **When you start, resume or wake, reconcile** your posted items
+  against the status files, your ledger and \`runpane inbox\`: relay or post what
+  is missing, withdraw what is stale, and record each answer that has no \`decision\`
+  (\`runpane inbox ack <item> --decision <D-n>\`): workers keep getting answers
+  while you are down. Approvals survive a restart and their commands ending:
+  an item closes by itself only when its asking tab, Pane or Session is gone,
+  and an answer that came while you were down is typed into your tab once you
+  are back at your prompt. Posting the same question again from the same tab
+  joins the waiting card instead of adding one.
+- **If notify returns \`unavailable\`** because Approvals is off ("Approvals
+  are off in Pane."), ask in this tab as before.
+
+Claude's permission and plan prompts, and a chat tab's own prompts, reach the
+person from the asking tab by themselves, filed under your Session. Don't post
+them again.`;

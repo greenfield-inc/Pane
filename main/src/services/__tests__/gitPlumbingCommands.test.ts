@@ -4,7 +4,7 @@ import { join } from 'path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { commandExecutor } from '../../utils/commandExecutor';
 import { CommandRunner } from '../../utils/commandRunner';
-import { fastCheckWorkingDirectory, fastGetDiffStats } from '../gitPlumbingCommands';
+import { currentCommit, fastCheckWorkingDirectory, fastGetDiffStats } from '../gitPlumbingCommands';
 
 let repo: string;
 
@@ -41,8 +41,32 @@ it('counts staged and unstaged edits together without double counting a file', a
   }
 });
 
+it('finds the checked-out commit in every form git keeps it, starting git only for packed branches', async () => {
+  const runner = new CommandRunner({ path: repo });
+  const parse = async (cwd: string) => (await runner.execFile('git', ['rev-parse', 'HEAD'], cwd)).stdout.trim();
+  const linked = join(repo, 'linked');
+  await git('worktree', 'add', '-b', 'team/feature', linked);
+  await runner.execFile('git', ['commit', '--allow-empty', '-m', 'Second'], linked);
+  const [first, second] = [await parse(repo), await parse(linked)];
+  expect(second).not.toBe(first);
+
+  const run = vi.spyOn(runner, 'execFile');
+  expect([await currentCommit(repo, runner), await currentCommit(linked, runner)]).toEqual([first, second]);
+  await git('checkout', '--detach');
+  expect(await currentCommit(repo, runner)).toBe(first);
+  expect(run).not.toHaveBeenCalled();
+
+  await git('pack-refs', '--all');
+  expect(await currentCommit(linked, runner)).toBe(second);
+  expect(run).toHaveBeenCalledTimes(1);
+
+  await git('checkout', '--orphan', 'unborn');
+  await expect(currentCommit(repo, runner)).rejects.toThrow();
+});
+
 it('tells untracked, unstaged, staged and conflicted changes apart', async () => {
-  const none = { hasModified: false, hasStaged: false, hasUntracked: false, hasConflicts: false };
+  const commit = async () => (await new CommandRunner({ path: repo }).execFile('git', ['rev-parse', 'HEAD'], repo)).stdout.trim();
+  const none = { hasModified: false, hasStaged: false, hasUntracked: false, hasConflicts: false, head: await commit() };
   const example = join(repo, 'example.txt');
   expect(await fastCheckWorkingDirectory(repo)).toEqual(none);
 
@@ -60,5 +84,8 @@ it('tells untracked, unstaged, staged and conflicted changes apart', async () =>
   await writeFile(example, 'theirs\n');
   await git('commit', '-am', 'Theirs');
   await expect(git('merge', 'main')).rejects.toThrow();
-  expect(await fastCheckWorkingDirectory(repo)).toEqual({ hasModified: true, hasStaged: true, hasUntracked: false, hasConflicts: true });
+  expect(await fastCheckWorkingDirectory(repo)).toEqual({ hasModified: true, hasStaged: true, hasUntracked: false, hasConflicts: true, head: await commit() });
+
+  await git('checkout', '--force', '--orphan', 'unborn');
+  expect((await fastCheckWorkingDirectory(repo)).head).toBeUndefined();
 });

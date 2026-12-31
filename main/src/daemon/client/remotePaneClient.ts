@@ -1683,7 +1683,8 @@ export class RemotePaneClientController extends EventEmitter {
   }
 
   shouldForwardLocalRendererEvent(channel: string): boolean {
-    return !this.isRemoteModeActive() || !isPaneDaemonEventChannel(channel);
+    // `git-status-updated-batch` and its like are several of this computer's events in one message.
+    return !this.isRemoteModeActive() || !isPaneDaemonEventChannel(channel.replace(/-batch$/, ''));
   }
 
   async invoke<Result>(

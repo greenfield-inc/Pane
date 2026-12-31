@@ -518,6 +518,17 @@ describe('NUL parsers', () => {
     expect(changeKindFromStatus('U')).toBe('unmerged');
   });
 
+  it('lists changed files first, then each untracked path once in the order given', () => {
+    const files = mergeSummaries(
+      parseNameStatusZ('M\0z.ts\0D\0gone.ts\0'),
+      parseNumstatZ('1\t2\tz.ts\x000\t9\tgone.ts\0'),
+      ['b.ts', 'gone.ts', '__proto__', 'a.ts', 'b.ts'],
+    );
+    expect(files.map(file => [file.path, file.kind])).toEqual([
+      ['z.ts', 'modified'], ['gone.ts', 'deleted'], ['b.ts', 'added'], ['__proto__', 'added'], ['a.ts', 'added'],
+    ]);
+  });
+
   it('coalesces duplicate conflict records and prefers the unmerged kind', () => {
     expect(mergeSummaries(
       parseNameStatusZ('M\0conflict.ts\0U\0conflict.ts\0'),

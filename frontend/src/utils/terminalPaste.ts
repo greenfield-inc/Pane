@@ -18,6 +18,8 @@ export interface ClipboardContent {
 }
 
 export interface TerminalPasteTarget {
+  /** A new terminal learns the program's paste mode from its first snapshot. */
+  whenModesReady?(send: () => void): void;
   /** xterm's paste: wraps the text in bracketed-paste markers when the program asked for them. */
   paste(text: string): void;
   /** Raw input to the PTY. */
@@ -149,7 +151,7 @@ export async function pasteIntoTerminal(content: ClipboardContent, target: Termi
     const filePath = await target.saveClipboardImage();
     if (!target.isLive()) return;
     if (filePath) {
-      target.paste(`${filePath}\n`);
+      withPasteMode(target, () => target.paste(`${filePath}\n`));
       return;
     }
   } catch (error) {
@@ -159,6 +161,11 @@ export async function pasteIntoTerminal(content: ClipboardContent, target: Termi
 
   if (!text) return;
   pasteTextIntoTerminal(text, target);
+}
+
+function withPasteMode(target: TerminalPasteTarget, send: () => void): void {
+  if (target.whenModesReady) target.whenModesReady(send);
+  else send();
 }
 
 /**
@@ -173,7 +180,9 @@ export async function pasteIntoTerminal(content: ClipboardContent, target: Termi
  * paste as one "[Pasted text]" badge only when the markers arrive (#1222).
  */
 export function pasteTextIntoTerminal(text: string, target: TerminalPasteTarget): void {
-  const typeAsLines = target.isCliPanel() && !target.isTuiActive() && !target.isBracketedPaste() && /[\r\n]/.test(text);
-  if (typeAsLines) target.sendInput(toAgentPasteInput(text));
-  else target.paste(text);
+  withPasteMode(target, () => {
+    const typeAsLines = target.isCliPanel() && !target.isTuiActive() && !target.isBracketedPaste() && /[\r\n]/.test(text);
+    if (typeAsLines) target.sendInput(toAgentPasteInput(text));
+    else target.paste(text);
+  });
 }
