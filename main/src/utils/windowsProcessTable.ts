@@ -35,7 +35,7 @@ const MAX_PATH_CHARS = 32_768;
 /** Longest run of path lookups before other work on this thread gets a turn. */
 const LOOKUP_SLICE_MS = 2;
 /** winget starts Codex through a link named `codex.exe`, but Windows lists the linked file, `codex-x86_64-pc-windows-msvc.exe`. */
-const CODEX_BUILD = /^codex-(?:x86_64|aarch64)-pc-windows-msvc\.exe$/iu;
+const CODEX_BUILD = /^codex-(?:x86_64|aarch64)-pc-windows-msvc\.exe$/i;
 
 /**
  * Each entry is a header, its threads, sometimes more data, then its name, which
