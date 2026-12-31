@@ -33,7 +33,7 @@ test('a page keeps the window it opens, and its tab prints and closes', async ({
     response.setHeader('content-type', 'text/html');
     if (at === '/shop' || at === '/frame') {
       response.end(`<!doctype html><title>Shop</title><style>button { position: absolute; left: 0; top: 0; width: 200px; height: 80px }</style>
-        <button onclick="globalThis.receipt = open('${other}/receipt', 'receipt')">Print confirmation</button>
+        <button onclick="globalThis.receipt = window.open('${other}/receipt', 'receipt')">Print confirmation</button>
         <a id="link" href="${other}/linked" target="_blank">Terms</a><script>addEventListener('message', event => { globalThis.heard = event.data; });</script>
         ${at === '/shop' ? `<iframe src="${other}/frame" style="position:absolute;top:200px"></iframe>` : ''}`);
       return;
