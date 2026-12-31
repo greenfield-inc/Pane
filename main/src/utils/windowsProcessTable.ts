@@ -35,7 +35,7 @@ const MAX_PATH_CHARS = 32_768;
 /** Longest run of path lookups before other work on this thread gets a turn. */
 const LOOKUP_SLICE_MS = 2;
 /** winget starts Codex through a link named `codex.exe`, but Windows lists the linked file, `codex-x86_64-pc-windows-msvc.exe`. */
-const BUILD_TARGET = /-(?:x86_64|aarch64)-pc-windows-msvc(?=\.exe$)/iu;
+const CODEX_BUILD = /^codex-(?:x86_64|aarch64)-pc-windows-msvc\.exe$/iu;
 
 /**
  * Each entry is a header, its threads, sometimes more data, then its name, which
@@ -43,6 +43,7 @@ const BUILD_TARGET = /-(?:x86_64|aarch64)-pc-windows-msvc(?=\.exe$)/iu;
  */
 function parseSnapshot(table: Buffer, address: bigint): ProcessTableRow[] {
   const rows: ProcessTableRow[] = [];
+  let idleExtra: number | undefined;
   for (let offset = 0, next = -1; next !== 0; offset += next) {
     next = table.readUInt32LE(offset);
     const pid = table.readUInt32LE(offset + 80);
@@ -52,14 +53,20 @@ function parseSnapshot(table: Buffer, address: bigint): ProcessTableRow[] {
     const threadsEnd = offset + ENTRY_BYTES + table.readUInt32LE(offset + 4) * THREAD_BYTES;
     if (created > 0n) row.born = created + FILETIME_TO_TICKS;
     if (pid === 0) { // The one entry without a name, always first.
+      if (offset !== 0) throw new Error('The process table lists pid 0 twice');
       if (next === 0 || threadsEnd > end) throw new Error('The process table is cut short');
+      idleExtra = end - threadsEnd;
     } else {
       const nameBytes = table.readUInt16LE(offset + 56);
       const nameStart = Number(table.readBigUInt64LE(offset + 64) - address);
-      const padding = end - nameStart - table.readUInt16LE(offset + 58);
+      const maxNameBytes = table.readUInt16LE(offset + 58);
+      const padding = end - nameStart - maxNameBytes;
       if (nameStart < threadsEnd || padding < 0 || padding >= 8) throw new Error(`The process table entry for ${pid} does not end with its name`);
+      if (nameBytes % 2 !== 0 || nameBytes > maxNameBytes) throw new Error(`The name of process ${pid} has a wrong length`);
+      // No name marks where the first entry ends, but every entry has the same amount of extra data.
+      if (rows.length === 1 && nameStart - threadsEnd !== idleExtra) throw new Error('The first process table entry has the wrong size');
       if (row.born === undefined) throw new Error(`Process ${pid} has no birth time`);
-      row.executable = table.toString('utf16le', nameStart, nameStart + nameBytes).replace(BUILD_TARGET, '');
+      row.executable = table.toString('utf16le', nameStart, nameStart + nameBytes).replace(CODEX_BUILD, 'codex.exe');
     }
     rows.push(row);
   }

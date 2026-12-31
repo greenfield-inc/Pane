@@ -112,6 +112,12 @@ describe.runIf(process.platform === 'win32')('the Windows process table', () => 
     expect(await listedPath('codex-x86_64-pc-windows-msvc.exe', { startAs: 'codex.exe' })).toBe('codex.exe');
   }, 30_000);
 
+  it('keeps the build suffix of any other program', async () => {
+    // Without it, a close check would take this one for a console host and skip it.
+    const file = 'conhost-x86_64-pc-windows-msvc.exe';
+    expect(await listedPath(file, {})).toBe(file);
+  }, 30_000);
+
   it('closes every handle it opens', async () => {
     const count = loadLibrary('kernel32.dll').func('int GetProcessHandleCount(intptr_t, _Out_ uint32_t *)');
     const handles = () => {
@@ -167,6 +173,20 @@ describe.runIf(process.platform === 'win32')('the Windows process table', () => 
     }),
     'a name lies outside the table': (buffer, run, done) => run((error, status) => {
       buffer.writeBigUInt64LE(1n, entryOf(buffer, child.pid!).offset + 64);
+      done(error, status);
+    }),
+    'a name is longer than its maximum': (buffer, run, done) => run((error, status) => {
+      const { offset } = entryOf(buffer, child.pid!);
+      buffer.writeUInt16LE(buffer.readUInt16LE(offset + 58) + 2, offset + 56);
+      done(error, status);
+    }),
+    'the first entry covers the second': (buffer, run, done) => run((error, status) => {
+      const second = buffer.readUInt32LE(0);
+      buffer.writeUInt32LE(second + buffer.readUInt32LE(second), 0);
+      done(error, status);
+    }),
+    'a second process has pid 0': (buffer, run, done) => run((error, status) => {
+      buffer.writeUInt32LE(0, entryOf(buffer, child.pid!).offset + 80);
       done(error, status);
     }),
     'a process has no birth time': (buffer, run, done) => run((error, status) => {
