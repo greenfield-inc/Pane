@@ -4453,6 +4453,70 @@ describe('OrchestrationSessionManager', () => {
       expect(databaseService.getSession(shelved.internalSessionId)?.worktree_path).toBe(sessionWorkspacePath(shelved.id));
     });
 
+    it('restores and lists every other Session when one inactive tab can\'t be read', async () => {
+      const { fixture, open, shelved } = savedSessions('unreadable');
+      const broken = { ...orchestrationRecord('unreadable-tab', 'Unreadable tab'), launchCommand: '', profile: 'Coordinate.' };
+      paneFixture(fixture, broken.internalSessionId, { isHidden: true, worktreePath: sessionWorkspacePath(broken.id) });
+      databaseService.createPanel({ id: broken.panelIds.claude, sessionId: broken.internalSessionId, type: 'terminal', title: 'Claude', state: { customState: { agentType: 'claude' } } });
+      databaseService.createPanel({ id: broken.panelIds.codex, sessionId: broken.internalSessionId, type: 'terminal', title: 'Codex' });
+      databaseService.getDb().prepare('UPDATE tool_panels SET state = ? WHERE id = ?').run('{broken', broken.panelIds.codex);
+      // First, so the healthy Sessions come after the one that fails.
+      fixture.store.write({ version: ORCHESTRATION_SESSION_STORE_VERSION, sessions: [broken, open, shelved] });
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const { sessions } = await fixture.manager.list({ summary: true });
+      expect(sessions.map(session => session.id)).toEqual(expect.arrayContaining([broken.id, open.id, shelved.id]));
+      expect(databaseService.getPanel(open.panelIds.claude)?.state.customState).toMatchObject({ orchestrationSessionId: open.id });
+      const lastActivity = (id: string) => fixture.store.read().sessions.find(session => session.id === id)?.activity.at(-1)?.message;
+      expect(lastActivity(broken.id)).toMatch(/^Session could not be restored: /);
+      expect(lastActivity(open.id)).toBe('Created existing Session.');
+      databaseService.deletePanel(broken.panelIds.codex);
+    });
+
+    describe('an archived Session whose hidden owner Pane is still open', () => {
+      /** Whether listing the owner, then its lead tab, reads the database each time. */
+      function readsEachTime(record: OrchestrationSessionRecord) {
+        const lists = vi.spyOn(databaseService, 'getPanelsForSession');
+        const tabs = vi.spyOn(databaseService, 'getPanel');
+        const read = () => {
+          panelManager.getPanel(record.panelIds.claude);
+          panelManager.getPanelsForSession(record.internalSessionId);
+          panelManager.getPanelsForSession(record.internalSessionId);
+          panelManager.getPanel(record.panelIds.claude);
+        };
+        read();
+        const counts = { lists: lists.mock.calls.length, tabs: tabs.mock.calls.length };
+        lists.mockRestore();
+        tabs.mockRestore();
+        return counts;
+      }
+
+      it('keeps none of its tabs in memory after a restart that repairs its launch', async () => {
+        const { fixture, shelved } = savedSessions('open-owner');
+        databaseService.getDb().prepare('UPDATE sessions SET archived = 0 WHERE id = ?').run(shelved.internalSessionId);
+        // In memory before the Sessions load, as a Logs or Browser tab is.
+        panelManager.getPanelsForSession(shelved.internalSessionId);
+        await fixture.manager.initialize();
+        expect(databaseService.getPanel(shelved.panelIds.claude)?.state.customState).toMatchObject({ orchestrationSessionId: shelved.id });
+        expect(readsEachTime(shelved)).toEqual({ lists: 2, tabs: 2 });
+      });
+
+      it('drops its tabs from memory when archived and keeps them again once restored', async () => {
+        const { fixture, open } = savedSessions('toggled');
+        await fixture.manager.initialize();
+        panelManager.getPanelsForSession(open.internalSessionId);
+        expect(readsEachTime(open)).toEqual({ lists: 0, tabs: 0 });
+
+        await fixture.manager.update({ sessionId: open.id }, { archived: true });
+        expect(databaseService.isSessionArchived(open.internalSessionId)).toBe(false);
+        expect(readsEachTime(open)).toEqual({ lists: 2, tabs: 2 });
+
+        await fixture.manager.update({ sessionId: open.id }, { archived: false });
+        panelManager.getPanelsForSession(open.internalSessionId);
+        expect(readsEachTime(open)).toEqual({ lists: 0, tabs: 0 });
+      });
+    });
+
     it('saves the store only when the launch changed a record', async () => {
       const { fixture, open } = savedSessions('unchanged');
       await fixture.manager.initialize();

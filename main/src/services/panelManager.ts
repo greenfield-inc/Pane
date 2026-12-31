@@ -66,6 +66,7 @@ class PanelManager {
   // Without this, a post-archive event (e.g. a PTY exit handler) that
   // calls getPanel(archivedPanelId) would re-populate the cache and
   // silently undo the L3 cleanup.
+  // Also the hidden owner Panes of archived Sessions, whose own rows can stay open (`setOwnersArchived`).
   private archivedSessionIds = new Set<string>();
   /**
    * Each open Pane's tabs in order, by id, so listing them again reads no rows. The tabs themselves stay in
@@ -83,6 +84,18 @@ class PanelManager {
   /** Lists this Pane's tabs from the database next time. Whoever writes a tab's row without this manager calls it. */
   forgetPanelList(sessionId: string): void {
     this.panelLists.delete(sessionId);
+  }
+
+  /** Archived Sessions' hidden owner Panes: their tabs leave memory and stay out until the Session is restored. */
+  setOwnersArchived(paneIds: readonly string[], archived: boolean): void {
+    for (const paneId of paneIds) {
+      if (archived) this.archivedSessionIds.add(paneId);
+      else this.archivedSessionIds.delete(paneId);
+      this.forgetPanelList(paneId);
+    }
+    for (const panel of this.panels.values()) {
+      if (this.archivedSessionIds.has(panel.sessionId)) this.panels.delete(panel.id);
+    }
   }
 
   private sendRendererEvent(channel: string, ...args: PaneEventArgument[]): void {
@@ -354,6 +367,7 @@ class PanelManager {
       const previous = previousId ? this.panels.get(previousId) : undefined;
       if (previous?.sessionId === targetId) previous.state.isActive = false;
       panel.state.isActive = true;
+      if (this.isArchived(targetId)) this.panels.delete(panelId);
       this.sendRendererEvent('panel:deleted', { panelId, sessionId: sourceId });
       this.sendRendererEvent('panel:created', panel);
     });

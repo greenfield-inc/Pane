@@ -360,6 +360,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         ? orderedSessions(replaced).find(session => session.id !== current.id && session.archived !== true)?.id
         : data.selectedSessionId;
       await this.store.save({ ...replaced, selectedSessionId });
+      if (next.archived === true) panelManager.setOwnersArchived([next.internalSessionId], true);
       this.emitChanged(next, 'updated', selectedSessionId !== data.selectedSessionId);
       return this.withComputed(clone(next));
     });
@@ -582,6 +583,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       const claimed = this.claimName(data, record.name, record.id);
       const sessions = existing ? claimed.data.sessions.map(session => session.id === record.id ? arriving : session) : [...claimed.data.sessions, arriving];
       await this.store.save({ ...claimed.data, sessions });
+      panelManager.setOwnersArchived([arriving.internalSessionId], false);
       if (existing) {
         // The old archived copy's owner Pane comes back with the arriving one.
         const owner = databaseService.getSession(arriving.internalSessionId);
@@ -627,6 +629,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       const sessions = restore ? data.sessions.map(session => session.id === sessionId ? clone(restore) : session) : data.sessions.filter(session => session.id !== sessionId);
       const selectedSessionId = data.selectedSessionId === sessionId ? orderedSessions({ ...data, sessions }).find(session => session.archived !== true)?.id : data.selectedSessionId;
       await this.store.save({ ...data, sessions, selectedSessionId });
+      if (restore?.archived === true) panelManager.setOwnersArchived([restore.internalSessionId], true);
       this.emit('changed', { sessionId, kind: 'updated' });
     });
   }
@@ -1055,7 +1058,10 @@ export class OrchestrationSessionManager extends EventEmitter {
       };
       await this.store.save(nextData);
       // An archive or restore can come with a report, whose change kind does not re-read the members.
-      if ((current.archived === true) !== (nextRecord.archived === true)) this.liveActivity.invalidateMembers();
+      if ((current.archived === true) !== (nextRecord.archived === true)) {
+        this.liveActivity.invalidateMembers();
+        panelManager.setOwnersArchived([nextRecord.internalSessionId], nextRecord.archived === true);
+      }
       for (const renamed of claimed.renamed) this.emitChanged(renamed, 'updated');
       this.emitChanged(nextRecord, input.report ? 'report' : 'updated', selectedSessionId !== data.selectedSessionId);
       // Every way of archiving (the app, a phone, the CLI, another machine) passes here.
@@ -2582,12 +2588,15 @@ export class OrchestrationSessionManager extends EventEmitter {
     // One broken Session must not block the others, Pane Chat included.
     let withFailures: OrchestrationSessionStoreData = normalized;
     const panes = this.sessionManager.paneStates(normalized.sessions.map(record => record.internalSessionId));
-    const panelIdsOf = (records: OrchestrationSessionRecord[]) => records.flatMap(record => Object.values(record.panelIds));
-    // An open Session's tabs stay in memory, since they may start while this runs; an archived one's don't.
-    const panels = new Map([
-      ...panelManager.getPanels(panelIdsOf(normalized.sessions.filter(record => record.archived === true))),
-      ...panelManager.getPanels(panelIdsOf(normalized.sessions.filter(record => record.archived !== true)), true),
-    ]);
+    panelManager.setOwnersArchived(normalized.sessions.filter(record => record.archived === true).map(record => record.internalSessionId), true);
+    // An open Session's tabs stay in memory, since they may start while this runs.
+    let panels: Map<string, ToolPanel> | undefined;
+    try {
+      panels = panelManager.getPanels(normalized.sessions.flatMap(record => Object.values(record.panelIds)), true);
+    } catch (error) {
+      // One unreadable tab fails the whole read, so each Session reads its own below.
+      console.warn(`[OrchestrationSessionManager] Could not read every Session's tabs at once: ${reasonOf(error)}`);
+    }
     for (const record of normalized.sessions) {
       try {
         // Throws for a launch Pane can't run.
@@ -2599,7 +2608,7 @@ export class OrchestrationSessionManager extends EventEmitter {
           prepareSessionWorkspace(record.id, record.profile, record);
         }
         for (const agent of PANE_CHAT_AGENTS) {
-          const panel = panels.get(record.panelIds[agent]);
+          const panel = panels ? panels.get(record.panelIds[agent]) : panelManager.getPanel(record.panelIds[agent]);
           if (panel) {
             // Inactive agents retain their own command and transcript identity.
             // SAFETY: Session-owned terminal panels persist TerminalPanelState exclusively.
