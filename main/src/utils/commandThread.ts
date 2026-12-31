@@ -33,8 +33,11 @@ type CommandReply =
   /** Part of a long output, ahead of the result. The next follows once this one is taken. */
   | { type: 'piece'; id: number; name: keyof CommandOutput; text: string }
   | { type: 'done'; id: number; output: CommandOutput }
-  /** `fields` holds what a copied Error loses: code, killed, stdout and so on. */
-  | { type: 'failed'; id: number; error: Error; fields: Partial<CommandOutput & PaneError> };
+  /**
+   * `fields` holds what a copied Error loses: code, killed, stdout and so on. `stderrAt` is set when
+   * stderr was cut from the end of the error's message, and from this place in its stack.
+   */
+  | { type: 'failed'; id: number; error: Error; fields: Partial<CommandOutput & PaneError>; stderrAt?: number };
 
 const COMMAND_THREAD = 'pane-commands';
 /** Receiving tens of MB at once would hold the main thread longer than reading them there did. */
@@ -96,6 +99,18 @@ const runStoppingTree: FileExecutor = (file, args, options) => {
   });
 };
 
+/** Node repeats a failed command's stderr in the message and the stack. Copying it once is enough. */
+function cutStderr(error: Error, stderr: string): number | undefined {
+  const { message, stack = '' } = error;
+  const messageAt = stack.indexOf(message);
+  if (!stderr || !message.endsWith(stderr) || messageAt < 0) return undefined;
+  const end = messageAt + message.length;
+  const stderrAt = end - stderr.length;
+  error.message = message.slice(0, -stderr.length);
+  error.stack = stack.slice(0, stderrAt) + stack.slice(end);
+  return stderrAt;
+}
+
 function serveCommands(port: MessagePort): void {
   const post = (reply: CommandReply) => port.postMessage(reply);
   // Pane outlives this thread, and with it the jobs: commands reported as stopped must stop.
@@ -132,8 +147,9 @@ function serveCommands(port: MessagePort): void {
       },
       async (error: Error) => {
         const fields: Partial<CommandOutput & PaneError> = { ...error };
+        const stderrAt = cutStderr(error, String(fields.stderr ?? ''));
         await sendLongOutput(id, fields);
-        post({ type: 'failed', id, error, fields });
+        post({ type: 'failed', id, error, fields, stderrAt });
       },
     ).catch(fail);
   });
@@ -190,9 +206,17 @@ export function createCommandThread(startWorker: () => Worker | undefined = star
       if (waiting.size === 0) worker.unref();
       if (reply.type === 'done') command.resolve(restoreOutput(reply.output, command.pieces));
       else {
-        const { error, fields } = reply;
+        const { error, stderrAt } = reply;
+        const fields = restoreOutput(reply.fields, command.pieces);
+        if (stderrAt !== undefined) {
+          const { stack = '' } = error;
+          const stderr = String(fields.stderr);
+          error.message += stderr;
+          error.stack = stack.slice(0, stderrAt) + stderr + stack.slice(stderrAt);
+        }
         const failure = fields.name === 'PaneError' ? new PaneError(fields.code ?? '', error.message, fields.next) : error;
-        command.reject(Object.assign(failure, restoreOutput(fields, command.pieces)));
+        failure.stack = error.stack;
+        command.reject(Object.assign(failure, fields));
       }
     });
     // Which command it was for is unknown. This is not a request: the thread throws, and stops its commands.
@@ -213,6 +237,8 @@ export function createCommandThread(startWorker: () => Worker | undefined = star
       }
       waiting.clear();
     });
+    // Listening keeps the process alive. Only a command that was sent should.
+    worker.unref();
     return (request, command) => {
       const id = nextId++;
       worker.postMessage({ type: 'run', id, ...request });

@@ -3,6 +3,7 @@ import { once } from 'events';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { serialize } from 'v8';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Worker } from 'worker_threads';
 import { PaneError } from '../../../shared/paneError';
@@ -62,6 +63,24 @@ describe.runIf(process.platform === 'win32')('the command thread', () => {
     expect(there).toStrictEqual(here);
   }, 20_000);
 
+  it('sends a failed command\'s long output once, and gives the error Node gives', async () => {
+    const long = 'e'.repeat(6_000_000);
+    const code = `console.error('e'.repeat(6_000_000)); process.exitCode = 3`;
+    const own = builtCommandThread();
+    await own.execute(node, ['-p', '1'], {});
+    let received = 0;
+    own.workers[0].prependListener('message', message => { received += serialize(message).length; });
+
+    const { error } = await outcome(own.execute, node, script(code), { maxBuffer: 64_000_000 });
+    await own.stop();
+
+    const message = `Command failed: ${node} -e ${code}\n<output>\n`;
+    expect(error?.message.replace(long, '<output>')).toBe(message);
+    expect(error?.stack?.replace(long, '<output>').slice(0, message.length + 15)).toBe(`Error: ${message}\n    at `);
+    expect(received).toBeGreaterThan(6_000_000);
+    expect(received).toBeLessThan(7_000_000);
+  }, 20_000);
+
   it('gives each of many commands its own result', async () => {
     const results = await Promise.all(Array.from({ length: 20 }, (_, index) => thread.execute(node, ['-p', `${index} * 2`], {})));
 
@@ -117,7 +136,7 @@ describe.runIf(process.platform === 'win32')('the command thread', () => {
       const cwd = mkdtempSync(join(folder, 'host-'));
       buildCommandThread(join(cwd, 'commandThread.js'));
       writeFileSync(join(cwd, 'host.cjs'), `const { execFileStoppingTree: run } = require('./commandThread.js');\n${code}`);
-      return { cwd, process: spawn(node, ['host.cjs'], { cwd, stdio: ['ignore', 'pipe', 'inherit'] }) };
+      return { cwd, process: spawn(node, ['host.cjs'], { cwd, stdio: ['ignore', 'pipe', 'inherit'], timeout: 14_000 }) };
     }
 
     it('keeps the process alive for a running command and not after it', async () => {
@@ -130,6 +149,17 @@ describe.runIf(process.platform === 'win32')('the command thread', () => {
       expect(await once(child, 'close')).toEqual([0, null]);
       expect(output).toBe('first\nsecond\n');
     }, 15_000);
+
+    it('lets the process exit after a first command that could not be copied to the thread', async () => {
+      const { process: child } = host(`
+        const cwd = require('url').pathToFileURL(__dirname);
+        run(process.execPath, ['-p', '42'], { cwd }).then(({ stdout }) => process.stdout.write(stdout));
+      `);
+      let output = '';
+      child.stdout.on('data', data => { output += data; });
+      expect(await once(child, 'close')).toEqual([0, null]);
+      expect(output).toBe('42\n');
+    }, 20_000);
 
     it('ends a running command and what it started when the process exits', async () => {
       const { cwd, process: child } = host(`
