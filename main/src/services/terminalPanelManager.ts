@@ -1676,10 +1676,10 @@ export class TerminalPanelManager extends EventEmitter {
   private releaseHeldInput(terminal: TerminalProcess, first?: string): void {
     const held = terminal.heldInput ?? [];
     terminal.heldInput = undefined;
-    if (first) this.writeToShellPrompt(terminal, first);
+    if (first) this.writeToShellPrompt(terminal.panelId, first);
     if (held.length > 0) {
       if (first) this.writeToTerminal(terminal.panelId, held.join(''));
-      else this.writeToShellPrompt(terminal, held.join(''));
+      else this.writeToShellPrompt(terminal.panelId, held.join(''));
     }
   }
 
@@ -1688,9 +1688,10 @@ export class TerminalPanelManager extends EventEmitter {
    * reads next, however much later that arrives. So the line starts with a Ctrl-U: a dropped one costs nothing,
    * and one that arrives clears an empty line. It goes in the same write, so no resize can come between the two.
    */
-  private writeToShellPrompt(terminal: TerminalProcess, line: string): void {
-    const gitBash = process.platform === 'win32' && !terminal.isWSL && terminal.shellProcessName === 'bash';
-    this.writeToTerminal(terminal.panelId, gitBash ? CLEAR_INPUT_LINE + line : line);
+  private writeToShellPrompt(panelId: string, line: string): void {
+    const terminal = this.terminals.get(panelId);
+    const gitBash = process.platform === 'win32' && !terminal?.isWSL && terminal?.shellProcessName === 'bash';
+    this.writeToTerminal(panelId, gitBash ? CLEAR_INPUT_LINE + line : line);
   }
 
   private scheduleAfterShellPrompt(ptyProcess: pty.IPty, callback: () => void): void {
@@ -2325,9 +2326,7 @@ export class TerminalPanelManager extends EventEmitter {
   }
 
   async stageInitialCommand(panelId: string, initialCommand: string): Promise<void> {
-    const { commandToRun } = await this.resolveLaunchInShell(panelId, initialCommand);
-    const terminal = this.terminals.get(panelId);
-    if (terminal) this.writeToShellPrompt(terminal, commandToRun);
+    this.writeToShellPrompt(panelId, (await this.resolveLaunchInShell(panelId, initialCommand)).commandToRun);
   }
 
   /**
@@ -2381,7 +2380,7 @@ export class TerminalPanelManager extends EventEmitter {
     if (this.terminals.get(panelId) !== terminal || terminal.destroying) {
       throw new Error(`Panel ${panelId} closed before its launch command could run again`);
     }
-    this.writeToShellPrompt(terminal, `${this.bindRelaunch(terminal, launch, launch.commandToRun)}\r`);
+    this.writeToShellPrompt(panelId, `${this.bindRelaunch(terminal, launch, launch.commandToRun)}\r`);
     terminal.launchCommandWrittenAt = Date.now();
     terminal.launchedCommand = launch.commandToRun;
     this.watchRelaunch(terminal);
