@@ -330,6 +330,27 @@ function lastOutputLine(output: string): string | undefined {
   return output.split(/\r?\n/).map(line => line.trim()).filter(line => line && !/[$#%>]$/.test(line) && !line.startsWith('PANE_RELAUNCH_EXIT=') && !line.includes('echo PANE_RELAUNCH_EXIT=')).at(-1);
 }
 
+/**
+ * An OSC or CSI sequence, or a lone ESC, that the text ends inside of. Both are length-capped: output
+ * that opens a sequence and never closes it is released as text instead of being held, and rescanned,
+ * with every chunk.
+ */
+// oxlint-disable-next-line eslint/no-control-regex -- ESC and BEL delimit the sequences this holds back
+const UNCLOSED_ESCAPE = /^\x1b(?:\][^\x07\x1b]{0,4096}\x1b?|\[[0-?]{0,256}[ -/]{0,16}|)$/u;
+/** The longest `UNCLOSED_ESCAPE` match: `ESC ]`, 4,096 characters of two UTF-16 units each, then the ESC of a split `ESC \`. */
+const UNCLOSED_ESCAPE_MAX = 2 + 4096 * 2 + 1;
+
+/** The unclosed escape sequence at the end of `text`, or '' when there is none. Reads only the end of the text. */
+function unclosedEscapeTail(text: string): string {
+  const end = text.slice(-UNCLOSED_ESCAPE_MAX);
+  const last = end.lastIndexOf('\x1b');
+  if (last === -1) return '';
+  // An ESC in last place may be the first half of the `ESC \` that closes an OSC opened before it.
+  const opener = last === end.length - 1 && last > 0 ? end.lastIndexOf('\x1b', last - 1) : -1;
+  if (opener !== -1 && UNCLOSED_ESCAPE.test(end.slice(opener))) return end.slice(opener);
+  return UNCLOSED_ESCAPE.test(end.slice(last)) ? end.slice(last) : '';
+}
+
 function terminalCustomState(state: ToolPanel['state']): TerminalPanelState {
   // SAFETY: TerminalPanelManager owns terminal panels and persists this exact
   // custom-state contract; non-terminal panel states never enter these paths.
@@ -1637,6 +1658,7 @@ export class TerminalPanelManager extends EventEmitter {
   }
 
   private stripAnsiSequences(output: string): string {
+    if (!output.includes('\x1b')) return output;
     // OSC goes first: the two-byte range [@-Z\\-_] also matches its `]`.
     // oxlint-disable-next-line eslint/no-control-regex -- ESC and BEL delimit the sequences this strips
     return output.replace(/\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])/g, '');
@@ -1756,12 +1778,9 @@ export class TerminalPanelManager extends EventEmitter {
     }
     const combined = (terminal.agentSessionAnsiTail ?? '') + scraped;
     // Hold back an unclosed ESC sequence at chunk end so OSC/CSI split across chunks strips cleanly.
-    // Both are length-capped: output that opens a sequence and never closes it is released as text
-    // instead of growing the held tail, and its rescan, with every chunk.
-    // oxlint-disable-next-line eslint/no-control-regex -- ESC and BEL delimit the sequences this holds back
-    const incomplete = combined.match(/\x1b(?:\][^\x07\x1b]{0,4096}\x1b?|\[[0-?]{0,256}[ -/]{0,16}|)$/u);
-    const complete = incomplete ? combined.slice(0, incomplete.index) : combined;
-    terminal.agentSessionAnsiTail = incomplete?.[0];
+    const held = unclosedEscapeTail(combined);
+    const complete = combined.slice(0, combined.length - held.length);
+    terminal.agentSessionAnsiTail = held || undefined;
     terminal.agentSessionScrapeBuffer = trimAnsiSafe(
       terminal.agentSessionScrapeBuffer + this.stripAnsiSequences(complete),
       2000

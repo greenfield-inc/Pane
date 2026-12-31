@@ -2811,6 +2811,42 @@ describe('TerminalPanelManager agent session capture', () => {
     }
   });
 
+  it('strips an OSC title wherever output chunks split it, and still reads a later resume id', () => {
+    const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager());
+    mockPanel('codex', 'codex --yolo');
+    const switched = 'e99fd591-681e-4d96-9191-4b7a786d5e25';
+    const title = '\x1b]0;Codex 😀\x1b\\';
+    const line = `To continue, run codex ${title}resume ${CURSOR_CHAT_ID}\r\n`;
+
+    for (let at = line.indexOf('\x1b') + 1; at < line.indexOf('resume'); at += 1) {
+      const terminal = createTerminal({ agentType: 'codex' });
+      manager.captureAgentSessionId(terminal, line.slice(0, at));
+      expect(terminal.agentSessionScrapeBuffer).toBe('To continue, run codex ');
+      expect(terminal.agentSessionAnsiTail).toBe(line.slice(line.indexOf('\x1b'), at));
+      manager.captureAgentSessionId(terminal, line.slice(at));
+      expect(terminal.agentSessionAnsiTail).toBeUndefined();
+      expect(terminal.capturedAgentSessionId).toBe(CURSOR_CHAT_ID);
+
+      manager.captureAgentSessionId(terminal, `${'x'.repeat(3000)}\r\ncodex resume ${switched}\r\n`);
+      expect(terminal.capturedAgentSessionId).toBe(switched);
+      expect(terminal.agentSessionScrapeBuffer.length).toBeLessThanOrEqual(2000);
+      disposeFlowControlRecord(terminal.flowControl);
+    }
+  });
+
+  it('holds an unclosed OSC of 4,096 characters and releases a longer one', () => {
+    const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager());
+    const terminal = createTerminal({ agentType: 'codex' });
+    mockPanel('codex', 'codex --yolo');
+
+    const longest = `\x1b]${'😀'.repeat(4096)}`;
+    manager.captureAgentSessionId(terminal, longest);
+    expect(terminal.agentSessionAnsiTail).toBe(longest);
+    manager.captureAgentSessionId(terminal, 'x');
+    expect(terminal.agentSessionAnsiTail).toBeUndefined();
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
   it('releases a CSI sequence that never closes instead of holding its tail across chunks', () => {
     const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager(undefined, undefined, async () => undefined));
     const conversationId = 'e99fd591-681e-4d96-9191-4b7a786d5e25';

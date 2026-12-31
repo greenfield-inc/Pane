@@ -55,7 +55,7 @@ import type {
   PtyHostSpawnResult,
   PtyHostSuccessResult,
 } from './types';
-import { boundary, decodeBoundary, type BoundarySchema, type JsonValue } from '../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 import { PaneError } from '../../../shared/paneError';
 
 /** Max restart attempts before we give up and leave the host down. */
@@ -100,14 +100,6 @@ function stoppedError(): PaneError {
     'Pane\'s terminal host is stopped because Pane is quitting, so this terminal request was not sent.',
     'Restart Pane.',
   );
-}
-
-function decodeFrame<Value>(frame: JsonValue, schema: BoundarySchema<Value>): Value | undefined {
-  try {
-    return decodeBoundary(frame, schema);
-  } catch {
-    return undefined;
-  }
 }
 
 /** Listener signatures kept explicit so `PtyHandle` type stays analyzable. */
@@ -426,18 +418,14 @@ export class PtyHostSupervisor extends EventEmitter {
     rpcPort.start();
     rpcPort.on('message', (event: Electron.MessageEvent) => {
       try {
-        this.onRpcMessage(decodeBoundary(event.data, boundary.json));
+        this.onRpcMessage(event.data);
       } catch {
         console.log('[ptyHost] malformed RPC frame, dropping');
       }
     });
 
     proc.on('message', (message) => {
-      try {
-        if (decodeFrame(decodeBoundary(message, boundary.json), hostReadySchema)) {
-          this.onHostReady(proc);
-        }
-      } catch { /* Ignore non-JSON utility-process control messages. */ }
+      if (decodeOptionalBoundary(message, hostReadySchema)) this.onHostReady(proc);
     });
 
     proc.on('exit', (code: number | null) => {
@@ -575,21 +563,14 @@ export class PtyHostSupervisor extends EventEmitter {
    * Route an inbound frame on the RPC port.
    *
    * Four kinds:
-   * - `heartbeat-pong` → clear pong timer
    * - `data` event → fan to `PtyHandle.emitData`
    * - `exit` event → fan to `PtyHandle.emitExit`, drop from `liveHandles`
    * - `PtyHostResponse` → dispatch via `RpcDispatcher`
+   * - `heartbeat-pong` → clear pong timer
    */
   private onRpcMessage(data: JsonValue): void {
-    if (decodeFrame(data, heartbeatPongSchema)) {
-      if (this.phase.kind === 'running' && this.phase.pongTimer) {
-        clearTimeout(this.phase.pongTimer);
-        this.phase.pongTimer = null;
-      }
-      return;
-    }
-
-    const dataEvent = decodeFrame(data, dataEventSchema);
+    // Data first: it is nearly every frame, and a schema that does not match costs a throw.
+    const dataEvent = decodeOptionalBoundary(data, dataEventSchema);
     if (dataEvent) {
       const handle = this.liveHandles.get(dataEvent.ptyId);
       if (handle) {
@@ -603,7 +584,7 @@ export class PtyHostSupervisor extends EventEmitter {
       return;
     }
 
-    const exitEvent = decodeFrame(data, exitEventSchema);
+    const exitEvent = decodeOptionalBoundary(data, exitEventSchema);
     if (exitEvent) {
       const handle = this.liveHandles.get(exitEvent.ptyId);
       if (handle) {
@@ -620,6 +601,14 @@ export class PtyHostSupervisor extends EventEmitter {
 
     if (isPtyHostResponse(data)) {
       this.dispatcher.handleResponse(data);
+      return;
+    }
+
+    if (decodeOptionalBoundary(data, heartbeatPongSchema)) {
+      if (this.phase.kind === 'running' && this.phase.pongTimer) {
+        clearTimeout(this.phase.pongTimer);
+        this.phase.pongTimer = null;
+      }
       return;
     }
 
@@ -727,7 +716,7 @@ export class PtyHostSupervisor extends EventEmitter {
     mainPort.start();
     mainPort.on('message', (event: Electron.MessageEvent) => {
       try {
-        this.onRendererMessage(webContents.id, decodeBoundary(event.data, boundary.json));
+        this.onRendererMessage(webContents.id, event.data);
       } catch {
         /* Ignore malformed renderer frames at the port boundary. */
       }
@@ -743,7 +732,7 @@ export class PtyHostSupervisor extends EventEmitter {
   /** Renderer data port. Main owns byte accounting and sends pause/resume to the host. */
   private onRendererMessage(webContentsId: number, data: JsonValue): void {
     void webContentsId;
-    const frame = decodeFrame(data, rendererFrameSchema);
+    const frame = decodeOptionalBoundary(data, rendererFrameSchema);
     if (!frame) return;
 
     if (frame.type === 'ack') {

@@ -98,6 +98,58 @@ describe('PtyHostSupervisor', () => {
     expect(frames).toHaveLength(0);
   });
 
+  it('delivers output, exits and answers in order, and drops malformed frames', async () => {
+    const supervisor = new PtyHostSupervisor();
+    const ready = supervisor.start();
+    hostReady(0);
+    await ready;
+    const { port } = host(0);
+    const spawning = supervisor.spawn({ shell: 'sh', args: [], cwd: undefined, cols: 80, rows: 24, env: {} });
+    port.postMessage({ id: requests(0)[0].id, ok: true, result: { ptyId: 'pty-1', pid: 7 } });
+    await spawning;
+    const events: unknown[][] = [];
+    const handle = supervisor.getHandle('pty-1');
+    handle?.onData(data => events.push(['data', data]));
+    handle?.onExit((exitCode, signal) => events.push(['exit', exitCode, signal]));
+
+    port.postMessage({ type: 'data', ptyId: 'pty-1', data: 'a' });
+    const exit = { type: 'exit', ptyId: 'pty-1', exitCode: null, signal: 11 };
+    for (const malformed of [
+      null, 7, 'data', [], {},
+      { type: 'data', ptyId: 'pty-1' },
+      { type: 'data', ptyId: 'pty-1', data: 5 },
+      { type: 'data', ptyId: 1, data: 'x' },
+      { type: 'other', ptyId: 'pty-1', data: 'x' },
+      { ...exit, exitCode: '0' },
+      { ...exit, signal: 'SIGSEGV' },
+      { type: 'exit', ptyId: 'pty-1', exitCode: 0 },
+      { id: '1', ok: true },
+    ]) {
+      expect(() => port.postMessage(malformed)).not.toThrow();
+    }
+    port.postMessage({ type: 'data', ptyId: 'pty-1', data: 'b' });
+    port.postMessage(exit);
+    port.postMessage({ type: 'data', ptyId: 'pty-1', data: 'after exit' });
+
+    expect(events).toEqual([['data', 'a'], ['data', 'b'], ['exit', null, 11]]);
+    supervisor.stop();
+  });
+
+  it('keeps a host that answers its heartbeat and kills one that stops', async () => {
+    const supervisor = new PtyHostSupervisor();
+    const ready = supervisor.start();
+    hostReady(0);
+    await ready;
+    const { port, proc } = host(0);
+    await vi.advanceTimersByTimeAsync(10_000);
+    port.postMessage({ type: 'heartbeat-pong' });
+    await vi.advanceTimersByTimeAsync(39_000);
+    expect(proc.kill).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(proc.kill).toHaveBeenCalled();
+    supervisor.stop();
+  });
+
   it('joins the host already starting or running when start() is called again', async () => {
     const supervisor = new PtyHostSupervisor();
     const first = supervisor.start();
