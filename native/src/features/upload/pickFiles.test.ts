@@ -32,12 +32,10 @@ vi.mock('expo-file-system', () => ({
     size = 1000;
     md5 = 'md5';
     constructor(readonly uri: string) {}
-    base64() { return Promise.resolve('AAAA'); }
   },
 }));
 
 const { pickFiles } = await import('./pickFiles');
-const { pickChatImages } = await import('../chatTab/pickChatImages');
 
 const video = { uri: 'file:///picker/IMG_4821.MOV', fileName: 'IMG_4821.MOV', mimeType: 'video/quicktime', type: 'video' };
 const heic = { uri: 'file:///picker/IMG_4823.HEIC', fileName: 'IMG_4823.HEIC', mimeType: 'image/heic', type: 'image', fileSize: 12_000_000 };
@@ -60,16 +58,6 @@ it('attaches a HEIC photo as a JPEG and leaves videos and PNGs as picked', async
   expect(phone.converted).toEqual(['file:///picker/IMG_4823.HEIC']);
   // The decoded photo is freed once its JPEG is written.
   expect(phone.released.sort()).toEqual(['context', 'image']);
-});
-
-it('puts a 12 MB HEIC photo in a chat message as its JPEG, sized by the JPEG', async () => {
-  const picked = await pickChatImages({ videos: true });
-  expect(picked.problem).toBeUndefined();
-  expect(picked.images.map(image => [image.uri, image.mimeType])).toEqual([
-    ['file:///cache/converted.jpg', 'image/jpeg'],
-    ['file:///picker/shot.png', 'image/png'],
-  ]);
-  expect(picked.videos?.map(file => file.name)).toEqual(['IMG_4821.MOV']);
 });
 
 it('sends a photo that will not convert as picked, keeping the rest of the pick', async () => {

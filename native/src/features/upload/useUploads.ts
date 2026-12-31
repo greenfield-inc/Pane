@@ -4,6 +4,7 @@ import { useDaemon } from '@/daemon';
 
 import { uploadToHost } from '@shared/chunkedUpload';
 import { discardReceived } from '../receive/discard';
+import { createUploadId } from './copyToMachine';
 import { pickFiles, type AttachSource, type PickedFile } from './pickFiles';
 
 /** After this long without the host confirming new bytes, the receipt reads "Paused, retrying". */
@@ -35,8 +36,10 @@ export interface UploadTarget {
   card: string;
   box: string;
   paneId: string;
+  /** Files keep their own names on the host, as a chat's do on the desktop. */
+  keepName?: boolean;
   /** Called for each file as it starts. Its `land` gets the path; `end` says none will come; `again` is a Retry. */
-  start: () => FileLanding;
+  start: (file: PickedFile) => FileLanding;
 }
 
 interface FileLanding {
@@ -88,6 +91,7 @@ export function useUploads() {
         file: job.file,
         sessionId: job.target.paneId,
         uploadId: id,
+        keepName: job.target.keepName,
         signal: job.controller.signal,
         wait: (ms, signal) => new Promise<void>(resolve => {
           const timer = setTimeout(done, ms);
@@ -137,7 +141,7 @@ export function useUploads() {
   const attachFiles = (files: readonly PickedFile[], target: UploadTarget) => {
     for (const file of files) {
       const id = createUploadId();
-      jobs.current.set(id, { file, controller: new AbortController(), nudge: null, target, landing: target.start() });
+      jobs.current.set(id, { file, controller: new AbortController(), nudge: null, target, landing: target.start(file) });
       setReceipts(current => [...current, {
         id,
         name: file.name,
@@ -187,9 +191,4 @@ export function useUploads() {
   }, []);
 
   return { receipts, attach, attachFiles, cancel, retry, pickError, setPickError, clearPickError: () => setPickError(null) };
-}
-
-/** Expo's own native UUID, which every installed app has: JavaScript here has no secure random source. */
-function createUploadId(): string {
-  return `mobile-${globalThis.expo.uuidv4().replace(/-/g, '')}`;
 }
