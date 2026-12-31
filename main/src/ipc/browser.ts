@@ -811,12 +811,12 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   }
 
   /** Runs a verb on the tab's page, which lives on this computer; the agent holds the tab while it does. */
-  async function runLocal(tab: ToolPanel, request: VerbRequest, write: boolean, holder: string): Promise<VerbOutcome> {
+  async function runLocal(tab: ToolPanel, request: VerbRequest, write: boolean, holder: string, agent: string | undefined): Promise<VerbOutcome> {
     // A page that is still here never went away, whatever the hold says.
     const hadPage = host.page(tab.id) !== undefined;
     const { evicted, wasAsleep } = holds.begin(holder, tab.id);
     try {
-      const outcome = await runLocalHeld(tab, request, write);
+      const outcome = await runLocalHeld(tab, request, write, agent);
       const notes = [
         wasAsleep && !hadPage ? `The tab was asleep (${holdSettings.idleMs / 60_000} minutes with no action, another tab took its place, or its agent went), so its page reloaded from its URL; anything typed there before is gone.` : undefined,
         evicted ? `You hold at most ${holdSettings.limit} tabs, so tab ${evicted} went to sleep; its page reloads when you next use it.` : undefined,
@@ -829,7 +829,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     }
   }
 
-  async function runLocalHeld(tab: ToolPanel, request: VerbRequest, write: boolean): Promise<VerbOutcome> {
+  async function runLocalHeld(tab: ToolPanel, request: VerbRequest, write: boolean, agent: string | undefined): Promise<VerbOutcome> {
     const contents = await livePage(tab);
     if (write && devToolsOpen(contents)) {
       throw new PaneError('ERR_BROWSER_DEVTOOLS_OPEN', `DevTools is open on tab ${tab.id}, and agents don't act on a page while the person inspects it. Nothing ran.`, 'Ask the person to close DevTools on that tab, then try again.');
@@ -840,6 +840,8 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     host.setBusy(tab.id, true);
     beginActive(tab.id);
     const documentBefore = documents.get(contents.id);
+    // A tab the page opens during the call is this agent's, so it may close it.
+    const endCall = write && agent ? driverFor(tab.id, contents).beginCall(agent) : undefined;
     let outcome: VerbOutcome;
     try {
       // An idle page main hosts may be stopped entirely, and answers nothing until it is awake.
@@ -849,6 +851,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
       if (request.verb === 'screenshot') await new Promise(resolve => setTimeout(resolve, 150));
       outcome = await withinDeadline(tab, request, runVerb(driverFor(tab.id, contents), contents, request));
     } finally {
+      endCall?.();
       host.setBusy(tab.id, false);
       endActive(tab.id);
     }
@@ -890,7 +893,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
    */
   async function onTab(caller: BrowserCaller, tab: ToolPanel, request: VerbRequest): Promise<VerbOutcome> {
     const write = !READ_VERBS.has(request.verb);
-    const run = () => runLocal(tab, request, write, caller.panelId ?? caller.paneId);
+    const run = () => runLocal(tab, request, write, caller.panelId ?? caller.paneId, caller.panelId);
     return write ? gate.run(tab.id, agentName(caller.panelId), paneCommandSignal(), run) : run();
   }
 

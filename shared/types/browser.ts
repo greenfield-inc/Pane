@@ -47,6 +47,12 @@ export const BROWSER_TAB_NOTICE_CHANNEL = 'browser-panel:notice';
 export const BROWSER_PASSKEY_FAILED_CHANNEL = 'browser-page:passkey-failed';
 /** A page's preload asks main whether the page is a new tab drawn as a picture (browserPagePreload.ts). */
 export const BROWSER_PAGE_DRAWN_CHANNEL = 'browser-page:drawn';
+/** A page's preload tells main a click opened a window by name, which may be a tab that is open already (`name`). */
+export const BROWSER_PAGE_REOPENED_CHANNEL = 'browser-page:reopened';
+/** A page's preload tells main the person pressed the print key and the page left it alone. */
+export const BROWSER_PAGE_PRINT_CHANNEL = 'browser-page:print';
+/** Main tells a tab the person pressed the print key in it: `{ panelId }`. */
+export const BROWSER_PRINT_KEY_CHANNEL = 'browser-panel:print-key';
 /** The person chose View live in a browser tab's page menu (`{ panelId }`). */
 export const BROWSER_VIEW_LIVE_CHANNEL = 'browser-panel:view-live';
 /** Main tells the window a tab's page changed its zoom: `{ panelId, zoom }`, 1 being 100%. */

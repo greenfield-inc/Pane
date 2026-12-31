@@ -54,6 +54,10 @@ export interface PortsTest {
   devToolsRejection: string | null;
   /** The page ids main was asked to open DevTools for, in order. */
   devToolsOpenedFor: number[];
+  /** The tabs main was asked to print, in order. */
+  printed: string[];
+  /** Why main could not print; null prints. */
+  printError: string | null;
   /** The width main last gave the DevTools view, 0 while a menu must show over it. */
   devToolsWidth: number;
   /** What a tab viewed live sent to its host's page, in order. */
@@ -121,6 +125,8 @@ const portsTest: PortsTest = {
   devToolsError: null,
   devToolsRejection: null,
   devToolsOpenedFor: [],
+  printed: [],
+  printError: null,
   devToolsWidth: 0,
   sentToHost: [],
   viewedLive: 0,
@@ -163,6 +169,10 @@ Object.assign(window, {
         portsTest.devToolsOpenedFor.push(Number(args[0]));
         if (portsTest.devToolsRejection !== null) return Promise.reject(new Error(portsTest.devToolsRejection));
         return Promise.resolve(portsTest.devToolsError === null ? { success: true } : { success: false, error: portsTest.devToolsError });
+      }
+      if (channel === 'browser-panel:print') {
+        portsTest.printed.push(String(args[0]));
+        return Promise.resolve(portsTest.printError === null ? { success: true } : { success: false, error: portsTest.printError });
       }
       if (channel === 'browser-panel:page-took-focus') return Promise.resolve({ keep: portsTest.pageKeepsFocus });
       if (channel === 'browser-panel:resize-devtools') {

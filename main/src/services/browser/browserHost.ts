@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, session, webContents, type WebContents } from 'electron';
 import { hasHeadlessDaemonLaunchArg } from '../../utils/runtimeMode';
 import { SHARED_BROWSER_PARTITION } from '../../../../shared/constants/browserPartitions';
-import { BROWSER_PAGE_DRAWN_CHANNEL, BROWSER_PASSKEY_FAILED_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, type BrowserTabNotice, type StoppedSignIn } from '../../../../shared/types/browser';
+import { BROWSER_PAGE_DRAWN_CHANNEL, BROWSER_PAGE_PRINT_CHANNEL, BROWSER_PAGE_REOPENED_CHANNEL, BROWSER_PASSKEY_FAILED_CHANNEL, BROWSER_PRINT_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, type BrowserTabNotice, type StoppedSignIn } from '../../../../shared/types/browser';
 import path from 'path';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { hardenWebviewPreferences, limitPagePermissions, openedFromSchema } from '../webviewPreferences';
@@ -11,6 +11,7 @@ import type { PaneCommandRegistry } from '../../daemon/commandRegistry';
 import type { BrowserHost } from '../../ipc/browser';
 import { registerPage } from './browserPanelHost';
 import { sendClientHints } from './clientHints';
+import { syntheticInputInFlight } from './pageDriver';
 import os from 'os';
 import { mkdtemp, rm } from 'fs/promises';
 import { paneScratchDirectory } from '../paneScratch';
@@ -98,7 +99,7 @@ export function setBrowserTabsQuitting(value: boolean): void {
 export function electronBrowserHost(getMainWindow: () => BrowserWindow | null, commandRegistry: PaneCommandRegistry, sessions: Pick<NodeJS.EventEmitter, 'on'>): BrowserHost {
   popupHost = { getMainWindow, commandRegistry };
   void app.whenReady().then(() => {
-    failPasskeyPrompts();
+    hearPages();
     sendClientHints(session.fromPartition(SHARED_BROWSER_PARTITION));
   });
   /** What setHeld last handed over, to tell the window again when main mounts a page itself. */
@@ -293,12 +294,41 @@ export function refuseSignIn(panelId: string, site: string, url: string, why?: '
   for (const listener of signInListeners) listener(panelId, signIn);
 }
 
+/** The print dialog's Cancel, in Electron's words. */
+const PRINT_CANCELLED = 'Print job canceled';
+
+/** Opens this computer's print dialog for a page, and settles once the person printed or cancelled. */
+function print(page: WebContents): Promise<void> {
+  return new Promise((resolve, reject) => {
+    page.print({}, (printed, reason) => {
+      if (printed || reason === PRINT_CANCELLED) resolve();
+      else reject(new PaneError('ERR_BROWSER_PRINT_FAILED', `This page didn't print: ${reason || 'the system gave no reason'}.`, 'Check that this computer has a printer set up, then print again.'));
+    });
+  });
+}
+
+/** Prints the page a tab shows on this computer. */
+export async function printTab(panelId: string): Promise<void> {
+  const page = newestPage(panelId);
+  if (!page) throw new PaneError('ERR_BROWSER_NOT_SHOWING', 'This tab has no page on this computer yet, so nothing printed.', 'Wait for the page to load, then print again.');
+  await print(page);
+}
+
+/** The person pressed the print key in a page: its tab prints it and shows what went wrong. A popup's own window has no tab. */
+export function printKeyPressed(page: WebContents): void {
+  const tab = getPaneWebviewContextMap().get(page.id);
+  if (tab) popupHost?.getMainWindow()?.webContents.send(BROWSER_PRINT_KEY_CHANNEL, { panelId: tab.panelId });
+  else void print(page).catch(error => console.warn('[browser] A popup did not print:', error));
+}
+
 /**
+ * Hears what Pane's code in the pages of the browser tabs' store says (browserPagePreload.ts).
+ *
  * Every page in the browser tabs' store fails passkey prompts fast (browserPagePreload.ts), and the
  * tab says so. A sign-in popup's window has no line of its own, so its opener's tab says it. Either
  * way the line offers the opener's page, since the popup's own needs its opener.
  */
-function failPasskeyPrompts(): void {
+function hearPages(): void {
   session.fromPartition(SHARED_BROWSER_PARTITION).registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, '..', '..', 'browserPagePreload.js') });
   ipcMain.on(BROWSER_PASSKEY_FAILED_CHANNEL, ({ sender }) => {
     const opener = sender.opener ? webContents.fromFrame(sender.opener) : undefined;
@@ -306,6 +336,19 @@ function failPasskeyPrompts(): void {
     const tab = tabs.get(sender.id) ?? (opener && tabs.get(opener.id));
     const url = (opener ?? sender).getURL();
     if (tab) refuseSignIn(tab.panelId, hostOf(url), url, 'passkey');
+  });
+  ipcMain.on(BROWSER_PAGE_PRINT_CHANNEL, ({ sender }) => {
+    // An agent's keys, and those from another screen, open no dialog on this one.
+    if (!syntheticInputInFlight(sender.id)) printKeyPressed(sender);
+  });
+  // A click that opens a window by a name a tab has reuses that tab, which comes forward as in Chrome.
+  ipcMain.on(BROWSER_PAGE_REOPENED_CHANNEL, ({ sender }, name: string) => {
+    const opener = getPaneWebviewContextMap().get(sender.id)?.panelId;
+    for (const [panelId, window] of popupPages) {
+      const panel = panelManager.getPanel(panelId);
+      if (!panel || popupOpeners.get(panelId) !== opener || window.isDestroyed() || window.webContents.mainFrame.name !== name) continue;
+      void panelManager.setActivePanel(panel.sessionId, panelId, 'split').catch(() => undefined);
+    }
   });
   ipcMain.handle(BROWSER_PAGE_DRAWN_CHANNEL, ({ sender }) => newTabPages.has(sender));
 }
@@ -328,7 +371,7 @@ export function popupTabFor(opener: { panelId: string }, asTab: boolean): ((requ
  * sent; every screen streams it. The tab closes when the page closes itself, a sign-in popup's also
  * when its opener goes. Only its address is saved: after a restart the tab loads that, without the form.
  */
-function openPopupTab({ url, options, opener, openerUrl, asTab }: PopupTabRequest): WebContents {
+function openPopupTab({ url, options, opener, openerUrl, asTab, openedBy }: PopupTabRequest): WebContents {
   const webPreferences = { ...options.webPreferences };
   hardenWebviewPreferences(webPreferences);
   const window = new BrowserWindow({
@@ -342,6 +385,8 @@ function openPopupTab({ url, options, opener, openerUrl, asTab }: PopupTabReques
   });
   const page = window.webContents;
   if (asTab) newTabPages.add(page);
+  // Until it has a tab, what the page does (a download, a window of its own) belongs to its opener's.
+  registerPage(page, opener);
   let tabId: string | undefined;
   const closeTab = () => {
     if (!tabId || (asTab && quitting)) return;
@@ -368,7 +413,7 @@ function openPopupTab({ url, options, opener, openerUrl, asTab }: PopupTabReques
     type: 'browser',
     title,
     initialState: { customState },
-    metadata: { openPlacement: 'split' },
+    metadata: { openPlacement: 'split', ...(openedBy && { openedBy }) },
     // Brings the tab forward on every screen showing this Pane, where the person signs in.
     activate: true,
     announceActivation: true,
@@ -410,9 +455,9 @@ function saveUrl(panelId: string, pageUrl: string): void {
 function routeHiddenPage(page: WebContents, overrides: Partial<Pick<Parameters<typeof routeWebviewPopups>[1], 'refuseSignIn'>> = {}): void {
   routeWebviewPopups(page, {
     contextOf: id => getPaneWebviewContextMap().get(id),
-    openBrowserTab: ({ url, referrer, sourceSessionId }) => {
+    openBrowserTab: ({ url, referrer, sourceSessionId, openedBy }) => {
       const customState: BrowserPanelState = { currentUrl: url, isPopup: true, openedFrom: { ...referrer, to: url } };
-      void panelManager.createPanel({ sessionId: sourceSessionId, type: 'browser', title: hostOf(url), initialState: { customState }, metadata: { openPlacement: 'split' }, activate: true, announceActivation: true })
+      void panelManager.createPanel({ sessionId: sourceSessionId, type: 'browser', title: hostOf(url), initialState: { customState }, metadata: { openPlacement: 'split', ...(openedBy && { openedBy }) }, activate: true, announceActivation: true })
         .catch(error => console.warn('[browser] A hidden page\'s new tab did not open:', error));
     },
     openExternal: url => console.warn(`[browser] A hidden page asked to open ${url} outside Pane; nobody is here to see it.`),

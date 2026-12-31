@@ -194,6 +194,8 @@ describe('routeWebviewPopups', () => {
     ['a form sent to a new tab', { url: 'https://pay.example/acs', postBody }, 'https://pay.example/acs'],
     ["window.open('')", { url: '', frameName: 'handover' }, 'about:blank'],
     ["window.open('about:blank')", { url: 'about:blank' }, 'about:blank'],
+    // Without features, Pane's code in the page names the default ones (windowOpenScript.ts).
+    ["window.open('https://…')", { url: 'https://pay.example/receipt', features: 'popup=0' }, 'https://pay.example/receipt'],
   ])('gives %s a tab with the page Chromium made for it, which outlives its opener', (_what, details, url) => {
     const popupTab = vi.fn(() => createPopup);
     const createPopup = vi.fn();
@@ -205,6 +207,14 @@ describe('routeWebviewPopups', () => {
     // The form's data stays in Chromium's page: Pane is handed only the address.
     expect(createPopup).toHaveBeenCalledWith({ url, options: {}, opener: { panelId: 'panel-1', sessionId: 'session-1' }, openerUrl: 'https://example.com/', asTab: true });
     expect(routing.openBrowserTab).not.toHaveBeenCalled();
+  });
+
+  it.each(['', 'noopener', 'popup=0,noreferrer'])('opens a link, or a window the page gave up (%j), as an ordinary tab', (features) => {
+    const popupTab = vi.fn();
+    const { open, routing } = setup(true, 'https://example.com/', { popupTab });
+    expect(open({ url: 'https://pay.example/receipt', disposition: 'foreground-tab', features })).toEqual({ action: 'deny' });
+    expect(routing.openBrowserTab).toHaveBeenCalledOnce();
+    expect(popupTab).not.toHaveBeenCalled();
   });
 
   it('keeps a form in a window here when its tab belongs to another computer or is not known yet', () => {

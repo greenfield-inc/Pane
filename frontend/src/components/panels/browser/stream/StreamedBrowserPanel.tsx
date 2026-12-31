@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Printer } from 'lucide-react';
 import type { BrowserPanelState, ToolPanel } from '../../../../../../shared/types/panels';
 import type { BrowserInput } from '../../../../../../shared/types/browserStream';
 import type { JsonValue } from '../../../../../../shared/validation/boundaryDecoder';
@@ -12,6 +13,8 @@ import { useStreamWatch } from './useStreamWatch';
 import { useStreamChoice } from './useStreamChoice';
 import { useBrowserZoomKeys } from '../BrowserZoom';
 import { BrowserBar } from '../BrowserBar';
+import { usePrintTab } from '../usePrintTab';
+import { useRemoteRuntimeState } from '../../../../hooks/useRemoteRuntimeState';
 import { LiveChip } from './LiveChip';
 import { registerExpandTarget } from '../../../expand/expandTargets';
 import { browserExpandId } from '../../../../stores/expandedTabStore';
@@ -101,6 +104,11 @@ function HostStreamPanel({ panel, isActive, hostName, ownCopy, onBack, onInput, 
     : `${host} runs an older Pane, which can't zoom a page for another computer. Update Pane there.`;
   const zoomKeyFocus = useBrowserZoomKeys(panel.id, step => { if (zoomUnavailable === undefined) act({ kind: 'zoom', step }); });
 
+  // A page on another computer would print there, where nobody sees the dialog.
+  const { connectionKnown, connectionState } = useRemoteRuntimeState();
+  const pageIsHere = connectionKnown && connectionState.mode !== 'remote';
+  const print = usePrintTab(panel.id, setError, pageIsHere);
+
   if (stream.stop === 'older' && ownCopy) {
     return (
       <div className="flex h-full flex-col">
@@ -143,6 +151,7 @@ function HostStreamPanel({ panel, isActive, hostName, ownCopy, onBack, onInput, 
         onForward={() => history('forward')}
         onRefresh={() => history('reload')}
         copyText={() => view?.url ?? ''}
+        actions={pageIsHere ? [{ label: 'Print…', icon: Printer, disabled: !view || view.stopped !== undefined, onClick: print }] : []}
         zoom={view?.zoom ?? 1}
         zoomUnavailable={zoomUnavailable}
         onZoom={step => act({ kind: 'zoom', step })}

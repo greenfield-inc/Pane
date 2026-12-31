@@ -778,6 +778,22 @@ test.describe('the bar', () => {
     ]);
   });
 
+  for (const shown of [undefined, 'live'] as const) {
+    test(`prints ${shown ? 'a page drawn as a picture' : 'an ordinary page'} on this computer, from the menu and by the key`, async ({ page }) => {
+      await openBrowserPanel(page, shop, shown);
+      await loadConfig(page, 'local');
+      await answerConnectionState(page, 'local');
+      if (!shown) {
+        await page.locator('webview').evaluate(element => { Object.assign(element, { getWebContentsId: () => 7 }); });
+        await guestEvent(page, 'did-attach', shop);
+      }
+      await (await openMore(page)).getByRole('menuitem', { name: 'Print…' }).click();
+      await page.evaluate(() => { window.portsTest.printError = 'No printer is set up.'; window.dispatchEvent(new CustomEvent('browser-panel:print-key', { detail: { panelId: 'browser-1' } })); });
+      await expect(page.getByText('No printer is set up.')).toBeVisible();
+      expect(await page.evaluate(() => window.portsTest.printed)).toEqual(['browser-1', 'browser-1']);
+    });
+  }
+
   test('copies the whole address, and keeps one row in a narrow tab', async ({ page, request }) => {
     await page.setViewportSize({ width: 420, height: 700 });
     await openBrowserPanel(page, shop);
