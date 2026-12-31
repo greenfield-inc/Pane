@@ -12,6 +12,7 @@ import type {
   OrchestrationSessionListOptions,
   OrchestrationSessionSelector,
   OrchestrationSessionView,
+  SessionRuntimes,
 } from '../../../shared/types/orchestrationSession';
 import type { Session } from '../types/session';
 import { getChatTabManager } from '../services/chatTabs';
@@ -37,7 +38,8 @@ import {
   orchestrationTextSchema,
   orchestrationAgentProfileSchema,
 } from '../services/orchestrationSessionPayload';
-import { configuredAgentSchema } from '../../../shared/agents';
+import { CONFIGURED_AGENT_IDS, configuredAgentSchema } from '../../../shared/agents';
+import { isAgentOnPath } from '../utils/onPath';
 import { PROFILE_REF_PATTERN } from '../../../shared/types/agentFarmProfiles';
 
 const profileRefSchema = boundary.refine(boundary.nonEmptyString, value => PROFILE_REF_PATTERN.test(value), 'expected an Agent Farm profile such as greenfield/orchestrator');
@@ -158,13 +160,22 @@ export function registerOrchestrationSessionHandlers(
   // Where a new Session can run here, and what Create New (T-63) needs to know before it sends a
   // first message: whether a terminal agent can take it on its launch line (PowerShell and cmd can't)
   // and whether chat tabs, which can, are on.
-  commandRegistry.register('orchestration-sessions:runtimes', async () => invokeSafely(async () => ({
-    distributions: process.platform === 'win32' ? await listWSLDistributions().catch(() => []) : [],
-    promptAtLaunch: terminalPanelManager.launchShellIsPosix(),
-    chatTabs: services.configManager.getConfig().chatTabsEnabled === true,
-    // Its presence says Session create takes a model and effort (a phone ships before this computer's Pane).
-    chatChoices: services.configManager.getConfig().chatTabsEnabled === true ? getChatTabManager().agentChoices() : {},
-  })));
+  commandRegistry.register('orchestration-sessions:runtimes', async () => invokeSafely(async () => {
+    const emptyDetected: boolean[] = [];
+    const detected = await Promise.all(CONFIGURED_AGENT_IDS.map(isAgentOnPath)).catch(() => emptyDetected);
+    const installedAgents = detected.length === CONFIGURED_AGENT_IDS.length
+      ? CONFIGURED_AGENT_IDS.filter((_id, index) => detected[index])
+      : undefined;
+    const response: SessionRuntimes = {
+      distributions: process.platform === 'win32' ? await listWSLDistributions().catch(() => []) : [],
+      promptAtLaunch: terminalPanelManager.launchShellIsPosix(),
+      chatTabs: services.configManager.getConfig().chatTabsEnabled === true,
+      // Its presence says Session create takes a model and effort (a phone ships before this computer's Pane).
+      chatChoices: services.configManager.getConfig().chatTabsEnabled === true ? getChatTabManager().agentChoices() : {},
+    };
+    if (installedAgents) response.installedAgents = installedAgents;
+    return response;
+  }));
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:runtimes');
   const requireManager = () => {
     if (!manager) throw new Error('Sessions manager is not initialized');

@@ -357,7 +357,9 @@ export const AGENTS_CONFIG = {
         "registryIds": [
           "opencode",
           "opencode-v2"
-        ]
+        ],
+        "profileModel": "opencode/default",
+        "provider": "OpenCode"
       },
       "models": {
         "flag": "--model",
@@ -501,7 +503,9 @@ export const AGENTS_CONFIG = {
         "terminalConversationsLoad": true,
         "registryIds": [
           "antigravity-acp"
-        ]
+        ],
+        "profileModel": "gemini-4-neon-high",
+        "provider": "Google"
       },
       "models": {
         "flag": "--model",

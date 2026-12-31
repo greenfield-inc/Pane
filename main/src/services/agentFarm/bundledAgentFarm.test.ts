@@ -42,10 +42,12 @@ function tempDir(): string {
 }
 
 /** A stand-in package: plugin source files, and a runner that "installs" by creating plugins/<name>. */
-function fakeBundle(version = '0.2.34'): BundledAgentFarm {
+function fakeBundle(version = '0.3.8'): BundledAgentFarm {
   const root = tempDir();
-  mkdirSync(path.join(root, 'plugins', 'greenfield'), { recursive: true });
-  writeFileSync(path.join(root, 'plugins', 'greenfield', 'plugin.yaml'), 'name: greenfield\nversion: 0.0.46\n');
+  for (const name of BUNDLED_AGENT_FARM_PLUGINS) {
+    mkdirSync(path.join(root, 'plugins', name), { recursive: true });
+    writeFileSync(path.join(root, 'plugins', name, 'plugin.yaml'), `name: ${name}\nversion: 0.1.13\n`);
+  }
   return { root, entry: path.join(root, 'dist', 'cli.js'), version };
 }
 
@@ -86,25 +88,26 @@ function installRetired(paneDir: string, name: string, source: Record<string, st
 }
 
 describe('installBundledAgentFarm', () => {
-  it('bundles greenfield alone and retires dcouple and bigbrain', () => {
-    expect([...BUNDLED_AGENT_FARM_PLUGINS]).toEqual(['greenfield']);
+  it('bundles greenfield and greenfield-experimental and retires dcouple and bigbrain', () => {
+    expect([...BUNDLED_AGENT_FARM_PLUGINS]).toEqual(['greenfield', 'greenfield-experimental']);
     expect([...RETIRED_AGENT_FARM_PLUGINS]).toEqual(['dcouple', 'bigbrain']);
   });
 
-  it('installs only greenfield into <PANE_DIR>/agent-farm on first start, and uninstalls nothing that is absent', async () => {
+  it('installs bundled plugins into <PANE_DIR>/agent-farm on first start, and uninstalls nothing that is absent', async () => {
     const paneDir = tempDir();
     const calls: AgentFarmProcess[] = [];
     const logs: string[] = [];
     const status = await installBundledAgentFarm({ paneDir, bundle: fakeBundle(), run: recordingRunner(calls), log: (line) => logs.push(line) });
-    expect(status).toMatchObject({ state: 'ready', version: '0.2.34', configRoot: agentFarmConfigRoot(paneDir) });
+    expect(status).toMatchObject({ state: 'ready', version: '0.3.8', configRoot: agentFarmConfigRoot(paneDir) });
     expect(Object.keys(status.plugins)).toEqual([...BUNDLED_AGENT_FARM_PLUGINS, 'pane']);
     expect(calls.map((call) => call.args.slice(1))).toEqual([
       ['plugin', 'install', '--config-root', path.join(paneDir, 'agent-farm')],
+      ['plugin', 'install', 'greenfield-experimental', '--config-root', path.join(paneDir, 'agent-farm')],
       ['plugin', 'install', path.join(paneDir, 'agent-farm', 'pane-plugin', 'pane'), '--config-root', path.join(paneDir, 'agent-farm')],
     ]);
     expect(calls.every((call) => call.env.ELECTRON_RUN_AS_NODE === '1')).toBe(true);
     const manifest = JSON.parse(readFileSync(path.join(paneDir, 'agent-farm', 'pane-manifest.json'), 'utf8'));
-    expect(manifest).toMatchObject({ agentFarmVersion: '0.2.34', plugins: { greenfield: '1.2.3' } });
+    expect(manifest).toMatchObject({ agentFarmVersion: '0.3.8', plugins: { greenfield: '1.2.3', 'greenfield-experimental': '1.2.3' } });
     expect(logs.at(-1)).toContain('set up: greenfield 1.2.3');
   });
 
@@ -126,9 +129,9 @@ describe('installBundledAgentFarm', () => {
       ['plugin', 'uninstall', 'dcouple'],
       ['plugin', 'uninstall', 'bigbrain'],
     ]);
-    expect(status).toMatchObject({ state: 'ready', plugins: { greenfield: '1.2.3' } });
-    expect(Object.keys(status.plugins)).toEqual(['greenfield', 'pane']);
-    expect(Object.keys(JSON.parse(readFileSync(manifestPath, 'utf8')).plugins)).toEqual(['greenfield', 'pane']);
+    expect(status).toMatchObject({ state: 'ready', plugins: { greenfield: '1.2.3', 'greenfield-experimental': '1.2.3' } });
+    expect(Object.keys(status.plugins)).toEqual(['greenfield', 'greenfield-experimental', 'pane']);
+    expect(Object.keys(JSON.parse(readFileSync(manifestPath, 'utf8')).plugins)).toEqual(['greenfield', 'greenfield-experimental', 'pane']);
     expect(logs).toContainEqual(expect.stringContaining('Uninstalled retired plugin dcouple: removed 2 files, left 1 changed file in place (c.md).'));
     expect(logs).toContainEqual(expect.stringContaining('Uninstalled retired plugin bigbrain'));
     // Idempotent: the next start finds nothing to retire and nothing to reinstall.
@@ -153,8 +156,8 @@ describe('installBundledAgentFarm', () => {
     const status = await installBundledAgentFarm({ paneDir, bundle, run: recordingRunner(calls), log: (line) => logs.push(line) });
     expect(calls).toEqual([]);
     expect(readFileSync(local, 'utf8')).toBe('name: mine\n');
-    expect(status).toMatchObject({ state: 'ready', plugins: { greenfield: '1.2.3' } });
-    expect(JSON.parse(readFileSync(manifestPath, 'utf8'))).toEqual({ ...manifest, plugins: { greenfield: '1.2.3', pane: '1.2.3' } });
+    expect(status).toMatchObject({ state: 'ready', plugins: { greenfield: '1.2.3', 'greenfield-experimental': '1.2.3' } });
+    expect(JSON.parse(readFileSync(manifestPath, 'utf8'))).toEqual({ ...manifest, plugins: { greenfield: '1.2.3', 'greenfield-experimental': '1.2.3', pane: '1.2.3' } });
     expect(logs).toContainEqual(expect.stringContaining('dropped dcouple from the manifest'));
   });
 
@@ -167,8 +170,8 @@ describe('installBundledAgentFarm', () => {
     const logs: string[] = [];
     const status = await installBundledAgentFarm({ paneDir, bundle: fakeBundle(), run: recordingRunner(calls), log: (line) => logs.push(line) });
     expect(status).toMatchObject({ state: 'ready', plugins: { greenfield: '1.2.3' } });
-    // greenfield, then Pane's own plugin.
-    expect(calls.map((call) => call.args.slice(1, 3))).toEqual([['plugin', 'install'], ['plugin', 'install']]);
+    // greenfield, greenfield-experimental, then Pane's own plugin.
+    expect(calls.map((call) => call.args.slice(1, 3))).toEqual([['plugin', 'install'], ['plugin', 'install'], ['plugin', 'install']]);
     const aside = readdirSync(path.join(configRoot, '.plugins')).filter((file) => file.startsWith('dcouple'));
     expect(aside).toHaveLength(1);
     expect(aside[0].endsWith('.json')).toBe(false);
@@ -184,7 +187,7 @@ describe('installBundledAgentFarm', () => {
     const logs: string[] = [];
     const status = await installBundledAgentFarm({ paneDir, bundle: fakeBundle(), run: recordingRunner(calls, undefined, 'error: permission denied'), log: (line) => logs.push(line) });
     expect(status).toMatchObject({ state: 'ready', plugins: { greenfield: '1.2.3' } });
-    expect(calls.map((call) => call.args.slice(1, 3))).toEqual([['plugin', 'uninstall'], ['plugin', 'install'], ['plugin', 'install']]);
+    expect(calls.map((call) => call.args.slice(1, 3))).toEqual([['plugin', 'uninstall'], ['plugin', 'install'], ['plugin', 'install'], ['plugin', 'install']]);
     expect(logs).toContainEqual(expect.stringContaining("Pane couldn't uninstall the retired Agent Farm plugin dcouple"));
     expect(logs).toContainEqual(expect.stringContaining('error: permission denied'));
   });
@@ -545,8 +548,10 @@ describe('Pane\'s own plugin with the pinned package', () => {
     };
     const plain = profileListEntries(parseProfileListJson(list())).filter((entry) => entry.plugin === 'pane');
     expect(plain.map(({ ref, harness, model, hidden }) => ({ ref, harness, model, hidden }))).toEqual([
+      { ref: 'pane/agy', harness: 'agy', model: configuredAgent('agy').chat?.profileModel, hidden: true },
       { ref: 'pane/claude', harness: 'claude', model: configuredAgent('claude').chat?.profileModel, hidden: true },
       { ref: 'pane/codex', harness: 'codex', model: configuredAgent('codex').chat?.profileModel, hidden: true },
+      { ref: 'pane/opencode', harness: 'opencode', model: configuredAgent('opencode').chat?.profileModel, hidden: true },
     ]);
     // Only harness, model and description: no identity text, skills or subagents.
     expect(readFileSync(path.join(configRoot, 'plugins', 'pane', 'agents', 'claude.md'), 'utf8').split('---')[2].trim()).toBe('');
@@ -741,16 +746,16 @@ describe('paneAgentFarmProcess', () => {
 });
 
 describe('the pinned package', () => {
-  // T-83 P1: Agent Farm 0.3.0 carries greenfield 0.1.0 (three profiles; every helper is a linked agent).
-  it('is 0.3.6 in both package.json files, and resolves and answers --version with this Node', () => {
+  // Agent Farm 0.3.8 carries greenfield 0.1.13 + greenfield-experimental, universal --print-acp (agy/opencode), and automatic harness failover.
+  it('is 0.3.8 in both package.json files, and resolves and answers --version with this Node', () => {
     const pin = (file: string) => JSON.parse(readFileSync(path.join(__dirname, file), 'utf8')).dependencies['@greenfieldco/agent-farm'];
-    expect([pin('../../../../package.json'), pin('../../../package.json')]).toEqual(['0.3.6', '0.3.6']);
+    expect([pin('../../../../package.json'), pin('../../../package.json')]).toEqual(['0.3.8', '0.3.8']);
     const bundle = bundledAgentFarm();
-    expect(bundle?.version).toBe('0.3.6');
+    expect(bundle?.version).toBe('0.3.8');
     if (!bundle) return;
     const process = bundledAgentFarmProcess(bundle, ['--version'], tempDir());
     // --version takes no config root; run the entry alone.
-    expect(execFileSync(process.executable, [bundle.entry, '--version'], { env: process.env, encoding: 'utf8' }).trim()).toBe('0.3.6');
+    expect(execFileSync(process.executable, [bundle.entry, '--version'], { env: process.env, encoding: 'utf8' }).trim()).toBe('0.3.8');
   });
 
   // electron-builder strips `scripts` from every package.json it packs, which changes a bundled
@@ -760,11 +765,19 @@ describe('the pinned package', () => {
     expect(build.removePackageScripts).toBe(false);
   });
 
-  it('ships greenfield\'s three profiles and no dcouple', () => {
+  it('ships greenfield and greenfield-experimental profiles and no dcouple', () => {
     const bundle = bundledAgentFarm();
     if (!bundle) throw new Error('the pinned Agent Farm package is missing');
-    expect(readdirSync(path.join(bundle.root, 'plugins'))).not.toContain('dcouple');
-    expect(readdirSync(path.join(bundle.root, 'plugins', 'greenfield', 'profiles')).filter((file) => file.endsWith('.yaml')).sort()).toEqual(['business.yaml', 'orchestrator.yaml', 'seo.yaml']);
+    const plugins = readdirSync(path.join(bundle.root, 'plugins'));
+    expect(plugins).not.toContain('dcouple');
+    expect(plugins).toEqual(expect.arrayContaining(['greenfield', 'greenfield-experimental']));
+    expect(readdirSync(path.join(bundle.root, 'plugins', 'greenfield', 'profiles')).filter((file) => file.endsWith('.yaml')).sort()).toEqual([
+      'autonomous.yaml',
+      'business.yaml',
+      'orchestrator-cyber.yaml',
+      'orchestrator.yaml',
+      'seo.yaml',
+    ]);
   });
 });
 

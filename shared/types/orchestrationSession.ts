@@ -497,6 +497,8 @@ export interface SessionRuntimes {
    * and `effort`.
    */
   chatChoices?: Partial<Record<string, SessionAgentChoices>>;
+  /** Configured agent CLIs detected on PATH on this machine, for progressive disclosure in New Session. */
+  installedAgents?: string[];
 }
 
 /** One agent's Model and Effort settings, as its chat's settings show them. */
