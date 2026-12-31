@@ -208,6 +208,24 @@ entries. Every run cuts the log at each byte and checks what loads.
 node scripts/benchmark-workspace-journal.mjs origin/main
 ```
 
+## benchmark-renderer-hot-paths.mjs
+
+Compares a commit with the working tree on three renderer paths: the
+conversation picker's rows (rebuilt on every arrow key), a chat image attached
+and sent, and a terminal (OSC 52) copy decoded. Both versions run the real
+modules on the same inputs and must return the same output. The rows marked
+`control` are small everyday inputs where little or no gain is expected, and
+`+ React` adds React's HTML render to the picker.
+
+```bash
+node --js-base-64 scripts/benchmark-renderer-hot-paths.mjs origin/main
+# In a browser, the engine Pane's window uses: open the printed address in Chrome 140+ or a Pane browser tab
+node scripts/benchmark-renderer-hot-paths.mjs origin/main --serve
+```
+
+The image path uses `Uint8Array.prototype.toBase64()`. Chromium has it; Node 24
+needs `--js-base-64`, and without it the image rows time the fallback.
+
 ## ci-background.sh
 
 Lets a GitHub Actions job run a command in the background while later steps

@@ -42,6 +42,23 @@ describe('the conversation picker (D-277, D-282)', () => {
     expect(conversationTime(undefined, now)).toBe('');
   });
 
+  it('dates older rows with the year only when it differs, on every row of a mixed list', () => {
+    const newYear = new Date('2026-01-01T09:00:00');
+    const times = [
+      ['2026-01-01T00:30:00', '8 h ago'],
+      ['2025-12-31T23:30:00', 'Yesterday'],
+      ['2025-12-30T10:00:00', 'Dec 30, 2025'],
+      ['not a date', ''],
+      ['2024-02-29T10:00:00', 'Feb 29, 2024'],
+    ];
+    const metas = (list: string[][], at: Date) => [...view({ now: at, rows: list.map(([updatedAt], index) => ({ sessionId: `s${index}`, title: `Row ${index}`, updatedAt })) })
+      .matchAll(/chat-picker-row-meta">([^<]*)</g)].map(match => match[1]);
+    expect(metas(times, newYear)).toEqual(times.map(([, label]) => label));
+
+    const mixed = [['2026-11-03T10:00:00', 'Nov 3'], ['2025-11-03T10:00:00', 'Nov 3, 2025'], ['2026-01-01T00:00:00', 'Jan 1'], ['2025-12-31T23:59:59', 'Dec 31, 2025']];
+    expect(metas(mixed, now)).toEqual(mixed.map(([, label]) => label));
+  });
+
   it('shows the header, the current one as open here, and others\' tabs as tags it can\'t open', () => {
     const html = view();
     expect(text(html)).toContain('Continue a past conversation');
