@@ -114,7 +114,7 @@ test('a page keeps the window it opens, and its tab prints and closes', async ({
     expect.soft(await inShop('receipt !== null && receipt.closed === false')).toBe(true);
     expect.soft(await inShop('heard'), 'postMessage reaches the opener').toBe('/receipt ready');
     expect.soft(await inPage(`${other}/receipt`, 'linked'), 'opener').toBe(true);
-    expect.soft(await inShop('receipt.focus()')).toBeUndefined();
+    expect.soft(await inShop('receipt.focus(), true'), 'focus() does not throw').toBe(true);
     expect.soft(referrers.get('/receipt')).toBe(`${site}/`);
     expect.soft(await windows(), 'a tab, not a window').toBe(visible);
     await testInfo.attach('receipt-tab', { body: await page.screenshot(), contentType: 'image/png' });
@@ -126,7 +126,7 @@ test('a page keeps the window it opens, and its tab prints and closes', async ({
     await tabAt(`${other}/receipt`);
 
     // An agent can't close the person's tab; the person can, and the site sees it closed.
-    await expect(runpane(pane, ['browser', 'close', '--tab', receipt.id, '--json'], agent)).rejects.toThrow(/ERR_BROWSER_NOT_YOURS/);
+    await expect(runpane(pane, ['browser', 'close', '--tab', receipt.id, '--json'], agent)).rejects.toThrow('was opened by the person');
     // Prints from the menu, and by the key while the drawn page has focus.
     await watchPrints();
     await choosePrint(receipt.id);
