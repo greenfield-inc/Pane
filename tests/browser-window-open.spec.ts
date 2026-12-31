@@ -116,9 +116,9 @@ test('a page keeps the window it opens, and its tab prints and closes', async ({
     await clickShop();
     const receipt = await tabAt(`${other}/receipt`);
     await expect(inFront(receipt.id)).toBeVisible({ timeout: 15_000 });
+    expect(await inShop('receipt !== null && receipt.closed === false'), 'the site holds its window').toBe(true);
     await expect(picture(receipt.id)).toBeVisible({ timeout: 30_000 });
     expect.soft(receipt.openedBy, 'the person\'s click opened it').toBe('person');
-    expect.soft(await inShop('receipt !== null && receipt.closed === false')).toBe(true);
     expect.soft(await inShop('heard'), 'postMessage reaches the opener').toBe('/receipt ready');
     expect.soft(await inPage(`${other}/receipt`, 'linked'), 'opener').toBe(true);
     expect.soft(await inShop('receipt.focus(), true'), 'focus() does not throw').toBe(true);
