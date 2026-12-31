@@ -47,7 +47,7 @@ const turns: ChatTurn[] = [
   { id: 't2', running: false, startedAt: at, endedAt: at, items: [{ type: 'thought', id: 't2:thought', text: 'Reading the repro.' }, { type: 'text', id: 't2:text', text: 'Noted the German layout repro.' }],
     user: user('t2', `${incoming.text}\n\nReply with runpane reply M-11 "…": it reaches ${KEYBOARD.name}, who never sees your own chat.`) },
   { id: 't3', running: false, startedAt: at, endedAt: '2026-12-06T15:49:27.000Z', items: [{ type: 'thought', id: 't3:thought', text: 'Reading the reply.' }, { type: 'text', id: 't3:text', text: 'Three findings are in; two more to come.' }],
-    user: user('t3', `reply: M-1 → "${reply.text}" (from ${KEYBOARD.name}) [M-2; answer it with runpane reply M-2 "…"]`) },
+    user: user('t3', `reply: M-1 → "${reply.text}" (from ${KEYBOARD.name}) [M-2] — if a waiting command already returned this reply, act on it once.`) },
 ];
 
 createRoot(document.getElementById('root')!).render(

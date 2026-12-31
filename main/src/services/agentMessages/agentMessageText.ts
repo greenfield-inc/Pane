@@ -1,3 +1,4 @@
+import { ONLY_TO_ANSWER } from '../../../../shared/agentMessagePresentation';
 import { messageRef, type AgentMessageRecord } from '../../../../shared/types/agentMessages';
 
 export { AGENT_REPLY_RULE, REPLY_RULE_PHRASES } from '../../../../shared/types/agentMessages';
@@ -15,7 +16,7 @@ export function sendThereCommand(machine: string, to: { sessionId?: string; pane
 /** The last line of a message one agent sent another: how to answer so the sender sees it. */
 function replyRouteLine(number: number, senderName: string, expectReply: boolean): string {
   const command = `runpane reply ${messageRef(number)} "…"`;
-  return `${expectReply ? `Reply with ${command}: it reaches` : `No reply is needed; ${command} reaches`} ${senderName}, who never sees your own chat.`;
+  return `${expectReply ? `Reply with ${command}: it reaches ${senderName}` : `No reply is needed; ${command} reaches ${senderName}${ONLY_TO_ANSWER}`}, who never sees your own chat.`;
 }
 
 /** The message as Pane types it: the sender's text, then the reply line, which `runpane send` words as optional. */
@@ -48,8 +49,11 @@ export function undeliveredNext({ ref, replyTo, receiver, undeliveredReason }: A
   return `It can't reach ${name}: ${undeliveredReason ?? 'its tab is gone'}. Pass it on another way, such as runpane notify.`;
 }
 
-/** A reply as Pane types it into the original sender's tab: always, even when a waiting command returned it too. Pane's own takes no answer. */
-export function replyLine(original: number, reply: number, body: string, fromName: string, fromPane = false): string {
+/**
+ * A reply as Pane types it into the original sender's tab: always, even when a waiting command returned it too.
+ * It names the command that answers it only when it asks for an answer: agents follow that command every time.
+ */
+export function replyLine(original: number, reply: number, body: string, fromName: string, { expectReply = false, fromPane = false } = {}): string {
   const line = `reply: ${messageRef(original)} → "${body.trim()}" (from ${fromName}) [${messageRef(reply)}`;
-  return fromPane ? `${line}]` : `${line}; answer it with runpane reply ${messageRef(reply)} "…"] — if a waiting command already returned this reply, act on it once.`;
+  return fromPane ? `${line}]` : `${line}${expectReply ? `; answer it with runpane reply ${messageRef(reply)} "…"` : ''}] — if a waiting command already returned this reply, act on it once.`;
 }
