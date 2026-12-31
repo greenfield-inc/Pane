@@ -181,6 +181,18 @@ node scripts/benchmark-git-worktree-config.mjs
 
 `FILES` and `RUNS` override the defaults (100000 and 10).
 
+## benchmark-workspace-journal.mjs
+
+Times one append to the saved workspace journal (`workspace-journal.json` and its
+`.log`), which the main process writes for each agent status change, exit and
+report, with 1,000 and 4,096 entries already saved. Pass a commit to compare it
+with the working tree. That also checks that both versions reload the same
+entries. Every run cuts the log at each byte and checks what loads.
+
+```bash
+node scripts/benchmark-workspace-journal.mjs origin/main
+```
+
 ## ci-background.sh
 
 Lets a GitHub Actions job run a command in the background while later steps
