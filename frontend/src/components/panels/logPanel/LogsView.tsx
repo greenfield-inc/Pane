@@ -117,21 +117,22 @@ export const LogsView: React.FC<LogsViewProps> = ({ panelId, sessionId, isVisibl
     if (!sessionId || !isVisible) return;
     let pending: ReturnType<typeof setTimeout> | undefined;
 
-    const unsubscribeLog = window.electronAPI?.events?.onSessionLog?.((data: {
-      sessionId: string;
-      entry: LogEntry;
-    }) => {
-      if (data.sessionId === sessionId) {
-        logBuffer.current.append(data.entry);
-        pending ??= setTimeout(() => {
-          pending = undefined;
-          setLogs(logBuffer.current.snapshot());
-        }, SHOW_LINES_MS);
-      }
-    });
+    const follow = (from: string, entries: LogEntry[]) => {
+      if (from !== sessionId) return;
+      for (const entry of entries) logBuffer.current.append(entry);
+      pending ??= setTimeout(() => {
+        pending = undefined;
+        setLogs(logBuffer.current.snapshot());
+      }, SHOW_LINES_MS);
+    };
+    // Batches come from this computer, single lines from a connected one.
+    const events = window.electronAPI?.events;
+    const unsubscribeBatch = events?.onSessionLogBatch?.(data => follow(data.sessionId, data.entries));
+    const unsubscribeLog = events?.onSessionLog?.(data => follow(data.sessionId, [data.entry]));
 
     return () => {
       clearTimeout(pending);
+      unsubscribeBatch?.();
       unsubscribeLog?.();
     };
   }, [sessionId, isVisible]);

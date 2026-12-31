@@ -1,7 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetPaneRuntimeForTests, setPaneRuntime } from '../core/runtime';
 import { addSessionLog, cleanupSessionLogs, clearSessionLogs, startSessionLogs, getSessionLogs } from './session-logs';
 
 beforeEach(() => {
+  vi.useFakeTimers();
   startSessionLogs('logs-test');
   startSessionLogs('other-test');
 });
@@ -9,6 +11,9 @@ beforeEach(() => {
 afterEach(() => {
   cleanupSessionLogs('logs-test');
   cleanupSessionLogs('other-test');
+  // Lines are sent on one timer for every test here.
+  vi.runAllTimers();
+  vi.useRealTimers();
 });
 
 describe('session log retention', () => {
@@ -45,5 +50,77 @@ describe('session log retention', () => {
     expect(getSessionLogs('other-test')[0].message).toBe('keep');
     addSessionLog('logs-test', 'warn', 'new');
     expect(getSessionLogs('logs-test').map(entry => entry.message)).toEqual(['new']);
+  });
+});
+
+describe('sending log lines', () => {
+  const everyone = vi.fn();
+  const computers = vi.fn();
+  /** What this window was sent, with each batch as its lines' text. */
+  const sent = () => everyone.mock.calls.map(([channel, data]) => (
+    channel === 'session-log-batch' ? [data.sessionId, data.entries.map((entry: { message: string }) => entry.message)] : [channel, data.sessionId]
+  ));
+
+  beforeEach(() => {
+    setPaneRuntime({
+      eventSink: { send: everyone }, daemonEventSink: { send: computers },
+      getConfigManager: () => { throw new Error('not used'); }, getPtyHostRuntime: () => null, getWebviewContextMap: () => new Map(),
+    });
+  });
+  afterEach(() => {
+    resetPaneRuntimeForTests();
+    everyone.mockReset();
+    computers.mockReset();
+  });
+
+  it('sends this window one message per Pane for a burst, and connected computers each line', () => {
+    for (const line of ['one', 'two', 'three']) addSessionLog('logs-test', 'info', line);
+    addSessionLog('other-test', 'error', 'elsewhere');
+    expect(everyone).not.toHaveBeenCalled();
+    expect(computers.mock.calls.map(([channel, data]) => [channel, data.sessionId, data.entry.message])).toEqual([
+      ['session-log', 'logs-test', 'one'], ['session-log', 'logs-test', 'two'], ['session-log', 'logs-test', 'three'],
+      ['session-log', 'other-test', 'elsewhere'],
+    ]);
+
+    vi.advanceTimersByTime(50);
+    expect(sent()).toEqual([['logs-test', ['one', 'two', 'three']], ['other-test', ['elsewhere']]]);
+    addSessionLog('logs-test', 'info', 'later');
+    vi.advanceTimersByTime(50);
+    expect(sent().slice(2)).toEqual([['logs-test', ['later']]]);
+  });
+
+  it.each([['clearing', clearSessionLogs], ['closing', cleanupSessionLogs]])('never sends lines from before %s the Pane\'s logs', (_, end) => {
+    addSessionLog('logs-test', 'info', 'before');
+    addSessionLog('other-test', 'info', 'keep');
+    end('logs-test');
+    vi.advanceTimersByTime(1000);
+    expect(sent()).toEqual([['session-logs-cleared', 'logs-test'], ['other-test', ['keep']]]);
+  });
+
+  it('sends lines printed after a clear, without the ones before it', () => {
+    addSessionLog('logs-test', 'info', 'before');
+    clearSessionLogs('logs-test');
+    addSessionLog('logs-test', 'info', 'after');
+    vi.advanceTimersByTime(50);
+    expect(sent()).toEqual([['session-logs-cleared', 'logs-test'], ['logs-test', ['after']]]);
+  });
+
+  it('sends waiting lines before a view reads the history that has them, so it never shows them twice', () => {
+    addSessionLog('logs-test', 'info', 'read');
+    expect(getSessionLogs('logs-test').map(entry => entry.message)).toEqual(['read']);
+    expect(sent()).toEqual([['logs-test', ['read']]]);
+    vi.advanceTimersByTime(1000);
+    expect(everyone).toHaveBeenCalledOnce();
+  });
+
+  it('keeps sending after a window refused a message', () => {
+    const report = vi.spyOn(console, 'error').mockImplementation(() => {});
+    everyone.mockImplementationOnce(() => { throw new Error('window closed'); });
+    addSessionLog('logs-test', 'info', 'lost');
+    addSessionLog('other-test', 'info', 'sent');
+    expect(() => vi.advanceTimersByTime(50)).not.toThrow();
+    expect(sent().at(-1)).toEqual(['other-test', ['sent']]);
+    expect(report).toHaveBeenCalledOnce();
+    report.mockRestore();
   });
 });

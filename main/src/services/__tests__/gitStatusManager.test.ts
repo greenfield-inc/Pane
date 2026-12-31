@@ -1057,6 +1057,26 @@ describe('GitStatusManager', () => {
       gitStatusManager.stopPolling();
     });
 
+    it('announces the Panes read together as one batch, and marks their single events as part of it', async () => {
+      vi.mocked(mockSessionManager.getSession).mockImplementation(id => partialMock<Session>({ ...mockSession, worktreePath: '/work/' + id }));
+      projectGitOutput.mockReturnValue('');
+      const batches: string[][] = [];
+      const singles: Array<[string, boolean | undefined]> = [];
+      gitStatusManager.on('git-status-updated-batch', (updates: Array<{ sessionId: string }>) => batches.push(updates.map(update => update.sessionId)));
+      gitStatusManager.on('git-status-updated', (id: string, _status: GitStatus, inBatch?: boolean) => singles.push([id, inBatch]));
+      vi.useFakeTimers();
+      try {
+        await Promise.all([gitStatusManager.queueInitialLoad('one'), gitStatusManager.queueInitialLoad('two')]);
+        await vi.runAllTimersAsync();
+        expect(batches.flat().sort()).toEqual(singles.map(([id]) => id).sort());
+        expect(new Set(batches.flat())).toEqual(new Set(['one', 'two']));
+        expect(singles.every(([, inBatch]) => inBatch === true)).toBe(true);
+      } finally {
+        gitStatusManager.stopPolling();
+        vi.useRealTimers();
+      }
+    });
+
     it('returns discovery failures without caching them as misses', async () => {
       projectGitOutput.mockReturnValueOnce('one').mockReturnValueOnce('two').mockReturnValueOnce('one');
       const failure = new Error('rate limited');

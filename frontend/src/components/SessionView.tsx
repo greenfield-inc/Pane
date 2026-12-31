@@ -104,6 +104,9 @@ function pickDefaultPanel(panelList: ToolPanel[], hasReviewPr: boolean): ToolPan
     || panelList[0];
 }
 
+/** What a Pane without loaded tabs has: one list, so reading it never looks like a change. */
+const NO_PANELS: ToolPanel[] = [];
+
 /** Explorer and Review render in the inspector rail, never on the stage. */
 function isInspectorPanelType(type: ToolPanel['type']): boolean {
   return type === 'explorer' || type === 'diff';
@@ -193,29 +196,28 @@ export const SessionView = memo(() => {
     );
   }, [activeSession]);
 
-  // Panel store state and actions
+  // Panel store state and actions. Only this Pane's part is read, so another Pane's tabs never draw this
+  // view again; the repository view (ProjectView) reads its own.
+  const shownPaneId = projectViewShown ? undefined : activeSession?.id;
+  const sessionPanels = usePanelStore(state => (shownPaneId && state.panels[shownPaneId]) || NO_PANELS);
+  const activePanelId = usePanelStore(state => shownPaneId && state.activePanels[shownPaneId]);
+  const sessionLayout = usePanelStore(state => shownPaneId ? state.layouts[shownPaneId] : undefined);
+  const focusedGroupId = usePanelStore(state => (shownPaneId && state.focusedGroupIds[shownPaneId]) || '');
+  const activeSessionPanelsLoaded = usePanelStore(state => Boolean(activeSession && state.panels[activeSession.id]));
   const {
-    panels,
-    activePanels,
     setPanels,
     setActivePanel: setActivePanelInStore,
     addPanel,
     removePanel,
     updatePanelState,
-    layouts,
-    focusedGroupIds,
     setLayout: setLayoutInStore,
     setFocusedGroup: setFocusedGroupInStore,
   } = usePanelStore(useShallow(state => ({
-    panels: state.panels,
-    activePanels: state.activePanels,
     setPanels: state.setPanels,
     setActivePanel: state.setActivePanel,
     addPanel: state.addPanel,
     removePanel: state.removePanel,
     updatePanelState: state.updatePanelState,
-    layouts: state.layouts,
-    focusedGroupIds: state.focusedGroupIds,
     setLayout: state.setLayout,
     setFocusedGroup: state.setFocusedGroup,
   })));
@@ -550,12 +552,6 @@ export const SessionView = memo(() => {
     applyLayout(sid, activateRequestedPanel(current, activationRequest));
   }, [activationRequest, panelLoadReady, applyLayout]);
 
-  // Get panels for current session with memoization
-  const sessionPanels = useMemo(
-    () => panels[activeSession?.id || ''] || [],
-    [panels, activeSession?.id]
-  );
-  const activeSessionPanelsLoaded = Boolean(activeSession && panels[activeSession.id]);
   useEffect(() => {
     if (activeSession?.id && activeSessionPanelsLoaded) markPaneViewShown(activeSession.id);
   }, [activeSession?.id, activeSessionPanelsLoaded]);
@@ -602,19 +598,11 @@ export const SessionView = memo(() => {
   }, [tabBarPanels]);
 
   const currentActivePanel = useMemo(
-    () => sessionPanels.find(p => p.id === activePanels[activeSession?.id || '']),
-    [sessionPanels, activePanels, activeSession?.id]
+    () => sessionPanels.find(p => p.id === activePanelId),
+    [sessionPanels, activePanelId]
   );
 
   // --- Layout-derived memos ---
-  const sessionLayout = useMemo(
-    () => layouts[activeSession?.id || ''],
-    [layouts, activeSession?.id]
-  );
-  const focusedGroupId = useMemo(
-    () => focusedGroupIds[activeSession?.id || ''] ?? '',
-    [focusedGroupIds, activeSession?.id]
-  );
   const focusedGroup: PanelGroupNode | null = useMemo(
     () => sessionLayout ? findGroup(sessionLayout.root, focusedGroupId) : null,
     [sessionLayout, focusedGroupId]
@@ -699,7 +687,7 @@ export const SessionView = memo(() => {
 
   // Debug logging - only in development with verbose enabled
   renderLog('[SessionView] Session panels:', sessionPanels);
-  renderLog('[SessionView] Active panel ID:', activePanels[activeSession?.id || '']);
+  renderLog('[SessionView] Active panel ID:', activePanelId);
   renderLog('[SessionView] Current active panel:', currentActivePanel);
 
   // --- Layout-aware panel select ---
@@ -1438,7 +1426,7 @@ export const SessionView = memo(() => {
   const hook = useSessionView(activeSession);
 
   // Handler to open set tracking dialog
-  const handleOpenSetTracking = async () => {
+  const handleOpenSetTracking = useCallback(async () => {
     if (!activeSession) return;
     const sessionIdAtStart = activeSession.id;
     try {
@@ -1458,7 +1446,7 @@ export const SessionView = memo(() => {
     } catch (error) {
       console.error('Failed to fetch remote branches:', error);
     }
-  };
+  }, [activeSession, activeSessionIdRef]);
 
   const handleSelectUpstream = async (branch: string) => {
     if (!activeSession) return;
@@ -1472,6 +1460,11 @@ export const SessionView = memo(() => {
 
   // IDE dropdown handlers
   const [showProjectSettings, setShowProjectSettings] = useState(false);
+  const handleConfigureIDE = useCallback(() => setShowProjectSettings(true), []);
+  const sessionIDE = useMemo(
+    () => configuredIde(sessionProject?.open_ide_command, config?.defaultIdeCommand),
+    [sessionProject?.open_ide_command, config?.defaultIdeCommand],
+  );
 
   const handleOpenIDEWithCommand = useCallback(async (ideKey?: string) => {
     if (!activeSession) return;
@@ -1562,7 +1555,8 @@ export const SessionView = memo(() => {
   const hasTriedCreatingTerminal = useRef(false);
   useEffect(() => {
     // Any terminal or chat tab counts, so an agent-only pane gains no shell.
-    if (!ownsPanelLoad || panelLoad?.error || !activeSession?.id || activeSession.archived || sessionPanels.some(p => p.type === 'terminal' || p.type === 'chat') || hasTriedCreatingTerminal.current) return;
+    // While the repository view shows, this Pane's tabs aren't read, so none would count.
+    if (!shownPaneId || !ownsPanelLoad || panelLoad?.error || !activeSession?.id || activeSession.archived || sessionPanels.some(p => p.type === 'terminal' || p.type === 'chat') || hasTriedCreatingTerminal.current) return;
     // Only attempt once per session to avoid loops
     hasTriedCreatingTerminal.current = true;
 
@@ -1581,7 +1575,7 @@ export const SessionView = memo(() => {
         console.error('[SessionView] Failed to auto-create terminal panel:', err);
       });
     });
-  }, [activeSession?.id, activeSession?.archived, ownsPanelLoad, panelLoad?.error, sessionPanels, addPanel]);
+  }, [activeSession?.id, activeSession?.archived, ownsPanelLoad, panelLoad?.error, sessionPanels, shownPaneId, addPanel]);
 
   // Reset the flag when session changes
   useEffect(() => {
@@ -1659,10 +1653,13 @@ export const SessionView = memo(() => {
     action: () => { const bridged = projectActions(); if (bridged) bridged.toggleDetail(); else handleToggleDetailPanel(); },
   });
 
-  // Create branch actions for the panel bar
-  const branchActions = (() => {
-    if (!activeSession) return [];
-    const busyReason = hook.isMerging
+  // Create branch actions for the panel bar. They call the latest handlers through the ref, so the list
+  // changes only with what it shows.
+  const { gitCommands, hasChangesToRebase, hasStash, isMerging } = hook;
+  const hookRef = useCommittedRef(hook);
+  const branchActions = useMemo(() => {
+    if (!activeSession || readOnly) return [];
+    const busyReason = isMerging
       ? 'Git operation already in progress'
       : activeSession.status === 'running' || activeSession.status === 'initializing'
         ? 'Session is currently running'
@@ -1673,20 +1670,20 @@ export const SessionView = memo(() => {
         id: 'pull',
         label: 'Pull from Remote',
         icon: Download,
-        onClick: hook.handleGitPull,
-        disabled: hook.isMerging || activeSession.status === 'running' || activeSession.status === 'initializing',
+        onClick: () => { void hookRef.current.handleGitPull(); },
+        disabled: isMerging || activeSession.status === 'running' || activeSession.status === 'initializing',
         variant: 'default' as const,
-        description: hook.gitCommands?.getPullCommand ? `git ${hook.gitCommands.getPullCommand()}` : 'git pull',
+        description: gitCommands?.getPullCommand ? `git ${gitCommands.getPullCommand()}` : 'git pull',
         disabledReason: busyReason,
       },
       {
         id: 'push',
         label: 'Push to Remote',
         icon: Upload,
-        onClick: hook.handleGitPush,
-        disabled: hook.isMerging || activeSession.status === 'running' || activeSession.status === 'initializing',
+        onClick: () => { void hookRef.current.handleGitPush(); },
+        disabled: isMerging || activeSession.status === 'running' || activeSession.status === 'initializing',
         variant: 'success' as const,
-        description: hook.gitCommands?.getPushCommand ? `git ${hook.gitCommands.getPushCommand()}` : 'git push',
+        description: gitCommands?.getPushCommand ? `git ${gitCommands.getPushCommand()}` : 'git push',
         disabledReason: busyReason,
       }
     ] : [
@@ -1695,10 +1692,10 @@ export const SessionView = memo(() => {
         id: 'fetch',
         label: 'Fetch',
         icon: RefreshCw,
-        onClick: hook.handleGitFetch,
-        disabled: hook.isMerging || activeSession.status === 'running' || activeSession.status === 'initializing',
+        onClick: () => { void hookRef.current.handleGitFetch(); },
+        disabled: isMerging || activeSession.status === 'running' || activeSession.status === 'initializing',
         variant: 'default' as const,
-        description: `Fetch from remote into ${hook.gitCommands?.currentBranch || 'current branch'} without merging`,
+        description: `Fetch from remote into ${gitCommands?.currentBranch || 'current branch'} without merging`,
         disabledReason: busyReason,
       },
       // --- Update working tree ---
@@ -1706,11 +1703,11 @@ export const SessionView = memo(() => {
         id: 'stash',
         label: 'Stash',
         icon: Archive,
-        onClick: hook.handleGitStash,
-        disabled: hook.isMerging || activeSession.status === 'running' || activeSession.status === 'initializing' || !activeSession.gitStatus?.hasUncommittedChanges,
+        onClick: () => { void hookRef.current.handleGitStash(); },
+        disabled: isMerging || activeSession.status === 'running' || activeSession.status === 'initializing' || !activeSession.gitStatus?.hasUncommittedChanges,
         variant: 'default' as const,
         description: activeSession.gitStatus?.hasUncommittedChanges
-          ? `Stash uncommitted changes on ${hook.gitCommands?.currentBranch || 'current branch'}`
+          ? `Stash uncommitted changes on ${gitCommands?.currentBranch || 'current branch'}`
           : 'No changes to stash',
         disabledReason: busyReason ?? (activeSession.gitStatus?.hasUncommittedChanges ? undefined : 'No changes to stash'),
       },
@@ -1718,11 +1715,11 @@ export const SessionView = memo(() => {
         id: 'stash-pop',
         label: 'Pop',
         icon: ArchiveRestore,
-        onClick: hook.handleGitStashPop,
-        disabled: hook.isMerging || activeSession.status === 'running' || activeSession.status === 'initializing' || !hook.hasStash,
+        onClick: () => { void hookRef.current.handleGitStashPop(); },
+        disabled: isMerging || activeSession.status === 'running' || activeSession.status === 'initializing' || !hasStash,
         variant: 'default' as const,
-        description: hook.hasStash ? 'Apply and remove the newest stash made on this branch' : 'No stash made on this branch',
-        disabledReason: busyReason ?? (hook.hasStash ? undefined : 'No stash made on this branch'),
+        description: hasStash ? 'Apply and remove the newest stash made on this branch' : 'No stash made on this branch',
+        disabledReason: busyReason ?? (hasStash ? undefined : 'No stash made on this branch'),
       },
       // --- Commit & push ---
       {
@@ -1731,13 +1728,13 @@ export const SessionView = memo(() => {
         icon: GitCommitHorizontal,
         shortcut: 'mod+shift+k',
         onClick: () => {
-          hook.setDialogType('commit');
-          hook.setShowCommitMessageDialog(true);
+          hookRef.current.setDialogType('commit');
+          hookRef.current.setShowCommitMessageDialog(true);
         },
-        disabled: hook.isMerging || activeSession.status === 'running' || activeSession.status === 'initializing' || (!activeSession.gitStatus?.hasUncommittedChanges && !activeSession.gitStatus?.hasUntrackedFiles),
+        disabled: isMerging || activeSession.status === 'running' || activeSession.status === 'initializing' || (!activeSession.gitStatus?.hasUncommittedChanges && !activeSession.gitStatus?.hasUntrackedFiles),
         variant: 'default' as const,
         description: (activeSession.gitStatus?.hasUncommittedChanges || activeSession.gitStatus?.hasUntrackedFiles)
-          ? `Stage all changes and commit on ${hook.gitCommands?.currentBranch || 'current branch'}`
+          ? `Stage all changes and commit on ${gitCommands?.currentBranch || 'current branch'}`
           : 'No changes to commit',
         disabledReason: busyReason ?? ((activeSession.gitStatus?.hasUncommittedChanges || activeSession.gitStatus?.hasUntrackedFiles) ? undefined : 'No changes to commit'),
       },
@@ -1746,8 +1743,8 @@ export const SessionView = memo(() => {
         label: 'Undo Commit',
         icon: Undo2,
         shortcut: 'mod+alt+z',
-        onClick: hook.handleGitSoftReset,
-        disabled: hook.isMerging || activeSession.status === 'running' || activeSession.status === 'initializing' || !activeSession.gitStatus?.ahead,
+        onClick: () => { void hookRef.current.handleGitSoftReset(); },
+        disabled: isMerging || activeSession.status === 'running' || activeSession.status === 'initializing' || !activeSession.gitStatus?.ahead,
         variant: 'default' as const,
         description: activeSession.gitStatus?.ahead
           ? 'Undo last commit, keeping changes staged (git reset --soft HEAD~1)'
@@ -1759,10 +1756,10 @@ export const SessionView = memo(() => {
         label: 'Pull',
         icon: Download,
         shortcut: 'mod+shift+l',
-        onClick: hook.handleGitPull,
-        disabled: hook.isMerging || activeSession.status === 'running' || activeSession.status === 'initializing',
+        onClick: () => { void hookRef.current.handleGitPull(); },
+        disabled: isMerging || activeSession.status === 'running' || activeSession.status === 'initializing',
         variant: 'default' as const,
-        description: `Pull latest changes into ${hook.gitCommands?.currentBranch || 'current branch'}`,
+        description: `Pull latest changes into ${gitCommands?.currentBranch || 'current branch'}`,
         disabledReason: busyReason,
       },
       {
@@ -1770,11 +1767,11 @@ export const SessionView = memo(() => {
         label: 'Push',
         icon: Upload,
         shortcut: 'mod+shift+u',
-        onClick: hook.handleGitPush,
-        disabled: hook.isMerging || activeSession.status === 'running' || activeSession.status === 'initializing' || !activeSession.gitStatus?.ahead,
+        onClick: () => { void hookRef.current.handleGitPush(); },
+        disabled: isMerging || activeSession.status === 'running' || activeSession.status === 'initializing' || !activeSession.gitStatus?.ahead,
         variant: 'default' as const,
         description: activeSession.gitStatus?.ahead
-          ? `Push ${activeSession.gitStatus.ahead} commit(s)${hook.gitCommands?.currentBranch ? ` from ${hook.gitCommands.currentBranch}` : ''} to remote`
+          ? `Push ${activeSession.gitStatus.ahead} commit(s)${gitCommands?.currentBranch ? ` from ${gitCommands.currentBranch}` : ''} to remote`
           : 'No commits to push',
         disabledReason: busyReason ?? (activeSession.gitStatus?.ahead ? undefined : 'No commits to push'),
       },
@@ -1784,28 +1781,28 @@ export const SessionView = memo(() => {
         label: 'Rebase',
         icon: GitPullRequestArrow,
         shortcut: 'mod+shift+r',
-        onClick: hook.handleRebaseMainIntoWorktree,
-        disabled: hook.isMerging || activeSession.status === 'running' || activeSession.status === 'initializing' || !hook.hasChangesToRebase,
+        onClick: () => { void hookRef.current.handleRebaseMainIntoWorktree(); },
+        disabled: isMerging || activeSession.status === 'running' || activeSession.status === 'initializing' || !hasChangesToRebase,
         variant: 'default' as const,
-        description: hook.gitCommands?.getRebaseFromMainCommand ? hook.gitCommands.getRebaseFromMainCommand() : `Pulls latest changes from ${hook.gitCommands?.comparisonBaseBranch || 'main'}`,
-        disabledReason: busyReason ?? (hook.hasChangesToRebase ? undefined : 'No changes to rebase from main'),
+        description: gitCommands?.getRebaseFromMainCommand ? gitCommands.getRebaseFromMainCommand() : `Pulls latest changes from ${gitCommands?.comparisonBaseBranch || 'main'}`,
+        disabledReason: busyReason ?? (hasChangesToRebase ? undefined : 'No changes to rebase from main'),
       },
       {
         id: 'rebase-to-main',
         label: 'Merge',
         icon: GitMerge,
         shortcut: 'mod+shift+m',
-        onClick: hook.handleSquashAndRebaseToMain,
-        disabled: hook.isMerging || activeSession.status === 'running' || activeSession.status === 'initializing' ||
+        onClick: () => { void hookRef.current.handleSquashAndRebaseToMain(); },
+        disabled: isMerging || activeSession.status === 'running' || activeSession.status === 'initializing' ||
                   (!activeSession.gitStatus?.totalCommits || activeSession.gitStatus?.totalCommits === 0 || activeSession.gitStatus?.ahead === 0),
         variant: 'success' as const,
         description: (!activeSession.gitStatus?.totalCommits || activeSession.gitStatus?.totalCommits === 0 || activeSession.gitStatus?.ahead === 0) ?
                      'No commits to merge' :
-                     (hook.gitCommands?.getSquashAndRebaseToMainCommand ? hook.gitCommands.getSquashAndRebaseToMainCommand() : `Merges all commits to ${hook.gitCommands?.comparisonBaseBranch || 'main'} (with safety checks)`),
+                     (gitCommands?.getSquashAndRebaseToMainCommand ? gitCommands.getSquashAndRebaseToMainCommand() : `Merges all commits to ${gitCommands?.comparisonBaseBranch || 'main'} (with safety checks)`),
         disabledReason: busyReason ?? ((!activeSession.gitStatus?.totalCommits || activeSession.gitStatus?.totalCommits === 0 || activeSession.gitStatus?.ahead === 0) ? 'No commits to merge' : undefined),
       }
     ];
-  })();
+  }, [activeSession, gitCommands, hasChangesToRebase, hasStash, hookRef, isMerging, readOnly]);
 
   // Removed unused variables - now handled by panels
 
@@ -1898,7 +1895,7 @@ export const SessionView = memo(() => {
       <div className="flex min-h-0 min-w-0 flex-1 flex-row">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {/* SINGLE SessionProvider wraps everything */}
-      <SessionProvider session={activeSession} gitBranchActions={readOnly ? [] : branchActions} isMerging={hook.isMerging} gitCommands={hook.gitCommands} onOpenIDEWithCommand={handleOpenIDEWithCommand} onOpenUrlInBrowser={handleOpenUrlInBrowser} onConfigureIDE={() => setShowProjectSettings(true)} onSetTracking={handleOpenSetTracking} trackingBranch={currentUpstream} configuredIDE={configuredIde(sessionProject?.open_ide_command, config?.defaultIdeCommand)} isRemoteMode={isRemoteMode}>
+      <SessionProvider session={activeSession} gitBranchActions={branchActions} isMerging={hook.isMerging} gitCommands={hook.gitCommands} onOpenIDEWithCommand={handleOpenIDEWithCommand} onOpenUrlInBrowser={handleOpenUrlInBrowser} onConfigureIDE={handleConfigureIDE} onSetTracking={handleOpenSetTracking} trackingBranch={currentUpstream} configuredIDE={sessionIDE} isRemoteMode={isRemoteMode}>
 
         {/* Tab bar at top */}
         <PanelTabBar

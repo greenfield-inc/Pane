@@ -4,7 +4,7 @@ import type { Session } from '../types/session';
 import { subscribePanelStatus } from '../services/panelStatusSync';
 import { usePanelStore } from './panelStore';
 import { useSessionStore } from './sessionStore';
-import { ATTENTION_INBOX_HOLD_MS, subscribeAttentionInbox, useAttentionInboxStore } from './attentionInboxStore';
+import { ATTENTION_INBOX_HOLD_MS, panesNeedingYou, subscribeAttentionInbox, useAttentionInboxStore } from './attentionInboxStore';
 
 const pane = (id: string, status: Session['status'] = 'running'): Session => ({
   id, name: id, worktreePath: `/tmp/${id}`, prompt: '', status, createdAt: '2026-10-09T00:00:00Z', output: [], jsonMessages: [],
@@ -30,7 +30,7 @@ beforeEach(() => {
   } });
   usePanelStore.setState({ agentStatus: {}, agentStatusSession: {}, agentStatusSnapshotVersion: 0, unviewedCompletedActivity: {} });
   useSessionStore.setState({ sessions: [pane('a'), pane('b'), pane('c')], activeSessionId: null });
-  useAttentionInboxStore.setState({ members: new Set(), marks: {} });
+  useAttentionInboxStore.setState({ enabled: true, members: new Set(), marks: {} });
   const stopStatus = subscribePanelStatus();
   const stopInbox = subscribeAttentionInbox();
   stop = () => { stopInbox(); stopStatus(); };
@@ -127,5 +127,68 @@ describe('attention inbox', () => {
     agent('a', 'idle');
     settle();
     expect(inbox()).toEqual(['a']);
+  });
+
+  describe('turned off', () => {
+    beforeEach(() => useAttentionInboxStore.getState().setEnabled(false));
+
+    it('sets no timers and tells nobody as agents wait, work and errors come and go', () => {
+      const changes = vi.fn();
+      const unsubscribe = useAttentionInboxStore.subscribe(changes);
+      agent('a', 'working');
+      agent('b', 'blocked');
+      useSessionStore.setState({ sessions: [pane('a'), pane('b'), pane('c', 'error')] });
+      expect(vi.getTimerCount()).toBe(0);
+      expect(changes).not.toHaveBeenCalled();
+      unsubscribe();
+    });
+
+    it('still says which Panes need the user when asked, for the controller key', () => {
+      agent('a', 'working');
+      agent('a', 'idle');
+      agent('b', 'blocked');
+      useSessionStore.setState({ sessions: [pane('a'), pane('b'), pane('c', 'error')] });
+      expect([...panesNeedingYou()].sort()).toEqual(['a', 'b', 'c']);
+
+      // The agent works again: its last turn no longer waits.
+      agent('a', 'working');
+      agent('a', 'idle', { workedVisibly: false });
+      expect([...panesNeedingYou()].sort()).toEqual(['b', 'c']);
+    });
+
+    it('lists what already waits as soon as it is turned on, then follows changes', () => {
+      agent('a', 'blocked');
+      useAttentionInboxStore.getState().setEnabled(true);
+      expect(inbox()).toEqual(['a']);
+      agent('b', 'blocked');
+      agent('a', 'working');
+      settle();
+      expect(inbox()).toEqual(['b']);
+    });
+
+    it('stops a change still held when it is turned off', () => {
+      useAttentionInboxStore.getState().setEnabled(true);
+      agent('a', 'blocked');
+      useAttentionInboxStore.getState().setEnabled(false);
+      expect(vi.getTimerCount()).toBe(0);
+      settle();
+      expect(inbox()).toEqual([]);
+    });
+
+    it('follows once however often it is turned on, and stops with the window', () => {
+      const store = useAttentionInboxStore.getState();
+      store.setEnabled(true);
+      store.setEnabled(true);
+      store.setEnabled(false);
+      store.setEnabled(true);
+      agent('a', 'blocked');
+      expect(vi.getTimerCount()).toBe(1);
+      stop();
+      expect(vi.getTimerCount()).toBe(0);
+      store.setEnabled(false);
+      store.setEnabled(true);
+      agent('b', 'blocked');
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 });

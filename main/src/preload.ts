@@ -999,8 +999,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onSessionFilesChanged: on<[data: { sessionId: string; paths: string[] | null }]>('session:files-changed'),
     onGitStatusUpdated: on<[data: GitStatusUpdateData]>('git-status-updated'),
     onGitStatusLoading: on<[data: { sessionId: string }]>('git-status-loading'),
+    onGitStatusUpdatedBatch: on<[updates: Array<{ sessionId: string; status: GitStatusUpdateData['gitStatus'] }>]>('git-status-updated-batch'),
+    onGitStatusLoadingBatch: on<[sessionIds: string[]]>('git-status-loading-batch'),
     onSessionOutput: on<[output: SessionOutputData]>('session:output'),
+    /** One line from a connected computer. This computer's own lines come in batches. */
     onSessionLog: on<[data: LogEntry]>('session-log'),
+    onSessionLogBatch: on<[data: { sessionId: string; entries: LogEntry[] }]>('session-log-batch'),
     onSessionLogsCleared: on<[data: { sessionId: string }]>('session-logs-cleared'),
     onSessionOutputAvailable: on<[info: { sessionId: string; hasNewOutput: boolean }]>('session:output-available'),
     onOrchestrationSessionsChanged: on<[change: { sessionId: string; kind: string; selectionChanged?: boolean }]>('orchestration-sessions:changed'),

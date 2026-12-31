@@ -146,7 +146,7 @@ export class LogsManager {
     // The project's variables; Pane's own PATH and PANE_* below win over them.
     const projectEnv = await projectEnvService.resolveForSession(sessionId, teammatePaneCaller());
     for (const warning of projectEnv.warnings) {
-      await this.handleOutput(panel.id, sessionId, `${warning}\n`, 'stderr');
+      await this.handleOutput(sessionId, `${warning}\n`, 'stderr');
     }
 
     let childProcess: ChildProcess;
@@ -186,11 +186,11 @@ export class LogsManager {
       });
       
       childProcess.stdout?.on('data', (data) => {
-        this.handleOutput(panel.id, sessionId, data.toString(), 'stdout');
+        this.handleOutput(sessionId, data.toString(), 'stdout');
       });
       
       childProcess.stderr?.on('data', (data) => {
-        this.handleOutput(panel.id, sessionId, data.toString(), 'stderr');
+        this.handleOutput(sessionId, data.toString(), 'stderr');
       });
       
       childProcess.on('exit', (code) => {
@@ -198,11 +198,11 @@ export class LogsManager {
       });
       
       childProcess.on('error', (error) => {
-        this.handleOutput(panel.id, sessionId, `Process error: ${error.message}`, 'stderr');
+        this.handleOutput(sessionId, `Process error: ${error.message}`, 'stderr');
         this.handleProcessExit(panel.id, sessionId, 1);
       });
     } else {
-      this.handleOutput(panel.id, sessionId, 'Failed to start process', 'stderr');
+      this.handleOutput(sessionId, 'Failed to start process', 'stderr');
       this.handleProcessExit(panel.id, sessionId, 1);
     }
   }
@@ -359,27 +359,9 @@ export class LogsManager {
     }
   }
   
-  private handleOutput(panelId: string, sessionId: string, content: string, type: 'stdout' | 'stderr'): void {
+  private handleOutput(sessionId: string, content: string, type: 'stdout' | 'stderr'): void {
     const level = type === 'stderr' ? 'error' : 'info';
     addSessionLog(sessionId, level, content, 'Script');
-    
-    this.sendRendererEvent('panel:event', {
-      type: 'process:output',
-      source: {
-        panelId,
-        panelType: 'logs',
-        sessionId
-      },
-      data: { content, type },
-      timestamp: new Date().toISOString()
-    });
-
-    // Also send logs-specific output event for the panel
-    this.sendRendererEvent('logs:output', {
-      panelId,
-      content,
-      type
-    });
   }
   
   private async handleProcessExit(panelId: string, sessionId: string, code: number | null): Promise<void> {

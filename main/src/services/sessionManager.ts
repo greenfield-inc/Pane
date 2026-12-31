@@ -859,13 +859,6 @@ export class SessionManager extends EventEmitter {
     const dataToStore = (output.type === 'json' || output.type === 'error') ? JSON.stringify(output.data) : String(output.data);
     this.db.addSessionOutput(id, output.type, dataToStore);
     
-    // Emit the output so it shows immediately in the UI
-    const outputToEmit: SessionOutput = {
-      sessionId: id,
-      ...output
-    };
-    this.emit('session-output', outputToEmit);
-    
     // Emit output-available event to notify frontend that new output is available
     // This is used to trigger output panel refresh when new content is added (e.g., after git operations)
     this.emit('session-output-available', { sessionId: id });

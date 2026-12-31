@@ -2,13 +2,13 @@
  * + on a controller: open the next thing waiting on you, in the one shared
  * order (shared/controller/needsYou.ts). Approvals and questions come from
  * the Approvals queue; Panes whose agent is blocked come from the attention
- * inbox's derivation, which runs whether or not its sidebar list is shown.
+ * inbox's rule, whether or not its sidebar list is shown.
  */
 import { nextNeedsYou, type NeedsYouItem } from '../../../shared/controller/needsYou';
 import { countsAsWaiting } from '../../../shared/types/notify';
 import { openApprovals } from '../components/approvals/approvalsNavigation';
 import { focusActiveTabSoon } from '../services/regionFocus';
-import { useAttentionInboxStore } from '../stores/attentionInboxStore';
+import { panesNeedingYou } from '../stores/attentionInboxStore';
 import { selectNotifyItems, useNotifyStore } from '../stores/notifyStore';
 import { useSessionStore } from '../stores/sessionStore';
 
@@ -28,7 +28,7 @@ function waitingEntries(): WaitingEntry[] {
     open: () => openApprovals(item.id),
   }));
   const sessions = useSessionStore.getState().sessions;
-  for (const paneId of useAttentionInboxStore.getState().members) {
+  for (const paneId of panesNeedingYou()) {
     if (asked.has(paneId)) continue;
     const pane = sessions.find(session => session.id === paneId);
     entries.push({

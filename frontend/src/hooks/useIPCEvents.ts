@@ -598,20 +598,15 @@ export function useIPCEvents() {
     
     // Listen for batch git status events
     const unsubscribeGitStatusLoadingBatch = window.electronAPI.events.onGitStatusLoadingBatch?.((sessionIds: string[]) => {
-      const state = useSessionStore.getState();
-      const knownIds = new Set(state.sessions.map((s) => s.id));
-      const filteredIds = sessionIds.filter((id) => knownIds.has(id));
-      if (filteredIds.length > 0) {
-        const updates = filteredIds.map(sessionId => ({ sessionId, loading: true }));
-        state.setGitStatusLoadingBatch(updates);
+      useSessionStore.getState().setGitStatusLoadingBatch(sessionIds.map(sessionId => ({ sessionId, loading: true })));
 
-        // Dispatch custom events for each session
-        filteredIds.forEach(sessionId => {
-          window.dispatchEvent(new CustomEvent('git-status-loading', {
-            detail: { sessionId }
-          }));
-        });
-      }
+      // Dispatch custom events for each session
+      sessionIds.forEach(sessionId => {
+        gitStatusLoading.drain(sessionId);
+        window.dispatchEvent(new CustomEvent('git-status-loading', {
+          detail: { sessionId }
+        }));
+      });
     });
     if (unsubscribeGitStatusLoadingBatch) {
       unsubscribeFunctions.push(unsubscribeGitStatusLoadingBatch);
@@ -619,19 +614,17 @@ export function useIPCEvents() {
 
     const unsubscribeGitStatusUpdatedBatch = window.electronAPI.events.onGitStatusUpdatedBatch?.((updates: Array<{ sessionId: string; status: GitStatus }>) => {
       devLog.debug(`[useIPCEvents] Git status batch update: ${updates.length} sessions`);
-      const state = useSessionStore.getState();
-      const knownIds = new Set(state.sessions.map((s) => s.id));
-      const filtered = updates.filter((entry) => knownIds.has(entry.sessionId));
-      if (filtered.length > 0) {
-        state.updateSessionGitStatusBatch(filtered);
+      useSessionStore.getState().updateSessionGitStatusBatch(updates);
 
-        // Dispatch custom events for each session
-        filtered.forEach(({ sessionId, status }) => {
-          window.dispatchEvent(new CustomEvent('git-status-updated', {
-            detail: { sessionId, gitStatus: status }
-          }));
-        });
-      }
+      // Dispatch custom events for each session, also ones the store doesn't list (a Session's own Pane)
+      updates.forEach(({ sessionId, status }) => {
+        // A single event still held back is older than this batch.
+        gitStatusLoading.drain(sessionId);
+        gitStatusUpdated.drain(sessionId);
+        window.dispatchEvent(new CustomEvent('git-status-updated', {
+          detail: { sessionId, gitStatus: status }
+        }));
+      });
     });
     if (unsubscribeGitStatusUpdatedBatch) {
       unsubscribeFunctions.push(unsubscribeGitStatusUpdatedBatch);
