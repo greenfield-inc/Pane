@@ -23,13 +23,14 @@ if (!socket) {
 }
 
 const client = net.connect(path.join(socketDir, socket), () => {
+  // One JSON message per line, as Pane's bridge sends it.
   client.write(JSON.stringify({
     type: 'permission-request',
     requestId: `dev-${Date.now()}`,
     sessionId: paneId,
     toolName: 'Bash',
     input: { command, description: 'Clean and rebuild' },
-  }));
+  }) + '\n');
   console.log('Request queued. Answer it in the app.');
 });
 client.on('data', data => {
