@@ -59,7 +59,7 @@ export function verifyRenewal(request: RenewalRequest, self: string): string | n
 
 /**
  * A certificate check for a computer known only by its relay id: its key's fingerprint must be the one the
- * id names. Used to ask a computer with no saved route here whether it signs.
+ * id names. Used while pairing, and to ask a computer with no saved route here whether it signs.
  */
 export function pinnedComputerId(computerId: string, label: string): (host: string, certificate: PeerCertificate) => Error | undefined {
   return (host, certificate) => {
