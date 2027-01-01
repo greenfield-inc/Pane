@@ -375,6 +375,22 @@ describe('PaneSecretStore logins', () => {
     leases.dispose();
   });
 
+  it('from 1Password, goes to no command once removed or replaced, though its lease lives', async () => {
+    const { store, leases } = await loginStore();
+    const reference = 'op://Private/Bank/token';
+    // A lease pushed before the reference has synced here answers.
+    await leases.grant({ project: 'bank', secrets: [{ name: 'TOKEN', reference, value: VALUE }], expiresInMs: 60_000, requestedBy: 'test', grantedOn: 'studio' });
+    expect(await store.read('bank', 'TOKEN')).toBe(VALUE);
+    await store.setReference('bank', 'TOKEN', reference);
+    expect(await store.read('bank', 'TOKEN')).toBe(VALUE);
+
+    await store.delete('bank', 'TOKEN');
+    await expect(store.read('bank', 'TOKEN')).rejects.toMatchObject({ code: 'SECRET_NOT_FOUND' });
+    await store.set('bank', 'TOKEN', 'typed-since');
+    expect(await store.read('bank', 'TOKEN')).toBe('typed-since');
+    leases.dispose();
+  });
+
   it('stays a login when its 1Password reference changes, or its value moves to 1Password', async () => {
     const { store } = await loginStore();
     await store.setReference('bank', 'PIN', 'op://Private/Bank/pin', [SITE]);

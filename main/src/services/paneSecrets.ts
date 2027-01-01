@@ -710,9 +710,7 @@ export class PaneSecretStore {
     const listed = this.sitesOf(project, name);
     const key = paneSecretKey(project, name);
     const start: FillSites = { sites: this.startSitesOf(key), anySite: true };
-    // A lease can arrive before its reference has synced, but never outlives one the person removed or replaced.
-    const replaced = !this.referenceOf(project, name) && (this.referenceIndex()[key]?.deleted === true || this.typedLoginSites(key) !== null);
-    if (!replaced && (leases?.has(project, name) || this.referenceOf(project, name))) {
+    if (this.comesFromLease(project, name)) {
       this.refuseSharedLease(project, name);
       if (!leases) throw secretNotFound(project, name);
       const leased = await leases.readLogin(project, name);
@@ -728,6 +726,17 @@ export class PaneSecretStore {
     }
     const login = await this.readTypedLogin(project, name);
     return { value: login.value, sites: login.sites.filter(site => listed.includes(site)) };
+  }
+
+  /**
+   * Whether `project/name` is read through a lease. A lease can arrive before its reference has synced, but never
+   * outlives a reference the person removed or replaced.
+   */
+  private comesFromLease(project: string, name: string): boolean {
+    if (this.referenceOf(project, name)) return true;
+    const key = paneSecretKey(project, name);
+    const replaced = this.referenceIndex()[key]?.deleted === true || this.typedLoginSites(key) !== null;
+    return !replaced && this.leases()?.has(project, name) === true;
   }
 
   /** A reference became strict while leased: the lease predates the sites. */
@@ -860,10 +869,8 @@ export class PaneSecretStore {
     // Decided only after the waits: the secret can become strict or move during one.
     await leases?.ready();
     if (this.sitesOf(project, name)) throw secretIsLogin(project, name);
-    this.refuseSharedLease(project, name);
-    // A lease answers first: a host can hold a lease pushed before the reference itself has synced.
-    if (leases?.has(project, name)) return leases.read(project, name);
-    if (this.referenceOf(project, name)) {
+    if (this.comesFromLease(project, name)) {
+      this.refuseSharedLease(project, name);
       if (leases) return leases.read(project, name);
       throw secretNotFound(project, name);
     }
