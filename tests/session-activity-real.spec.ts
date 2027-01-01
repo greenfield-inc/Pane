@@ -143,7 +143,7 @@ test('real Claude Code and Codex workers spin the Session only for a real turn (
     // by the isolated captures, replayed through Pane (screenReplay.test.ts, journey J10).
     if (process.env.SESSION_ACTIVITY_REAL_CODEX === '1') {
       const codex = await create('j17-codex', `'${installed('codex')}' -c model_reasoning_effort="low" --dangerously-bypass-approvals-and-sandbox`, 'codex');
-      save('codex-idle', await waitForScreen(pane, codex.panelId, /›/));
+      save('codex-idle', await waitForScreen(pane, codex.panelId, /[›»]/));
       await page.waitForTimeout(12_000);
       // Codex's idle composer, left alone, does not spin it.
       since = Date.now();

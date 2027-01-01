@@ -22,7 +22,7 @@ import { MISSION_CONTROL_VIEWER_PREFIX } from '../../../shared/types/missionCont
 import * as openCodeLaunch from './agents/opencodeLaunch';
 import * as claudePrompts from './claudePrompts';
 
-import { TerminalPanelManager, relaunchLogDetail } from './terminalPanelManager';
+import { TerminalPanelManager, relaunchLogDetail, wrappedComposerAgent } from './terminalPanelManager';
 import { databaseService } from './database';
 import { ShellDetector } from '../utils/shellDetector';
 import * as shellPathUtils from '../utils/shellPath';
@@ -3658,6 +3658,28 @@ describe('TerminalPanelManager wrapper agent detection', () => {
     await screenEmulator.refresh();
     expect(read()).toBe('none');
     manager.destroyTerminal(terminal.panelId);
+  });
+
+  describe.each(['›', '»'])('a wrapper-launched Codex that draws its prompt as %s', glyph => {
+    const footer = '  GPT-6.3-Astra low · ~/repo';
+    const codex = { name: 'codex', isShell: false };
+
+    it('is recognised when its model line comes last, empty or holding a draft', () => {
+      for (const typed of ['', 'Ask Codex to do anything', 'tidy the readme and']) {
+        expect(wrappedComposerAgent({ screenText: `${glyph} ${typed}\n\n${footer}` }), typed).toBe('codex');
+      }
+    });
+
+    it('is recognised with its prompt on the last row', () => {
+      expect(wrappedComposerAgent({ screenText: `${glyph} Ask Codex to do anything` })).toBe('codex');
+      expect(wrappedComposerAgent({ screenText: `${glyph} tidy the readme and` }, codex)).toBe('codex');
+    });
+
+    it('shows no composer while it asks with a numbered menu, nor for a shell theme with that prompt', () => {
+      expect(wrappedComposerAgent({ screenText: `Update available\n\n${glyph} 1. Update now\n  2. Skip\n\n${footer}` })).toBeUndefined();
+      expect(wrappedComposerAgent({ screenText: `Update available\n\n${glyph} 1. Update now\n  2. Skip` }, codex)).toBeUndefined();
+      expect(wrappedComposerAgent({ screenText: `${glyph} ls` })).toBeUndefined();
+    });
   });
 
   it('waits for the current frame even when a title or a previous scan says idle', async () => {

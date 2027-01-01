@@ -1,9 +1,21 @@
 import type { TerminalPanelState } from '../../../shared/types/panels';
-import { isRule } from '../services/agents/agentScreenSignature';
+import { isCodexMenuRow, isRule } from '../services/agents/agentScreenSignature';
+import { CODEX_LOADING_HEADER } from '../services/agentStatus/manifests';
 
 export type ComposerEvidenceVerdict = 'staged' | 'cleared' | 'unknown';
 
-const COMPOSER_PROMPT_PATTERN = /^[>›❯▌]/u;
+const COMPOSER_PROMPT_PATTERN = /^[>›»❯▌]/u;
+const CODEX_COMPOSER_PROMPT_PATTERN = /^[›»]/u;
+
+function isComposerPromptLine(lines: readonly string[], index: number): boolean {
+  const line = lines[index];
+  if (!COMPOSER_PROMPT_PATTERN.test(line)) return false;
+  return !CODEX_COMPOSER_PROMPT_PATTERN.test(line) || !isCodexMenuRow(lines, index);
+}
+
+function isCodexPromptLine(lines: readonly string[], index: number): boolean {
+  return CODEX_COMPOSER_PROMPT_PATTERN.test(lines[index]) && !isCodexMenuRow(lines, index);
+}
 const COMPOSER_AUXILIARY_PATTERN = /^(?:\/\S|\[Pasted Content|(?:press\s+)?(?:ctrl|control)\+enter\s+to\s+submit)/iu;
 const MAX_MARKER_LENGTH = 80;
 
@@ -35,9 +47,10 @@ function configuredCodexFooterStart(lines: readonly string[]): number | undefine
 }
 
 export function hasConfiguredCodexScreen(text: string): boolean {
+  if (CODEX_LOADING_HEADER.test(text)) return false;
   const lines = text.split(/\r?\n/u).map(line => line.trim());
   const footer = configuredCodexFooterStart(lines);
-  return footer !== undefined && lines.slice(0, footer).some(line => /^[›❯]/u.test(line));
+  return footer !== undefined && lines.some((line, index) => index < footer && isCodexPromptLine(lines, index));
 }
 
 /**
@@ -50,7 +63,7 @@ export function looksLikePendingComposer(text: string): boolean {
   const lines = text.split(/\r?\n/u).map(line => line.trim());
   let promptLine = -1;
   for (let index = lines.length - 1; index >= 0 && promptLine < 0; index -= 1) {
-    if (COMPOSER_PROMPT_PATTERN.test(lines[index])) promptLine = index;
+    if (isComposerPromptLine(lines, index)) promptLine = index;
   }
   const composer = promptLine >= 0
     ? lines.slice(promptLine)
@@ -209,12 +222,12 @@ function lastComposerLine(text: string, marker: string): string | undefined {
     }
 
     const followingLines = lines.slice(index + 1, composerEnd).filter(candidate => candidate.length > 0);
-    const couldBeTranscript = followingLines.some(candidate => !COMPOSER_AUXILIARY_PATTERN.test(candidate));
+    const couldBeTranscript = followingLines.some(candidate => !isRule(candidate) && !COMPOSER_AUXILIARY_PATTERN.test(candidate));
     if (couldBeTranscript) {
       return undefined;
     }
 
-    if (COMPOSER_PROMPT_PATTERN.test(line) || (line === marker && followingLines.length === 0)) {
+    if (isComposerPromptLine(lines, index) || (line === marker && followingLines.length === 0)) {
       return line;
     }
   }

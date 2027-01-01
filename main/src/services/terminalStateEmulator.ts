@@ -26,7 +26,7 @@ type BufferLine = NonNullable<ReturnType<Terminal['buffer']['active']['getLine']
 
 // Frame and prompt glyphs agents draw in grey (Claude's composer rules, and
 // its `❯` while it works) are structure, not placeholder text.
-const STRUCTURAL_GLYPH = /^[─-╿❯›>▌]$/u;
+const STRUCTURAL_GLYPH = /^[─-╿❯›»>▌]$/u;
 
 /**
  * A cell agent TUIs draw as placeholder or suggestion text rather than input:

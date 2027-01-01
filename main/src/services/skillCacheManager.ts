@@ -964,7 +964,7 @@ def agent_text(screen):
     lines = []
     for line in text.splitlines():
         stripped = line.strip()
-        if stripped.startswith((">", "›", "❯")) or "composer.hasUndeliveredText" in stripped:
+        if stripped.startswith((">", "›", "»", "❯")) or "composer.hasUndeliveredText" in stripped:
             continue
         lines.append(line)
     return "\\n".join(lines)

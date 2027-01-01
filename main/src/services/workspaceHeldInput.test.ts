@@ -18,6 +18,9 @@ async function emulatedScreen(rows: string[]): Promise<WorkspaceHeldInputScreen>
 
 const claudeScreen = (composer: string) => emulatedScreen(['✻ Done', rule, `❯ ${composer}`, rule, '  ? for shortcuts']);
 const codexScreen = (composer: string) => emulatedScreen(['>_ OpenAI Codex (v0.157.1)', '', `› ${composer}`, '', '  gpt-5 high']);
+const framedCodexScreen = (composer: string) => emulatedScreen([
+  '>_ OpenAI Codex (v0.177.0)', '', rule, `» ${composer}`, rule, '  GPT-6.3-Astra low · ~/repo', '  ? for shortcuts',
+]);
 
 describe('extractWorkspaceHeldInput', () => {
   it.each([
@@ -37,6 +40,20 @@ describe('extractWorkspaceHeldInput', () => {
   ])('returns text typed into the %s composer', async (agentType, screen) => {
     expect(extractWorkspaceHeldInput(agentType, await screen('ship it'))).toBe('ship it');
     expect(extractWorkspaceHeldInput(agentType, await screen(`ship it ${DIM('and more')}`))).toBe('ship it');
+  });
+
+  it('reads a held draft in the updated framed » Codex composer', async () => {
+    expect(extractWorkspaceHeldInput('codex', await framedCodexScreen('Continue the existing task'))).toBe('Continue the existing task');
+    expect(extractWorkspaceHeldInput('codex', await framedCodexScreen('Ask Codex to do anything'))).toBeUndefined();
+    expect(extractWorkspaceHeldInput('codex', await framedCodexScreen(''))).toBeUndefined();
+  });
+
+  it('keeps a grey » prompt glyph as structure in the typed layer', async () => {
+    const screen = await emulatedScreen([
+      '>_ OpenAI Codex (v0.177.0)', '', rule, `${GREY_246('»')} Continue the existing task`, rule, '  GPT-6.3-Astra low · ~/repo',
+    ]);
+    expect(screen.typedText).toContain('» Continue the existing task');
+    expect(extractWorkspaceHeldInput('codex', screen)).toBe('Continue the existing task');
   });
 
   it('reads the Claude composer box of a wrapper whose agent type is not known yet', async () => {

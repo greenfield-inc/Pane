@@ -4163,6 +4163,41 @@ describe('runpane IPC handlers', () => {
     });
   });
 
+  it('stages and submits text in the updated framed Codex » composer', async () => {
+    vi.useFakeTimers();
+    const frame = (content: string) => `${'─'.repeat(47)}\n» ${content}\n${'─'.repeat(47)}\n  GPT-6.3-Astra low · ~/repo\n  ? for shortcuts`;
+    vi.mocked(terminalPanelManager.getTerminalSnapshot)
+      .mockReturnValueOnce(terminalSnapshot(frame('Ask Codex to do anything'), 'idle'))
+      .mockReturnValueOnce(terminalSnapshot(frame('Continue the existing task'), 'idle'))
+      .mockReturnValueOnce(terminalSnapshot('Working\n', 'active'));
+    const registry = createRegistry();
+
+    const pendingResult = registry.invoke('runpane:panels:submit', [{
+      panelId: terminalPanel.id,
+      input: 'Continue the existing task\n',
+    }]);
+
+    await vi.advanceTimersByTimeAsync(600);
+    const result = await pendingResult;
+
+    expect(terminalPanelManager.writeToTerminal).toHaveBeenNthCalledWith(
+      1,
+      terminalPanel.id,
+      'Continue the existing task',
+    );
+    expect(terminalPanelManager.writeToTerminal).toHaveBeenNthCalledWith(
+      2,
+      terminalPanel.id,
+      '\r',
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      panelId: terminalPanel.id,
+      sequenceName: 'enter-cr',
+      verifiedSubmitted: true,
+    });
+  });
+
   it('stages and queues text while Codex is working', async () => {
     vi.useFakeTimers();
     vi.mocked(terminalPanelManager.getTerminalSnapshot)
@@ -4681,7 +4716,11 @@ describe('runpane IPC handlers', () => {
     const codexDaemonMenu = ['  Background server has incompatible feature settings', '  Restart may interrupt active or queued work.', '', '  1. Run without daemon this time', '  2. Restart with these settings', '› 3. Cancel'].join('\n');
 
     it.each([
-      ['codex', 'approval', codexApproval], ['codex', 'start-up menu', codexDaemonMenu], ['claude', 'approval', claudeApproval],
+      ['codex', 'approval', codexApproval],
+      ['codex', 'approval with »', codexApproval.replaceAll('›', '»')],
+      ['codex', 'start-up menu', codexDaemonMenu],
+      ['codex', 'start-up menu with »', codexDaemonMenu.replaceAll('›', '»')],
+      ['claude', 'approval', claudeApproval],
     ] as const)('types nothing into %s\'s %s, presses no Enter there, and says why', async (agent, _question, screen) => {
       vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(terminalSnapshot(screen, 'active', agent));
       const result = await createRegistry().invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'stop' }]);
@@ -4707,6 +4746,26 @@ describe('runpane IPC handlers', () => {
     it('sends a message past Codex\'s security banner, but none whose first digit would choose there', async () => {
       const banner = (held: string) => ['  Set up security for Daybreak mode', '', '› 1. Set up security', '', '  Press a number to choose · esc to dismiss · type to continue', '', `› ${held}`, '', '  GPT-6-Astra medium · ~/repo'].join('\n');
       const draw = (written: readonly string[]) => terminalSnapshot(banner(written.length === 1 ? 'fix the tests' : 'Ask Codex to do anything'), 'idle', 'codex');
+
+      const digit = await submitText('2 tests fail, fix them', draw);
+      expect(digit.written).toEqual([]);
+      expect(digit.result).toMatchObject({ ok: false, inputBytes: 0, blocked: { kind: 'agent-prompt' } });
+      expect((await submitText('fix the tests', draw)).written).toEqual(['fix the tests', '\r']);
+    });
+
+    it('treats a » security selector as a question for leading digits', async () => {
+      const banner = (held: string) => [
+        '  Set up security for Daybreak mode', '',
+        '» 1. Set up security', '',
+        '  Press a number to choose · esc to dismiss · type to continue', '',
+        `» ${held}`, '',
+        '  GPT-6.3-Astra medium · ~/repo',
+      ].join('\n');
+      const draw = (written: readonly string[]) => terminalSnapshot(
+        banner(written.length === 1 ? 'fix the tests' : 'Ask Codex to do anything'),
+        'idle',
+        'codex',
+      );
 
       const digit = await submitText('2 tests fail, fix them', draw);
       expect(digit.written).toEqual([]);
@@ -4845,8 +4904,13 @@ describe('runpane IPC handlers', () => {
       expect(result).toMatchObject({ ok: true, delivery: open ? { state: 'unknown', message: expect.stringContaining('A question is still open') } : undefined });
     });
 
-    it('confirms with Enter where the key moved the marker', async () => {
-      const { typed } = await pressKey(codexApproval.replace('› 1.', '  1.').replace('  3.', '› 3.'));
+    it.each(['›', '»'])('confirms with Enter where the key moved the %s marker', async (marker) => {
+      const menu = codexApproval.replaceAll('›', marker);
+      const after = menu.replace(`${marker} 1.`, '  1.').replace('  3.', `${marker} 3.`);
+      const { typed } = await sendFromAgent(
+        written => (written.length > 0 ? after : menu),
+        { input: '3' },
+      );
 
       expect(typed).toEqual(['3', '\r']);
     });
@@ -5914,6 +5978,8 @@ describe('runpane IPC handlers', () => {
   it.each([
     ['claude', 'Quick safety check\nDo you trust this folder?\n❯ 1. Yes, I trust this folder\n  2. No, exit', '1'],
     ['codex', 'Cannot use the background server\n  1. Retry\n› 2. Run without daemon this time\n  3. Exit', '2'],
+    ['codex', 'Cannot use the background server\n  1. Retry\n» 2. Run without daemon this time\n  3. Exit', '2'],
+    ['codex', 'Folder access\nTrust this folder?\n» 1. Trust and continue\n  2. Quit', '1'],
   ] as const)('identifies %s first-run choices from the live screen', async (agent, text, key) => {
     vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(terminalSnapshot(text, 'idle', agent));
     expect(await createRegistry().invoke('runpane:panels:wait', [{ panelId: terminalPanel.id, timeoutMs: 10 }]))
@@ -5923,7 +5989,7 @@ describe('runpane IPC handlers', () => {
       } });
   });
 
-  it('reports Codex\'s security setup banner even with its composer drawn below it', async () => {
+  it.each(['›', '»'])('reports Codex\'s security setup banner with a %s selector even with its composer below', async (marker) => {
     // Captured live from Codex 0.160.1 on 2026-10-14.
     const text = [
       '  >_ OpenAI Codex (v0.160.1)',
@@ -5934,12 +6000,12 @@ describe('runpane IPC handlers', () => {
       '  Set up Advanced Account Security with a hardware security key. You can keep',
       '  using Codex while you finish setup.',
       '',
-      '› 1. Set up security',
+      `${marker} 1. Set up security`,
       '',
       '  Press a number to choose · esc to dismiss · type to continue',
       '',
       '',
-      '› Ask Codex to do anything',
+      `${marker} Ask Codex to do anything`,
       '',
       '  GPT-6-Astra medium · ~/repo-j/worktrees/jt',
       '  ? for shortcuts                                     ⚠ 2 warnings · f2 to view',

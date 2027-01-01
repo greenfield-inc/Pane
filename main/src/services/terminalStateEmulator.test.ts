@@ -147,6 +147,16 @@ describe('TerminalStateEmulator', () => {
     });
   });
 
+  it('keeps a grey Codex » prompt glyph as structure, not ghost text', async () => {
+    const emulator = new TerminalStateEmulator(60, 4);
+    emulator.write('\x1b[38;2;153;153;153m»\x1b[39m \x1b[38;2;153;153;153mAsk Codex to do anything\x1b[39m');
+    await emulator.waitForIdle();
+
+    expect(emulator.getScreenText({ cells: 'typed' })).toBe('»');
+    expect(emulator.getScreenText({ cells: 'ghost' })).toBe('  Ask Codex to do anything');
+    emulator.dispose();
+  });
+
   it('restores the normal screen after leaving the alternate buffer', async () => {
     const emulator = new TerminalStateEmulator(20, 5);
 
