@@ -583,6 +583,7 @@ export async function invokeDaemon<T>(
   }
   const appDirectory = resolvePaneDirectory(options.paneDir);
   const endpoint = getPaneDaemonEndpoint(appDirectory);
+  refuseForeignSocket(endpoint);
   const caller = daemonCaller();
   const request: PaneDaemonRequestFrame = {
     type: 'request',
@@ -682,6 +683,25 @@ export async function invokeDaemon<T>(
       }
     });
   });
+}
+
+/** /tmp is shared, so the socket's folder can belong to another user. What listens there is then not this user's Pane. */
+function refuseForeignSocket({ transport, path: socketPath }: PaneDaemonEndpoint): void {
+  if (transport !== 'unix') return;
+  const folder = path.dirname(socketPath);
+  let owner: number;
+  try {
+    owner = fs.lstatSync(folder).uid;
+  } catch {
+    return; // Not there, or a sandbox hides it: connecting explains that.
+  }
+  if (owner === process.getuid?.()) return;
+  throw new PaneDaemonClientError(
+    `${folder} belongs to another user of this computer, so runpane did not connect. Nothing was sent.`,
+    'ERR_RUNPANE_DAEMON_FOREIGN_SOCKET',
+    true,
+    `Ask an administrator to delete ${folder}, then restart Pane.`,
+  );
 }
 
 function resolveAppDirectory(appDirectory: string, platform: NodeJS.Platform): string {

@@ -738,7 +738,7 @@ jobs:
         PYTHONPATH: packages/runpane-py/src
         PANE_DISABLE_TAILSCALE: '1'
       run: |
-        node --test packages/runpane/tests/socketAccess.test.ts
+        node --test packages/runpane/tests/socketAccess.test.ts packages/runpane/tests/socketOwner.test.ts
         "${PYTHON:-python}" -m unittest discover -s packages/runpane-py/tests
 
     # Packing runs runpane's prepack, which rebuilds dist/.
