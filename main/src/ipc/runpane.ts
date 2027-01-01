@@ -40,6 +40,7 @@ import { teammateSecretRefusal } from '../../../shared/types/paneSecrets';
 import { checkUnlessHung } from '../utils/hungPath';
 import { PathResolver, ProjectEnvironment, expandUserRepoPath } from '../utils/pathResolver';
 import { commandEndReason } from '../../../shared/utils/terminalCommand';
+import { findSessionByWorktreeIdentity, pathsHaveSameIdentity, resolvePathIdentity } from '../utils/worktreeIdentity';
 import { sanitizeTerminalOutput } from '../utils/terminalOutputSanitizer';
 import { mapWithConcurrency } from '../utils/concurrency';
 import {
@@ -106,7 +107,7 @@ import type { ArchiveProgressManager } from '../services/archiveProgressManager'
 import type { ArchiveProgressTask } from '../../../shared/types/archiveProgress';
 import { classifyWorktree } from '../services/worktreeTrash';
 import { CommandRunner } from '../utils/commandRunner';
-import type { Project } from '../database/models';
+import type { Project, Session as DatabaseSession } from '../database/models';
 import type { Session, SessionOutput } from '../types/session';
 import { sessionMovingError } from '../../../shared/types/sessionMove';
 import { commandOf, pausedMarkOf, type TerminalPausedMark, type BrowserPanelState, type CreatePanelRequest, type EditorPanelState, type PanelOpener, type TerminalAgentReport, type TerminalExpectedReport, type TerminalPanelState, type ToolPanel, type ToolPanelMetadata } from '../../../shared/types/panels';
@@ -1277,12 +1278,14 @@ export function registerRunpaneHandlers(
           storedWorktreePath = validatedPath.storagePath;
           await services.archiveCleanupManager?.assertPathAvailable(validatedPath.pathResolver.toFileSystem(storedWorktreePath));
           const existing = findSessionByWorktreeIdentity(
-            databaseService.getAllSessionsIncludingArchived({ includeHidden: true }),
+            databaseService.getAllSessionsIncludingArchived({ includeHidden: true }).filter(holdsWorktreePath),
             validatedPath.identityPath,
             validatedPath.pathResolver,
           );
           if (existing) {
-            throw new Error(`Worktree path is already registered by pane "${existing.name}" (${existing.id})`);
+            throw new Error(existing.archived
+              ? `Worktree path belongs to archived pane "${existing.name}" (${existing.id}), which removes this folder if it is permanently deleted. Restore that pane under Archived Panes in Pane to work here again`
+              : `Worktree path is already used by active pane "${existing.name}" (${existing.id}). Add a tab to it with \`runpane panels create --pane ${existing.id}\`, or archive it first`);
           }
           const tool = resolveToolSpec(item.tool, new PathResolver(repo).environment);
           assertResumableTool(tool, item.resume);
@@ -6260,30 +6263,9 @@ async function resolveGitCommonDirectory(
   return resolvePathIdentity(storedCommon, pathResolver);
 }
 
-function resolvePathIdentity(storedPath: string, pathResolver: PathResolver): string {
-  return fs.realpathSync.native(pathResolver.toFileSystem(storedPath));
-}
-
-function pathsHaveSameIdentity(left: string, right: string): boolean {
-  const normalize = (value: string): string => {
-    const normalized = path.normalize(value).replace(/[\\/]+$/u, '');
-    return process.platform === 'win32' ? normalized.toLocaleLowerCase('en-US') : normalized;
-  };
-  return normalize(left) === normalize(right);
-}
-
-function findSessionByWorktreeIdentity<T extends { worktree_path: string }>(
-  sessions: readonly T[],
-  identityPath: string,
-  pathResolver: PathResolver,
-): T | undefined {
-  return sessions.find(session => {
-    try {
-      return pathsHaveSameIdentity(resolvePathIdentity(session.worktree_path, pathResolver), identityPath);
-    } catch {
-      return false;
-    }
-  });
+/** Active Panes hold their folder; an archived one only when permanently deleting it would remove the folder. */
+function holdsWorktreePath(session: DatabaseSession): boolean {
+  return !session.archived || ownsRemovableWorktree(session);
 }
 
 function resolveOrCreateAdoptFolder(
@@ -8382,7 +8364,7 @@ function createFailureItem(
   // Claim "no Pane" only when that is established: a creation that outlasts the wait goes on (createLateItem).
   const message = sessionId
     ? keptArchived
-      ? `Could not create ${label}: ${reason}. Pane ${sessionId} was created, then archived to roll back, but could not be deleted, so it still holds this worktree. Open it under Archived Panes in Pane to restore or delete it before retrying.`
+      ? `Could not create ${label}: ${reason}. Pane ${sessionId} was created, then archived to roll back, but could not be deleted. It does not keep you from retrying; delete it under Archived Panes in Pane when convenient.`
       : `Could not create ${label}: ${reason}. Pane ${sessionId} was created before the failure and was kept. Check it with \`runpane panes list --json\` before retrying, so you do not create a duplicate.`
     : `Could not create ${label}: ${reason}. No Pane was created.`;
   return {

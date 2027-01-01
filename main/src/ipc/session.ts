@@ -15,6 +15,7 @@ import { branchExists, forgetCheckout, keptCommitLoss, rememberCheckout, remembe
 import { workOnlyHere } from '../services/gitPlumbingCommands';
 import { ARCHIVE_WOULD_LOSE_WORK } from '../../../shared/constants/archiveCheck';
 import { ownsRemovableWorktree } from '../utils/owns-removable-worktree';
+import { findSessionByWorktreeIdentity, resolvePathIdentity } from '../utils/worktreeIdentity';
 import * as path from 'path';
 import * as fs from 'fs/promises';
 import { existsSync } from 'fs';
@@ -169,6 +170,36 @@ export function registerSessionHandlers(
   /** Gone for good, once the delete committed: its <pane-dir>/scratch folder goes at the next expiry pass. */
   const markScratchGone = (sessionId: string): Promise<void> => markScratchArchived(sessionId, new Date(0))
     .catch(error => console.warn(`[Session IPC] could not mark ${sessionId}'s scratch for deletion:`, error));
+
+  /** An archived Pane can't come back onto a folder another active Pane now works in, such as one adopted since. */
+  const activePaneHoldingPath = (dbSession: DatabaseSession): PaneError | undefined => {
+    if (!dbSession.project_id || !dbSession.worktree_path) {
+      return undefined;
+    }
+    const pathResolver = sessionManager.getProjectContextByProjectId(dbSession.project_id)?.pathResolver;
+    if (!pathResolver) {
+      return undefined;
+    }
+    let identityPath: string;
+    try {
+      identityPath = resolvePathIdentity(dbSession.worktree_path, pathResolver);
+    } catch {
+      return undefined;
+    }
+    const holder = findSessionByWorktreeIdentity(
+      databaseService.getAllSessions(undefined, { includeHidden: true }).filter(session => session.id !== dbSession.id),
+      identityPath,
+      pathResolver,
+    );
+    if (!holder) {
+      return undefined;
+    }
+    return new PaneError(
+      'ERR_PANE_RESTORE_PATH_IN_USE',
+      `The Pane wasn't restored: active Pane "${holder.name}" (${holder.id}) now works in its folder ${dbSession.worktree_path}.`,
+      `Archive "${holder.name}" first, or keep working in it.`,
+    );
+  };
 
   const cleanupPermanentDeleteFiles = async (dbSession: DatabaseSession) => {
     const sessionId = dbSession.id;
@@ -1750,6 +1781,10 @@ export function registerSessionHandlers(
       const dbSession = databaseService.getSession(sessionId);
       if (!dbSession || !dbSession.archived) {
         return { success: false, error: 'Session not found or already active' };
+      }
+      const pathHolder = activePaneHoldingPath(dbSession);
+      if (pathHolder) {
+        return { success: false, error: paneErrorText(pathHolder) };
       }
 
       // Archiving removes the worktree directory on disk (see the archive

@@ -815,7 +815,49 @@ describe('runpane IPC handlers', () => {
       ]);
       const duplicate = await createRegistry(duplicateServices)
         .invoke('runpane:panes:adopt', [baseRequest]);
-      expect(duplicate).toMatchObject({ ok: false, items: [{ error: { message: expect.stringContaining('already registered') } }] });
+      expect(duplicate).toMatchObject({ ok: false, items: [{ error: { message: expect.stringContaining(
+        'already used by active pane "Existing" (existing). Add a tab to it with `runpane panels create --pane existing`, or archive it first',
+      ) } }] });
+    });
+
+    it('adopts a folder an archived pane adopted earlier, as deleting that pane leaves the folder', async () => {
+      const repoPath = createTempGitRepo('archived-adopted-repo');
+      execFileSync('git', ['commit', '--allow-empty', '-m', 'init'], { cwd: repoPath, stdio: 'ignore' });
+      const services = adoptionServices(repoPath, repoPath);
+      vi.mocked(services.databaseService.getAllSessionsIncludingArchived).mockReturnValue([
+        // SAFETY: This minimal persisted-session fixture supplies the fields used by duplicate validation.
+        { id: 'archived', name: 'Archived', worktree_name: 'web', worktree_path: repoPath, project_id: project.id, archived: true, worktree_ownership: 'external' } as never,
+      ]);
+
+      const result = await createRegistry(services).invoke('runpane:panes:adopt', [{
+        repo: { id: project.id },
+        panes: [{ path: repoPath, name: 'Main checkout', tool: { command: 'bash' } }],
+        dryRun: true,
+      }]);
+
+      expect(result).toMatchObject({ ok: true, items: [{ ok: true, name: 'Main checkout' }] });
+    });
+
+    it('refuses a folder an archived pane still owns, as deleting that pane would remove it', async () => {
+      const repoPath = createTempGitRepo('archived-owner-repo');
+      execFileSync('git', ['commit', '--allow-empty', '-m', 'init'], { cwd: repoPath, stdio: 'ignore' });
+      const worktreePath = path.join(path.dirname(repoPath), 'archived-owner-worktree');
+      execFileSync('git', ['worktree', 'add', '-b', 'archived-owner', worktreePath], { cwd: repoPath, stdio: 'ignore' });
+      const services = adoptionServices(repoPath, worktreePath);
+      vi.mocked(services.databaseService.getAllSessionsIncludingArchived).mockReturnValue([
+        // SAFETY: This minimal persisted-session fixture supplies the fields used by duplicate validation.
+        { id: 'owner', name: 'Owner', worktree_name: 'archived-owner', worktree_path: worktreePath, project_id: project.id, archived: true, worktree_ownership: 'pane' } as never,
+      ]);
+
+      const result = await createRegistry(services).invoke('runpane:panes:adopt', [{
+        repo: { id: project.id },
+        panes: [{ path: worktreePath, name: 'Again', tool: { command: 'bash' } }],
+        dryRun: true,
+      }]);
+
+      expect(result).toMatchObject({ ok: false, items: [{ error: { message: expect.stringContaining(
+        'belongs to archived pane "Owner" (owner), which removes this folder if it is permanently deleted. Restore that pane',
+      ) } }] });
     });
 
     it.each([false, true])('adopts a pane with stored identity and launch=%s', async (launch) => {
@@ -1473,7 +1515,7 @@ describe('runpane IPC handlers', () => {
       }]);
 
       expect(result).toMatchObject({ ok: false, items: [{ ok: false, sessionId: session.id, error: {
-        message: `Could not create Pane "Adopted": PTY failed. Pane ${session.id} was created, then archived to roll back, but could not be deleted, so it still holds this worktree. Open it under Archived Panes in Pane to restore or delete it before retrying.`,
+        message: `Could not create Pane "Adopted": PTY failed. Pane ${session.id} was created, then archived to roll back, but could not be deleted. It does not keep you from retrying; delete it under Archived Panes in Pane when convenient.`,
       } }] });
     });
   });
