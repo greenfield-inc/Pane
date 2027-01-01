@@ -6,7 +6,7 @@ import { mergeText } from '../../../../shared/utils/mergeText';
 import type { KeptVersion, TextReadResult, TextWriteRequest, TextWriteResult } from '../../../../shared/types/textFile';
 import type { FileVersions } from '../../database/fileVersions';
 import { isBinaryFile } from '../../utils/binaryFile';
-import { PathResolver } from '../../utils/pathResolver';
+import { follow, PathResolver } from '../../utils/pathResolver';
 import { codeOf, createFile, FileChangedError, swapFile } from './swapFile';
 import { withEndingsOf, toLf } from '../../../../shared/utils/lineEndings';
 
@@ -388,18 +388,8 @@ const keyOf = ({ sessionId, filePath }: TextFileRef) => `${sessionId}\0${filePat
 /** The file a path in a worktree leads to, there or not; never one outside the worktree. */
 async function locate({ root, filePath }: TextFileRef): Promise<string> {
   const target = await follow(path.join(root, filePath));
-  if (!await new PathResolver({ path: root }).isWithin(await follow(root), target)) throw new PaneError('ERR_FILE_OUTSIDE_WORKTREE', `${filePath} leads outside the worktree.`);
+  if (!await new PathResolver({ path: root }).isWithin(root, target)) throw new PaneError('ERR_FILE_OUTSIDE_WORKTREE', `${filePath} leads outside the worktree.`);
   return target;
-}
-
-/** `realpath`, also for a file or folder that isn't there yet. */
-async function follow(name: string, links = 40): Promise<string> {
-  const real = await fs.promises.realpath(name).catch(() => null);
-  const folder = path.dirname(name);
-  if (real !== null || folder === name) return real ?? name;
-  const link = links > 0 ? await fs.promises.readlink(name).catch(() => null) : null;
-  const parent = await follow(folder, links);
-  return link === null ? path.join(parent, path.basename(name)) : follow(path.resolve(parent, link), links - 1);
 }
 
 /** Merges another program's change into the person's. Where both changed the same words, the file gets the person's. */

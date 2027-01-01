@@ -13,7 +13,7 @@ let directory: string;
 let registry: PaneCommandRegistry;
 
 beforeEach(async () => {
-  directory = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-session-files-'));
+  directory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pane-session-files-')));
   registry = new PaneCommandRegistry();
   const db = new Database(':memory:');
   ensureFileVersionsSchema(db);
@@ -116,4 +116,37 @@ it('rejects incomplete UTF-8 at an exact 8 KiB EOF on both read and write', asyn
   await expect(registry.invoke('file:read', [request])).resolves.toMatchObject({ success: false, binary: true });
   await expect(registry.invoke('file:write', [{ ...request, content: bytes.toString('utf8') }])).resolves.toMatchObject({ success: false });
   expect(await fs.readFile(path.join(directory, filePath))).toEqual(bytes);
+});
+
+describe('saving an uploaded file through links', () => {
+  const sessionId = '__pane_chat_session__';
+  const contentBase64 = Buffer.from('Picture').toString('base64');
+  let outside: string;
+  beforeEach(async () => { outside = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-session-outside-')); });
+  afterEach(async () => { await fs.rm(outside, { recursive: true, force: true }); });
+
+  it.skipIf(process.platform === 'win32')('refuses a link to a file outside the worktree that is not there yet', async () => {
+    await fs.symlink(path.join(outside, 'new.png'), path.join(directory, 'picture.png'));
+    await fs.writeFile(path.join(directory, 'taken.png'), 'Taken');
+    await fs.symlink(path.join(outside, 'new.png'), path.join(directory, 'taken (1).png'));
+    for (const fileName of ['picture.png', 'taken.png']) {
+      await expect(registry.invoke('file:write-binary', [{ sessionId, fileName, contentBase64 }])).resolves.toMatchObject({ success: false });
+    }
+    expect(await fs.readdir(outside)).toEqual([]);
+  });
+
+  it('refuses new folders below a folder linked outside the worktree', async () => {
+    await fs.symlink(outside, path.join(directory, 'linked'), 'junction');
+    await expect(registry.invoke('file:write-binary', [{ sessionId, targetDir: 'linked/new/deeper', fileName: 'picture.png', contentBase64 }])).resolves.toMatchObject({ success: false });
+    expect(await fs.readdir(outside)).toEqual([]);
+  });
+
+  it.skipIf(process.platform === 'win32')('saves through a link that stays inside the worktree', async () => {
+    await fs.mkdir(path.join(directory, 'assets'));
+    await fs.symlink('assets/new.png', path.join(directory, 'picture.png'));
+    await expect(registry.invoke('file:write-binary', [{ sessionId, fileName: 'picture.png', contentBase64 }])).resolves.toMatchObject({ success: true });
+    await expect(registry.invoke('file:write-binary', [{ sessionId, targetDir: 'assets/new/deeper', fileName: 'picture.png', contentBase64 }])).resolves.toMatchObject({ success: true });
+    expect(await fs.readFile(path.join(directory, 'assets/new.png'), 'utf8')).toBe('Picture');
+    expect(await fs.readFile(path.join(directory, 'assets/new/deeper/picture.png'), 'utf8')).toBe('Picture');
+  });
 });
