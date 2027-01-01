@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as claudeCodeTest from '../../../utils/claudeCodeTest';
@@ -8,7 +8,7 @@ import { SessionManager } from '../../sessionManager';
 import { getAppDirectory } from '../../../utils/appDirectory';
 import { ClaudeCodeManager } from './claudeCodeManager';
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 it('starts Claude in Approve mode with Pane\'s approval script', async () => {
   vi.spyOn(claudeCodeTest, 'testClaudeCodeInDirectory').mockResolvedValue({ success: true });
@@ -91,4 +91,49 @@ it('refuses to start Claude in Approve mode when approvals are unavailable, and 
 
   await expect(manager.startSession('approve-example', repo, 'Review', 'ignore')).rejects.toMatchObject({ code: 'CLAUDE_NOT_AVAILABLE' });
   expect(output.mock.calls[0][0].data.claude_command).toContain('--dangerously-skip-permissions');
+});
+
+// Windows has no owner-only mode bits to check.
+it.skipIf(process.platform === 'win32').each([
+  ['approve', 'pane-mcp'],
+  ['ignore', 'pane-base-mcp'],
+] as const)('keeps Claude\'s MCP settings readable only by their owner in %s mode', async (mode, prefix) => {
+  vi.spyOn(claudeCodeTest, 'testClaudeCodeInDirectory').mockResolvedValue({ success: true });
+  vi.spyOn(claudeCodeTest, 'testClaudeCodeAvailability').mockResolvedValue({ available: false, error: 'offline' });
+  const id = `private-${mode}`;
+  const home = join(getAppDirectory(), `${id}-home`);
+  const repo = join(home, 'repo');
+  mkdirSync(repo, { recursive: true });
+  vi.stubEnv('HOME', home);
+  const docs = { command: 'docs-server', env: { DOCS_TOKEN: 'example' } };
+  writeFileSync(join(home, '.claude.json'), JSON.stringify({ mcpServers: { docs } }));
+  const project = databaseService.createProject(id, repo);
+  databaseService.createSession({
+    id, project_id: project.id, name: id, initial_prompt: '', worktree_name: id, worktree_path: repo,
+  });
+  const manager = new ClaudeCodeManager(new SessionManager(databaseService), undefined, undefined, 'socket');
+  manager.on('error', () => {});
+  const script = join(__dirname, '../../mcpPermissionBridge.js');
+  writeFileSync(script, '');
+  const start = () => expect(manager.startSession(id, repo, 'Review', mode)).rejects.toMatchObject({ code: 'CLAUDE_NOT_AVAILABLE' });
+  const file = join(getAppDirectory(), `${prefix}-${id}.json`);
+  try {
+    await start();
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+
+    // An earlier version left a file others can read, and one of them still has it open.
+    writeFileSync(file, 'old');
+    chmodSync(file, 0o644);
+    const openedBefore = openSync(file, 'r');
+    try {
+      await start();
+      expect(readFileSync(openedBefore, 'utf8')).toBe('old');
+    } finally {
+      closeSync(openedBefore);
+    }
+  } finally {
+    rmSync(script);
+  }
+  expect(statSync(file).mode & 0o777).toBe(0o600);
+  expect(JSON.parse(readFileSync(file, 'utf8')).mcpServers.docs).toEqual(docs);
 });
