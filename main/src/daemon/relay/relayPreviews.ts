@@ -85,7 +85,8 @@ export class RelayPreviews {
     const name = id && domain ? parseComputerName(host, id, domain) : null;
     if (!name || name.kind === 'server') return forbidden;
     this.prune();
-    const url = new URL(request.url ?? '/', `https://${host}`);
+    const url = URL.parse(request.url ?? '/', `https://${host}`);
+    if (!url) return { kind: 'refused', status: 400, body: 'Bad request' };
     const ticket = url.searchParams.get(TICKET_PARAM);
     // Deleting re-encodes the whole query, so only an address that carries a ticket is rewritten.
     if (ticket !== null) url.searchParams.delete(TICKET_PARAM);

@@ -225,6 +225,23 @@ describe('previews under the computer’s names', () => {
     expect(status).toBe(403);
   });
 
+  it('answers an address it cannot read with 400, for a page and a WebSocket, and keeps serving', async () => {
+    const { previews, proxyPort, devPort } = await setup();
+    const address = new URL(previews.address({ port: devPort }, 'phone-1'));
+    const cookie = await redeem(proxyPort, address);
+    const upgrade = { connection: 'Upgrade', upgrade: 'websocket' };
+    for (const headers of [{}, upgrade]) {
+      const status = await new Promise<number>((resolve, reject) => {
+        http.get({ host: '127.0.0.1', port: proxyPort, path: '//', headers: { host: address.hostname, cookie, ...headers } }, (response) => {
+          response.resume();
+          resolve(response.statusCode ?? 0);
+        }).on('error', reject);
+      });
+      expect(status).toBe(400);
+    }
+    expect(await get(proxyPort, address.hostname, '/', cookie)).toMatchObject({ status: 200, body: 'vite /' });
+  });
+
   it('cuts a removed phone’s previews', async () => {
     const { previews, proxyPort, devPort, active } = await setup();
     const address = new URL(previews.address({ port: devPort }, 'phone-1'));
