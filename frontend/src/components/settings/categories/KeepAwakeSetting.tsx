@@ -1,4 +1,5 @@
-import { useId, useState } from 'react';
+import { SettingsHost } from '../settingsHost';
+import { useContext, useId, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { SaveState, SettingRow } from '../SettingRow';
 import { ImmediateCheckbox, ImmediateToggle } from '../SettingsControls';
@@ -15,6 +16,8 @@ const MASTER_LABEL = 'Keep awake while sessions are active';
  */
 export function KeepAwakeSetting({ persistence }: { persistence: SettingsPersistence }) {
   const config = persistence.config!;
+  const host = useContext(SettingsHost);
+  const windows = host ? host.os === 'Windows' : isWindows();
   const enabled = config.keepAwakeWhileSessionsActive !== false;
   const [expanded, setExpanded] = useState(true);
   const optionsId = useId();
@@ -54,7 +57,7 @@ export function KeepAwakeSetting({ persistence }: { persistence: SettingsPersist
           <div>
             <ImmediateCheckbox
               label="While on battery"
-              description={isWindows()
+              description={windows
                 ? 'Keeps the screen on and stops auto-lock. Uses more battery.'
                 : 'Keeps the screen on. Uses more battery.'}
               value={config.keepAwakeOnBattery === true}
@@ -80,7 +83,9 @@ export function KeepAwakeSetting({ persistence }: { persistence: SettingsPersist
 
 /** Pane does not change what closing the lid does, so it says how to, for this OS only. */
 function LidHint() {
-  if (isWindows()) {
+  const host = useContext(SettingsHost);
+  if (host && !host.os) return <>Check the host's power settings to see what closing the lid does.</>;
+  if (host ? host.os === 'Windows' : isWindows()) {
     return (
       <>
         Closing the lid still puts your PC to sleep. To keep working with it closed, go
@@ -89,7 +94,7 @@ function LidHint() {
       </>
     );
   }
-  if (isMac()) {
+  if (host ? host.os === 'macOS' : isMac()) {
     return (
       <>
         Closing the lid still puts your Mac to sleep, unless it&apos;s plugged in and connected to an external

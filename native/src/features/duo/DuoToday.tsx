@@ -1,4 +1,3 @@
-import { LegendList } from '@legendapp/list/react-native';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import type { WaitingRow } from '@/features/allMachines/allMachinesList';
@@ -10,6 +9,7 @@ import { homeSessions, rowTime, type SessionRow } from '@/features/home/homeSess
 import { WorkingRing } from '@/features/home/SessionRows';
 import { useBoard } from '@/features/home/useBoard';
 import { useHomeFeeds } from '@/features/home/useHomeData';
+import { LegendList } from '@/features/layout/scrollBar';
 import { useOpenFromHome } from '@/features/layout/wideLayout';
 import { usePaneActions } from '@/features/panes/usePaneActions';
 import { useTheme } from '@/theme';

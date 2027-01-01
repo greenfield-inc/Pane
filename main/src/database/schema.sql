@@ -164,6 +164,7 @@ CREATE INDEX IF NOT EXISTS idx_usage_events_model_ts ON usage_events(model, time
 CREATE INDEX IF NOT EXISTS idx_usage_events_source ON usage_events(source_path);
 CREATE INDEX IF NOT EXISTS idx_session_outputs_session_id ON session_outputs(session_id);
 CREATE INDEX IF NOT EXISTS idx_session_outputs_timestamp ON session_outputs(timestamp);
+CREATE INDEX IF NOT EXISTS idx_session_outputs_session_time ON session_outputs(session_id, timestamp, id);
 CREATE INDEX IF NOT EXISTS idx_conversation_messages_session_id ON conversation_messages(session_id);
 CREATE INDEX IF NOT EXISTS idx_conversation_messages_timestamp ON conversation_messages(timestamp);
 CREATE INDEX IF NOT EXISTS idx_sessions_project_id ON sessions(project_id);

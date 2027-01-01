@@ -1,3 +1,4 @@
+import type { PermissionMode } from '../../../shared/types/config';
 import { getPaneEventSink, getRuntimeConfigManager } from '../core/runtime';
 import { SimpleQueue, type Job } from './simpleTaskQueue';
 import type { Session } from '../types/session';
@@ -47,7 +48,7 @@ interface CreateSessionJob {
   prompt: string;
   worktreeTemplate: string;
   index?: number;
-  permissionMode?: 'approve' | 'ignore';
+  permissionMode?: PermissionMode;
   projectId?: number;
   folderId?: string;
   isMainRepo?: boolean;
@@ -835,7 +836,7 @@ export class TaskQueue {
     prompt: string,
     worktreeTemplate: string,
     count: number,
-    permissionMode?: 'approve' | 'ignore',
+    permissionMode?: PermissionMode,
     projectId?: number,
     baseBranch?: string,
     toolType?: 'claude' | 'none',

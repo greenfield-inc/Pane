@@ -3,10 +3,16 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { promisify } from 'util';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { builtCommandThread } from '../test/builtCommandThread';
 import { CommandExecutor } from './commandExecutor';
 import { clearShellPathCache, warmShellPath } from './shellPath';
 import { windowsShellCommand } from './windowsProgram';
+
+// Real commands run on the thread the app uses.
+let thread: ReturnType<typeof builtCommandThread>;
+beforeAll(() => { if (process.platform === 'win32') thread = builtCommandThread(); });
+afterAll(async () => { if (process.platform === 'win32') await thread.stop(); });
 
 describe('CommandExecutor.execFileAsync', () => {
   it('builds one escaped bash command for the WSL branch, with variables in the environment only', async () => {
@@ -18,7 +24,7 @@ describe('CommandExecutor.execFileAsync', () => {
       ['diff', '$HOME', "quote'arg"],
       {
         cwd: '/repo with space',
-        env: { PANE_DIFF_TEST_ENV: 'value with space' },
+        env: { PANE_DIFF_TEST_ENV: 'value with space', GIT_COMMITTER_EMAIL: '' },
         silent: true,
       },
       { enabled: true, distribution: 'Ubuntu-Test', linuxPath: '/repo with space' },
@@ -69,7 +75,7 @@ describe('CommandExecutor.execFileAsync timeout', () => {
     const folder = mkdtempSync(join(tmpdir(), 'pane-exec-timeout-'));
     const marker = join(folder, 'still-running').replace(/\\/g, '/');
     try {
-      await expect(new CommandExecutor().execFileAsync(launcher, [
+      await expect(new CommandExecutor(thread.execute).execFileAsync(launcher, [
         '-c', `core.sshCommand=sleep 3 && touch '${marker}' #`, 'ls-remote', 'ssh://pane.invalid/remote.git',
       ], { cwd: folder, timeout: 1_000, silent: true })).rejects.toMatchObject({ killed: true });
 
@@ -121,7 +127,7 @@ describe.runIf(process.platform === 'win32')('CommandExecutor on Windows, with p
   }
 
   const planted = (project: string) => existsSync(join(project, 'PLANTED_RAN.txt'));
-  const executor = new CommandExecutor();
+  const executor = new CommandExecutor((...command) => thread.execute(...command));
 
   it('starts the real git and robocopy for a program and its arguments', async () => {
     const project = plantedProject();

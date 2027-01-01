@@ -32,7 +32,7 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-const env = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({ PATH: process.env.PATH, ...extra });
+const env = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({ PATH: process.env.PATH, SystemDrive: path.join(home, 'drive'), ...extra });
 // Generous, so a loaded CI machine doesn't spend the real 3 s budget; the budget has its own test.
 const budgetMs = 60_000;
 

@@ -133,7 +133,7 @@ export function SessionWorkingSpinner({ session, paneIds = [], className, decora
 export function SessionActivitySummary({ session, paneIds }: SessionActivityProps) {
   const blocked = useSessionBlockedPaneCount(paneIds);
   const { workingPanes } = useSessionActivity(session.id);
-  return <SessionActivityCount blocked={blocked} working={workingPanes} panes={paneIds.length} />;
+  return <SessionActivityCount blocked={blocked} working={workingPanes} panes={paneIds.length + session.associations.filter(member => member.machine).length} />;
 }
 
 /**

@@ -17,6 +17,31 @@ export function rollupAgentState(states: Array<AgentState | undefined>): AgentSt
   return sawIdle ? 'idle' : 'unknown';
 }
 
+interface AgentRollups {
+  owners: Record<string, string>;
+  bySession: ReadonlyMap<string, AgentState>;
+  blockedAgentCount: number;
+}
+
+// The status and ownership snapshots are immutable. Either one can change independently.
+const rollups = new WeakMap<Record<string, AgentState>, AgentRollups>();
+
+export function agentRollups(agentStatus: Record<string, AgentState>, owners: Record<string, string>): AgentRollups {
+  const cached = rollups.get(agentStatus);
+  if (cached?.owners === owners) return cached;
+  const bySession = new Map<string, AgentState>();
+  let blockedAgentCount = 0;
+  for (const panelId of Object.keys(agentStatus)) {
+    const state = agentStatus[panelId];
+    if (state === 'blocked') blockedAgentCount++;
+    const sessionId = owners[panelId];
+    bySession.set(sessionId, rollupAgentState([bySession.get(sessionId), state]));
+  }
+  const result = { owners, bySession, blockedAgentCount };
+  rollups.set(agentStatus, result);
+  return result;
+}
+
 /**
  * Roll up every tracked panel belonging to `sessionId` (matched via the sessionId
  * carried on each status event), independent of whether the session's panels are
@@ -27,11 +52,7 @@ export function rollupSessionAgentState(
   agentStatusSession: Record<string, string>,
   sessionId: string,
 ): AgentState {
-  const states: AgentState[] = [];
-  for (const panelId of Object.keys(agentStatus)) {
-    if (agentStatusSession[panelId] === sessionId) states.push(agentStatus[panelId]);
-  }
-  return rollupAgentState(states);
+  return agentRollups(agentStatus, agentStatusSession).bySession.get(sessionId) ?? 'unknown';
 }
 
 const DISPLAY_PRECEDENCE: readonly AgentDisplayStatus[] = ['blocked', 'working', 'done', 'idle'];

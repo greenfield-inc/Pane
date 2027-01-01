@@ -219,14 +219,9 @@ function LocalFileCard({ path, label, size, line }: { path: string; label: strin
   return <FileCard label={label} path={path} size={size} line={line}><OpenWithSystemButton path={path} /></FileCard>;
 }
 
-/**
- * A PDF on this computer, in Chromium's own viewer, streamed from `pane-media:` (as the file preview
- * embeds one). One the viewer can't show is a file card that opens with the system app.
- */
+/** A linked PDF uses the same viewer as a file tab and keeps its system app fallback. */
 function LocalPdf({ doc, label }: { doc: Extract<LinkedDocument, { kind: 'pdf' }> & { url: string }; label: string }) {
-  const [failed, setFailed] = useState(false);
   const card = <LocalFileCard path={doc.path} label={label} size={doc.size} line={`Pane can't show ${label} here. Open it with the system app.`} />;
-  if (failed) return card;
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="linked-pdf-doc">
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border-secondary px-3 text-[12.5px] text-text-tertiary">
@@ -236,7 +231,7 @@ function LocalPdf({ doc, label }: { doc: Extract<LinkedDocument, { kind: 'pdf' }
           Open with the system app <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>
-      <object data-find-empty="" data={doc.url} type="application/pdf" aria-label={label} onError={() => setFailed(true)} className="min-h-0 w-full flex-1">{card}</object>
+      <PdfDocument url={doc.url} label={label} fallback={card} />
     </div>
   );
 }

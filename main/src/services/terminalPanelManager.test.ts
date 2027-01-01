@@ -69,7 +69,7 @@ type TerminalUnderTest = {
   isVisible: boolean;
   isAlternateScreen: boolean;
   inSyncBlock: boolean;
-  agentType?: 'claude' | 'codex' | 'cursor' | 'opencode' | 'agy';
+  agentType?: 'claude' | 'codex' | 'cursor' | 'opencode' | 'agy' | 'pi';
   agentSessionScrapeBuffer: string;
   capturedAgentSessionId?: string;
   sessionIdLogFile?: string;
@@ -1101,6 +1101,9 @@ describe('TerminalPanelManager hidden output delivery', () => {
       // a Codex pane wait on a reply that never came.
       manager.setVisibility(terminal.panelId, true, tileViewer);
 
+      expect(manager.writeTerminalReply(terminal.panelId, 'y\r', tileViewer)).toEqual({ delivered: false });
+      expect(manager.writeTerminalReply(terminal.panelId, CURSOR_POSITION_REPORT + '\r', tileViewer)).toEqual({ delivered: false });
+      expect(terminal.pty.write).not.toHaveBeenCalled();
       expect(manager.writeTerminalReply(terminal.panelId, CURSOR_POSITION_REPORT, tileViewer))
         .toEqual({ delivered: true });
       expect(terminal.pty.write).toHaveBeenCalledWith(CURSOR_POSITION_REPORT);
@@ -2075,6 +2078,18 @@ describe('TerminalPanelManager hidden output delivery', () => {
     } finally { readable.mockRestore(); lookup.mockRestore(); }
   });
 
+  it.each(['claude --resume old', 'claude --session-id=mine', 'claude -c', 'agent-farm run team/lead'])(
+    'keeps the WSL Session launch when the command owns its conversation: %s', command => {
+      const manager = testAccess<LaunchCommandAccess>(new TerminalPanelManager());
+      const launch = manager.resolveCliLaunchCommand('lead', command, {
+        agentType: 'claude', orchestrationSessionId: 'session',
+        customResume: { mode: 'reported', initialTemplate: '{command}', resumeTemplate: '{command} --resume {sessionId}' },
+      }, 'bash', true);
+      expect(launch.commandToRun).toBe(command);
+      expect(launch.customState.agentSessionId).toBeUndefined();
+    },
+  );
+
   it('does not mistake a Codex option value for a subcommand on resume', () => {
     const manager = testAccess<LaunchCommandAccess>(new TerminalPanelManager());
     const command = 'codex -c model_instructions_file="/tmp/review.md"';
@@ -2086,9 +2101,50 @@ describe('TerminalPanelManager hidden output delivery', () => {
     const manager = testAccess<LaunchCommandAccess>(new TerminalPanelManager());
     const state: TerminalPanelState = { agentType: 'codex', orchestrationSessionId: 'session', orchestrationWorkspace: '/tmp/new session', agentSessionId: 'saved-thread' };
     expect(manager.resolveCliLaunchCommand('panel', 'codex --yolo', state).commandToRun)
-      .toBe(`codex --yolo resume "saved-thread" --cd '/tmp/new session'`);
+      .toBe(`codex -c project_doc_max_bytes=2147483647 --yolo resume "saved-thread" --cd '/tmp/new session'`);
     expect(manager.resolveCliLaunchCommand('panel', 'codex --cd /custom', state).commandToRun)
-      .toBe('codex --cd /custom resume "saved-thread"');
+      .toBe('codex -c project_doc_max_bytes=2147483647 --cd /custom resume "saved-thread"');
+  });
+
+  describe('has Codex read a Session\'s whole AGENTS.md, past its 32 KiB default', () => {
+    const limit = '-c project_doc_max_bytes=2147483647';
+    const lead: TerminalPanelState = { agentType: 'codex', orchestrationSessionId: 'session' };
+    const launch = (state: TerminalPanelState, command = 'codex --yolo', shell: string | undefined = undefined, isWSL = false) =>
+      testAccess<LaunchCommandAccess>(new TerminalPanelManager()).resolveCliLaunchCommand('panel', command, state, shell, isWSL).commandToRun;
+
+    it.each([['PowerShell', 'powershell', false], ['Git Bash', 'gitbash', false], ['WSL', 'bash', true]])('on a start and a resume (%s)', (_label, shell, isWSL) => {
+      expect(launch(lead, 'codex --yolo', shell, isWSL)).toBe(`codex ${limit} --yolo`);
+      expect(launch({ ...lead, agentSessionId: 'saved-thread' }, 'codex --yolo', shell, isWSL)).toBe(`codex ${limit} --yolo resume "saved-thread"`);
+    });
+
+    it('in a tab opened beside the Session\'s own agent, which names no Session itself', () => {
+      vi.mocked(panelManager.getPanel).mockReturnValue(testAccess<ToolPanel>({ id: 'panel', sessionId: '__orchestration_session_1___terminal__' }));
+      expect(launch({ agentType: 'codex' })).toBe(`codex ${limit} --yolo`);
+    });
+
+    it('through Agent Farm, by the agent its launch record names', () => {
+      const home = path.join(os.tmpdir(), `pane-launch-record-${process.pid}`);
+      // os.homedir() reads HOME on macOS and Linux and USERPROFILE on Windows.
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('USERPROFILE', home);
+      const records = path.join(home, '.local', 'state', 'agent-farm', 'launches');
+      mkdirSync(records, { recursive: true });
+      try {
+        const run = 'agent-farm run greenfield/orchestrator';
+        const resume = (harness: string) => {
+          writeFileSync(path.join(records, 'launch-1.json'), JSON.stringify({ profile: 'greenfield/orchestrator', harness }));
+          return launch({ ...lead, agentSessionId: 'launch-1', customResumeStarted: true, preserveLaunchCommand: true }, run);
+        };
+        expect(resume('codex')).toBe(`${run} --native-arg=--config --native-arg=project_doc_max_bytes=2147483647 --resume "launch-1"`);
+        // The saved agent is stale: this conversation runs Claude, which would refuse Codex's flag.
+        expect(resume('claude')).toBe(`${run} --resume "launch-1"`);
+      } finally { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); }
+    });
+
+    it('and leaves a Codex tab in an ordinary Pane alone', () => {
+      vi.mocked(panelManager.getPanel).mockReturnValue(testAccess<ToolPanel>({ id: 'panel', sessionId: 'pane-1' }));
+      expect(launch({ agentType: 'codex' })).toBe('codex --yolo');
+    });
   });
 
   describe('quotes the resumed Codex folder for the terminal\'s own shell', () => {
@@ -2755,6 +2811,42 @@ describe('TerminalPanelManager agent session capture', () => {
     }
   });
 
+  it('strips an OSC title wherever output chunks split it, and still reads a later resume id', () => {
+    const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager());
+    mockPanel('codex', 'codex --yolo');
+    const switched = 'e99fd591-681e-4d96-9191-4b7a786d5e25';
+    const title = '\x1b]0;Codex 😀\x1b\\';
+    const line = `To continue, run codex ${title}resume ${CURSOR_CHAT_ID}\r\n`;
+
+    for (let at = line.indexOf('\x1b') + 1; at < line.indexOf('resume'); at += 1) {
+      const terminal = createTerminal({ agentType: 'codex' });
+      manager.captureAgentSessionId(terminal, line.slice(0, at));
+      expect(terminal.agentSessionScrapeBuffer).toBe('To continue, run codex ');
+      expect(terminal.agentSessionAnsiTail).toBe(line.slice(line.indexOf('\x1b'), at));
+      manager.captureAgentSessionId(terminal, line.slice(at));
+      expect(terminal.agentSessionAnsiTail).toBeUndefined();
+      expect(terminal.capturedAgentSessionId).toBe(CURSOR_CHAT_ID);
+
+      manager.captureAgentSessionId(terminal, `${'x'.repeat(3000)}\r\ncodex resume ${switched}\r\n`);
+      expect(terminal.capturedAgentSessionId).toBe(switched);
+      expect(terminal.agentSessionScrapeBuffer.length).toBeLessThanOrEqual(2000);
+      disposeFlowControlRecord(terminal.flowControl);
+    }
+  });
+
+  it('holds an unclosed OSC of 4,096 characters and releases a longer one', () => {
+    const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager());
+    const terminal = createTerminal({ agentType: 'codex' });
+    mockPanel('codex', 'codex --yolo');
+
+    const longest = `\x1b]${'😀'.repeat(4096)}`;
+    manager.captureAgentSessionId(terminal, longest);
+    expect(terminal.agentSessionAnsiTail).toBe(longest);
+    manager.captureAgentSessionId(terminal, 'x');
+    expect(terminal.agentSessionAnsiTail).toBeUndefined();
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
   it('releases a CSI sequence that never closes instead of holding its tail across chunks', () => {
     const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager(undefined, undefined, async () => undefined));
     const conversationId = 'e99fd591-681e-4d96-9191-4b7a786d5e25';
@@ -3230,6 +3322,7 @@ describe('TerminalPanelManager wrapper launches', () => {
 });
 
 type DetectionAccess = AgentStatusAccess & {
+  readAgentInputBox: TerminalPanelManager['readAgentInputBox'];
   getForegroundProcess(panelId: string): { name: string; isShell: boolean } | undefined;
   countRunning(): Promise<{ agents: number; programs: number }>;
   readShellsWithJobs: () => Promise<Set<number>>;
@@ -3346,10 +3439,19 @@ describe('TerminalPanelManager wrapper agent detection', () => {
       const end = () => {
         // destroyTerminal ends the shell's process, which here is this test.
         terminal.pty.pid = 4242;
-        manager.destroyTerminal(terminal.panelId);
+        return manager.destroyTerminal(terminal.panelId);
       };
       return { panel, manager, terminal, screenEmulator, end };
     }
+
+    it('clears progress when a wrapper exits to the shell before its agent is identified', async () => {
+      const { panel, manager, terminal, end } = attachTyped({ initialCommand: 'run-checks' }, []);
+      Object.assign(panel, { progress: 'Testing' });
+      terminal.agentType = undefined;
+      manager.pollAgentStatus();
+      await vi.waitFor(() => expect(panelManager.setProgress).toHaveBeenCalledWith(panel.id));
+      await end();
+    });
 
     it('is forgotten once it exits, so the tab is a plain shell again', async () => {
       const { panel, manager, terminal, end } = attachTyped(typed, []);
@@ -3532,6 +3634,64 @@ describe('TerminalPanelManager wrapper agent detection', () => {
     const { manager, terminal } = attachWrapper('bash');
 
     expect(manager.getForegroundProcess(terminal.panelId)).toEqual({ name: 'bash', isShell: false });
+    manager.destroyTerminal(terminal.panelId);
+  });
+
+  const codexBox = `${rule}\r\n› Ask Codex to do anything\r\n${rule}\r\n  GPT-6.2-Astra low · ~/repo\r\n  ? for shortcuts`;
+  it.each([
+    ['claude', `${rule}\r\n❯ \r\n${rule}`, 'dev@host:~/repo$ '],
+    ['codex', codexBox, 'PS C:\\repo> '],
+    ['pi', `${rule}\r\n\r\n${rule}\r\n/home/dev/repo\r\n0.0%/128k (auto) mock-model`, 'repo λ pwd'],
+    ['claude', `${rule}\r\n❯ \r\n${rule}`, '$ pwd'],
+  ] as const)('requires a known %s and rejects the frame it leaves above a shell prompt (case %#)', async (agent, box, prompt) => {
+    wrapperPanel();
+    const { manager, terminal, screenEmulator } = attachWrapper(undefined);
+    terminal.isWSL = true;
+    const read = () => manager.readAgentInputBox(terminal.panelId);
+    screenEmulator.write(box);
+    await screenEmulator.refresh();
+    expect(read()).toBe('none');
+    terminal.agentType = agent;
+    manager.pollAgentStatus();
+    expect(read()).toBe('ready');
+    screenEmulator.write(`\r\n${prompt}`);
+    await screenEmulator.refresh();
+    expect(read()).toBe('none');
+    manager.destroyTerminal(terminal.panelId);
+  });
+
+  it('waits for the current frame even when a title or a previous scan says idle', async () => {
+    wrapperPanel();
+    const { manager, terminal, screenEmulator } = attachWrapper(undefined);
+    terminal.isWSL = true;
+    terminal.agentType = 'claude';
+    screenEmulator.write(`${rule}\r\n❯ \r\n${rule}`);
+    await screenEmulator.refresh();
+    manager.pollAgentStatus();
+    screenEmulator.write('\x1b[2J\x1b[H\x1b]2;✳ repo\x07Loading');
+    await screenEmulator.refresh();
+    expect(manager.readAgentInputBox(terminal.panelId)).toBe('waiting');
+    manager.destroyTerminal(terminal.panelId);
+  });
+
+  it('only accepts a composer drawn after the latest WSL prompt marker', async () => {
+    wrapperPanel();
+    const { manager, terminal, screenEmulator } = attachWrapper(undefined);
+    terminal.isWSL = true;
+    terminal.agentType = 'codex';
+    const read = () => manager.readAgentInputBox(terminal.panelId);
+    screenEmulator.write(`${codexBox}\r\n\x1b]133;A\x07repo λ\r\n› `);
+    await screenEmulator.refresh();
+    expect(read()).toBe('none');
+    screenEmulator.write('codex\r\nLoading');
+    await screenEmulator.refresh();
+    expect(read()).toBe('waiting');
+    screenEmulator.write(`\r\n${codexBox}`);
+    await screenEmulator.refresh();
+    expect(read()).toBe('ready');
+    screenEmulator.write('\x1b]7501;state=blocked:app=codex\x07');
+    await screenEmulator.refresh();
+    expect(read()).toBe('waiting');
     manager.destroyTerminal(terminal.panelId);
   });
 

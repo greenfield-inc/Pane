@@ -4,6 +4,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { boundary, decodeBoundary } from './boundaryDecoder';
 import { RunpaneError, type RunpaneFailure } from './errors';
 
+export const LINUX_MANUAL_UPDATE = 'For a .deb install, save the new package as Pane.deb and run `sudo apt install ./Pane.deb`. For a headless AppImage, replace the existing file and make it executable. Restart the daemon with `systemctl --user restart pane-remote-daemon.service` or its original launch command.';
+
 const UPDATE_STEPS = ['stage', 'checkpoint', 'stop', 'snapshot', 'install', 'launch', 'health', 'restore'] as const;
 type UpdateStep = typeof UPDATE_STEPS[number];
 const phaseSchema = boundary.enumeration('accepted', ...UPDATE_STEPS, 'complete', 'needs-attention', 'failed');

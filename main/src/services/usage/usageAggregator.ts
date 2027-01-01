@@ -186,6 +186,11 @@ const AGGREGATE_COLUMNS = `
 export class UsageAggregator {
   constructor(private db: Database) {}
 
+  /** Archive times are stored at second precision, so include the scan's first second. */
+  hasArchiveSince(ms: number): boolean {
+    return Boolean(this.db.prepare('SELECT 1 FROM sessions WHERE archived = 1 AND unixepoch(updated_at) >= ? LIMIT 1').get(Math.floor(ms / 1000)));
+  }
+
   /**
    * Per-model rollup for a time range. Buckets by model *and* provider so a
    * model id shared across providers stays distinguishable. Costliest first.

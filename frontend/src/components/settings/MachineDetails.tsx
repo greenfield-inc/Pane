@@ -64,7 +64,7 @@ export function MachineDetails({ machineId, controller, onBack, onNeedsPassword 
     const outcome = await select(target);
     if (outcome.ok) return;
     if (outcome.needsPassword) onNeedsPassword(target.name);
-    else setError(outcome.error);
+    else if (!outcome.cancelled) setError(outcome.error);
   };
 
   const forget = async (computerId: string) => {

@@ -31,6 +31,22 @@ describe('decodeOsc52Write', () => {
     expect(decodeOsc52Write('c;not base64!')).toBeNull();
     expect(decodeOsc52Write('aGVsbG8=')).toBeNull();
   });
+
+  it('refuses bytes that are not UTF-8 instead of copying replacement characters', () => {
+    expect(decodeOsc52Write('c;/w==')).toBeNull();
+    // "ok" and then the first two bytes of a three-byte character.
+    expect(decodeOsc52Write('c;b2vigg==')).toBeNull();
+  });
+
+  it('accepts base64 without padding or with whitespace in it', () => {
+    expect(decodeOsc52Write('c;YQ')).toBe('a');
+    expect(decodeOsc52Write('c;aGVs\nbG8g d29y\tbGQ=')).toBe('hello world');
+  });
+
+  it('decodes a large selection of mixed scripts whole', () => {
+    const selection = 'plain, héllo, 日本語, 🚀\r\n'.repeat(5_000);
+    expect(decodeOsc52Write(`c;${Buffer.from(selection).toString('base64')}`)).toBe(selection);
+  });
 });
 
 // #1926 review S3: the remote web terminal's copy key.

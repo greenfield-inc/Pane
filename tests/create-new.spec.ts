@@ -146,15 +146,21 @@ test('Create New skips the optional name and message: the Session is named from 
 test('a remembered profile in To stays selected when the profiles arrive, so typing replaces it (QA)', async ({ page }) => {
   await openApp(page);
   await page.addInitScript(() => {
-    // The profiles answer late, as a real Agent Farm listing does.
     const list = window.electronAPI.chatTab.profiles;
-    window.electronAPI.chatTab.profiles = () => new Promise(resolve => { setTimeout(() => resolve(list()), 400); });
+    const ready = new Promise<void>(resolve => window.addEventListener('release-profiles', () => resolve(), { once: true }));
+    window.electronAPI.chatTab.profiles = async () => { await ready; return list(); };
     localStorage.setItem('pane.new.to', 'profile:greenfield/orchestrator');
   });
   await page.reload();
   await dismissStartupDialogs(page);
   await page.getByTestId('new-orchestration-session').click();
   await expect(to(page)).toBeFocused();
+  await expect(dialog(page).getByTestId('create-new-blocked')).toHaveText('Checking profile availability…');
+  await expect(dialog(page).getByTestId('create-new-submit')).toBeDisabled();
+  await dialog(page).getByTestId('create-new-message').dispatchEvent('keydown', { key: 'Enter' });
+  expect(await createInputs(page)).toEqual([]);
+  await page.evaluate(() => window.dispatchEvent(new Event('release-profiles')));
+  await expect(dialog(page).getByTestId('create-new-submit')).toBeEnabled();
   await expect(to(page)).toHaveValue('Orchestrator');
   await page.keyboard.type('codex');
   await expect(to(page)).toHaveValue('codex');
@@ -502,6 +508,54 @@ const machineRuns = (page: Page) => page.evaluate(() => {
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const BUILD_ONLINE = { id: 'build', label: 'build-box', kind: 'remote', status: 'online', offlineSince: null } as const;
 
+test('Send waits for the remembered machine and its profiles respect its chat setting', async ({ page }) => {
+  await openApp(page, {
+    machineConnections: {
+      machines: [{ id: 'local', label: 'This computer', kind: 'local', status: 'online', offlineSince: null }, BUILD_ONLINE],
+      reads: { build: {
+        'chat-tab:profiles': PROFILES,
+        'orchestration-sessions:runtimes': { success: true, data: { distributions: [], chatTabs: false } },
+      } },
+    },
+  });
+  await page.evaluate(() => {
+    localStorage.setItem('pane.new.lastMachine', 'build');
+    const { machines } = window.electronAPI;
+    const list = machines.list;
+    machines.list = async () => {
+      await new Promise<void>(resolve => window.addEventListener('release-machines', () => resolve(), { once: true }));
+      return list();
+    };
+  });
+  await page.getByTestId('new-orchestration-session').click();
+  await expect(runOnButton(page)).toHaveText('Loading machines…');
+  await expect(dialog(page).getByTestId('create-new-submit')).toBeDisabled();
+  await page.evaluate(() => window.dispatchEvent(new Event('release-machines')));
+  await expect(runOnButton(page)).toHaveText('build-box');
+  await to(page).fill('business');
+  const profileRow = toList(page).getByRole('option', { name: /Business/ });
+  await expect(profileRow).toHaveAttribute('aria-disabled', 'true');
+  await expect(profileRow).toContainText('on build-box');
+  await page.keyboard.press('Escape');
+  await expect(dialog(page).getByTestId('create-new-submit')).toBeEnabled();
+});
+
+test('changing To drops the previous agent’s custom command', async ({ page }) => {
+  await openApp(page);
+  await page.getByTestId('new-orchestration-session').click();
+  await expect(to(page)).toHaveValue('Claude');
+  await dialog(page).getByRole('button', { name: 'More options', exact: true }).click();
+  await dialog(page).getByLabel('Custom command and arguments').fill('claude --verbose');
+  await dialog(page).getByRole('button', { name: 'Back', exact: true }).click();
+  await to(page).fill('codex');
+  await toList(page).getByRole('option', { name: /^Codex/ }).click();
+  await dialog(page).getByTestId('create-new-submit').click();
+  await expect(dialog(page)).toHaveCount(0);
+  const [input] = await createInputs(page);
+  expect(input.agent).toBe('codex');
+  expect(input).not.toHaveProperty('launchCommand');
+});
+
 test('Run on stays on the machine the draft was shown with: one that drops offline holds Create until it is back (F-1)', async ({ page }) => {
   await openApp(page, {
     machineConnections: {
@@ -682,9 +736,9 @@ const ROUND6_VIEWPORT = { width: 1100, height: 620 };
 
 async function expectAgentsFirstAndInView(page: Page) {
   const agents = page.getByTestId('to-list-agents');
-  await expect(agents.getByRole('option')).toHaveText([/^Claude/, /^Codex/]);
+  await expect(agents.getByRole('option')).toHaveText([/^Claude/, /^Codex/, /^OpenCode/, /^Antigravity/]);
   await expect(toList(page).getByRole('option').first()).toHaveText(/^Claude/);
-  for (const key of ['agent:claude', 'agent:codex']) await expect(page.getByTestId(`to-choice-${key}`)).toBeInViewport({ ratio: 1 });
+  for (const key of ['agent:claude', 'agent:codex', 'agent:opencode', 'agent:agy']) await expect(page.getByTestId(`to-choice-${key}`)).toBeInViewport({ ratio: 1 });
 }
 
 async function expectListFloatsOverDialog(page: Page) {
@@ -694,7 +748,9 @@ async function expectListFloatsOverDialog(page: Page) {
   expect(list.y).toBeGreaterThanOrEqual(field.y + field.height);
   expect(list.y + list.height).toBeLessThanOrEqual(ROUND6_VIEWPORT.height);
   await expect(to(page)).toBeInViewport({ ratio: 1 });
-  const scrolled = await dialog(page).evaluate(element => [...element.querySelectorAll('*')].some(node => node.scrollTop > 0));
+  const scrolled = await dialog(page).evaluate(element =>
+    [...element.querySelectorAll('*')].some(node => !node.matches('[data-testid="to-list-scroll"]') && node.scrollTop > 0),
+  );
   expect(scrolled).toBe(false);
 }
 
@@ -734,14 +790,18 @@ test('a pinned profile leads the profiles, after Claude and Codex, under one Pro
   await page.getByTestId('new-orchestration-session').click();
   await to(page).click();
   await expectAgentsFirstAndInView(page);
-  // The keys walk the list as it reads: Claude, Codex, then the pinned profile.
+  // The keys walk the list as it reads: Claude, Codex, OpenCode, Antigravity, then the pinned profile.
   await expect(page.getByTestId('to-choice-agent:claude')).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('ArrowDown');
   await expect(page.getByTestId('to-choice-agent:codex')).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('ArrowDown');
+  await expect(page.getByTestId('to-choice-agent:opencode')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByTestId('to-choice-agent:agy')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowDown');
   await expect(page.getByTestId('to-choice-profile:greenfield/seo')).toHaveAttribute('aria-selected', 'true');
   const keys = await toList(page).getByRole('option').evaluateAll(options => options.map(option => option.getAttribute('data-testid')));
-  expect(keys.slice(0, 3)).toEqual(['to-choice-agent:claude', 'to-choice-agent:codex', 'to-choice-profile:greenfield/seo']);
+  expect(keys.slice(0, 5)).toEqual(['to-choice-agent:claude', 'to-choice-agent:codex', 'to-choice-agent:opencode', 'to-choice-agent:agy', 'to-choice-profile:greenfield/seo']);
   expect(keys, 'each choice is listed once').toEqual([...new Set(keys)]);
   await expect(toList(page).getByText('Profiles', { exact: true })).toHaveCount(1);
   await expectListFloatsOverDialog(page);
@@ -789,15 +849,15 @@ test('the New Session page places actions and send inside the composer, To above
   await expect(send).toHaveAccessibleName('Create session');
   await expect(send).toHaveText('');
   await expect(dialog(page).getByText('Create session')).toHaveCount(0);
-  const [sendBg, primaryBg] = await send.evaluate(node => {
+  const primaryBg = await send.evaluate(() => {
     const probe = document.createElement('div');
     probe.style.background = 'var(--color-interactive-primary)';
     document.body.append(probe);
     const colour = getComputedStyle(probe).backgroundColor;
     probe.remove();
-    return [getComputedStyle(node).backgroundColor, colour];
+    return colour;
   });
-  expect(sendBg).toBe(primaryBg);
+  await expect(send).toHaveCSS('background-color', primaryBg);
   const sendBox = await layoutBox(send);
   expect(sendBox.width).toBeLessThanOrEqual(36);
   // The model is a readout beside the arrow. The actions sit at the left of the same row.

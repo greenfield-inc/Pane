@@ -12,6 +12,13 @@ export interface InstalledPane {
   installKind: 'existing' | 'installed' | 'launched-installer';
 }
 
+export const linuxSystemPanePaths = ['/usr/bin/pane', '/opt/Pane/pane', '/opt/Pane/Pane'];
+export const REMOTE_DAEMON_UNIT = 'pane-remote-daemon.service';
+
+export function hasManagedRemoteLauncher(paneDir: string): boolean {
+  return fs.existsSync(path.join(paneDir, 'remote-daemon', process.platform === 'win32' ? 'start.cmd' : 'start.sh'));
+}
+
 export function resolveExistingPanePath(panePath?: string): string | undefined {
   if (panePath) {
     return fs.existsSync(panePath) ? panePath : undefined;
@@ -21,9 +28,7 @@ export function resolveExistingPanePath(panePath?: string): string | undefined {
     process.platform === 'darwin' ? '/Applications/Pane.app/Contents/MacOS/Pane' : undefined,
     process.platform === 'darwin' ? path.join(os.homedir(), 'Applications', 'Pane.app', 'Contents', 'MacOS', 'Pane') : undefined,
     process.platform === 'linux' ? path.join(os.homedir(), '.local', 'bin', 'pane') : undefined,
-    process.platform === 'linux' ? '/usr/bin/pane' : undefined,
-    process.platform === 'linux' ? '/opt/Pane/pane' : undefined,
-    process.platform === 'linux' ? '/opt/Pane/Pane' : undefined,
+    ...(process.platform === 'linux' ? linuxSystemPanePaths : []),
     process.platform === 'win32' && process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs', 'Pane', 'Pane.exe') : undefined,
     process.platform === 'win32' && process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Pane', 'Pane.exe') : undefined,
     process.platform === 'win32' && process.env.ProgramFiles ? path.join(process.env.ProgramFiles, 'Pane', 'Pane.exe') : undefined

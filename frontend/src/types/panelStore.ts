@@ -1,6 +1,8 @@
 import { ToolPanel, SessionPanelLayout, PanelActivationRequest } from '../../../shared/types/panels';
 import { AgentState } from '../../../shared/types/agentStatus';
 
+export type TabActivationRequest = PanelActivationRequest & { openerPanelId?: string };
+
 export interface PanelStore {
   // State (using plain objects instead of Maps for React reactivity)
   panels: Record<string, ToolPanel[]>;        // sessionId -> panels
@@ -19,7 +21,7 @@ export interface PanelStore {
   layouts: Record<string, SessionPanelLayout>;   // sessionId -> layout tree
   focusedGroupIds: Record<string, string>;        // sessionId -> focused group id
   // Tabs the host or `panes focus` asked to bring forward, applied once that Pane's layout has loaded
-  activationRequests: Record<string, PanelActivationRequest>; // sessionId -> request
+  activationRequests: Record<string, TabActivationRequest>; // sessionId -> request
 
   // Synchronous state update actions
   removeBrowserPanelsForHostSwitch: () => void;
@@ -44,7 +46,7 @@ export interface PanelStore {
   // Layout actions
   setLayout: (sessionId: string, layout: SessionPanelLayout) => void;
   setFocusedGroup: (sessionId: string, groupId: string) => void;
-  requestActivation: (request: PanelActivationRequest) => void;
+  requestActivation: (request: TabActivationRequest) => void;
   clearActivationRequest: (sessionId: string) => void;
 
   // Getters

@@ -37,6 +37,7 @@ describe('in a terminal where Pane cannot see what is running (Windows, WSL, the
     vi.spyOn(terminalPanelManager, 'restsWithBackgroundWork').mockReturnValue(resting);
     vi.spyOn(terminalPanelManager, 'readForegroundAgent').mockResolvedValue(undefined);
     vi.spyOn(terminalPanelManager, 'seemsAtAgentPrompt').mockResolvedValue(atPrompt);
+    vi.spyOn(terminalPanelManager, 'readAgentInputBox').mockReturnValue(atPrompt ? 'ready' : 'none');
     vi.spyOn(terminalPanelManager, 'isMidTurn').mockReturnValue(working);
     const typed: PaneCommandValue[] = [];
     let wanted = true;
@@ -56,14 +57,14 @@ describe('in a terminal where Pane cannot see what is running (Windows, WSL, the
   };
   afterEach(() => { vi.useRealTimers(); });
 
-  it('sends a run to an agent that is ready at its prompt, while an approval answer or a reply is still refused', async () => {
+  it('sends a run and an approval answer to an agent that is ready at its prompt', async () => {
     const { send, registry, typed, resumePanel } = setup();
     expect(await send()).toEqual({ state: 'sent' });
     // A resume would undo a pause the person made meanwhile.
     expect(resumePanel).not.toHaveBeenCalled();
     expect(typed).toMatchObject([{ panelId: 'tab-1', input: 'Go.' }]);
-    expect(await typeIntoLocalTab(registry, 'tab-1', 'answer: Q-5 → Yes (by you)')).toBe('unsupported');
-    expect(typed).toHaveLength(1);
+    expect(await typeIntoLocalTab(registry, 'tab-1', 'answer: Q-5 → Yes (by you)')).toBe('delivered');
+    expect(typed).toHaveLength(2);
   });
 
   it.each([

@@ -1049,7 +1049,7 @@ describe('decodeRemoteConnectionCode', () => {
       token: 'tok_abcdefgh12345678',
       transport: 'http+sse',
     })}\n`)).toEqual({
-      id: 'Studio Mac:https://studio.tailnet.ts.net:12345678',
+      id: 'Studio Mac:https://studio.tailnet.ts.net',
       label: 'Studio Mac',
       baseUrl: 'https://studio.tailnet.ts.net',
       token: 'tok_abcdefgh12345678',

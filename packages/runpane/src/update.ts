@@ -66,7 +66,7 @@ export async function runUpdate(parsed: ParsedArgs): Promise<number> {
   } catch (error) {
     // A pinned release or a named --pane-path is the caller's request; the in-app updater installs only the latest release into the running Pane.
     if (parsed.dryRun || parsed.updateScope === 'cli' || parsed.paneVersion !== 'latest' || parsed.panePath) throw error;
-    // The in-app handoff is newer than runpane:update:host, so a Pane without one has neither.
+    // Neither a system installation nor a Pane older than the handoff can update itself here.
     if (error instanceof RunpaneError && error.code === UPDATE_HOST_UNSUPPORTED) throw error;
     return updateInApp(parsed, paneDir, describeFailure(error));
   }
@@ -144,9 +144,10 @@ const inAppSchema = boundary.object({ state: boundary.enumeration('installing', 
  * The running Pane installs the release itself with electron-updater instead.
  */
 async function updateInApp(parsed: ParsedArgs, paneDir: string, refusal: RunpaneFailure): Promise<number> {
-  if (!parsed.yes) {
+  // Even with consent to stop agents, check which Linux installation would receive the update.
+  if (!parsed.yes || process.platform === 'linux') {
     const host = await readUpdateHost(paneDir, 10_000);
-    if (!host.asksToStopAgents) assertAgentsMayStop(host, false);
+    if (!host.asksToStopAgents) assertAgentsMayStop(host, parsed.yes);
   }
   let result: ReturnType<typeof inAppSchema.decode>;
   try {

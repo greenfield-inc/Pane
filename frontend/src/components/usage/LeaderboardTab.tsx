@@ -21,6 +21,16 @@ function updatedAgo(ms: number): string {
   return `updated ${formatTimeAgo(new Date(Math.min(ms, Date.now())).toISOString())}`;
 }
 
+/** What joining covers, shown whichever host the window shows. */
+function ThisComputerNote() {
+  return (
+    <p className="mt-1 text-xs text-text-secondary">
+      Pane sends only this computer's usage, also while it is connected to another one.
+      Other computers join from their own Pane.
+    </p>
+  );
+}
+
 function JoinBanner({
   status,
   onJoin,
@@ -39,6 +49,7 @@ function JoinBanner({
         otherwise you appear under an anonymous name. Names and figures are shown as each Pane
         reports them, without proof that the GitHub account is theirs.
       </p>
+      <ThisComputerNote />
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <div>
           <h4 className="text-[10px] font-medium uppercase tracking-wider text-text-tertiary">Pane sends</h4>
@@ -119,6 +130,7 @@ function JoinedBanner({
             <span> as <code className="font-mono text-[11px]">{status.lastDisplayName}</code></span>
           )}
         </h3>
+        <ThisComputerNote />
         {status.lastSubmittedAtMs && (
           <p className="mt-0.5 text-[11px] text-text-tertiary">
             Last sent {new Date(status.lastSubmittedAtMs).toLocaleString()}

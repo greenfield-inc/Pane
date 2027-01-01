@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest';
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ConnectionChecklist } from './ConnectionChecklist';
+import { useNavigationStore } from '../stores/navigationStore';
+import { RemoteWorkspace } from './RemoteWorkspace';
 import type { RemoteConnectionCheck } from '../../../shared/types/remoteDaemon';
 
 const failedCheck: RemoteConnectionCheck = {
@@ -87,7 +92,7 @@ describe('ConnectionChecklist', () => {
     const version = row('devbox runs an older Pane');
     expect(version).toContain('data-status="passed"');
     expect(text(version)).toBe('devbox runs an older Pane2.4.200');
-    expect(buttons(markup)).toEqual(['Retry', 'Use this computer', 'Connection settings']);
+    expect(buttons(markup)).toEqual(['Close', 'Use this computer', 'Connection settings']);
   });
 
   it('builds the footnote only from what the app knows', () => {
@@ -98,5 +103,67 @@ describe('ConnectionChecklist', () => {
     expect(footnote({ hostVersion: null })).toBe('Last connected at 09:12.');
     expect(footnote({ lastConnectedAt: null })).toBe('devbox runs Pane 2.4.200.');
     expect(footnote({ lastConnectedAt: null, hostVersion: null })).toBeNull();
+  });
+});
+
+describe('leaving a connection checklist', () => {
+  const dismissCheck = vi.fn(async () => ({ success: true }));
+  const updateClientState = vi.fn(async () => ({ success: true }));
+  let root: ReturnType<typeof createRoot>;
+  function mount(check = failedCheck) {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('electronAPI', { remoteDaemon: { dismissCheck, updateClientState } });
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root.render(<RemoteWorkspace dimmed={false}>
+      <ConnectionChecklist check={check} onOpenSettings={() => undefined} />
+    </RemoteWorkspace>));
+  }
+  const button = (label: string) => [...document.querySelectorAll('button')].find(item => item.textContent === label)!;
+  const escape = (target: HTMLElement) => target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+
+  afterEach(() => {
+    act(() => root.unmount());
+    document.body.replaceChildren();
+    vi.clearAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('lets a dialog take Escape first, then closes the card without changing computers', () => {
+    mount();
+    const dialog = document.body.appendChild(document.createElement('div'));
+    dialog.setAttribute('aria-modal', 'true');
+    escape(document.body);
+    expect(dismissCheck).not.toHaveBeenCalled();
+    dialog.remove();
+    escape(button('Retry'));
+    expect(dismissCheck).toHaveBeenCalledWith(3);
+    expect(updateClientState).not.toHaveBeenCalled();
+  });
+
+  it.each([['running', 'Cancel'], ['failed', 'Close']] as const)('can leave a %s attempt', (outcome, label) => {
+    mount({ ...failedCheck, outcome });
+    button(label).click();
+    expect(dismissCheck).toHaveBeenCalledWith(3);
+  });
+
+  it('leaves on navigation, including a click on the already selected sidebar row', () => {
+    mount();
+    const sidebar = document.body.appendChild(document.createElement('div'));
+    sidebar.dataset.focusRegion = 'sidebar';
+    const row = sidebar.appendChild(document.createElement('button'));
+    row.dataset.sidebarKey = 'session-build';
+    row.click();
+    expect(dismissCheck).toHaveBeenCalledWith(3);
+    dismissCheck.mockClear();
+    useNavigationStore.getState().navigateToProject(42);
+    expect(dismissCheck).toHaveBeenCalledWith(3);
+  });
+
+  it('retries the failed host or explicitly clears the selected profile to go local', () => {
+    mount();
+    button('Retry').click();
+    expect(updateClientState).toHaveBeenCalledWith({ mode: 'remote', activeProfileId: 'devbox' });
+    button('Use this computer').click();
+    expect(updateClientState).toHaveBeenCalledWith({ mode: 'local', activeProfileId: null });
   });
 });

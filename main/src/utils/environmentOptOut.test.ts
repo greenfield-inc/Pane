@@ -30,6 +30,8 @@ beforeEach(() => {
   // As when Pane is opened by its icon: neither is in its own environment.
   vi.stubEnv('DO_NOT_TRACK', '');
   vi.stubEnv('RUNPANE_TELEMETRY_DISABLED', '');
+  // Pane sends nothing in CI, where these tests also run.
+  vi.stubEnv('CI', '');
 });
 
 afterEach(() => {
@@ -112,4 +114,24 @@ describe('what the login shell says about analytics', { timeout: PATIENT_MS }, (
       expect(optOut.environmentOptOut()).toBe(expected);
       expect(optOut.getDefaultShell).not.toHaveBeenCalled();
     });
+});
+
+describe('a Pane nobody is using', () => {
+  it.each(['from source', 'in CI'])('sends nothing when run %s, even with DO_NOT_TRACK=0, and asks no shell', async (where) => {
+    vi.stubEnv('DO_NOT_TRACK', '0');
+    if (where === 'in CI') vi.stubEnv('CI', 'true');
+    const optOut = await load('');
+    vi.spyOn(await import('./appDirectory'), 'isDevelopmentBuild').mockReturnValue(where === 'from source');
+    await optOut.ask();
+
+    expect(optOut.environmentOptOut()).toBe('development');
+    expect(optOut.getDefaultShell).not.toHaveBeenCalled();
+  });
+
+  it.each([['CI', 'false'], ['CI', '0'], ['JENKINS_URL', 'https://ci.example.com']])('is not what %s=%s means for an installed Pane', async (name, value) => {
+    vi.stubEnv('DO_NOT_TRACK', '0');
+    vi.stubEnv(name, value);
+
+    expect((await load('')).environmentOptOut()).toBe('allowed');
+  });
 });

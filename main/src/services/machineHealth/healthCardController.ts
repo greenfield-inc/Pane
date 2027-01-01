@@ -66,9 +66,11 @@ export class HealthCardController {
 
   onSnapshot(snapshot: MachineHealthSnapshot): void {
     const { level } = snapshot.disk;
-    this.alertOnCritical(snapshot);
-    this.withdrawOutdated(level);
-    if (this.mayRaise(level)) this.raise(DISK, level, diskCard(snapshot), async () => {});
+    if (level !== 'unavailable') {
+      this.alertOnCritical(snapshot);
+      this.withdrawOutdated(level);
+      if (this.mayRaise(level)) this.raise(DISK, level, diskCard(snapshot, level), async () => {});
+    }
     if (this.deps.notificationsOn()) this.askAboutLeftovers(snapshot);
   }
 
@@ -157,7 +159,7 @@ export class HealthCardController {
       return;
     }
     if (this.alertedFree !== null) return;
-    const { title, context } = diskCard(snapshot);
+    const { title, context } = diskCard(snapshot, snapshot.disk.level);
     // Counted only once it went out (or the rules say it should not); otherwise the next sample tries again.
     if (this.deps.alert(title, context)) this.alertedFree = free;
   }

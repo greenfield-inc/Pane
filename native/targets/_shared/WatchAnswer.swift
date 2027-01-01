@@ -115,14 +115,14 @@ enum WatchAnswerStore {
 /// iPhone, so it sets `sender` when it starts. Where it is nil (the widget
 /// extension), nothing can be sent and the tap says to open the app.
 enum WatchAnswerRoute {
-  static var sender: ((_ question: String, _ value: String) async -> WatchAnswerOutcome)?
+  static var sender: ((_ question: String, _ value: String, _ revision: Int?) async -> WatchAnswerOutcome)?
 
-  static func send(question: String, value: String) async -> WatchAnswerOutcome {
+  static func send(question: String, value: String, revision: Int?) async -> WatchAnswerOutcome {
     guard let sender else {
       WatchLog.note("no link to the iPhone here (not the watch app): tap not sent")
       return .needsApp
     }
-    return await sender(question, value)
+    return await sender(question, value, revision)
   }
 }
 
@@ -163,8 +163,8 @@ struct PaneAnswerIntent: AppIntent {
 
   /// Sends one answer and saves what became of it. The card's button comes
   /// here through `perform`; the watch app's own buttons call it directly.
-  static func run(question: String, value: String) async {
-    let outcome = await WatchAnswerRoute.send(question: question, value: value)
+  static func run(question: String, value: String, revision: Int? = nil) async {
+    let outcome = await WatchAnswerRoute.send(question: question, value: value, revision: revision)
     WatchLog.note("outcome: \(outcome.status) \(outcome.message)")
     WatchAnswerStore.save(WatchAnswerRecord(question: question, outcome: outcome, at: Date()))
     // The system redraws the widget whose button was tapped; this covers the

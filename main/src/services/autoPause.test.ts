@@ -60,6 +60,22 @@ describe('auto-pause', () => {
     ]);
   });
 
+  it('stops an automatic sweep between Panes when disabled and leaves the chats running', async () => {
+    let enabled = true;
+    const chats: string[] = [];
+    const { deps, panels, advance } = world({
+      settings: () => ({ enabled, hours: 48 }),
+      pause: async id => { enabled = false; return { paused: [id], failed: [] }; },
+      pauseChats: async ids => { chats.push(...ids); return { paused: ids, failed: [] }; },
+    });
+    panels.get('session-chat')?.push({ ...tab('session-chat:2', new Date(START).toISOString()), type: 'chat' });
+    advance(49 * HOUR);
+    const pauser = new AutoPauser(deps);
+    expect(await pauser.sweep()).toEqual(['idle']);
+    expect(chats).toEqual([]);
+    expect(await pauser.pauseIdleNow(48, ['session-chat'])).toEqual(['session-chat']);
+  });
+
   it('counts input or output in a running tab as use', async () => {
     const { deps, advance } = world();
     advance(96 * HOUR);

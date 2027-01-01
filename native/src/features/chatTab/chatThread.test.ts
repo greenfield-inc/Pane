@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { queuedLabel } from './chatComposer';
-import { attachmentPreview, chatImageAdapter, chatImageAttachment, chatSendFromComposer, composedText, restorableAttachments } from './chatThread';
+import { attachmentPreview, chatImageAttachment, chatSendFromComposer, composedText, restorableAttachments } from './chatThread';
 
 const picked = { key: 'asset-1', uri: 'file:///photos/IMG_1.jpg', mimeType: 'image/jpeg', data: 'AAAA' };
 
@@ -18,9 +18,6 @@ describe('chatImageAttachment', () => {
     const attachment = chatImageAttachment(picked);
     expect(attachment).toEqual({ id: 'asset-1', type: 'image', name: 'IMG_1.jpg', contentType: 'image/jpeg', content: [{ type: 'image', image: 'data:image/jpeg;base64,AAAA' }] });
     expect(attachmentPreview(attachment)).toBe('data:image/jpeg;base64,AAAA');
-  });
-  it('is one of the types the runtime adapter accepts', () => {
-    expect(chatImageAdapter.accept.split(',')).toEqual(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
   });
 });
 

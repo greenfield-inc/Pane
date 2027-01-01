@@ -16,7 +16,7 @@ struct QuestionPage: View {
 
   /// A reply that was dictated or written and not sent yet: it is shown to be
   /// read first, because dictation mishears and an answer is final here.
-  @State private var draft: String?
+  @State private var draft: (words: String, revision: Int?)?
 
   var body: some View {
     ScrollView {
@@ -86,7 +86,7 @@ struct QuestionPage: View {
     } else if canAnswer, question.reply, let draft {
       VStack(alignment: .leading, spacing: 5) {
         Text("Your reply").font(.system(size: 12, weight: .semibold)).foregroundStyle(look.muted)
-        Text(draft)
+        Text(draft.words)
           .font(.system(size: 15))
           .foregroundStyle(look.text)
           .fixedSize(horizontal: false, vertical: true)
@@ -105,7 +105,7 @@ struct QuestionPage: View {
           }
           Button {
             self.draft = nil
-            model.send("text:\(draft)", to: question.id)
+            model.send("text:\(draft.words)", to: question.id, revision: draft.revision)
           } label: {
             WatchPill(text: "Send", fill: look.working, look: look)
           }
@@ -125,7 +125,7 @@ struct QuestionPage: View {
               model.say("Nothing to send: the reply was empty.", .bad)
             } else {
               WatchLog.note("reply: entered, waiting for Send")
-              draft = words
+              draft = (words, question.revision)
               model.say("Read your reply, then tap Send.", .plain)
             }
           }

@@ -1,14 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Monitor, X } from 'lucide-react';
+import { Monitor, Terminal, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import ChatTabPanel from './chatTab/ChatTabPanel';
 import { LoadingStatus } from './ui/Skeleton';
 import { cn } from '../utils/cn';
 import { chatTabViewer, firstPaintWindow } from '../../../shared/chatTabViewer';
+import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { switchMark } from '../../../shared/switchMarks';
 import { useAllMachinesStore } from '../stores/allMachinesStore';
 import { machineMirrorApi, useMachineMirrorStore } from '../stores/machineMirrorStore';
-import { heldRemoteChat, remoteChatClient, showFullRemoteChat, shownRemoteChat, remoteSessionKey, useRemoteSessionView, type RemoteSessionEntry, type RemoteSessionTarget } from '../stores/remoteSessionView';
+import { activeRemoteTab, heldRemoteChat, remoteChatClient, showFullRemoteChat, shownRemoteChat, remoteSessionKey, useRemoteSessionView, type RemoteSessionEntry, type RemoteSessionTarget } from '../stores/remoteSessionView';
 import { clickEngages, dismissKept, engageKey, engageRemoteSession, holdRemoteText, keptEngage, useRemoteEngage, type EngageCause, type HeldText } from '../services/remoteEngage';
 import type { MachineMirrorListing, MachineMirrorSync } from '../../../shared/types/machineMirror';
 import type { MachineState } from '../../../shared/types/machineConnections';
@@ -79,8 +80,12 @@ export function RemoteSessionPanel({ target, entry, listing, machine, row, earli
   const name = record?.name ?? 'Session';
   const chat = heldRemoteChat(entry);
   const tabs = entry?.read?.panels ?? entry?.snapshot?.tabs ?? [];
-  const agentPanelId = entry?.read?.view?.panel.id ?? chat?.panelId;
-  const terminal = entry?.read?.view ? entry.read.view.panel.type !== 'chat' : false;
+  const active = activeRemoteTab(entry);
+  const selectedPanelId = active.activePanelId;
+  const activeTab = active.activeTab;
+  const terminal = active.isTerminalActive;
+  const terminalCwd = decodeOptionalBoundary(activeTab?.state?.customState, boundary.object({ cwd: boundary.string }))?.cwd;
+  const terminalTabTitle = activeTab?.title ?? (entry?.read?.view?.panel.type === 'terminal' ? entry.read.view.panel.title : undefined);
   // Not known yet, which is not empty: the host restarted and has no saved window for this chat.
   const unknown = !chat?.transcript && entry?.snapshot?.transcriptUnknown === true;
   const client = useMemo(() => remoteChatClient(machineId, machineName, { held }), [machineId, machineName, held]);
@@ -133,7 +138,31 @@ export function RemoteSessionPanel({ target, entry, listing, machine, row, earli
 
   let body: React.ReactNode;
   if (terminal) {
-    body = <RemoteNote>This Session&apos;s agent runs in a terminal. Press Enter to open it on {machineName}.</RemoteNote>;
+    body = activeTab ? (
+      <div className="flex min-h-0 flex-1 flex-col bg-bg-primary font-mono" data-testid="remote-terminal-preview" data-terminal-panel-id={activeTab.id}>
+        <div className="flex min-h-0 flex-1 flex-col justify-end gap-2 overflow-hidden px-4 py-4 text-xs text-text-secondary">
+          <div className="flex items-center gap-2 text-text-primary">
+            <Terminal className="h-3.5 w-3.5 flex-shrink-0 text-text-tertiary" aria-hidden />
+            <span className="truncate font-medium">{terminalTabTitle ?? 'Terminal'}</span>
+            {terminalCwd && <span className="truncate text-text-tertiary">{terminalCwd}</span>}
+          </div>
+          <p role="status" className="text-text-tertiary">
+            {held
+              ? `Opening ${terminalTabTitle ?? 'terminal'} on ${machineName}…`
+              : online
+                ? `${terminalTabTitle ?? 'Terminal'} was last active on ${machineName}. Type below or press Enter to continue there.`
+                : `${machineName} is offline. ${terminalTabTitle ?? 'Terminal'} opens once it is back.`}
+          </p>
+        </div>
+        {online || keptText ? (
+          <RemoteHeldComposer target={target} machineName={machineName} takesFocus={held} terminalTitle={terminalTabTitle ?? 'terminal'} />
+        ) : null}
+      </div>
+    ) : (
+      <RemoteNote>This Session&apos;s agent runs in a terminal. Press Enter to open it on {machineName}.</RemoteNote>
+    );
+  } else if (!active.isChatActive && activeTab) {
+    body = <RemoteNote>{held ? `Opening ${activeTab.title} on ${machineName}…` : `${activeTab.title} was last active on ${machineName}. Press Enter to open it there.`}</RemoteNote>;
   } else if (chat && !unknown) {
     body = <ChatTabPanel
       key={`${machineId}:${chat.panelId}`}
@@ -181,9 +210,9 @@ export function RemoteSessionPanel({ target, entry, listing, machine, row, earli
       {tabs.length > 0 && (
         <div className="flex flex-shrink-0 items-center gap-1 overflow-x-auto border-b border-border-primary px-2 py-1" role="tablist" aria-label={`${name}'s tabs on ${machineName}`} aria-disabled>
           {tabs.map(tab => (
-            <span key={tab.id} role="tab" aria-selected={tab.id === agentPanelId} aria-disabled
+            <span key={tab.id} role="tab" aria-selected={tab.id === selectedPanelId} aria-disabled
               title={`Opens on ${machineName}`}
-              className={cn('max-w-48 flex-shrink-0 cursor-default truncate rounded px-2 py-0.5 text-xs', tab.id === agentPanelId ? 'bg-surface-selected text-text-primary' : 'text-text-tertiary')}>
+              className={cn('max-w-48 flex-shrink-0 cursor-default truncate rounded px-2 py-0.5 text-xs', tab.id === selectedPanelId ? 'bg-surface-selected text-text-primary' : 'text-text-tertiary')}>
               {tab.title}
             </span>
           ))}
@@ -205,17 +234,17 @@ export function RemoteSessionPanel({ target, entry, listing, machine, row, earli
  * engages the Session, and the text is held here, still editable, until the chat there takes it.
  * Enter sends it there once the switch lands. A failed switch keeps the text with the reason.
  */
-function RemoteHeldComposer({ target, machineName, takesFocus }: { target: RemoteSessionTarget; machineName: string; takesFocus: boolean }) {
+function RemoteHeldComposer({ target, machineName, takesFocus, terminalTitle }: { target: RemoteSessionTarget; machineName: string; takesFocus: boolean; terminalTitle?: string }) {
   const key = engageKey(target);
   const held = useRemoteEngage(state => state.held[key]);
   const failure = useRemoteEngage(state => (state.failure && engageKey(state.failure) === key ? state.failure.message : undefined));
   const engagingCause = useRemoteEngage(state => (state.engaging && engageKey(state.engaging) === key ? state.engaging.cause : undefined));
   const waiting = useRemoteEngage(state => state.engaging?.waiting === true && engageKey(state.engaging) === key);
-  return <HeldComposerBox target={target} machineName={machineName} held={held} failure={failure} engagingCause={engagingCause} takesFocus={takesFocus} waiting={waiting} />;
+  return <HeldComposerBox target={target} machineName={machineName} held={held} failure={failure} engagingCause={engagingCause} takesFocus={takesFocus} waiting={waiting} terminalTitle={terminalTitle} />;
 }
 
 /** What `RemoteHeldComposer` draws, from what the engage store holds for the Session. */
-export function HeldComposerBox({ target, machineName, held, failure, engagingCause, takesFocus = false, waiting = false }: {
+export function HeldComposerBox({ target, machineName, held, failure, engagingCause, takesFocus = false, waiting = false, terminalTitle }: {
   target: RemoteSessionTarget;
   machineName: string;
   held: HeldText | undefined;
@@ -225,6 +254,8 @@ export function HeldComposerBox({ target, machineName, held, failure, engagingCa
   takesFocus?: boolean;
   /** The window switched but the link there is down: nothing is sent until it is back (QA 1781 F-1). */
   waiting?: boolean;
+  /** Present when previewing an active terminal tab: renders as a terminal input line targeting that terminal. */
+  terminalTitle?: string;
 }) {
   const key = engageKey(target);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -246,12 +277,12 @@ export function HeldComposerBox({ target, machineName, held, failure, engagingCa
         <textarea
           ref={box}
           data-remote-composer={key}
-          className="chat-input"
+          className={cn('chat-input', terminalTitle && 'font-mono text-xs')}
           rows={1}
           value={text}
           readOnly={held?.send === true}
-          aria-label={`Message on ${machineName}`}
-          placeholder={`Type to continue on ${machineName}`}
+          aria-label={terminalTitle ? `Input for ${terminalTitle} on ${machineName}` : `Message on ${machineName}`}
+          placeholder={terminalTitle ? `Type to send to ${terminalTitle} on ${machineName}` : `Type to continue on ${machineName}`}
           onChange={event => {
             holdRemoteText(target, event.target.value);
             if (event.target.value) engageRemoteSession(target, 'type');

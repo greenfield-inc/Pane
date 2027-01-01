@@ -1,4 +1,3 @@
-import { LegendList } from '@legendapp/list/react-native';
 import * as Haptics from 'expo-haptics';
 import { use, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
@@ -7,6 +6,7 @@ import type { SessionFile } from '@shared/types/sessionFiles';
 
 import { useDaemon } from '@/daemon';
 import { FloatTop } from '@/features/layout/floating';
+import { LegendList } from '@/features/layout/scrollBar';
 import { useTheme } from '@/theme';
 import { Icon, Text } from '@/ui';
 

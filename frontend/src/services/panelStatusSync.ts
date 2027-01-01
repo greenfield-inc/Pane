@@ -19,8 +19,9 @@ type Unsubscribe = (() => void) | undefined;
 /** Where a client hears the host's panel status: the desktop's IPC, or a phone's event stream. */
 export interface PanelStatusSource {
   onAgentStatus: (callback: (event: PanelAgentStatusEvent) => void) => Unsubscribe;
-  onActivityStatus: (callback: (event: { panelId: string; status: 'active' | 'idle'; lastActivityAt?: string }) => void) => Unsubscribe;
+  onActivityStatus: (callback: (event: { panelId: string; sessionId?: string; status: 'active' | 'idle'; lastActivityAt?: string }) => void) => Unsubscribe;
   onPanelDeleted: (callback: (event: { panelId: string; sessionId: string }) => void) => Unsubscribe;
+  onSessionDeleted?: (callback: (session: { id: string }) => void) => Unsubscribe;
   onPanelCreated: (callback: (panel: { id: string }) => void) => Unsubscribe;
   /** Fires when events may have been missed, so the baseline is read again. */
   onResync: (callback: () => void) => Unsubscribe;
@@ -36,6 +37,7 @@ function desktopStatusSource(): PanelStatusSource {
     onAgentStatus: callback => api.events.onPanelAgentStatus?.(callback),
     onActivityStatus: callback => api.events.onPanelActivityStatus?.(callback),
     onPanelDeleted: callback => api.events.onPanelDeleted?.(callback),
+    onSessionDeleted: callback => api.events.onSessionDeleted?.(callback),
     onPanelCreated: callback => api.events.onPanelCreated?.(callback),
     onResync: callback => api.events.onRemoteDaemonResyncRequested?.(() => callback()),
     readStatuses: async () => decodeBoundary(await api.invoke('panels:agent-statuses'), statusSnapshotSchema).data,
@@ -49,6 +51,20 @@ export function subscribePanelStatus(source: PanelStatusSource = desktopStatusSo
   let requestId = 0;
   let changedDuringRead = new Set<string>();
   const deleted = new Set<string>();
+  const forgotten = new Set<string>();
+  // Restoring a Pane allows fresh events, but cannot make an older snapshot current.
+  let excludedFromSnapshot = new Set<string>();
+  const unsubscribeSession = source.onSessionDeleted?.(({ id }) => {
+    forgotten.add(id);
+    excludedFromSnapshot.add(id);
+    usePanelStore.getState().forgetSession(id);
+  });
+  const unsubscribeSessions = useSessionStore.subscribe(({ sessions }, previous) => {
+    if (!forgotten.size || sessions === previous.sessions) return;
+    for (const session of sessions) {
+      if (!session.archived) forgotten.delete(session.id);
+    }
+  });
 
   /** Marks a Pane done when all its tabs have settled and one of its agents finished, then or while another tab was busy. */
   const markIfSettled = (sessionId: string) => {
@@ -59,7 +75,7 @@ export function subscribePanelStatus(source: PanelStatusSource = desktopStatusSo
 
   const unsubscribeStatus = source.onAgentStatus(data => {
     changedDuringRead.add(data.panelId);
-    if (deleted.has(data.panelId)) return;
+    if (deleted.has(data.panelId) || forgotten.has(data.sessionId)) return;
     if (data.reason === 'exit' || data.reason === 'destroyed' || data.reason === 'pty_host_restart') {
       // Rebaseline notification subscribers atomically, as with a snapshot.
       // A stopped or interrupted process must not become a completed agent turn.
@@ -75,6 +91,7 @@ export function subscribePanelStatus(source: PanelStatusSource = desktopStatusSo
     const store = usePanelStore.getState();
     const prevState = store.agentStatus[data.panelId];
     store.setAgentStatus(data.panelId, data.sessionId, data.state, data.reason);
+    if (data.state === 'working' && prevState !== 'working') useAttentionInboxStore.getState().clearMark(data.sessionId);
     // Visible work before idle is a real turn. Startup, stray output and a plain command are not,
     // though they read as working while they print (#1028).
     if (data.state === 'idle' && data.workedVisibly) {
@@ -86,9 +103,8 @@ export function subscribePanelStatus(source: PanelStatusSource = desktopStatusSo
     markIfSettled(data.sessionId);
   });
   const unsubscribeActivity = source.onActivityStatus(data => {
-    if (!deleted.has(data.panelId)) {
-      usePanelStore.getState().setActivityStatus(data.panelId, data.status, data.lastActivityAt);
-    }
+    if (deleted.has(data.panelId) || (data.sessionId !== undefined && forgotten.has(data.sessionId))) return;
+    usePanelStore.getState().setActivityStatus(data.panelId, data.status, data.lastActivityAt);
   });
   const unsubscribeDeleted = source.onPanelDeleted(data => {
     changedDuringRead.add(data.panelId);
@@ -104,6 +120,7 @@ export function subscribePanelStatus(source: PanelStatusSource = desktopStatusSo
   const refresh = async () => {
     const currentRequest = ++requestId;
     changedDuringRead = new Set();
+    excludedFromSnapshot = new Set(forgotten);
     try {
       const snapshot = await source.readStatuses();
       if (disposed || currentRequest !== requestId) return;
@@ -122,7 +139,7 @@ export function subscribePanelStatus(source: PanelStatusSource = desktopStatusSo
           }
         }
         for (const panel of snapshot) {
-          if (changedDuringRead.has(panel.panelId)) continue;
+          if (changedDuringRead.has(panel.panelId) || excludedFromSnapshot.has(panel.sessionId)) continue;
           deleted.delete(panel.panelId);
           agentStatus[panel.panelId] = panel.state;
           agentStatusSession[panel.panelId] = panel.sessionId;
@@ -143,6 +160,8 @@ export function subscribePanelStatus(source: PanelStatusSource = desktopStatusSo
     unsubscribeStatus?.();
     unsubscribeActivity?.();
     unsubscribeDeleted?.();
+    unsubscribeSession?.();
+    unsubscribeSessions();
     unsubscribeCreated?.();
     unsubscribeResync?.();
   };

@@ -9,6 +9,7 @@ import {
 import { boundary, decodeBoundary } from './boundaryDecoder';
 import { RunpaneError } from './errors';
 import { isTodoCommand, todosDisabledError, todosOn, withoutTodoLines } from './todosFeature';
+import { browserWorkspaceNext, SIGN_IN_CHECK } from './workspace';
 import { BROWSER_BOOLEAN_FLAGS, BROWSER_VALUE_FLAGS, setBrowserFlag, type BrowserRequest } from './browser';
 
 export type { ArtifactFormat, InstallTarget, RunpaneAgent, RunpaneCommand };
@@ -78,6 +79,7 @@ export interface ParsedArgs {
   worktreeFolder?: string;
   openIdeCommand?: string;
   systemPrompt?: string;
+  extraDirectories?: string;
   clear?: string[];
   /** `--env`, repeatable: `VAR=NAME` for secrets exec, a JSON array of variables for repos update. */
   envArgs?: string[];
@@ -215,6 +217,8 @@ export interface ParsedArgs {
   notifySubhead?: string;
   /** `report --state blocked --act-in <panel-id>`: the tab the person must act in. */
   reportActIn?: string;
+  /** `report --state done --keep <reason>`: why what the tab still runs stays up. */
+  reportKeep?: string;
   notifyChoices?: string;
   notifyDetail?: string;
   notifyDetailLabel?: string;
@@ -263,6 +267,7 @@ export interface ParsedArgs {
   snoozeUntil?: string;
   /** `runpane groups <verb>`: the words after the verb (the group, then Sessions). */
   groupArgs?: string[];
+  machineArgs?: string[];
   /** sessions add-trigger's (and send-later's) and groups' own options, as typed. */
   groupFlags?: {
     at?: string;
@@ -309,9 +314,9 @@ export interface ParsedArgs {
 }
 
 /** `runpane report --state`: what a worker says about its task. */
-type ReportState = 'ready' | 'blocked' | 'failed' | 'done';
-const REPORT_STATES: readonly ReportState[] = ['ready', 'blocked', 'failed', 'done'];
-const reportStateSchema = boundary.enumeration('ready', 'blocked', 'failed', 'done');
+type ReportState = 'working' | 'ready' | 'blocked' | 'failed' | 'done';
+const REPORT_STATES: readonly ReportState[] = ['working', 'ready', 'blocked', 'failed', 'done'];
+const reportStateSchema = boundary.enumeration(...REPORT_STATES);
 const HEAD_PATTERN = /^[0-9a-fA-F]{7,40}$/;
 
 /** `runpane panels conversation --source`: what started the conversation, as Claude Code's SessionStart hook names it. */
@@ -338,7 +343,7 @@ const formatSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.artifactForm
 const channelSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.channels);
 const agentSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.agents);
 const AGENT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/u;
-const COMMAND_GROUP_HELP_TOPICS = new Set(['panes', 'panels', 'sessions', 'groups', 'workspace', 'lock', 'machine', 'todos', 'messages', 'secrets', 'devices', 'browser']);
+const COMMAND_GROUP_HELP_TOPICS = new Set(['panes', 'panels', 'sessions', 'groups', 'workspace', 'lock', 'machine', 'machines', 'todos', 'messages', 'secrets', 'devices', 'browser']);
 const LOCK_DURATION_PATTERN = /^(\d+)(ms|s|m|h)?$/u;
 const LOCK_DURATION_UNIT_MS = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 } as const;
 const MAX_LOCK_DURATION_MS = 86_400_000;
@@ -369,7 +374,7 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--decision', ['inbox ack']],
   ['--reason', ['secrets request', 'secrets lease', 'todos drop']],
   ['--id', ['secrets lease end']],
-  ['--site', ['secrets set']],
+  ['--site', ['secrets set', 'browser signed-in']],
   ['--platform', ['devices open', 'devices screenshot', 'devices act', 'devices run', 'devices close']],
   ['--device', ['devices open']],
   ['--wait-ms', ['devices run']],
@@ -405,6 +410,7 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--instructions', ['groups show']],
   ['--remind-me', ['todos snooze']],
   ['--todo', ['notify', 'report', 'agents start']],
+  ['--keep', ['report']],
   ['--conversation', ['panels conversation']],
   ['--hook', ['panels conversation']],
   ['--web', ['links create']],
@@ -679,7 +685,8 @@ function takeWorkspaceMachine(args: string[]): string | undefined {
 }
 
 /** `--` (or else the first word after exec's options) takes the rest of the line for workspace and secrets exec; relay takes all of it; read and write take one path; inbox ack takes item ids; secrets lease takes secret names; link takes the link; profiles show and launch take the profile's name. */
-function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs, 'workspacePath' | 'execCommand' | 'handoffDestination' | 'inboxIds' | 'pairingLink' | 'todoArgs' | 'messageArgs' | 'secretNames' | 'groupArgs'> {
+function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs, 'workspacePath' | 'execCommand' | 'handoffDestination' | 'inboxIds' | 'pairingLink' | 'todoArgs' | 'messageArgs' | 'secretNames' | 'groupArgs' | 'machineArgs'> {
+  if (command.startsWith('machines ')) return { machineArgs: takeTodoWords(args) };
   if (command.startsWith('todos ')) return { todoArgs: takeTodoWords(args) };
   if (command.startsWith('groups ')) return { groupArgs: takeTodoWords(args) };
   if (command === 'reply' || command.startsWith('messages ')) return { messageArgs: takeTodoWords(args) };
@@ -786,6 +793,9 @@ function validateReportArgs(parsed: ParsedArgs): void {
   if (parsed.summary !== undefined && parsed.summaryFile !== undefined) {
     throw new Error('runpane report accepts either --summary or --summary-file, not both.');
   }
+  if (parsed.reportState === 'working' && !parsed.summary?.trim() && !parsed.summaryFile) {
+    throw new Error('runpane report --state working requires --summary "<progress line>".');
+  }
   if (parsed.reportState === 'blocked' && !parsed.question?.trim()) {
     throw new Error('runpane report --state blocked requires --question "<what you need answered>".');
   }
@@ -797,6 +807,9 @@ function validateReportArgs(parsed: ParsedArgs): void {
   }
   if (parsed.reportState !== 'blocked' && parsed.reportActIn !== undefined) {
     throw new Error('runpane report takes --act-in only with --state blocked: it is the tab the person must act in to answer its question.');
+  }
+  if (parsed.reportState !== 'done' && parsed.reportKeep !== undefined) {
+    throw new Error('runpane report takes --keep only with --state done: it is why what this tab still runs stays up after its work.');
   }
 }
 
@@ -890,6 +903,8 @@ function parseFlags(rawArgs: string[], parsed: ParsedArgs): void {
       throw new RunpaneError(
         'ERR_RUNPANE_INVALID_ARGUMENT',
         `runpane ${parsed.command} does not take --machine. Nothing was changed.`,
+        parsed.command === 'browser signed-in' ? SIGN_IN_CHECK
+          : parsed.command.startsWith('browser ') ? browserWorkspaceNext('<machine>') :
         `To use another computer, name it after workspace: runpane workspace <machine> ${ownForm ? parsed.command.slice('workspace '.length) : parsed.command}.`
           + (ownForm ? '' : ` A command that runs only on its own computer goes through exec: runpane workspace <machine> exec -- runpane ${parsed.command}.`),
       );
@@ -1007,7 +1022,7 @@ function parseFlags(rawArgs: string[], parsed: ParsedArgs): void {
       continue;
     }
 
-    throw new Error(`Unknown option for ${parsed.command}: ${arg}`);
+    throw new Error(`Unknown option for ${parsed.command}: ${arg.split('=', 1)[0]}`);
   }
 }
 
@@ -1333,7 +1348,8 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
     parsed.handoffMachine = value;
     return;
   }
-  if (flag === '--mode') {
+  if (flag === '--mode' || flag === '--permission-mode') {
+    if (parsed.chatMode !== undefined) throw new Error('Choose one permission mode with --mode or --permission-mode.');
     parsed.chatMode = value;
     return;
   }
@@ -1456,6 +1472,10 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
   }
   if (flag === '--open-ide-command') {
     parsed.openIdeCommand = value;
+    return;
+  }
+  if (flag === '--extra-directories') {
+    parsed.extraDirectories = value;
     return;
   }
   if (flag === '--system-prompt') {
@@ -1773,6 +1793,10 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
     parsed.reportActIn = value;
     return;
   }
+  if (flag === '--keep') {
+    parsed.reportKeep = value;
+    return;
+  }
   if (flag === '--detail') {
     parsed.notifyDetail = value;
     return;
@@ -1945,7 +1969,7 @@ function splitInlineValues(rawArgs: string[]): SplitArgs {
   return { args, literalValues };
 }
 
-const REPO_SETTING_FLAGS = ['--build-script', '--run-script', '--archive-script', '--worktree-folder', '--open-ide-command', '--system-prompt'];
+const REPO_SETTING_FLAGS = ['--build-script', '--run-script', '--archive-script', '--worktree-folder', '--open-ide-command', '--system-prompt', '--extra-directories'];
 
 function readValue(args: string[], index: number, flag: string, literalValues: Set<number>): string {
   const value = args[index];
@@ -1972,6 +1996,10 @@ export function helpText(topic?: string, todos = true): string {
     ? Object.entries(helpTopics).find(([key]) => key === topic)?.[1]
     : undefined;
   const lines = [...(topicLines ?? helpTopics.default), ...helpNotes(topic)];
+  if (topic === 'report' || topic === 'reply') {
+    lines.push('', 'If your runpane report answers a pending message from your orchestrator, reply with one line.',
+      'Use its message id, for example `runpane reply M-12 "Done; see my report."`');
+  }
   return (todos ? lines : withoutTodoLines(lines)).join('\n');
 }
 

@@ -85,6 +85,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { SessionArchiveConfirmDialog } from './components/SessionArchiveConfirmDialog';
 import { ArchiveConfirmDialog } from './components/ArchiveConfirmDialog';
 import { PauseConfirmDialog } from './components/PauseConfirmDialog';
+import { TerminalCloseDialog } from './components/TerminalCloseDialog';
 import { Settings } from './components/Settings';
 import { CreateSessionDialog } from './components/CreateSessionDialog';
 import { AddProjectDialog } from './components/AddProjectDialog';
@@ -111,7 +112,7 @@ import { useExpandHotkeys } from './components/expand/useExpandHotkeys';
 import { useApprovalHotkeys } from './hooks/useApprovalHotkeys';
 import { useSidebarDock } from './hooks/useSidebarDock';
 import { SIDEBAR_RAIL_WIDTH } from './utils/sidebarDock';
-import type { Project } from './types/project';
+import { EMPTY_PROJECTS, useProjects } from './hooks/useProjects';
 import type { SettingsCategoryId, SettingsOpenRequest, SettingsTarget } from './types/settings';
 import type {
   PanePermissionRequest,
@@ -164,7 +165,7 @@ function App() {
   const [isDocsOpen, setIsDocsOpen] = useState(false);
   const [showCreateSessionDialog, setShowCreateSessionDialog] = useState(false);
   const [showAddProjectDialog, setShowAddProjectDialog] = useState(false);
-  const [projects, setProjects] = useState<Project[]>([]);
+  const projects = useProjects() ?? EMPTY_PROJECTS;
   const activeProjectId = useNavigationStore(s => s.activeProjectId);
   const navigateToProject = useNavigationStore(s => s.navigateToProject);
   const sidebarCollapsed = useNavigationStore(s => s.sidebarCollapsed);
@@ -180,7 +181,7 @@ function App() {
     }
   }, [sidebarCollapsed, setSidebarCollapsed]);
   const { currentError, clearError } = useErrorStore();
-  const sessions = useSessionStore(state => state.sessions);
+  const permissionSession = useSessionStore(state => currentPermissionRequest ? state.sessions.find(session => session.id === currentPermissionRequest.sessionId) : undefined);
   const isLoaded = useSessionStore(state => state.isLoaded);
   const activeSessionId = useSessionStore(state => state.activeSessionId);
   const fetchConfig = useConfigStore((state) => state.fetchConfig);
@@ -312,7 +313,6 @@ function App() {
     });
     const unsubscribeCreated = events?.onPanelCreated?.((panel) => chatTabCreated(panel.id, panel.sessionId));
     const unsubscribeSession = events?.onSessionDeleted?.((session) => {
-      usePanelStore.getState().forgetSession(session.id);
       forgetRevealedTerminalsInSession(session.id);
     });
     return () => {
@@ -454,22 +454,6 @@ function App() {
     }).catch(error => console.error('Failed to read startup notice:', error));
   }, [showNotification]);
 
-  // Fetch projects for global shortcuts
-  useEffect(() => {
-    const fetchProjects = async () => {
-      const res = await API.projects.getAll();
-      if (res.success && res.data) setProjects(res.data);
-    };
-    fetchProjects();
-    const handle = () => fetchProjects();
-    window.addEventListener('project-changed', handle);
-    window.addEventListener('project-sessions-refresh', handle);
-    return () => {
-      window.removeEventListener('project-changed', handle);
-      window.removeEventListener('project-sessions-refresh', handle);
-    };
-  }, []);
-
   const handleNewPaneInProject = useCallback((projectId: number) => {
     navigateToProject(projectId);
     setShowCreateSessionDialog(true);
@@ -483,13 +467,17 @@ function App() {
   const resolveAnalyticsIdentity = useCallback(async (): Promise<AnalyticsIdentity | undefined> => {
     if (!analyticsIdentityPromise.current) {
       analyticsIdentityPromise.current = (async () => {
-        try {
-          const identityResult = await window.electronAPI?.analytics?.getIdentity?.();
-          if (identityResult?.success && identityResult.data) {
-            return identityResult.data;
+        // Main fails when it can't save config.json, for example while Windows holds the file open. Without an
+        // identity the launch counts as someone new, so ask again.
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          try {
+            const identityResult = await window.electronAPI?.analytics?.getIdentity?.();
+            if (!identityResult) return undefined;
+            if (identityResult.success && identityResult.data) return identityResult.data;
+          } catch (error) {
+            console.error('[App] Error resolving analytics identity:', error);
           }
-        } catch (error) {
-          console.error('[App] Error resolving analytics identity:', error);
+          if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 1_000));
         }
         return undefined;
       })();
@@ -508,12 +496,20 @@ function App() {
     await captureAppFirstOpened(identity);
   }, []);
 
+  // The analytics effects depend on these values, never on the config object: every read of the settings makes a
+  // new object (a tab bar mounting, a phone connecting), and each run of the effects sends identity events.
+  const configLoaded = Boolean(appConfig);
+  const analyticsSetting = appConfig?.analytics?.enabled;
+  const analyticsOffByEnvironment = appConfig?.analytics?.disabledByEnvironment;
+  const posthogApiKey = appConfig?.analytics?.posthogApiKey;
+  const posthogHost = appConfig?.analytics?.posthogHost;
+
   // Apply the default-on experiment only to an undecided install whose config
   // doesn't store analytics off. A stored false stays off: a fresh install's
   // default is true, and builds before 2026-08-31 stored false by default.
   useEffect(() => {
     // Main sends the config again once the environment has said whether anything may be sent.
-    if (!appConfig || appConfig.analytics?.disabledByEnvironment === 'asking' || hasCheckedAnalyticsDefault || analyticsCheckStarted.current) return;
+    if (!configLoaded || analyticsOffByEnvironment === 'asking' || hasCheckedAnalyticsDefault || analyticsCheckStarted.current) return;
     analyticsCheckStarted.current = true;
     let cancelled = false;
 
@@ -532,8 +528,8 @@ function App() {
         const hasAppliedDefault = defaultAppliedResult === 'true';
 
         // The environment's off is not a choice to record: once it is gone, the default applies.
-        if (hasLegacyChoice || hasAppliedDefault || appConfig.analytics?.disabledByEnvironment) return;
-        if (appConfig.analytics?.enabled === false) {
+        if (hasLegacyChoice || hasAppliedDefault || analyticsOffByEnvironment) return;
+        if (analyticsSetting === false) {
           await API.preferences.set('analytics_default_applied', 'true');
           return;
         }
@@ -544,8 +540,8 @@ function App() {
 
         initPostHog({
           enabled: true,
-          posthogApiKey: appConfig.analytics?.posthogApiKey,
-          posthogHost: appConfig.analytics?.posthogHost,
+          posthogApiKey,
+          posthogHost,
           identity,
         }, { flushPendingEvents: false });
 
@@ -571,18 +567,18 @@ function App() {
       cancelled = true;
       analyticsCheckStarted.current = false;
     };
-  }, [appConfig, captureFirstOpenOnce, hasCheckedAnalyticsDefault, resolveAnalyticsIdentity]);
+  }, [configLoaded, analyticsSetting, analyticsOffByEnvironment, posthogApiKey, posthogHost, captureFirstOpenOnce, hasCheckedAnalyticsDefault, resolveAnalyticsIdentity]);
 
   // Initialize PostHog after config loads, then start forwarding main-process events.
   // Both must live in the same effect so buffered events aren't replayed before init.
   useEffect(() => {
-    if (!appConfig || !hasCheckedAnalyticsDefault) return;
+    if (!configLoaded || !hasCheckedAnalyticsDefault) return;
 
     let cleanup: (() => void) | undefined;
     let cancelled = false;
 
     const initializeAnalytics = async () => {
-      const analyticsEnabled = appConfig.analytics?.enabled ?? false;
+      const analyticsEnabled = analyticsSetting ?? false;
       let consentDecided = false;
 
       try {
@@ -603,8 +599,8 @@ function App() {
 
       initPostHog({
         enabled: analyticsEnabled,
-        posthogApiKey: appConfig.analytics?.posthogApiKey,
-        posthogHost: appConfig.analytics?.posthogHost,
+        posthogApiKey,
+        posthogHost,
         identity,
       }, { flushPendingEvents: false });
 
@@ -645,7 +641,7 @@ function App() {
       cancelled = true;
       cleanup?.();
     };
-  }, [appConfig, captureFirstOpenOnce, hasCheckedAnalyticsDefault, resolveAnalyticsIdentity]);
+  }, [configLoaded, analyticsSetting, posthogApiKey, posthogHost, captureFirstOpenOnce, hasCheckedAnalyticsDefault, resolveAnalyticsIdentity]);
 
   // CRITICAL PERFORMANCE FIX: Cleanup to prevent V8 array iteration issues
   // Uses visibility-aware interval: 60s when active, 600s when hidden
@@ -690,7 +686,7 @@ function App() {
 
   // Check if onboarding should be shown after analytics defaults are resolved. A slow login shell holds
   // only analytics back: what onboarding captures stays queued until the shell has answered.
-  const environmentAsking = appConfig?.analytics?.disabledByEnvironment === 'asking';
+  const environmentAsking = analyticsOffByEnvironment === 'asking';
   useEffect(() => {
     if (hasCheckedOnboarding || onboardingCheckStarted.current || (!hasCheckedAnalyticsDefault && !environmentAsking)) return;
     onboardingCheckStarted.current = true;
@@ -1102,7 +1098,7 @@ function App() {
           data-sidebar-dock=""
           className={sidebarMaximized
             ? 'pane-sidebar-slot absolute inset-y-0 left-0 right-0 z-30 overflow-hidden'
-            : 'pane-sidebar-slot flex-shrink-0 overflow-hidden'}
+            : 'pane-sidebar-slot max-w-full flex-shrink-0 overflow-hidden'}
           style={sidebarMaximized ? undefined : { width: sidebarDock.shownCollapsed ? `${SIDEBAR_RAIL_WIDTH}px` : `${sidebarWidth}px` }}
         >
           <Sidebar
@@ -1127,10 +1123,10 @@ function App() {
           />
         </div>
         {!sidebarDock.shownCollapsed && !sidebarMaximized && <SidebarResizeHandle onResize={startResize} />}
-        {/* The checklist carries its own fix buttons, so it never dims. */}
-        <RemoteWorkspace dimmed={connectionPresence !== 'connected' && !shownConnectionCheck && !engaging} covered={sidebarMaximized} dockOverhang={sidebarDock.contentOverhang}>
+        {/* Connection notices have their own controls even when the current host is offline. */}
+        <RemoteWorkspace dimmed={connectionPresence !== 'connected' && !shownConnectionCheck && !offlineMachineShown && !engaging} covered={sidebarMaximized} dockOverhang={sidebarDock.contentOverhang}>
           {shownConnectionCheck
-            ? <ConnectionChecklist check={shownConnectionCheck} onOpenSettings={openSettings} />
+            ? <ConnectionChecklist key={shownConnectionCheck.id} check={shownConnectionCheck} onOpenSettings={openSettings} />
             : offlineMachineShown
               ? <MachineOfflineView onMachineDetails={() => openSettings({ category: 'remote-access', setting: 'remote-machines' })} />
               : <SessionView />}
@@ -1191,7 +1187,7 @@ function App() {
         <PermissionDialog
           request={currentPermissionRequest}
           onRespond={handlePermissionResponse}
-          session={currentPermissionRequest ? sessions.find(s => s.id === currentPermissionRequest.sessionId) : undefined}
+          session={permissionSession}
         />
         {isResumeDialogOpen && (
           <ResumeSessionsDialog
@@ -1213,6 +1209,7 @@ function App() {
         <ControllerLayer />
         <ArchiveConfirmDialog />
         <PauseConfirmDialog />
+        <TerminalCloseDialog />
         {showCreateSessionDialog && activeProject && (
           <CreateSessionDialog
             isOpen={showCreateSessionDialog}

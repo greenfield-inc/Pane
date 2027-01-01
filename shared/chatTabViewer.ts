@@ -442,10 +442,13 @@ export class ChatTabViewer {
       const older = await this.chatClient.history(this.panelId, transcript.start, PAGE);
       const current = this.state.transcript;
       if (transport !== this.transport || !current || current.generation !== transcript.generation || current.start !== transcript.start) return;
+      if (!older.length) return;
+      // A damaged row consumes its position even when the host skips it.
+      const start = Math.max(0, current.start - PAGE);
       let messages = [...older, ...current.messages];
       let hasNewer = this.state.hasNewer;
       if (messages.length > WINDOW + PAGE) { messages = messages.slice(0, WINDOW); hasNewer = true; }
-      this.publish({ transcript: { ...current, start: current.start - older.length, messages }, hasNewer });
+      this.publish({ transcript: { ...current, start, messages }, hasNewer });
     } catch (error) {
       if (transport === this.transport) this.setError(error instanceof Error ? error.message : String(error));
     } finally { if (transport === this.transport) this.publish({ loadingEarlier: false }); }
@@ -493,10 +496,11 @@ export class ChatTabViewer {
     const pages: AgentChatMessage[][] = [newest.messages];
     let start = newest.start;
     while (start > 0) {
-      const page = await this.chatClient.history(this.panelId, start, Math.min(start, HISTORY_PAGE));
+      const count = Math.min(start, HISTORY_PAGE);
+      const page = await this.chatClient.history(this.panelId, start, count);
       if (!page.length) throw new Error(`The host returned no messages before message ${start}.`);
       pages.unshift(page);
-      start -= page.length;
+      start -= count;
     }
     const current = this.state.transcript?.generation ?? this.state.view?.generation;
     if (current !== undefined && current !== newest.generation) throw new Error('The conversation was replaced while copying. Copy it again.');

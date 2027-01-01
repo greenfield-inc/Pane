@@ -10,6 +10,7 @@ import { bringBackIgnoredFiles } from '../services/sessionMove/ignoredFiles';
 
 import type { IpcMain } from 'electron';
 import { cleanupSessionLogs, clearSessionLogs, getSessionLogs } from '../services/session-logs';
+import { archiveFailure } from '../services/archiveCleanupFilesystem';
 import { branchExists, forgetCheckout, keptCommitLoss, rememberCheckout, rememberedCheckout, settleCheckout } from '../services/archivedCheckout';
 import { workOnlyHere } from '../services/gitPlumbingCommands';
 import { ARCHIVE_WOULD_LOSE_WORK } from '../../../shared/constants/archiveCheck';
@@ -427,7 +428,7 @@ export function registerSessionHandlers(
    * nothing would be lost, or the person was `asked`, it keeps what Restore needs: not before, since a Pane
    * that stays goes on, and what it has now would look lost at its next archive.
    */
-  const archiveLoss = async (pane: { id: string; project_id?: number | null; worktree_path?: string | null }, asked: boolean): Promise<string | undefined> => {
+  const archiveLoss = async (pane: { id: string; project_id?: number | null; worktree_path?: string | null }, asked: boolean) => {
     const ctx = pane.project_id ? sessionManager.getProjectContextByProjectId(pane.project_id) : null;
     if (!ctx || !pane.worktree_path) return undefined;
     const gone = !existsSync(ctx.pathResolver.toFileSystem(pane.worktree_path));
@@ -435,12 +436,15 @@ export function registerSessionHandlers(
       if (!asked) {
         const loss = await keptCommitLoss(ctx.project.path, pane.worktree_path, pane.id, ctx.commandRunner)
           ?? (gone ? undefined : await workOnlyHere(pane.worktree_path, ctx.commandRunner));
-        if (loss) return loss;
+        if (loss) return { message: loss };
       }
       await rememberCheckout(ctx.project.path, pane.worktree_path, pane.id, ctx.commandRunner);
       return undefined;
     } catch (error) {
-      if (!gone) return `Pane couldn't check it for work that archiving would lose (${reasonOf(error)}).`;
+      if (!gone) {
+        const { code, message, next } = archiveFailure(error);
+        return { causeCode: code, next, message: `Pane couldn't check it for work that archiving would lose (${message}).` };
+      }
       // Nothing left to delete; git may no longer know what it had checked out.
       console.warn(`[Session IPC] what ${pane.id} had checked out isn't known:`, error);
       return undefined;
@@ -468,7 +472,10 @@ export function registerSessionHandlers(
       if (removesWorktree) {
         const asked = options?.checked === true;
         const loss = await archiveLoss(dbSession, asked);
-        if (loss && !asked) return { success: false, code: ARCHIVE_WOULD_LOSE_WORK, error: `${loss} Nothing was archived.` };
+        if (loss && !asked) return {
+          success: false, code: ARCHIVE_WOULD_LOSE_WORK, causeCode: loss.causeCode, next: loss.next,
+          error: `${loss.message} Nothing was archived.`,
+        };
       }
 
       // Add a message to session output about archiving
@@ -736,8 +743,9 @@ export function registerSessionHandlers(
 
       return { success: true };
     } catch (error) {
-      console.error('Failed to delete session:', error);
-      return { success: false, error: `Pane couldn't archive it: ${reasonOf(error)}` };
+      console.error(`[Session IPC] Could not archive Pane ${sessionId}`, error);
+      const { code, message, next } = archiveFailure(error);
+      return { success: false, code, error: `Could not archive Pane ${sessionId}: ${message}`, next };
     }
   });
 
@@ -1968,11 +1976,10 @@ export function registerSessionHandlers(
   // Resume session handlers
   commandRegistry.register('sessions:get-resumable', async () => {
     try {
-      const activeProject = sessionManager.getActiveProject();
-      if (!activeProject) {
-        return { success: true, data: [] };
-      }
-      const resumable = sessionManager.getResumableSessions(activeProject.id);
+      const resumable = sessionManager.getResumableSessions(
+        sessionManager.getActiveProject()?.id,
+        services.orchestrationSessionManager?.resumableSessionOwners(),
+      );
       return { success: true, data: resumable };
     } catch (error) {
       console.error('Failed to get resumable sessions:', error);
@@ -1982,7 +1989,10 @@ export function registerSessionHandlers(
 
   commandRegistry.register('sessions:resume-interrupted', async (sessionIds: string[]) => {
     try {
-      const { failedSessionIds } = await sessionManager.resumeInterruptedSessions(sessionIds);
+      const { failedSessionIds } = await sessionManager.resumeInterruptedSessions(
+        sessionIds,
+        services.orchestrationSessionManager?.resumableSessionOwners(),
+      );
       if (failedSessionIds.length > 0) {
         return { success: false, error: `${failedSessionIds.length} Pane${failedSessionIds.length === 1 ? '' : 's'} could not resume an agent and stay interrupted. Open the Pane to start its agent.` };
       }

@@ -23,6 +23,15 @@ describe('ConfigManager appearance persistence', () => {
     await fs.rm(paneDir, { recursive: true, force: true });
   });
 
+  it('keeps usage limit preferences when Pane restarts', async () => {
+    const manager = new ConfigManager();
+    await manager.initialize();
+    await manager.updateConfig({ usageLimitMode: 'auto', usageLimitFallbacks: ['codex'], usageLimitReturn: 'off' });
+    const restarted = new ConfigManager();
+    await restarted.initialize();
+    expect(restarted.getConfig()).toMatchObject({ usageLimitMode: 'auto', usageLimitFallbacks: ['codex'], usageLimitReturn: 'off' });
+  });
+
   it('writes new-install defaults', async () => {
     const manager = new ConfigManager();
     await manager.initialize();
@@ -503,6 +512,8 @@ describe('ConfigManager analytics gate', () => {
   beforeEach(async () => {
     paneDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-analytics-gate-'));
     vi.stubEnv('PANE_DIR', paneDir);
+    // Pane sends nothing in CI, where these tests also run.
+    vi.stubEnv('CI', '');
     configPath = path.join(paneDir, 'config.json');
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
@@ -632,6 +643,7 @@ describe('ConfigManager analytics gate', () => {
   it('looks again by itself after a short read error, which no edit follows', async () => {
     await fs.writeFile(configPath, JSON.stringify({ theme: 'folio' }));
     const manager = await load();
+    await fs.appendFile(configPath, ' ');
     manager.startWatching();
     try {
       const locked = vi.spyOn(fs, 'readFile').mockRejectedValueOnce(Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }));

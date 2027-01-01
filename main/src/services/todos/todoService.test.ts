@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3-multiple-ciphers';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TodoService } from './todoService';
 import { FakeHost } from './todoTestHost';
 import { TodoStore } from './todoStore';
@@ -427,6 +427,25 @@ describe('TodoService', () => {
       expect(tries).toBe(3);
       expect(service.queuedFor('s1-orch')).toEqual([]);
       expect(service.detail(todo.number).activity.at(-1)?.body).toBe(`Couldn't reach orchestrator: ${why}`);
+    });
+
+    it.each(['delivered', 'unsupported'] as const)('backs off between three attempts at a missing prompt, last attempt %s', async last => {
+      const todo = await service.create({ title: 'Starting' }, person);
+      const attempts: number[] = [];
+      host.typeIntoTab = async () => {
+        attempts.push(now - START);
+        return attempts.length < 3 ? 'unsupported' : last;
+      };
+      const message = await service.comment(todo.number, 'continue', person);
+      for (const elapsed of [0, 9_999, 10_000, 29_999, 30_000, 60_000]) {
+        now = START + elapsed;
+        await service.flush();
+      }
+      expect(attempts).toEqual([0, 10_000, 30_000]);
+      expect(service.queuedFor('s1-orch')).toEqual([]);
+      const { activity } = service.detail(todo.number);
+      if (last === 'delivered') expect(activity.find(row => row.id === message.id)?.deliveredAt).toBe(START + 30_000);
+      else expect(activity.at(-1)?.body).toBe("Couldn't reach orchestrator: it takes no typed messages");
     });
 
     it('resumes a down tab before delivering to it', async () => {
@@ -868,6 +887,59 @@ describe('TodoService', () => {
     it('refuses to archive an open to-do', async () => {
       const todo = await service.create({ title: 'Open' }, person);
       await expect(service.archive(todo.number, person)).rejects.toMatchObject({ code: 'ERR_TODO_ARCHIVE_OPEN' });
+    });
+  });
+
+  describe('a list of to-dos', () => {
+    const DAY = 24 * 60 * 60_000;
+
+    /** An open sub-to-do with no Session of its own, whose parent closed long enough ago to leave the list. */
+    async function subOfClosedParent() {
+      const parent = await service.create({ title: 'Closed parent' }, person);
+      const sub = await service.create({ title: 'Still open', parentNumber: parent.number }, person);
+      const store = new TodoStore(db);
+      store.update(parent.number, { state: 'done', closedAt: START - 8 * DAY }, START - 8 * DAY);
+      db.prepare('UPDATE todos SET session_id = NULL WHERE number = ?').run(sub.number);
+      db.prepare('UPDATE todos SET project = 7 WHERE number = ?').run(parent.number);
+      return sub;
+    }
+
+    it('shows a sub-to-do in the Session and project of a parent that left the list', async () => {
+      const sub = await subOfClosedParent();
+      const { rows } = service.snapshot();
+      expect(rows.map(row => [row.todo.number, row.sessionName, row.projectName])).toEqual([[sub.number, 'T-1 · Closed parent', 'Pane']]);
+    });
+
+    it('counts the turns of a closed parent’s orchestrator as work on its open sub-to-do', async () => {
+      const sub = await subOfClosedParent();
+      host.midTurn.add('s1-orch');
+      await service.fastTick();
+      now += 4_000;
+      await service.fastTick();
+      await service.supervisorPass();
+      expect(service.get(sub.number).workMs).toBe(4_000);
+    });
+
+    it('marks a requester gone when its Session is archived or missing, and only then', async () => {
+      const tab = host.addRequester();
+      await service.create({ title: 'From a Session', startNow: false }, { kind: 'agent', panelId: tab });
+      await service.create({ title: 'From the person', startNow: false }, person);
+      const gone = () => service.snapshot().rows.map(row => [row.todo.title, row.todo.requester.gone]).sort();
+      expect(gone()).toEqual([['From a Session', undefined], ['From the person', undefined]]);
+      host.sessions.get('sA')!.archived = true;
+      expect(gone()).toEqual([['From a Session', true], ['From the person', undefined]]);
+      host.sessions.delete('sA');
+      expect(gone()).toEqual([['From a Session', true], ['From the person', undefined]]);
+    });
+
+    it('looks Sessions up once for the whole list and once per tick, however many to-dos there are', async () => {
+      for (let index = 0; index < 12; index += 1) await service.create({ title: `To-do ${index}` }, person);
+      const single = vi.spyOn(host, 'session');
+      const batch = vi.spyOn(host, 'sessionsById');
+      expect(service.snapshot().rows).toHaveLength(12);
+      await service.fastTick();
+      expect(single).not.toHaveBeenCalled();
+      expect(batch).toHaveBeenCalledTimes(2);
     });
   });
 

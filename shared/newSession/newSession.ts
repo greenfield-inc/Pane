@@ -46,10 +46,12 @@ export function sessionLaunch({ to, edited, hasMessage }: {
 }
 
 /** Why Create can't run yet, or undefined. The draft stays as it is until it can all be delivered. */
-export function createBlockedReason({ machineUnavailable, readingImages, hasImages, hasText, to, launch, target }: {
+export function createBlockedReason({ machineUnavailable, readingImages, hasImages, attachments = 'images', hasText, to, launch, target }: {
   machineUnavailable: string | undefined;
   readingImages: boolean;
   hasImages: boolean;
+  /** What the attachments are called in the reason: the phone also takes files. */
+  attachments?: 'images' | 'files';
   hasText: boolean;
   to: SessionChoice | undefined;
   launch: SessionLaunch;
@@ -57,7 +59,7 @@ export function createBlockedReason({ machineUnavailable, readingImages, hasImag
 }): string | undefined {
   if (machineUnavailable) return machineUnavailable;
   if (readingImages) return 'Reading the attached images…';
-  const images = hasImages ? imagesBlocked(target) : undefined;
+  const images = hasImages ? imagesBlocked(target, attachments) : undefined;
   if (images) return images;
   if (hasText && launch.customResume && !to?.profileRef) {
     return `A Session that resumes with a custom command can't take a first message. Its resume template comes from Settings › AI Agents: change the launch command in ${optionsPage(target)}, or remove the message.`;

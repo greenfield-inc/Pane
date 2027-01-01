@@ -1,4 +1,4 @@
-import React, { ReactNode } from 'react';
+import React, { ReactNode, useMemo } from 'react';
 import { Session, GitCommands } from '../types/session';
 import type { LucideIcon } from 'lucide-react';
 import { SessionContext, type SessionContextValue } from './sessionContextValue';
@@ -29,17 +29,7 @@ export const SessionProvider: React.FC<{
   configuredIDE?: ConfiguredIde;
   isRemoteMode?: boolean;
 }> = ({ children, session, projectName, gitBranchActions, isMerging, gitCommands, onOpenIDEWithCommand, onOpenUrlInBrowser, onConfigureIDE, onSetTracking, trackingBranch, configuredIDE, isRemoteMode }) => {
-  // FIX: Don't render children without a valid session
-  // This prevents components that require session from rendering
-  if (!session) {
-    return (
-      <div className="flex items-center justify-center h-full text-gray-500">
-        No session selected
-      </div>
-    );
-  }
-
-  const value: SessionContextValue = {
+  const value = useMemo<SessionContextValue | null>(() => session && ({
     sessionId: session.id,
     workingDirectory: session.worktreePath,
     projectId: session.projectId?.toString() || '',
@@ -55,7 +45,17 @@ export const SessionProvider: React.FC<{
     trackingBranch,
     configuredIDE,
     isRemoteMode,
-  };
+  }), [session, projectName, gitBranchActions, isMerging, gitCommands, onOpenIDEWithCommand, onOpenUrlInBrowser, onConfigureIDE, onSetTracking, trackingBranch, configuredIDE, isRemoteMode]);
+
+  // FIX: Don't render children without a valid session
+  // This prevents components that require session from rendering
+  if (!value) {
+    return (
+      <div className="flex items-center justify-center h-full text-gray-500">
+        No session selected
+      </div>
+    );
+  }
 
   return (
     <SessionContext.Provider value={value}>

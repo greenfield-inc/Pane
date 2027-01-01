@@ -1,12 +1,12 @@
-import { LegendList } from '@legendapp/list/react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 
 import { filePreviewKind } from '@shared/utils/filePreview';
 
 import { useDaemon } from '@/daemon';
+import { LegendList, ScrollView } from '@/features/layout/scrollBar';
 import { monoFontFamily, useTheme } from '@/theme';
 import { ActionMenu, Button, ErrorState, Icon, Skeleton, SkeletonSwap, Text } from '@/ui';
 

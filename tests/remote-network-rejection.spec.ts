@@ -26,3 +26,26 @@ test('losing the remote host after sleep does not raise the crash dialog', async
   expect(dialogs).toHaveLength(1);
   expect(dialogs[0]).toContain('Something else broke');
 });
+
+test('work the editor cancels when it closes does not raise the crash dialog', async ({ page }) => {
+  const dialogs: string[] = [];
+  page.on('dialog', (dialog) => {
+    dialogs.push(dialog.message());
+    void dialog.dismiss();
+  });
+  await installElectronApiMock(page);
+  await gotoApp(page);
+  await expect(page.getByRole('button', { name: 'Collapse sidebar', exact: true })).toBeVisible();
+  // Listens after the app does, so it answers once the app has dealt with the rejection.
+  const reject = (name: string, message: string) => page.evaluate(([name, message]) => new Promise<void>((resolve) => {
+    window.addEventListener('unhandledrejection', () => resolve(), { once: true });
+    void Promise.reject(Object.assign(new Error(message), { name }));
+  }), [name, message] as const);
+
+  // Monaco's CancellationError.
+  await reject('Canceled', 'Canceled');
+  expect(dialogs).toEqual([]);
+
+  await reject('Error', 'Canceled');
+  expect(dialogs).toHaveLength(1);
+});

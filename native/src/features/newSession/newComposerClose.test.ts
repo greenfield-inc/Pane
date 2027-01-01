@@ -14,7 +14,8 @@ vi.mock('../composer/autocorrectPreference', () => ({ useAutocorrectInputProps: 
 vi.mock('../composer/useHardwareKeyboard', () => ({ useHardwareKeyboard: () => ({ hardware: false, inputProps: {} }) }));
 vi.mock('../controller/Focusable', () => ({ Focusable: 'Focusable' }));
 vi.mock('../receive/ContentReceiver', () => ({ ContentReceiver: 'ContentReceiver' }));
-vi.mock('../receive/received', () => ({ IMAGES_ONLY: [] }));
+vi.mock('../receive/received', () => ({ ANY_FILE: [] }));
+vi.mock('../upload/FileChip', () => ({ FileChip: 'FileChip' }));
 vi.mock('../voice/DictationKeys', () => ({ DictationKeys: 'DictationKeys' }));
 vi.mock('../voice/DictationMic', () => ({ DictationMic: 'DictationMic', RecordingTime: 'RecordingTime' }));
 vi.mock('../voice/DictationSheets', () => ({ DictationSheets: 'DictationSheets', useDictationSheets: () => ({}) }));
@@ -30,7 +31,7 @@ it.each([{ error: null, message: false }, { error: 'The voice connection dropped
   const onFinished = vi.fn();
   const box = react.create();
   const show = (finishing: boolean) => react.render(box, () => NewComposer({
-    text: '', onText: () => undefined, onDictated: () => undefined, onDictating: () => undefined, finishing, onFinished, images: [], onRemoveImage: () => undefined, readingImages: false,
+    text: '', onText: () => undefined, onDictated: () => undefined, onDictating: () => undefined, finishing, onFinished, images: [], onRemoveImage: () => undefined, files: [], onRemoveFile: () => undefined, readingImages: false,
     onAttach: () => undefined, onReceive: () => undefined, pinned: false, onPinned: () => undefined, busy: false, blocked: false, onSubmit: () => undefined,
   } satisfies NewComposerProps));
   show(false);

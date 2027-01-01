@@ -391,7 +391,7 @@ describe('profile sync: review fixes (fix round 2)', () => {
     await expect(b.host.write({ moveId: 'transfer-1234', path: 'pack.json', offset: 0, content: '', last: { bytes: 5000, sha256: 'x' } })).rejects.toMatchObject({ code: 'PROFILE_SYNC_TOO_LARGE' });
     // A pack that says it is small but unpacks large is stopped while it unpacks.
     const bomb = gzipSync(Buffer.alloc(100_000)).toString('base64');
-    await expect(b.host.write({ moveId: 'transfer-5678', path: 'pack.json', offset: 0, content: bomb, last: { bytes: 500, sha256: 'x' } })).rejects.toMatchObject({ code: 'ERR_MOVE_PACKAGE_DAMAGED' });
+    await expect(b.host.write({ moveId: 'transfer-5678', path: 'pack.json', offset: 0, content: bomb, last: { bytes: 500, sha256: 'x' } })).rejects.toMatchObject({ code: 'ERR_MOVE_FILE_TOO_LARGE' });
   }, 60_000);
 });
 

@@ -300,13 +300,15 @@ describe('ProfileEditor: Pane\'s own plugins (A-3)', () => {
     await expect(profiles.restore('labtest')).rejects.toMatchObject({ code: 'PROFILE_NOT_BUNDLED' });
   }, 240_000);
 
-  it('lists greenfield\'s three profiles with Agent Farm\'s titles and their trees (T-83)', async () => {
+  it('lists greenfield\'s profiles with Agent Farm\'s titles and their trees (T-83)', async () => {
     const paneDir = tempDir();
     await installBundledAgentFarm({ paneDir, bundle, log: () => undefined });
     const greenfield = (await editor(paneDir).list()).plugins.find(plugin => plugin.name === 'greenfield');
     expect(greenfield?.profiles.map(profile => [profile.ref, profile.title, profile.variants])).toEqual([
+      ['greenfield/autonomous', expect.any(String), expect.anything()],
       ['greenfield/business', 'Business', ['claude', 'codex']],
-      ['greenfield/orchestrator', 'Orchestrator', ['claude', 'codex']],
+      ['greenfield/orchestrator-cyber', expect.any(String), ['claude', 'codex', 'opencode']],
+      ['greenfield/orchestrator', 'Orchestrator', ['claude', 'codex', 'neon']],
       ['greenfield/seo', 'SEO', expect.anything()],
     ]);
     const orchestrator = greenfield!.profiles.find(profile => profile.name === 'orchestrator')!;
@@ -319,7 +321,7 @@ describe('ProfileEditor: Pane\'s own plugins (A-3)', () => {
     // Reviewer links implementer, whose own reviewer link is the cycle back.
     const reviewer = links.find(link => link.alias === 'reviewer')!;
     const implementer = findSubagent(reviewer.children, 'implementer');
-    expect(implementer).toMatchObject({ mode: 'launch', variants: ['claude', 'codex'] });
+    expect(implementer).toMatchObject({ mode: 'launch', variants: ['claude', 'codex', 'agy'] });
     expect(findSubagent(implementer!.children, 'reviewer')).toMatchObject({ cycle: true, children: [] });
     expect(reviewer.command).toBe('agent-farm run greenfield/reviewer --agent-only');
   }, 240_000);
