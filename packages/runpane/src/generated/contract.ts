@@ -493,7 +493,9 @@ const CONTRACT_SECTION_9 = {
         "registryIds": [
           "opencode",
           "opencode-v2"
-        ]
+        ],
+        "profileModel": "opencode/default",
+        "provider": "OpenCode"
       },
       "models": {
         "flag": "--model",
@@ -637,7 +639,9 @@ const CONTRACT_SECTION_9 = {
         "terminalConversationsLoad": true,
         "registryIds": [
           "antigravity-acp"
-        ]
+        ],
+        "profileModel": "gemini-4-neon-high",
+        "provider": "Google"
       },
       "models": {
         "flag": "--model",

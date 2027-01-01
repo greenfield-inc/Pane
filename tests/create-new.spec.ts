@@ -736,9 +736,9 @@ const ROUND6_VIEWPORT = { width: 1100, height: 620 };
 
 async function expectAgentsFirstAndInView(page: Page) {
   const agents = page.getByTestId('to-list-agents');
-  await expect(agents.getByRole('option')).toHaveText([/^Claude/, /^Codex/]);
+  await expect(agents.getByRole('option')).toHaveText([/^Claude/, /^Codex/, /^OpenCode/, /^Antigravity/]);
   await expect(toList(page).getByRole('option').first()).toHaveText(/^Claude/);
-  for (const key of ['agent:claude', 'agent:codex']) await expect(page.getByTestId(`to-choice-${key}`)).toBeInViewport({ ratio: 1 });
+  for (const key of ['agent:claude', 'agent:codex', 'agent:opencode', 'agent:agy']) await expect(page.getByTestId(`to-choice-${key}`)).toBeInViewport({ ratio: 1 });
 }
 
 async function expectListFloatsOverDialog(page: Page) {
@@ -748,7 +748,9 @@ async function expectListFloatsOverDialog(page: Page) {
   expect(list.y).toBeGreaterThanOrEqual(field.y + field.height);
   expect(list.y + list.height).toBeLessThanOrEqual(ROUND6_VIEWPORT.height);
   await expect(to(page)).toBeInViewport({ ratio: 1 });
-  const scrolled = await dialog(page).evaluate(element => [...element.querySelectorAll('*')].some(node => node.scrollTop > 0));
+  const scrolled = await dialog(page).evaluate(element =>
+    [...element.querySelectorAll('*')].some(node => !node.matches('[data-testid="to-list-scroll"]') && node.scrollTop > 0),
+  );
   expect(scrolled).toBe(false);
 }
 
@@ -788,14 +790,18 @@ test('a pinned profile leads the profiles, after Claude and Codex, under one Pro
   await page.getByTestId('new-orchestration-session').click();
   await to(page).click();
   await expectAgentsFirstAndInView(page);
-  // The keys walk the list as it reads: Claude, Codex, then the pinned profile.
+  // The keys walk the list as it reads: Claude, Codex, OpenCode, Antigravity, then the pinned profile.
   await expect(page.getByTestId('to-choice-agent:claude')).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('ArrowDown');
   await expect(page.getByTestId('to-choice-agent:codex')).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('ArrowDown');
+  await expect(page.getByTestId('to-choice-agent:opencode')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByTestId('to-choice-agent:agy')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowDown');
   await expect(page.getByTestId('to-choice-profile:greenfield/seo')).toHaveAttribute('aria-selected', 'true');
   const keys = await toList(page).getByRole('option').evaluateAll(options => options.map(option => option.getAttribute('data-testid')));
-  expect(keys.slice(0, 3)).toEqual(['to-choice-agent:claude', 'to-choice-agent:codex', 'to-choice-profile:greenfield/seo']);
+  expect(keys.slice(0, 5)).toEqual(['to-choice-agent:claude', 'to-choice-agent:codex', 'to-choice-agent:opencode', 'to-choice-agent:agy', 'to-choice-profile:greenfield/seo']);
   expect(keys, 'each choice is listed once').toEqual([...new Set(keys)]);
   await expect(toList(page).getByText('Profiles', { exact: true })).toHaveCount(1);
   await expectListFloatsOverDialog(page);

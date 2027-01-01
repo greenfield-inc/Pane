@@ -286,7 +286,8 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     profiles: profilesRead?.list?.profiles ?? [],
     profilesUnavailable,
     pins,
-  }), [environment, wsl, profilesRead, profilesUnavailable, pins]);
+    installedAgents: wsl ? undefined : runtimes?.installedAgents,
+  }), [environment, wsl, profilesRead, profilesUnavailable, pins, runtimes?.installedAgents]);
   const [toKey, setToKey] = useState<string | null>(() => rememberedTo());
   const profilesLoading = profilesRead === null || (!profilesRead.list && !profilesRead.error);
   const to = chosenTo({ choices, toKey, defaultAgent: config?.defaultOrchestratorAgent, profilesLoading: profilesLoading && !profilesUnavailable });

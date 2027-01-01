@@ -106,6 +106,7 @@ const runtimesSchema = boundary.object({
   distributions: boundary.array(boundary.string),
   promptAtLaunch: boundary.optional(boundary.boolean),
   chatTabs: boundary.optional(boundary.boolean),
+  installedAgents: boundary.optional(boundary.array(boundary.string)),
 });
 const sessionNamesSchema = boundary.object({ sessions: boundary.array(boundary.object({ name: boundary.string })) });
 const createdPaneSchema = boundary.object({ id: boundary.nonEmptyString, clientRequestId: boundary.optional(boundary.string) });
