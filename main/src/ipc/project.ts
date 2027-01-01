@@ -288,17 +288,6 @@ export function registerProjectHandlers(
         }
       }
 
-      // Always detect the main branch - never use projectData.mainBranch
-      let mainBranch: string | undefined;
-      if (isGitRepo) {
-        try {
-          mainBranch = await worktreeManager.getProjectMainBranch(actualPath, commandRunner);
-          console.log('[Main] Detected main branch:', mainBranch);
-        } catch (error) {
-          console.log('[Main] Could not detect main branch, skipping:', error);
-        }
-      }
-
       // Looked up right beside the insert, with nothing awaited between: two quick requests both pass an earlier look.
       const existing = databaseService.getProjectByPath(actualPath);
       if (existing) throw new PaneError('PROJECT_ALREADY_ADDED', `No project was added: ${actualPath} is already in Pane as "${existing.name}".`, 'Open it from the Projects list in the sidebar.');

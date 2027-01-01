@@ -1,4 +1,3 @@
-import { EventEmitter } from 'events';
 import type { ConfigManager } from './configManager';
 import { app, BrowserWindow, net } from 'electron';
 import * as crypto from 'crypto';
@@ -29,7 +28,7 @@ const ONCE_A_DAY = new Set([
   'remote_pane_host_setup_failed',
 ]);
 
-export class AnalyticsManager extends EventEmitter {
+export class AnalyticsManager {
   private configManager: AnalyticsConfig;
   private mainWindow: BrowserWindow | null = null;
   private exceptionLimiter = new FailureLimiter();
@@ -44,7 +43,6 @@ export class AnalyticsManager extends EventEmitter {
     isInstalledApp: isPackagedOnDefaultDirectory,
     getEnvironment: (): AnalyticsEnvironment => analyticsEnvironment(app.isPackaged),
   }) {
-    super();
     this.configManager = configManager;
   }
 
@@ -279,16 +277,6 @@ export class AnalyticsManager extends EventEmitter {
     if (seconds < 1800) return '10-30m';
     if (seconds < 3600) return '30-60m';
     return '60m+';
-  }
-
-  /**
-   * Categorize prompt length for privacy
-   */
-  categorizePromptLength(length: number): string {
-    if (length < 50) return 'short';
-    if (length < 200) return 'medium';
-    if (length < 500) return 'long';
-    return 'very_long';
   }
 
   /**

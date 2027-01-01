@@ -475,12 +475,10 @@ export class PtyHostSupervisor extends EventEmitter {
     );
     ready.resolve();
 
-    // `ready` fires on every successful start (initial + restart) for
-    // diagnostic listeners. `ready-after-restart` fires only when we're
+    // `ready-after-restart` fires only when we're
     // recovering from a crash: the index.ts listener drives per-manager
     // `respawnAll()` from it, and firing it on the initial boot would re-enter
     // empty maps and waste work.
-    this.emit('ready');
     if (restarts > 0) {
       this.emit('ready-after-restart');
     }
@@ -500,7 +498,6 @@ export class PtyHostSupervisor extends EventEmitter {
    * 4. A host that fails its first start is not retried: `failed`, and
    *    `start()` rejects so index.ts falls back to legacy `pty.spawn`.
    * 5. Over the cap: `failed`. Otherwise `backoff` with exponential delay.
-   * 6. Emit `'restart'` (log-only; no renderer banner per locked decision).
    */
   private onHostDown(proc: UtilityProcess, startupError: Error): void {
     const phase = this.phase;
@@ -543,7 +540,6 @@ export class PtyHostSupervisor extends EventEmitter {
       );
       this.phase = { kind: 'failed', error };
       ready.reject(error);
-      this.emit('restart');
       return;
     }
 
@@ -556,7 +552,6 @@ export class PtyHostSupervisor extends EventEmitter {
       restarts: attempt,
       ready,
     };
-    this.emit('restart');
   }
 
   /**
@@ -716,7 +711,7 @@ export class PtyHostSupervisor extends EventEmitter {
     mainPort.start();
     mainPort.on('message', (event: Electron.MessageEvent) => {
       try {
-        this.onRendererMessage(webContents.id, event.data);
+        this.onRendererMessage(event.data);
       } catch {
         /* Ignore malformed renderer frames at the port boundary. */
       }
@@ -730,8 +725,7 @@ export class PtyHostSupervisor extends EventEmitter {
   }
 
   /** Renderer data port. Main owns byte accounting and sends pause/resume to the host. */
-  private onRendererMessage(webContentsId: number, data: JsonValue): void {
-    void webContentsId;
+  private onRendererMessage(data: JsonValue): void {
     const frame = decodeOptionalBoundary(data, rendererFrameSchema);
     if (!frame) return;
 
@@ -767,13 +761,5 @@ export class PtyHostSupervisor extends EventEmitter {
         console.warn('[ptyHost] failed to post renderer frame', err);
       }
     }
-  }
-
-  /**
-   * Snapshot of live handle ids. Used by Chunk E's `respawnAll` wiring to
-   * figure out which panels need re-spawning after a restart.
-   */
-  getLiveHandleIds(): string[] {
-    return Array.from(this.liveHandles.keys());
   }
 }

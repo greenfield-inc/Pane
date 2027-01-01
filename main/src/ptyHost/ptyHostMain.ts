@@ -51,11 +51,6 @@ installWindowsPtyJobs();
 // Without the thread every open terminal is silent. The supervisor starts this process and its terminals again after an exit.
 shareConoutWorker({ onLost: () => process.exit(1) });
 
-// Electron exposes UtilityProcess parentPort on `process.parentPort` in this
-// runtime. Keep the module export as a compatibility fallback.
-// SAFETY: Electron's UtilityProcess runtime exposes the documented HostPort surface.
-const electron = loadHostModule('electron') as { parentPort?: typeof process.parentPort };
-
 import type {
   PtyHostRequest,
   PtyHostResponse,
@@ -137,7 +132,7 @@ const ptyMap = new Map<string, HostPty>();
  * the attached `MessagePortMain`.
  */
 function bootstrap(): void {
-  const parent = process.parentPort ?? electron.parentPort;
+  const parent = process.parentPort;
   if (!parent) {
     console.error('[ptyHost] parentPort is not available; exiting');
     process.exit(1);

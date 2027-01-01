@@ -70,11 +70,6 @@ interface WatchedSession {
   pollInFlight?: boolean;
 }
 
-interface GitFileWatcherStats {
-  totalWatched: number;
-  sessionsNeedingRefresh: number;
-}
-
 /**
  * Smart file watcher that detects when git status actually needs refreshing
  *
@@ -781,23 +776,6 @@ export class GitFileWatcher extends EventEmitter {
       );
       return undefined;
     }
-  }
-
-  /**
-   * Get statistics about watched sessions
-   */
-  getStats(): GitFileWatcherStats {
-    let sessionsNeedingRefresh = 0;
-    for (const session of this.watchedSessions.values()) {
-      if (session.pendingSince !== undefined) {
-        sessionsNeedingRefresh++;
-      }
-    }
-
-    return {
-      totalWatched: this.watchedSessions.size,
-      sessionsNeedingRefresh,
-    };
   }
 }
 

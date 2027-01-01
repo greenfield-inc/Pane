@@ -89,13 +89,11 @@ describe('GitStatusManager', () => {
     DatabaseService,
     'getAllSessionGitStatusCache' |
     'saveSessionGitStatusCache' |
-    'deleteSessionGitStatusCache' |
-    'clearSessionGitStatusCache'
+    'deleteSessionGitStatusCache'
   >> & {
     getAllSessionGitStatusCache: Mock;
     saveSessionGitStatusCache: Mock;
     deleteSessionGitStatusCache: Mock;
-    clearSessionGitStatusCache: Mock;
   };
 
   beforeEach(() => {
@@ -127,7 +125,6 @@ describe('GitStatusManager', () => {
       getAllSessionGitStatusCache: vi.fn().mockReturnValue([]),
       saveSessionGitStatusCache: vi.fn(),
       deleteSessionGitStatusCache: vi.fn(),
-      clearSessionGitStatusCache: vi.fn(),
     };
 
     gitStatusManager = new GitStatusManager(

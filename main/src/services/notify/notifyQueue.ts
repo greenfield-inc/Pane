@@ -1035,7 +1035,7 @@ export class NotifyQueue extends EventEmitter {
   }
 
   /** One conditional row write: false means another answer or close got there first, and the row's version is back in memory. */
-  private claimRow(entry: Entry, _before: NotifyItem): boolean {
+  private claimRow(entry: Entry): boolean {
     const { store } = this.env;
     if (!store) return true;
     let claimed: boolean;
@@ -1197,7 +1197,6 @@ export class NotifyQueue extends EventEmitter {
     const reply = item.reply;
     if (!reply) return;
     const summary = replySummary(reply);
-    const before = { ...item };
     item.reply = { ...reply, state: 'answer' };
     item.state = 'answered';
     item.resolvedAt = Date.now();
@@ -1209,7 +1208,7 @@ export class NotifyQueue extends EventEmitter {
     const gone = reply.reader?.kind === 'asker' ? undefined : this.env.askerGone?.(item);
     if (gone) item.undelivered = { reason: TAB_GONE_REASONS.has(gone) ? UNDELIVERED_REASONS.gone : gone, at: Date.now() };
     if (reply.reader?.kind === 'asker') item.delivered = { via: reply.reader.panelId ? 'tab' : 'call', at: Date.now() };
-    if (!this.claimRow(entry, before)) throw this.alreadyEnded(entry.item);
+    if (!this.claimRow(entry)) throw this.alreadyEnded(entry.item);
     this.queue = this.queue.filter(other => other !== item.id);
     this.hidden.delete(item.id);
     clearEntryTimers(entry);
@@ -1795,11 +1794,6 @@ export class NotifyQueue extends EventEmitter {
     return null;
   }
 
-  /** Each saved machine this screen follows, and whether it answers. */
-  savedMachines(): Array<{ machineId: string; machine: string; online: boolean }> {
-    return [...this.remotes.values()].map(({ machineId, machine, online }) => ({ machineId, machine, online }));
-  }
-
   /** This screen is sending (or failed to send) an answer for another machine's question; its card reads "Sent to". */
   startSendingHere(key: string): void {
     const machineId = this.remoteTarget(key)?.machineId;
@@ -2057,14 +2051,13 @@ export class NotifyQueue extends EventEmitter {
         stayed.push({ id, title: entry.item.title, answer: entry.item.answerSummary });
         continue;
       }
-      const before = { ...entry.item };
       const card: NotifyItem = JSON.parse(JSON.stringify(entry.item));
       clearEntryTimers(entry);
       entry.item.state = 'expired';
       entry.item.resolvedAt = Date.now();
       entry.item.quiet = undefined;
       entry.item.closed = { by: 'pane', reason: `it moved with its Session to ${target}`, at: Date.now() };
-      if (!this.claimRow(entry, before)) {
+      if (!this.claimRow(entry)) {
         stayed.push({ id, title: entry.item.title, answer: entry.item.answerSummary });
         continue;
       }
@@ -2346,7 +2339,6 @@ export class NotifyQueue extends EventEmitter {
       return;
     }
     const result = toResult(entry.item, answer);
-    const before = { ...entry.item };
     // A pick replaces an in-flight reply. Undo must not send the old words a second time.
     if (entry.item.reply?.state === 'reading') entry.item.reply = undefined;
     // A built-in question in a chat tab: the paused turn resumes with the person's words (J12).
@@ -2360,7 +2352,7 @@ export class NotifyQueue extends EventEmitter {
     entry.item.answeredOn = device;
     entry.item.answeredBy = { by: 'you' };
     entry.item.quiet = undefined;
-    if (!this.claimRow(entry, before)) throw this.alreadyEnded(entry.item);
+    if (!this.claimRow(entry)) throw this.alreadyEnded(entry.item);
     this.queue = this.queue.filter(other => other !== id);
     this.hidden.delete(id);
     endReminder(entry);

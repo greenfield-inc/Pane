@@ -8,9 +8,8 @@ The tool panel system consists of several key components:
 
 1. **Panel Manager** (`main/src/services/panelManager.ts`): Central coordinator for panel lifecycle management
 2. **Terminal Panel Manager** (`main/src/services/terminalPanelManager.ts`): Specialized handler for terminal panel processes
-3. **Panel Event Bus** (`main/src/services/panelEventBus.ts`): Event communication system between panels
-4. **Panel Store** (`frontend/src/stores/panelStore.ts`): Frontend state management with Zustand
-5. **Panel Components**: React components for rendering different panel types
+3. **Panel Store** (`frontend/src/stores/panelStore.ts`): Frontend state management with Zustand
+4. **Panel Components**: React components for rendering different panel types
 
 ## Key Implementation Principles
 
@@ -88,8 +87,6 @@ ended. The [CLI contract](RUNPANE_CLI_CONTRACT.md) has the options and exit code
 - A client's tab click (`panels:set-active`), `runpane panes focus` and opening a Session view update `active_panel_id` and move no other client. A host- or agent-initiated activation (`runpane panels open`, `panels create`/`panes create` with focus, Pane Chat, new-Pane setup, run scripts) sends `panel:activeChanged` (`PanelActivationRequest`), which only clients already showing that Pane follow
 - The remote web and mobile app remembers its own Pane, Session and tab per host in browser storage. Each desktop remembers its own split and tabs per Pane in its local `ui_state` (`paneLayout.<pane id>[@<host profile id>]`) and its own Session in navigation memory; it opens a Pane on `active_panel_id` and the stored `panel_layout` only when it has no memory of it. Tabs missing from its memory join the primary group, except agent-opened ones (`metadata.openPlacement: 'split'`), which go to the side group, inactive
 - Terminal panels emit `terminal:command_executed`, `terminal:exit`, and `files:changed` events
-- Event bus routes events to subscribed panels (planned for future panel types)
-- Events support future inter-panel communication (e.g., diff panels reacting to file changes)
 
 ## Implemented Panel Types
 
@@ -120,15 +117,12 @@ The tool panel system supports 11 panel types (`ToolPanelType` in `shared/types/
 
 Each panel type has specific capabilities defined in `PANEL_CAPABILITIES`:
 
-- **requiresProcess**: Whether panel needs background process (terminal, logs)
 - **singleton**: Only one instance per session (diff, logs, dashboard, setup-tasks)
 - **permanent**: Cannot be closed by user (diff, dashboard, setup-tasks)
 - **canAppearInProjects**: Available in project view (all except diff and browser)
 - **canAppearInWorktrees**: Available in worktree sessions (all except dashboard, setup-tasks)
-- **canEmit**: Events this panel can produce
-- **canConsume**: Events this panel listens to
 
-Example: Diff panels are singleton + permanent + worktree-only, consuming `files:changed` and `terminal:command_executed` events to auto-refresh.
+Example: Diff panels are singleton + permanent + worktree-only.
 
 ### Claude Code terminal tabs
 

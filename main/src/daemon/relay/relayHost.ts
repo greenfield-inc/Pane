@@ -24,9 +24,6 @@ import { isDevelopmentBuild } from '../../utils/appDirectory';
 
 export interface RelayHost {
   service: RelayService;
-  links: RelayLinks;
-  linking: ComputerLinking;
-  previews: RelayPreviews;
   pairing: PairingRoute;
   suspend(): void;
   resume(): void;
@@ -179,9 +176,6 @@ export async function createRelayHost(deps: {
   });
   return {
     service: relay,
-    previews,
-    links,
-    linking,
     pairing: createPairingRoute({
       host: relay,
       links,

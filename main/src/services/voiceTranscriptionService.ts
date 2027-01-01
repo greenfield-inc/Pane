@@ -100,7 +100,6 @@ Output: Whereas GPT-5.5 medium specifically is okay.
 Return only the corrected transcript. Nothing before it, nothing after it.`;
 
 interface ValidatedAudioInput {
-  dataUrl: string;
   mimeType: string;
   byteLength: number;
   audioBuffer: Buffer<ArrayBuffer>;
@@ -109,7 +108,6 @@ interface ValidatedAudioInput {
 interface ValidatedStreamingFinalizeInput {
   rawText: string;
   durationMs?: number;
-  language: 'en';
   timings?: {
     asrMs?: number;
     firstTranscriptMs?: number;
@@ -559,7 +557,6 @@ function validateVoiceTranscriptionRequest(request: VoiceTranscriptionRequest): 
   }
 
   return {
-    dataUrl: `data:${dataUrlMimeType};base64,${base64Payload}`,
     mimeType: dataUrlMimeType,
     byteLength,
     audioBuffer,
@@ -579,7 +576,6 @@ function validateVoiceStreamingFinalizeRequest(request: VoiceStreamingFinalizeRe
     durationMs: request.durationMs !== undefined
       ? Math.max(0, Math.round(request.durationMs))
       : undefined,
-    language: request.language ?? 'en',
     timings: normalizeStreamingTimings(request.timings),
     metadata: normalizeDeepgramMetadata(request.metadata),
   };
