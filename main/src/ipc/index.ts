@@ -115,6 +115,7 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
   powerMonitor.on('resume', () => remotePaneClientController.resume());
   // While reconnecting, the window regaining focus or the network coming back retries at once.
   app.on('browser-window-focus', () => remotePaneClientController.retryIfReconnecting('window focused'));
+  ipcMain.on('remote-daemon:withdraw-chat-send', (_event, operationId: PaneCommandValue) => remotePaneClientController.getActiveRemoteClient()?.withdrawChatSend(decodeBoundary(operationId, boundary.string)));
   ipcMain.on('remote-daemon:network-online', () => remotePaneClientController.retryIfReconnecting('network online'));
   const bridgeRouter = createDaemonBridgeRouter(commandRegistry);
 

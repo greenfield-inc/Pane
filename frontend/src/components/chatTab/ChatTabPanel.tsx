@@ -361,6 +361,9 @@ function TurnsSkeleton() {
   </>;
 }
 
+/** Sends given up with Edit instead: one that then fails reached nobody. */
+const givenUp = new WeakSet<ChatTabSend>();
+
 export default function ChatTabPanel({ panelId, client, connected = true, machine, actions = NO_ACTIONS, placeholder, session, workers, saveFile, rendering = NO_RENDERING, stoppedNotice, dock, onReloadProfile, clearable = true, pr, working: workingOverride, photo, watchOnly, earlierNote, draftPlace }: ChatTabPanelProps) {
   const viewer: ChatTabViewer = useMemo(() => chatTabViewer(client, panelId), [client, panelId]);
   // A Session the sidebar cursor only shows (T-87): its chat reads never start the agent,
@@ -502,7 +505,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   /** True when the host took the message. */
   const settle = (request: ChatTabSend, receipt: AgentChatReceipt): boolean => {
     // Settled when its message arrived: a late answer must not touch what was written since.
-    if (!isPending(request)) return true;
+    if (!isPending(request)) return receipt.state !== 'failed' || !givenUp.has(request);
     viewer.setPendingDelivery(undefined);
     viewer.setError(receipt.state === 'failed' ? receipt.error : undefined);
     if (receipt.state === 'failed') { void returnSentAttachments(viewer); return false; }
@@ -524,16 +527,17 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const deliver = (request: ChatTabSend, retry: boolean): Promise<boolean> => viewer.confirmDelivery(request, async () => {
     try {
       if (retry) await keptDrafts?.beforeSend(viewer);
+      if (!isPending(request)) return !givenUp.has(request);
       const receipt = retry ? await client.send(panelId, request) : await client.receipt(panelId, request.operationId);
       if (!receipt) { viewer.setError('Pane has no record of that message yet. Retry sends it once, with the same ID.'); return false; }
       return settle(request, receipt);
     } catch (error) {
-      if (!isPending(request)) return true;
+      if (!isPending(request)) return !givenUp.has(request);
       const reason = ipcErrorMessage(error, 'The message may not have been sent.');
       // Pane refused it (too large, the chat stopped): with no record of it, nothing was sent, so the
       // composer is free again with the message still in it. Unreachable, it may have gone through.
       const known = await client.receipt(panelId, request.operationId).then(receipt => ({ receipt }), () => undefined);
-      if (!isPending(request)) return true;
+      if (!isPending(request)) return !givenUp.has(request);
       if (known && !known.receipt) { viewer.setPendingDelivery(undefined); viewer.setError(reason); void returnSentAttachments(viewer); return false; }
       if (known?.receipt) return settle(request, known.receipt);
       viewer.setError(`${reason} Check delivery before sending again.`);
@@ -542,7 +546,9 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   });
 
   /** Gives an unconfirmed message back to edit, whatever the host knows of it: no lost answer may hold the box. */
-  const editInstead = () => {
+  const editInstead = (request: ChatTabSend) => {
+    givenUp.add(request);
+    client.withdraw?.(request.operationId);
     viewer.setPendingDelivery(undefined);
     viewer.setError('Your message is back in the box. The first one may still have arrived: check the conversation before you send it again.');
     void returnSentAttachments(viewer);
@@ -977,7 +983,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           <span>Delivery is unconfirmed.</span>
           <button type="button" className="chat-button chat-button-outline" disabled={!connected} onClick={() => void deliver(snapshot.pendingDelivery!, false)}>Check delivery</button>
           <button type="button" className="chat-button chat-button-outline" disabled={!connected} onClick={() => void deliver(snapshot.pendingDelivery!, true)}>Retry same message</button>
-          <button type="button" className="chat-button chat-button-outline" onClick={editInstead}>Edit instead</button>
+          <button type="button" className="chat-button chat-button-outline" onClick={() => editInstead(snapshot.pendingDelivery!)}>Edit instead</button>
         </div>}
         {view?.questions.map(question => <ChatQuestionCard key={question.id} question={question} disabled={disabled || busy} onAnswer={answer => void act(() => client.answer(panelId, question.id, answer))} />)}
         {view?.permissions.map(permission => <ChatPermissionCard key={permission.id} permission={permission} agent={agentName} machine={machine && !machine.local ? machine.name : undefined}

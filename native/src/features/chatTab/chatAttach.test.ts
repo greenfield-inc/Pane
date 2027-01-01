@@ -272,6 +272,17 @@ it.each([
   expect(sends).toEqual([expect.objectContaining({ text: '/panes/files/big.png' })]);
 });
 
+it('counts the photos of one drop before it takes in the next', async () => {
+  const files = ['a.png', 'b.png'].map(name => {
+    phone.disk.set(`file:///${name}`, 'x'.repeat(3 * 1024 * 1024));
+    return { uri: `file:///${name}`, name, mimeType: 'image/png', size: 3 * 1024 * 1024 };
+  });
+  for (const file of files) phone.drop({ files: [file] });
+  await vi.waitFor(() => expect(names()).toHaveLength(2));
+  await send();
+  expect(sends).toEqual([expect.objectContaining({ text: '/panes/files/b.png', images: [expect.anything()] })]);
+});
+
 it('sends as many photos inside the message as fit together, and the rest as files', async () => {
   const photo = 'x'.repeat(2 * 1024 * 1024);
   await choose(...[1, 2, 3, 4].map((n): [string, string, string] => [`${n}.png`, 'image/png', photo]));
@@ -325,8 +336,13 @@ it('lets go of an unconfirmed message with Edit instead, after a check that foun
   tap('chat-check-delivery');
   await settle();
   expect(viewer().snapshot()).toMatchObject({ pendingDelivery: { text: 'Look' }, error: expect.stringContaining('no record') });
+  const withdrawn = vi.fn();
+  chat.withdraw = withdrawn;
+  const { operationId } = viewer().snapshot().pendingDelivery!;
   tap('chat-edit-delivery');
   await settle();
+  expect(withdrawn).toHaveBeenCalledWith(operationId);
+  delete chat.withdraw;
   expect(viewer().snapshot()).toMatchObject({ pendingDelivery: undefined, error: expect.stringContaining('may still have arrived') });
   expect([box.state.text, names()]).toEqual(['Look', ['image']]);
   await send();
@@ -342,6 +358,13 @@ it('leaves a retry alone when the send before it fails late', async () => {
     .mockImplementationOnce(() => new Promise(resolve => { arrive = resolve; }));
   await send();
   await vi.advanceTimersByTimeAsync(10_000);
+  // Left and opened again: the first send still belongs to the same message.
+  phone.open = false;
+  phone.redraw();
+  await settle();
+  phone.open = true;
+  phone.redraw();
+  await settle();
   tap('chat-retry-delivery');
   await settle();
   fail(new RemoteUnconfirmedResultError('lost'));

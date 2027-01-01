@@ -900,6 +900,24 @@ describe('RemotePaneClient writes through a drop', () => {
     await controller.switchToLocalMode();
   });
 
+  it('never sends a chat message taken back while reconnecting, and still sends its replacement', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    server.deduplicateRequestIds();
+    const controller = await connectController(server);
+    await dropConnection(server, controller);
+
+    const original = controller.invoke('chat-tab:send', ['chat', { operationId: 'first', text: 'delete it' }], async () => undefined);
+    const replacement = controller.invoke('chat-tab:send', ['chat', { operationId: 'second', text: 'keep it' }], async () => undefined);
+    const refused = expect(original).rejects.toThrow();
+    controller.getActiveRemoteClient()!.withdrawChatSend('first');
+    await refused;
+    server.setEventsReady(true);
+    await replacement;
+    expect(server.getApplied().filter(({ channel }) => channel === 'chat-tab:send')).toEqual([{ channel: 'chat-tab:send', args: ['chat', { operationId: 'second', text: 'keep it' }] }]);
+    await controller.switchToLocalMode();
+  });
+
   it('keeps today\'s behavior against a host without the capability: no request id, no resend, no waiting', async () => {
     const server = await createTestRemoteServer();
     activeServers.push(server);

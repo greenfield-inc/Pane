@@ -3,6 +3,8 @@ import type { AgentChatReceipt } from '@shared/types/agentChat';
 import type { ChatTabClient, ChatTabView } from '@shared/types/chatTab';
 import { decodeChatAgents, decodeChatConversations, decodeChatFiles, decodeChatMessages, decodeChatReceipt, decodeChatTabEvent, decodeChatTabView } from '@shared/types/chatTabDecoders';
 
+import { WithdrawableSends } from '@shared/withdrawableSends';
+
 import { invokeChannel } from '@/daemon/invoke';
 
 /**
@@ -11,14 +13,16 @@ import { invokeChannel } from '@/daemon/invoke';
  * and sends messages (D-13, D-19).
  */
 export function chatTabClient(client: RemoteDaemonClient): ChatTabClient {
+  const sends = new WithdrawableSends();
   return {
     get: async (panelId, limit) => decodeChatTabView(await invokeChannel(client, 'chat-tab:get', limit === undefined ? [panelId] : [panelId, limit])),
     history: async (panelId, before, limit) => decodeChatMessages(await invokeChannel(client, 'chat-tab:history', [panelId, before, limit])),
     send: async (panelId, request) => {
-      const receipt = decodeChatReceipt(await invokeChannel(client, 'chat-tab:send', [panelId, request]));
+      const receipt = decodeChatReceipt(await sends.run(request.operationId, signal => invokeChannel(client, 'chat-tab:send', [panelId, request], { signal })));
       if (!receipt) throw new Error('The computer did not confirm the message. Check delivery before sending again.');
       return receipt;
     },
+    withdraw: operationId => sends.withdraw(operationId),
     receipt: async (panelId, operationId): Promise<AgentChatReceipt | undefined> => decodeChatReceipt(await invokeChannel(client, 'chat-tab:receipt', [panelId, operationId])),
     unqueue: (panelId, operationId) => invokeChannel(client, 'chat-tab:unqueue', [panelId, operationId]),
     sendNow: (panelId, operationId) => invokeChannel(client, 'chat-tab:send-now', [panelId, operationId]),

@@ -14,6 +14,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  vi.useRealTimers();
   document.body.replaceChildren();
   vi.unstubAllGlobals();
 });
@@ -295,6 +296,25 @@ it('frees the box of an unconfirmed message with Edit instead, and sends it as a
   expect(send).toHaveBeenCalledTimes(2);
   expect(send.mock.calls[1][1].operationId).not.toBe(send.mock.calls[0][1].operationId);
   expect(box.value).toBe('');
+});
+
+it('leaves a waiting approval open when a message taken back then fails', async () => {
+  vi.useFakeTimers();
+  const { client, view, viewer, send } = await mount('do this instead');
+  const permission = vi.fn(async () => {});
+  client.permission = permission;
+  client.withdraw = vi.fn();
+  view.permissions = [{ id: 'perm-1', generation: 1, title: 'Run npm test', toolCall: {}, options: [{ optionId: 'no', name: 'Reject', kind: 'reject_once' }] }];
+  await act(() => viewer.refresh());
+  let fail!: (error: Error) => void;
+  send.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!.click());
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent === 'Edit instead')!.click());
+  expect(client.withdraw).toHaveBeenCalledWith(send.mock.calls[0][1].operationId);
+  await act(async () => fail(new Error('connection lost')));
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(permission).not.toHaveBeenCalled();
 });
 
 it('takes a message whose answer was lost out of the box once it shows in the queue', async () => {

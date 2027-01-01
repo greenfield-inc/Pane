@@ -14,7 +14,7 @@ import { applyPick, commandText, composerPlaceholder, fileReference, messageRefe
 import { chatTurns, waitingToolIds, type ChatWorkerLine } from '@shared/chatTabPresentation';
 import { rejectOption } from '@shared/chatTabPermissions';
 import { QueuedWordsError, takeOffQueue } from '@shared/chatTabQueue';
-import { RemoteRequestError } from '@shared/remoteClient';
+import { RemoteRequestError, RemoteUnconfirmedResultError } from '@shared/remoteClient';
 import type { ChatTabSend } from '@shared/types/chatTab';
 import type { NotifyItem } from '@shared/types/notify';
 import type { SessionFile } from '@shared/types/sessionFiles';
@@ -74,6 +74,9 @@ import type { useUploads } from '../upload/useUploads';
 function newOperationId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
+
+/** Each pending message's newest request, also once its chat is left and opened again: an older one's failure says nothing about it. */
+const newestSend = new WeakMap<ChatTabSend, symbol>();
 
 /** The computer turned the request itself away, such as one that is too large, before any of it ran. */
 const refusedUnread = (error: unknown) => error instanceof RemoteRequestError && error.status >= 400 && error.status < 500;
@@ -139,8 +142,6 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
   const [leaving, setLeaving] = useState<ChatTabSend>();
   /** The queued message Send now was pressed on, until it leaves the queue or stays in it. */
   const [sendingNow, setSendingNow] = useState<string>();
-  /** The newest request that carried a message: an older one's failure says nothing about it. */
-  const lastSend = useRef<symbol>(undefined);
   /** The send that emptied the box, until the box changes again. */
   const emptiedBy = useRef<{ text: string; at: number }>(undefined);
   /** What the phone says about the last command itself, until the next typing or send: the viewer's error would read as a failed load. */
@@ -234,7 +235,8 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
    * `check` only asks. Otherwise the message leaves the box at once, or stays there for a retry.
    */
   const deliver = async (request: ChatTabSend, kind: 'send' | 'retry' | 'check') => {
-    const attempt = kind === 'check' ? lastSend.current : (lastSend.current = Symbol('send'));
+    const attempt = Symbol(kind);
+    if (kind !== 'check') newestSend.set(request, attempt);
     await viewer.confirmDelivery(request, async () => {
       if (kind !== 'check') chatDrafts.leaving(viewer, request);
       try {
@@ -253,17 +255,26 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
       try {
         // Typing while an approval waits tells the agent what to do instead.
         if (kind === 'send') for (const permission of view?.permissions ?? []) {
+          // Taken back during one of these waits.
+          if (viewer.snapshot().pendingDelivery !== request) return;
           const reject = rejectOption(permission);
           if (reject) await chat.permission(panelId, permission.id, reject).catch(() => undefined);
         }
+        if (viewer.snapshot().pendingDelivery !== request) return;
         const receipt = kind === 'check' ? await chat.receipt(panelId, request.operationId) : await chat.send(panelId, request);
         const delivered = chatDrafts.settle(viewer, request, receipt);
         if (delivered === false) failureHaptic();
         else if (delivered) rumbleOnConfirm();
       } catch (error) {
         // A retry tapped since has the message on its way again: what comes of it is the answer.
-        const over = () => viewer.snapshot().pendingDelivery !== request || lastSend.current !== attempt;
+        const over = () => viewer.snapshot().pendingDelivery !== request || (kind !== 'check' && newestSend.get(request) !== attempt);
         if (over()) return;
+        // Not asked about: some computers leave the connection that carried an oversized request hanging.
+        if (kind !== 'check' && refusedUnread(error)) {
+          failureHaptic();
+          chatDrafts.notSent(viewer, request, errorText(error));
+          return;
+        }
         if (kind !== 'check') {
           // The computer refused it (too large, the chat stopped) when it can be asked and has no record of it. Out of reach, it may have gone through.
           const known = await chat.receipt(panelId, request.operationId).then(receipt => ({ receipt }), () => undefined);
@@ -273,9 +284,9 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
             else failureHaptic();
             return;
           }
-          if (known || refusedUnread(error)) {
+          if (known) {
             failureHaptic();
-            chatDrafts.notSent(viewer, request, errorText(error));
+            chatDrafts.notSent(viewer, request, error instanceof RemoteUnconfirmedResultError ? 'The computer did not get your message. It is back in the box: send it again.' : errorText(error));
             return;
           }
         }
@@ -287,7 +298,11 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
     setTimeout(() => setLeaving(current => current === request ? undefined : current), SHOWS_WITHIN_MS);
   };
   /** Gives an unconfirmed message back to edit, whatever the computer knows of it: no lost answer may hold the box. */
-  const editInstead = (request: ChatTabSend) => chatDrafts.notSent(viewer, request, 'Your message is back in the box. The first one may still have arrived: check the conversation before you send it again.');
+  const editInstead = (request: ChatTabSend) => {
+    const photos = chatDrafts.lostPhotos(request) ? ' Its photos were not kept: attach them again.' : '';
+    chat.withdraw?.(request.operationId);
+    chatDrafts.notSent(viewer, request, `Your message is back in the box. The first one may still have arrived: check the conversation before you send it again.${photos}`);
+  };
   /** /clear, as on the desktop: a fresh conversation in this tab. It asks first while a turn or background tasks run. */
   const requestClear = async (text: string) => {
     viewer.setError(undefined);

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import type { ChatTabViewer } from '@shared/chatTabViewer';
 import type { CreateAttachment } from '@assistant-ui/react-native';
@@ -34,6 +34,8 @@ export function useChatAttachments({ panelId, paneId, uploads, takesImages, demo
   viewer: Pick<ChatTabViewer, 'setError'>;
 }) {
   const [reading, setReading] = useState(0);
+  /** One batch goes into the box at a time, so the next one counts its images. */
+  const adding = useRef<Promise<void>>(Promise.resolve());
   const target: UploadTarget = {
     card: `chat:${panelId}`, box: panelId, paneId, keepName: true,
     start: file => ({ land: path => addToChatDraft(panelId, { images: [], files: [copiedFile(file, path)] }), end: () => undefined, again: () => undefined }),
@@ -41,8 +43,14 @@ export function useChatAttachments({ panelId, paneId, uploads, takesImages, demo
   const add = async (read: () => Promise<readonly PickedFile[]>, leftOut?: string) => {
     setReading(count => count + 1);
     try {
-      const { images, copies, problem } = await sortForChat(await read(), takesImages, imageBytes(attachedImages()));
-      for (const image of images) await addAttachment(chatImageAttachment(image));
+      const files = await read();
+      const sorting = adding.current.then(async () => {
+        const sorted = await sortForChat(files, takesImages, imageBytes(attachedImages()));
+        for (const image of sorted.images) await addAttachment(chatImageAttachment(image));
+        return sorted;
+      });
+      adding.current = sorting.then(() => undefined, () => undefined);
+      const { copies, problem } = await sorting;
       if (demo && copies.length) {
         for (const file of copies) discardReceived(file.uri);
         explainDemoLimit('Sending files');

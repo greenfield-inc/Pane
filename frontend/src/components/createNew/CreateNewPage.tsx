@@ -468,12 +468,14 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
           // Images past what one message carries go as files, as the chat's own composer sends them.
           let room = MAX_IMAGE_BYTES;
           const inside: ImageAttachment[] = [];
-          const lines = text ? [text] : [];
+          const copied: ImageAttachment[] = [];
           for (const image of images) {
-            if (image.file.size <= room) { inside.push(image); room -= image.file.size; continue; }
-            lines.push(await uploadFileToHost({ invoke: (channel, args) => window.electronAPI.invoke(channel, ...args), file: image.file, sessionId: view.panel.sessionId, keepName: true }));
+            const fits = image.file.size <= room;
+            (fits ? inside : copied).push(image);
+            if (fits) room -= image.file.size;
           }
-          await chat.send(view.panel.id, { operationId: crypto.randomUUID(), text: lines.join('\n'), images: inside.map(image => ({ mimeType: image.mimeType, data: image.data })) });
+          const paths = await Promise.all(copied.map(({ file }) => uploadFileToHost({ invoke: (channel, args) => window.electronAPI.invoke(channel, ...args), file, sessionId: view.panel.sessionId, keepName: true })));
+          await chat.send(view.panel.id, { operationId: crypto.randomUUID(), text: [text, ...paths].filter(Boolean).join('\n'), images: inside.map(image => ({ mimeType: image.mimeType, data: image.data })) });
         } catch (cause) {
           // The draft isn't lost: in a chat it waits, unsent, in the Session's composer.
           const kept = view.panel.type === 'chat';

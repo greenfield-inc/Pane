@@ -405,6 +405,8 @@ export interface ChatTabClient {
   get(panelId: string, limit?: number, options?: ChatTabReadOptions): Promise<ChatTabView>;
   history(panelId: string, before: number, limit: number): Promise<AgentChatMessage[]>;
   send(panelId: string, request: ChatTabSend): Promise<AgentChatReceipt>;
+  /** Stops resending a message the person took back. Clients that send each message once need none. */
+  withdraw?(operationId: string): void;
   receipt(panelId: string, operationId: string): Promise<AgentChatReceipt | undefined>;
   unqueue(panelId: string, operationId: string): Promise<void>;
   /** Moves a queued message to the front and interrupts the running turn, so it is sent next, now. */
