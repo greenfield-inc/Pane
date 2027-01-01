@@ -76,23 +76,31 @@ describe('runpane on a chat tab', () => {
     expect(screen.hasMore).toBe(true);
   });
 
-  it('refuses submissions until the person answers the pending permission', async () => {
+  it('takes an agent\'s answer to a permission without recording it as the person\'s, and then sends what was queued', async () => {
     const { manager, panel } = setup();
     await manager.ensure(panel.id);
     await submitChatTab(manager, panel, 'permission', { interrupt: false });
     const waited = await waitForChatTab(manager, panel, { panelId: panel.id, condition: 'idle', timeoutMs: 10_000 });
     expect(waited).toMatchObject({ ok: false, matched: false, blocked: { kind: 'agent-prompt' } });
+    const queued = await submitChatTab(manager, panel, 'next one', { interrupt: false });
+    expect(queued.delivery).toMatchObject({ state: 'queued', evidence: 'acp-receipt' });
     const [permission] = manager.view(panel.id, 0).permissions;
-    for (const interrupt of [false, true]) {
-      await expect(submitChatTab(manager, panel, 'allow', { interrupt })).rejects.toMatchObject({
-        code: 'ERR_PANEL_PERMISSION_REQUIRED', next: expect.stringContaining('Approvals'),
-      });
-    }
-    expect(manager.view(panel.id, 0)).toMatchObject({ queue: [], permissions: [{ id: permission.id }] });
-    manager.answerPermission(panel.id, permission.id, 'allow');
-    await submitChatTab(manager, panel, 'next one', { interrupt: false });
+    manager.answerPermission(panel.id, permission.id, 'allow', false);
     await expect.poll(async () => (await waitForChatTab(manager, panel, { panelId: panel.id, condition: 'idle', timeoutMs: 200 })).matched, { timeout: 10_000 }).toBe(true);
     expect(chatTabLastMessage(manager, panel, 1000)).toMatchObject({ text: 'You said: next one' });
+    const step = manager.view(panel.id).transcript?.messages.flatMap(message => message.parts).find(part => part.type === 'tool');
+    expect(step).toMatchObject({ status: 'completed' });
+    expect(step).not.toHaveProperty('approvedBy');
+  });
+
+  it('cancels a turn waiting on a permission when the replacement interrupts', async () => {
+    const { manager, panel } = setup();
+    await manager.ensure(panel.id);
+    await submitChatTab(manager, panel, 'permission', { interrupt: false });
+    await expect.poll(() => manager.view(panel.id, 0).permissions.length).toBe(1);
+    const replaced = await submitChatTab(manager, panel, 'instead', { interrupt: true });
+    expect(replaced.delivery.state).toBe('taken');
+    expect(manager.view(panel.id, 0).permissions).toEqual([]);
   });
 
   it('interrupts a running turn before sending the replacement', async () => {

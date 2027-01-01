@@ -3500,12 +3500,12 @@ export class TerminalPanelManager extends EventEmitter {
     this.flushOutputBuffer(terminal);
   }
 
-  /** A tool approval may arrive between a paste and Enter. Check the live frame at every automated write. */
-  showsPermission(panelId: string, shown?: { screenText?: string; agentType?: string }): boolean {
+  /** Whether a permission prompt is open, so a viewer's key counts as a person's decision on it. */
+  private showsPermission(panelId: string): boolean {
     if (claudePermissionPending(panelId)) return true;
     const live = this.terminals.get(panelId)?.screenEmulator?.state;
-    const screen = live?.screenText ?? shown?.screenText ?? '';
-    const agent = shown?.agentType ?? this.terminals.get(panelId)?.agentType ?? detectAgentFromScreen(screen);
+    const screen = live?.screenText ?? '';
+    const agent = this.terminals.get(panelId)?.agentType ?? detectAgentFromScreen(screen);
     const rule = detectAgentState(getManifestForAgent(agent), { screen, oscTitle: '', oscProgress: '' }).matchedRuleId;
     if (rule === 'workspace_trust_prompt' || rule === 'folder_trust_prompt') return false;
     if (live?.programStatus?.kind === 'permission' && live.programStatus.state === 'blocked') return true;
@@ -3523,13 +3523,6 @@ export class TerminalPanelManager extends EventEmitter {
     }
     return /^1\.\s*(?:Yes, proceed \(y\)|Allow\s+Run the tool and continue)/iu.test(choice)
       && /esc to cancel$/iu.test(lines.at(-1) ?? '');
-  }
-
-  writeProgrammaticInput(panelId: string, data: string, shown?: TerminalPanelSnapshot): void {
-    if (this.showsPermission(panelId, shown)) {
-      throw new PaneError('ERR_PANEL_PERMISSION_REQUIRED', 'This permission prompt requires human approval. Pane sent no input.', 'Ask the person to answer in Approvals or directly in the tab.');
-    }
-    this.writeToTerminal(panelId, data);
   }
 
   writeToTerminal(panelId: string, data: string): void {

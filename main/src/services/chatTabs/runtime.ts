@@ -419,17 +419,18 @@ export class ChatTabRuntime {
   permissions(): PendingPermission[] { return [...this.permissionRequests.values()].map(entry => entry.permission); }
   questions(): PendingQuestion[] { return [...this.questionRequests.values()].map(entry => entry.question); }
 
-  answerPermission(id: string, optionId: string): void {
+  /** `byPerson` is false for an agent's answer, which is never recorded as the person's. */
+  answerPermission(id: string, optionId: string, byPerson = true): void {
     const pending = this.permissionRequests.get(id);
     if (!pending) throw new PaneError('CHAT_PERMISSION_ALREADY_ANSWERED', 'This approval was already answered or withdrawn. Nothing was sent.', 'Look at the conversation for the agent\'s current request.');
     const selected = pending.permission.request.options.find(option => option.optionId === optionId);
     if (!selected) {
       throw new PaneError('CHAT_PERMISSION_OPTION_INVALID', 'That answer is not one of the choices the agent offered. Nothing was sent.', 'Pick one of the shown choices.');
     }
-    if (selected.kind.startsWith('allow')) this.options.onApproved?.(pending.permission.request, 'you');
+    if (byPerson && selected.kind.startsWith('allow')) this.options.onApproved?.(pending.permission.request, 'you');
     this.permissionRequests.delete(id);
     pending.resolve({ outcome: { outcome: 'selected', optionId } });
-    this.options.onState(id);
+    this.options.onState(byPerson ? id : undefined);
   }
 
   answerQuestion(id: string, response: CreateElicitationResponse): void {

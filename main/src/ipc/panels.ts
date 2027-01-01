@@ -881,7 +881,7 @@ export function registerPanelHandlers(
   
   commandRegistry.register('panels:send-terminal-input', async (panelId: string, data: string) => {
     try {
-      if (isProgrammaticPaneCommand()) terminalPanelManager.writeProgrammaticInput(panelId, data);
+      if (isProgrammaticPaneCommand()) terminalPanelManager.writeToTerminal(panelId, data);
       else terminalPanelManager.writeViewerInput(panelId, data);
       return { success: true };
     } catch (error) {
@@ -895,7 +895,7 @@ export function registerPanelHandlers(
   
   // Terminal-specific handlers (internal use)
   commandRegistry.register('terminal:input', async (panelId: string, data: string) => {
-    if (isProgrammaticPaneCommand()) return terminalPanelManager.writeProgrammaticInput(panelId, data);
+    if (isProgrammaticPaneCommand()) return terminalPanelManager.writeToTerminal(panelId, data);
     getMobilePushSender(services.configManager).observeInput(panelId, data);
     return terminalPanelManager.writeViewerInput(panelId, data);
   });

@@ -267,12 +267,14 @@ Use **Open** to decide in the terminal when the prompt has custom wording,
 the call is ambiguous or unavailable, the details exceed 32,000 characters,
 or Enter would select a different option.
 
-Permission prompts require a person in Approvals or the tab. Pane refuses
-automated input, including single keys and composer submission, until the
-prompt closes. Ordinary questions and folder trust menus still take keys.
-For a remote decision, use a paired phone with a verified device ID or
-paired glasses. Other remote clients can open the prompt for review and
-leave the decision to someone at the host computer.
+An agent can answer any prompt in a terminal tab with `runpane panels input`.
+The card then closes as ended, with no approval recorded for the person.
+Only a person can answer the card itself. `panels submit` types no message
+over an open question or menu.
+
+For a remote decision in Approvals, use a paired phone with a verified
+device ID or paired glasses. Other remote clients can open the prompt for
+review and leave the decision to someone at the host computer.
 
 ## Claude's own prompts
 

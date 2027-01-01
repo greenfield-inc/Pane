@@ -4788,20 +4788,16 @@ describe('runpane IPC handlers', () => {
     it.each([
       ['codex', codexPermission], ['codex', codexPermission.replace('\u203a', '\u00bb')], ['claude', claudeApproval],
       ['codex', 'Allow the files MCP server to run tool "save"?\n› 1. Allow   Run the tool and continue\n  2. Cancel  Cancel this tool call\nenter to submit | esc to cancel'],
-    ] as const)('reserves a %s permission decision for the person even with user source or interrupt', async (agent, text) => {
-      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(terminalSnapshot(text, 'active', agent));
+    ] as const)('sends keys to a %s permission prompt with panels input, and types no message over it', async (agent, text) => {
+      vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(terminalSnapshot(text, 'idle', agent));
       const registry = createRegistry();
-      const request = { panelId: terminalPanel.id, input: 'y', source: 'user' };
-      await expect(registry.invoke('runpane:panels:input', [request])).rejects.toMatchObject({ code: 'ERR_PANEL_PERMISSION_REQUIRED', next: expect.stringContaining('Approvals') });
-      for (const interrupt of [true, false]) {
-        await expect(registry.invoke('runpane:panels:submit', [{ ...request, interrupt }])).resolves.toMatchObject({
-          ok: false, inputBytes: 0, blocked: { message: expect.stringContaining('human approval') },
-        });
-      }
-      await expect(registry.invoke('runpane:panels:submit-composer', [{ panelId: terminalPanel.id }])).resolves.toMatchObject({
-        ok: false, blocked: { message: expect.stringContaining('human approval') },
+      await expect(registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'also run the tests' }])).resolves.toMatchObject({
+        ok: false, inputBytes: 0, blocked: { kind: 'agent-prompt' },
       });
+      await expect(registry.invoke('runpane:panels:submit-composer', [{ panelId: terminalPanel.id }])).resolves.toMatchObject({ ok: false });
       expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
+      await expect(registry.invoke('runpane:panels:input', [{ panelId: terminalPanel.id, input: '\r' }])).resolves.toMatchObject({ ok: true, inputBytes: 1 });
+      expect(vi.mocked(terminalPanelManager.writeToTerminal).mock.calls).toEqual([[terminalPanel.id, '\r']]);
     });
 
     /** Sends one key to Codex's question, which then shows `after`, from the tab of another agent. */
