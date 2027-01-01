@@ -283,7 +283,7 @@ export function parseWindowsSnapshot(stdout: string): StrayProcessSnapshotRow[] 
       pid: Number(parts[0]),
       parentPid: Number(parts[1]),
       command,
-      cwd: cwd || undefined,
+      cwd: cwd ? path.win32.resolve(cwd) : undefined,
     });
   }
   return rows;

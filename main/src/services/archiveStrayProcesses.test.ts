@@ -95,13 +95,13 @@ describe('archive stray processes', { timeout: 120_000 }, () => {
     await expect(matchingPids(['/Users/Test/Worktree'], rows, 'darwin')).resolves.toEqual([rows[0].pid]);
   });
 
-  it('reads Windows snapshot rows', () => {
+  it('reads Windows snapshot rows, without the backslash Windows ends a working directory with', () => {
     const encode = (value: string) => Buffer.from(value).toString('base64');
-    const row = ['101', '2', encode('C:/work/tree'), encode('node "C:/work/tree/server.js"')].join('\t');
+    const row = ['101', '2', encode('C:\\work\\tree\\'), encode('node "C:/work/tree/server.js"')].join('\t');
     const unreadable = ['202', '3', '', ''].join('\t');
 
     expect(parseWindowsSnapshot(`${row}\r\n${unreadable}\r\n`)).toEqual([
-      { pid: 101, parentPid: 2, command: 'node "C:/work/tree/server.js"', cwd: 'C:/work/tree' },
+      { pid: 101, parentPid: 2, command: 'node "C:/work/tree/server.js"', cwd: 'C:\\work\\tree' },
       { pid: 202, parentPid: 3, command: '', cwd: undefined },
     ]);
   });
