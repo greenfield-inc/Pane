@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createDefaultRemoteDaemonConfig, type RemoteDaemonConfig, type RemotePaneConnectionState } from '../../../../shared/types/remoteDaemon';
 import { primaryProfile } from '../../../../shared/types/remoteComputers';
 import type { PaneEventSink } from '../../core/eventSink';
+import * as portTunnels from './portTunnel';
 import { RemotePaneClient, RemotePaneClientController, setLinkTokenRenewer } from './remotePaneClient';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import type { ListeningPortsSnapshot } from '../../../../shared/types/listeningPorts';
@@ -1855,6 +1856,34 @@ describe('RemotePaneClientController links to host ports', () => {
     const { controller } = await connectToHost({ listsPorts: false, ports: [] });
     await waitFor(() => controller.toLocalUrl(`http://localhost:${port}/`) !== null, 3_000);
     expect(controller.toLocalUrl(`http://localhost:${port}/`)).toBe(`http://localhost:${port}/`);
+  });
+});
+
+describe('a Ports list the host sends by itself', () => {
+  it.each([
+    { access: 'read', token: 'pane_read_secret', opens: false },
+    { access: 'full', token: 'secret-token', opens: true },
+  ])('opens ports here: $opens, with $access access', async ({ token, opens }) => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const config = createDefaultRemoteDaemonConfig();
+    config.client = { mode: 'remote', activeProfileId: 'host', profiles: [{ id: 'host', label: 'Host', baseUrl: server.baseUrl, token, transport: 'http+sse' }] };
+    const sent: string[] = [];
+    const sync = vi.fn<portTunnels.PortTunnel['sync']>(async () => new Map());
+    const made = vi.spyOn(portTunnels, 'createPortTunnel').mockReturnValue({ sync, close: async () => undefined });
+    onTestFinished(() => made.mockRestore());
+    const controller = createController();
+    // SAFETY: the controller reads only the config and its change events.
+    controller.initialize({ configManager: createConfigManagerStub(config) as never, rendererEventSink: { send: (channel) => { sent.push(channel); } } });
+    await waitFor(() => controller.getConnectionState().status === 'connected', 5_000);
+    sync.mockClear();
+
+    server.emitDaemonEvent({ channel: 'ports:changed', args: [{ host: 'Host', ports: [{ port: 5173, pid: 9, process: 'node', group: 'pane-terminal', kind: 'web' }] }], timestamp: new Date().toISOString() });
+    // Events arrive in order, so once this one is through, the list before it was handled.
+    server.emitDaemonEvent({ channel: 'session:updated', args: [{}], timestamp: new Date().toISOString() });
+    await waitFor(() => sent.includes('session:updated'), 5_000);
+
+    expect(sync.mock.calls.some(([ports]) => ports.includes(5173))).toBe(opens);
   });
 });
 
