@@ -2,7 +2,6 @@ import { createContext, useContext, useEffect, useState, type RefObject } from '
 import { AttachmentPrimitive, ComposerPrimitive, useAuiState } from '@assistant-ui/react';
 import { FileText, Image as ImageIcon, LoaderCircle, X } from 'lucide-react';
 import type { UploadProgress } from '../../../../shared/chunkedUpload';
-import type { AgentChatSend } from '../../../../shared/types/agentChat';
 import { describeUpload } from '../../utils/hostUpload';
 import { ComposerTooltip } from './ComposerTooltip';
 
@@ -42,18 +41,14 @@ function Attachment() {
   </AttachmentPrimitive.Root>;
 }
 
-export function ComposerAttachments({ picker, copies, pending }: {
+export function ComposerAttachments({ picker, copies }: {
   picker?: RefObject<HTMLButtonElement | null>;
   copies?: ReadonlyMap<string, UploadProgress>;
-  pending?: AgentChatSend;
 }) {
   return <>
     {/* Closing the menu unmounts its children. The picker must outlive it to receive the file. */}
     {picker && <ComposerPrimitive.AddAttachment hidden ref={picker} />}
     <div className="chat-shelf">
-      {pending?.images?.map((image, position) => <span key={`${pending.operationId}:${position}`} className="chat-attachment">
-        <img alt="Attachment awaiting delivery confirmation" src={`data:${image.mimeType};base64,${image.data}`} />
-      </span>)}
       <CopyProgressContext.Provider value={copies}>
         <ComposerPrimitive.Attachments components={{ Attachment }} />
       </CopyProgressContext.Provider>

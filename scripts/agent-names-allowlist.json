@@ -251,14 +251,6 @@
     "reason": "Vendor file format: carries each agent's own session store in a handoff.",
     "count": 31
   },
-  "shared/types/agentChat.ts": {
-    "reason": "Persisted record shape: the legacy agent conversation record.",
-    "count": 2
-  },
-  "shared/types/agentChatDecoders.ts": {
-    "reason": "Persisted record shape: the legacy agent conversation record.",
-    "count": 2
-  },
   "shared/types/agentUsage.ts": {
     "reason": "Vendor file formats: usage parsed from each agent's own transcripts.",
     "count": 1

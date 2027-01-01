@@ -57,6 +57,28 @@ test('dropped photos and files attach as chips, and send as an image and a path'
   expect(sent.images).toEqual([{ mimeType: 'image/png', data: PNG }]);
 });
 
+test('Ctrl+U or Cmd+U opens the file picker from the message box', async ({ page }) => {
+  await open(page, 'files=1');
+  for (const key of ['Control+u', 'Meta+u']) {
+    const picker = page.waitForEvent('filechooser');
+    await page.getByRole('textbox', { name: 'Message Claude' }).press(key);
+    await (await picker).setFiles({ name: 'drawing.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') });
+    await expect(chips(page)).toHaveCount(1);
+    await chips(page).getByRole('button', { name: 'Remove attachment' }).click();
+    await expect(chips(page)).toHaveCount(0);
+  }
+});
+
+test('Send and the whole message box stay on screen in a small window with eight attachments and a long draft', async ({ page }) => {
+  await open(page, 'files=1&width=320');
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.getByRole('textbox', { name: 'Message Claude' }).fill('Review the attached images.\n'.repeat(8));
+  await drop(page, Array.from({ length: 8 }, (_, index) => ({ name: `drawing-${index + 1}.png`, type: 'image/png' })));
+  await expect(chips(page)).toHaveCount(8);
+  await expect(page.getByRole('button', { name: 'Send message' })).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('.chat-composer')).toBeInViewport({ ratio: 1 });
+});
+
 test('a chip can be removed before sending, and send waits while a file is still copying', async ({ page }) => {
   await open(page, 'files=1&holdCopies=1');
   await drop(page, [{ name: 'diagram.png', type: 'image/png' }, { name: 'log.txt', type: 'text/plain' }]);
