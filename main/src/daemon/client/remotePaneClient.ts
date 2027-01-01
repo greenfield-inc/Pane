@@ -2413,7 +2413,8 @@ export class RemotePaneClientController extends EventEmitter {
   private async tunnelPorts(client: RemotePaneClient, value: unknown): Promise<ListeningPortsSnapshot | null> {
     const snapshot = decodeListeningPortsSnapshot(value);
     const tunnel = this.portTunnel;
-    if (!snapshot || !tunnel || this.activeClient !== client) return null;
+    // A read-only host forwards no ports, whatever it lists.
+    if (!snapshot || !tunnel || this.activeClient !== client || this.state.access === 'read') return null;
     // Hosts leave tunnel listeners out of the list (readTunnelListeners). An older host on this
     // machine still lists this desktop's own; tunnelling those would connect each one back to itself.
     const hostPorts = snapshot.ports
