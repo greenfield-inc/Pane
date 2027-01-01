@@ -1504,9 +1504,8 @@ export class ClaudeCodeManager extends EventEmitter {
     const next = 'Send the message again. To start without approval prompts, set the session\'s permission mode to "ignore".';
     const failed = (message: string) => new PaneError('CLAUDE_MCP_SETUP_FAILED', `${message}. Claude Code was not started.`, next);
 
-    let mcpBridgePath = app.isPackaged
-      ? path.join(__dirname, 'mcpPermissionBridgeStandalone.js')
-      : path.join(__dirname, 'mcpPermissionBridge.js');
+    // The build puts both scripts in services/, two folders up.
+    let mcpBridgePath = path.join(__dirname, '../..', app.isPackaged ? 'mcpPermissionBridgeStandalone.js' : 'mcpPermissionBridge.js');
 
     // Use a directory without spaces for better compatibility
     let tempDir: string;
