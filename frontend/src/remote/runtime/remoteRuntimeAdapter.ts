@@ -36,6 +36,7 @@ import type { SessionWorkerSource } from '../../components/chatTab/sessionWorker
 import { watchHostSessionChanges } from './hostSessionChanges';
 import { uploadFileToHost } from '../../utils/hostUpload';
 import type { UploadProgress } from '../../../../shared/chunkedUpload';
+import { WithdrawableSends } from '../../../../shared/withdrawableSends';
 import type { Session } from '../../types/session';
 import type { CreateSessionRequest } from '../../../../shared/types/session';
 import type { HostTerminalSnapshot } from '../../../../shared/remoteClient/terminalSnapshot';
@@ -133,10 +134,10 @@ export class RemoteRuntimeAdapter {
     });
   }
 
-  async invoke<T>(channel: string, args: unknown[] = []): Promise<T> {
+  async invoke<T>(channel: string, args: unknown[] = [], options?: { signal: AbortSignal }): Promise<T> {
     // SAFETY: each answer holds what its channel's readers use when there is nothing to show.
     const answer = this.access === 'read' ? READ_ONLY_HOST_ANSWERS.get(channel) as IpcLikeResponse<T> | T | undefined : undefined;
-    const response = answer !== undefined ? answer : await this.client.invoke<IpcLikeResponse<T> | T>(channel, args);
+    const response = answer !== undefined ? answer : await this.client.invoke<IpcLikeResponse<T> | T>(channel, args, ...(options ? [options] : []));
     if (isIpcResponse<T>(response)) {
       if (response.success === false) {
         throw new Error(response.error ?? `${channel} failed`);
@@ -151,16 +152,19 @@ export class RemoteRuntimeAdapter {
   /** Terminals' sizes on the host, for a read-only viewer to draw at. */
   readonly terminalSnapshots = (request: MissionControlSnapshotRequest): Promise<MissionControlSnapshotResult> => this.invoke('mission-control:snapshots', [request]);
 
+  private readonly chatSends = new WithdrawableSends();
+
   /** Chat tabs on the connected host: the agent runs there, under that machine's own sign-in. */
   readonly chatTab: ChatTabClient & { create(request: ChatTabCreate): Promise<{ panelId: string }> } = {
     create: request => this.invoke('chat-tab:create', [request]),
     get: async (panelId, limit) => decodeChatTabView(await this.invoke('chat-tab:get', limit === undefined ? [panelId] : [panelId, limit])),
     history: async (panelId, before, limit) => decodeChatMessages(await this.invoke('chat-tab:history', [panelId, before, limit])),
     send: async (panelId, request) => {
-      const receipt = decodeChatReceipt(await this.invoke('chat-tab:send', [panelId, request]));
+      const receipt = decodeChatReceipt(await this.chatSends.run(request.operationId, signal => this.invoke('chat-tab:send', [panelId, request], { signal })));
       if (!receipt) throw new Error('The host did not confirm the message. Check delivery before sending again.');
       return receipt;
     },
+    withdraw: operationId => this.chatSends.withdraw(operationId),
     receipt: async (panelId, operationId) => decodeChatReceipt(await this.invoke('chat-tab:receipt', [panelId, operationId])),
     unqueue: (panelId, operationId) => this.invoke('chat-tab:unqueue', [panelId, operationId]),
     sendNow: (panelId, operationId) => this.invoke('chat-tab:send-now', [panelId, operationId]),

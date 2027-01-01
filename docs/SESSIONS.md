@@ -116,7 +116,8 @@ three most recent Sessions. Click a Session to open it.
    can be attached by **+ → Upload images**, **⌘U** (**Ctrl+U** on Windows
    and Linux) in the message, paste or drop when the Session will open in a
    chat on this computer: Chat tabs on, an agent with a chat, its own launch, and
-   not WSL. They go to its chat with the message; if that send fails, the message
+   not WSL. They go to its chat with the message, those past
+   5 MB together as files it names; if that send fails, the message
    and images wait unsent in the chat's composer. **Return** or the send
    arrow creates; **Shift+Return** adds a line.
 3. **Run on**: the machine you last created on, else this one; **Return** on it

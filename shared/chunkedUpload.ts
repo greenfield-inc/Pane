@@ -4,7 +4,7 @@ import { RemoteRequestError } from './remoteClient/remoteDaemonClient';
 
 /** The first chunk: about 27 s at 50 kbps once base64-encoded, well inside every timeout on the way. */
 const FIRST_CHUNK_BYTES = 128 * 1024;
-/** Chunks grow on a fast link up to this, which stays under the host's 16 MB request limit once base64-encoded. */
+/** Chunks grow on a fast link up to this, which stays under the 16 MB request limit of older hosts once base64-encoded. */
 const MAX_CHUNK_BYTES = 8 * 1024 * 1024;
 const MIN_CHUNK_BYTES = 64 * 1024;
 /** Chunk sizes aim for this long per request: few requests on a fast link, short ones on a slow link. */

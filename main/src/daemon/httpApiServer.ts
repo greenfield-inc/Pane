@@ -220,7 +220,8 @@ type RemoteRequestAuthResult =
 const MAX_UNAUTHENTICATED_REQUEST_BODY_BYTES = 1024 * 1024;
 /** `/pair/preview` takes only a secret. */
 const MAX_PAIRING_PREVIEW_BODY_BYTES = 4 * 1024;
-const MAX_AUTHENTICATED_REQUEST_BODY_BYTES = 16 * 1024 * 1024;
+/** One request is held in memory whole, so this stays far below what a file may be: files of any size come in chunks (`shared/chunkedUpload.ts`). */
+const MAX_AUTHENTICATED_REQUEST_BODY_BYTES = 128 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
 const DEFAULT_REMOTE_DAEMON_HEARTBEAT_INTERVAL_MS = 5_000;
 /** How long stop() lets requests already running answer before it closes their connections. */

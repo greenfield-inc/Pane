@@ -76,6 +76,20 @@ describe('chat attachments (D-139)', () => {
     expect(progress).toEqual([0, 5, null]);
   });
 
+  it('copies the images that no longer fit in one message together, until one is removed or sent', async () => {
+    const saveFile = vi.fn(async ({ name }: File) => `/files/${name}`);
+    const adapter = new ChatAttachmentAdapter({ images: true, saveFile, readDataUrl });
+    const photo = (name: string) => attach(adapter, file(name, 'image/png', 2 * 1024 * 1024));
+    // Attached at once, as a drop of several does.
+    const added = (await Promise.all(['1.png', '2.png', '3.png', '4.png'].map(photo))).map(states => states.at(-1)!);
+    expect(added.map(({ type }) => type)).toEqual(['image', 'image', 'file', 'file']);
+    expect(added[2]).toMatchObject({ content: [{ type: 'text', text: '/files/3.png' }] });
+    await adapter.remove(added[0]);
+    expect((await photo('5.png')).at(-1)).toMatchObject({ type: 'image' });
+    await adapter.send(added[1]);
+    expect((await photo('6.png')).at(-1)).toMatchObject({ type: 'image' });
+  });
+
   it('stops the copy when its chip is removed, which frees Send', async () => {
     let signal: AbortSignal | undefined;
     // A copy that would run until the host answers, which it doesn't.

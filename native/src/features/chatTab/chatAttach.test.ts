@@ -1,7 +1,7 @@
 import { createContext, createElement, Fragment, use, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { RemoteUnconfirmedResultError } from '@shared/remoteClient';
+import { RemoteRequestError, RemoteUnconfirmedResultError } from '@shared/remoteClient';
 import type { AgentChatReceipt } from '@shared/types/agentChat';
 import type { ChatTabClient, ChatTabSend, ChatTabView } from '@shared/types/chatTab';
 
@@ -270,6 +270,110 @@ it.each([
   await vi.waitFor(() => expect(names()).toEqual(['big.png']));
   await send();
   expect(sends).toEqual([expect.objectContaining({ text: '/panes/files/big.png' })]);
+});
+
+it('counts the photos of one drop before it takes in the next', async () => {
+  const files = ['a.png', 'b.png'].map(name => {
+    phone.disk.set(`file:///${name}`, 'x'.repeat(3 * 1024 * 1024));
+    return { uri: `file:///${name}`, name, mimeType: 'image/png', size: 3 * 1024 * 1024 };
+  });
+  for (const file of files) phone.drop({ files: [file] });
+  await vi.waitFor(() => expect(names()).toHaveLength(2));
+  await send();
+  expect(sends).toEqual([expect.objectContaining({ text: '/panes/files/b.png', images: [expect.anything()] })]);
+});
+
+it('sends as many photos inside the message as fit together, and the rest as files', async () => {
+  const photo = 'x'.repeat(2 * 1024 * 1024);
+  await choose(...[1, 2, 3, 4].map((n): [string, string, string] => [`${n}.png`, 'image/png', photo]));
+  await vi.waitFor(() => expect(names()).toHaveLength(4));
+  // Picked later, it counts what is in the box already.
+  await choose(['5.png', 'image/png', photo]);
+  await vi.waitFor(() => expect(names()).toHaveLength(5));
+  await send();
+  expect(sends).toHaveLength(1);
+  expect(sends[0]!.images).toHaveLength(2);
+  expect(sends[0]!.text.split('\n').sort()).toEqual(['/panes/files/3.png', '/panes/files/4.png', '/panes/files/5.png']);
+  // The computer refuses a message over 8 MiB.
+  expect(JSON.stringify(sends[0]).length).toBeLessThan(8 * 1024 * 1024);
+});
+
+/** One send of "Look" with a photo, which fails with `error`. */
+const failedSend = async (error: Error) => {
+  await type('Look');
+  await choose(['shot.png', 'image/png']);
+  vi.spyOn(chat, 'send').mockRejectedValueOnce(error);
+  await send();
+};
+const unreachable = () => vi.spyOn(chat, 'receipt').mockRejectedValue(new Error('offline'));
+
+it.each([
+  ['has no record of', () => undefined, new Error('This chat is stopped. Nothing was sent.')],
+  ['found too large, then went out of reach', unreachable, new RemoteRequestError('Remote daemon request body exceeds the 16 MB limit', 413, 'ERR_REMOTE_DAEMON_REQUEST_TOO_LARGE')],
+])('gives back a message the computer %s, ready to edit and send', async (_, arrange, error) => {
+  const asked = arrange();
+  await failedSend(error);
+  expect(viewer().snapshot()).toMatchObject({ pendingDelivery: undefined, error: error.message });
+  expect([box.state.text, names()]).toEqual(['Look', ['image']]);
+  asked?.mockRestore();
+  await type('Look here');
+  await send();
+  expect(sends).toEqual([expect.objectContaining({ text: 'Look here', images: [{ mimeType: 'image/png', data: btoa('shot.png') }] })]);
+});
+
+it('takes a message the computer turns out to have as sent, when only its answer was lost', async () => {
+  const asked = vi.spyOn(chat, 'receipt').mockResolvedValue({ state: 'accepted' } as AgentChatReceipt);
+  await failedSend(new RemoteUnconfirmedResultError('lost'));
+  asked.mockRestore();
+  expect([box.state.text, names(), viewer().snapshot().pendingDelivery]).toEqual(['', [], undefined]);
+});
+
+it('lets go of an unconfirmed message with Edit instead, after a check that found nothing', async () => {
+  const asked = unreachable();
+  await failedSend(new RemoteUnconfirmedResultError('lost'));
+  expect(viewer().snapshot().pendingDelivery).toMatchObject({ text: 'Look' });
+  asked.mockRestore();
+  tap('chat-check-delivery');
+  await settle();
+  expect(viewer().snapshot()).toMatchObject({ pendingDelivery: { text: 'Look' }, error: expect.stringContaining('no record') });
+  const withdrawn = vi.fn();
+  chat.withdraw = withdrawn;
+  const { operationId } = viewer().snapshot().pendingDelivery!;
+  tap('chat-edit-delivery');
+  await settle();
+  expect(withdrawn).toHaveBeenCalledWith(operationId);
+  delete chat.withdraw;
+  expect(viewer().snapshot()).toMatchObject({ pendingDelivery: undefined, error: expect.stringContaining('may still have arrived') });
+  expect([box.state.text, names()]).toEqual(['Look', ['image']]);
+  await send();
+  expect(sends).toHaveLength(1);
+});
+
+it('leaves a retry alone when the send before it fails late', async () => {
+  let fail = (_error: Error) => undefined as void;
+  let arrive = (_receipt: AgentChatReceipt) => undefined as void;
+  await type('Look');
+  const sent = vi.spyOn(chat, 'send')
+    .mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }))
+    .mockImplementationOnce(() => new Promise(resolve => { arrive = resolve; }));
+  await send();
+  await vi.advanceTimersByTimeAsync(10_000);
+  // Left and opened again: the first send still belongs to the same message.
+  phone.open = false;
+  phone.redraw();
+  await settle();
+  phone.open = true;
+  phone.redraw();
+  await settle();
+  tap('chat-retry-delivery');
+  await settle();
+  fail(new RemoteUnconfirmedResultError('lost'));
+  await settle();
+  expect(viewer().snapshot().pendingDelivery).toMatchObject({ text: 'Look' });
+  arrive({ state: 'accepted' } as AgentChatReceipt);
+  await settle();
+  expect([box.state.text, viewer().snapshot().pendingDelivery]).toEqual(['', undefined]);
+  sent.mockRestore();
 });
 
 it('holds Send while a file is being copied, and keeps the text', async () => {

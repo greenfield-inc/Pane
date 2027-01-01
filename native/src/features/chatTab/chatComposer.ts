@@ -2,7 +2,10 @@ import { sendShows, type ChatTabViewerState } from '@shared/chatTabViewer';
 import type { AgentChatMessage } from '@shared/types/agentChat';
 import type { ChatTabQueuedPrompt, ChatTabSend } from '@shared/types/chatTab';
 
-/** The same limits desktop's composer puts on an attached image. */
+/**
+ * The same limit desktop's composer puts on an attached image, and on all the images inside one message
+ * together: base64 adds a third, and the computer refuses a message over 8 MiB with its images encoded.
+ */
 export const CHAT_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 /** The image types an agent reads, as desktop's composer accepts them. */
 export const CHAT_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;

@@ -516,6 +516,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     get: (panelId: string, limit?: number, options?: { start?: boolean }) => (options ? invokeIpc('chat-tab:get', panelId, limit ?? null, options) : invokeIpc('chat-tab:get', panelId, limit)),
     history: (panelId: string, before: number, limit: number) => invokeIpc('chat-tab:history', panelId, before, limit),
     send: (panelId: string, request: ChatTabSend) => invokeIpc('chat-tab:send', panelId, request),
+    withdraw: (operationId: string) => ipcRenderer.send('remote-daemon:withdraw-chat-send', operationId),
     receipt: (panelId: string, operationId: string) => invokeIpc('chat-tab:receipt', panelId, operationId).then(receipt => receipt ?? undefined),
     unqueue: (panelId: string, operationId: string) => invokeIpc('chat-tab:unqueue', panelId, operationId),
     sendNow: (panelId: string, operationId: string) => invokeIpc('chat-tab:send-now', panelId, operationId),

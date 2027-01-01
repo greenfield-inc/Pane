@@ -46,6 +46,7 @@ import {
   relayRecoveryCycle,
 } from '../../../../shared/remoteClient/recoveryCycle';
 import { PaneError } from '../../../../shared/paneError';
+import { WithdrawableSends } from '../../../../shared/withdrawableSends';
 import type {
   RemoteConnectionCheck,
   RemoteConnectionCheckRow,
@@ -406,6 +407,7 @@ export class RemotePaneClient {
   /** From the most recent ready event: the host de-duplicates writes by request id, so a lost write is resent. */
   private deduplicatesRequestIds = false;
   private requestCount = 0;
+  private readonly chatSends = new WithdrawableSends();
   /** Writes waiting for the connection; each is told about every status change. */
   private readonly statusWaiters = new Set<() => void>();
   private readonly inputQueue = new RemoteInputQueue(
@@ -705,19 +707,32 @@ export class RemotePaneClient {
   }
 
   async invoke(channel: string, args: unknown[]): Promise<JsonValue | undefined> {
+    if (channel === 'chat-tab:send') {
+      const { operationId } = decodeBoundary(args[1], boundary.object({ operationId: boundary.string }));
+      return this.chatSends.run(operationId, signal => this.resendsWrite(channel) ? this.sendWrite(channel, args, signal) : this.invokeRetried(channel, args, signal));
+    }
     if (!retriesRequest(channel) || this.resendsWrite(channel)) return this.inputQueue.invoke(channel, args);
+    return this.invokeRetried(channel, args);
+  }
+
+  /** Sends what is safe to repeat until it is answered, for as long as the retry budget lasts. */
+  private async invokeRetried(channel: string, args: unknown[], signal?: AbortSignal): Promise<JsonValue | undefined> {
     const started = Date.now();
     for (let attempt = 0; ; attempt += 1) {
       try {
-        return await this.invokeRequest(channel, args);
+        return await this.invokeRequest(channel, args, signal);
       } catch (error) {
         const wait = backoffDelayMs(attempt, Math.random, this.maxRetryDelayMs);
         const interrupted = error instanceof PaneError && INTERRUPTION_CODES.has(error.code);
-        if (this.closedByClient || !interrupted || Date.now() - started + wait > REMOTE_DAEMON_REQUEST_RETRY_BUDGET_MS) throw error;
+        if (this.closedByClient || signal?.aborted || !interrupted || Date.now() - started + wait > REMOTE_DAEMON_REQUEST_RETRY_BUDGET_MS) throw error;
         await new Promise(resolve => setTimeout(resolve, wait));
+        if (signal?.aborted) throw error;
       }
     }
   }
+
+  /** Stops resending a chat message the person took back. */
+  withdrawChatSend(operationId: string): void { this.chatSends.withdraw(operationId); }
 
   /** One raw byte stream to a forwarded port on the host, signed in like every other request. */
   openPortStream(port: number): WebSocket {

@@ -12,7 +12,7 @@ const USUAL_ARGS: ReadonlyMap<string, unknown[]> = new Map([['orchestration-sess
 const argsFor = (channel: string, args: unknown[]) => (args.length > 0 ? args : USUAL_ARGS.get(channel) ?? args);
 
 interface InvokeClient {
-  invoke(channel: string, args?: unknown[]): Promise<unknown>;
+  invoke(channel: string, args?: unknown[], options?: { signal?: AbortSignal }): Promise<unknown>;
 }
 
 interface IpcLikeResponse {
@@ -28,8 +28,8 @@ interface IpcLikeResponse {
  * (`{ success, data, error }`) that most channels return, so callers get
  * the payload or an Error. The generic comes from the channel's contract.
  */
-export async function invokeChannel<T>(client: InvokeClient, channel: string, args: unknown[] = []): Promise<T> {
-  return unwrap<T>(await client.invoke(channel, argsFor(channel, args)), channel);
+export async function invokeChannel<T>(client: InvokeClient, channel: string, args: unknown[] = [], options?: { signal?: AbortSignal }): Promise<T> {
+  return unwrap<T>(await client.invoke(channel, argsFor(channel, args), ...(options ? [options] : [])), channel);
 }
 
 /** How long one read from a machine the phone isn't connected to may take before it counts as unreachable. */
