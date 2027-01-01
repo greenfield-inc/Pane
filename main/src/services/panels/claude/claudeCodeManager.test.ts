@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as claudeCodeTest from '../../../utils/claudeCodeTest';
@@ -9,6 +9,36 @@ import { getAppDirectory } from '../../../utils/appDirectory';
 import { ClaudeCodeManager } from './claudeCodeManager';
 
 afterEach(() => { vi.restoreAllMocks(); });
+
+it('starts Claude in Approve mode with Pane\'s approval script', async () => {
+  vi.spyOn(claudeCodeTest, 'testClaudeCodeInDirectory').mockResolvedValue({ success: true });
+  vi.spyOn(claudeCodeTest, 'testClaudeCodeAvailability').mockResolvedValue({ available: false, error: 'offline' });
+  const repo = join(getAppDirectory(), 'bridge-repo');
+  mkdirSync(repo, { recursive: true });
+  const project = databaseService.createProject('Bridge example', repo);
+  databaseService.createSession({
+    id: 'bridge-example', project_id: project.id, name: 'Bridge example', initial_prompt: '',
+    worktree_name: 'bridge-example', worktree_path: repo,
+  });
+  const manager = new ClaudeCodeManager(new SessionManager(databaseService), undefined, undefined, 'socket');
+  const output = vi.fn();
+  manager.on('output', output);
+  manager.on('error', () => {});
+  // The build compiles services/mcpPermissionBridge.ts to a .js beside it; the sources have only the .ts.
+  const script = join(__dirname, '../../mcpPermissionBridge.js');
+  expect(existsSync(script.replace(/js$/, 'ts'))).toBe(true);
+  writeFileSync(script, '');
+  try {
+    await expect(manager.startSession('bridge-example', repo, 'Review', 'approve')).rejects.toMatchObject({ code: 'CLAUDE_NOT_AVAILABLE' });
+  } finally {
+    rmSync(script);
+  }
+  const command: string = output.mock.calls[0][0].data.claude_command;
+  expect(command).toContain('--permission-prompt-tool mcp__pane-permissions__approve_permission');
+  expect(command).not.toContain('--dangerously-skip-permissions');
+  const config = JSON.parse(readFileSync(join(getAppDirectory(), 'pane-mcp-bridge-example.json'), 'utf8'));
+  expect(config.mcpServers['pane-permissions'].args).toEqual([script, 'bridge-example', 'socket']);
+});
 
 it('keeps project MCP servers when the app selects Auto, even with permission IPC available', async () => {
   vi.spyOn(claudeCodeTest, 'testClaudeCodeInDirectory').mockResolvedValue({ success: true });
