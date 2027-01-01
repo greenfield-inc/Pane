@@ -419,6 +419,8 @@ Sessions use the same built-in launch presets and saved custom commands as
 ordinary project/worktree panels, including custom arguments. The application
 default seeds new Sessions: each agent has its own launch command in Settings › AI & Agents,
 and a wrapper saved before there was one per agent applies to agents without their own.
+With Profiles on, a saved `agent-farm run <profile>` is left out when you pick an agent, which then runs on
+its own; pick the profile itself to run it. With Profiles off, it applies only to an agent the profile runs.
 A command typed while creating a Session is for that Session alone. Each Session saves its own launch configuration
 and behavior. Changing defaults does not overwrite existing Sessions.
 Launch changes take effect on the next explicit restart.

@@ -769,18 +769,23 @@ export class OrchestrationSessionManager extends EventEmitter {
         const commandAgent = launchAgent(command, resume);
         return !explicitAgent || commandAgent === undefined || commandAgent === explicitAgent;
       };
-      const customResume = sourcePanel ? sourceState?.customResume
-        : input.customResume !== undefined ? input.customResume
-          // A resumed native conversation is the agent's own; no custom resume command applies.
-          : input.resume ? null
-          : fits('', config.defaultSessionResume) ? config.defaultSessionResume : null;
       const defaultAgent = normalizePaneChatAgent(config.defaultOrchestratorAgent);
       // The saved default for the agent this Session runs (#2023): the agent's own, else a legacy
       // global command kept for wrappers no agent can be named for. `fits` still gates it.
       const defaultCommand = config.defaultSessionCommands?.[explicitAgent ?? defaultAgent]
         ?? config.defaultSessionCommand ?? '';
+      const usesDefault = !sourcePanel && input.launchCommand === undefined && !input.agentProfile;
+      const leavesOutDefault = usesDefault && (!fits(defaultCommand) || !await this.savedCommandSuits(defaultCommand,
+        explicitAgent ?? launchAgent(defaultCommand, config.defaultSessionResume) ?? defaultAgent, !!explicitAgent));
+      const customResume = sourcePanel ? sourceState?.customResume
+        : input.customResume !== undefined ? input.customResume
+          // A resumed native conversation is the agent's own; no custom resume command applies.
+          : input.resume ? null
+          // The saved resume belongs to the saved command, so an Agent Farm one goes with it.
+          : leavesOutDefault && runsAgentFarm(defaultCommand) ? null
+          : fits('', config.defaultSessionResume) ? config.defaultSessionResume : null;
       const launchCommand = sourceState?.agentType ? sourceState.initialCommand!
-        : input.launchCommand ?? (fits(defaultCommand) ? defaultCommand : '');
+        : input.launchCommand ?? (usesDefault && !leavesOutDefault ? defaultCommand : '');
       const agent = explicitAgent ?? launchAgent(launchCommand.trim() || agentTerminalCommand(defaultAgent), customResume)
         ?? defaultAgent;
       const explicitProfile = input.agentProfile ? await this.explicitAgentProfile(input, !!sourcePanel, terminal) : undefined;
@@ -2976,6 +2981,19 @@ export class OrchestrationSessionManager extends EventEmitter {
     return { ref, hash };
   }
 
+  /**
+   * Whether a new Session on `agent` can start with the saved default `command`. An agent the caller
+   * picked runs on its own with Profiles on, where a profile is picked by name. Otherwise a saved
+   * profile must run that agent; Claude, the one Agent Farm runs by default, keeps it unchecked.
+   */
+  private async savedCommandSuits(command: string, agent: PaneChatAgent, picked: boolean): Promise<boolean> {
+    if (!runsAgentFarm(command)) return true;
+    if (picked && this.profilesOn()) return false;
+    if (agent === DEFAULT_PANE_CHAT_AGENT) return true;
+    const ref = agentFarmRunProfile(command);
+    return ref !== undefined && await this.agentFarm().harness(ref) === agent;
+  }
+
   /** The profile a caller named for a new Session, and the agent it runs; refused when it can't start. */
   private async explicitAgentProfile(input: OrchestrationSessionCreateInput, promoted: boolean, terminal: (agent: PaneChatAgent) => boolean): Promise<{ profile: SessionAgentProfile; agent: PaneChatAgent }> {
     const ref = input.agentProfile ?? '';
@@ -3491,6 +3509,11 @@ function withoutSnapshot(command: string): string {
 
 function switchProfileCommand(sessionId: string, ref: string): string {
   return `runpane sessions switch-profile --session ${sessionId} --profile ${ref}`;
+}
+
+/** An `agent-farm run` command, as typed or through Pane's own shim. */
+function runsAgentFarm(command: string): boolean {
+  return isAgentFarmLaunchCommand(command) || agentFarmRunProfile(command) !== undefined;
 }
 
 function launchAgent(command: string, resume?: CustomCommandResume | null): PaneChatAgent | undefined {
