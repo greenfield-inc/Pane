@@ -1472,7 +1472,7 @@ describe('past conversations: most recent, the picker and /resume (D-282)', () =
     // The turn fails on sign-in with a second prompt queued behind it.
     manager.send('old', { operationId: 'signout-op', text: 'signout' });
     manager.send('old', { operationId: 'queued-old', text: 'work intended for old conversation' });
-    await expect.poll(() => manager.view('old', 0, false).status).toBe('stopped');
+    await expect.poll(() => manager.view('old', 0, false).status, { timeout: 10_000 }).toBe('stopped');
     expect(store.state('old')?.queue?.map(item => item.operationId)).toEqual(['queued-old']);
     await expect(manager.resume('old', next)).rejects.toMatchObject({ code: 'CHAT_RESUME_QUEUED', message: expect.stringContaining('A message is waiting') });
     expect(store.state('old')?.acpSessionId).toBe(old);

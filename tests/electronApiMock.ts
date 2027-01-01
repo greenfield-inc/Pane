@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import type { Page } from '@playwright/test';
 import type { AgentFarmProfileList } from '../shared/types/agentFarmProfiles';
 import type { ParsedYaml, ProfilePhotos, ProfilePlugin, ProfileTreeNode, ProfilesOverview } from '../shared/types/profileEditor';
@@ -272,7 +274,35 @@ export async function gotoApp(page: Page, path = '/'): Promise<void> {
   }, undefined, { timeout: 30_000 });
 }
 
+const MONACO_ROOT = path.resolve(process.cwd(), 'frontend', 'node_modules', 'monaco-editor');
+const MONACO_MIME = new Map<string, string>([
+  ['.js', 'application/javascript; charset=utf-8'],
+  ['.css', 'text/css; charset=utf-8'],
+  ['.ttf', 'font/ttf'],
+  ['.woff', 'font/woff'],
+  ['.woff2', 'font/woff2'],
+  ['.svg', 'image/svg+xml'],
+  ['.json', 'application/json; charset=utf-8'],
+]);
+
+/**
+ * Serves @monaco-editor/react's CDN requests from the locally installed monaco-editor package so
+ * browser tests never depend on cdn.jsdelivr.net availability or rate limits.
+ */
+async function installLocalMonacoRoute(page: Page): Promise<void> {
+  if (!existsSync(path.join(MONACO_ROOT, 'min', 'vs', 'loader.js'))) return;
+  await page.route('https://cdn.jsdelivr.net/npm/monaco-editor@*/**', async route => {
+    const match = /\/npm\/monaco-editor@[^/]+\/(.+)$/.exec(new URL(route.request().url()).pathname);
+    if (!match) return route.fallback();
+    const file = path.resolve(MONACO_ROOT, decodeURIComponent(match[1]));
+    if (!file.startsWith(`${MONACO_ROOT}${path.sep}`) || !existsSync(file)) return route.fallback();
+    const contentType = MONACO_MIME.get(path.extname(file).toLowerCase()) ?? 'application/octet-stream';
+    await route.fulfill({ status: 200, contentType, body: readFileSync(file) });
+  });
+}
+
 export async function installElectronApiMock(page: Page, options: ElectronApiMockOptions = {}) {
+  await installLocalMonacoRoute(page);
   type SerializedOptions = ElectronApiMockOptions & {
     appearance: { defaults: AppearanceConfig; seeded: AppearanceConfig };
   };

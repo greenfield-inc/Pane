@@ -2863,6 +2863,9 @@ test('New explains the missing repository and remains available from the compact
   await gotoApp(page);
   await dismissStartupDialogs(page);
   await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
+  // Wait for useSidebarDock's closing slide to finish so we click the compact rail's New button,
+  // not the expanded sidebar's button right before it unmounts (which would lose focus restoration).
+  await expect(page.getByRole('navigation', { name: 'Compact sidebar' })).toBeVisible();
   const newButton = page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true });
   await newButton.click();
   await page.getByRole('radio', { name: 'Pane', exact: true }).click();

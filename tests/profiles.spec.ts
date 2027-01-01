@@ -473,8 +473,9 @@ test('undo in one file never brings back another file\'s text after switching be
 });
 
 test('with the editor unable to load (offline), Edit is a plain text box that still saves and cancels (#1762 F-4)', async ({ page }) => {
-  await page.route('**/cdn.jsdelivr.net/**', route => route.abort());
   await openProfilesTab(page);
+  // Register after installElectronApiMock so Playwright's LIFO route matching aborts the CDN request.
+  await page.route('**/cdn.jsdelivr.net/**', route => route.abort());
   await page.getByTestId('profile-row-greenfield-orchestrator').click();
   await page.getByTestId('profiles-tree-orchestrator/settings').click();
   await page.getByTestId('profiles-file-profiles/orchestrator.yaml').click();
@@ -671,8 +672,9 @@ for (const theme of ['light', 'dark']) {
     await page.getByTestId('profile-row-greenfield-business').click();
     await page.getByTestId('profiles-file-agents/business.md').click();
     await page.getByTestId('profiles-edit').click();
+    const input = await editorInput(page);
     await page.keyboard.press('End');
-    await (await editorInput(page)).pressSequentially('\nMarker: X');
+    await input.pressSequentially('\nMarker: X');
     await page.keyboard.press(`${await editorMod(page)}+s`);
     await expect(page.getByTestId('profiles-notice')).toHaveText('Saved greenfield/agents/business.md. Sending it to build-box; travel-laptop gets it when it reconnects. 2 Sessions can reload it.');
     await shot(page, `sync7-saved-${theme}`);

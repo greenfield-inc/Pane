@@ -8923,15 +8923,32 @@ const checks = [
   checkNodeReleaseTimeout,
 ];
 
+async function withNonInteractiveStdio(fn) {
+  const stdinTTY = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+  const stdoutTTY = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
+  Object.defineProperty(process.stdin, 'isTTY', { value: false, configurable: true });
+  Object.defineProperty(process.stdout, 'isTTY', { value: false, configurable: true });
+  try {
+    return await fn();
+  } finally {
+    if (stdinTTY) Object.defineProperty(process.stdin, 'isTTY', stdinTTY);
+    else delete process.stdin.isTTY;
+    if (stdoutTTY) Object.defineProperty(process.stdout, 'isTTY', stdoutTTY);
+    else delete process.stdout.isTTY;
+  }
+}
+
 async function runChecks() {
   checkGeneratedContractFresh();
   ensureBuiltCli();
-  for (const [position, check] of checks.entries()) {
-    if (!inShard(position)) continue;
-    const started = Date.now();
-    await check();
-    console.log(`contract check ${check.name} passed (${((Date.now() - started) / 1000).toFixed(1)}s)`);
-  }
+  await withNonInteractiveStdio(async () => {
+    for (const [position, check] of checks.entries()) {
+      if (!inShard(position)) continue;
+      const started = Date.now();
+      await check();
+      console.log(`contract check ${check.name} passed (${((Date.now() - started) / 1000).toFixed(1)}s)`);
+    }
+  });
   console.log('runpane CLI contract checks passed');
 }
 

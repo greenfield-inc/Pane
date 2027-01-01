@@ -1122,6 +1122,7 @@ test('Home, and the compact rail\'s Home, leave the page even when Home is alrea
   await sidebar.getByRole('button', { name: 'Home', exact: true }).click();
   await expect(dialog(page)).toHaveCount(0);
   await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
+  await expect(page.getByRole('navigation', { name: 'Compact sidebar' })).toBeVisible();
   await sidebar.getByRole('button', { name: 'New', exact: true }).click();
   await expect(dialog(page)).toBeVisible();
   await sidebar.getByRole('button', { name: 'Home', exact: true }).click();

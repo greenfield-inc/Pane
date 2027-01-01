@@ -144,6 +144,8 @@ interface TurnWindowOptions {
   all: boolean;
   /** The chat follows its live end now (autoScroll). */
   follows: boolean;
+  /** Called synchronously when a chat mounted away from its live end returns to the live end because its remembered turn is gone. */
+  onReturnToEnd?: () => void;
 }
 
 /** The range, widened to keep `focused` rendered: a focused control never unmounts under the keyboard. */
@@ -168,11 +170,18 @@ const sum = (sizes: readonly number[], from: number, to: number) => { let total 
 /** The list's top in the viewport's scroll coordinates. */
 const listTop = (viewport: HTMLElement, list: HTMLElement) => list.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop;
 
-export function useTurnWindow({ chatId, turns, viewportRef, listRef, all, follows }: TurnWindowOptions): TurnWindow {
-  const [restoredAway] = useState(() => leftAway(chatId));
+export function useTurnWindow({ chatId, turns, viewportRef, listRef, all, follows, onReturnToEnd }: TurnWindowOptions): TurnWindow {
+  const [restoredAway, setRestoredAway] = useState(() => leftAway(chatId));
+  const startedAway = useRef(restoredAway);
   const memory = useState(() => memoryOf(chatId))[0];
+  const onReturnToEndRef = useRef(onReturnToEnd);
+  onReturnToEndRef.current = onReturnToEnd;
   const keys = turns.map(turn => turn.id);
   const sizes = sizesOf(turns, memory.heights);
+  // If the remembered turn from an older page is absent from the loaded window, clear restoredAway
+  // synchronously during render so assistant-ui initializes at the live end.
+  const droppedPlace = restoredAway && keys.length > 0 && (!memory.place || !keys.includes(memory.place.key));
+  if (droppedPlace) setRestoredAway(false);
 
   /** The first range for a list: where the chat was left, or its live end. */
   const placed = (): TurnRange => {
@@ -306,7 +315,14 @@ export function useTurnWindow({ chatId, turns, viewportRef, listRef, all, follow
       restored.current = true;
       const at = restoredAway && memory.place ? live.current.keys.indexOf(memory.place.key) : -1;
       // The turn it was left at is not in this window (the viewer drops an older page as the chat closes): back to the live end, following it.
-      if (at < 0) memory.atEnd = true;
+      if (at < 0) {
+        memory.atEnd = true;
+        if (startedAway.current) {
+          startedAway.current = false;
+          live.current.follows = true;
+          onReturnToEndRef.current?.();
+        }
+      }
       viewport.scrollTop = at >= 0 ? topOf(viewport, list) + sum(live.current.sizes, 0, at) + memory.place!.into : viewport.scrollHeight;
     }
     pick(viewport, list, false);

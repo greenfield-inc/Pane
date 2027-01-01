@@ -18,6 +18,7 @@ import { panelManager } from './panelManager';
 import { terminalPanelManager } from './terminalPanelManager';
 import { worktreeFileSyncService } from './worktreeFileSyncService';
 import { resetPaneRuntimeForTests, setPaneRuntime } from '../core/runtime';
+import { gitSteps } from '../test/gitBudget';
 
 const send = vi.fn();
 
@@ -94,7 +95,8 @@ async function createPane(name = 'Feature', isMainRepo = false, taskQueue = queu
   return database.getSession(result.sessionId)!;
 }
 
-describe('pane creation name reuse', () => {
+// Measured via GIT_TRACE2_EVENT: real-Git tests here start up to 27 git processes (19-27 each).
+describe('pane creation name reuse', { timeout: gitSteps(28) }, () => {
   // Real-Git history and identity checks use the integration budget, not a latency contract.
   it('reuses an archived display name without taking its worktree identity or commits', async () => {
     const original = await createPane();
@@ -387,6 +389,7 @@ describe('pane creation name reuse', () => {
     expect(database.getSession(createdId)?.name).toBe('Feature');
     await vi.waitFor(() => expect(queueOptions.sessionManager.runBuildScript).toHaveBeenCalledOnce());
     finishBuild({ success: true });
+    await queue.waitForSetup(createdId);
   });
 
   it('tells a whenSessionCreated listener about a Pane whose panel setup fails', async () => {
@@ -465,7 +468,8 @@ describe('pane creation name reuse', () => {
   });
 });
 
-describe('setup line for a skipped node_modules copy', () => {
+// Real-Git worktree creation runs in setupLinesAfter before mocked install checks.
+describe('setup line for a skipped node_modules copy', { timeout: gitSteps(22) }, () => {
   const notCopying = 'Not copying node_modules: pnpm links it from its store during install';
 
   /** Creates a Pane whose file sync reports `sync`, and returns the lines its terminal showed. */

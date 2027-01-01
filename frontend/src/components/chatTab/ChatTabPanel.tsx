@@ -422,7 +422,10 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   // Only the turns on screen render (T-87 Phase 2); every turn while find is open, since it searches the page.
   const listRef = useRef<HTMLDivElement>(null);
   const findOpen = useFindBarOpen(panelId);
-  const turnWindow = useTurnWindow({ chatId: panelId, turns, viewportRef, listRef, all: findOpen, follows: !snapshot.hasNewer && !paged });
+  const turnWindow = useTurnWindow({
+    chatId: panelId, turns, viewportRef, listRef, all: findOpen, follows: !snapshot.hasNewer && !paged,
+    onReturnToEnd: () => setPaged(false),
+  });
   const waiting = useMemo(() => waitingToolIds(view?.permissions, view?.questions), [view?.permissions, view?.questions]);
   // T-105: messages this tab sent and received (M-n), for their senders, state and replies.
   // Read far enough back to cover the oldest turn loaded, which moves when the reader pages back.

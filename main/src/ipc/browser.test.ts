@@ -642,9 +642,11 @@ describe('browser tabs: the screens that watch them', () => {
     await vi.waitFor(() => expect(awake()).toEqual({ enabled: false }), { timeout: 2_000 });
     // Idle, a page in main's hidden window is stopped: nothing else would throttle it.
     await vi.waitFor(() => expect(lifecycle()).toEqual({ state: 'frozen' }), { timeout: 2_000 });
-    // The person opens the tab here: the window draws the hosted page from frames, so it must run.
-    await fromHere(fixture, 'mine', { kind: 'desktop', onScreen: true, width: 1200, height: 700 });
+    // The person opens the tab here: the window draws the hosted page from frames, so it must run
+    // and resize its viewport to the host tab's bounds even if the hidden OS window ignores setContentSize.
+    await fromHere(fixture, 'mine', { kind: 'desktop', onScreen: true, width: 394, height: 700 });
     await vi.waitFor(() => expect(awake()).toEqual({ enabled: true }), { timeout: 2_000 });
+    await vi.waitFor(() => expect(page?.params.get('Emulation.setDeviceMetricsOverride')).toMatchObject({ width: 394, height: 700, mobile: false }), { timeout: 2_000 });
     expect(lifecycle()).toEqual({ state: 'active' });
     // An agent's call on a stopped page wakes it before anything else is asked of it.
     await fromHere(fixture, 'mine', null);

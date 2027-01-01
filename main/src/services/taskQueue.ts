@@ -1033,5 +1033,6 @@ export class TaskQueue {
     await this.sessionQueue.close();
     await this.inputQueue.close();
     await this.continueQueue.close();
+    await Promise.allSettled([...this.setupLineWrites.values()]);
   }
 }

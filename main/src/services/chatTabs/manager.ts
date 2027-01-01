@@ -137,6 +137,8 @@ interface Tab {
   switching?: Promise<void>;
   /** `stop` is ending the agent; a start or a Reload or Switch waits for it (review F-6). */
   stopping?: Promise<void>;
+  /** A detached `release` (e.g. after sign-out) is still terminating the old process. */
+  releasing?: Promise<void>;
   /** A save of the newest window to `recent.json` is due (F-lite). */
   recentTimer?: ReturnType<typeof setTimeout>;
   /** The save of `recent.json` in flight; saves run one at a time, and close waits for it. */
@@ -405,6 +407,12 @@ export class ChatTabManager {
     // A stop ending the agent: it stays stopped unless a Reload or Switch starts it again (review F-6).
     if (tab.stopping) {
       return tab.stopping.then(() => {
+        if (this.tabs.get(panelId) !== tab || this.options.store.state(panelId)?.status === 'stopped') return;
+        return this.ensure(panelId);
+      });
+    }
+    if (tab.releasing) {
+      return tab.releasing.then(() => {
         if (this.tabs.get(panelId) !== tab || this.options.store.state(panelId)?.status === 'stopped') return;
         return this.ensure(panelId);
       });
@@ -1242,19 +1250,36 @@ export class ChatTabManager {
       const marker = this.endTurn(panelId, tab, { type: 'pane_turn', stopReason, startedAt, endedAt: new Date().toISOString() });
       if (marker) this.options.send('chat-tab:event', marker);
       tab.notice = stopReason === 'refusal' ? 'The agent declined this request.' : stopReason === 'max_tokens' ? 'The reply hit the length limit.' : stopReason === 'max_turn_requests' ? 'The turn hit its step limit.' : undefined;
+      if (error && isAuthRequired(error)) {
+        const problem = signedOut(this.required(panelId).agent, this.name);
+        this.update(panelId, current => ({
+          ...current, turn: undefined, status: 'stopped', problem,
+          receipts: current.receipts?.map(receipt => receipt.operationId === next.operationId ? { ...receipt, state: outcome, error: error.message } : receipt),
+        }));
+        // Detach the runtime and publish the stopped state immediately so the tab never flashes
+        // 'idle' while Windows tears down the agent process tree; track the stop on tab.releasing
+        // so restart/stopAll still wait for the process to exit without self-deadlocking stop().
+        const earlier = tab.releasing;
+        const release = this.release(tab);
+        const settled: Promise<void> = Promise.allSettled([earlier, release]).then(() => undefined)
+          .finally(() => { if (tab.releasing === settled) tab.releasing = undefined; });
+        tab.releasing = settled;
+        this.publish(panelId);
+        return;
+      }
       this.update(panelId, current => ({
         ...current, turn: undefined, status: current.status === 'stopped' ? 'stopped' : 'idle',
         receipts: current.receipts?.map(receipt => receipt.operationId === next.operationId ? { ...receipt, state: outcome, error: error?.message } : receipt),
       }));
-      if (error && isAuthRequired(error)) {
-        void this.release(tab).then(() => this.stopWith(panelId, signedOut(this.required(panelId).agent, this.name)));
-        return;
-      }
       this.publish(panelId);
       this.drain(panelId);
     };
     this.publish(panelId);
-    void runtime.prompt(sent).then(result => finish('completed', result.stopReason), error => { void runtime.exitsWithin(250).then(exited => finish('failed', exited ? 'exited' : 'error', chatFailure(error))); });
+    void runtime.prompt(sent).then(result => finish('completed', result.stopReason), error => {
+      const failure = chatFailure(error);
+      if (isAuthRequired(failure)) { finish('failed', 'error', failure); return; }
+      void runtime.exitsWithin(250).then(exited => finish('failed', exited ? 'exited' : 'error', failure));
+    });
   }
 
   /**
@@ -1399,6 +1424,7 @@ export class ChatTabManager {
     const ending = (async () => {
       await this.release(tab);
       await starting?.catch(() => undefined);
+      await tab.releasing?.catch(() => undefined);
       // A restart racing this may have started another runtime meanwhile. With `onlyGeneration`, one
       // started after the stop (a Switch back) is left running, even when this ends after the timeout.
       if (onlyGeneration === undefined || tab.generation === onlyGeneration) await this.release(tab);

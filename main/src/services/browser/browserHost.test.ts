@@ -34,6 +34,7 @@ class FakeWindow extends EventEmitter {
     FakeWindow.made.push(this);
   }
   loadURL = async () => undefined;
+  setBounds = () => undefined;
   setContentSize = () => undefined;
   isDestroyed(): boolean { return this.gone; }
   destroy(): void {

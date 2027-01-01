@@ -300,8 +300,6 @@ function buildOutputSchema(names: readonly string[], schemas: JsonObject): JsonO
 
 const CONTRACT_REF_PREFIX = '#/jsonSchemas/';
 
-const refSchema = boundary.object({ $ref: boundary.string });
-
 function inlineContractRefs(node: JsonValue | undefined, schemas: JsonObject, depth = 0): JsonValue {
   if (depth > 32) throw new Error('runpane contract schema refs nest too deeply');
   if (node === undefined) throw new Error('runpane contract names a JSON schema that does not exist');
@@ -323,16 +321,14 @@ function inlineContractRefs(node: JsonValue | undefined, schemas: JsonObject, de
 
 function asObject(value: JsonValue | undefined): JsonObject | undefined {
   if (value === undefined || value === null || Array.isArray(value)) return undefined;
-  try {
-    return decodeBoundary(value, boundary.jsonObject);
-  } catch {
-    return undefined;
-  }
+  return value instanceof Object ? value : undefined;
 }
 
 function asRef(value: JsonObject): string | undefined {
+  const ref = value.$ref;
+  if (ref === undefined) return undefined;
   try {
-    return decodeBoundary(value, refSchema).$ref;
+    return decodeBoundary(ref, boundary.string);
   } catch {
     return undefined;
   }

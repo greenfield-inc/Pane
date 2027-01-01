@@ -131,7 +131,14 @@ export function electronBrowserHost(getMainWindow: () => BrowserWindow | null, c
     page: (panelId) => newestPage(panelId),
     sizeHidden: (panelId, size) => {
       const window = hostedPages.get(panelId) ?? popupPages.get(panelId);
-      if (window && !window.isDestroyed()) window.setContentSize(size?.width ?? HIDDEN_PAGE.width, size?.height ?? HIDDEN_PAGE.height);
+      if (window && !window.isDestroyed()) {
+        const width = size?.width ?? HIDDEN_PAGE.width;
+        const height = size?.height ?? HIDDEN_PAGE.height;
+        // Frameless hidden windows have content size === bounds; setting bounds alongside
+        // content size avoids X11/Xvfb ignoring setContentSize on unmapped windows.
+        window.setBounds({ x: 0, y: 0, width, height });
+        window.setContentSize(width, height);
+      }
     },
     hasWindow: () => getMainWindow() !== null,
     windowMountsTabs: () => {
@@ -291,6 +298,7 @@ function openPopupTab({ url, options, opener, openerUrl }: PopupTabRequest): Web
   const window = new BrowserWindow({
     ...options,
     show: false,
+    frame: false,
     useContentSize: true,
     width: options.width ?? HIDDEN_PAGE.width,
     height: options.height ?? HIDDEN_PAGE.height,
@@ -422,9 +430,10 @@ function hostPage(panelId: string): WebContents | undefined {
   const webPreferences = { partition: SHARED_BROWSER_PARTITION };
   hardenWebviewPreferences(webPreferences);
   const size = state?.pageSize ?? HIDDEN_PAGE;
-  // Hidden from the start, and for good. It paints all the same, or a capture gets no picture on
-  // macOS; the tools wake it for a call and stop it when idle (PageDriver.setAwake).
-  const window = new BrowserWindow({ show: false, useContentSize: true, width: size.width, height: size.height, paintWhenInitiallyHidden: true, webPreferences });
+  // Hidden from the start, and for good. Frameless so X11/GTK never computes decoration insets
+  // against an unmapped window when resizing. It paints all the same, or a capture gets no picture
+  // on macOS; the tools wake it for a call and stop it when idle (PageDriver.setAwake).
+  const window = new BrowserWindow({ show: false, frame: false, useContentSize: true, width: size.width, height: size.height, paintWhenInitiallyHidden: true, webPreferences });
   guardHeadlessPage(window.webContents);
   hostedPages.set(panelId, window);
   registerPage(window.webContents, { panelId, sessionId: panel.sessionId });

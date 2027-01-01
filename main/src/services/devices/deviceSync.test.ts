@@ -3,10 +3,22 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { gitSteps } from '../../test/gitBudget';
 import { applySnapshot, checkoutHas, snapshotBundle } from './deviceSync';
 
 const roots: string[] = [];
-afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+const inflight = new Set<Promise<unknown>>();
+afterEach(async () => {
+  // Wait for any in-flight git child processes to exit before removing temp folders (avoids Windows EBUSY).
+  while (inflight.size > 0) await Promise.allSettled([...inflight]);
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function track<T>(work: Promise<T>): Promise<T> {
+  inflight.add(work);
+  void work.finally(() => inflight.delete(work));
+  return work;
+}
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } });
@@ -24,15 +36,16 @@ function setup() {
   writeFileSync(path.join(worktree, 'old.txt'), 'old');
   git(worktree, 'add', '-A');
   git(worktree, 'commit', '-qm', 'init');
-  const sync = async (base?: string) => {
+  const sync = (base?: string) => track((async () => {
     const bundle = await snapshotBundle(worktree, 'pane-a', base, path.join(root, 'bundle'));
     if (!bundle.unchanged) await applySnapshot(checkout, bundle.path, bundle.commit);
     return bundle;
-  };
+  })());
   return { worktree, checkout, sync };
 }
 
-describe('device checkout sync', () => {
+// Measured via GIT_TRACE2_EVENT: the delta-sync test starts 31 real git processes.
+describe('device checkout sync', { timeout: gitSteps(31) }, () => {
   it('copies tracked and uncommitted files to the checkout, without ignored ones', async () => {
     const { worktree, checkout, sync } = setup();
     writeFileSync(path.join(worktree, 'App.tsx'), 'two, not committed');

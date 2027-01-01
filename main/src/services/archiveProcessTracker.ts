@@ -2,8 +2,11 @@ import { execFile } from 'child_process';
 import { readFile } from 'fs/promises';
 import { promisify } from 'util';
 import { cLocaleEnv, isProcessAlive, readControllingTerminals } from '../utils/processTree';
+import { windowsProgramToStart } from '../utils/windowsProgram';
 
 const execFileAsync = promisify(execFile);
+// Cold PowerShell + WMI queries on loaded Windows runners routinely exceed 5 s.
+const WINDOWS_POWERSHELL_TIMEOUT_MS = 15_000;
 
 export interface ArchiveProcessIdentity {
   pid: number;
@@ -68,10 +71,16 @@ export async function attachKernelStarts(
 /** A failed snapshot must never be interpreted as an empty process table. */
 export async function readArchiveProcesses(): Promise<ArchiveProcessObservation[]> {
   // LC_ALL=C: lstart is compared as text with machine health's process table, and other locales reorder it.
-  const options = { encoding: 'utf8' as const, timeout: 5000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' }, windowsHide: true };
+  const options = {
+    encoding: 'utf8' as const,
+    timeout: process.platform === 'win32' ? WINDOWS_POWERSHELL_TIMEOUT_MS : 5000,
+    maxBuffer: 8 * 1024 * 1024,
+    env: { ...process.env, LC_ALL: 'C' },
+    windowsHide: true,
+  };
   const { stdout } = process.platform === 'win32'
-    ? await execFileAsync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
-      '$ErrorActionPreference = "Stop"; Get-CimInstance Win32_Process | ForEach-Object { if ($_.CreationDate) { [long]$ticks = $_.CreationDate.ToUniversalTime().Ticks; $birth = ($ticks - ($ticks % [long]10)).ToString(); "$($_.ProcessId) $($_.ParentProcessId) $birth" } }'], options)
+    ? await execFileAsync(windowsProgramToStart('powershell'), ['-NoProfile', '-NonInteractive', '-Command',
+      '$ErrorActionPreference = "Stop"; Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CreationDate | ForEach-Object { if ($_.CreationDate) { [long]$ticks = $_.CreationDate.ToUniversalTime().Ticks; $birth = ($ticks - ($ticks % [long]10)).ToString(); "$($_.ProcessId) $($_.ParentProcessId) $birth" } }'], options)
     : await execFileAsync('ps', ['-Ao', 'pid=,ppid=,lstart=,stat='], { ...options, env: cLocaleEnv() });
   const records = stdout.split('\n').filter(line => line.trim()).map(line => {
     const match = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/u.exec(line);
@@ -118,9 +127,9 @@ async function terminateArchiveProcesses(identities: readonly ArchiveProcessIden
     }).join(',');
     // Opening Handle pins the Windows process object before comparing its birth
     // time. Kill uses that handle, not a later lookup of a potentially reused PID.
-    await execFileAsync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+    await execFileAsync(windowsProgramToStart('powershell'), ['-NoProfile', '-NonInteractive', '-Command',
       `@(${records}) | ForEach-Object { try { $p = [Diagnostics.Process]::GetProcessById($_.Pid); $null = $p.Handle; [long]$ticks = $p.StartTime.ToUniversalTime().Ticks; if (($ticks - ($ticks % [long]10)).ToString() -eq $_.Started) { $p.Kill() } } catch { } finally { if ($p) { $p.Dispose(); $p = $null } } }`],
-    { timeout: 5000, maxBuffer: 1024 * 1024, windowsHide: true });
+    { timeout: WINDOWS_POWERSHELL_TIMEOUT_MS, maxBuffer: 1024 * 1024, windowsHide: true });
     return;
   }
   // POSIX exposes no portable process handle: re-read immediately before each

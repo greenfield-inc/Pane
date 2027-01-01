@@ -325,7 +325,12 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
       // view back (it reloads once from its URL), so no tab stays a stream for good.
       if (host.hosts(tabId) && !holds.isHeld(tabId) && !isActive(tabId) && host.windowMountsTabs() === true && !holds.viewers(tabId).some(viewer => viewer.kind !== 'host')) host.release(tabId);
     }
-    for (const tabId of [...filledTabs.keys()]) if (!host.tab(tabId)) filledTabs.delete(tabId);
+    for (const tabId of [...filledTabs.keys()]) {
+      if (!host.tab(tabId)) {
+        filledTabs.delete(tabId);
+        hostFilledSizes.delete(tabId);
+      }
+    }
     for (const tabId of holds.held()) applyWatch(tabId);
     // Nobody read a page's frames for a while (the phone went to the background): stop encoding it.
     for (const [pageId, stream] of streams) {
@@ -353,6 +358,8 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   const controllers = new Map<string, string>();
   /** The size each page main hosts last took from its tab in this computer's window. */
   const filledTabs = new Map<string, string>();
+  /** The host window's target size for a hosted page, applied via CDP alongside sizeHidden so unmapped Linux/X11 windows never ignore a resize. */
+  const hostFilledSizes = new Map<string, BrowserPageSize>();
   /** Tabs the person took over with the chip: they hold them until Hand to agent. */
   const chipHeld = new Set<string>();
   /** How each live page was last set up for its watchers, so a report that changes nothing touches nothing. */
@@ -632,7 +639,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
       if (!hosted) page.setBackgroundThrottling(!remote);
       page.setAudioMuted(remote && !shownHere);
     }
-    const size = tabOf(tabId)?.pageSize;
+    const size = tabOf(tabId)?.pageSize ?? (hosted ? hostFilledSizes.get(tabId) : undefined);
     const driver = size || pages.has(page.id) ? driverFor(tabId, page) : undefined;
     void driver?.setPageSize(size).catch(cause => console.warn(`[browser] Could not size tab ${tabId}'s page:`, cause));
   }
@@ -652,6 +659,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   async function setPageSize(tabId: string, size: BrowserPageSize | undefined): Promise<void> {
     if (!size) controllers.delete(tabId);
     filledTabs.delete(tabId);
+    hostFilledSizes.delete(tabId);
     const tab = host.tab(tabId);
     if (!tab) return;
     const state = tabState(tab);
@@ -1034,6 +1042,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
         const key = `${host.page(id)?.id ?? 0}:${size.width}x${size.height}`;
         if (filledTabs.get(id) !== key) {
           filledTabs.set(id, key);
+          hostFilledSizes.set(id, size);
           host.sizeHidden(id, size);
           void refreshStill(id);
         }

@@ -6,6 +6,7 @@ import type { MachineState } from '../../../shared/types/machineConnections';
 import type { ChatTabView } from '../../../shared/types/chatTab';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
 import type { ToolPanel } from '../../../shared/types/panels';
+import { RemoteSessionPanel, HeldComposerBox, KeptBar } from './RemoteSessionView';
 import type { RemoteSessionEntry } from '../stores/remoteSessionView';
 
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;/g, '\'').replace(/\s+/g, ' ');
@@ -20,8 +21,7 @@ const chat: ChatTabView = {
 const session = { id: 's1', name: 'Mirror work', internalSessionId: 'pane-r', agent: 'claude', panelIds: { claude: 'chat-r' }, revision: 2, updatedAt: '' } as OrchestrationSessionSummary;
 const snapshot: SessionSnapshot = { sessionId: 's1', revision: 4, session, chat, tabs: [tab('chat-r', 'Claude', 'chat'), tab('term-r', 'Terminal', 'terminal')], layout: null };
 
-async function render(options: { status?: MachineState['status']; sync?: MachineMirrorSync; snapshot?: SessionSnapshot | null; read?: RemoteSessionEntry['read']; earlierBlocked?: boolean } = {}) {
-  const { RemoteSessionPanel } = await import('./RemoteSessionView');
+function render(options: { status?: MachineState['status']; sync?: MachineMirrorSync; snapshot?: SessionSnapshot | null; read?: RemoteSessionEntry['read']; earlierBlocked?: boolean } = {}) {
   const status = options.status ?? 'online';
   const machine: MachineState = { id: 'build', label: 'Build box', kind: 'remote', status, offlineSince: status === 'offline' ? '2026-11-26T12:05:00.000Z' : null, mine: true };
   const listing = { state: { machineId: 'build', sync: options.sync ?? 'live', lastSeenAt: '2026-11-26T12:02:00.000Z', sessionCount: 1 }, sessions: { s1: 4 } };
@@ -87,29 +87,27 @@ describe("another machine's Session under the cursor, read-only (T-116 PR 6)", (
 });
 
 describe("engaging another machine's Session (T-132)", () => {
-  async function box(props: { held?: { text: string; send: boolean }; failure?: string; engagingCause?: 'enter' | 'type' }) {
-    const { HeldComposerBox } = await import('./RemoteSessionView');
+  function box(props: { held?: { text: string; send: boolean }; failure?: string; engagingCause?: 'enter' | 'type' }) {
     return renderToStaticMarkup(<HeldComposerBox target={{ machineId: 'build', sessionId: 's1' }} machineName="Build box" held={props.held} failure={props.failure} engagingCause={props.engagingCause} />);
   }
 
-  it('keeps what was typed after a failed switch, unsent, beside the reason', async () => {
-    const html = await box({ held: { text: 'ship it', send: false }, failure: 'Build box stopped answering.' });
+  it('keeps what was typed after a failed switch, unsent, beside the reason', () => {
+    const html = box({ held: { text: 'ship it', send: false }, failure: 'Build box stopped answering.' });
     expect(html).toMatch(/<textarea[^>]*>ship it<\/textarea>/);
     expect(html).not.toMatch(/readonly=""/i);
     expect(html).toContain('role="alert"');
     expect(text(html)).toContain('Build box stopped answering.');
   });
 
-  it('says a pressed Enter sends there once it opens, and holds the text still meanwhile', async () => {
-    const html = await box({ held: { text: 'ship it', send: true }, engagingCause: 'enter' });
+  it('says a pressed Enter sends there once it opens, and holds the text still meanwhile', () => {
+    const html = box({ held: { text: 'ship it', send: true }, engagingCause: 'enter' });
     expect(html).toMatch(/<textarea[^>]*readonly=""/i);
     expect(text(html)).toContain('Sends on Build box once it opens there.');
   });
 });
 
 describe('what was typed and not sent stays on screen (QA 1781 F-1)', () => {
-  it('the kept bar shows the text, why, and that Enter sends it there', async () => {
-    const { KeptBar } = await import('./RemoteSessionView');
+  it('the kept bar shows the text, why, and that Enter sends it there', () => {
     const html = renderToStaticMarkup(<KeptBar kept={{ machineId: 'build', sessionId: 's1', text: 'ship it', message: 'Pane daemon not running on Build box.', pending: false }} machineName="Build box" />);
     expect(text(html)).toContain('Not sent yet to Build box: Pane daemon not running on Build box.');
     expect(html).toMatch(/<textarea[^>]*aria-label="Message on Build box, not sent yet"[^>]*>ship it<\/textarea>/);
@@ -117,15 +115,13 @@ describe('what was typed and not sent stays on screen (QA 1781 F-1)', () => {
     expect(html).toContain('role="alert"');
   });
 
-  it('a pending one says so as a status', async () => {
-    const { KeptBar } = await import('./RemoteSessionView');
+  it('a pending one says so as a status', () => {
     const html = renderToStaticMarkup(<KeptBar kept={{ machineId: 'build', sessionId: 's1', text: 'ship it', message: 'Not sent yet: it goes into Release\'s message box on Build box once that chat opens.', pending: true }} machineName="Build box" />);
     expect(html).toContain('data-pending="true"');
     expect(html).toContain('role="status"');
   });
 
-  it('the held view marks text as not sent yet while the link there is down', async () => {
-    const { HeldComposerBox } = await import('./RemoteSessionView');
+  it('the held view marks text as not sent yet while the link there is down', () => {
     const html = renderToStaticMarkup(<HeldComposerBox target={{ machineId: 'build', sessionId: 's1' }} machineName="Build box" held={{ text: 'ship it', send: true }} failure={undefined} engagingCause="enter" waiting />);
     expect(text(html)).toContain('Not sent yet: waiting for Build box to answer. It sends there once it does.');
     expect(html).not.toContain('remote-engage-sending');
@@ -134,13 +130,11 @@ describe('what was typed and not sent stays on screen (QA 1781 F-1)', () => {
 
 describe('the kept bar never promises a send its deadline has passed (review 1781 nit)', () => {
   const kept = { machineId: 'build', sessionId: 's1', text: 'ship it', message: 'Not sent yet: it goes into Release\'s message box on Build box once that chat opens.', pending: true };
-  it('says it sends then while the Enter is within its 60 s', async () => {
-    const { KeptBar } = await import('./RemoteSessionView');
+  it('says it sends then while the Enter is within its 60 s', () => {
     const html = renderToStaticMarkup(<KeptBar kept={{ ...kept, sendsBy: 2000 }} machineName="Build box" now={1000} />);
     expect(text(html)).toContain('once that chat opens. It sends then.');
   });
-  it('says it goes in unsent once the 60 s have passed', async () => {
-    const { KeptBar } = await import('./RemoteSessionView');
+  it('says it goes in unsent once the 60 s have passed', () => {
     const html = renderToStaticMarkup(<KeptBar kept={{ ...kept, sendsBy: 2000 }} machineName="Build box" now={2001} />);
     expect(text(html)).not.toContain('It sends then');
     expect(text(html)).toContain('It goes in unsent: its 60 s to send have passed.');
@@ -148,8 +142,7 @@ describe('the kept bar never promises a send its deadline has passed (review 178
 });
 
 describe('the held view after the Enter\'s minute (QA 1781 F-2, D-22)', () => {
-  it('says it was not sent and that Enter sends it, never that it sends once the machine answers', async () => {
-    const { HeldComposerBox } = await import('./RemoteSessionView');
+  it('says it was not sent and that Enter sends it, never that it sends once the machine answers', () => {
     const html = renderToStaticMarkup(<HeldComposerBox target={{ machineId: 'build', sessionId: 's1' }} machineName="Build box" held={{ text: 'ship it', send: false, notSent: 'Not sent: Build box didn\'t answer within a minute. Press Enter to send.' }} failure={undefined} engagingCause="enter" waiting />);
     expect(text(html)).toContain('Not sent: Build box didn\'t answer within a minute. Press Enter to send.');
     expect(text(html)).not.toContain('once it does');

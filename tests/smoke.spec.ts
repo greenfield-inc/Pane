@@ -70,10 +70,14 @@ async function openSettings(page: Page) {
   const collapseSidebarButton = page.getByRole('button', { name: 'Collapse sidebar' });
   await expect(collapseSidebarButton).toBeVisible({ timeout: 5000 });
   await collapseSidebarButton.click();
+  // Wait for useSidebarDock's closing animation to finish and mount the compact rail before clicking
+  // Settings, so the click never lands on the expanded sidebar's button right as it unmounts.
+  const compactSidebar = page.getByRole('navigation', { name: 'Compact sidebar' });
+  await expect(compactSidebar).toBeVisible({ timeout: 5000 });
 
-  const settingsButton = page.getByRole('button', { name: 'Settings' }).first();
+  const settingsButton = page.getByRole('button', { name: 'Settings' });
   await expect(settingsButton).toBeVisible({ timeout: 5000 });
-  await clickDomNode(settingsButton);
+  await settingsButton.click();
 
   // Settings opens as a full page in place of the workspace.
   await expect(page.getByTestId('settings-page')).toBeVisible({ timeout: 5000 });

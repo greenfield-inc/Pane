@@ -102,11 +102,20 @@ async function waitForStartedProcesses(): Promise<void> {
 // that on a busy CI runner. Each such test states its own bound from this.
 const PROCESS_START_BUDGET_MS = 2_500;
 
-async function writeLocalRunpaneStub(root: string, source: string): Promise<string | undefined> {
+async function writeLocalRunpaneStub(root: string, source: string): Promise<string> {
   const cliPath = path.join(root, 'packages', 'runpane', 'dist', 'cli.js');
   await fs.mkdir(path.dirname(cliPath), { recursive: true });
   await fs.writeFile(cliPath, source, 'utf8');
-  if (process.platform !== 'win32') return undefined;
+  if (process.platform !== 'win32') {
+    // Isolate `node` into its own PATH directory so a globally installed `runpane` sitting next
+    // to `process.execPath` cannot shadow the local stub under test.
+    const nodeBinDir = path.join(root, 'node-bin');
+    await fs.mkdir(nodeBinDir, { recursive: true });
+    const nodeLink = path.join(nodeBinDir, 'node');
+    await fs.rm(nodeLink, { force: true });
+    await fs.symlink(process.execPath, nodeLink);
+    return nodeBinDir;
+  }
 
   const shimDirectory = path.join(root, 'shim-bin');
   const installedCliPath = path.join(shimDirectory, 'node_modules', 'runpane', 'dist', 'cli.js');
@@ -116,11 +125,14 @@ async function writeLocalRunpaneStub(root: string, source: string): Promise<stri
   return shimDirectory;
 }
 
-function localCliEnvironment(shimDirectory?: string): NodeJS.ProcessEnv {
-  return {
-    ...process.env,
-    PATH: [shimDirectory, path.dirname(process.execPath)].filter(Boolean).join(path.delimiter),
-  };
+function localCliEnvironment(shimDirectory: string): NodeJS.ProcessEnv {
+  // Strip any host Pane terminal's PANE_RUNPANE_BIN so the watcher exercises the test stub, not an installed CLI.
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.PANE_RUNPANE_BIN;
+  env.PATH = process.platform === 'win32'
+    ? [shimDirectory, path.dirname(process.execPath)].join(path.delimiter)
+    : shimDirectory;
+  return env;
 }
 
 describe('SkillCacheManager Pane Chat guide', () => {
@@ -248,9 +260,11 @@ describe('SkillCacheManager Pane Chat guide', () => {
       const shimDirectory = path.join(tempDir, 'unsafe-shim-bin');
       await fs.mkdir(shimDirectory, { recursive: true });
       await fs.writeFile(path.join(shimDirectory, 'runpane.cmd'), '@echo off\r\nexit /b 99\r\n', 'utf8');
+      const unsafeEnv: NodeJS.ProcessEnv = { ...process.env, PATH: shimDirectory };
+      delete unsafeEnv.PANE_RUNPANE_BIN;
       const result = await runProcess(pythonExecutable, [manager.paneWatchScriptPath, '--once'], {
         cwd: tempDir,
-        env: { ...process.env, PATH: shimDirectory },
+        env: unsafeEnv,
       });
       expect(result.status).toBe(2);
       expect(result.stdout).toContain('WATCH ERROR RuntimeError: no safe RunPane launcher found');

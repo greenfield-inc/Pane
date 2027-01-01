@@ -321,7 +321,16 @@ async function withComputer({ computers, tailnet = null, relay = null }, check) 
   });
   await new Promise((resolve) => linked.listen(0, '127.0.0.1', resolve));
   const held = [];
-  const silent = net.createServer((socket) => { held.push(socket); });
+  // Count TLS ClientHello records (0x16) separately from raw TCP connects so external localhost
+  // HTTP port probers (such as Pane's dev-server detector sending `HEAD / HTTP/1.1`) do not
+  // masquerade as a second HTTPS attempt to the silent route.
+  const silentTls = [];
+  const silent = net.createServer((socket) => {
+    held.push(socket);
+    socket.once('data', (chunk) => {
+      if (chunk[0] === 0x16) silentTls.push(socket);
+    });
+  });
   await new Promise((resolve) => silent.listen(0, '127.0.0.1', resolve));
   const addresses = {
     laptop: `https://localhost:${linked.address().port}`,
@@ -350,7 +359,7 @@ async function withComputer({ computers, tailnet = null, relay = null }, check) 
     child.on('close', (status) => resolve({ status, output, ms: Date.now() - started }));
   });
   try {
-    await check(run, requests, { held });
+    await check(run, requests, { held, silentTls });
   } finally {
     for (const socket of held) socket.destroy();
     await pane.close();
@@ -462,11 +471,11 @@ test('when a route does not answer, the next one does, within 10 seconds', posix
       relayRoute(laptop, keys.laptop),
     ])],
   });
-  await withComputer({ computers }, async (run, requests, { held }) => {
+  await withComputer({ computers }, async (run, requests, { silentTls }) => {
     const read = await run('workspace', 'travel-laptop', 'read', '~/notes.md');
     assert.equal(read.output, 'from the laptop\n');
     assert.ok(read.ms < 10_000, `took ${read.ms} ms`);
-    assert.equal(held.length, 1, 'the Tailscale route was tried first');
+    assert.equal(silentTls.length, 1, 'the Tailscale route was tried first');
     assert.deepEqual(requests, [{ authorization: 'Bearer link-token', channel: 'runpane:machine:read' }]);
   });
 });

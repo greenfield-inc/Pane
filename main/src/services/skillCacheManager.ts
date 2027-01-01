@@ -454,27 +454,38 @@ export class SkillCacheManager {
     const bundledSkills = (await fs.readdir(path.join(PANE_CHAT_BUNDLE_ROOT, 'skills'))).sort();
     const skills = [...bundledSkills, 'pane-orchestrator'];
 
-    await fs.rm(this.paneChatSkillsRoot, { recursive: true, force: true });
-    for (const [root, legacy] of [
-      [this.claudeProjectSkillsRoot, legacySynced.claude],
-      [this.codexProjectSkillsRoot, legacySynced.codex],
-    ] as const) {
-      for (const name of new Set([...previous.skills, ...legacy, ...skills])) {
-        await fs.rm(path.join(root, name), { recursive: true, force: true });
-      }
-    }
-    for (const skill of bundledSkills) {
-      for (const root of [this.paneChatSkillsRoot, this.claudeProjectSkillsRoot, this.codexProjectSkillsRoot]) {
-        await copyBundledPath(path.join(PANE_CHAT_BUNDLE_ROOT, 'skills', skill), path.join(root, skill), todos, profiles, autoContinue);
-      }
-    }
+    await Promise.all([
+      fs.rm(this.paneChatSkillsRoot, { recursive: true, force: true }),
+      ...[
+        [this.claudeProjectSkillsRoot, legacySynced.claude],
+        [this.codexProjectSkillsRoot, legacySynced.codex],
+      ].flatMap(([root, legacy]) =>
+        [...new Set([...previous.skills, ...legacy, ...skills])].map(name =>
+          fs.rm(path.join(root, name), { recursive: true, force: true }),
+        ),
+      ),
+    ]);
+    const targetRoots = [this.paneChatSkillsRoot, this.claudeProjectSkillsRoot, this.codexProjectSkillsRoot];
+    await Promise.all(
+      bundledSkills.map(skill =>
+        copyBundledPathToTargets(
+          path.join(PANE_CHAT_BUNDLE_ROOT, 'skills', skill),
+          targetRoots.map(root => path.join(root, skill)),
+          todos,
+          profiles,
+          autoContinue,
+        ),
+      ),
+    );
     const agents = await this.installSubagents(subagents, previous.agents);
 
     await this.writeTextFile(manifestPath, `${JSON.stringify({ skills, agents, bundleHash }, null, 2)}\n`);
     // Older versions synced skills into these folders and wrote these files.
-    await fs.rm(path.join(this.skillsRoot, 'dcouple'), { recursive: true, force: true });
-    await fs.rm(path.join(this.skillsRoot, '.sources'), { recursive: true, force: true });
-    await fs.rm(path.join(this.paneChatRoot, 'work-questions.md'), { force: true });
+    await Promise.all([
+      fs.rm(path.join(this.skillsRoot, 'dcouple'), { recursive: true, force: true }),
+      fs.rm(path.join(this.skillsRoot, '.sources'), { recursive: true, force: true }),
+      fs.rm(path.join(this.paneChatRoot, 'work-questions.md'), { force: true }),
+    ]);
   }
 
   private async isInstalled(manifest: InstalledManifest): Promise<boolean> {
@@ -1486,17 +1497,36 @@ export async function hashDirectory(root: string): Promise<string> {
 // Plain reads and writes, which also work inside Electron's asar archive.
 // A Markdown file loses its To-dos parts while To-dos is off (T-39) and keeps only the text for the
 // Profiles switch's side (T-63); everything else is copied byte for byte.
-async function copyBundledPath(source: string, target: string, todos: boolean, profiles: boolean, autoContinue: boolean): Promise<void> {
+// Reads and transforms each bundled file once, then writes all target roots in parallel.
+async function copyBundledPathToTargets(
+  source: string,
+  targets: readonly string[],
+  todos: boolean,
+  profiles: boolean,
+  autoContinue: boolean,
+): Promise<void> {
   const stat = await fs.stat(source);
   if (!stat.isDirectory()) {
-    await fs.mkdir(path.dirname(target), { recursive: true });
     const content = await fs.readFile(source);
-    await fs.writeFile(target, source.endsWith('.md') ? withAutoContinueText(withProfilesText(withTodosText(content.toString('utf8'), todos), profiles), autoContinue) : content);
+    const rendered = source.endsWith('.md')
+      ? withAutoContinueText(withProfilesText(withTodosText(content.toString('utf8'), todos), profiles), autoContinue)
+      : content;
+    await Promise.all(targets.map(async (target) => {
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(target, rendered);
+    }));
     return;
   }
-  for (const entry of await fs.readdir(source)) {
-    await copyBundledPath(path.join(source, entry), path.join(target, entry), todos, profiles, autoContinue);
-  }
+  const entries = await fs.readdir(source);
+  await Promise.all(entries.map(entry =>
+    copyBundledPathToTargets(
+      path.join(source, entry),
+      targets.map(target => path.join(target, entry)),
+      todos,
+      profiles,
+      autoContinue,
+    ),
+  ));
 }
 
 function markdownCode(value: string): string {
