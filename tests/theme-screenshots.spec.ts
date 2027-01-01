@@ -1,30 +1,20 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
-import { mkdirSync } from 'node:fs';
-import path from 'node:path';
 import { installElectronApiMock, gotoApp } from './electronApiMock';
 
 /**
  * Evidence screenshots for the 15 batch themes (neon, editorial, retro,
  * atmosphere and accessibility families).
  *
- * Writes `screenshots/themes/batch/<theme-id>.png` (the same view for every
+ * Writes `<theme-id>.png` (the same view for every
  * theme: sidebar + a session with the terminal dock and the diff/review panel
  * visible), `<theme-id>-high-contrast.png` for one light and one dark theme,
  * colour-vision-deficiency simulations for the colorblind-safe theme, and the
  * Appearance picker showing the full grouped list.
  *
- * Run: `pnpm theme:screenshots` (uses playwright.themes.config.ts, which sets
- * PANE_THEME_SCREENSHOTS=1 so the files land in screenshots/themes/batch/).
- * Under a plain `pnpm test` the same assertions run but screenshots go to the
- * Playwright output directory. A Vite dev server is enough — the electron API
- * is mocked.
+ * Screenshots go to the Playwright output directory. A Vite dev server is
+ * enough — the electron API is mocked.
  */
 
-// Committed evidence lives in screenshots/themes/batch/. Only the dedicated
-// `pnpm theme:screenshots` config (playwright.themes.config.ts) sets
-// PANE_THEME_SCREENSHOTS, so a plain `pnpm test` never rewrites tracked PNGs.
-const WRITE_TO_REPO = process.env.PANE_THEME_SCREENSHOTS === '1';
-const OUTPUT_DIR = path.resolve(__dirname, '..', 'screenshots', 'themes', 'batch');
 // Family order matches THEME_OPTIONS (frontend/src/utils/themeOptions.ts).
 const BATCH_THEMES = [
   'synthwave', 'acid', 'tokyo-rain',
@@ -311,13 +301,8 @@ async function applyCvdFilter(page: Page, kind: CvdKind | null): Promise<void> {
 }
 
 test.use({ viewport: { width: 1440, height: 900 } });
-test.beforeAll(() => {
-  if (WRITE_TO_REPO) mkdirSync(OUTPUT_DIR, { recursive: true });
-});
 
-const outputFile = (testInfo: TestInfo, name: string): string => (
-  WRITE_TO_REPO ? path.join(OUTPUT_DIR, name) : testInfo.outputPath(name)
-);
+const outputFile = (testInfo: TestInfo, name: string): string => testInfo.outputPath(name);
 
 for (const theme of BATCH_THEMES) {
   test(`${theme}: main view screenshot`, async ({ page }, testInfo) => {
