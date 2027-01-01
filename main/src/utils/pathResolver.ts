@@ -1,6 +1,7 @@
 import path from 'path';
 import os from 'os';
 import fs from 'fs/promises';
+import { PaneError } from '../../../shared/paneError';
 import { linuxToUNCPath, parseWSLPath, posixJoin } from './wslUtils';
 
 export type ProjectEnvironment = 'wsl' | 'windows' | 'linux' | 'macos';
@@ -43,14 +44,20 @@ export function expandUserRepoPath(input: string, options: ExpandUserRepoPathOpt
   return resolved;
 }
 
-/** `realpath`, also for a file or folder that isn't there yet. */
+/**
+ * `realpath`, also for a file or folder that isn't there yet. Reads a link as the system does: macOS and Linux
+ * enter each folder before a `..` leaves it, and Windows drops both by their text.
+ */
 export async function follow(name: string, links = 40): Promise<string> {
   const real = await fs.realpath(name).catch(() => null);
   const folder = path.dirname(name);
   if (real !== null || folder === name) return real ?? name;
-  const link = links > 0 ? await fs.readlink(name).catch(() => null) : null;
+  const link = await fs.readlink(name).catch(() => null);
   const parent = await follow(folder, links);
-  return link === null ? path.join(parent, path.basename(name)) : follow(path.resolve(parent, link), links - 1);
+  if (link === null) return path.join(parent, path.basename(name));
+  if (links === 0) throw new PaneError('ERR_TOO_MANY_LINKS', `${name} leads through too many links to follow. Nothing was opened or saved.`, 'Point the link straight at its file or folder, then try again.');
+  if (process.platform === 'win32') return follow(path.resolve(parent, link), links - 1);
+  return follow(path.isAbsolute(link) ? link : `${parent}/${link}`, links - 1);
 }
 
 export class PathResolver {

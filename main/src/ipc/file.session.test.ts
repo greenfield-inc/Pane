@@ -141,6 +141,37 @@ describe('saving an uploaded file through links', () => {
     expect(await fs.readdir(outside)).toEqual([]);
   });
 
+  it.skipIf(process.platform === 'win32')('reads `..` in a link as the system does', async () => {
+    await fs.mkdir(path.join(outside, 'folder'));
+    await fs.mkdir(path.join(directory, 'assets/icons'), { recursive: true });
+    await fs.symlink(path.join(outside, 'folder'), path.join(directory, 'out'));
+    await fs.symlink('assets/icons', path.join(directory, 'in'));
+    await fs.symlink('out/../new.png', path.join(directory, 'relative.png'));
+    await fs.symlink(`${directory}/out/../new.png`, path.join(directory, 'absolute.png'));
+    await fs.symlink('in/../new.png', path.join(directory, 'inside.png'));
+    for (const fileName of ['relative.png', 'absolute.png']) {
+      await expect(registry.invoke('file:write-binary', [{ sessionId, fileName, contentBase64 }])).resolves.toMatchObject({ success: false });
+    }
+    expect(await fs.readdir(outside)).toEqual(['folder']);
+
+    await expect(registry.invoke('file:write-binary', [{ sessionId, fileName: 'inside.png', contentBase64 }])).resolves.toMatchObject({ success: true });
+    expect(await fs.readFile(path.join(directory, 'assets/new.png'), 'utf8')).toBe('Picture');
+  });
+
+  it('refuses links that lead through too many others, or in a circle', async () => {
+    // Folder links, which Windows makes without special rights.
+    const link = (from: string, to: string) => fs.symlink(to, path.join(directory, from), 'junction');
+    for (let count = 0; count < 45; count += 1) await link(`chain-${count}`, path.join(directory, `chain-${count + 1}`));
+    await link('chain-45', path.join(outside, 'new'));
+    await link('circle-a', path.join(directory, 'circle-b'));
+    await link('circle-b', path.join(directory, 'circle-a'));
+    for (const targetDir of ['chain-0', 'circle-a']) {
+      await expect(registry.invoke('file:write-binary', [{ sessionId, targetDir, fileName: 'picture.png', contentBase64 }]))
+        .resolves.toMatchObject({ success: false, error: expect.stringContaining('leads through too many links') });
+    }
+    expect(await fs.readdir(outside)).toEqual([]);
+  });
+
   it.skipIf(process.platform === 'win32')('saves through a link that stays inside the worktree', async () => {
     await fs.mkdir(path.join(directory, 'assets'));
     await fs.symlink('assets/new.png', path.join(directory, 'picture.png'));
