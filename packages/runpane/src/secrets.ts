@@ -284,35 +284,51 @@ export async function runSecretsExec(parsed: ParsedArgs): Promise<number> {
 
 /** Runs the child with stdio passed through and signals forwarded. */
 async function runChild(command: string[], env: NodeJS.ProcessEnv): Promise<ChildEnd> {
-  const [file, args, windowsVerbatimArguments] = windowsBatchCommand(command, env) ?? [command[0], command.slice(1), false];
-  const result = await runForwardingSignals(file, args, { env, windowsVerbatimArguments });
+  const child = childToStart(command, env);
+  const result = child ? await runForwardingSignals(child.file, child.args, child.options) : { error: 'ENOENT' };
   if ('error' in result) {
     throw new RunpaneError(
       'ERR_SECRETS_EXEC_FAILED',
       `runpane secrets exec could not start ${command[0]} (${result.error}). Nothing was run.`,
-      'Check that the command is installed and on PATH. For a shell command, run it through a shell: `-- sh -c \'...\'`, or `-- cmd /c ...` on Windows.',
+      'Check that the command is installed and on PATH. For a shell command, run it through a shell: `-- sh -c \'...\'`, or `-- cmd /c ...` on Windows. On Windows, name a program in the current folder with its path: `-- .\\deploy.cmd`.',
     );
   }
   return result;
 }
 
+interface ChildToStart {
+  file: string;
+  args: string[];
+  options: { env: NodeJS.ProcessEnv; windowsVerbatimArguments?: boolean };
+}
+
 /**
- * On Windows, npm, pnpm and npx are .cmd shims, which only cmd.exe can run. Finds the command the
- * way cmd.exe does (the current directory, then PATH, with each PATHEXT extension) and, for a .cmd
- * or .bat file, returns a cmd.exe invocation that passes every argument literally. Keep the cmd quoting
- * rules aligned with `quoteShellWord(word, 'cmd')` in main/src/services/agentChat/hostCommand.ts.
+ * What to give `spawn` to run a command in `cwd`. Windows looks for a bare name in that folder before PATH,
+ * so there this finds the program on PATH and starts it by full path; undefined when PATH has none. Only full
+ * paths on PATH count: `.` and other relative entries are the folder again.
+ *
+ * npm, pnpm and npx are .cmd shims, which only cmd.exe can run: for a .cmd or .bat file this returns a cmd.exe
+ * invocation that passes every argument literally. Keep the cmd quoting rules aligned with
+ * `quoteShellWord(word, 'cmd')` in main/src/services/agentChat/hostCommand.ts.
  */
-export function windowsBatchCommand(command: string[], env: NodeJS.ProcessEnv): [string, string[], boolean] | undefined {
-  if (process.platform !== 'win32') return undefined;
-  const read = (name: string) => Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1] ?? '';
+export function childToStart([name, ...args]: string[], env: NodeJS.ProcessEnv, cwd = process.cwd()): ChildToStart | undefined {
+  if (process.platform !== 'win32') return { file: name, args, options: { env } };
+  const read = (variable: string) => Object.entries(env).find(([key]) => key.toUpperCase() === variable)?.[1] ?? '';
   const extensions = (read('PATHEXT') || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean);
-  const [name] = command;
-  const names = extensions.some((extension) => name.toUpperCase().endsWith(extension.toUpperCase())) ? [name] : extensions.map((extension) => name + extension);
-  const directories = /[\\/]/.test(name) ? [''] : [process.cwd(), ...read('PATH').split(';').filter(Boolean)];
-  const found = directories.flatMap((directory) => names.map((candidate) => path.resolve(directory, candidate)))
-    .find((candidate) => fs.statSync(candidate, { throwIfNoEntry: false })?.isFile());
-  if (!found || !/\.(cmd|bat)$/i.test(found)) return undefined;
-  const words = [found, ...command.slice(1)];
+  const find = (program: string, directories: string[]) => {
+    const names = extensions.some((extension) => program.toUpperCase().endsWith(extension.toUpperCase())) ? [program] : extensions.map((extension) => program + extension);
+    return directories.flatMap((directory) => names.map((candidate) => path.resolve(directory, candidate)))
+      .find((candidate) => fs.statSync(candidate, { throwIfNoEntry: false })?.isFile());
+  };
+  const bare = !/[\\/:]/.test(name);
+  const onPath = read('PATH').split(';').map((entry) => entry.trim().replace(/^"(.*)"$/, '$1'))
+    .filter((entry) => path.isAbsolute(entry) && path.parse(entry).root.length > 1);
+  const found = find(name, bare ? onPath : [cwd]);
+  if (!found || !/\.(cmd|bat)$/i.test(found)) {
+    if (bare && !found) return undefined;
+    return { file: bare && found ? found : name, args, options: { env } };
+  }
+  const words = [found, ...args];
   // oxlint-disable-next-line no-control-regex -- control characters cannot be passed through cmd literally.
   if (words.some((word) => /[%!"\x00-\x1f\x7f]/.test(word))) {
     throw invalid(
@@ -320,7 +336,23 @@ export function windowsBatchCommand(command: string[], env: NodeJS.ProcessEnv): 
       'Remove those characters from the arguments, or run the program the batch file starts directly.',
     );
   }
-  return ['cmd.exe', ['/d', '/s', '/c', `"${words.map((word) => `"${word}"`).join(' ')}"`], true];
+  return {
+    file: path.join(read('SYSTEMROOT') || 'C:\\Windows', 'System32', 'cmd.exe'),
+    args: ['/d', '/s', '/c', `"${words.map((word) => `"${word}"`).join(' ')}"`],
+    options: {
+      env: find('node', [cwd]) ? withoutFolderLookup(env, onPath) : env,
+      windowsVerbatimArguments: true,
+    },
+  };
+}
+
+/**
+ * For a shim, which starts a bare `node`, in a folder that has a `node` of its own: cmd.exe then looks only in
+ * the full paths on PATH. Everything the shim starts inherits this, so it is used only for such a folder.
+ */
+function withoutFolderLookup(env: NodeJS.ProcessEnv, onPath: string[]): NodeJS.ProcessEnv {
+  const others = Object.entries(env).filter(([key]) => key.toUpperCase() !== 'PATH');
+  return { ...Object.fromEntries(others), PATH: onPath.join(';'), NoDefaultCurrentDirectoryInExePath: '1' };
 }
 
 /** `runpane secrets request`: a secret Notify card. The answer is saved by Pane; only saved or declined comes back. */

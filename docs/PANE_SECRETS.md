@@ -36,6 +36,10 @@ agent without a restart. Injected names override the caller's environment. `PATH
 temp file that is deleted when the command exits. A secret
 [kept to its website](#only-on-this-website) is left out.
 
+On Windows, a command named without a folder comes from `PATH` only, including a
+project's `node_modules\.bin` when that is on `PATH`. Name a program in the current
+folder with its path: `-- .\deploy.cmd`.
+
 On a website, agents put a secret in a field of a Pane browser tab with
 `runpane browser fill` (MCP: `browser_fill`), and never see it: see
 [Filling secrets](BROWSER_AGENTS.md#filling-secrets).
