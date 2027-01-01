@@ -105,6 +105,9 @@ export function startPreviewProxy(options: PreviewProxyOptions): Promise<Preview
   return servePreviews(route, options.files);
 }
 
+/** How often an open WebSocket's access is checked again. */
+const ACCESS_RECHECK_MS = 3_000;
+
 /**
  * The loopback listener that forwards a routed request to a dev server (HTTP and WebSocket) or
  * serves preview files. `route` decides who may reach what.
@@ -167,9 +170,20 @@ export async function servePreviews(route: (request: http.IncomingMessage) => Pr
       upstream.pipe(socket);
       socket.pipe(upstream);
     });
+    // Access can end while the socket is open. Twice in a row, since a moment's loss of the tailnet refuses everyone.
+    let refusals = 0;
+    const recheck = setInterval(() => {
+      const again = route(request);
+      refusals = again.kind === 'refused' && again.status === 403 ? refusals + 1 : 0;
+      if (refusals === 2) socket.destroy();
+    }, ACCESS_RECHECK_MS);
+    recheck.unref();
     upstream.on('error', () => socket.destroy());
     socket.on('error', () => upstream.destroy());
-    socket.on('close', () => upstream.destroy());
+    socket.on('close', () => {
+      clearInterval(recheck);
+      upstream.destroy();
+    });
   });
 
   await new Promise<void>((resolve, reject) => {
