@@ -58,14 +58,16 @@ const RENDERER = [
   'packages/runpane/src/generated/contract.ts',
   // Browser specs import these main-process modules directly.
   'main/src/services/chatTabs/testing/scriptedAgent.mjs',
-  'main/src/services/notify/summaryPage.ts', 'main/src/services/notify/approvalPageStyle.ts',
+  'main/src/services/notify/summaryPage.ts', 'main/src/services/notify/cardCheck.ts', 'main/src/services/notify/approvalPageStyle.ts',
   'main/src/services/pageAssets/inline.ts', 'main/src/services/pageAssets/css.ts',
   'main/src/services/pageAssets/resize.ts', 'main/src/services/pageAssets/safeRead.ts', 'main/src/services/pageAssets/theme.ts',
   'main/src/services/browser/pageDriver.ts', 'main/src/services/browser/pageVerbs.ts',
   'main/src/services/browser/loginScript.ts', 'main/src/services/browser/pageScript.ts', 'main/src/services/browser/pageZoom.ts',
   'main/src/services/debuggerLifetime.ts',
   'main/src/database/fileVersions.ts', 'main/src/services/textFiles/',
-  'main/src/utils/binaryFile.ts', 'main/src/utils/pathResolver.ts', 'main/src/utils/wslUtils.ts',
+  'main/src/utils/binaryFile.ts', 'main/src/utils/pathResolver.ts', 'main/src/utils/windowsProgram.ts', 'main/src/utils/wslUtils.ts',
+  // phone-terminal-page.spec.ts opens the phone app's terminal page.
+  'native/src/features/terminal/bridge.ts', 'native/src/features/terminal/terminalHtml.generated.ts',
 ];
 // `runpane build` bundles every docs page (packages/runpane/scripts/build-docs-index.js).
 const RUNPANE = [
@@ -93,7 +95,7 @@ export const LANES = {
 // and pane-cloud-contract; the other entries are docs, tools or output.
 export const LANE_FREE = [
   'native/', 'glasses/', 'packages/pane-cloud-contract/', 'tools/',
-  'screenshots/', 'images/', 'briefs/', 'README.md', 'CONTRIBUTING.md', 'RUNBOOK.md', 'SECURITY.md',
+  'screenshots/', 'images/', 'README.md', 'CONTRIBUTING.md', 'RUNBOOK.md', 'SECURITY.md',
 ];
 
 // pnpm --filter names in quality.yml and the folder each one builds or tests.
@@ -112,6 +114,7 @@ const NOT_READ = [
   { file: 'main/src/services/fileSearch.test.ts', target: 'docs', why: "an expected folder inside the test's own scratch repository" },
   { file: 'main/src/services/skillCacheManager.test.ts', target: '.', why: 'the checkout root is used only to redact its name from generated text' },
   { file: 'main/src/services/agentMessages/replyRule.test.ts', target: '.', why: 'repo is joined only to the three literal files above; each target is declared and scanned' },
+  { file: 'main/src/services/__tests__/worktreeFileSyncService.test.ts', target: 'packages', why: 'workspace folders in a mocked project; no file is opened' },
   { file: 'main/src/utils/consoleWindowGuard.test.ts', target: '.', why: 'ROOTS above limits dynamic reads to main/src and packages/runpane/src, both declared and scanned' },
   { file: 'packages/runpane/package.json', target: 'packages/runpane', why: "the npm manifest's repository.directory field" },
   { file: 'frontend/src/components/chatTab/composerMentions.test.ts', target: 'native/src', why: 'a file-reference formatting fixture; no file is opened' },
@@ -122,12 +125,11 @@ const NOT_READ = [
   ...['native/src/features/chatTab/ChatTabComposer.tsx', 'native/src/features/chatTab/chatComposer.ts', 'native/src/features/composer'].map((target) => ({
     file: 'tests/fixtures/chat-tab-composer.tsx', target, why: 'a path in mocked file-search results; no file is opened',
   })),
+  { file: 'tests/remote-pwa-explorer.spec.ts', target: 'docs', why: "a folder in the mocked host's file list" },
   { file: 'tests/theme-screenshots.spec.ts', target: 'screenshots/themes/batch', why: 'writes screenshots there and reads none' },
   ...[
     ['tests/agent-messages.spec.ts', 'packages/runpane/src/boundaryDecoder.ts'],
     ['tests/agent-messages.spec.ts', 'packages/runpane/src/daemonClient.ts'],
-    ['tests/remote-session-switch.spec.ts', 'main/src/utils/windowsProgram.ts'],
-    ['tests/session-switch-latency.spec.ts', 'main/src/utils/windowsProgram.ts'],
     ['tests/session-snapshots.spec.ts', 'main/src/daemon/socketPath.ts'],
     ['tests/session-snapshots.spec.ts', 'main/src/daemon/socketFraming.ts'],
   ].map(([file, target]) => ({ file, target, lanes: ['renderer'], why: 'an Electron-only spec; the Electron lane declares this import' })),
