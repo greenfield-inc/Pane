@@ -1063,6 +1063,13 @@ export interface RunpanePaneArchiveSuccessResult {
   safetyCheck: RunpanePaneArchiveSafetyCheck;
 }
 
+/** A program whose working directory is in the Pane's worktree or scratch folder. Archive lists it, whoever started it. */
+export interface RunpanePaneArchiveStrayProcess {
+  pid: number;
+  command: string;
+  cwd: string;
+}
+
 export interface RunpanePaneArchiveDryRunResult {
   ok: true;
   paneId: string;
@@ -1072,6 +1079,7 @@ export interface RunpanePaneArchiveDryRunResult {
   safetyCheck: RunpanePaneArchiveSafetyCheck;
   blocked?: RunpanePaneArchiveBlockReason;
   scratch?: RunpanePaneScratch;
+  strayProcesses?: RunpanePaneArchiveStrayProcess[];
 }
 
 /** The Pane's `$PANE_SCRATCH_DIR` with everything in it, which archive deletes. */
@@ -1116,6 +1124,7 @@ export interface RunpanePaneArchiveBulkItem {
   remainingPath?: string;
   worktreePath?: string;
   scratch?: RunpanePaneScratch;
+  strayProcesses?: RunpanePaneArchiveStrayProcess[];
 }
 
 export interface RunpanePaneArchiveBulkResult {

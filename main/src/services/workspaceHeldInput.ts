@@ -41,7 +41,7 @@ export function extractWorkspaceHeldInput(
 function bottomPromptLineInput(typedText: string): string | undefined {
   const lines = typedText.split(/\r?\n/u);
   for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const match = lines[index].trim().match(/^[>›❯▌](?:\s+(.*))?$/u);
+    const match = lines[index].trim().match(/^[>›»❯▌](?:\s+(.*))?$/u);
     if (!match) continue;
     const input = match[1]?.trim();
     return input && !COMPOSER_PLACEHOLDER.test(input) ? input : undefined;

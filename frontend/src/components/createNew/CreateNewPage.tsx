@@ -43,9 +43,8 @@ import { formatTimeAgo } from '../../../../shared/utils/timestampUtils';
 import { PortalContainerProvider } from '../../contexts/PortalContainerContext';
 import { ProfileAvatar } from '../profiles/ProfileAvatar';
 import { profileDisplayName } from '../../../../shared/profileAvatar';
-import { defaultLaunch } from '../CreateOrchestrationSessionDialog';
+import { defaultLaunch, settingsResume } from '../../../../shared/newSession/sessionResume';
 import { chosenTo, createBlockedReason, launchAgent, recentSessions, sessionCreateInput, sessionLaunch } from '../../../../shared/newSession/newSession';
-import { rememberedLaunchDefaults, settingsResume } from '../../../../shared/newSession/sessionResume';
 import { CreatePaneForm, type CreatePaneFooterState } from '../CreateSessionDialog';
 import type { NewDialogProps } from '../NewDialog';
 import { SessionLaunchFields } from '../SessionLaunchFields';
@@ -319,9 +318,10 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const [dragging, setDragging] = useState(false);
 
   // The launch the create sends (F-5). A profile brings its own. Settings left alone are the chosen
-  // agent's defaults, which main fills in; with a first message, a default custom resume is left
-  // out, since a resumed conversation can't take one. An edited launch command takes its resume
-  // template from Settings, as Create New has no resume options (build 8).
+  // agent's own defaults, which main fills in; with a first message, a default custom resume is left
+  // out, since a resumed conversation can't take one. A launch command edited for the picked choice
+  // keeps its edit while that choice is picked and takes its resume template from Settings, as
+  // Create New has no resume options (build 8).
   const agent = launchAgent(to, config?.defaultOrchestratorAgent);
   const editedCommand = commandEdit && commandEdit.key === to?.key ? commandEdit.command : undefined;
   const shownCommand = editedCommand ?? defaultLaunch(config, isConfiguredAgent(agent) ? agent : DEFAULT_PANE_CHAT_AGENT).launchCommand;
@@ -453,11 +453,10 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
       if (ownsPage()) {
         rememberNewMachine(machine.id);
         rememberTo(to.key);
+        // An agent picked on its own becomes the default; a launch command edited here never does
+        // (#2023): saved launch defaults change only in Settings › AI & Agents › Session defaults.
         const defaults: Partial<AppConfig> = {};
         if (!to.profileRef && input.agent && config?.defaultOrchestratorAgent !== input.agent) defaults.defaultOrchestratorAgent = input.agent;
-        // The command and the template it started with are saved together (#1762 F-1).
-        const launch = editedCommand !== undefined && !to.profileRef ? rememberedLaunchDefaults(config, editedCommand, input.customResume ?? null) : null;
-        if (launch) Object.assign(defaults, launch);
         if (Object.keys(defaults).length > 0) void updateConfig(defaults).catch(() => undefined);
       }
       if (sendImages) {

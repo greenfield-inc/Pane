@@ -97,7 +97,7 @@ function askedBy({ lines, status }: Pick<TerminalScreen, 'lines' | 'status'>): A
   return {
     menu: menu && menuKey(menu),
     needsYou: status === 'needs you',
-    rows: lines.map((row) => row.replace(/^(\s*)[❯>›]/u, '$1 ').trim()).filter(Boolean).join('\n'),
+    rows: lines.map((row) => row.replace(/^(\s*)[❯>›»]/u, '$1 ').trim()).filter(Boolean).join('\n'),
   };
 }
 /** The same menu; or, with none, the same rows, which only matter while the agent needs you. */
@@ -135,7 +135,7 @@ function lastIndex(rows: readonly string[], test: (row: string) => boolean): num
 /** Two rows around the cursor, for the Esc / Tab list: the cursor's row and the next, or the last two rows. */
 function cursorRows(rows: readonly string[]): string[] {
   const filled = rows.filter((row) => row.trim() && !isRule(row));
-  const at = lastIndex(filled, (row) => /^\s*[❯>›]/u.test(row));
+  const at = lastIndex(filled, (row) => /^\s*[❯>›»]/u.test(row));
   return at >= 0 ? filled.slice(at, at + 2) : filled.slice(-2);
 }
 

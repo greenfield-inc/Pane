@@ -171,7 +171,7 @@ const LAUNCH_EXIT_GRACE_MS = 1500;
 const CODEX_FOOTER = /^\s*gpt-\d[\w.-]*(?: \w+)* · /iu;
 /**
  * The screen ends in a shell's empty prompt: its last line ends in `$`, `%`, `#` or `>`, or starts or ends in a theme's
- * `❯` or `➜`. Codex's own is `›`, with its footer below: `45%`, or its model and folder (`gpt-5.1-codex · ~/src/C#`).
+ * `❯` or `➜`. Codex's own are `›`/`»`, with its footer below: `45%`, or its model and folder (`gpt-5.1-codex · ~/src/C#`).
  */
 const endsAtShellPrompt = (screenText: string): boolean => {
   const last = screenText.trimEnd().split('\n').at(-1) ?? '';
@@ -718,9 +718,9 @@ export function wrappedComposerAgent(frame: Pick<TerminalPanelSnapshot, 'screenT
   const lines = screen.split('\n').map(line => line.trim()).filter(Boolean);
   const last = lines.at(-1) ?? '';
   // A shell can echo the same text after the same glyph. Require independent evidence before Enter.
-  if (hasConfiguredCodexScreen(screen) || /^›\s+Ask Codex to do anything[.!]?$/iu.test(last)
-    || (resolveAgentTypeFromProcessName(foreground?.name) === CODEX_AGENT && /^›\s+\S/u.test(last))
-    || (CODEX_FOOTER.test(last) && /^\s*›(?:\s|$)/mu.test(screen))) {
+  if (hasConfiguredCodexScreen(screen) || /^[›»]\s+Ask Codex to do anything[.!]?$/iu.test(last)
+    || (resolveAgentTypeFromProcessName(foreground?.name) === CODEX_AGENT && /^[›»]\s+\S/u.test(last))
+    || (CODEX_FOOTER.test(last) && /^\s*[›»](?:\s|$)/mu.test(screen))) {
     return detectAgentComposer(screen, CODEX_AGENT).isPresent ? CODEX_AGENT : undefined;
   }
   const signature = detectAgentFromScreen(screen);

@@ -3856,6 +3856,11 @@ async function checkDeliveryParity() {
   assert.ok(stdout.includes('  Delivery: taken (argv)'), stdout.join('\n'));
   const screenOut = written.join('');
   assert.ok(screenOut.includes('❯ merge it  ⟨suggestion⟩\n'), screenOut);
+  const codexScreen = '» Ask Codex to do anything';
+  assert.strictEqual(
+    localControl.markSuggestionLine(codexScreen, 'Ask Codex to do anything'),
+    '» Ask Codex to do anything  ⟨suggestion⟩',
+  );
 
   const pythonOutput = runPythonSnippet(`
 import contextlib
@@ -3877,12 +3882,14 @@ with contextlib.redirect_stdout(stdout):
     local_control.run_panels_submit_composer(parse_args(["panels", "submit-composer", "--panel", "panel-1", "--yes"]))
     local_control.run_panels_screen(parse_args(["panels", "screen", "--panel", "panel-1"]))
     local_control.run_panes_create(parse_args(["panes", "create", "--repo", "active", "--name", "task", "--agent", "claude", "--prompt", "Start task", "--yes"]))
-print(json.dumps({"stdout": stdout.getvalue().splitlines()}))
+marked = local_control.mark_suggestion_line("» Ask Codex to do anything", "Ask Codex to do anything")
+print(json.dumps({"stdout": stdout.getvalue().splitlines(), "codexMarker": marked}))
 `);
-  const python = JSON.parse(pythonOutput);
+const python = JSON.parse(pythonOutput);
   assert.ok(python.stdout.includes('Delivery: queued (transcript) — The agent sees this only after its current turn ends. Do not resend.'), python.stdout.join('\n'));
   assert.ok(python.stdout.includes('Delivery: in-composer (screen)'), python.stdout.join('\n'));
   assert.ok(python.stdout.includes('❯ merge it  ⟨suggestion⟩'), python.stdout.join('\n'));
+  assert.strictEqual(python.codexMarker, '» Ask Codex to do anything  ⟨suggestion⟩');
   assert.ok(python.stdout.includes('  Delivery: taken (argv)'), python.stdout.join('\n'));
 }
 
@@ -5097,6 +5104,81 @@ print(json.dumps({"stdout": stdout.getvalue(), "stderr": stderr.getvalue().split
     assert.strictEqual(pythonFailed.stdout, '');
     assert.deepStrictEqual(pythonFailed.stderr.slice(0, 3), expected);
   }
+}
+
+async function checkPaneArchiveStrayProcessSanitizing() {
+  const daemonClient = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'daemonClient.js'));
+  const { parseRunpaneArgs } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'commands.js'));
+  const { runPanesArchive } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'localControl.js'));
+  const esc = String.fromCharCode(27);
+  const bell = String.fromCharCode(7);
+  const strayProcesses = [{
+    pid: 4242,
+    command: `node ${esc}[31mred${esc}[0m${bell}`,
+    cwd: `/tmp/${esc}]0;title${bell}cwd${String.fromCharCode(0)}`,
+  }];
+  const single = {
+    ok: true,
+    paneId: 'pane-evil',
+    dryRun: true,
+    wouldArchive: true,
+    forced: false,
+    safetyCheck: { performed: true },
+    strayProcesses,
+  };
+  const bulk = {
+    ok: true,
+    sessionId: 'session-evil',
+    dryRun: true,
+    removeWorktree: false,
+    archived: 1,
+    skipped: 0,
+    failed: 0,
+    items: [{
+      paneId: 'pane-evil',
+      name: 'Evil',
+      outcome: 'would-archive',
+      safetyCheck: { performed: true },
+      strayProcesses,
+    }],
+  };
+  const originalInvokeDaemon = daemonClient.invokeDaemon;
+  const originalConsoleLog = console.log;
+  const stdout = [];
+  daemonClient.invokeDaemon = async (_channel, args) => (args[0].sessionId ? bulk : single);
+  console.log = line => stdout.push(String(line));
+  try {
+    await runPanesArchive(parseRunpaneArgs(['panes', 'archive', '--pane', 'pane-evil', '--dry-run']));
+    await runPanesArchive(parseRunpaneArgs(['panes', 'archive', '--session', 'session-evil', '--merged', '--dry-run']));
+  } finally {
+    daemonClient.invokeDaemon = originalInvokeDaemon;
+    console.log = originalConsoleLog;
+  }
+  const output = stdout.join('\n');
+  assertIncludes(output, "1 process(es) running from the Pane's worktree or scratch folder. Archive stops only what runs in the Pane's own tabs:");
+  assertIncludes(output, '4242 node red (cwd /tmp/cwd)');
+  assert.strictEqual(output.includes(esc), false, 'terminal escapes must not reach dry-run output');
+  assert.strictEqual(output.includes('\u0000'), false, 'control characters must not reach dry-run output');
+
+  const python = JSON.parse(runPythonSnippet(`
+import contextlib
+import io
+import json
+import runpane.local_control as local_control
+
+single = json.loads(${JSON.stringify(JSON.stringify(single))})
+bulk = json.loads(${JSON.stringify(JSON.stringify(bulk))})
+stdout = io.StringIO()
+with contextlib.redirect_stdout(stdout):
+    local_control.print_pane_archive_result(single)
+    local_control.print_pane_archive_bulk_result(bulk)
+print(json.dumps(stdout.getvalue().splitlines()))
+`));
+  const pythonOutput = python.join('\n');
+  assertIncludes(pythonOutput, "1 process(es) running from the Pane's worktree or scratch folder. Archive stops only what runs in the Pane's own tabs:");
+  assertIncludes(pythonOutput, '4242 node red (cwd /tmp/cwd)');
+  assert.strictEqual(pythonOutput.includes(esc), false, 'Python dry-run output must strip terminal escapes');
+  assert.strictEqual(pythonOutput.includes('\u0000'), false, 'Python dry-run output must strip control characters');
 }
 
 async function checkPaneRenameParity() {
@@ -8723,6 +8805,7 @@ const checks = [
   checkReportTodoParity,
   checkCliEventSubscriptions,
   checkPaneArchiveDryRunParity,
+  checkPaneArchiveStrayProcessSanitizing,
   compareRemoteSetupDiagnosticParity,
   checkNoArgsAndSetupFallback,
   checkDoctorExitStatus,

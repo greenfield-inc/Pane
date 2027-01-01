@@ -256,7 +256,7 @@ describe('SkillCacheManager Pane Chat guide', () => {
     },
   );
 
-  // Starts real processes: py_compile, then seven watcher runs side by side,
+  // Starts real processes: py_compile, then eight watcher runs side by side,
   // each one Python that starts up to three Node processes in turn. That is at
   // most five process starts in sequence, so the bound is six start budgets.
   it('writes an executable, daemon-dependent fallback watcher', { timeout: 6 * PROCESS_START_BUDGET_MS }, async () => {
@@ -293,9 +293,10 @@ if (panel === 'array') {
   process.exit(0);
 }
 const payloads = {
-  error: ${JSON.stringify({ ok: true, paneId: 'pane-real', text: 'API Error: broken', panelId: 'error', composer: { hasUndeliveredText: false } })},
-  working: ${JSON.stringify({ ok: true, paneId: 'pane-real', text: 'esc to interrupt', panelId: 'working', composer: { hasUndeliveredText: false } })},
-};
+    error: ${JSON.stringify({ ok: true, paneId: 'pane-real', text: 'API Error: broken', panelId: 'error', composer: { hasUndeliveredText: false } })},
+    working: ${JSON.stringify({ ok: true, paneId: 'pane-real', text: 'esc to interrupt', panelId: 'working', composer: { hasUndeliveredText: false } })},
+    codexPrompt: ${JSON.stringify({ ok: true, paneId: 'pane-real', text: '» esc to interrupt', panelId: 'codexPrompt' })},
+  };
 const payload = payloads[panel] ?? ${JSON.stringify({ ok: true, paneId: 'pane-real', text: '❯ esc to interrupt', panelId: 'panel-1' })};
 process.stdout.write(JSON.stringify(payload) + '\\n');
 `);
@@ -304,10 +305,11 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
     const watch = (targets: string[], runEnv: NodeJS.ProcessEnv = env) =>
       runProcess(pythonExecutable, [manager.paneIdleWatchScriptPath, '--once', ...targets], { ...options, env: runEnv });
     // Each run is its own process with its own arguments, so they run side by side.
-    const [success, working, classifiedError, failure, invalidJson, malformedTarget, malformedInterval] = await Promise.all([
+    const [success, working, classifiedError, codexPrompt, failure, invalidJson, malformedTarget, malformedInterval] = await Promise.all([
       watch(['panel-1:Démo雪']),
       watch(['working:Working']),
       watch(['error:Broken']),
+      watch(['codexPrompt:Codex']),
       watch(['panel-1:Demo', 'bad:Broken']),
       watch(['array:Broken']),
       watch(['missing-separator']),
@@ -318,6 +320,8 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
     expect(success.stdout).not.toContain('pane Démo雪');
     expect(working.status).toBe(0);
     expect(working.stdout).not.toContain('IDLE Working');
+    expect(codexPrompt.status).toBe(0);
+    expect(codexPrompt.stdout).toContain('IDLE Codex 3m pane pane-real panel codexPrompt');
     expect(classifiedError.status).toBe(2);
     expect(classifiedError.stdout).toContain('WATCH ERROR fallback-panel Broken pane pane-real panel error');
     expect(failure.status).toBe(2);

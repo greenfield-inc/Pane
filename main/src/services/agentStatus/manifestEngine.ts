@@ -72,7 +72,8 @@ function isHorizontalRule(line: string): boolean {
 }
 
 function isCodexPromptLine(line: string): boolean {
-  return line === '›' || line.startsWith('› ');
+  const trimmed = line.trim();
+  return trimmed === '›' || trimmed === '»' || trimmed.startsWith('› ') || trimmed.startsWith('» ');
 }
 
 /** Join lines [start..end) preserving the original newline layout. */
@@ -292,5 +293,5 @@ export function blockedScreenLines(
 /** Prompt identity ignores focus markers and layout whitespace, but retains the question and choices. */
 export function blockedPromptKey(reason: string | null | undefined, lines: readonly string[] = []): string {
   return JSON.stringify([reason ?? null, lines.map(line => line.trim()
-    .replace(/^[❯›>→●○◉◯✓✔]\s*/u, '').replace(/\s+/gu, ' ').trim()).filter(Boolean)]);
+    .replace(/^[❯›»>→●○◉◯✓✔]\s*/u, '').replace(/\s+/gu, ' ').trim()).filter(Boolean)]);
 }

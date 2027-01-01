@@ -69,7 +69,7 @@ import { importJsonStoreOnce } from '../database/jsonStoreImport';
 import { ExpectedReportTracker, MAX_MISSING_REPORT_OUTPUT_LENGTH, type PanelLastOutput } from '../services/expectedReports';
 import { detectAgentState } from '../services/agentStatus/manifestEngine';
 import { getManifestForAgent, CURSOR_MANIFEST } from '../services/agentStatus/manifests';
-import { detectAgentBackgroundWork, detectAgentComposer, detectAgentFromScreen, readComposerFor, screenShowsQueuedMessage, showsCodexSecurityBanner } from '../services/agents/agentScreenSignature';
+import { detectAgentBackgroundWork, detectAgentComposer, detectAgentFromScreen, isCodexMenuRow, readComposerFor, screenShowsQueuedMessage, showsCodexSecurityBanner } from '../services/agents/agentScreenSignature';
 import { agentTranscripts, type TranscriptLocator } from '../services/agentTranscript';
 import { panelTranscriptLocator } from '../services/agentTranscript/panelLocator';
 import {
@@ -153,6 +153,7 @@ import type {
   RunpanePaneArchiveSafetyCheck,
   RunpanePaneArchiveSafetyCheckReason,
   RunpanePaneArchiveSuccessResult,
+  RunpanePaneArchiveStrayProcess,
   RunpanePaneAdoptRequest,
   RunpanePaneAdoptResult,
   RunpanePaneCostRequest,
@@ -306,6 +307,7 @@ import {
 } from '../services/workspaceIdleTracker';
 import { agentConfig, agentLabel, agentTerminalCommand, configuredAgent, configuredAgentSchema, isAgentSessionId, isConfiguredAgent, typesStartingMessage } from '../../../shared/agents';
 import { paneScratchUsage } from '../services/paneScratch';
+import { archiveStrayRoots, createStrayProcessFinder, findStrayProcesses } from '../services/archiveStrayProcesses';
 import { archiveRetentionDays } from '../services/archiveExpiry';
 import { activeTodoService } from '../services/todos/todosFeature';
 
@@ -1388,6 +1390,13 @@ export function registerRunpaneHandlers(
       await assertRemovableWorktree(services, pane, removeWorktree);
       const { safetyCheck, blockCode, worktreeCleanupApplicable } = await checkPaneArchive(services, pane, removeWorktree);
       if (normalized.dryRun) {
+        const strayProcesses: RunpanePaneArchiveStrayProcess[] | undefined = worktreeCleanupApplicable
+          ? await findStrayProcesses(archiveStrayRoots(pane.id, pane.worktreePath))
+            .catch(error => {
+              console.warn(`[Runpane] could not list processes running from ${pane.worktreePath}:`, error);
+              return undefined;
+            })
+          : undefined;
         return {
           ok: true,
           paneId: normalized.paneId,
@@ -1403,6 +1412,7 @@ export function registerRunpaneHandlers(
               }
             : undefined,
           scratch: await paneScratchUsage(pane.id, worktreeCleanupApplicable ? pane.worktreePath : undefined, archiveRetentionDays(services.configManager.getConfig())),
+          strayProcesses,
         };
       }
 
@@ -4926,7 +4936,7 @@ function detectPanelBlocker(
   // Pane answers Claude's folder trust for a Session's own folder itself.
   if (terminalPanelManager.answersTrustPrompt(panelId, text)) return undefined;
 
-  const daemonChoice = text.match(/^\s*[›❯>]?\s*(\d+)\.\s*Run without daemon this time/im);
+  const daemonChoice = text.match(/^\s*[›»❯>]?\s*(\d+)\.\s*Run without daemon this time/im);
   if (daemonChoice && /cannot use the background server|background server has incompatible/i.test(text)) {
     return {
       kind: 'first-run-dialog',
@@ -4934,12 +4944,12 @@ function detectPanelBlocker(
       suggestedCommand: `runpane panels input --panel ${panelId} --keys ${daemonChoice[1]},enter --yes --json`,
     };
   }
-  const trustChoice = text.match(/^\s*([›❯>])?\s*(?:(\d+)\.\s*)?(?:Trust and continue|Yes, I trust this folder)\s*$/im);
+  const trustChoice = text.match(/^\s*([›»❯>])?\s*(?:(\d+)\.\s*)?(?:Trust and continue|Yes, I trust this folder)\s*$/im);
   if (trustChoice && /(?:trust this folder|folder access|quick safety check)/i.test(text)) {
     // Claude's unnumbered menu defaults to No. Never suggest Enter on that option.
     const keys = trustChoice[2] ? `${trustChoice[2]},enter`
       : trustChoice[1] ? 'enter'
-      : /^[ \t]*[›❯>][ \t]*No, exit[ \t]*$/im.test(text) ? 'down,enter' : undefined;
+      : /^[ \t]*[›»❯>][ \t]*No, exit[ \t]*$/im.test(text) ? 'down,enter' : undefined;
     return {
       kind: 'first-run-dialog',
       message: text.trim(),
@@ -5329,6 +5339,19 @@ async function verifyComposerSubmitted(
       continue;
     }
 
+    // A menu that opened around Enter is not a cleared composer: its rows may
+    // have no composer marker at all, or may use the same marker as the input.
+    if (agentType === 'codex' && showsAgentQuestion(panel.id, latestScreen.text, screenAgentType(latestScreen), stagedText)) {
+      return {
+        ok: false,
+        verifiedSubmitted: false,
+        verification: panelHasFreshOutputSince(panel.id, outputGenerationBeforeSubmit) ? 'unverifiable' : undefined,
+        latestScreen,
+        stagedTextVisible: false,
+        blocked: questionOpenedState(panel.id, agentType, true),
+      };
+    }
+
     const verdict = assessComposerEvidence({
       beforeText: beforeScreen.text,
       afterText: latestScreen.text,
@@ -5443,7 +5466,7 @@ async function answerWithKey(panel: ToolPanel, key: string, before: RunpanePanel
   await waitForPanelOutputQuiet(panel.id);
   const after = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
   const taken = after.text !== before.text;
-  const withoutMarker = (text: string) => text.replace(/[›❯→>]/gu, ' ').replace(/\s+/gu, ' ');
+  const withoutMarker = (text: string) => text.replace(/[›»❯→>]/gu, ' ').replace(/\s+/gu, ' ');
   const stillAsks = taken && showsAgentQuestion(panel.id, after.text, screenAgentType(after));
   const confirms = stillAsks && withoutMarker(after.text) === withoutMarker(before.text);
   if (confirms) terminalPanelManager.writeToTerminal(panel.id, '\r');
@@ -5492,10 +5515,13 @@ function isComposerUnknown(
 }
 
 function composerEvidenceText(text: string): string {
-  const lines = text.split(/\r?\n/u);
+  const lines = text.split(/\r?\n/u).map(line => line.trim());
   for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const match = lines[index].trim().match(/^[>›❯▌]\s*(.+)$/u);
-    if (match?.[1]) return match[1];
+    const line = lines[index];
+    const match = line.match(/^[>›»❯▌]\s*(.+)$/u);
+    if (!match?.[1]) continue;
+    if (/^[›»❯]/u.test(line) && isCodexMenuRow(lines, index)) return '';
+    return match[1];
   }
   const pasted = text.match(/\[Pasted (?:Content|text)[^\]]*\]/iu);
   return pasted?.[0] ?? '';
@@ -7505,6 +7531,7 @@ async function archiveSessionPanes(
   const removeWorktree = Boolean(request.removeWorktree);
   const paneIds = [...new Set(record.associations.map(association => association.paneId))];
   const fetchedRemotes = new Map<string, Promise<void>>();
+  const findStrays = request.dryRun ? createStrayProcessFinder() : undefined;
 
   type PrecheckedPane =
     | { kind: 'done'; item: RunpanePaneArchiveBulkItem }
@@ -7560,7 +7587,14 @@ async function archiveSessionPanes(
       }
       if (request.dryRun) {
         const scratch = await paneScratchUsage(pane.id, removesWorktree ? pane.worktreePath : undefined, archiveRetentionDays(services.configManager.getConfig()));
-        return { kind: 'done', item: { ...base, outcome: 'would-archive', pr, safetyCheck, scratch } };
+        const strayProcesses: RunpanePaneArchiveStrayProcess[] | undefined = findStrays && removesWorktree
+          ? await findStrays(archiveStrayRoots(pane.id, pane.worktreePath))
+            .catch(error => {
+              console.warn(`[Runpane] could not list processes running from ${pane.worktreePath}:`, error);
+              return undefined;
+            })
+          : undefined;
+        return { kind: 'done', item: { ...base, outcome: 'would-archive', pr, safetyCheck, scratch, strayProcesses } };
       }
       const repoKey = services.sessionManager.getProjectForSession(pane.id)?.path ?? String(pane.projectId);
       return { kind: 'archive', pane, base, repoKey, pr };

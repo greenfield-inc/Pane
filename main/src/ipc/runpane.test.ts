@@ -4163,6 +4163,41 @@ describe('runpane IPC handlers', () => {
     });
   });
 
+  it('stages and submits text in the updated framed Codex » composer', async () => {
+    vi.useFakeTimers();
+    const frame = (content: string) => `${'─'.repeat(47)}\n» ${content}\n${'─'.repeat(47)}\n  GPT-6.3-Astra low · ~/repo\n  ? for shortcuts`;
+    vi.mocked(terminalPanelManager.getTerminalSnapshot)
+      .mockReturnValueOnce(terminalSnapshot(frame('Ask Codex to do anything'), 'idle'))
+      .mockReturnValueOnce(terminalSnapshot(frame('Continue the existing task'), 'idle'))
+      .mockReturnValueOnce(terminalSnapshot('Working\n', 'active'));
+    const registry = createRegistry();
+
+    const pendingResult = registry.invoke('runpane:panels:submit', [{
+      panelId: terminalPanel.id,
+      input: 'Continue the existing task\n',
+    }]);
+
+    await vi.advanceTimersByTimeAsync(600);
+    const result = await pendingResult;
+
+    expect(terminalPanelManager.writeToTerminal).toHaveBeenNthCalledWith(
+      1,
+      terminalPanel.id,
+      'Continue the existing task',
+    );
+    expect(terminalPanelManager.writeToTerminal).toHaveBeenNthCalledWith(
+      2,
+      terminalPanel.id,
+      '\r',
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      panelId: terminalPanel.id,
+      sequenceName: 'enter-cr',
+      verifiedSubmitted: true,
+    });
+  });
+
   it('stages and queues text while Codex is working', async () => {
     vi.useFakeTimers();
     vi.mocked(terminalPanelManager.getTerminalSnapshot)
@@ -4681,7 +4716,11 @@ describe('runpane IPC handlers', () => {
     const codexDaemonMenu = ['  Background server has incompatible feature settings', '  Restart may interrupt active or queued work.', '', '  1. Run without daemon this time', '  2. Restart with these settings', '› 3. Cancel'].join('\n');
 
     it.each([
-      ['codex', 'approval', codexApproval], ['codex', 'start-up menu', codexDaemonMenu], ['claude', 'approval', claudeApproval],
+      ['codex', 'approval', codexApproval],
+      ['codex', 'approval with »', codexApproval.replaceAll('›', '»')],
+      ['codex', 'start-up menu', codexDaemonMenu],
+      ['codex', 'start-up menu with »', codexDaemonMenu.replaceAll('›', '»')],
+      ['claude', 'approval', claudeApproval],
     ] as const)('types nothing into %s\'s %s, presses no Enter there, and says why', async (agent, _question, screen) => {
       vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(terminalSnapshot(screen, 'active', agent));
       const result = await createRegistry().invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'stop' }]);
@@ -4707,6 +4746,26 @@ describe('runpane IPC handlers', () => {
     it('sends a message past Codex\'s security banner, but none whose first digit would choose there', async () => {
       const banner = (held: string) => ['  Set up security for Daybreak mode', '', '› 1. Set up security', '', '  Press a number to choose · esc to dismiss · type to continue', '', `› ${held}`, '', '  GPT-6-Astra medium · ~/repo'].join('\n');
       const draw = (written: readonly string[]) => terminalSnapshot(banner(written.length === 1 ? 'fix the tests' : 'Ask Codex to do anything'), 'idle', 'codex');
+
+      const digit = await submitText('2 tests fail, fix them', draw);
+      expect(digit.written).toEqual([]);
+      expect(digit.result).toMatchObject({ ok: false, inputBytes: 0, blocked: { kind: 'agent-prompt' } });
+      expect((await submitText('fix the tests', draw)).written).toEqual(['fix the tests', '\r']);
+    });
+
+    it('treats a » security selector as a question for leading digits', async () => {
+      const banner = (held: string) => [
+        '  Set up security for Daybreak mode', '',
+        '» 1. Set up security', '',
+        '  Press a number to choose · esc to dismiss · type to continue', '',
+        `» ${held}`, '',
+        '  GPT-6.3-Astra medium · ~/repo',
+      ].join('\n');
+      const draw = (written: readonly string[]) => terminalSnapshot(
+        banner(written.length === 1 ? 'fix the tests' : 'Ask Codex to do anything'),
+        'idle',
+        'codex',
+      );
 
       const digit = await submitText('2 tests fail, fix them', draw);
       expect(digit.written).toEqual([]);
@@ -4844,8 +4903,13 @@ describe('runpane IPC handlers', () => {
       expect(result).toMatchObject({ ok: true, delivery: open ? { state: 'unknown', message: expect.stringContaining('A question is still open') } : undefined });
     });
 
-    it('confirms with Enter where the key moved the marker', async () => {
-      const { typed } = await pressKey(codexApproval.replace('› 1.', '  1.').replace('  3.', '› 3.'));
+    it.each(['›', '»'])('confirms with Enter where the key moved the %s marker', async (marker) => {
+      const menu = codexApproval.replaceAll('›', marker);
+      const after = menu.replace(`${marker} 1.`, '  1.').replace('  3.', `${marker} 3.`);
+      const { typed } = await sendFromAgent(
+        written => (written.length > 0 ? after : menu),
+        { input: '3' },
+      );
 
       expect(typed).toEqual(['3', '\r']);
     });
@@ -5913,6 +5977,8 @@ describe('runpane IPC handlers', () => {
   it.each([
     ['claude', 'Quick safety check\nDo you trust this folder?\n❯ 1. Yes, I trust this folder\n  2. No, exit', '1'],
     ['codex', 'Cannot use the background server\n  1. Retry\n› 2. Run without daemon this time\n  3. Exit', '2'],
+    ['codex', 'Cannot use the background server\n  1. Retry\n» 2. Run without daemon this time\n  3. Exit', '2'],
+    ['codex', 'Folder access\nTrust this folder?\n» 1. Trust and continue\n  2. Quit', '1'],
   ] as const)('identifies %s first-run choices from the live screen', async (agent, text, key) => {
     vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(terminalSnapshot(text, 'idle', agent));
     expect(await createRegistry().invoke('runpane:panels:wait', [{ panelId: terminalPanel.id, timeoutMs: 10 }]))
@@ -5922,7 +5988,7 @@ describe('runpane IPC handlers', () => {
       } });
   });
 
-  it('reports Codex\'s security setup banner even with its composer drawn below it', async () => {
+  it.each(['›', '»'])('reports Codex\'s security setup banner with a %s selector even with its composer below', async (marker) => {
     // Captured live from Codex 0.160.1 on 2026-10-14.
     const text = [
       '  >_ OpenAI Codex (v0.160.1)',
@@ -5933,12 +5999,12 @@ describe('runpane IPC handlers', () => {
       '  Set up Advanced Account Security with a hardware security key. You can keep',
       '  using Codex while you finish setup.',
       '',
-      '› 1. Set up security',
+      `${marker} 1. Set up security`,
       '',
       '  Press a number to choose · esc to dismiss · type to continue',
       '',
       '',
-      '› Ask Codex to do anything',
+      `${marker} Ask Codex to do anything`,
       '',
       '  GPT-6-Astra medium · ~/repo-j/worktrees/jt',
       '  ? for shortcuts                                     ⚠ 2 warnings · f2 to view',
@@ -10081,6 +10147,47 @@ describe('runpane IPC handlers', () => {
       });
     });
 
+    it('lists a process running from the worktree in a dry run, but not one in a sibling folder', async () => {
+      const repoPath = createTempGitRepo('stray-dry-run-repo');
+      execFileSync('git', ['commit', '--allow-empty', '-m', 'init'], { cwd: repoPath, stdio: 'ignore' });
+      const sibling = `${repoPath}-2`;
+      fs.mkdirSync(sibling);
+      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60000)'], { cwd: repoPath, stdio: 'ignore', windowsHide: true });
+      const siblingChild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60000)'], { cwd: sibling, stdio: 'ignore', windowsHide: true });
+      await Promise.all([once(child, 'spawn'), once(siblingChild, 'spawn')]);
+      const stop = async (running: typeof child) => {
+        if (running.exitCode !== null || running.signalCode !== null) return;
+        const exited = once(running, 'exit');
+        running.kill('SIGKILL');
+        await exited;
+      };
+      try {
+        const cleanSession: Session = { ...session, worktreePath: repoPath };
+        // SAFETY: The archive path reads only these session-manager methods from the test double.
+        const services = createServices({
+          sessionManager: {
+            ...createServices().sessionManager,
+            getSession: vi.fn(() => cleanSession),
+            getProjectContext: vi.fn(() => ({ commandRunner: new CommandRunner({ path: repoPath }) })),
+          } as never,
+          archiveProgressManager: new ArchiveProgressManager(),
+        } as never);
+        const registry = createRegistry(services);
+        registerSessionsDeleteStub(registry, services);
+
+        const result = await registry.invoke('runpane:panes:archive', [{ paneId: session.id, dryRun: true }]);
+        // SAFETY: The dry-run archive result is the object this test inspects.
+        const listed = (result as { strayProcesses?: Array<{ pid: number }> }).strayProcesses ?? [];
+
+        expect(listed.map(process => process.pid)).toContain(child.pid);
+        expect(listed.map(process => process.pid)).not.toContain(siblingChild.pid);
+        expect(listed.map(process => process.pid)).not.toContain(process.pid);
+      } finally {
+        await Promise.all([stop(child), stop(siblingChild)]);
+        fs.rmSync(sibling, { recursive: true, force: true });
+      }
+    }, 60000);
+
     it('archives a clean pane and waits for worktree cleanup to complete', async () => {
       const repoPath = createTempGitRepo('clean-repo');
       execFileSync('git', ['commit', '--allow-empty', '-m', 'init'], { cwd: repoPath, stdio: 'ignore' });
@@ -11273,7 +11380,11 @@ describe('runpane IPC handlers', () => {
         const registry = createRegistry(services);
         const sessionsDelete = registerSessionsDeleteStub(registry, services);
 
-        const result = await registry.invoke('runpane:panes:archive', [{ sessionId: 'refactor', merged: true, dryRun: true }]);
+        const server = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60000)'], { cwd: panes[0].worktreePath, stdio: 'ignore', windowsHide: true });
+        const exited = once(server, 'exit');
+        await once(server, 'spawn');
+        const result = await registry.invoke('runpane:panes:archive', [{ sessionId: 'refactor', merged: true, dryRun: true }])
+          .finally(async () => { server.kill('SIGKILL'); await exited; });
 
         expect(get).toHaveBeenCalledWith({ sessionId: 'refactor' });
         expect(sessionsDelete).not.toHaveBeenCalled();
@@ -11287,14 +11398,14 @@ describe('runpane IPC handlers', () => {
           skipped: 4,
           failed: 0,
           items: [
-            { paneId: 'pane-merged', name: 'pane-merged', outcome: 'would-archive', pr: { state: 'merged', number: 7 } },
+            { paneId: 'pane-merged', name: 'pane-merged', outcome: 'would-archive', pr: { state: 'merged', number: 7 }, strayProcesses: [{ pid: server.pid }] },
             { paneId: 'pane-no-pr', outcome: 'skipped', skipped: { code: 'pr-not-merged', message: expect.stringMatching(/^The Pane's branch has no PR yet\. Would keep the Pane;/) } },
             { paneId: 'pane-archived', outcome: 'skipped', skipped: { code: 'already-archived' } },
             { paneId: 'pane-main', outcome: 'skipped', skipped: { code: 'main-repo' } },
             { paneId: 'pane-missing', outcome: 'skipped', skipped: { code: 'missing-pane' } },
           ],
         });
-      }, 15000);
+      }, 60000);
 
       it('keeps work written while the PR lookup is in flight', async () => {
         const { pane } = createRemoteRepo();
