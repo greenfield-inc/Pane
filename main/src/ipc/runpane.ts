@@ -5430,7 +5430,7 @@ function questionOpenedState(panelId: string, agentType: RunpaneAgentId | undefi
  * answer (`fromPane`), a message only an agent may get and a replacement (`interrupt`) are never meant for it.
  */
 function isOneKey(request: RunpanePanelSubmitRequest): boolean {
-  return [...request.input.trim()].length <= 1 && !request.asFilePointer && !request.fromPane && !request.agentOnly && !request.interrupt;
+  return [...request.input.trim()].length === 1 && !request.asFilePointer && !request.fromPane && !request.agentOnly && !request.interrupt;
 }
 
 /**

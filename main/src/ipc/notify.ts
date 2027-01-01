@@ -872,7 +872,7 @@ function startCodexPrompts(notify: NotifyService, services: NotifyServices): voi
     return { source: { paneId: pane.id, panelId, name: pane.name, agent: 'Codex' }, locator, screen: live.screenText };
   }, (panelId, key) => terminalPanelManager.writeToTerminal(panelId, key));
   terminalPanelManager.on('agent-status', (change: PanelAgentStatusEvent) => {
-    void bridge.observe(change.panelId, change.agentType === CODEX_MANIFEST.id && change.state === 'blocked', terminalPanelManager.lastViewerDecision(change.panelId));
+    void bridge.observe(change.panelId, change.agentType === CODEX_MANIFEST.id && change.state === 'blocked', openedAt => terminalPanelManager.viewerDecidedSince(change.panelId, openedAt));
   });
   configManager.on('config-updated', (config: { answerPromptsFromPane?: boolean }) => {
     if (config.answerPromptsFromPane === false) bridge.releaseAll();
@@ -897,7 +897,7 @@ function startClaudePrompts(notify: NotifyService, services: NotifyServices): vo
     },
     enabled: () => configManager.getConfig().answerPromptsFromPane !== false,
     hookTimeoutSeconds: CLAUDE_PROMPT_TIMEOUT_SECONDS,
-    lastDecision: panelId => terminalPanelManager.lastViewerDecision(panelId),
+    viewerDecidedSince: (panelId, openedAt) => terminalPanelManager.viewerDecidedSince(panelId, openedAt),
     onPrompt: () => {
       // The switch starts on for everyone (D-120), so the first prompt says where it came from once.
       if (configManager.getConfig().claudePromptsNoteShown) return;

@@ -81,13 +81,13 @@ export class CodexPromptBridge {
     private readonly write: (panelId: string, key: string) => void,
   ) {}
 
-  async observe(panelId: string, blocked: boolean, viewerInputAt = 0): Promise<void> {
+  async observe(panelId: string, blocked: boolean, viewerDecidedSince: (openedAt: number) => boolean = () => false): Promise<void> {
     const tab = blocked ? this.tab(panelId) : undefined;
     const previous = this.pending.get(panelId);
     if (previous && tab?.screen === previous.screen && tab.locator?.sessionId === previous.thread) return;
     if (previous) {
       this.pending.delete(panelId);
-      this.queue.settle(previous.id, 'The Codex prompt ended in the terminal', viewerInputAt >= previous.openedAt ? 'you' : 'pane');
+      this.queue.settle(previous.id, 'The Codex prompt ended in the terminal', viewerDecidedSince(previous.openedAt) ? 'you' : 'pane');
       previous.abort.abort();
     }
     if (!tab || detectAgentState(CODEX_MANIFEST, { screen: tab.screen, oscTitle: '', oscProgress: '' }).matchedRuleId !== 'mcp_tool_approval') return;

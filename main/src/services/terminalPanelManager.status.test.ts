@@ -1079,6 +1079,7 @@ describe('program status reports (OSC 7501)', () => {
 
   it('counts only a viewer\'s key on a permission prompt as a person\'s decision', async () => {
     const tab = attach('codex');
+    const openedAt = Date.now();
     const draw = async (text: string) => {
       tab.data('\x1b[2J\x1b[H' + text.replaceAll('\n', '\r\n'));
       await pollAgentStatus();
@@ -1091,12 +1092,32 @@ describe('program status reports (OSC 7501)', () => {
     manager.writeViewerInput('p', '\r');
     await draw('Field 1/1\nAllow the files MCP server to run tool "save"?\npassword: private\n\u203a 1. Allow  Run the tool and continue\n  2. Cancel  Cancel this tool call\nenter to submit | esc to cancel');
     expect(JSON.stringify(statuses().at(-1))).not.toContain('private');
-    manager.writeToTerminal('p', '\r');
-    expect(manager.lastViewerDecision('p')).toBeUndefined();
+    expect(manager.viewerDecidedSince('p', openedAt)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const mcpOpenedAt = Date.now();
     manager.writeViewerInput('p', '\r');
-    expect(manager.lastViewerDecision('p')).toEqual(expect.any(Number));
-    expect(tab.terminal.pty.write.mock.calls.map(call => call[0])).toEqual(['y', '1', '\r', '\r', '\r']);
+    expect(manager.viewerDecidedSince('p', mcpOpenedAt)).toBe(true);
+    expect(tab.terminal.pty.write.mock.calls.map(call => call[0])).toEqual(['y', '1', '\r', '\r']);
   });
+
+  it.each([['the person first', ['viewer', 'agent']], ['the agent first', ['agent', 'viewer']]] as const)(
+    'counts no decision as the person\'s when an agent also typed at the prompt, %s', async (_name, order) => {
+      const tab = attach('codex');
+      tab.data('Codex wants to run a command\r\nallow command?\r\n Yes    No');
+      await pollAgentStatus();
+      const openedAt = Date.now();
+      for (const from of order) {
+        if (from === 'agent') manager.writeToTerminal('p', '\r');
+        else manager.writeViewerInput('p', 'y');
+        await vi.advanceTimersByTimeAsync(1);
+      }
+      expect(manager.viewerDecidedSince('p', openedAt)).toBe(false);
+
+      // The next prompt starts clean.
+      const nextOpenedAt = Date.now();
+      manager.writeViewerInput('p', 'y');
+      expect(manager.viewerDecidedSince('p', nextOpenedAt)).toBe(true);
+    });
 
   it('follows the reports real agents send, and reads the prompt off the screen when a blocked report has no message', async () => {
     // Captured from Codex 0.172.0 (ST-terminated, no msg) and Claude Code 2.1.335 (BEL-terminated).

@@ -646,6 +646,8 @@ interface TerminalProcess {
   heldViewerInput?: string[];
   viewerInputAt?: number;
   viewerDecisionAt?: number;
+  /** When Pane or an agent last wrote here, which leaves who answered an open prompt unknown. */
+  programInputAt?: number;
   /** The program asked for bracketed paste (`CSI ?2004h`), so a paste reaches it as one. */
   bracketedPasteMode?: boolean;
   pasteModeSequenceTail?: string;
@@ -2090,7 +2092,7 @@ export class TerminalPanelManager extends EventEmitter {
     // oxlint-disable-next-line no-control-regex -- terminal reports start with ESC
     if (!/^\x1b(?:\[(?:[?>][\d;]*c|0n|\??\d+;\d+R|\d+(?:;\d+)*t|\??\d+;\d+\$y)|P(?:>\|[\w. ()-]+|!\|[\da-fA-F]+)\x1b\\)$/u.test(data)) return REPLY_DROPPED;
     const terminal = this.terminals.get(panelId);
-    if (!terminal?.answersConsoleQueries || !terminal.screenEmulator?.isLive || withoutConsoleQueryAnswers(data)) this.writeToTerminal(panelId, data);
+    if (!terminal?.answersConsoleQueries || !terminal.screenEmulator?.isLive || withoutConsoleQueryAnswers(data)) this.writeToTerminal(panelId, data, 'viewer');
     return REPLY_DELIVERED;
   }
 
@@ -2112,7 +2114,7 @@ export class TerminalPanelManager extends EventEmitter {
       if (data.length === 1 && '\r\n\x1bynYN123456789'.includes(data) && this.showsPermission(panelId)) terminal.viewerDecisionAt = terminal.viewerInputAt;
     }
     if (terminal?.heldViewerInput) terminal.heldViewerInput.push(data);
-    else this.writeToTerminal(panelId, data);
+    else this.writeToTerminal(panelId, data, 'viewer');
   }
 
   /**
@@ -2130,7 +2132,7 @@ export class TerminalPanelManager extends EventEmitter {
       return await type();
     } finally {
       terminal.heldViewerInput = undefined;
-      if (held.length > 0 && this.terminals.get(panelId) === terminal) this.writeToTerminal(panelId, held.join(''));
+      if (held.length > 0 && this.terminals.get(panelId) === terminal) this.writeToTerminal(panelId, held.join(''), 'viewer');
     }
   }
 
@@ -3525,7 +3527,7 @@ export class TerminalPanelManager extends EventEmitter {
       && /esc to cancel$/iu.test(lines.at(-1) ?? '');
   }
 
-  writeToTerminal(panelId: string, data: string): void {
+  writeToTerminal(panelId: string, data: string, from: 'program' | 'viewer' = 'program'): void {
     const terminal = this.terminals.get(panelId);
     if (!terminal) {
       console.warn(`[TerminalPanelManager] Terminal ${panelId} not found`);
@@ -3533,6 +3535,7 @@ export class TerminalPanelManager extends EventEmitter {
     }
 
     if (terminal.destroying) return;
+    if (from === 'program') terminal.programInputAt = Date.now();
     if (terminal.heldInput) {
       terminal.heldInput.push(data);
       return;
@@ -3965,8 +3968,10 @@ export class TerminalPanelManager extends EventEmitter {
     return this.terminals.get(panelId)?.lastActivity;
   }
 
-  lastViewerDecision(panelId: string): number | undefined {
-    return this.terminals.get(panelId)?.viewerDecisionAt;
+  /** Whether a person answered the prompt open since `openedAt`. False when a program also wrote to it: either could have. */
+  viewerDecidedSince(panelId: string, openedAt: number): boolean {
+    const terminal = this.terminals.get(panelId);
+    return (terminal?.viewerDecisionAt ?? 0) >= openedAt && (terminal?.programInputAt ?? 0) < openedAt;
   }
 
   getAgentStatus(panelId: string): AgentState | undefined {

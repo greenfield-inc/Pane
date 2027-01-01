@@ -4794,6 +4794,9 @@ describe('runpane IPC handlers', () => {
       await expect(registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'also run the tests' }])).resolves.toMatchObject({
         ok: false, inputBytes: 0, blocked: { kind: 'agent-prompt' },
       });
+      await expect(registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: '\n' }])).resolves.toMatchObject({
+        ok: false, inputBytes: 0, blocked: { kind: 'agent-prompt' },
+      });
       await expect(registry.invoke('runpane:panels:submit-composer', [{ panelId: terminalPanel.id }])).resolves.toMatchObject({ ok: false });
       expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
       await expect(registry.invoke('runpane:panels:input', [{ panelId: terminalPanel.id, input: '\r' }])).resolves.toMatchObject({ ok: true, inputBytes: 1 });

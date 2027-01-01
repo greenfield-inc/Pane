@@ -104,7 +104,7 @@ it('keeps oversized calls in the terminal and records a direct viewer answer', a
   record('call-1', 'x'.repeat(33000));
   void bridge.observe('tab', true);
   await vi.waitFor(() => expect(queue.snapshot().items[0]?.agentPrompt?.inTerminal).toBe(true));
-  await bridge.observe('tab', false, Date.now());
+  await bridge.observe('tab', false, () => true);
   expect(queue.snapshot().items[0]).toMatchObject({ state: 'answered', answeredBy: { by: 'you' } });
   expect(write).not.toHaveBeenCalled();
   queue.dispose();
