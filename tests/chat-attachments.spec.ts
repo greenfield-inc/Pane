@@ -69,6 +69,16 @@ test('Ctrl+U or Cmd+U opens the file picker from the message box', async ({ page
   }
 });
 
+test('Send and the whole message box stay on screen in a small window with eight attachments and a long draft', async ({ page }) => {
+  await open(page, 'files=1&width=320');
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.getByRole('textbox', { name: 'Message Claude' }).fill('Review the attached images.\n'.repeat(8));
+  await drop(page, Array.from({ length: 8 }, (_, index) => ({ name: `drawing-${index + 1}.png`, type: 'image/png' })));
+  await expect(chips(page)).toHaveCount(8);
+  await expect(page.getByRole('button', { name: 'Send message' })).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('.chat-composer')).toBeInViewport({ ratio: 1 });
+});
+
 test('a chip can be removed before sending, and send waits while a file is still copying', async ({ page }) => {
   await open(page, 'files=1&holdCopies=1');
   await drop(page, [{ name: 'diagram.png', type: 'image/png' }, { name: 'log.txt', type: 'text/plain' }]);
