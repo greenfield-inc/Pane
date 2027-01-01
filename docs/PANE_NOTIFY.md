@@ -130,11 +130,13 @@ cards still arrive.
 
 Every way of asking goes through one check
 (`main/src/services/notify/cardCheck.ts`): Pane refuses a title over 160
-characters or with a line break, and two recommended options in one question,
-and returns a warning for each softer miss (among them no Explainer page and no
-linked `.html` page, and links that are mostly `.md`, `.json`, `.log` or
-`.txt` files), which `runpane
-notify` and `runpane report` print. A file the title, context, a question or an option
+characters or with a line break, two recommended options in one question, and a
+title or question asking the person to sign in when the card has no web page,
+tab link or `--act-in` tab to do it in (`ERR_NOTIFY_SIGNIN_LINK`). It returns a
+warning for each softer miss (among them a subtitle asking for a sign-in with
+no such link, no Explainer page and no linked `.html` page, and links that are
+mostly `.md`, `.json`, `.log` or `.txt` files), which `runpane notify` and
+`runpane report` print. A file the title, context, a question or an option
 names by absolute, `~/` or drive path (whole when it is in backticks or
 quotes, so spaces are fine) but no link opens is attached as a link, with a
 warning; when the card's 6 links are full it is refused instead
@@ -176,7 +178,7 @@ approvals rules ("Phone text") and the `notify` tool's notes carry this, with
 a good and a bad headline.
 
 **Which card.** Pane's approvals text (`main/src/services/approvalsRules.ts`,
-"Asking the person in Pane") is the one rule every Pane text carries: Claude's
+"Asking the person in Pane") is the one rule every Pane text carries or points to: Claude's
 own card (AskUserQuestion) only for a quick question that answers the person's
 latest message in the chat they are typing in and only steers that turn;
 everything else, including any worker's question in a Session, is an approval
@@ -243,14 +245,34 @@ removed still go under "Autopilot", marked "written by Autopilot".
   working for one release.
 - **Any other agent** calls `notify` as before.
 
-Claude's permission prompts and chat tab prompts (below) still come straight
-from the asking tab, filed under its Session.
+Claude and Codex terminal permission prompts and chat tab prompts come
+straight from the asking tab, filed under its Session.
 
 Each row also names the machine that wrote it twice: `machine`, its
 hostname-style name, which macOS changes with the network (`Mac`,
 `Tylers-MacBook-Pro`, `tylers-mbp`), and `install_id`, the stable install id
 made on first start (`machineId` in `config.json`). Nothing keys on
 `machine`. Rows written before `install_id` was added keep it empty.
+
+## Codex terminal MCP prompts
+
+With **Settings > AI agents > Answer prompts from Pane** on, a Codex terminal
+request to run an MCP tool also appears in Approvals. For a standard prompt,
+Pane reads the outstanding call from the tab's Codex transcript and shows
+the arguments with sensitive fields redacted. **Allow once** and **Cancel**
+apply to that call only. Pane checks the call and the terminal again after
+the Undo period.
+
+Use **Open** to decide in the terminal when the prompt has custom wording,
+the call is ambiguous or unavailable, the details exceed 32,000 characters,
+or Enter would select a different option.
+
+Permission prompts require a person in Approvals or the tab. Pane refuses
+automated input, including single keys and composer submission, until the
+prompt closes. Ordinary questions and folder trust menus still take keys.
+For a remote decision, use a paired phone with a verified device ID or
+paired glasses. Other remote clients can open the prompt for review and
+leave the decision to someone at the host computer.
 
 ## Claude's own prompts
 
@@ -585,22 +607,32 @@ waiting for its tab, for up to 7 days. Reopening a card takes back a `closed:`
 line its tab hasn't got yet. An answer reaches its asker whether or not its
 call is still open: an open call returns it, and otherwise Pane types `answer:
 Q-n → <answer> (by you)` into the asking tab once, when its agent is idle at
-its prompt and in the terminal's foreground process group. A wrapper and the
-agent it started share that group, so an agent-farm worker (`node
-telemetry.mjs` running `claude`) qualifies. A shell, a nested shell, `ssh` or a
-REPL there keeps the answer owed, and the card reads "not delivered to <tab>
-yet" until it goes. Where Pane can't see what runs in the tab (Windows, WSL and
-the PTY host), or the tab closed, the answer is never typed: the card reads
+its prompt. Pane checks that the agent belongs to the terminal's foreground
+process group. A wrapper and the agent it started share that group, so an
+agent-farm worker qualifies. A shell, `ssh` or a REPL in the foreground keeps
+the answer owed. Where the foreground is unavailable (Windows, WSL and the
+PTY host), Pane looks for the identified agent's input box and checks again
+before writing. For Codex, Pane also needs a recognizable model or context
+footer. While the agent is busy or starting, the card reads
+"not delivered to <tab> yet". If the tab closed or shows a shell prompt
+instead of an agent, the card reads
 "not delivered to <tab>: <why>" with Copy answer, and `runpane inbox` lists it
 as `undelivered`. A `closed:` or `correction:` line for such a tab is dropped,
 and nothing says so: tell the agent yourself. The orchestrator passes on an
 answer Pane couldn't see to type; one whose tab closed has no one left to tell.
-`runpane inbox ack` names undelivered answers too: for
-each item it clears whose answer Pane could not type into the worker's tab, it prints
-the answer, why, and the `runpane panels submit` command that passes it on
-(`undelivered` in `--json`). An answer still queued for the tab is not
-listed: Pane types it at the tab's next prompt, and passing it on too would
-deliver it twice. A chat tab counts as closing from the moment you close it or
+`runpane inbox ack` and `runpane inbox ack --all` also list undelivered answers
+for the items they clear. If a relayed answer is waiting for a busy or offline
+worker and Pane has yet to type it, acknowledging the item stops retries and
+returns the answer and reason in `undelivered`. Otherwise Pane keeps trying.
+For a relayed answer or typed reply, the first unsuccessful check after 30
+seconds ends retries and records the reason in `runpane inbox`.
+
+If Pane is typing or the text is still in the input box, wait for delivery
+or check the inbox again. When the agent takes the text and the input box
+clears, Pane records delivery without typing it again. If the receipt says
+Pane lost confirmation, check the worker tab before sending another copy.
+
+A chat tab counts as closing from the moment you close it or
 archive its Pane: nothing is typed into it and no agent starts in it. An answer
 or a typed reply given in that time also skips a call the tab's agent still has
 open, and ends as "its tab closed". If the close fails, the tab takes messages
@@ -700,7 +732,10 @@ new version's `--asked` and adds a warning to the result quoting them. The
 reader of a reply still has to pass `--asked`, and the refusal quotes the reply
 so nothing is hidden. It replaces whichever of
 `--title`, `--context`, `--choices`, `--questions`
-and `--links` it passes. A reworded choice carries `"was"`, its old label.
+and `--links` it passes. When the title changes, Pane derives the phone headline
+from the new title unless you pass `--headline` again. Check any commit or version
+in the buttons. To change a label, pass the full list with `--choices` and give
+the reworded choice its old label in `"was"`.
 `--update` then waits for the answer like any notify call (`waiting` and
 `unavailable` work the same). It never adds a second approval.
 

@@ -9,16 +9,16 @@ const part: BoundarySchema<AgentChatPart> = boundary.union(
     type: boundary.literal('tool'), id: boundary.string, title: boundary.string, status,
     input: boundary.optional(boundary.json), output: boundary.optional(boundary.json), content: boundary.optional(boundary.array(boundary.json)),
     kind: boundary.optional(boundary.string), locations: boundary.optional(boundary.json), terminal: boundary.optional(boundary.string),
-    approvedBy: boundary.optional(boundary.literal('pane')),
+    approvedBy: boundary.optional(boundary.enumeration('pane', 'you')),
   }),
   boundary.object({ type: boundary.literal('content'), content: boundary.json }),
 );
-export const chatMessageSchema: BoundarySchema<AgentChatMessage> = boundary.object({ id: boundary.string, role: boundary.enumeration('user', 'assistant'), parts: boundary.array(part) });
+export const chatMessageSchema: BoundarySchema<AgentChatMessage> = boundary.object({ id: boundary.string, role: boundary.enumeration('user', 'assistant'), parts: boundary.array(part), editable: boundary.optional(boundary.literal(true)) });
 const patch: BoundarySchema<ChatToolPatch> = boundary.object({
   title: boundary.optional(boundary.string), status: boundary.optional(status),
   input: boundary.optional(boundary.json), output: boundary.optional(boundary.json), content: boundary.optional(boundary.array(boundary.json)),
   kind: boundary.optional(boundary.string), locations: boundary.optional(boundary.json), terminal: boundary.optional(boundary.string),
-  terminalAppend: boundary.optional(boundary.string), approvedBy: boundary.optional(boundary.literal('pane')),
+  terminalAppend: boundary.optional(boundary.string), approvedBy: boundary.optional(boundary.enumeration('pane', 'you')),
 });
 const event: BoundarySchema<ChatTabEvent> = boundary.object({
   panelId: boundary.string, generation: boundary.number, revision: boundary.number, index: boundary.number,
@@ -50,6 +50,7 @@ const transcript: BoundarySchema<ChatTabTranscript> = boundary.object({ panelId:
 const view: BoundarySchema<ChatTabView> = boundary.object({
   panelId: boundary.string, agent: boundary.string, generation: boundary.number,
   status: boundary.enumeration('starting', 'idle', 'working', 'blocked', 'stopped'),
+  openingMessage: boundary.optional(boundary.string),
   problem: boundary.optional(problem), notice: boundary.optional(boundary.string), canAttachImages: boundary.boolean,
   controls, commands,
   permissions: boundary.array(boundary.object({ id: boundary.string, generation: boundary.number, title: boundary.string, toolCall: boundary.json, options: boundary.array(boundary.object({ optionId: boundary.string, name: boundary.string, kind: boundary.string })) })),
@@ -62,6 +63,7 @@ const view: BoundarySchema<ChatTabView> = boundary.object({
   tasks: boundary.optional(boundary.array(boundary.object({ id: boundary.string, kind: boundary.string, title: boundary.optional(boundary.string), startedAt: boundary.string, canStop: boundary.optional(boundary.literal(false)) }))),
   clearedAt: boundary.optional(boundary.string),
   sendNowSteers: boundary.optional(boundary.literal(true)),
+  canEditMessages: boundary.optional(boundary.literal(true)),
   mentions: boundary.optional(boundary.object({ files: boundary.optional(boundary.literal(true)), skills: boundary.optional(boundary.literal(true)) })),
   banner: boundary.optional(banner),
 });

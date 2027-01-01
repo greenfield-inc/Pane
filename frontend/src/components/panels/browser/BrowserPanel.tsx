@@ -1,3 +1,4 @@
+import { BrowserDownload } from '../../documents/DownloadButton';
 import React, { useState, useRef, useEffect, useCallback, useMemo, useReducer } from 'react';
 import { ArrowLeft, ArrowRight, RotateCw, Loader2, ChevronDown, Copy, Check, FileCode, ExternalLink, Radio } from 'lucide-react';
 import type { ToolPanel, BrowserPanelState } from '../../../../../shared/types/panels';
@@ -294,7 +295,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   const devToolsPageRef = useRef<number | null>(null);
 
   const addPanel = usePanelStore((state) => state.addPanel);
-  const setActivePanelInStore = usePanelStore((state) => state.setActivePanel);
+  const requestActivation = usePanelStore(state => state.requestActivation);
 
   // Resizable DevTools column
   const { width: devToolsWidth, startResize: startDevToolsResize } = useResizable({
@@ -637,17 +638,16 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
         type: 'browser',
         title,
         initialState: { customState: { currentUrl: popupUrl, isPopup: true } }
-      }).then(async (newPanel) => {
+      }).then(newPanel => {
         addPanel(newPanel);
-        setActivePanelInStore(panel.sessionId, newPanel.id);
-        await panelApi.setActivePanel(panel.sessionId, newPanel.id);
+        requestActivation({ sessionId: panel.sessionId, panelId: newPanel.id, openerPanelId: panel.id });
       }).catch((err) => {
         console.error('[BrowserPanel] Failed to create popup panel:', err);
       });
     };
     window.addEventListener('browser-panel:popup-requested', handler);
     return () => window.removeEventListener('browser-panel:popup-requested', handler);
-  }, [panel.id, panel.sessionId, addPanel, setActivePanelInStore]);
+  }, [panel.id, panel.sessionId, addPanel, requestActivation]);
 
   // A host file this page asked for and did not get, often a script or stylesheet the page
   // never shows. Main names the file and why, so the person sees what to fix.
@@ -748,12 +748,11 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
       if (action === 'ignore') return;
       if (action === 'reload') webviewRef.current?.reload();
       else navigateTo(request.url);
-      setActivePanelInStore(panel.sessionId, panel.id);
-      panelApi.setActivePanel(panel.sessionId, panel.id).catch(() => {});
+      requestActivation({ sessionId: panel.sessionId, panelId: panel.id });
     };
     window.addEventListener(BROWSER_NAVIGATE_EVENT, handler);
     return () => window.removeEventListener(BROWSER_NAVIGATE_EVENT, handler);
-  }, [panel.sessionId, panel.id, setActivePanelInStore, navigateTo]);
+  }, [panel.sessionId, panel.id, requestActivation, navigateTo]);
 
   return (
     <div ref={findRootRef} className="flex flex-col h-full bg-bg-primary">
@@ -836,21 +835,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
             </span>
           )}
         </form>
-        {onViewLive && (
-          <button
-            type="button"
-            onClick={onViewLive}
-            className={cn(
-              'flex flex-shrink-0 items-center gap-1 rounded border border-border-primary px-2 py-1 text-xs text-text-secondary',
-              'transition-colors hover:bg-surface-hover hover:text-text-primary'
-            )}
-            title="Show the page live from the computer the agent works on"
-            data-testid="browser-view-live"
-          >
-            <Radio className="h-3 w-3" />
-            View live
-          </button>
-        )}
+        <BrowserDownload panelId={panel.id} url={shownUrl} />
         <button
           type="button"
           onClick={handleCopyUrl}
@@ -932,6 +917,14 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
         </div>
       </div>
 
+      {onViewLive && (
+        <div className="flex flex-shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border-primary bg-bg-chrome px-3 py-1 text-xs text-text-secondary">
+          <span className="min-w-0 basis-56 grow break-words">Sign-ins here stay on this computer. To sign in on {remoteRuntime.connectionState.activeProfileLabel ?? 'the host'}, choose View live, then Take over.</span>
+          <button type="button" onClick={onViewLive} className="flex flex-shrink-0 items-center gap-1 text-interactive hover:text-interactive-hover" data-testid="browser-view-live">
+            <Radio className="h-3 w-3" />View live
+          </button>
+        </div>
+      )}
       {/* Error feedback */}
       {urlError && (
         <div className="text-xs text-red-500 px-2 py-1 bg-bg-primary border-b border-border-primary">
@@ -1005,7 +998,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
           />}
           </SkeletonSwap>
 
-          <AgentOverlay panelId={panel.id} driver={driver} />
+          {(onHost || driver?.by === 'person') && <AgentOverlay panelId={panel.id} driver={driver} />}
 
           {/* DevTools resize handle + placeholder div (overlaid by WebContentsView from main process) */}
           {devToolsOpen && (

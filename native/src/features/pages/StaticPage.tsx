@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import type { DataDetectorTypes } from 'react-native-webview/lib/WebViewTypes';
 
 import { documentFileName } from '@shared/utils/documentFile';
@@ -11,6 +11,7 @@ import type { BrowserPage } from '@/features/browser/browserPage';
 import { GoogleSignInLine } from '@/features/browser/GoogleSignInLine';
 import { useHostPage } from '@/features/browser/useHostPage';
 import { MarkdownView } from '@/features/files/FileViewer';
+import { ScrollView } from '@/features/layout/scrollBar';
 import { useOpenLink } from '@/features/links/LinkPane';
 import { opensInGitHubApp } from '@/features/links/links';
 import { openOutside } from '@/features/links/openOutside';

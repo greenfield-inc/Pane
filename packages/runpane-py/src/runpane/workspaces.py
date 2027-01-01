@@ -5,7 +5,7 @@ import subprocess
 import sys
 from typing import Any, Dict, List, Optional
 
-from .daemon_client import invoke_daemon
+from .daemon_client import PaneDaemonClientError, invoke_daemon
 
 REACH_LINE = "Reach them: runpane workspace <machine> read|write|exec|<command>"
 OS_NAMES = {"macos": "macOS", "windows": "Windows", "linux": "Linux"}
@@ -123,6 +123,8 @@ def read_local_status(pane_dir: Optional[str]) -> Optional[Dict[str, Any]]:
     try:
         return invoke_daemon("runpane:workspaces:status", [], pane_dir=pane_dir, timeout_ms=1500)
     except Exception as error:  # noqa: BLE001 - any failure means Pane is not answering
+        if isinstance(error, PaneDaemonClientError) and error.access_blocked:
+            return {"enabled": False, "state": "off", "reason": str(error), "fix": error.next}
         if "No Pane daemon command registered" in str(error):
             return {"enabled": False, "state": "off", "reason": "this Pane is older than workspaces", "fix": "Update Pane, then restart it."}
         return None

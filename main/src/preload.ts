@@ -62,6 +62,7 @@ import type {
   OrchestrationSessionCreateInput,
   OrchestrationSessionArchiveSelection,
   OrchestrationSessionSelector,
+  RemoteDetachTarget,
   OrchestrationSessionProfileReloadRequest, OrchestrationSessionProfileSwitchRequest,
   SessionActivity,
   OrchestrationSessionUpdateInput,
@@ -528,6 +529,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     answer: (panelId: string, questionId: string, response: ChatTabAnswer) => invokeIpc('chat-tab:answer', panelId, questionId, response),
     restart: (panelId: string) => invokeIpc('chat-tab:restart', panelId),
     conversations: (panelId: string) => invokeIpc('chat-tab:conversations', panelId),
+    editMessage: (panelId: string, generation: number, messageId: string, text: string) => invokeIpc('chat-tab:edit-message', panelId, generation, messageId, text),
     resume: (panelId: string, sessionId: string) => invokeIpc('chat-tab:resume', panelId, sessionId),
     dismissBanner: (panelId: string) => invokeIpc('chat-tab:dismiss-banner', panelId),
     files: (panelId: string, query: string) => invokeIpc('chat-tab:files', panelId, query),
@@ -567,7 +569,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // The renderer's list reads summaries (T-127); a Session's activity log and profile come with `get`.
     list: (): Promise<IPCResponse> => invokeIpc('orchestration-sessions:list', SESSION_LIST_SUMMARY),
     select: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:select', selector, SESSION_LIST_SUMMARY),
-    create: (input: OrchestrationSessionCreateInput): Promise<IPCResponse> => invokeIpc('orchestration-sessions:create', input, { chatTabs: true, chatAgents: true }),
+    create: (input: OrchestrationSessionCreateInput): Promise<IPCResponse> => invokeIpc('orchestration-sessions:create', input, { chatTabs: true, chatAgents: true, select: false }),
     get: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:get', selector, { chatTabs: true, chatAgents: true }),
     peek: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:peek', selector, { chatTabs: true, chatAgents: true }),
     open: (selector: OrchestrationSessionSelector, options?: { select?: boolean }): Promise<IPCResponse> => invokeIpc('orchestration-sessions:open', selector, { chatTabs: true, chatAgents: true }, options ?? {}),
@@ -577,7 +579,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     switchProfile: (selector: OrchestrationSessionSelector, request: OrchestrationSessionProfileSwitchRequest): Promise<IPCResponse> => invokeIpc('orchestration-sessions:switch-profile', selector, request),
     reloadProfile: (selector: OrchestrationSessionSelector, request?: OrchestrationSessionProfileReloadRequest): Promise<IPCResponse> => invokeIpc('orchestration-sessions:reload-profile', selector, request),
     associate: (selector: OrchestrationSessionSelector, association: OrchestrationAssociationInput): Promise<IPCResponse> => invokeIpc('orchestration-sessions:associate', selector, association),
-    detach: (selector: OrchestrationSessionSelector, paneId?: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:detach', selector, paneId),
+    detach: (selector: OrchestrationSessionSelector, paneId?: string | RemoteDetachTarget): Promise<IPCResponse> => invokeIpc('orchestration-sessions:detach', selector, paneId),
     overview: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:overview', selector),
     activityList: (): Promise<IPCResponse> => invokeIpc('orchestration-sessions:activity-list'),
     archivePreview: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:archive-preview', selector),
@@ -817,9 +819,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Configuration
   config: {
     get: (): Promise<IPCResponse<AppConfig>> => invokeIpc('config:get'),
-    update: (updates: UpdateConfigRequest): Promise<IPCResponse> => invokeIpc('config:update', updates),
+    update: (updates: UpdateConfigRequest, hostId?: string | null): Promise<IPCResponse> => invokeIpc('config:update', updates, hostId),
     getSessionPreferences: (): Promise<IPCResponse> => invokeIpc('config:get-session-preferences'),
-    updateSessionPreferences: (preferences: AppConfig['sessionCreationPreferences']): Promise<IPCResponse> => invokeIpc('config:update-session-preferences', preferences),
+    updateSessionPreferences: (preferences: AppConfig['sessionCreationPreferences'], hostId?: string | null): Promise<IPCResponse> => invokeIpc('config:update-session-preferences', preferences, hostId),
     getMonospaceFonts: (): Promise<IPCResponse> => invokeIpc('config:get-monospace-fonts'),
     chooseApnsKey: (): Promise<IPCResponse<{ privateKey: string; keyId: string | null } | null>> => invokeIpc('dialog:open-apns-key'),
     checkDeepgramKey: (key: string): Promise<VoiceKeyCheck> => invokeIpc('config:check-deepgram-key', key),
@@ -877,6 +879,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       invokeIpc('remote-daemon:save-tailnet-machine', input),
     runCheckFix: (checkId: number, stage: RemoteConnectionCheckStage): Promise<IPCResponse<RemotePaneConnectionState>> =>
       invokeIpc('remote-daemon:run-check-fix', { checkId, stage }),
+    dismissCheck: (checkId: number): Promise<IPCResponse<void>> =>
+      invokeIpc('remote-daemon:dismiss-check', checkId),
     cancelSwitch: (computerId: string): Promise<IPCResponse<{ cancelled: boolean; outcome?: 'cancelled' | 'committed' | 'nothing' }>> =>
       invokeIpc('remote-daemon:cancel-switch', computerId),
     onSetupProgress: on<[progress: RemoteHostSetupProgress]>('remote-daemon:setup-progress'),
@@ -995,8 +999,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onSessionFilesChanged: on<[data: { sessionId: string; paths: string[] | null }]>('session:files-changed'),
     onGitStatusUpdated: on<[data: GitStatusUpdateData]>('git-status-updated'),
     onGitStatusLoading: on<[data: { sessionId: string }]>('git-status-loading'),
+    onGitStatusUpdatedBatch: on<[updates: Array<{ sessionId: string; status: GitStatusUpdateData['gitStatus'] }>]>('git-status-updated-batch'),
+    onGitStatusLoadingBatch: on<[sessionIds: string[]]>('git-status-loading-batch'),
     onSessionOutput: on<[output: SessionOutputData]>('session:output'),
+    /** One line from a connected computer. This computer's own lines come in batches. */
     onSessionLog: on<[data: LogEntry]>('session-log'),
+    onSessionLogBatch: on<[data: { sessionId: string; entries: LogEntry[]; replace?: boolean }]>('session-log-batch'),
     onSessionLogsCleared: on<[data: { sessionId: string }]>('session-logs-cleared'),
     onSessionOutputAvailable: on<[info: { sessionId: string; hasNewOutput: boolean }]>('session:output-available'),
     onOrchestrationSessionsChanged: on<[change: { sessionId: string; kind: string; selectionChanged?: boolean }]>('orchestration-sessions:changed'),
@@ -1087,8 +1095,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Panels API for Claude panels and other panel types
   panels: {
-    createPanel: (sessionId: string, type: string, name: string, config?: JsonObject): Promise<IPCResponse> =>
-      invokeIpc('panels:create', { sessionId, type, title: name, initialState: config }),
+    createPanel: (sessionId: string, type: string, name: string, config?: JsonObject, metadata?: JsonObject): Promise<IPCResponse> =>
+      invokeIpc('panels:create', { sessionId, type, title: name, initialState: config, metadata }),
     getSessionPanels: (sessionId: string): Promise<IPCResponse> => invokeIpc('panels:list', sessionId, { chatTabs: true, chatAgents: true }),
     deletePanel: (panelId: string): Promise<IPCResponse> => invokeIpc('panels:delete', panelId),
     renamePanel: (panelId: string, name: string): Promise<IPCResponse> => invokeIpc('panels:update', panelId, { title: name }),

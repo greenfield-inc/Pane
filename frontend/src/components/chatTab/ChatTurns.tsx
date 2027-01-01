@@ -18,6 +18,7 @@ import { AgentLineView, SentMessageCards } from './AgentMessageCard';
 import { useChatLine } from './agentMessagesContext';
 
 export interface ChatTurnActions {
+  onEditMessage?: (message: AgentChatMessage) => void;
   /** Opens the file's diff in Pane's diff view. A diff never renders in the thread by itself. */
   onViewDiff?: (path: string) => void;
   /** Opens a file a message names, relative to the tab's folder; false when it is not there. Without it file references are not clickable. */
@@ -307,7 +308,11 @@ function UserMessage({ turn, actions }: { turn: ChatTurn; actions: ChatTurnActio
   if (line && textOnly(turn.user)) return <AgentLineView line={line} anchorId={turn.user.id} startedAt={turn.startedAt} text={text} renderText={renderAgentText} />;
   return <div className="chat-user-row" title={messageTime(turn.startedAt)?.full}>
     <div className="chat-user" data-pane-part="chat-message" data-anchor-id={turn.user.id}><UserParts message={turn.user} actions={actions} /></div>
-    {userMarkdown(turn) && <div className="chat-message-actions"><ChatCopyButton label="Copy message" text={() => userMarkdown(turn)} /></div>}
+    {userMarkdown(turn) && <div className="chat-message-actions">
+      {turn.user.editable && actions.onEditMessage && <button type="button" className="chat-copy" title="Edit and continue" aria-label="Edit and continue"
+        onClick={() => actions.onEditMessage?.(turn.user!)}><Pencil size={15} aria-hidden /></button>}
+      <ChatCopyButton label="Copy message" text={() => userMarkdown(turn)} />
+    </div>}
     <TriggerLine text={fromTrigger?.(text, turn.startedAt)} />
   </div>;
 }

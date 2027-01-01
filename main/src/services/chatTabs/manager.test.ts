@@ -13,6 +13,7 @@ import { boundary, decodeBoundary } from '../../../../shared/validation/boundary
 import type { PanelAgentStatusEvent } from '../../../../shared/types/agentStatus';
 import { ChatTabManager, type ChatTabLauncher, type ChatTabManagerOptions, type ChatTabStore } from './manager';
 import { ChatTabNotifyBridge } from './notifyBridge';
+import * as runtimeModule from './runtime';
 import { ChatTabRuntime } from './runtime';
 import { ChatTabViewer } from '../../../../shared/chatTabViewer';
 import { runpaneWaits } from '../agentStatus/midTurn';
@@ -68,6 +69,40 @@ const turnEnds = (view: ChatTabView) => view.transcript?.messages.flatMap(messag
 const newTab = (cwd: string): ChatPanelState => ({ agent: 'claude', launch: { kind: 'agent' }, cwd, status: 'starting' });
 
 describe('chat tab manager', () => {
+  it.each(['claude', 'codex'] as const)('sends project access to the %s adapter and names skipped folders', async agent => {
+    const { manager, store, directory } = harness(undefined, {}, undefined, {
+      projectFolders: async () => ({
+        folders: [{ path: '/reference', editable: false }, { path: '/shared lib', editable: true }],
+        warnings: ['Skipped /gone'],
+      }),
+    });
+    store.add('p1', { ...newTab(directory), agent });
+    await manager.ensure('p1');
+    expect(manager.view('p1').notice).toContain('/gone');
+    manager.send('p1', { operationId: 'a', text: 'caps' });
+    await expect.poll(() => manager.receipt('p1', 'a')?.state).toBe('completed');
+    const caps = JSON.parse(replyText(manager.view('p1')));
+    if (agent === 'claude') {
+      expect(caps.meta.claudeCode.options.settings.permissions).toEqual({
+        additionalDirectories: ['/reference', '/shared lib'], deny: ['Edit(//reference/**)'],
+      });
+    } else {
+      expect(caps.directories).toEqual(['/shared lib']);
+    }
+  });
+
+  it.each([
+    { support: false, notice: 'only folder paths' },
+    { support: true, notice: 'only share paths for read-only folders' },
+  ])('warns about a read-only project folder with adapter directory support = $support', async ({ support, notice }) => {
+    const { manager, store, directory } = harness(undefined, { SCRIPTED_AGENT_NO_DIRECTORIES: support ? '' : '1' }, undefined, {
+      projectFolders: async () => ({ folders: [{ path: '/reference', editable: false }], warnings: [] }),
+    });
+    store.add('p1', { ...newTab(directory), agent: 'codex' });
+    await manager.ensure('p1');
+    expect(manager.view('p1').notice).toContain(notice);
+  });
+
   it('offers a prediction only on idle views, never in the transcript or across /clear', async () => {
     const { manager, store, directory, states } = harness();
     store.add('p1', newTab(directory));
@@ -431,6 +466,47 @@ describe('chat tab manager', () => {
     expect(replyText(after.manager.view('busy'))).toContain('You said: next');
   });
 
+  it('fails an interrupted delivery and drains the next message before the old prompt settles', async () => {
+    let finish!: () => void;
+    const exits = vi.spyOn(ChatTabRuntime.prototype, 'exitsWithin').mockImplementation(() =>
+      new Promise(resolve => { finish = () => resolve(true); }));
+    cleanup.push(() => { exits.mockRestore(); });
+    const { manager, store, directory } = harness();
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    manager.send('p1', { operationId: 'a', text: 'crash' });
+    manager.send('p1', { operationId: 'b', text: 'next' });
+    await expect.poll(() => manager.view('p1').status).toBe('stopped');
+    expect(manager.receipt('p1', 'a')?.state).toBe('failed');
+    await manager.restart('p1');
+    await expect.poll(() => manager.receipt('p1', 'b')?.state).toBe('completed');
+    finish();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(manager.view('p1').status).toBe('idle');
+    expect(replyText(manager.view('p1'))).toContain('You said: next');
+  });
+
+  it('ignores updates from a closed tab even when they would spill to disk', async () => {
+    const Runtime = ChatTabRuntime;
+    let update!: runtimeModule.ChatTabRuntimeOptions['onUpdate'];
+    const create = vi.spyOn(runtimeModule, 'ChatTabRuntime').mockImplementation(options => {
+      update = options.onUpdate;
+      return new Runtime(options);
+    });
+    cleanup.push(() => { create.mockRestore(); });
+    const { manager, store, directory } = harness(undefined, {}, undefined, { windowMessages: 1 });
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    const append = (messageId: string) => update({ sessionUpdate: 'user_message_chunk', messageId, content: { type: 'text', text: messageId } });
+    append('one');
+    append('two');
+    const files = () => readdirSync(path.join(directory, 'spool'), { recursive: true }).filter(file => String(file).endsWith('transcript.jsonl'));
+    expect(files()).toHaveLength(1);
+    await manager.close('p1', async () => store.remove('p1'));
+    append('late');
+    expect(files()).toEqual([]);
+  });
+
   it('shows a stopped state with Restart when the agent dies, and Restart resumes the conversation', async () => {
     const { manager, store, directory } = harness();
     store.add('p1', newTab(directory));
@@ -469,6 +545,10 @@ describe('chat tab manager', () => {
     await manager.configure('p1', CHAT_FULL_ACCESS_CONTROL, 'off');
     manager.send('p1', { operationId: 'op-2', text: 'permission' });
     await expect.poll(() => manager.view('p1').permissions.length).toBe(1);
+    manager.answerPermission('p1', manager.view('p1').permissions[0].id, 'allow');
+    await expect.poll(() => manager.receipt('p1', 'op-2')?.state).toBe('completed');
+    const tools = manager.view('p1').transcript?.messages.flatMap(message => message.parts).filter(part => part.type === 'tool');
+    expect(tools?.at(-1)).toMatchObject({ status: 'completed', approvedBy: 'you' });
   });
 
   it('offers no Full access setting for an agent whose full access is its own permission mode', async () => {
@@ -526,6 +606,14 @@ describe('chat tab manager', () => {
     await expect(manager.ensure('p1')).rejects.toMatchObject({ code: 'CHAT_MODE_UNAVAILABLE' });
     expect(manager.view('p1', 0, false).status).toBe('stopped');
     expect(store.state('p1')?.initialInputSentAt).toBeUndefined();
+  });
+
+  it('changes a full-access Codex session to human review before the opening tool call', async () => {
+    const { manager, store, directory } = harness(undefined, { SCRIPTED_AGENT_INITIAL_MODE: 'agent-full-access' });
+    store.add('p1', { ...newTab(directory), agent: 'codex', initialInput: 'permission', initialChoices: { mode: 'workspace-write' } });
+    await manager.ensure('p1');
+    await expect.poll(() => manager.view('p1').permissions.length).toBe(1);
+    expect(manager.composerSettings('p1')).toMatchObject({ fullAccess: false, mode: 'workspace-write' });
   });
 
   it('sets the settings a tab was created with before its opening message, by value or shown name (#1828)', async () => {
@@ -685,6 +773,40 @@ describe('chat tab manager', () => {
     // Delivered from the saved copy: the agent got the whole message, not the queue's preview.
     await expect.poll(() => manager.view('p1').transcript?.messages.find(message => message.role === 'user')?.parts[0]).toEqual({ type: 'text', text: opening });
     await manager.cancel('p1').catch(() => undefined);
+  });
+
+  it('shows the opening message while waiting for a frozen launch, ahead of any follow-up', async () => {
+    let finish!: (folder: string) => void;
+    const copy = new Promise<string>(resolve => { finish = resolve; });
+    const { manager, store, directory, launcher } = harness(undefined, {}, undefined, { initialSnapshot: () => copy });
+    const resolve = vi.spyOn(launcher, 'resolve');
+    store.add('p1', { ...newTab(directory), launch: { kind: 'profile', profile: 'pane/claude' },
+      pendingSnapshotSessionId: 's1', initialInput: newSessionFirstMessagePrompt('First') });
+    const starting = manager.ensure('p1');
+    expect(manager.view('p1')).toMatchObject({ status: 'starting', openingMessage: 'First' });
+    manager.send('p1', { operationId: 'follow-up', text: 'Second' });
+    expect(resolve).not.toHaveBeenCalled();
+    finish('/frozen');
+    await starting;
+    expect(resolve).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      agentFarmSnapshot: '/frozen', launch: { kind: 'profile', profile: 'pane/claude', snapshot: '/frozen' },
+    }));
+    await expect.poll(() => userTexts(manager.view('p1'))).toEqual(['First', 'Second']);
+    expect(manager.view('p1').openingMessage).toBeUndefined();
+  });
+
+  it('ignores a snapshot failure after the Session closed', async () => {
+    let fail!: (reason: Error) => void;
+    const copy = new Promise<string>((_, reject) => { fail = reject; });
+    const { manager, store, directory, launcher } = harness(undefined, {}, undefined, { initialSnapshot: () => copy, stopTimeoutMs: 1 });
+    const resolve = vi.spyOn(launcher, 'resolve');
+    store.add('p1', { ...newTab(directory), pendingSnapshotSessionId: 's1' });
+    const starting = manager.ensure('p1');
+    await manager.stopSession('pane-1', async () => store.remove('p1'));
+    fail(new Error('Session folder removed'));
+    await starting;
+    expect(resolve).not.toHaveBeenCalled();
+    expect(store.state('p1')).toBeUndefined();
   });
 
   it('sends a New Session first message as only what the person typed, so their bubble shows just that (T-118)', async () => {
@@ -955,8 +1077,8 @@ describe('chat tab manager', () => {
   it('closes the tab\'s approval in Notify when the tab is closed (review F-29)', async () => {
     const settled: Array<[string, string]> = [];
     const bridge = new ChatTabNotifyBridge({
-      queue: { ask: () => new Promise(() => undefined), settle: (id, summary) => settled.push([id, summary]) },
-      enabled: () => true, source: () => ({ name: 'pane', agent: 'Claude' }), answerPermission: () => undefined, answerQuestion: () => undefined,
+      queue: { ask: () => new Promise(() => undefined), withdraw: () => undefined, settle: (id, summary) => settled.push([id, summary]) },
+      enabled: () => true, source: () => ({ name: 'pane', agent: 'Claude' }), sendMessage: () => undefined, answerPermission: () => undefined, answerQuestion: () => undefined,
     });
     const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, { onView: view => bridge.observe(view), onClosed: panelId => bridge.forget(panelId) });
     store.add('p1', newTab(directory));
@@ -1225,8 +1347,9 @@ describe('chat tab manager', () => {
     expect(replyText(view)).toBe('You said: waiting');
     expect(view.controls.find(control => control.id === 'model')?.currentValue).toBe('fast');
     // The new session was created, not loaded: the agent never saw the old messages in it.
-    const saved = JSON.parse(readFileSync(path.join(directory, 'agent', `${after.acpSessionId}.json`), 'utf8'));
-    expect(JSON.stringify(saved.updates)).not.toContain('opening');
+    const saved = readFileSync(path.join(directory, 'agent', `${after.acpSessionId}.updates.jsonl`), 'utf8');
+    expect(saved).toContain('waiting');
+    expect(saved).not.toContain('opening');
   });
 
   it('never starts the agent of an Autopilot chat tab left from before Autopilot was removed (D-770)', async () => {
@@ -1699,6 +1822,82 @@ describe('chat tab manager', () => {
     await manager.restart('p1');
     expect(manager.view('p1').controls.find(control => control.id === 'model')?.currentValue).toBe('fast');
   });
+});
+
+describe('editing a sent message', () => {
+  it('forks at the selected live message, keeps later turns reachable and can edit a replay', async () => {
+    const { manager, store, directory } = harness(undefined, { SCRIPTED_AGENT_FORK: '1' });
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    const original = store.state('p1')!.acpSessionId!;
+    const view = () => decodeChatTabView(manager.view('p1'));
+    for (const text of ['first', 'second', 'third']) {
+      manager.send('p1', { operationId: text, text });
+      await expect.poll(() => view().status).toBe('idle');
+    }
+    const { generation, transcript } = view();
+    expect(transcript!.messages.filter(message => message.editable).map(message => message.id)).toEqual(['user:second', 'user:third']);
+    await manager.editMessage('p1', generation, 'user:second', 'revised');
+    await expect.poll(() => replyText(view())).toBe('You said: first|You said: revised');
+    expect(userTexts(view())).toEqual(['first', 'revised']);
+    await expect(manager.editMessage('p1', generation, 'user:third', 'stale')).rejects.toMatchObject({ code: 'CHAT_EDIT_STALE' });
+    expect((await manager.conversations('p1'))[0]).toMatchObject({ sessionId: original, title: 'Original before edit: first' });
+    await manager.resume('p1', original);
+    expect(userTexts(view())).toEqual(['first', 'second', 'third']);
+    const replay = view().transcript!.messages.filter(message => message.editable);
+    await manager.editMessage('p1', view().generation, replay[1].id, 'new second');
+    await expect.poll(() => replyText(view())).toBe('You said: first|You said: new second');
+  }, 30_000);
+
+  it('returns to the source instead of sending into an empty chat if the fork cannot load', async () => {
+    const { manager, store, directory } = harness(undefined, { SCRIPTED_AGENT_FORK: 'missing' });
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    const source = store.state('p1')!.acpSessionId;
+    for (const text of ['first', 'second']) {
+      manager.send('p1', { operationId: text, text });
+      await expect.poll(() => manager.view('p1').status).toBe('idle');
+    }
+    await expect(manager.editMessage('p1', manager.view('p1').generation, 'user:second', 'replacement')).rejects.toMatchObject({ code: 'CHAT_CONVERSATION_NOT_FOUND' });
+    expect(store.state('p1')!.acpSessionId).toBe(source);
+    expect(userTexts(manager.view('p1'))).toEqual(['first', 'second']);
+    expect(manager.view('p1').queue).toEqual([]);
+  }, 20_000);
+
+  it('copies only earlier skill messages as typed and keeps the original reachable without a list', async () => {
+    const { manager, store, directory } = harness(undefined, { SCRIPTED_AGENT_FORK: '1', SCRIPTED_AGENT_SKILLS: '1', SCRIPTED_AGENT_LIST_FAILS: '1' });
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    const source = store.state('p1')!.acpSessionId;
+    for (const [operationId, text] of [['a', 'First this, then $simplify two'], ['b', 'Replace me'], ['c', 'Later, $simplify two']]) {
+      manager.send('p1', { operationId, text });
+      await expect.poll(() => manager.view('p1').status).toBe('idle');
+    }
+    await manager.editMessage('p1', manager.view('p1').generation, 'user:b', 'New plan');
+    await expect.poll(() => manager.view('p1').status).toBe('idle');
+    expect(userTexts(manager.view('p1'))).toEqual(['First this, then $simplify two', 'New plan']);
+    expect(await manager.conversations('p1')).toEqual([{ sessionId: source, title: 'Original before edit' }]);
+  }, 20_000);
+
+  it('keeps the source usable after a rejected fork and refuses edits during a turn', async () => {
+    const { manager, store, directory } = harness(undefined, { SCRIPTED_AGENT_FORK: 'reject' });
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    const view = () => manager.view('p1');
+    const edit = () => manager.editMessage('p1', view().generation, 'user:b', 'replacement');
+    for (const text of ['a', 'b']) {
+      manager.send('p1', { operationId: text, text });
+      await expect.poll(() => view().status).toBe('idle');
+    }
+    const before = view().transcript;
+    await expect(edit()).rejects.toMatchObject({ code: 'CHAT_FORK_FAILED' });
+    expect(view().transcript).toEqual(before);
+    manager.send('p1', { operationId: 'slow', text: 'slow' });
+    await expect(edit()).rejects.toMatchObject({ code: 'CHAT_EDIT_BUSY' });
+    await manager.cancel('p1');
+    await expect.poll(() => view().status).toBe('idle');
+    expect(userTexts(view())).toEqual(['a', 'b', 'slow']);
+  }, 15_000);
 });
 
 describe('past conversations: most recent, the picker and /resume (D-282)', () => {

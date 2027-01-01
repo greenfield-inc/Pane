@@ -75,7 +75,7 @@ const NOW = Date.parse('2026-12-03T10:24:00Z');
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 const clock = (at: number) => new Date(at).toISOString().slice(11, 16);
 
-interface Asked { id: string; title: string; ui?: NotifyItem['ui']; choices?: { label: string; recommended?: boolean }[]; from?: string }
+interface Asked { id: string; title: string; version?: number; ui?: NotifyItem['ui']; choices?: { label: string; recommended?: boolean }[]; from?: string }
 
 /** One computer with `working` Panes at work, `ready` ones finished and unseen, and what it asks. */
 function computer(key: string, { working, ready, asked, name = (index: number) => `pane-${index}`, offlineSince }: { working: number; ready: number; asked: Asked[]; name?(index: number): string; offlineSince?: number }): MachineFeed {
@@ -110,6 +110,12 @@ const everyKind: Asked[] = [
 const samples = [cutForWatch(build(computer('devbox', { working: 8, ready: 2, asked: everyKind }))), cutForWatch(build(computer('devbox', { working: 1, ready: 0, asked: [], offlineSince: NOW - 44 * 60_000 })))];
 
 describe('the watch reads the snapshot the phone builds', () => {
+  it('delivers the revision of a revised free-text prompt to the watch', () => {
+    const asked: Asked[] = [{ id: 'q', title: 'Colour?', ui: 'ask', version: 2 }];
+    const snapshot = cutForWatch(build(computer('devbox', { working: 0, ready: 0, asked })));
+    expect(snapshot.waiting).toMatchObject([{ reply: true, revision: 2 }]);
+  });
+
   it('accepts the version the phone writes', () => {
     expect(reader).toContain(`static let supportedVersion = ${WIDGET_SNAPSHOT_VERSION}`);
   });
@@ -276,7 +282,7 @@ describe('a tap in the watch app', () => {
   });
 
   it('says what it is doing before anything is sent', () => {
-    const send = app.slice(app.indexOf('func send(_ value: String, to id: String)'));
+    const send = app.slice(app.indexOf('func send('));
     expect(send.indexOf('say(')).toBeGreaterThan(0);
     expect(send.indexOf('say(')).toBeLessThan(send.indexOf('Task {'));
   });

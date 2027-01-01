@@ -594,14 +594,21 @@ export function useMissionControlTerminal({
       void window.electronAPI.invoke('terminal:ack', panelId, bytes, VIEWER_ID).catch(() => {});
     });
 
+    let outputFrame: number | undefined;
+    const scheduleOutputLayout = () => {
+      if (outputFrame !== undefined || disposed) return;
+      outputFrame = requestAnimationFrame(() => {
+        outputFrame = undefined;
+        if (!pinnedByUser) scrollToLastContent(terminal);
+        syncOverflow();
+      });
+    };
+
     const writeLiveOutput = (output: string) => {
       terminal.write(output, () => {
         if (disposed) return;
         acknowledger.acknowledge(output);
-        // Follow new output, but never yank the view away from someone who
-        // scrolled up to read.
-        if (!pinnedByUser) scrollToLastContent(terminal);
-        syncOverflow();
+        scheduleOutputLayout();
       });
     };
 
@@ -640,11 +647,7 @@ export function useMissionControlTerminal({
         hydrated = true;
         const queued = pendingOutput.splice(0, pendingOutput.length);
         for (const chunk of queued) writeLiveOutput(chunk);
-        terminal.write('', () => {
-          if (disposed) return;
-          scrollToLastContent(terminal);
-          syncOverflow();
-        });
+        terminal.write('', scheduleOutputLayout);
         await window.electronAPI.invoke('terminal:setVisibility', panelId, true, VIEWER_ID);
         if (disposed) return;
         setError(null);
@@ -705,6 +708,7 @@ export function useMissionControlTerminal({
 
     return () => {
       disposed = true;
+      if (outputFrame !== undefined) cancelAnimationFrame(outputFrame);
       acknowledger.dispose();
       syncOverflowRef.current = () => {};
       window.clearInterval(visibilityTimer);

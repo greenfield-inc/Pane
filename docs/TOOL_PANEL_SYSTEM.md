@@ -43,6 +43,15 @@ The tool panel system consists of several key components:
   Claude Code or Codex) or `command` (any other launch command)
 - Cmd-click on macOS or Ctrl-click on Windows/Linux opens `pane://open?pane=<pane-id>&panel=<panel-id>` links in terminal output inside Pane. The panel parameter is optional. A `pane://new?…` start link in terminal output shows the same confirmation as one opened from outside Pane.
 
+### Closing a terminal tab
+
+The close button and the **Close active tab** shortcut ask before stopping a running program, including
+a background job or an agent waiting for input. Pane also asks when it can’t check what’s running.
+Cancel has focus when the dialog opens. When Pane can verify the shell is idle, the tab closes immediately.
+
+To skip the question, turn off **Settings > Terminal > Confirm before closing a busy terminal**.
+This preference applies only to interactive tab closes. Automation and archiving keep their own rules.
+
 ### Run a command and get its result
 
 `runpane run [--wait] -- <command>` opens a terminal tab whose program is the command itself, and records how it
@@ -120,6 +129,17 @@ Each panel type has specific capabilities defined in `PANEL_CAPABILITIES`:
 - **canConsume**: Events this panel listens to
 
 Example: Diff panels are singleton + permanent + worktree-only, consuming `files:changed` and `terminal:command_executed` events to auto-refresh.
+
+### Claude Code terminal tabs
+
+In **Add Tool (+)**, choose **Claude Code in Terminal** (or **Claude Code**
+when chat tabs are off). The tab shows **Claude Code** until Claude sends
+a conversation title through the terminal (OSC 0 or 2).
+The tab and `runpane panels list` then follow that title.
+
+To keep a name, right-click the tab and choose **Rename tab…**. A saved
+command name or a title supplied with `runpane panels create --title` also
+stays in place.
 
 ### Named custom commands
 

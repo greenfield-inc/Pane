@@ -12,6 +12,8 @@ import type { SessionInstructionMode } from '../shared/types/sessionProfile';
 import type { CustomCommandResume } from '../shared/types/customCommandResume';
 
 export type UiAssociationFixture = {
+  name?: string;
+  machine?: OrchestrationSessionOverview['panes'][number]['machine'];
   paneId: string;
   panelIds: string[];
   attachedAt: string;
@@ -97,6 +99,7 @@ export type SessionFixtureOptions = {
   tailnetMachines?: TailnetMachineList;
   notifySnapshot?: NotifySnapshot;
   initialPanels?: JsonObject[];
+  launchChat?: { paneId: string; panelId: string };
   initialLayout?: JsonObject;
   /** Machines for All machines (T-45): the other machines, their reads, and this computer's name. */
   machines?: Pick<NonNullable<Parameters<typeof installElectronApiMock>[1]>, 'initialPreferences' | 'machineConnections' | 'workspaceAccess' | 'platform' | 'machineRunAnswers'>;
@@ -200,6 +203,7 @@ export async function installSessionsFixture(
     tailnetMachines: fixtureOptions.tailnetMachines,
     notifySnapshot: fixtureOptions.notifySnapshot,
     initialPanels: fixtureOptions.initialPanels,
+    launchChat: fixtureOptions.launchChat,
     initialLayout: fixtureOptions.initialLayout,
     machineConnections: fixtureOptions.machineConnections,
     computers: fixtureOptions.computers,
@@ -386,8 +390,8 @@ export async function installSessionsFixture(
         // As main does (T-63): a named profile, else Claude or Codex on its own; other agents start directly.
         if (input.agentProfile) record.agentProfile = { ref: input.agentProfile, hash: 'fixture' };
         else if (record.agent === 'claude' || record.agent === 'codex') record.agentProfile = { ref: `pane/${record.agent}`, hash: 'fixture' };
+        // The desktop selects separately, once it knows the person still wants the new row.
         sessions = [...sessions, record];
-        selectedSessionId = id;
         persistState();
         changed();
         return success(view(record));
@@ -508,7 +512,9 @@ export async function installSessionsFixture(
         }
         return success(clone(record));
       },
-      detach: async (selector: Selector, paneId?: string) => {
+      detach: async (selector: Selector, target?: string | { paneId: string }) => {
+        // oxlint-disable-next-line anti-slop/no-runtime-typeof -- The mock accepts both typed detach targets.
+        const paneId = typeof target === 'string' ? target : target?.paneId;
         rejectPendingMembership();
         const record = find(selector);
         record.associations = paneId

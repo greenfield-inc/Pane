@@ -1,3 +1,5 @@
+import type { ProjectDirectory } from '../../../../shared/types/projectDirectory';
+import { quoteShellWord } from './shellWord';
 import type { RunpaneResolvedTool } from '../../../../shared/types/runpaneOrchestration';
 import { agentConfig, agentTerminalCommand } from '../../../../shared/agents';
 
@@ -12,13 +14,16 @@ import { agentConfig, agentTerminalCommand } from '../../../../shared/agents';
  * launch prompt argument and keeps `claudeResumeBase` able to parse the command.
  */
 export function claudeSessionFolderSettings(folder: string) {
-  const rulePath = `/${folder.replace(/\/+$/u, '')}/**`;
-  return {
-    permissions: {
-      additionalDirectories: [folder],
-      deny: [`Edit(${rulePath})`],
-    },
-  };
+  return claudeFolderSettings([{ path: folder, editable: false }]);
+}
+
+export function claudeFolderSettings(folders: readonly ProjectDirectory[]) {
+  const deny = folders.filter(folder => !folder.editable).map(folder => {
+    const absolute = folder.path.replace(/^([A-Za-z]):[\\/]/, (_, drive: string) => '/' + drive.toLowerCase() + '/')
+      .replaceAll('\\', '/').replace(/\/+$/u, '');
+    return 'Edit(/' + absolute + '/**)';
+  });
+  return { permissions: { additionalDirectories: folders.map(folder => folder.path), deny } };
 }
 
 /** Whether a `--settings` value is exactly the Session folder access Pane gave a Claude terminal for `folder`. */
@@ -45,4 +50,36 @@ export function withSessionFolderAccess(
   }
   const quoted = `'${JSON.stringify(claudeSessionFolderSettings(folder)).replace(/'/gu, `'\\''`)}'`;
   return { ...tool, command: `${tool.command} --settings ${quoted}` };
+}
+
+/** Inject flags only into Pane's own commands. Other launchers can read PANE_EXTRA_DIRECTORIES. */
+export function terminalFolderAccess(
+  agent: RunpaneResolvedTool['agent'], initial: string, command: string, folders: readonly ProjectDirectory[],
+  shell: string | undefined, wsl: boolean, sessionFolder?: string,
+) {
+  if (!folders.length) return { command };
+  const config = agent && agentConfig(agent);
+  const preset = agent && agentTerminalCommand(agent);
+  const worker = sessionFolder && preset && withSessionFolderAccess({ agent, title: '', command: preset }, sessionFolder).command;
+  if (!config || (initial !== preset && initial !== worker && initial !== config.executables[0])) {
+    return { command, warning: 'This launcher controls folder access. Pane shares paths through PANE_EXTRA_DIRECTORIES.' };
+  }
+  const args: string[] = [];
+  if (config.chat?.adapter?.sessionFolderSettingsMeta) {
+    const settings = claudeFolderSettings(folders);
+    if (!wsl) return { command, settings };
+    args.push('--settings', quoteShellWord(JSON.stringify(settings), 'bash')!);
+  } else if (config.terminal.editableDirectoryFlag) {
+    for (const folder of folders) {
+      if (!folder.editable) continue;
+      const word = quoteShellWord(folder.path, wsl ? 'bash' : shell);
+      if (!word) return { command, warning: 'This shell cannot quote the extra folder "' + folder.path + '". Open the tab in another shell.' };
+      args.push(config.terminal.editableDirectoryFlag, word);
+    }
+  } else {
+    return { command };
+  }
+  // Before any positional prompt or resume subcommand.
+  const end = config.executables[0].length;
+  return { command: args.length ? command.slice(0, end) + ' ' + args.join(' ') + command.slice(end) : command };
 }

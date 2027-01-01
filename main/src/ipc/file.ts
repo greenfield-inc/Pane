@@ -17,6 +17,8 @@ import { GIT_IDENTITY_MISSING, type GitIdentityScope } from '../../../shared/typ
 import { revealInFileManager } from '../utils/revealInFileManager';
 import { paneErrorText, PaneError } from '../../../shared/paneError';
 import type { TextReadRequest, TextReadResult, TextWriteRequest, TextWriteResult } from '../../../shared/types/textFile';
+import { probe, readInside } from '../services/pageAssets/safeRead';
+import { DOCUMENT_BYTES_LIMIT } from '../../../shared/utils/documentFile';
 import { FileVersions } from '../database/fileVersions';
 import { TextFiles } from '../services/textFiles/textFiles';
 
@@ -81,6 +83,8 @@ interface FileSearchRequest {
   projectId?: number;
   pattern: string;
   limit?: number;
+  sidebar?: boolean;
+  fresh?: boolean;
 }
 
 const describeFailure = (cause: unknown) => (cause instanceof PaneError ? paneErrorText(cause) : cause instanceof Error ? cause.message : 'Unknown error');
@@ -93,6 +97,7 @@ const COMMIT_HASH = /^[0-9a-f]{4,64}$/i;
 const DAEMON_FILE_CHANNELS = [
   'file:read',
   'file:read-binary',
+  'file:download',
   'file:exists',
   'file:write',
   'file:close-kept',
@@ -116,6 +121,18 @@ const DAEMON_FILE_CHANNELS = [
   'git:execute-project',
   'file:resolveAbsolutePath',
 ] as const;
+
+// Resolve the nearest existing ancestor even when several folders are missing.
+async function resolveProjectPath(file: string): Promise<string> {
+  try {
+    await fs.lstat(file);
+  } catch (error) {
+    const parent = path.dirname(file);
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT') || parent === file) throw error;
+    return path.join(await resolveProjectPath(parent), path.basename(file));
+  }
+  return fs.realpath(file);
+}
 
 export function registerFileHandlers(
   ipcMain: IpcMain,
@@ -213,6 +230,20 @@ export function registerFileHandlers(
       console.error('Error reading file:', error);
       return { success: false, error: describeFailure(error) };
     }
+  });
+
+  // Downloads cross the daemon connection in one bounded reply, including for an empty file.
+  commandRegistry.register('file:download', async ({ sessionId, filePath }: FileReadRequest) => {
+    try {
+      const { basePath, fullPath } = await resolveWorktreePath(sessionId, filePath);
+      const root = await fs.realpath(basePath);
+      const read = await readInside(await probe(fullPath, root), root, DOCUMENT_BYTES_LIMIT);
+      if ('bytes' in read) return { data: read.bytes.toString('base64') };
+      if (read.refused === 'too-large') return { tooLarge: true };
+    } catch {
+      // Invalid paths and files that disappeared during the read have the same recovery.
+    }
+    throw new PaneError('ERR_FILE_DOWNLOAD', 'Pane could not read this file.', 'Check that the file is still in the worktree and try again.');
   });
 
   // Read a file as binary (base64-encoded) — used for image/PDF preview
@@ -636,7 +667,8 @@ export function registerFileHandlers(
           .filter(entry => entry.name !== '.git') // Exclude .git directory only
           .map(async (entry) => {
             const fullPath = path.join(targetPath, entry.name);
-            const relativePath = pathResolver.relative(basePath, fullPath);
+            // Tree item IDs must agree with file:search paths on Windows too.
+            const relativePath = keptUnder(pathResolver.relative(basePath, fullPath));
 
             try {
               const stats = await fs.stat(fullPath);
@@ -743,7 +775,7 @@ export function registerFileHandlers(
       await fs.rename(fullPath, newFullPath);
       const parentRelative = path.dirname(normalizedPath);
       const newPath = parentRelative === '.' ? newName : path.join(parentRelative, newName);
-      return { success: true, path: newPath };
+      return { success: true, path: keptUnder(newPath) };
     } catch (error) {
       console.error('Error renaming file:', error);
       return {
@@ -862,11 +894,13 @@ export function registerFileHandlers(
         throw new Error('Either sessionId or projectId must be provided');
       }
 
-      const pattern = request.pattern.replace(/^@/, '');
+      const pattern = request.sidebar ? request.pattern : request.pattern.replace(/^@/, '');
+      const limit = request.limit && Number.isFinite(request.limit) ? Math.min(200, Math.max(1, Math.trunc(request.limit))) : 50;
+      // Phone pull-to-refresh repeats a literal search without sending a freshness flag.
       const files = leavesFolder(pattern) ? [] : await fileSearch.search(
         { storedPath: storedDir, pathResolver, commandRunner, walk: !!request.sessionId && isOrchestrationInternalSessionId(request.sessionId) },
-        // The Files tab's search box: names that hold the text, listed fresh each time.
-        pattern, request.limit || 50, { fuzzy: false, fresh: true },
+        pattern, request.sidebar ? 100 : limit,
+        { mode: request.sidebar ? 'sidebar' : 'literal', fresh: request.fresh ?? !request.sidebar },
       );
       return { success: true, files: files.map(file => ({ ...file, name: path.posix.basename(file.path) })) };
     } catch (error) {
@@ -899,7 +933,10 @@ export function registerFileHandlers(
       }
 
       const storedPath = pathResolver.join(project.path, normalizedPath);
-      const fullPath = pathResolver.toFileSystem(storedPath);
+      const fullPath = await resolveProjectPath(pathResolver.toFileSystem(storedPath));
+      if (!await pathResolver.isWithin(pathResolver.toFileSystem(project.path), fullPath)) {
+        return { success: false, error: 'File path is outside project' };
+      }
       console.log('[file:read-project] Full path:', fullPath);
 
       // Check if file exists
@@ -945,7 +982,10 @@ export function registerFileHandlers(
       }
 
       const storedPath = pathResolver.join(project.path, normalizedPath);
-      const fullPath = pathResolver.toFileSystem(storedPath);
+      const fullPath = await resolveProjectPath(pathResolver.toFileSystem(storedPath));
+      if (!await pathResolver.isWithin(pathResolver.toFileSystem(project.path), fullPath)) {
+        return { success: false, error: 'File path is outside project' };
+      }
       console.log('[file:write-project] Full path:', fullPath);
 
       // Ensure directory exists

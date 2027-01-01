@@ -68,6 +68,7 @@ import type {
   OrchestrationSessionOverview,
   OrchestrationSessionRecord,
   OrchestrationSessionSelector,
+  RemoteDetachTarget,
   SessionActivity,
   SessionRuntimes,
   OrchestrationSessionUpdateInput,
@@ -218,6 +219,7 @@ interface ElectronAPI {
     (channel: 'notes:list', paneId: string, scope: import('../../../shared/types/notes').NoteScope): Promise<import('../../../shared/types/notes').Note[]>;
     (channel: 'notes:mutate', paneId: string, input: import('../../../shared/types/notes').NoteMutation): Promise<{ note?: import('../../../shared/types/notes').Note; exports: import('../../../shared/types/notes').NoteExportResult[] }>;
     (channel: 'panels:get-layout', sessionId: string): Promise<IPCResponse<SessionPanelLayout | null>>;
+    (channel: 'terminal:close-check', panelId: string): Promise<import('../../../shared/types/panels').TerminalCloseCheck>;
     (channel: 'panels:set-layout', sessionId: string, layout: SessionPanelLayout | null): Promise<IPCResponse<void>>;
     (channel: 'panels:emitEvent', panelId: string, eventType: PanelEventType, data: JsonValue): Promise<void>;
     (channel: 'panels:clearUnviewedContent', panelId: string): Promise<IPCResponse<void>>;
@@ -336,7 +338,7 @@ interface ElectronAPI {
     /** Reload profile (T-63): takes the profile's saved files at the agent's next start, keeping the conversation. */
     reloadProfile: (selector: OrchestrationSessionSelector, request?: import('../../../shared/types/orchestrationSession').OrchestrationSessionProfileReloadRequest) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     associate: (selector: OrchestrationSessionSelector, association: OrchestrationAssociationInput) => Promise<IPCResponse<OrchestrationSessionRecord>>;
-    detach: (selector: OrchestrationSessionSelector, paneId?: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    detach: (selector: OrchestrationSessionSelector, paneId?: string | RemoteDetachTarget) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     overview: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionOverview>>;
     /** Every open Session's live activity; absent on an older host. */
     activityList?: () => Promise<IPCResponse<SessionActivity[]>>;
@@ -573,9 +575,9 @@ interface ElectronAPI {
   // Configuration
   config: {
     get: () => Promise<IPCResponse<AppConfig>>;
-    update: (updates: UpdateConfigRequest) => Promise<IPCResponse<AppConfig>>;
+    update: (updates: UpdateConfigRequest, hostId?: string | null) => Promise<IPCResponse<AppConfig>>;
     getSessionPreferences: () => Promise<IPCResponse>;
-    updateSessionPreferences: (preferences: SessionCreationPreferences) => Promise<IPCResponse>;
+    updateSessionPreferences: (preferences: SessionCreationPreferences, hostId?: string | null) => Promise<IPCResponse>;
     getMonospaceFonts: () => Promise<IPCResponse>;
     chooseApnsKey: () => Promise<IPCResponse<{ privateKey: string; keyId: string | null } | null>>;
     checkDeepgramKey: (key: string) => Promise<VoiceKeyCheck>;
@@ -611,6 +613,7 @@ interface ElectronAPI {
     setGlassesOrigin: (update: { origin: string; allowed: boolean }) => Promise<IPCResponse<GlassesAccessState>>;
     saveTailnetMachine: (input: { name: string; password?: string }) => Promise<IPCResponse<RemotePaneConnectionProfile>>;
     runCheckFix: (checkId: number, stage: RemoteConnectionCheckStage) => Promise<IPCResponse<RemotePaneConnectionState>>;
+    dismissCheck: (checkId: number) => Promise<IPCResponse<void>>;
     /** Stops a switch to `computerId` still checking that machine; the window stays where it is. */
     cancelSwitch: (computerId: string) => Promise<IPCResponse<{ cancelled: boolean; outcome?: 'cancelled' | 'committed' | 'nothing' }>>;
     onSetupProgress: (callback: (progress: RemoteHostSetupProgress) => void) => () => void;
@@ -709,6 +712,8 @@ interface ElectronAPI {
     onSessionsLoaded: (callback: (sessions: Session[]) => void) => () => void;
     onSessionOutput: (callback: (output: SessionOutput) => void) => () => void;
     onSessionLog: (callback: (data: { sessionId: string; entry: LogEntry }) => void) => () => void;
+    /** `replace`: these entries are the whole history now, so drop the ones shown before. */
+    onSessionLogBatch?: (callback: (data: { sessionId: string; entries: LogEntry[]; replace?: boolean }) => void) => () => void;
     onSessionLogsCleared: (callback: (data: { sessionId: string }) => void) => () => void;
     onSessionOutputAvailable: (callback: (info: { sessionId: string; hasNewOutput: boolean }) => void) => () => void;
     onOrchestrationSessionsChanged?: (callback: (change: { sessionId: string; kind: string; selectionChanged?: boolean }) => void) => () => void;
@@ -794,7 +799,7 @@ interface ElectronAPI {
   // Panel operations
   panels: {
     getSessionPanels: (sessionId: string) => Promise<IPCResponse<ToolPanel[]>>;
-    createPanel: (sessionId: string, type: string, name: string, config?: CreatePanelRequest['initialState']) => Promise<IPCResponse<ToolPanel>>;
+    createPanel: (sessionId: string, type: string, name: string, config?: CreatePanelRequest['initialState'], metadata?: CreatePanelRequest['metadata']) => Promise<IPCResponse<ToolPanel>>;
     deletePanel: (panelId: string) => Promise<IPCResponse>;
     renamePanel: (panelId: string, name: string) => Promise<IPCResponse>;
     setActivePanel: (sessionId: string, panelId: string) => Promise<IPCResponse>;

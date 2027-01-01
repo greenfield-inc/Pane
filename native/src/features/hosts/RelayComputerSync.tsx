@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 
 import { fetchNewRelayProfiles, isRelayProfile } from '@shared/remoteClient';
 
+import { isPersonalProfile } from '@/auth/access';
 import { useHostsStore } from '@/auth/hostsStore';
 import { useDaemon } from '@/daemon';
 
@@ -14,9 +15,11 @@ export function RelayComputerSync() {
   const addHosts = useHostsStore(state => state.addMany);
   const connected = connection.status === 'connected';
   useEffect(() => {
-    if (!connected || !isRelayProfile(profile)) return;
+    // A shared link only adds the group accepted at pairing.
+    if (!connected || !isRelayProfile(profile) || !isPersonalProfile(profile)) return;
     let cancelled = false;
-    void fetchNewRelayProfiles(client, profile, useHostsStore.getState().profiles)
+    const known = useHostsStore.getState().profiles.filter(isPersonalProfile);
+    void fetchNewRelayProfiles(client, profile, known)
       .then(added => { if (!cancelled && added.length) return addHosts(added); })
       .catch((error: unknown) => console.info('[relay] could not refresh your computers', error));
     return () => { cancelled = true; };

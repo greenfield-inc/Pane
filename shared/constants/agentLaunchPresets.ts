@@ -25,6 +25,10 @@ export function agentPresetsForPlatform(platform: string): readonly AgentLaunchP
   return AGENT_LAUNCH_PRESETS.filter(preset => isAgentSupportedOnPlatform(preset.id, platform));
 }
 
+export function firstRunAgentPresets(platform: string): readonly AgentLaunchPreset[] {
+  return agentPresetsForPlatform(platform).filter(({ id }) => configuredAgent(id).onboarding !== false);
+}
+
 export function isAgentSupportedOnPlatform(agent: AgentLaunchPresetId, platform: string): boolean {
   const normalizedPlatform = platform === 'macos'
     ? 'darwin'

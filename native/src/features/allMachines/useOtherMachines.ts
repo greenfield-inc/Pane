@@ -6,6 +6,7 @@ import { isReadOnlyProfile } from '@/auth/access';
 import { queryClient } from '@/daemon';
 import { readChannel } from '@/daemon/invoke';
 import { withMachineClient } from '@/daemon/machines';
+import { useOfflineDismissed } from '@/features/home/offlineDismissed';
 
 import type { MachineSnapshot } from './allMachinesList';
 import { machineSnapshotFrom } from './machineSnapshotRead';
@@ -59,5 +60,7 @@ export function useOtherMachines(profiles: readonly RemotePaneConnectionProfile[
  * `machineSnapshotFrom` (machineSnapshotRead.ts), which holds the rules for a read that fails.
  */
 export async function readMachineSnapshot(profile: RemotePaneConnectionProfile, previous: MachineSnapshot | undefined): Promise<MachineSnapshot> {
-  return withMachineClient(profile, client => machineSnapshotFrom((channel, args) => readChannel(client, channel, args), isReadOnlyProfile(profile), previous));
+  const snapshot = await withMachineClient(profile, client => machineSnapshotFrom((channel, args) => readChannel(client, channel, args), isReadOnlyProfile(profile), previous));
+  useOfflineDismissed.getState().reached(profile.id);
+  return snapshot;
 }

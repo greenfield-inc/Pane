@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, RefreshControl, StyleSheet, View } from 'react-native';
 
 import { BOARD_STEP_LABEL, BOARD_WAITS_LABEL, boardActivity, boardDoneDetail, boardDuration, boardProgress, boardRowNote, boardTime, sessionBoard, type BoardRow, type BoardWaitsOn } from '@shared/sessionBoard';
 import { SESSION_BOARD_STEPS, type OrchestrationSessionOverview } from '@shared/types/orchestrationSession';
@@ -9,6 +9,7 @@ import { openOnce } from '@/features/app/openOnce';
 import { openSessionApproval } from '@/features/approvals/SessionApprovalsPill';
 import { sessionOpenApprovals } from '@/features/approvals/sessionApprovals';
 import { useSessionTodoScope } from '@/features/approvals/useSessionTodoScope';
+import { ScrollView } from '@/features/layout/scrollBar';
 import { useOpenLink } from '@/features/links/LinkPane';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { useTheme, withAlpha } from '@/theme';

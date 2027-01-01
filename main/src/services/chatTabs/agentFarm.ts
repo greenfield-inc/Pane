@@ -20,8 +20,8 @@ const execFileAsync = promisify(execFile);
 
 /** Agent Farm's `run --print-acp` output (CONFIGURATION.md, "ACP sessions"), the fields Pane uses. */
 const printedLaunch = boundary.object({
-  /** A configured agent whose chat runs through Pane's bundled adapter. */
-  harness: boundary.refine(boundary.string, id => !!agentConfig(id)?.chat?.adapter, 'expected an agent Pane runs through its bundled adapter'),
+  /** A configured chat agent (either through Pane's bundled adapter or directly in native ACP mode). */
+  harness: boundary.refine(boundary.string, id => !!agentConfig(id)?.chat, 'expected an agent with ACP chat support'),
   argv: boundary.refine(boundary.array(boundary.string), argv => argv.length > 0, 'expected a command'),
   cwd: boundary.string,
   env: boundary.record(boundary.string),
@@ -101,10 +101,17 @@ function takeInstructions(launch: ResolvedLaunch): string {
 function plainPermissions(launch: ResolvedLaunch, harness: ChatAgent, fullAccess: boolean): void {
   delete launch.mode;
   delete launch.command.env[CODEX_INITIAL_MODE_ENV];
-  if (!fullAccess) return;
-  const chat = agentConfig(harness)?.chat;
+  const config = agentConfig(harness);
+  const chat = config?.chat;
+  if (!fullAccess) {
+    if (chat?.fullAccess?.args && config?.terminal.fullAccessArgs.length) {
+      const strip = new Set<string>(config.terminal.fullAccessArgs);
+      launch.command.args = launch.command.args.filter(arg => !strip.has(arg));
+    }
+    return;
+  }
   if (chat?.fullAccess?.mode) launch.mode = chat.fullAccess.mode;
-  else launch.approveOnce = true;
+  else if (!chat?.fullAccess?.args) launch.approveOnce = true;
 }
 
 /**
@@ -178,14 +185,15 @@ export class AgentFarmProfiles implements ChatProfileResolver {
    * or a Session that started through Agent Farm (D-510).
    */
   async print(profile: string, args: Record<string, string>, agent: ChatAgent, cwd: string, env: ChatAgentEnv, parent?: string, snapshot?: string, bundledOnly = this.options.profilesOn()): Promise<PrintedAcpLaunch> {
-    const adapter = await this.options.adapter(agent);
+    const hasBundledAdapter = !!agentConfig(agent)?.chat?.adapter;
+    const adapter = hasBundledAdapter ? await this.options.adapter(agent) : undefined;
     // Profiles on (or a Session that started through Agent Farm): Pane's bundled copy only. Off: the
     // person's own agent-farm when one is on PATH, otherwise the bundled copy, as before T-63.
     const profilesOn = bundledOnly;
     if (parent && !profilesOn) {
       throw new PaneError('CHAT_PROFILE_PARENT_OFF', `Profiles is off on this computer, so Pane can't start ${profile} as a linked agent of ${parent}. Nothing was run.`, 'Turn on Profiles in Settings > Advanced > Experimental, then press Retry.');
     }
-    const argv = ['run', profile, '--print-acp', '--acp-adapter', adapter, ...Object.entries(args).flatMap(([key, value]) => ['--arg', `${key}=${value}`]), ...(parent ? ['--parent', parent] : []), ...(profilesOn && snapshot ? ['--snapshot', snapshot] : [])];
+    const argv = ['run', profile, '--print-acp', ...(adapter ? ['--acp-adapter', adapter] : []), ...Object.entries(args).flatMap(([key, value]) => ['--arg', `${key}=${value}`]), ...(parent ? ['--parent', parent] : []), ...(profilesOn && snapshot ? ['--snapshot', snapshot] : [])];
     const cli = profilesOn ? undefined : this.options.executable();
     const bundled = cli ? undefined : await this.options.bundled(argv, cwd, env);
     if (!cli && !bundled) {
@@ -229,6 +237,7 @@ export class AgentFarmProfiles implements ChatProfileResolver {
     // Only now is it known which harness and CLI this launch runs, and where.
     await this.options.checkCli(decoded.harness, { cwd: decoded.cwd, env: launchEnv });
     const launch: ResolvedLaunch = { command: { executable, args: rest, cwd: decoded.cwd, env: launchEnv } };
+    if (!agentConfig(decoded.harness)?.chat?.adapter) launch.ownCli = true;
     if (decoded.session._meta) launch.meta = decoded.session._meta;
     if (decoded.mode) launch.mode = decoded.mode;
     return { harness: decoded.harness, launch };

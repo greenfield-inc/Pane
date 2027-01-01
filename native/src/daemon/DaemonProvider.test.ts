@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
+import { useOfflineDismissed } from '@/features/home/offlineDismissed';
 import { miniReact } from '@/testing/miniReact';
 
 /** The connection, turned by hand. */
@@ -16,6 +17,7 @@ const host = vi.hoisted(() => {
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
 vi.mock('react-native', () => ({ AppState: { addEventListener: () => ({ remove: () => undefined }) } }));
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => host.queryClient }));
+vi.mock('@/auth/secureStore', () => ({ secureStore: { getItem: async () => null, setItem: async () => undefined } }));
 vi.mock('./createClient', () => ({
   createDaemonClient: () => ({
     getState: () => ({ status: 'local' }),
@@ -64,4 +66,17 @@ it('vouches for no list before the live connection opens, nor from a drop until 
   // Lost again before it settled.
   turnsTo('reconnecting');
   expect(listsSince()).toBe(Infinity);
+});
+
+it('ends a dismissed offline note once the computer connects, not while it tries', async () => {
+  // SAFETY: the provider reads only these fields.
+  const profile = { id: 'laptop', baseUrl: 'http://laptop.test', token: 't' } as RemotePaneConnectionProfile;
+  miniReact.render(miniReact.create(), () => DaemonProvider({ profile, children: null }));
+  useOfflineDismissed.getState().dismiss(['laptop']);
+  host.turns({ status: 'connecting' });
+  host.turns({ status: 'reconnecting' });
+  await Promise.resolve();
+  expect(useOfflineDismissed.getState().ids).toEqual(['laptop']);
+  host.turns({ status: 'connected' });
+  await vi.waitFor(() => expect(useOfflineDismissed.getState().ids).toEqual([]));
 });

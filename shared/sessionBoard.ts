@@ -19,6 +19,7 @@ export interface BoardRow {
   waitsOn: BoardWaitsOn;
   /** Epoch ms when it began waiting on them; absent when that moment is no longer on record. */
   since?: number;
+  progress?: string;
   /** Why it is stuck. */
   reason?: string;
   pr?: { number: number; checks?: OrchestrationPrChecks };
@@ -135,7 +136,7 @@ function outcomeOf(item: StatusItem | undefined, pane: OrchestrationPaneOverview
   if (pr?.state === 'merged') return { outcome: 'merged', at: timeOf(pr.endedAt) };
   if (pane?.missing) return { outcome: 'removed' };
   if (pane?.archived) return { outcome: 'archived' };
-  const working = pane?.panels.some(panel => panel.state === 'working') === true;
+  const working = pane?.panels.some(panel => panel.progress || panel.state === 'working') === true;
   if (pr?.state === 'closed' && !working) return { outcome: 'closed', at: timeOf(pr.endedAt) };
   if (pane?.report?.state === 'done' && !pr && !workedSince(pane, pane.report.reportedAt, activity)) return { outcome: 'done', at: timeOf(pane.report.reportedAt) };
   if (item?.state === 'done' && !working) return { outcome: 'done', detail: item.next };
@@ -159,6 +160,8 @@ function rowOf({ item, pane, pr, key, name, activity, approvals }: RowFacts): Bo
     step: furthest(item?.step, open ? (open.checks === 'passed' ? 'review' : 'test') : 'build', open !== undefined),
     ...(pane ? waitOf(pane, open, activity, approvals) : itemWait(item)),
   };
+  const progress = pane?.panels.flatMap(panel => panel.progress ? [panel.progress] : []);
+  if (progress?.length) row.progress = progress.join(' · ');
   if (open) row.pr = { number: open.number, ...(open.checks && { checks: open.checks }) };
   if (pane?.machine) {
     const note = pane.machine.state === 'unreachable' ? 'unreachable' : pane.machine.state === 'older-pane' ? 'needs a Pane update' : undefined;
@@ -191,7 +194,7 @@ function waitOf(pane: OrchestrationPaneOverview, pr: PullRequest | undefined, ac
   }
   const blocked = pane.panels.find(panel => panel.state === 'blocked');
   if (blocked) return { waitsOn: 'stuck', since: stateSince(blocked.panelId, 'blocked', activity), opens: { paneId: pane.paneId, panelId: blocked.panelId }, reason: 'The agent is waiting at a prompt in its tab.' };
-  const working = pane.panels.filter(panel => panel.state === 'working');
+  const working = pane.panels.filter(panel => panel.progress || panel.state === 'working');
   if (working.length > 0) {
     const starts = working.map(panel => stateSince(panel.panelId, 'working', activity)).filter(at => at !== undefined);
     return { waitsOn: 'agent', since: starts.length > 0 ? Math.min(...starts) : undefined };
@@ -218,6 +221,7 @@ function itemWait(item: StatusItem | undefined): Wait {
  */
 function workedSince(pane: OrchestrationPaneOverview, reportedAt: string, activity: readonly OrchestrationActivity[]): boolean {
   return pane.panels.some(panel => {
+    if (panel.progress && panel.panelId === pane.report?.panelId) return true;
     const own = activity.filter(entry => entry.panelId === panel.panelId && entry.kind !== 'report');
     if (own.length === 0) return panel.state === 'working' && (pane.machine !== undefined || panel.panelId !== pane.report?.panelId);
     const after = own.filter(entry => entry.at > reportedAt);
@@ -355,8 +359,9 @@ export const BOARD_WAITS_LABEL = {
 /** The line under a piece's name: "#812", "#815 · checks failed", "No PR yet", with its machine. */
 export function boardRowNote(row: BoardRow): string {
   const pr = row.pr ? `#${row.pr.number}${row.pr.checks === 'failed' ? ' · checks failed' : ''}` : 'No PR yet';
-  if (!row.machine) return pr;
-  return `${pr} · on ${row.machine.label}${row.machine.note ? `, ${row.machine.note}` : ''}`;
+  const note = row.progress ? `${row.progress} · ${pr}` : pr;
+  if (!row.machine) return note;
+  return `${note} · on ${row.machine.label}${row.machine.note ? `, ${row.machine.note}` : ''}`;
 }
 
 /** "Live, 1 of 7 done". */

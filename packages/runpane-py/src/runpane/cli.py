@@ -30,6 +30,7 @@ from .pane_intro import pane_intro, render_pane_intro
 from .local_control import (
     has_cadence_value_flag,
     run_agents_doctor,
+    run_agents_status,
     run_lock_acquire,
     run_lock_list,
     run_lock_release,
@@ -82,7 +83,7 @@ from .local_control import (
     run_pr_watch_command,
     run_workspace_state,
 )
-from .machine import run_machine_cleanup, run_machine_health
+from .machine import run_machine_cleanup, run_machine_health, run_saved_machine
 from .notify import RunpaneError, run_notify
 from .todos_feature import is_todo_command, todos_disabled_error, todos_on, without_todo_lines
 from .pairing_link import run_link
@@ -124,6 +125,7 @@ COMMAND_GROUP_HELP_TOPICS = {"panes", "panels", "workspace"}
 COMMAND_GROUP_HELP_TOPICS.add("sessions")
 COMMAND_GROUP_HELP_TOPICS.add("lock")
 COMMAND_GROUP_HELP_TOPICS.add("machine")
+COMMAND_GROUP_HELP_TOPICS.add("machines")
 COMMAND_GROUP_HELP_TOPICS.add("todos")
 COMMAND_GROUP_HELP_TOPICS.add("messages")
 COMMAND_GROUP_HELP_TOPICS.add("secrets")
@@ -152,13 +154,14 @@ INLINE_VALUE_FLAGS = {
     "--command",
 }
 DEFAULTS = RUNPANE_CONTRACT["defaults"]
-REPORT_STATES = ["ready", "blocked", "failed", "done"]
+REPORT_STATES = ["working", "ready", "blocked", "failed", "done"]
 NOTIFY_VALUE_FLAGS = {
     "--ui": "notify_ui",
     "--context": "notify_context",
     "--headline": "notify_headline",
     "--subhead": "notify_subhead",
     "--act-in": "report_act_in",
+    "--keep": "report_keep",
     "--choices": "notify_choices",
     "--detail": "notify_detail",
     "--detail-label": "notify_detail_label",
@@ -219,6 +222,7 @@ FLAG_OWNERS = {
     "--instructions": ("groups show",),
     "--remind-me": ("todos snooze",),
     "--todo": ("notify", "report", "agents start"),
+    "--keep": ("report",),
     "--conversation": ("panels conversation",),
     "--hook": ("panels conversation",),
     "--web": ("links create",),
@@ -302,6 +306,7 @@ class ParsedArgs:
     worktree_folder: Optional[str] = None
     open_ide_command: Optional[str] = None
     system_prompt: Optional[str] = None
+    extra_directories: Optional[str] = None
     clear: Optional[List[str]] = None
     # `--env`, repeatable: VAR=NAME for secrets exec, a JSON array of variables for repos update.
     env_args: Optional[List[str]] = None
@@ -411,6 +416,8 @@ class ParsedArgs:
     notify_subhead: Optional[str] = None
     # `report --state blocked --act-in <panel-id>`: the tab the person must act in.
     report_act_in: Optional[str] = None
+    # `report --state done --keep <reason>`: why what the tab still runs stays up.
+    report_keep: Optional[str] = None
     notify_choices: Optional[str] = None
     notify_detail: Optional[str] = None
     notify_detail_label: Optional[str] = None
@@ -451,6 +458,7 @@ class ParsedArgs:
     snooze_until: Optional[str] = None
     # runpane groups <verb>: the words after the verb (the group, then Sessions).
     group_args: List[str] = field(default_factory=list)
+    machine_args: List[str] = field(default_factory=list)
     # sessions add-trigger's (and send-later's) and groups' own options, as typed.
     group_flags: Dict[str, Any] = field(default_factory=dict)
     # todos snooze --remind-me: a reminder card for the person instead of waking the agents.
@@ -772,6 +780,8 @@ def parse_args(argv: List[str]) -> ParsedArgs:
         parsed.pairing_link = args.pop(0)
     if parsed.command.startswith("todos "):
         parsed.todo_args = take_todo_words(args)
+    if parsed.command.startswith("machines "):
+        parsed.machine_args = take_todo_words(args)
     if parsed.command.startswith("groups "):
         parsed.group_args = take_todo_words(args)
     if parsed.command == "reply" or parsed.command.startswith("messages "):
@@ -964,6 +974,8 @@ def validate_report_args(parsed: ParsedArgs) -> None:
         raise ValueError(f"runpane report requires --state <{'|'.join(REPORT_STATES)}>.")
     if parsed.summary is not None and parsed.summary_file is not None:
         raise ValueError("runpane report accepts either --summary or --summary-file, not both.")
+    if parsed.report_state == "working" and not (parsed.summary or "").strip() and not parsed.summary_file:
+        raise ValueError('runpane report --state working requires --summary "<progress line>".')
     if parsed.report_state == "blocked" and not (parsed.question or "").strip():
         raise ValueError('runpane report --state blocked requires --question "<what you need answered>".')
     if parsed.report_state != "blocked" and (parsed.notify_choices is not None or parsed.notify_questions is not None):
@@ -972,6 +984,8 @@ def validate_report_args(parsed: ParsedArgs) -> None:
         raise ValueError("runpane report takes --headline and --subhead only with --state blocked: they are the small text of its question card.")
     if parsed.report_state != "blocked" and parsed.report_act_in is not None:
         raise ValueError("runpane report takes --act-in only with --state blocked: it is the tab the person must act in to answer its question.")
+    if parsed.report_state != "done" and parsed.report_keep is not None:
+        raise ValueError("runpane report takes --keep only with --state done: it is why what this tab still runs stays up after its work.")
 
 
 def autopilot_removed_error() -> RunpaneError:
@@ -1188,7 +1202,7 @@ def parse_flags(raw_args: List[str], parsed: ParsedArgs) -> None:
                 index += 1
                 parsed.remote_setup_args.append(args[index])
         else:
-            raise ValueError(f"Unknown option for {parsed.command}: {arg}")
+            raise ValueError(f"Unknown option for {parsed.command}: {arg.partition('=')[0]}")
         index += 1
 
 
@@ -1452,7 +1466,9 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
     if flag == "--agent-farm":
         parsed.agent_farm = value
         return
-    if flag == "--mode":
+    if flag in ("--mode", "--permission-mode"):
+        if parsed.chat_mode is not None:
+            raise ValueError("Choose one permission mode with --mode or --permission-mode.")
         parsed.chat_mode = value
         return
     if flag == "--model":
@@ -1499,6 +1515,9 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
         return
     if flag == "--open-ide-command":
         parsed.open_ide_command = value
+        return
+    if flag == "--extra-directories":
+        parsed.extra_directories = value
         return
     if flag == "--system-prompt":
         parsed.system_prompt = value
@@ -1778,7 +1797,7 @@ def append_remote_arg(parsed: ParsedArgs, flag: str, value: Optional[str] = None
     raise ValueError(f'{flag} is only valid with "runpane install daemon".')
 
 
-REPO_SETTING_FLAGS = {"--build-script", "--run-script", "--archive-script", "--worktree-folder", "--open-ide-command", "--system-prompt"}
+REPO_SETTING_FLAGS = {"--build-script", "--run-script", "--archive-script", "--worktree-folder", "--open-ide-command", "--system-prompt", "--extra-directories"}
 
 
 def set_notify_took_as(parsed: ParsedArgs, value: str) -> None:
@@ -1998,6 +2017,12 @@ def help_text(topic: Optional[str], todos: bool = True) -> str:
         raise todos_disabled_error()
     help_topics = RUNPANE_CONTRACT["help"]["pip"]
     lines = [*help_topics.get(topic or "default", help_topics["default"]), *help_notes(topic)]
+    if topic in ("report", "reply"):
+        lines.extend([
+            "",
+            "If your runpane report answers a pending message from your orchestrator, reply with one line.",
+            'Use its message id, for example `runpane reply M-12 "Done; see my report."`',
+        ])
     return "\n".join(lines if todos else without_todo_lines(lines))
 
 
@@ -2062,6 +2087,8 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "lock acquire": lambda parsed, context: run_lock_acquire(parsed),
     "lock release": lambda parsed, context: run_lock_release(parsed),
     "lock list": lambda parsed, context: run_lock_list(parsed),
+    "machines save": lambda parsed, context: run_saved_machine(parsed),
+    "machines forget": lambda parsed, context: run_saved_machine(parsed),
     "machine health": lambda parsed, context: run_machine_health(parsed),
     "machine cleanup": lambda parsed, context: run_machine_cleanup(parsed),
     "todos create": lambda parsed, context: run_todos(parsed),
@@ -2119,6 +2146,7 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "devices usage": lambda parsed, context: run_unsupported_contract(parsed, context),
     "devices free": lambda parsed, context: run_unsupported_contract(parsed, context),
     "browser open": lambda parsed, context: run_unsupported_contract(parsed, context),
+    "browser signed-in": lambda parsed, context: run_unsupported_contract(parsed, context),
     "browser tabs": lambda parsed, context: run_unsupported_contract(parsed, context),
     "browser close": lambda parsed, context: run_unsupported_contract(parsed, context),
     "browser snapshot": lambda parsed, context: run_unsupported_contract(parsed, context),
@@ -2196,7 +2224,7 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "docs search": lambda parsed, context: run_unsupported_contract(parsed, context),
     "docs read": lambda parsed, context: run_unsupported_contract(parsed, context),
     "agents start": lambda parsed, context: run_unsupported_contract(parsed, context),
-    "agents status": lambda parsed, context: run_unsupported_contract(parsed, context),
+    "agents status": lambda parsed, context: run_agents_status(parsed),
     "agents send": lambda parsed, context: run_unsupported_contract(parsed, context),
 }
 _contract_commands = {command["name"] for command in RUNPANE_CONTRACT["commands"]}

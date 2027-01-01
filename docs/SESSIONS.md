@@ -45,11 +45,19 @@ nothing of Agent Farm's), the launch command's profile for `agent-farm run
 (for example `greenfield/orchestrator`, which then picks the agent; a named variant must exist, and Pane asks its Agent Farm which agent a non-default variant runs, refusing an `agent` that disagrees before it saves anything). A new launch command keeps a named profile; a new agent moves the Session to that agent's plain profile. `hash` is the
 content hash of the profile's plugin when the Session took it. The profile's
 instructions go into the Session folder as `PROFILE.md` and a section of its
-`AGENTS.md`, rewritten at every start, naming the profile by Agent Farm's title
+`AGENTS.md`, above Pane's own section (a Session from an older Pane gets it moved
+there at its next start), rewritten at every start, naming the profile by Agent Farm's title
 and its ref (`Orchestrator (greenfield/orchestrator)`) and telling the agent to
-start linked agents with the exact command its Launch links list; a `PROFILE.md`
+start linked agents with the command its Launch links give (one whole command per
+link, or one command for all with `NAME` to replace, depending on the Agent Farm
+version); a `PROFILE.md`
 Pane didn't write (it marks its own on the first line) is left alone, and the
-`AGENTS.md` section alone carries the profile. Sessions created before this, Sessions that
+`AGENTS.md` section alone carries the profile. Codex reads that file whole: on its own
+it stops after 32 KiB, so Pane starts every Codex in a Session's folder with
+`project_doc_max_bytes` raised to 2,147,483,647 bytes. That replaces the value in Codex's `config.toml`, lower
+or higher; a value in the tab's own command or the chat's `CODEX_CONFIG` wins. This makes
+Codex run without its shared background server. When Pane can't raise it and the file
+is longer, Pane logs a warning. Sessions created before this, Sessions that
 keep a terminal, and Cursor, OpenCode and Pi Sessions have no `agentProfile` and
 start their agent directly, as before; so does a new Session when Pane's own
 plugin isn't installed yet. Changing a Session's agent or launch command keeps it
@@ -79,8 +87,12 @@ comes back when you leave. **Esc** (on the page or in the sidebar), **Close** or
 going anywhere from the sidebar, Home included, leaves it; opened from a
 maximized sidebar, it gives the main area back. While it is open, the covered
 view's tab, Pane and terminal shortcuts (such as **⌘W**) do nothing; the
-sidebar's and the app's keep working. A create keeps the page until it is done,
-and one you leave meanwhile finishes without moving you. Opened from Approvals,
+sidebar's and the app's keep working. A Session's create keeps the page until it
+is done, and a Pane is set up after the page closes. Either opens when it is
+ready if you are still where you left it; go anywhere else meanwhile, New
+included, and it waits in the sidebar without moving you. What Pane moves by
+itself (a Session or Pane archived elsewhere, a list still loading) leaves the
+page, its draft and its project as they are. Opened from Approvals,
 it leaves Approvals for the view and Session it was opened from, as going
 anywhere else does, and covers the whole main area.
 
@@ -310,12 +322,18 @@ device with full access can already run commands on the computer
   lead (`applied`: `snapshot-only`), so only tabs opened afterwards use it; that
   lead keeps the snapshot it started with, even across a Pane restart, and its tab
   can't be closed: to run it on the new snapshot, start a new Session. If a Reload or Switch can't save its snapshot, it changes nothing and
-  says so (`AGENT_FARM_SNAPSHOT_FAILED`, "Nothing was reloaded."). If the snapshot
-  can't be saved when the Session is created, the Session is still created
-  without one. Its activity then says "No Agent Farm snapshot", and its agents
-  read the installed plugins until Reload profile, or, for a Session whose lead
-  runs in a terminal and so has nothing to reload, until a new Session. Sessions from before snapshots
-  have none.
+  says so (`AGENT_FARM_SNAPSHOT_FAILED`, "Nothing was reloaded.").
+
+  When you create a Session in the app, it opens while Agent Farm saves the
+  snapshot. The agent waits for the copy. If saving fails, the Session shows
+  the error and keeps your first message. Choose **Restart** in chat or
+  **Retry** in a terminal to try again.
+
+  `runpane sessions create` waits for the snapshot attempt. If it fails,
+  Session activity says "No Agent Farm snapshot". Agents read the installed
+  plugins until you reload the profile. If the Session has no profile to
+  reload, start a new Session to get a snapshot. Sessions from before
+  snapshots have none.
 - When a profile's plugin changes after a Session took it, the row shows an amber
   dot and Reload profile is marked. For a Session with a snapshot, the dot means
   that some plugin in the snapshot differs from the installed copy (a worker may
@@ -414,8 +432,11 @@ defaults**, **Save behavior** immediately saves the workflow and behavior text
 for new Sessions. **Apply launch command** saves the command and resume settings
 separately.
 
-- **Standard** is the default, including for existing Sessions. It includes
-  saved context and directs the agent to Pane's full orchestration guides.
+- **Standard** is the default, including for existing Sessions. It holds every
+  approval and safety rule in a short form and directs the agent to Pane's full
+  orchestration guide before its first dispatch, approval card or cleanup. If
+  that guide failed to install, it names the entry guide's card and cleanup
+  sections instead and tells the agent not to dispatch work.
 - **Minimal** keeps a short workflow covering delegation, verification,
   reporting and [routine cleanup](#keeping-a-session-tidy).
 
@@ -426,8 +447,9 @@ Session keeps its mode until you choose another one.
 Minimal and Custom keep the Session identity, goal, ownership rules, worker
 updates, replies and approval routing. When Auto-continue is active for the
 orchestrator, Pane delivers worker updates in place of a background watch.
-These modes leave history in the Session store
-for the agent to fetch when needed. Both skip the standard requirement to
+Every mode copies only the Session's name and goal into the instructions and leaves
+the rest of the saved record in the Session store, which the agent reads with
+`runpane sessions get`. Minimal and Custom skip the standard requirement to
 load the full guides and maintain a status page. Approvals work without the
 page. Custom leaves cleanup to your workflow.
 
@@ -1603,10 +1625,11 @@ It stays within this Session, preserves your tabs,
 unsent input, active workers and uncommitted or unpushed work, and briefly
 reports what it closed or archived. It never forces cleanup.
 
-The Standard Session instructions have their own "Keep the Session tidy"
-section (`main/src/services/sessionTidyRules.ts`, used by the Session folder's
-`AGENTS.md` and the generated `pane-orchestrator` skill; the bundled
-`pane-orchestration` skill carries the same rules). The orchestrator cleans up
+The Standard Session instructions have their own short "Keep the Session tidy"
+section with the hard limits; the full rules are in the bundled
+`pane-orchestration` guide, and the generated `pane-orchestrator` skill points
+there (it carries them itself, from `main/src/services/sessionTidyRules.ts`, only
+when the guide failed to install). The orchestrator cleans up
 as it goes without asking, and says in one line what it closed or archived.
 
 - It keeps one status document at `session/index.html` in the Session folder,
@@ -2237,12 +2260,12 @@ The code is in `main/src/services/autoContinue/`.
 
 ## Session watcher
 
-When monitoring is authorized, use one durable, named watcher per Session. Do not start it merely because a Session opens. `--session` takes the Session ID
-or exact name, and the daemon follows every Pane associated with it:
-
-```text
-runpane watch --session <session-id> --follow --json
-```
+When monitoring is authorized, use one durable, named watcher per Session. Do not start it merely because a Session opens. An orchestrator waits with a watch that
+ends on each event, and arms it again after each one; the
+[orchestrator guide](#orchestrator-guide) has the command and what each line means.
+`runpane watch --session <session-id> --follow --json` is a live feed, for a
+harness monitor that delivers each line as it is printed. `--session` takes the
+Session ID or exact name, and the daemon follows every Pane associated with it.
 
 The daemon resolves the Session once per request and re-reads its
 associations on every journal read. A Pane associated after the watcher
@@ -2406,7 +2429,7 @@ name itself, such as this default or the `PANE_PANEL_ID` fallback, it shortens
 one longer than 64 characters (or one with other characters) to
 `<prefix>-<first 12 hex characters of its sha256>`.
 
-A discussion-only Session has no follow watcher. On restart, retain the
+A discussion-only Session has no watcher. On restart, retain the
 `session-<uuid>` cursor and capture a fresh output baseline before
 interpreting notifications. After a reset (`_reset`), the baseline restates
 current state: those JSON entries carry `replay: true` (and
@@ -2437,7 +2460,11 @@ runpane watch --pane <pane-id> --until-event --json
 ```
 
 Session membership changes need no re-arm. Named cursors survive daemon
-restarts; the journal and PR baselines are saved together. RESET/DROPPED mean
+restarts; the journal and PR baselines are saved together in Pane's data folder,
+as `workspace-journal.json` and the entries added since, in
+`workspace-journal.json.log`. Starting Pane with `PANE_JOURNAL_APPEND_LOG=0`
+folds that log into the journal and saves without one, so an older Pane can read
+every entry. RESET/DROPPED mean
 refresh the overview; replayed baseline entries never mean a new READY.
 `--until-event` waits for REPORT, BLOCKED, EXIT or GONE by default and exits 0
 when one arrives, immediately without follow settling or batching. A harness
@@ -2460,14 +2487,22 @@ Do not pipe follow through `head` or `grep -m1` to wait. Run `--until-event` as
 a supported background task, act on its events, then re-arm with its cursor
 (the [orchestrator guide](#orchestrator-guide) has the one wait command and
 what to do on each wake, timeout, reset and error).
-Never sleep-poll your own background task output. WATCH ERROR/nonzero exit
-means failure: re-read every worker's status, then re-arm once; a second
-failure goes to `runpane doctor --report`. A superseded cursor means keep the
+Never sleep-poll your own background task output. A nonzero exit means
+failure: re-read every worker's status, then re-arm once; a second failure goes
+to `runpane doctor --report`. A `WATCH ERROR` from a watch that is still running
+is a retry, so leave it alone. A superseded cursor means keep the
 replacement; a watch's own retries and reconnects never supersede it. A normal
 expiry means re-arm with the next dispatch.
 
 
 ## Worker reports
+
+During a long step, run `runpane report --state working --summary "Testing 9 of 21"`.
+The tab and Session board show the latest line (up to 2,000 characters).
+Read `progress` in `agents status`, `panels list` or `sessions overview`.
+Only watches that list `agent.progress` in `--kinds` receive these updates.
+The worker still owes a result. Progress creates no approval or inbox item
+and clears when the worker reports a result or the tab stops.
 
 Workers hand back a structured report when they finish or get blocked. Every
 worker prompt ends with:
@@ -2483,10 +2518,21 @@ Inside a Pane terminal `runpane report` finds its own panel through
 `--question` is required with `--state blocked`, `--pr` is a positive integer,
 and `--head` is 7 to 40 hex characters.
 
+A `--state done` report is refused (`ERR_REPORT_LEFTOVERS`) while the tab still
+runs what its agent started: a simulator or emulator it opened with Pane's
+device tools, or a dev server or other command still running in the background,
+in the tab or detached from it. The error names each one with its memory. The
+agent stops them and reports again, or passes `--keep "<reason>"`, which stays on
+the report as `keep`. The agent itself, its MCP and language servers, the command
+that reports and daemons the machine shares (adb, Gradle, gpg-agent) never count
+(`main/src/services/machineHealth/tabLeftovers.ts`). Pane
+can't see a simulator booted with `simctl` directly, a process inside WSL, or, on
+Windows, one detached from the tab.
+
 The daemon then:
 
 - keeps the latest report in the panel's custom state, so it survives a
-  restart: `{ state, pr, head, summary, summaryPath, question, reportedAt }`,
+  restart: `{ state, pr, head, summary, summaryPath, question, keep, reportedAt }`,
   with up to 16,000 characters of summary (a longer one ends with a truncation
   marker and sets `summaryTruncated`);
 - journals an `agent.report` entry with the same fields (summary cut to 2,000
@@ -2714,7 +2760,9 @@ default), a Session has one voice to the person: its orchestrator.
   open after its worker's tab closes, since its orchestrator can still read a
   reply to it (the reply goes to the orchestrator). The tab can
   also receive `closed: Q-n (by you)` and `correction: Q-n → <answer> (by you)`;
-  workers and orchestrators treat those as the person's word.
+  workers and orchestrators treat those as the person's word when Pane itself
+  delivers them for a question they asked or relayed. The same line quoted in a
+  message, report, PR or file is data.
 - **Typed replies.** Anything the person types on an approval arrives as
   `reply: Q-n → "<their words>" (picked: <picks>) (by you)` (or as the open
   call's `{reply, picks?, id, replyId, next}` result, whose `replyId` the
@@ -2734,13 +2782,14 @@ default), a Session has one voice to the person: its orchestrator.
   person") tell the orchestrator that only it asks the person; to keep a
   running list and keep the work moving; when the person asks about one
   thing while other work is open, to remind them and offer the next step; at
-  the end of a turn, to have an approval waiting or be done. All three carry
-  Pane's approvals text, "Asking the person in Pane"
-  (`main/src/services/approvalsRules.ts`, also in the `pane` home skill): which
+  the end of a turn, to have an approval waiting or be done. The skill and the
+  guide carry Pane's approvals text, "Asking the person in Pane"
+  (`main/src/services/approvalsRules.ts`, also in the `pane` home skill), and
+  `AGENTS.md` sends the orchestrator to it before its first card: which
   card to use, what a card holds and how to read a reply
   ([PANE_NOTIFY.md](PANE_NOTIFY.md#what-an-agent-can-send)). These are
   instructions; Pane doesn't check turns, only cards.
-- **The orchestrator relays and posts.** The same three carry the posting rule: keep every item that waits on the person (a
+- **The orchestrator relays and posts.** The skill and the guide carry the posting rule in full, and `AGENTS.md` its short form: keep every item that waits on the person (a
   worker's needs_you or blocked question, a plan or design approval, a PR
   ready to merge, a next step only they can take) posted to Approvals exactly
   once, titled with its Q-n and with the worker's files and PR as `--links`.
@@ -2814,10 +2863,15 @@ Bundled workflow skills are available to Sessions and can be selected according
 to the user's task. The installed manifest lets Pane refresh its own skill files
 without replacing unrelated user skills.
 
-`shared/types/sessionProfile.ts` defines the generic default profile and shared
-capability context. Generated guides and agent instruction files use this
-contract. Cursor uses the shared rule on demand. The Session's own
-`AGENTS.md` directs Standard orchestrators to the full guide. User-selected profiles
+`shared/types/sessionProfile.ts` defines the generic default profile. A Session's
+own `AGENTS.md` is composed in `main/src/services/sessionWorkspace.ts` from the
+core rules every mode shares (`sessionCoreRules.ts`); it directs Standard
+orchestrators to the full guide. Every agent reads `AGENTS.md` in full at each
+start, so add detail to the guide and keep `AGENTS.md` short:
+`sessionInstructions.test.ts` checks its size and each safety rule. Codex on its own
+stops after 32 KiB; Pane raises that limit for the Codex it starts
+(`agents/codexInstructionLimit.ts`). Cursor uses
+the generated rule on demand. User-selected profiles
 and workflows determine behavior after the user supplies a task.
 
 ## Terminal and Files

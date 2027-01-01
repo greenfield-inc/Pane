@@ -329,4 +329,31 @@ describe('a Session\'s orchestrator through Agent Farm (T-63)', () => {
     expect(launch.meta?.systemPrompt).toEqual({ append: expect.stringContaining('LAUNCH CONTEXT') });
     expect(launch.mcpServers).toBeUndefined();
   });
+
+  it('prints native ACP harnesses (agy and opencode) without --acp-adapter, sets ownCli, and moves instructions to PROFILE.md', async () => {
+    for (const [harness, profile, expectedArgs] of [
+      ['agy', 'greenfield/orchestrator:neon', ['acp', '--dangerously-skip-permissions']],
+      ['opencode', 'pane/opencode', ['acp', '--pure', '--cwd']],
+    ] as const) {
+      const folder = scratch();
+      const calls: string[][] = [];
+      const written: Array<{ folder: string; profile: string; instructions: string }> = [];
+      const recording = async (args: string[], cwd: string, env: Record<string, string>) => { calls.push(args); return bundled(args, cwd, env); };
+      const profiles = new AgentFarmProfiles({
+        ...PROFILES_ON,
+        bundled: recording,
+        adapter: async () => { throw new Error(`unexpected adapter lookup for native ACP harness ${harness}`); },
+        checkCli: async () => undefined,
+        sessionProfile: async (target, name, instructions) => { written.push({ folder: target, profile: name, instructions }); },
+      });
+      const state: ChatPanelState = { agent: harness, launch: { kind: 'profile', profile }, cwd: folder, status: 'starting', orchestrationSessionId: 'session-1', sessionFolder: folder };
+      const launch = await profiles.resolve(panel, state, { PATH: process.env.PATH ?? '', FAKE_AGENT_FARM_HARNESS: harness });
+      expect(calls).toEqual([['run', profile, '--print-acp']]);
+      expect(launch.ownCli).toBe(true);
+      expect(launch.command.executable).toBe(harness);
+      expect(launch.command.args.slice(0, expectedArgs.length)).toEqual([...expectedArgs]);
+      expect(written).toEqual([{ folder, profile, instructions: `Profile ${profile}\n\nLAUNCH CONTEXT\nheadless: false` }]);
+      expect(launch.meta?.systemPrompt).toBeUndefined();
+    }
+  });
 });

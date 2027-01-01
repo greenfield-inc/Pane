@@ -28,7 +28,7 @@ import {
   type NotifyWindowSize,
   type NotifyTodoLink,
 } from '../../../../shared/types/notify';
-import type { CardFields } from './cardCheck';
+import { htmlPagePath, type CardFields } from './cardCheck';
 import { type NotifyQueueEnvironment, NotifyQueue, type MoveStayed } from './notifyQueue';
 import { PaneError, paneErrorText, reasonOf } from '../../../../shared/paneError';
 import { teammateSecretRefusal } from '../../../../shared/types/paneSecrets';
@@ -100,7 +100,7 @@ export interface NotifyServiceDependencies {
   /** A Session's name and state, archived too; undefined once it's gone. */
   sessionRecord?: (sessionId: string) => { name: string; paneId: string; archived: boolean } | undefined;
   /** The saved machine a Session member's Pane runs on, when it isn't this computer. */
-  memberMachine?: (paneId: string) => string | undefined;
+  memberMachine?: (paneId: string) => { id: string; label: string } | undefined;
   /**
    * To-dos (D-408): the to-do a question is about: `--todo T-n` when given (an unknown one throws),
    * else the one open to-do the asking tab is assigned to, if exactly one.
@@ -235,7 +235,7 @@ export class NotifyService {
       this.syncInUsePoll();
     });
     this.queue.on('chime', () => this.sendToMainWindow('notify:chime'));
-    deps.configManager.on('config-updated', (config: AppConfig) => {
+    const onConfigUpdated = (config: AppConfig) => {
       const homeSkill = isPaneHomeSkillEnabled(config);
       const homeSkillChanged = homeSkill !== this.homeSkill;
       this.homeSkill = homeSkill;
@@ -252,7 +252,9 @@ export class NotifyService {
       this.lastAppearance = appearance;
       this.windows.destroy();
       this.scheduleBroadcast();
-    });
+    };
+    deps.configManager.on('config-updated', onConfigUpdated);
+    this.stoppers.push(() => deps.configManager.off('config-updated', onConfigUpdated));
     this.applyShortcut(this.lastSettings);
     this.syncInstructions(this.lastSettings.enabled);
     if (deps.inbox) {
@@ -304,7 +306,8 @@ export class NotifyService {
       // Carded already: its status file isn't read again on every inbox change.
       if (this.queue.holdsWorkerQuestion(entry.id)) continue;
       // A worker on another machine names it: the card says where to go to see its tab.
-      const machine = this.deps.memberMachine?.(entry.paneId);
+      const member = this.deps.memberMachine?.(entry.paneId);
+      const machine = member?.label;
       const session = this.deps.sessionRecord?.(entry.sessionId);
       // The status file's needs_you, never its JSON: the question's why, its options and files.
       // Tidied when the question is an old paragraph (P8); a report recorded before the check stays as sent.
@@ -321,6 +324,7 @@ export class NotifyService {
         actIn: entry.report?.actIn ? { pane: entry.paneId, ...entry.report.actIn } : undefined,
       });
       const source: NotifySource = { paneId: entry.paneId, panelId: entry.panelId, name: machine ? `${entry.paneName} on ${machine}` : entry.paneName, agent: agentName(entry.agentType) };
+      if (member) source.remoteMember = { machineId: member.id, sessionId: entry.sessionId };
       if (session) source.session = { id: entry.sessionId, name: session.name, paneId: session.paneId };
       this.queue.addWorkerQuestion({
         id: entry.id,
@@ -897,7 +901,11 @@ export class NotifyService {
   }
 
   private broadcast(): void {
-    this.publishShared();
+    try {
+      this.publishShared();
+    } catch (error) {
+      console.warn('[Notify] Could not publish shared state:', error);
+    }
     const unannounced = this.queue.takeUnannounced();
     if (this.deps.headless) return;
     const snapshot = this.queue.snapshot();
@@ -952,21 +960,26 @@ export class NotifyService {
     // The revision also rises on changes that never reach the shared state, such as another
     // machine's questions arriving; publishing those would echo between two machines forever.
     const key = JSON.stringify({ ...state, revision: undefined });
-    if (key === this.lastShared) return;
-    const previous = this.lastStates;
-    this.lastShared = key;
-    this.lastStates = new Map(state.items.map(item => [item.id, ringing(item)]));
-    this.deps.publish(state);
-    this.followPush(state, previous);
+    try {
+      if (key !== this.lastShared) {
+        this.deps.publish(state);
+        this.lastShared = key;
+      }
+    } finally {
+      // Local phone timers must follow the queue even when another screen misses an update.
+      this.followPush(state);
+    }
   }
 
   /**
    * The machine holding an item pushes the phone (it can't wake itself), about 90 s after the item
    * starts ringing and only if it's still waiting (D-144). Quiet and stale items never push.
    */
-  private followPush(state: NotifySharedState, previous: Map<string, boolean>): void {
+  private followPush(state: NotifySharedState): void {
     if (!this.deps.onQuestion) return;
     const onQuestion = this.deps.onQuestion;
+    const previous = this.lastStates;
+    this.lastStates = new Map(state.items.map(item => [item.id, ringing(item)]));
     for (const item of state.items) {
       if (item.state === 'info') continue;
       // Ready again is a follow-up the person started: the phone hears only when no computer is in use (D-244).
@@ -999,9 +1012,11 @@ export class NotifyService {
       // Only an alert that went out needs taking back.
       if (this.pushed.delete(item.id) || item.pushed) onQuestion({ item, open: false });
     }
-    for (const [id, timer] of this.pushTimers) {
-      if (state.items.some(item => item.id === id)) continue;
-      clearTimeout(timer);
+    for (const id of previous.keys()) {
+      if (this.lastStates.has(id)) continue;
+      this.readyAgainSeen.delete(id);
+      this.pushed.delete(id);
+      clearTimeout(this.pushTimers.get(id));
       this.pushTimers.delete(id);
     }
   }
@@ -1046,10 +1061,12 @@ export interface WorkerSummaryFiles {
 }
 
 export function summaryFiles(summaryPath: string | undefined, needsYouPage: string | undefined): WorkerSummaryFiles {
-  if (summaryPath && /\.html?$/iu.test(summaryPath)) return { summaryPage: summaryPath };
+  const summaryPage = htmlPagePath(summaryPath);
+  if (summaryPage) return { summaryPage };
   const files: WorkerSummaryFiles = {};
   if (summaryPath) files.statusFile = summaryPath;
-  if (needsYouPage) files.summaryPage = path.isAbsolute(needsYouPage) || !summaryPath ? needsYouPage : besideStatusFile(summaryPath, needsYouPage);
+  const page = htmlPagePath(needsYouPage);
+  if (page) files.summaryPage = path.isAbsolute(page) || !summaryPath ? page : besideStatusFile(summaryPath, page);
   return files;
 }
 

@@ -1,4 +1,3 @@
-import { LegendList } from '@legendapp/list/react-native';
 import { router, useIsFocused } from 'expo-router';
 import { useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -12,11 +11,13 @@ import { offlineAlert, openRecentRow, openWaitingRow, waitingRowText } from '@/f
 import { noteScroll, takeScroll } from '@/features/app/keptScroll';
 import { ActivityRow, CardSkeleton, HistoryLine } from '@/features/home/BoardRows';
 import { Empty, OfflineNote, useClock } from '@/features/home/HomeNotes';
+import { useOfflineDismissed } from '@/features/home/offlineDismissed';
 import { useSeenWaiting, useShowsWaiting } from '@/features/home/seenStore';
 import { terminalWaiting } from '@/features/home/statusBoard';
 import { useBoard } from '@/features/home/useBoard';
 import { useHomeFeeds } from '@/features/home/useHomeData';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
+import { LegendList } from '@/features/layout/scrollBar';
 import type { Machine } from '@/features/machines/machines';
 import { Notice } from '@/features/panes/PaneKit';
 import { usePaneActions } from '@/features/panes/usePaneActions';
@@ -53,6 +54,8 @@ export function ApprovalsScreen() {
   const actions = usePaneActions();
   const sort = useApprovalSort(state => state.sort);
   const now = useClock();
+  const dismissed = useOfflineDismissed(state => state.ids);
+  const dismiss = useOfflineDismissed(state => state.dismiss);
   useShowsWaiting('needs');
   const justSeen = useSeenWaiting(state => state.justSeen);
   const [tab, setTab] = useState<Tab>('waiting');
@@ -73,10 +76,11 @@ export function ApprovalsScreen() {
   const loading = !feedsAnswered(feeds).approvals;
 
   // Every machine that can't be reached says so, with or without something known to wait there. The bar above already names the one the phone is on.
+  // A note that counts what waits there can't be dismissed: nothing else here says it.
   const away = feeds.filter(feed => feed.offlineSince !== undefined);
   const offline = away
     .map(({ key, name }) => ({ key, name, waiting: board.offline.find(machine => machine.key === key)?.waiting ?? 0 }))
-    .filter(({ key, waiting }) => waiting > 0 || !notice || key !== currentKey);
+    .filter(({ key, waiting }) => waiting > 0 || (dismissed && !dismissed.includes(key) && (!notice || key !== currentKey)));
   const unread = feeds.filter(feed => feed.offlineSince === undefined && missedWaiting(feed));
   const answered = feeds.filter(feed => !away.includes(feed) && !unread.includes(feed));
   const nothing = {
@@ -134,7 +138,7 @@ export function ApprovalsScreen() {
       <View testID="approvals-section">
         {offline.length + unread.length > 0 ? (
           <View style={styles.offline}>
-            {offline.map(machine => <OfflineNote key={machine.key} testID={`approvals-offline-${machine.key}`} {...offlineWaiting(machine)} />)}
+            {offline.map(machine => <OfflineNote key={machine.key} testID={`approvals-offline-${machine.key}`} {...offlineWaiting(machine)} onDismiss={machine.waiting === 0 ? () => dismiss([machine.key]) : undefined} />)}
             {unread.map(({ key, name }) => <OfflineNote key={key} testID={`approvals-unread-${key}`} {...unreadWaiting(name)} />)}
           </View>
         ) : null}

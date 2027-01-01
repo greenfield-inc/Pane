@@ -1660,6 +1660,18 @@
       "Tests",
       "pnpm",
       "test"
+    ],
+    [
+      "machines",
+      "save",
+      "build-box",
+      "--json"
+    ],
+    [
+      "machines",
+      "forget",
+      "build-box",
+      "--json"
     ]
   ],
   "help": {

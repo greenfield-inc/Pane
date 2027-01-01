@@ -33,7 +33,18 @@ Run `runpane update --dry-run --json` first to see the executable, data director
 CLI owner and supervisor capability without starting an update.
 When Pane is not running on the machine, for example because a failed update
 left it unable to start, `runpane update` installs the requested release
-(latest by default) instead, like `runpane install`. If even `runpane` fails, see
+(latest by default) instead, like `runpane install`. On Linux, a missing desktop
+socket can also mean a remote daemon is running in another data directory.
+When runpane finds a system installation or a managed daemon, it stops before
+installing a desktop AppImage.
+
+For a Debian host, download the new `.deb` for the host's architecture, save it
+as `Pane.deb`, and run `sudo apt install ./Pane.deb`. For a headless AppImage,
+replace the existing AppImage and make it executable. If you use the systemd
+user service, run `systemctl --user restart pane-remote-daemon.service`.
+Otherwise restart the daemon with its original command and `--pane-dir`.
+
+If even `runpane` fails, see
 [Bundled runpane](RUNPANE_BUNDLED_CLI.md#how-it-works) for its fallback to `node`.
 
 ## Built-in updater

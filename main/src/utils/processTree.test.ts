@@ -62,9 +62,8 @@ function temporaryDirectory(): string {
 
 /**
  * Lists `pid`'s descendants until every one of `expected` is among them. Poll
- * rather than sleep a fixed amount: reading the process table costs a
- * PowerShell process on Windows, which is slow enough under a loaded test run
- * to make any guessed delay flaky.
+ * rather than sleep a fixed amount: under a loaded test run any guessed delay
+ * is flaky.
  */
 async function waitForDescendants(pid: number, expected: readonly number[]): Promise<number[]> {
   const deadline = Date.now() + 20_000;

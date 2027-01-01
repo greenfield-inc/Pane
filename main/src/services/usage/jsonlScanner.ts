@@ -1,11 +1,17 @@
-import { createReadStream } from 'fs';
+import { open } from 'fs/promises';
 import type { UsageEvent, UsageProvider, UsageRateLimitSample } from '../../../../shared/types/usage';
 import {
   createCodexContext,
+  mayCarryUsage,
   parseUsageLine,
   snapshotCodexContext,
   type CodexContextSnapshot,
 } from './usageParser';
+
+/** Most passes read a short file or a short append, so the first read is small. */
+const FIRST_READ_BYTES = 64 * 1024;
+/** Transcripts run to hundreds of MB, and many small reads would take longer than their lines. */
+const NEXT_READ_BYTES = 1024 * 1024;
 
 export interface ScannedFile {
   /** Events parsed from the bytes read in this pass. */
@@ -27,8 +33,8 @@ export interface ScannedFile {
  *
  * Two details make this safe to re-run continuously:
  *
- * 1. **Byte-accurate offsets.** Offsets advance by `Buffer.byteLength(line)`,
- *    not `line.length` — transcripts contain non-ASCII, and a character count
+ * 1. **Byte-accurate offsets.** Offsets advance by the bytes of each line, not
+ *    `line.length`: transcripts contain non-ASCII, and a character count
  *    would desynchronise the cursor from the file.
  * 2. **Complete lines only.** An agent may be mid-write when we read, so the
  *    cursor only advances past lines that ended with a newline. A partial
@@ -50,8 +56,6 @@ export async function scanJsonlFile(
   let offset = startOffset;
   let linesRead = 0;
 
-  const stream = createReadStream(path, { start: startOffset });
-
   // Codex attributes usage from earlier lines in the same file (model, session,
   // cwd), so the parser carries state across the whole transcript — including
   // across the pass boundary, via the seed.
@@ -61,26 +65,40 @@ export async function scanJsonlFile(
   const carriedContext = (): CodexContextSnapshot | null =>
     codexContext ? snapshotCodexContext(codexContext) : null;
 
-  let pending = Buffer.alloc(0);
-  for await (const chunk of stream) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    pending = pending.length === 0 ? buffer : Buffer.concat([pending, buffer]);
+  const handle = await open(path, 'r');
+  try {
+    let chunk = Buffer.allocUnsafe(FIRST_READ_BYTES);
+    // The start of a line whose newline has not been read yet, joined once when it arrives.
+    let partial: Buffer[] = [];
+    let position = startOffset;
+    for (;;) {
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
+      if (bytesRead === 0) break;
+      position += bytesRead;
 
-    let newlineIndex = pending.indexOf(0x0a);
-    while (newlineIndex >= 0) {
-      const lineStart = offset;
-      const lineEnd = newlineIndex > 0 && pending[newlineIndex - 1] === 0x0d
-        ? newlineIndex - 1
-        : newlineIndex;
-      const line = pending.subarray(0, lineEnd).toString('utf8');
-      offset += newlineIndex + 1;
-      pending = pending.subarray(newlineIndex + 1);
+      const buffer = chunk.subarray(0, bytesRead);
+      let start = 0;
+      let newlineIndex = buffer.indexOf(0x0a);
+      while (newlineIndex >= 0) {
+        const end = buffer.subarray(start, newlineIndex + 1);
+        const line = partial.length === 0 ? end : Buffer.concat([...partial, end]);
+        partial = [];
 
-      const event = parseUsageLine(provider, line, fallbackTimestampMs, codexContext);
-      if (event) events.push({ event, byteOffset: lineStart });
-      linesRead += 1;
-      newlineIndex = pending.indexOf(0x0a);
+        if (mayCarryUsage(provider, line)) {
+          const event = parseUsageLine(provider, line.toString('utf8'), fallbackTimestampMs, codexContext);
+          if (event) events.push({ event, byteOffset: offset });
+        }
+        offset += line.length;
+        linesRead += 1;
+        start = newlineIndex + 1;
+        newlineIndex = buffer.indexOf(0x0a, start);
+      }
+      // Copied, because the next read overwrites the chunk.
+      if (start < buffer.length) partial.push(Buffer.from(buffer.subarray(start)));
+      if (bytesRead === chunk.length && chunk.length < NEXT_READ_BYTES) chunk = Buffer.allocUnsafe(NEXT_READ_BYTES);
     }
+  } finally {
+    await handle.close();
   }
 
   return {

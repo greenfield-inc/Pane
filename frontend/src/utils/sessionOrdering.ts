@@ -50,6 +50,23 @@ export function groupSessionsByProject(sessions: Session[]): Map<number, Session
   return map;
 }
 
+// The project list survives reloads. A newly opened repository can arrive first in the session store.
+export function mainSessionIdsByProject(projects: Project[], sessions: Session[]): Map<number, string> {
+  const ids = new Map<number, string>();
+  for (const project of projects) {
+    if (project.mainSessionId) ids.set(project.id, project.mainSessionId);
+  }
+  for (const session of sessions) {
+    if (!session.isMainRepo || session.projectId == null) continue;
+    if (session.archived || session.isHidden) {
+      if (ids.get(session.projectId) === session.id) ids.delete(session.projectId);
+    } else {
+      ids.set(session.projectId, session.id);
+    }
+  }
+  return ids;
+}
+
 export function createProjectById(projects: Project[]): Map<number, Project> {
   const map = new Map<number, Project>();
   projects.forEach(project => map.set(project.id, project));

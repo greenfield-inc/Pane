@@ -150,7 +150,8 @@
                 "kinds": {
                   "type": "array",
                   "items": {
-                    "type": "string"
+                    "type": "string",
+                    "not": { "const": "agent.progress" }
                   }
                 },
                 "readySettle": {
@@ -201,7 +202,8 @@
                 "kinds": {
                   "type": "array",
                   "items": {
-                    "type": "string"
+                    "type": "string",
+                    "not": { "const": "agent.progress" }
                   }
                 }
               },
@@ -719,6 +721,10 @@
               "type": "string",
               "pattern": "^[A-Z][A-Z0-9_]*$"
             },
+            "editableDirectoryFlag": {
+              "type": "string",
+              "description": "Repeatable flag granting access to one editable project folder."
+            },
             "paneMcpConfigFlag": {
               "description": "The flag that takes an MCP config file for one launch (written as <flag>=<file>), whose `pane` server replaces the user-level one. Terminal tabs Pane starts then reach Pane's tools over its loopback HTTP endpoint.",
               "type": "string",
@@ -862,7 +868,8 @@
           }
         },
         "onboarding": {
-          "description": "Offered on the first-run screen.",
+          "description": "Offer this agent on the first-run screen on supported platforms.",
+          "default": true,
           "type": "boolean"
         },
         "onboardingPanelId": {
@@ -944,6 +951,16 @@
           "items": {
             "type": "string",
             "minLength": 1
+          }
+        },
+        "askMode": {
+          "description": "The session mode that sends permission requests to the person and the adapter variable that selects it at launch.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "env"],
+          "properties": {
+            "mode": { "type": "string", "minLength": 1 },
+            "env": { "type": "string", "minLength": 1 }
           }
         },
         "fullAccess": {
@@ -1069,6 +1086,7 @@
         "devices free",
         "browser",
         "browser open",
+        "browser signed-in",
         "browser tabs",
         "browser close",
         "browser snapshot",
@@ -1183,6 +1201,9 @@
         "lock acquire",
         "lock release",
         "lock list",
+        "machines",
+        "machines save",
+        "machines forget",
         "machine",
         "machine health",
         "machine cleanup",
@@ -1314,6 +1335,9 @@
           "$ref": "#/$defs/helpLines"
         },
         "browser open": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "browser signed-in": {
           "$ref": "#/$defs/helpLines"
         },
         "browser tabs": {
@@ -1641,6 +1665,15 @@
           "$ref": "#/$defs/helpLines"
         },
         "lock list": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "machines": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "machines save": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "machines forget": {
           "$ref": "#/$defs/helpLines"
         },
         "machine": {

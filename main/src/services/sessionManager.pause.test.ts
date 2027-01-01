@@ -41,6 +41,43 @@ describe('paused Panes across app restarts', () => {
   });
 });
 
+describe('paused marks in a list of Panes', () => {
+  it('match each listed Pane, alone or among others, past archived Panes and unreadable tabs', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-pause-list-'));
+    const db = new DatabaseService(path.join(tempDir, 'sessions.db'));
+    const manager = new SessionManager(db);
+    try {
+      db.initialize();
+      const early = { at: '2026-11-04T12:00:00.000Z', by: 'manual' };
+      const late = { at: '2026-11-05T12:00:00.000Z', by: 'manual' };
+      const addProject = (name: string, panes: Record<string, Array<typeof early | undefined>>) => {
+        const project = db.createProject(name, path.join(tempDir, name));
+        for (const [id, tabs] of Object.entries(panes)) {
+          db.createSession({ id, name: id, initial_prompt: '', worktree_name: id, worktree_path: tempDir, project_id: project.id, tool_type: 'none' });
+          tabs.forEach((paused, index) => db.createPanel({ id: `${id}:${index}`, sessionId: id, type: 'terminal', title: 'Terminal', state: { customState: { paused } } }));
+        }
+        return project.id;
+      };
+      const many = addProject('many', { paused: [late, early], partly: [early, undefined], unreadable: [early, early], empty: [], archived: [early] });
+      const lone = addProject('lone', { alone: [early] });
+      const none = addProject('none', { gone: [early] });
+      db.getDb().prepare("UPDATE tool_panels SET state = '{' WHERE id = 'unreadable:1'").run();
+      db.archiveSession('archived');
+      db.archiveSession('gone');
+
+      const marks = (sessions: ReturnType<typeof manager.getAllSessions>) => Object.fromEntries(sessions.map(session => [session.id, session.paused]));
+      const manyMarks = { paused: late, partly: undefined, unreadable: undefined, empty: undefined };
+      expect(marks(manager.getSessionsForProject(many))).toStrictEqual(manyMarks);
+      expect(marks(manager.getSessionsForProject(lone))).toStrictEqual({ alone: early });
+      expect(manager.getSessionsForProject(none)).toEqual([]);
+      expect(marks(manager.getAllSessions())).toStrictEqual({ ...manyMarks, alone: early });
+    } finally {
+      db.close();
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('Panes resumed after an app restart', () => {
   it('are offered at the next start, and still are when one of their agents did not come back', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-resume-failed-'));

@@ -25,6 +25,35 @@ describe('ApprovalStore', () => {
   });
   afterEach(() => db.close());
 
+  it('lists the reports not acknowledged yet, oldest first, and no cards', () => {
+    store.saveInboxItem(report({ id: 'newer', sessionId: 's2', at: '2026-11-04T12:00:00.000Z' }), 'Support');
+    store.saveInboxItem(report({ id: 'older', at: '2026-11-04T11:00:00.000Z' }), 'Sales');
+    store.saveInboxItem(report({ id: 'done' }), 'Sales');
+    store.saveItem(item());
+    store.ackInboxItem('done', 5_000);
+    expect(store.unackedInboxItems().map(saved => saved.id)).toEqual(['older', 'newer']);
+    store.reopenInboxItem('done');
+    expect(store.unackedInboxItems().map(saved => saved.id)).toEqual(['done', 'older', 'newer']);
+  });
+
+  it('lists what ended, or was posted, since a time: by its end when it has one, oldest card first', () => {
+    const save = (id: string, state: string, createdAt: number, endedAt: number | null, json: string | null = JSON.stringify(item({ id, createdAt }))) => {
+      store.saveItem(item({ id }));
+      db.prepare('UPDATE approvals SET state = ?, created_at = ?, ended_at = ?, item_json = ? WHERE id = ?').run(state, createdAt, endedAt, json, id);
+    };
+    save('ended-at-the-limit', 'answered', 900, 5_000);
+    save('ended-too-early', 'answered', 800, 4_999);
+    // Posted after the limit but ended before it: its end decides.
+    save('late-start-early-end', 'expired', 6_000, 4_000);
+    save('posted-at-the-limit', 'info', 5_000, null);
+    save('posted-too-early', 'info', 4_999, null);
+    save('from-a-newer-pane', 'some-new-state', 5_500, null);
+    save('tie', 'closed', 900, 9_000);
+    for (const state of ['waiting', 'sent', 'report']) save(state, state, 7_000, 7_000);
+    save('without-a-card', 'answered', 7_000, 7_000, null);
+    expect(store.recentItems(5_000).map(saved => saved.id)).toEqual(['ended-at-the-limit', 'tie', 'posted-at-the-limit', 'from-a-newer-pane']);
+  });
+
   it('keeps a card with its origin and connected Session across a reopen of the store', () => {
     store.saveItem(item());
     const [saved] = new ApprovalStore(db, 'mini').openItems();

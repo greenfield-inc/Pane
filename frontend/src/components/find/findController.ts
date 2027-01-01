@@ -8,7 +8,7 @@ import { create } from 'zustand';
 
 /**
  * - `text`: the tab has text Pane can search.
- * - `none`: nothing to search (image, video, PDF…); the bar says so.
+ * - `none`: nothing to search (image, video…); the bar says so.
  * - `native`: the tab has its own find (Monaco); Pane's bar stays out of the way.
  */
 export type FindMode = 'text' | 'none' | 'native';
