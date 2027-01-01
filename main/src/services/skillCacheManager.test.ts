@@ -101,11 +101,18 @@ async function waitForStartedProcesses(): Promise<void> {
 // that on a busy CI runner. Each such test states its own bound from this.
 const PROCESS_START_BUDGET_MS = 2_500;
 
-async function writeLocalRunpaneStub(root: string, source: string): Promise<string | undefined> {
+/** Writes a stand-in `runpane` under `root` and returns the folder to put on PATH to run it. */
+async function writeLocalRunpaneStub(root: string, source: string): Promise<string> {
   const cliPath = path.join(root, 'packages', 'runpane', 'dist', 'cli.js');
   await fs.mkdir(path.dirname(cliPath), { recursive: true });
   await fs.writeFile(cliPath, source, 'utf8');
-  if (process.platform !== 'win32') return undefined;
+  if (process.platform !== 'win32') {
+    // Node alone: a runpane installed with `npm i -g` sits beside the real one and would run instead.
+    const nodeDirectory = path.join(root, 'node-bin');
+    await fs.mkdir(nodeDirectory);
+    await fs.symlink(process.execPath, path.join(nodeDirectory, 'node'));
+    return nodeDirectory;
+  }
 
   const shimDirectory = path.join(root, 'shim-bin');
   const installedCliPath = path.join(shimDirectory, 'node_modules', 'runpane', 'dist', 'cli.js');
@@ -115,11 +122,9 @@ async function writeLocalRunpaneStub(root: string, source: string): Promise<stri
   return shimDirectory;
 }
 
-function localCliEnvironment(shimDirectory?: string): NodeJS.ProcessEnv {
-  return {
-    ...process.env,
-    PATH: [shimDirectory, path.dirname(process.execPath)].filter(Boolean).join(path.delimiter),
-  };
+function localCliEnvironment(binDirectory: string): NodeJS.ProcessEnv {
+  const directories = process.platform === 'win32' ? [binDirectory, path.dirname(process.execPath)] : [binDirectory];
+  return { ...process.env, PATH: directories.join(path.delimiter) };
 }
 
 describe('SkillCacheManager Pane Chat guide', () => {
