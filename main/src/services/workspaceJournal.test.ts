@@ -24,6 +24,31 @@ interface WrapperIdentity {
 }
 
 describe('WorkspaceJournal', () => {
+  it('wakes once for a reported turn and still wakes for unreported and overlapping follow-ups', () => {
+    const journal = new WorkspaceJournal({
+      resolvePane: paneId => ({ paneId, paneName: 'Worker' }),
+      resolvePanel: panelId => ({ panelId, paneId: 'pane', isCliPanel: true }),
+    });
+    const status = (state: string) => journal.send('panel:agentStatus', { panelId: 'tab', sessionId: 'pane', state });
+    const report = () => journal.appendPaneEntry('pane', { kind: 'agent.report', panelId: 'tab', source: 'agent' });
+    const wakes = () => journal.readAfter(0, { kinds: ['agent.report', 'agent.ready'] }).entries.map(e => e.kind);
+    status('working');
+    report();
+    status('idle');
+    expect(wakes()).toEqual(['agent.report']);
+    expect(journal.readySince('tab')).toBeDefined();
+    expect(journal.readAfter(0, { kinds: ['agent.ready'] }).entries.map(e => e.kind)).toEqual(['agent.ready']);
+    expect(journal.readAfter(0).entries.map(e => e.kind)).toEqual(['agent.busy', 'agent.ready']);
+    status('working');
+    status('idle');
+    expect(wakes()).toEqual(['agent.report', 'agent.ready']);
+    status('working');
+    report();
+    journal.inputSubmitted('tab');
+    status('idle');
+    expect(wakes()).toEqual(['agent.report', 'agent.ready', 'agent.report', 'agent.ready']);
+  });
+
   describe('blocked debounce', () => {
     const blockedJournal = () => new WorkspaceJournal({
       resolvePane: paneId => ({ paneId, paneName: 'Worker' }),

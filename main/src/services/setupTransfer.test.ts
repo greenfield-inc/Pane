@@ -43,6 +43,11 @@ function rejection(text: string): string {
 }
 
 describe('exportSetup', () => {
+  it('round-trips automatic Claude permissions through a setup file', async () => {
+    const { file } = await exportSetup(sources({ config: { defaultPermissionMode: 'auto' } }), ['agentPresets'], NOW);
+    expect(readSetupFile(JSON.stringify(file), 'setup.json').sections.agentPresets?.defaultPermissionMode).toBe('auto');
+  });
+
   it('writes only allowlisted settings, with the home folder as ~', async () => {
     const config: AppConfig = {
       anthropicApiKey: 'sk-ant-fake-0001',

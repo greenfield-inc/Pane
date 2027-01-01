@@ -35,14 +35,14 @@ const INLINE_TAGS = new Set([
 const SKIPPED_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA', 'INPUT', 'SELECT', 'OPTION', 'svg']);
 
 /**
- * Elements a tab marks as having no text (image, video, audio, PDF, font,
+ * Elements a tab marks as having no text (image, video, audio, font,
  * binary notice); Pane's bar then says so (D-8).
  */
 const FIND_EMPTY_ATTRIBUTE = 'data-find-empty';
 
 // Every page-text tab contributes to the same two named highlights, kept per
 // window: an Explainer frame paints its matches with its own highlight registry.
-const highlightsByTab = new Map<string, { all: Range[]; current: Range | null; view: HighlightWindow | null }>();
+const highlightsByTab = new Map<string | HTMLElement, { all: Range[]; current: Range | null; view: HighlightWindow | null }>();
 
 type HighlightWindow = Window & typeof globalThis;
 const paintedWindows = new Set<HighlightWindow>();
@@ -86,6 +86,13 @@ function syncHighlights(): void {
     if (all.length || current.length) paintedWindows.add(view);
     else paintedWindows.delete(view);
   }
+}
+
+/** Each visible PDF page contributes its own ranges alongside the page-text tabs. */
+export function showHighlights(key: string | HTMLElement, all: Range[], current: Range | null): void {
+  if (all.length) highlightsByTab.set(key, { all, current, view: windowOf(all[0]) });
+  else highlightsByTab.delete(key);
+  syncHighlights();
 }
 
 function pageTextFindMode(root: Element | null): FindMode {
@@ -153,7 +160,7 @@ function isScrollable(element: Element): boolean {
     && (element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth);
 }
 
-function scrollRangeIntoView(range: Range, root: Element): void {
+export function scrollRangeIntoView(range: Range, root: Element): void {
   const rect = range.getBoundingClientRect();
   let container: Element | null = range.startContainer.parentElement;
   while (container && container !== root && !isScrollable(container)) container = container.parentElement;
@@ -258,8 +265,7 @@ export function createPageTextAdapter(panelId: string, getRoot: () => HTMLElemen
   const paint = (scroll: boolean) => {
     if (!matches.length) {
       painted = [];
-      highlightsByTab.delete(panelId);
-      syncHighlights();
+      showHighlights(panelId, [], null);
       return;
     }
     const center = Math.max(current - 1, 0);
@@ -282,8 +288,7 @@ export function createPageTextAdapter(panelId: string, getRoot: () => HTMLElemen
       // screen is inside `around`; skip the on-screen scan (it forces layout).
       const currentMatch = toRange(matches[current - 1]);
       if (currentMatch && text) scrollRangeIntoView(currentMatch, text.root);
-      highlightsByTab.set(panelId, { all, current: currentRange, view: windowOf(all[0]) });
-      syncHighlights();
+      showHighlights(panelId, all, currentRange);
       return;
     }
     const visible = visibleInterval();
@@ -291,8 +296,7 @@ export function createPageTextAdapter(panelId: string, getRoot: () => HTMLElemen
       addInterval(visible, around);
       painted.push(visible);
     }
-    highlightsByTab.set(panelId, { all, current: currentRange, view: windowOf(all[0]) });
-    syncHighlights();
+    showHighlights(panelId, all, currentRange);
   };
 
   // Scrolling by hand brings matches outside the window on screen: paint them.

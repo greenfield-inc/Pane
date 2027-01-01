@@ -92,6 +92,17 @@ describe('findModelPrice', () => {
     expect(price?.outputPerMTok).toBe(25);
   });
 
+  it('uses a new live price for a model it has already priced', () => {
+    const live = (inputPerMTok: number) => setLivePrices(
+      [{ model: 'claude-opus-5', inputPerMTok, outputPerMTok: 25, cacheReadPerMTok: 0.5, cacheWritePerMTok: 6.25 }],
+      'test',
+    );
+    live(7);
+    expect(findModelPrice('claude-opus-5')?.inputPerMTok).toBe(7);
+    live(8);
+    expect(findModelPrice('claude-opus-5')?.inputPerMTok).toBe(8);
+  });
+
   it('falls back to bundled when the model is not in live prices', () => {
     setLivePrices(
       [{ model: 'some-other-model', inputPerMTok: 1, outputPerMTok: 2, cacheReadPerMTok: 0.1, cacheWritePerMTok: 1 }],

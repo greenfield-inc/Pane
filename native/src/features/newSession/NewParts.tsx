@@ -1,7 +1,8 @@
 import type { AndroidSymbol, SFSymbol } from 'expo-symbols';
 import { Fragment, useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
-import { BackHandler, Pressable, ScrollView, StyleSheet, Switch, TextInput, useWindowDimensions, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
+import { BackHandler, Pressable, StyleSheet, Switch, TextInput, useWindowDimensions, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
 
+import { ScrollView } from '@/features/layout/scrollBar';
 import { useTheme, type TypographyVariant } from '@/theme';
 import { Button, Icon, ListRow, ListSection, pressedOpacity, Text } from '@/ui';
 import { SHEET_MAX_WIDTH } from '@/ui/Sheet';

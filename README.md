@@ -310,7 +310,7 @@ The prompt stays small because Pane ships its skills and installs them into the 
 - `skills/pane-chat/skills/`: the bundled skills, also installed in `.claude/skills/` and `.codex/skills/`
 - `.claude/agents/` and `.codex/agents/`: helper subagents (explorer, cold-reader, qa-and-verify, reviewer)
 
-The bundle lives in `main/src/services/paneChatBundle/`. It is built on Agent Farm's raw profile (`prepare-pr`, `create-ticket`, `tdd`, `quick-verify`, `babysit-pr`, `investigate`, and others), general primitives such as `orchestrate-sessions`, `verify-app`, `options`, and `brief`, and four Pane-specific skills, `runpane`, `pane-orchestration` (the orchestrator guide), `pane-work`, and `migrate-to-pane`. Pane generates the `pane-orchestrator` entry point at install time. Nothing is downloaded at runtime. The skills that come from Agent Farm were last refreshed from its greenfield plugin at `a903f09` (Agent Farm 0.2.33): to refresh them, three-way merge each skill from that commit to the new one (`git merge-file`), keeping Pane's adaptations, and record the new commit here.
+The bundle lives in `main/src/services/paneChatBundle/`. It is built on Agent Farm's raw profile (`prepare-pr`, `create-ticket`, `tdd`, `quick-verify`, `babysit-pr`, `investigate`, and others), general primitives such as `orchestrate-sessions`, `verify-app`, `options`, and `brief`, and four Pane-specific skills, `runpane`, `pane-orchestration` (the orchestrator guide), `pane-work`, and `migrate-to-pane`. Pane generates the `pane-orchestrator` entry point at install time. Nothing is downloaded at runtime. The skills that come from Agent Farm were last refreshed from its greenfield plugin at `a903f09` (Agent Farm 0.2.33): to refresh them, three-way merge each skill from that commit to the new one (`git merge-file`), keeping Pane's adaptations, and record the new commit here. The text between `greenfield-shared` markers in `prepare-pr` is newer: it must match the installed `@greenfieldco/agent-farm` package word for word, and `paneChatBundle.test.ts` fails when it doesn't, so change it in Agent Farm first and copy it here with the version bump.
 
 On macOS and Linux, any [built-in agent](#agents) can lead Pane Chat and named Sessions. On Windows, Cursor leads Sessions that run inside WSL, and the other built-in agents lead both. Choose the agent when creating a Session, and set the default in AI & Agents settings. OpenCode reads the generated Session `AGENTS.md`, and OpenCode tabs Pane starts get Pane's tools for that launch through `OPENCODE_CONFIG_CONTENT`, so your own OpenCode config stays as you left it.
 
@@ -540,13 +540,13 @@ Archived Session folders are also kept 14 days. Agent logs inside either are
 moved to `<pane-dir>/agent-logs/` for Usage & Limits. See
 [The scratch folder](docs/SESSIONS.md#the-scratch-folder).
 
-Leaderboard submissions use the selected runtime's last 30 days of agent usage,
-split by UTC day and model, with a one-way hash that names the machine the usage is
-from, so each machine counts once however many Pane installs read it. Pane submits after
-a usage scan, at most every 15 minutes. When connected to a remote backend, it submits
-that backend's usage under the desktop app's existing leaderboard identity. If the
-backend is unavailable or older than this, the submission fails rather than using desktop
-usage. The server prices every submission from one table, so ranks compare like with like.
+Leaderboard submissions use this computer's last 30 days of agent usage, split by UTC
+day and model, with a one-way hash that names the computer, so each one counts once
+however many Pane installs read it. Pane submits after a usage scan, at most every 15
+minutes. While Pane is connected to a remote host it still sends only this computer's
+usage: other computers join from their own Pane. A host that runs only the headless
+daemon has no leaderboard and sends nothing. The server prices every submission from one
+table, so ranks compare like with like.
 
 ---
 

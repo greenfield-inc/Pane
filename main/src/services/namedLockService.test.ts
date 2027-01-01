@@ -142,6 +142,61 @@ describe('NamedLockService', () => {
     });
   });
 
+  it('releases the owner’s global lock when its session lock has expired', async () => {
+    const locks = createService();
+    await locks.acquire({ name: 'build', ttlMs: 2 * MINUTE, owner: workerA });
+    await locks.acquire({ name: 'build', ttlMs: MINUTE, owner: workerA, sessionId: 'session-1' });
+    vi.setSystemTime(Date.now() + MINUTE);
+
+    expect(locks.release({ name: 'build', owner: workerA, sessionId: 'session-1' })).toMatchObject({
+      ok: true, released: true, forced: false, lock: { scope: 'global' },
+    });
+    expect(locks.list()).toEqual([]);
+  });
+
+  it('releases an expired holding without blaming or releasing its successor', async () => {
+    const locks = createService();
+    await locks.acquire({ name: 'build', ttlMs: MINUTE, owner: workerA });
+    const waiting = locks.acquire({ name: 'build', ttlMs: MINUTE, waitMs: 2 * MINUTE, owner: workerB });
+    vi.setSystemTime(Date.now() + MINUTE);
+    expect(locks.release({ name: 'build', owner: workerA })).toMatchObject({ ok: true, released: false });
+    expect(await waiting).toMatchObject({ acquired: true });
+    expect(locks.list()).toMatchObject([{ owner: workerB }]);
+  });
+
+  it('keeps the first waiter in line across a failed handoff write', async () => {
+    const store = new NamedLockStore(createStorePath());
+    const locks = new NamedLockService(store);
+    services.push(locks);
+    await locks.acquire({ name: 'build', ttlMs: MINUTE, owner: workerA });
+    const waiting = locks.acquire({ name: 'build', ttlMs: MINUTE, waitMs: MINUTE, owner: workerB });
+    const write = store.write.bind(store);
+    const failure = vi.spyOn(store, 'write').mockImplementation(records => {
+      if (records.some(lock => lock.owner.panelId === workerB.panelId)) throw new Error('disk full');
+      write(records);
+    });
+    expect(() => locks.release({ name: 'build', owner: workerA })).toThrow('disk full');
+    failure.mockRestore();
+    expect(await locks.acquire({ name: 'build', ttlMs: MINUTE, owner: human })).toMatchObject({ acquired: false });
+    locks.release({ name: 'build', owner: workerA });
+    expect(await waiting).toMatchObject({ acquired: true });
+    expect(store.read()).toMatchObject([{ owner: workerB }]);
+  });
+
+  it('backs off after a failed expiry write and retries the queued grant', async () => {
+    const store = new NamedLockStore(createStorePath());
+    const locks = new NamedLockService(store);
+    services.push(locks);
+    await locks.acquire({ name: 'build', ttlMs: 10, owner: workerA });
+    const waiting = locks.acquire({ name: 'build', ttlMs: MINUTE, waitMs: MINUTE, owner: workerB });
+    const failure = vi.spyOn(store, 'write').mockImplementation(() => { throw new Error('disk full'); });
+    vi.advanceTimersByTime(300);
+    expect(failure).toHaveBeenCalledTimes(1);
+    failure.mockRestore();
+    vi.advanceTimersByTime(1000);
+    expect(await waiting).toMatchObject({ acquired: true, lock: { owner: workerB } });
+  });
+
   it('wakes a waiting acquire when the holder expires, oldest waiter first', async () => {
     const locks = createService();
     await locks.acquire({ name: 'testing-account', ttlMs: MINUTE, owner: workerA });

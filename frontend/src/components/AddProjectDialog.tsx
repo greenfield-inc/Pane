@@ -21,6 +21,7 @@ export function AddProjectDialog({ isOpen, onClose }: AddProjectDialogProps) {
   const [detectedBranch, setDetectedBranch] = useState<string | null>(null);
   const [branchDetectionFailed, setBranchDetectionFailed] = useState(false);
   const [showValidationErrors, setShowValidationErrors] = useState(false);
+  const [isCreating, setIsCreating] = useState(false);
   // An answer is used only while the path, or the opening of the dialog, it was asked for is current.
   const branchRequest = useRef(0);
   const opening = useRef(0);
@@ -59,6 +60,7 @@ export function AddProjectDialog({ isOpen, onClose }: AddProjectDialogProps) {
       return;
     }
     const openedAs = opening.current;
+    setIsCreating(true);
     try {
       const projectToCreate = {
         ...newProject,
@@ -86,12 +88,16 @@ export function AddProjectDialog({ isOpen, onClose }: AddProjectDialogProps) {
     } catch (e) {
       console.error('Failed to create project:', e);
       showActionError('Could not add the project', e);
+    } finally {
+      // The dialog may be open again for another project, which has its own Create.
+      if (openedAs === opening.current) setIsCreating(false);
     }
   };
 
   const resetAndClose = () => {
     branchRequest.current += 1;
     opening.current += 1;
+    setIsCreating(false);
     setNewProject({ name: '', path: '', buildScript: '', runScript: '' });
     setDetectedBranch(null);
     setBranchDetectionFailed(false);
@@ -202,7 +208,9 @@ export function AddProjectDialog({ isOpen, onClose }: AddProjectDialogProps) {
         </Button>
         <Button
           onClick={handleCreateProject}
-          disabled={!newProject.name || !newProject.path}
+          disabled={isCreating || !newProject.name || !newProject.path}
+          loading={isCreating}
+          loadingText="Creating..."
           variant="primary"
           size="md"
         >

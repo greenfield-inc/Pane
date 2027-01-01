@@ -1,3 +1,4 @@
+import { PERMISSION_MODES, type PermissionMode } from '../../../../shared/types/config';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
 import { SESSION_MOVE_MANIFEST_VERSION } from '../../../../shared/types/sessionMove';
 import { FILE_STORE_AGENTS, type FileStoreAgent } from '../../../../packages/runpane/src/nativeSession';
@@ -83,7 +84,7 @@ export interface MovePane {
   /** The saved split layout (JSON text), or null. */
   layout: string | null;
   /** The Pane's own record fields that carry over. */
-  record: { prompt: string; permissionMode: 'approve' | 'ignore'; noTool: boolean };
+  record: { prompt: string; permissionMode: PermissionMode | null; noTool: boolean };
   tabs: MoveTab[];
   /** Ignored entries that stay behind (rebuilt by setup on the target). */
   ignored: string[];
@@ -124,7 +125,7 @@ export interface MoveManifest {
 /** A Pane's own record fields that travel. */
 const paneRecordSchema = boundary.object({
   prompt: boundary.string,
-  permissionMode: boundary.enumeration('approve', 'ignore'),
+  permissionMode: boundary.nullable(boundary.enumeration(...PERMISSION_MODES)),
   /** True when the Pane runs no tool of its own (a plain worktree). */
   noTool: boundary.boolean,
 });
@@ -162,20 +163,28 @@ const tabSchema = boundary.object({
   })),
   buffers: boundary.optional(boundary.nonEmptyString),
 });
+/** A path the target joins onto one of its own folders: the other machine may not climb out of it. */
+const pathInsideSchema = boundary.refine(boundary.string, isSafePackagePath, 'expected a relative path that stays inside its folder');
 const repoSchema = boundary.object({
   remote: boundary.nullable(boundary.string),
   identity: boundary.nullable(boundary.string),
   root: boundary.nonEmptyString,
-  relativeToHome: boundary.nullable(boundary.string),
-  name: boundary.string,
+  relativeToHome: boundary.nullable(pathInsideSchema),
+  name: pathInsideSchema,
 });
-const paneSchema = boundary.object({
-  id: boundary.nonEmptyString,
+/** Where a move keeps a Pane's uncommitted work, in the source's repository and then in the target's. */
+export function moveSnapshotRef(paneId: string): string {
+  return `refs/pane/move/${paneId}`;
+}
+const paneSchema = boundary.refine(boundary.object({
+  // It names refs and folders on the target.
+  id: boundary.refine(boundary.string, value => /^[\w-]{1,128}$/.test(value), 'expected a Pane id'),
   name: boundary.string,
   role: boundary.enumeration('owner', 'member'),
   repo: boundary.nullable(repoSchema),
   worktreePath: boundary.nonEmptyString,
-  worktreeName: boundary.string,
+  // Empty when the Pane has none; the folder's own name is used then.
+  worktreeName: boundary.union(boundary.literal(''), pathInsideSchema),
   branch: boundary.nullable(boundary.string),
   head: boundary.nullable(boundary.string),
   baseBranch: boundary.nullable(boundary.string),
@@ -187,7 +196,7 @@ const paneSchema = boundary.object({
   tabs: boundary.array(tabSchema),
   ignored: boundary.array(boundary.string),
   fileVersions: boundary.optional(boundary.nonEmptyString),
-});
+}), pane => pane.snapshot === null || pane.snapshot.ref === moveSnapshotRef(pane.id), "expected the snapshot under the Pane's own move ref");
 const nullableStringRecord = boundary.record(boundary.nullable(boundary.string));
 
 export const moveManifestSchema = boundary.object({

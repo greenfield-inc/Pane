@@ -2,8 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DatabaseService } from './database';
-import { PANEL_BUFFER_SCHEMA_VERSION } from './panelBufferMigration';
+import { DATABASE_SCHEMA_VERSION, DatabaseService } from './database';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 
 const bytesSchema = boundary.object({ bytes: boundary.number });
@@ -30,7 +29,7 @@ describe('panel buffer migration', () => {
     db.initialize();
     try {
       expect(db.getPanelBufferMigration()).toEqual({ result: expect.objectContaining({ migrated: false }), error: null });
-      expect(db.getDb().pragma('user_version', { simple: true })).toBe(PANEL_BUFFER_SCHEMA_VERSION);
+      expect(db.getDb().pragma('user_version', { simple: true })).toBe(DATABASE_SCHEMA_VERSION);
       expect(backupFiles(tempDir)).toEqual([]);
     } finally {
       db.close();
@@ -105,7 +104,7 @@ describe('panel buffer migration', () => {
       expect(db.getPanelBuffers('wrapped')).toEqual({ scrollback: 'first\nsecond', serialized: null, alternate: null });
       expect(db.getPanel('logs')?.state.customState).toEqual({ isRunning: false });
       expect(db.getPanel('empty')?.state.customState).toEqual({});
-      expect(db.getDb().pragma('user_version', { simple: true })).toBe(PANEL_BUFFER_SCHEMA_VERSION);
+      expect(db.getDb().pragma('user_version', { simple: true })).toBe(DATABASE_SCHEMA_VERSION);
 
       // The repaired row is writable again through the normal partial merge.
       expect(db.updatePanel('legacy', { state: { isActive: false, customState: { isCliReady: true } } })).toBe(true);

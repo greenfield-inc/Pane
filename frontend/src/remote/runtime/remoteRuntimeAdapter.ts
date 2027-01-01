@@ -1,4 +1,6 @@
 import type { TextReadResult, TextWriteResult } from '../../../../shared/types/textFile';
+import { toolPanelRequest } from '../../services/panelApi';
+import type { RemoteTerminalCreateOptions } from '../components/RemotePanelTabs';
 import type { TextFileHost } from '../../services/openTextFile';
 import type { MissionControlSnapshotRequest, MissionControlSnapshotResult } from '../../../../shared/types/missionControl';
 import { READ_ONLY_HOST_ANSWERS } from '../../../../shared/remoteClient/readOnlyHost';
@@ -171,6 +173,7 @@ export class RemoteRuntimeAdapter {
     answer: (panelId, questionId, response) => this.invoke('chat-tab:answer', [panelId, questionId, response]),
     restart: panelId => this.invoke('chat-tab:restart', [panelId]),
     conversations: async panelId => decodeChatConversations(await this.invoke('chat-tab:conversations', [panelId])),
+    editMessage: (panelId, generation, messageId, text) => this.invoke('chat-tab:edit-message', [panelId, generation, messageId, text]),
     resume: (panelId, sessionId) => this.invoke('chat-tab:resume', [panelId, sessionId]),
     dismissBanner: panelId => this.invoke('chat-tab:dismiss-banner', [panelId]),
     files: async (panelId, query) => decodeChatFiles(await this.invoke('chat-tab:files', [panelId, query])),
@@ -321,21 +324,8 @@ export class RemoteRuntimeAdapter {
     return this.invoke<RemoteCreateSessionResult>('sessions:create', [request]);
   }
 
-  createTerminalPanel(sessionId: string, options: { title?: string; initialCommand?: string } = {}): Promise<ToolPanel> {
-    const initialState = options.initialCommand
-      ? {
-          customState: {
-            initialCommand: options.initialCommand,
-          },
-        }
-      : undefined;
-
-    return this.invoke<ToolPanel>('panels:create', [{
-      sessionId,
-      type: 'terminal',
-      title: options.title ?? 'Terminal',
-      initialState,
-    }]);
+  createTerminalPanel(sessionId: string, options: RemoteTerminalCreateOptions = {}): Promise<ToolPanel> {
+    return this.invoke<ToolPanel>('panels:create', [toolPanelRequest(sessionId, 'terminal', { title: 'Terminal', ...options })]);
   }
 
   createBrowserPanel(sessionId: string): Promise<ToolPanel> {

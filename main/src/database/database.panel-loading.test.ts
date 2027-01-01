@@ -63,14 +63,11 @@ describe('panel history loading', () => {
       insert.run('legacy', 'session', 'logs', 'Legacy', JSON.stringify(JSON.stringify(state)), JSON.stringify(JSON.stringify(metadata)));
       db.setActivePanel('session', 'legacy');
 
-      for (const panel of [db.getPanel('legacy'), db.getActivePanel('session'), db.getPanelsForSession('session')[0]]) {
+      for (const panel of [db.getPanel('legacy'), db.getActivePanel('session'), db.getPanelsForSession('session')[0], db.getPanelsForStartup()[0]]) {
         expect(panel?.state).toEqual({ ...state, isActive: true });
         expect(panel?.metadata).toEqual(metadata);
       }
-      for (const panel of [db.getPanelsForStartup()[0], db.getActivePanels()[0]]) {
-        expect(panel.state).toEqual(state);
-        expect(panel.metadata).toEqual(metadata);
-      }
+      expect(db.getActivePanels()[0]).toMatchObject({ state, metadata });
       insert.run('malformed', 'session', 'terminal', 'Malformed', JSON.stringify(state), JSON.stringify('invalid legacy JSON'));
       expect(db.getPanel('malformed')?.metadata).toMatchObject({ position: 0 });
 

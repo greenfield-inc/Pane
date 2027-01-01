@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { SessionUpdate } from '@agentclientprotocol/sdk';
+import type { SessionUpdate } from '@agentclientprotocol/sdk/unstable';
 import { ChatTabRuntime, isAuthRequired } from './runtime';
 
 const AGENT = path.join(__dirname, 'testing', 'scriptedAgent.mjs');
@@ -15,7 +15,7 @@ function scratch(): string {
   return directory;
 }
 
-async function start(store: string, env: NodeJS.ProcessEnv = {}, onState = () => {}) {
+async function start(store: string, env: NodeJS.ProcessEnv = {}, onState: (answered?: string) => void = () => {}) {
   const updates: SessionUpdate[] = [];
   const exits: string[] = [];
   const runtime = new ChatTabRuntime({
@@ -157,7 +157,8 @@ describe('chat tab runtime against a scripted ACP agent', () => {
 
   it('declares form questions and returns the answer to the agent', async () => {
     const store = scratch();
-    const { runtime, updates } = await start(store);
+    const answers: string[] = [];
+    const { runtime, updates } = await start(store, {}, id => { if (id) answers.push(id); });
     await runtime.create({ cwd: store, mcpServers: [] });
     const turn = runtime.prompt([{ type: 'text', text: 'question' }]);
     await expect.poll(() => runtime.questions().length).toBe(1);
@@ -165,6 +166,7 @@ describe('chat tab runtime against a scripted ACP agent', () => {
     expect(question.request.message).toBe('Which colour?');
     runtime.answerQuestion(question.id, { action: 'accept', content: { question_0: 'Blue' } });
     await turn;
+    expect(answers).toEqual([question.id]);
     expect(text(updates)).toBe('Answer: {"action":"accept","content":{"question_0":"Blue"}}');
   });
 

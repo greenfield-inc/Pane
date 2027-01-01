@@ -1150,6 +1150,21 @@ test('two copies of the session on the other machine stop the handoff instead of
   assert.equal(fs.existsSync(path.join(remote.home, '.claude', 'projects', 'C--work-app')), false);
 });
 
+test('a session file\'s name is only ever a name to look for on the other machine', (t) => {
+  const f = fixture(t); fs.writeFileSync(path.join(f.root, 'note.md'), filled());
+  receiver(f, { sender: { agentType: 'codex', resumeId: SENDER, resumeSource: 'agent' } });
+  claudeSession(f);
+  const name = `rollout-Sam's notes (draft) & QA-${SENDER}.jsonl`;
+  const sessions = path.join(f.env.HOME, '.codex', 'sessions', '2026');
+  f.env.CODEX_HOME = path.join(f.env.HOME, '.codex');
+  const remote = remoteMachine(f, { agent: 'codex' });
+  const copies = ['01', '02'].map(day => path.join(remote.home, '.codex', 'sessions', day));
+  for (const folder of [sessions, ...copies]) { fs.mkdirSync(folder, { recursive: true }); fs.writeFileSync(path.join(folder, name), '{}\n'); }
+  const result = spawnSync(process.execPath, [cli, 'handoff', 'codex on test-remote', '--note-file', 'note.md', '--json'], { cwd: f.root, encoding: 'utf8', env: f.env });
+  assert.equal(result.status, 1, result.stderr + result.stdout);
+  assert.match(JSON.parse(result.stdout).continuity.reason, /has 2 copies of codex session .*Nothing was copied/);
+});
+
 test('a session open in a running agent on the other machine is not replaced under it', (t) => {
   const f = fixture(t); fs.writeFileSync(path.join(f.root, 'note.md'), filled());
   receiver(f, { sender: { agentType: 'claude', resumeId: SENDER, resumeSource: 'agent' } });

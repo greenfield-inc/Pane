@@ -13,7 +13,7 @@ import { AddProjectDialog } from './AddProjectDialog';
 import ProjectSettings from './ProjectSettings';
 import { Dropdown } from './ui/Dropdown';
 import { Tooltip } from './ui/Tooltip';
-import { AgentStatusDot, PausedGlyph } from './ui/AgentStatusDot';
+import { AgentActivityDot, AgentStatusDot, PausedGlyph } from './ui/AgentStatusDot';
 import { resumeIfOpenResumes } from '../utils/pause';
 import type { DropdownItem } from './ui/Dropdown';
 import { useSessionAgentDisplayStatus, useBlockedAgentCount } from '../hooks/useAgentStatus';
@@ -50,6 +50,7 @@ import {
   getPinnedSessions,
   getRepositoryName,
   groupSessionsByProject,
+  mainSessionIdsByProject,
 } from '../utils/sessionOrdering';
 
 const SIDEBAR_ROW_BASE = 'flex w-[calc(100%-1rem)] items-center text-left transition-colors';
@@ -58,6 +59,20 @@ const SIDEBAR_ROW_GAP = 'gap-2';
 export const SIDEBAR_SECTION_ROW = 'pane-sidebar-projects-header sticky bottom-0 z-30 mt-3 flex h-8 w-full shrink-0 items-center justify-between gap-2 bg-surface-secondary pl-4 pr-3 py-1';
 export const SIDEBAR_SECTION_LABEL = 'truncate text-[10px] font-semibold uppercase tracking-wider leading-4 text-text-tertiary';
 export const SIDEBAR_SECTION_TOGGLE = 'group/section relative z-20 flex min-h-4 min-w-0 flex-1 items-center justify-between gap-2 text-left text-text-tertiary transition-colors hover:text-text-primary focus-visible:text-text-primary';
+
+function projectChanged() {
+  window.dispatchEvent(new Event('project-changed'));
+}
+
+async function handleDeleteProject(projectId: number) {
+  try {
+    await deleteProject(projectId);
+    projectChanged();
+  } catch (e) {
+    console.error('Failed to delete project:', e);
+    showActionError('Could not delete the project', e);
+  }
+}
 
 interface ProjectSessionListProps {
   projects: Project[];
@@ -76,7 +91,7 @@ interface ProjectSessionListProps {
   remoteDesktopTooltip?: string;
 }
 
-export function ProjectSessionList({
+export const ProjectSessionList = memo(function ProjectSessionList({
   projects,
   onProjectsChange,
   onProjectsRefresh,
@@ -187,6 +202,7 @@ export function ProjectSessionList({
     [sessions]
   );
 
+  const mainSessionIds = useMemo(() => mainSessionIdsByProject(projects, sessions), [projects, sessions]);
   const projectById = useMemo(() => createProjectById(projects), [projects]);
 
   /** Agents across every session that are waiting on the user — the Mission Control badge. */
@@ -256,16 +272,10 @@ export function ProjectSessionList({
     setShowProjectSettings(true);
   };
 
-  const handleProjectUpdated = () => {
-    onProjectsRefresh();
-    window.dispatchEvent(new Event('project-changed'));
-  };
-
   const handleProjectSettingsDeleted = () => {
     setShowProjectSettings(false);
     setSettingsProject(null);
-    onProjectsRefresh();
-    window.dispatchEvent(new Event('project-changed'));
+    projectChanged();
   };
 
   const handleTogglePinnedSession = useCallback(async (sessionId: string) => {
@@ -277,18 +287,6 @@ export function ProjectSessionList({
       showActionError('Could not pin or unpin the Pane', e);
     }
   }, []);
-
-  // Project operations
-  const handleDeleteProject = async (projectId: number) => {
-    try {
-      await deleteProject(projectId);
-      onProjectsRefresh();
-      window.dispatchEvent(new Event('project-changed'));
-    } catch (e) {
-      console.error('Failed to delete project:', e);
-      showActionError('Could not delete the project', e);
-    }
-  };
 
   // Drag-to-reorder handlers
   const handleProjectDragStart = (e: React.DragEvent, projectId: number) => {
@@ -332,7 +330,7 @@ export function ProjectSessionList({
     if (payload.length > 0) {
       try {
         await API.projects.reorder(payload);
-        window.dispatchEvent(new Event('project-changed'));
+        projectChanged();
       } catch (err) {
         console.error('Failed to reorder projects:', err);
         onProjectsRefresh();
@@ -583,6 +581,7 @@ export function ProjectSessionList({
         {/* Projects */}
         {repositoriesSectionExpanded && !inboxActive && projects.map((project) => {
           const isExpanded = expandedProjects.has(project.id);
+          const mainId = readOnly ? undefined : mainSessionIds.get(project.id);
           const projectSessions = sessionsByProject.get(project.id) || [];
 
           const projectMenuItems: DropdownItem[] = [
@@ -679,11 +678,12 @@ export function ProjectSessionList({
                 </button>
               </div>
 
-              {isExpanded && projectSessions.length > 0 && (() => {
+              {isExpanded && (mainId || projectSessions.length > 0) && (() => {
                 const list = readOnly ? null : paneList(project.id, projectSessions);
                 const reorderSignature = list ? list.keys.join('\0') : undefined;
                 return (
                 <div id={`project-sessions-${project.id}`}>
+                  {mainId && <MainSessionRow project={project} sessionId={mainId} />}
                   {projectSessions.map((session) => (
                     <SessionRow
                       reorder={list ? reorderPane(list, session.id, session.name || 'Untitled') : undefined}
@@ -739,13 +739,13 @@ export function ProjectSessionList({
             setShowProjectSettings(false);
             setSettingsProject(null);
           }}
-          onUpdate={handleProjectUpdated}
+          onUpdate={projectChanged}
           onDelete={handleProjectSettingsDeleted}
         />
       )}
     </>
   );
-}
+});
 
 // --- Approvals nav entry ---
 
@@ -1036,6 +1036,31 @@ export const SessionRowContent = memo(function SessionRowContent({
 
 /** A row's right-click menu, with what the row does for two of its items. */
 type RowMenu = CompactSessionMenuState & { archive: () => void; togglePinned: () => void };
+
+function MainSessionRow({ project, sessionId }: { project: Project; sessionId: string }) {
+  const status = useSessionAgentDisplayStatus(sessionId);
+  const selected = useNavigationStore(s => s.activeView === 'project' && s.activeProjectId === project.id);
+  const navigateToProject = useNavigationStore(s => s.navigateToProject);
+  return (
+    <button
+      type="button"
+      data-sidebar-item
+      data-sidebar-key={`main-${project.id}`}
+      data-sidebar-selected={selected || undefined}
+      aria-current={selected ? 'page' : undefined}
+      aria-label={`${project.name} (Main)`}
+      onClick={() => navigateToProject(project.id)}
+      className={cn(
+        'mx-2 flex w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-1 pl-6 pr-2 text-left text-[13px] font-medium text-text-primary',
+        selected ? 'bg-surface-selected' : 'hover:bg-surface-hover'
+      )}
+    >
+      <GitBranch className="h-3.5 w-3.5 shrink-0 text-text-tertiary" />
+      {status === 'unknown' ? <AgentActivityDot active={false} size="sm" /> : <AgentStatusDot status={status} size="sm" />}
+      <span className="truncate">{project.name} (Main)</span>
+    </button>
+  );
+}
 
 interface SessionRowProps {
   session: Session;

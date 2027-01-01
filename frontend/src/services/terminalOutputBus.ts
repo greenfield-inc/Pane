@@ -1,19 +1,7 @@
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import type { TerminalOutputEvent } from '../../../shared/types/panels';
 
-/**
- * One `terminal:output` subscription for the whole grid, fanned out by panel.
- *
- * The event is broadcast for every panel, so a listener per live tile means
- * every panel's output visits every tile: twelve busy agents cost twelve
- * dispatches each, a hundred and forty-four callbacks per tick, before any of
- * them has decided the chunk was not theirs. The bus takes the broadcast once,
- * decodes it once, and hands it only to the tile that asked for that panel.
- *
- * The IPC subscription itself is created on the first listener and torn down
- * with the last, so leaving Mission Control leaves nothing attached.
- */
-
+/** Desktop terminals and Mission Control tiles share one IPC listener until the last viewer leaves. */
 type TerminalOutputListener = (output: string) => void;
 
 const payloadSchema = boundary.object({

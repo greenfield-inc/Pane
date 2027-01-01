@@ -37,6 +37,19 @@ const TYPES = new Map<string, [words: string, mime: string]>([
   ['tif', ['TIFF image', 'image/tiff']],
 ]);
 
+/** Extensions of common types that get no card, being text, an image or something to play. */
+const OTHER_EXTENSIONS = new Map([
+  ['text/plain', 'txt'], ['text/markdown', 'md'], ['text/csv', 'csv'], ['text/html', 'html'], ['application/json', 'json'], ['text/xml', 'xml'], ['application/xml', 'xml'],
+  ['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/gif', 'gif'], ['image/webp', 'webp'], ['image/svg+xml', 'svg'],
+  ['video/mp4', 'mp4'], ['video/quicktime', 'mov'], ['audio/mpeg', 'mp3'], ['audio/mp4', 'm4a'],
+]);
+
+/** The extension for a MIME type, or undefined when it names no one kind of file. */
+export function extensionForType(mime: string): string | undefined {
+  if (mime === 'application/octet-stream') return undefined;
+  return OTHER_EXTENSIONS.get(mime) ?? [...TYPES].find(([, [, type]]) => type === mime)?.[0];
+}
+
 /** A file's size on a card: "640 bytes", "120 KB", "14 MB". */
 export function documentFileSize(bytes: number): string {
   if (bytes < 1024) return bytes === 1 ? '1 byte' : `${Math.max(0, Math.round(bytes))} bytes`;

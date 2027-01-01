@@ -19,6 +19,7 @@ import { agentIcon, getCliBrandIcon } from '../ui/brandIconRegistry';
 import { refreshChatAgents, useChatAgents } from '../../stores/chatAgentsStore';
 import { menuChatAgents } from '../../../../shared/chatAgentMenu';
 import { requestOpenSettings } from '../../utils/openSettings';
+import { agentTerminalCommand, DEFAULT_AGENT_ID } from '../../../../shared/agents';
 import { visibleAgentPresets } from '../../utils/agentPresets';
 import { PanelTabStrip } from './PanelTabStrip';
 import { getPanelIcon } from './panelIcon';
@@ -357,7 +358,12 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
     } else {
       // No run script resolved — let Claude set one up
       handleAddPanel('terminal', {
-        initialCommand: `claude --dangerously-skip-permissions "${buildSetupRunScriptPrompt(config?.worktreeFileSync).replace(/\n/g, ' ')}"`,
+        initialState: {
+          customState: {
+            initialCommand: agentTerminalCommand(DEFAULT_AGENT_ID),
+            initialInput: buildSetupRunScriptPrompt(config?.worktreeFileSync),
+          },
+        },
         title: 'Setup Run Script'
       });
     }
@@ -757,11 +763,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
                       type="button"
                       role="menuitem"
                       className={cn(menuItemClass, 'min-w-0 flex-1')}
-                      onClick={() => handleAddPanel('terminal', {
-                        initialCommand: cmd.command,
-                        customResume: cmd.resume,
-                        title: cmd.name
-                      })}
+                      onClick={() => handleAddPanel('terminal', { savedCommand: cmd })}
                       onKeyDown={(e) => {
                         if (e.key === 'F2') {
                           e.preventDefault();
@@ -822,7 +824,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
                           : existing.map((entry, index) => index === editingCustomIndex ? { ...entry, name, resume } : entry),
                       });
                       if (editingCustomIndex === null) {
-                        handleAddPanel('terminal', { initialCommand: command, title: name, customResume: resume });
+                        handleAddPanel('terminal', { savedCommand: { name, command, resume } });
                       } else {
                         setShowCustomInput(false);
                         setEditingCustomIndex(null);

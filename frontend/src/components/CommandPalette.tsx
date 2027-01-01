@@ -19,6 +19,8 @@ import { useKeyRecording } from '../hooks/useKeyRecording';
 import { useShortcutMapQueryStore } from './settings/KeyboardShortcutMap';
 import { useSessionStore } from '../stores/sessionStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
+import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
+import type { Session } from '../types/session';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useConfigStore } from '../stores/configStore';
 import { linkDestination, openLink } from '../utils/openLink';
@@ -105,6 +107,8 @@ const WINDOW_THRESHOLD = 100;
 const OVERSCAN = 10;
 // Matches rowClass's h-10: a windowed list places its rows by index.
 const ROW_HEIGHT = 40;
+const NO_PANES: Session[] = [];
+const NO_SESSION_ROWS: OrchestrationSessionSummary[] = [];
 const NO_STATUS: Record<string, AgentState> = {};
 const NO_SESSIONS: Record<string, string> = {};
 const NO_UNVIEWED: PanelStore['unviewedCompletedActivity'] = {};
@@ -284,11 +288,13 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
   const listRef = useRef<HTMLDivElement>(null);
   const listboxId = useId();
 
-  const panes = useSessionStore(s => s.sessions);
+  // Stores are read only while open, so their updates don't re-render a closed launcher.
+  const panes = useSessionStore(s => isOpen ? s.sessions : NO_PANES);
   const activePaneId = useSessionStore(s => s.activeSessionId);
-  const sessions = useOrchestrationSessionStore(s => s.sessions);
+  const sessions = useOrchestrationSessionStore(s => isOpen ? s.sessions : NO_SESSION_ROWS);
   const selectedSessionId = useOrchestrationSessionStore(s => s.selectedSessionId);
-  const hotkeys = useHotkeyStore(s => s.hotkeys);
+  const hotkeys = useHotkeyStore(s => isOpen ? s.hotkeys : null);
+  const hotkeyLabels = useHotkeyStore(s => isOpen ? s.labelRevision : 0);
   const isRemote = useConfigStore(s => s.config?.remoteDaemon?.client.mode === 'remote');
 
   // Change key… records in place (P7, D-240), with the same recorder and
@@ -355,7 +361,6 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
       if (target) finishRecorded(saveKeyOverride(target.id, undefined), `${target.label}: back to its default`);
     },
   });
-  // Read only while open, so status updates don't re-render a closed launcher.
   const agentStatus = usePanelStore(s => isOpen ? s.agentStatus : NO_STATUS);
   const agentStatusSession = usePanelStore(s => isOpen ? s.agentStatusSession : NO_SESSIONS);
   const unviewed = usePanelStore(s => isOpen ? s.unviewedCompletedActivity : NO_UNVIEWED);
@@ -380,7 +385,7 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
     })
     : [],
   // oxlint-disable-next-line react/exhaustive-deps -- getAll reads the hotkeys registry
-  [isOpen, panes, sessions, projects, hotkeys, activePaneId, selectedSessionId]);
+  [isOpen, panes, sessions, projects, hotkeys, hotkeyLabels, activePaneId, selectedSessionId]);
   const items = useMemo(() => isOpen && allMachines
     ? [...buildMachineSearchItems(machineViews), ...localItems.filter(item => item.kind === 'command')]
     : localItems,

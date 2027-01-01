@@ -43,7 +43,7 @@ describe('Remote PWA browser runtime', () => {
       token: 'token-12345678',
     }));
 
-    expect(profile.id).toBe('Remote Host:https://host.example.test/app:12345678');
+    expect(profile.id).toBe('Remote Host:https://host.example.test/app');
     expect(profile.baseUrl).toBe('https://host.example.test/app');
     expect(profile.label).toBe('Remote Host');
     expect(profile.token).toBe('token-12345678');

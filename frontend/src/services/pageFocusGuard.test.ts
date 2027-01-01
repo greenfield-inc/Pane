@@ -27,7 +27,10 @@ function setup() {
 
 // Each test starts well after the one before, so a Pane move into a page (allowPageFocus) never carries over.
 beforeEach(() => { now += 60_000; keep = false; asked = 0; settledWith = []; });
-afterEach(() => stop());
+afterEach(() => {
+  stop();
+  document.body.replaceChildren();
+});
 
 it('gives focus back to the chat when an agent\'s click moves it into the page', async () => {
   const { chat, page } = setup();

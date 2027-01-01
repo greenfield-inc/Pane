@@ -1,5 +1,6 @@
 import { execFile, spawn, type ChildProcess } from 'child_process';
 import * as os from 'os';
+import { isDevelopmentBuild } from './appDirectory';
 import { ShellDetector } from './shellDetector';
 import { windowsCommandShell, windowsSystemProgram } from './windowsProgram';
 import type { EnvironmentOptOut } from '../../../shared/types/config';
@@ -12,19 +13,22 @@ const END_OF_ANSWER = 'PANE_ENVIRONMENT_END';
 let shellExports: Map<string, string> | null | undefined;
 let answer: Promise<void> | undefined;
 
-/** Any value but 0 and false says no, as the leaderboard and `runpane` read it. */
-function saysDoNotTrack(value: string | undefined): boolean {
+/** Any value but 0 and false counts, as the leaderboard and `runpane` read DO_NOT_TRACK. */
+function isTurnedOn(value: string | undefined): boolean {
   return !['', '0', 'false'].includes((value ?? '').trim().toLowerCase());
 }
 
 /**
- * Whether the person's environment says no to analytics: DO_NOT_TRACK or RUNPANE_TELEMETRY_DISABLED.
+ * Whether Pane's environment says no to analytics: DO_NOT_TRACK or RUNPANE_TELEMETRY_DISABLED, or a Pane run
+ * from source or with CI set. Every test launch is a new install to PostHog, so those never send, whatever else
+ * is set. Only CI itself counts: a person can have JENKINS_URL set for a command-line tool.
  *
  * A Pane opened by its icon doesn't get what a shell file exports, so the shell its terminals use is
  * asked once, and nothing is sent until it has answered. A shell that never answers can't be read as a yes.
  */
 export function environmentOptOut(): EnvironmentOptOut {
-  if (process.env.RUNPANE_TELEMETRY_DISABLED || saysDoNotTrack(process.env.DO_NOT_TRACK)) return 'opted-out';
+  if (process.env.RUNPANE_TELEMETRY_DISABLED || isTurnedOn(process.env.DO_NOT_TRACK)) return 'opted-out';
+  if (isTurnedOn(process.env.CI) || isDevelopmentBuild()) return 'development';
   // Set to 0 or false for Pane itself, which outranks a shell file.
   if (process.env.DO_NOT_TRACK) return 'allowed';
   if (shellExports === undefined) return 'asking';
@@ -41,7 +45,7 @@ function askShell(preferredShell?: string, timeoutMs = ANSWER_TIMEOUT_MS): Promi
     shellExports = exports;
     // Also for what Pane starts: a `runpane` run by an agent has Pane's environment, not the shell's. Each
     // keeps its own name, since a Pane that restarts itself inherits them and the leaderboard reads only one.
-    if (saysDoNotTrack(exports?.get('DO_NOT_TRACK'))) process.env.DO_NOT_TRACK = exports?.get('DO_NOT_TRACK');
+    if (isTurnedOn(exports?.get('DO_NOT_TRACK'))) process.env.DO_NOT_TRACK = exports?.get('DO_NOT_TRACK');
     if (exports?.get('RUNPANE_TELEMETRY_DISABLED')) process.env.RUNPANE_TELEMETRY_DISABLED = exports.get('RUNPANE_TELEMETRY_DISABLED');
   });
   return answer;
@@ -51,7 +55,7 @@ function askShell(preferredShell?: string, timeoutMs = ANSWER_TIMEOUT_MS): Promi
 export async function isDoNotTrackSet(): Promise<boolean> {
   // Asked even when RUNPANE_TELEMETRY_DISABLED has settled analytics: that one says nothing about the leaderboard.
   if (!process.env.DO_NOT_TRACK) await askShell();
-  return saysDoNotTrack(process.env.DO_NOT_TRACK);
+  return isTurnedOn(process.env.DO_NOT_TRACK);
 }
 
 function shellQuestion(name: string): string[] {

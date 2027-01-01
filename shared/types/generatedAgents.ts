@@ -134,6 +134,7 @@ export const AGENTS_CONFIG = {
           "--yolo"
         ],
         "hotkey": "mod+alt+4",
+        "editableDirectoryFlag": "--add-dir",
         "promptArgument": true,
         "configDir": ".codex"
       },
@@ -160,6 +161,10 @@ export const AGENTS_CONFIG = {
           "OPENAI_API_KEY",
           "CODEX_API_KEY"
         ],
+        "askMode": {
+          "mode": "workspace-write",
+          "env": "INITIAL_AGENT_MODE"
+        },
         "fullAccess": {
           "mode": "agent-full-access"
         },
@@ -352,7 +357,9 @@ export const AGENTS_CONFIG = {
         "registryIds": [
           "opencode",
           "opencode-v2"
-        ]
+        ],
+        "profileModel": "opencode/default",
+        "provider": "OpenCode"
       },
       "models": {
         "flag": "--model",
@@ -496,7 +503,9 @@ export const AGENTS_CONFIG = {
         "terminalConversationsLoad": true,
         "registryIds": [
           "antigravity-acp"
-        ]
+        ],
+        "profileModel": "gemini-4-neon-high",
+        "provider": "Google"
       },
       "models": {
         "flag": "--model",

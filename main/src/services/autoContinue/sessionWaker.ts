@@ -308,6 +308,7 @@ export class SessionWaker {
     const panelId = host.orchestratorPanel(sessionId);
     if (!panelId) return undefined;
     if (state.sent && !session.paused && await this.resend(sessionId, state, state.sent)) return COALESCE_MS;
+    if (this.disposed) return undefined;
     if (!this.servesTab(sessionId, state, panelId)) return this.handBack(session, state, panelId);
 
     const watches = () => leases.orchestratorWatches(sessionId).filter(watch => leases.isAttached(watch.name, WATCH_GRACE_MS));
@@ -362,6 +363,7 @@ export class SessionWaker {
 
     const message = state.left ?? { panelId, text: updatesMessage(sessionId, current, tell === 'stop'), told: current, on: true };
     const result = await this.type(state, message, wanted);
+    if (this.disposed) return undefined;
     if (result !== 'delivered') return this.notTyped(session, state, panelId, result);
     const toldGens = new Set(message.told.map(entry => entry.gen));
     state.due = state.due.filter(entry => !toldGens.has(entry.gen));
@@ -382,6 +384,7 @@ export class SessionWaker {
   /** Types a message; one that stays unsent in the composer is sent from there at the next try. */
   private async type(state: SessionState, message: Message, wanted: () => boolean): Promise<WakerTypeResult> {
     const result = await this.options.host.typeIntoTab(message.panelId, message.text, wanted);
+    if (this.disposed) return result;
     if (result === 'busy') state.left = message;
     if (result === 'delivered') {
       state.left = undefined;
@@ -461,6 +464,7 @@ export class SessionWaker {
     const on = host.enabled();
     const message = state.left ?? { panelId, text, told: [], on };
     const result = await this.type(state, message, () => this.serves(session.id, panelId, on));
+    if (this.disposed) return undefined;
     if (result !== 'delivered') return this.notTyped(session, state, panelId, result);
     this.markTold(session.id, message.told);
     if (message.text === text) this.setOwner(cursor, session.id, { readBy: owed.readBy });

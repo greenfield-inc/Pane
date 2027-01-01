@@ -31,7 +31,7 @@ import type {
   OrchestrationSessionStoreData,
   OrchestrationSessionUpdateInput,
 } from '../../../shared/types/orchestrationSession';
-import { LEGACY_ORCHESTRATION_SESSION_ID, SESSION_LIST_SUMMARY } from '../../../shared/types/orchestrationSession';
+import { LEGACY_ORCHESTRATION_SESSION_ID, ORCHESTRATION_SESSION_STORE_VERSION, SESSION_LIST_SUMMARY } from '../../../shared/types/orchestrationSession';
 import { getPaneChatPanelId, PANE_CHAT_SESSION_ID, type PaneChatAgent } from '../../../shared/types/paneChat';
 import { OrchestrationSessionStore } from './orchestrationSessionStore';
 import { terminalPanelManager, TerminalPanelManager } from './terminalPanelManager';
@@ -152,7 +152,19 @@ function createFixture(
 
   const sessionManager = serviceStub<SessionManager>({
     emit: vi.fn(),
-    getSession: vi.fn((sessionId: string) => sessions.get(sessionId)),
+    getSession: vi.fn((sessionId: string) => {
+      const pane = sessions.get(sessionId);
+      // As the real one, which reads the row each time.
+      if (pane) pane.worktreePath = databaseService.getSession(sessionId)?.worktree_path ?? pane.worktreePath;
+      return pane;
+    }),
+    paneStates: (ids: readonly string[]) => new Map(ids.flatMap(id => {
+      const pane = sessions.get(id);
+      return pane ? [[id, {
+        archived: pane.archived === true, lastViewedAt: pane.lastViewedAt, worktreePath: pane.worktreePath, paused: pane.paused,
+        hasTerminals: databaseService.getPanelTypesForSessions([id]).some(panel => panel.type === 'terminal'),
+      }] as const] : [];
+    })),
     createSessionWithId: vi.fn((id: string, name: string, worktreePath: string, prompt: string): Session => {
       const session = createSession(id, name, { worktreePath, prompt, isHidden: true });
       sessions.set(id, session);
@@ -410,7 +422,61 @@ describe('OrchestrationSessionManager', () => {
       // T-110: no snapshot, and no --snapshot for the lead.
       expect(port.snapshot).not.toHaveBeenCalled();
       expect(claude.session.agentFarmSnapshot).toBeUndefined();
-      expect(JSON.stringify(fromDialog.panel.state.customState)).not.toContain('snapshot');
+      expect(fromDialog.panel.state.customState).not.toHaveProperty('launch.snapshot');
+      expect(fromDialog.panel.state.customState).not.toHaveProperty('agentFarmSnapshot');
+    }));
+
+    it('keeps the unsent first message with one agent while the Session opens', async () => withChatTabs(async fixture => {
+      const first = 'Pane sent this once, to start. Run my task.';
+      const { session, panel } = await fixture.manager.create({ name: 'One lead', agent: 'claude', openingPrompt: first }, undefined, { backgroundSnapshot: true });
+      const selector = { sessionId: session.id };
+      await expect(fixture.manager.setAgent(selector, 'codex')).rejects.toMatchObject({ code: 'ERR_SESSION_OPENING' });
+      expect(panel.state.customState?.initialInput).toBe(first);
+      expect(panelManager.getPanel(session.panelIds.codex)).toBeFalsy();
+      await fixture.manager.initialSnapshot(session.id);
+      await expect(fixture.manager.setAgent(selector, 'codex')).rejects.toMatchObject({ code: 'ERR_SESSION_OPENING' });
+    }));
+
+    it.each(['rename', 'archive', 'undo'])('respects %s while saving the first snapshot', async action => withChatTabs(async (fixture, farm) => {
+      let finish!: () => void;
+      const hold = new Promise<void>(resolve => { finish = resolve; });
+      farm.snapshot.mockImplementationOnce(async () => {
+        await hold;
+        return { path: '.agent-farm/snapshots/frozen', digest: 'frozen', plugins: {} };
+      });
+      const { session, panel } = await fixture.manager.create({ name: 'First', resume: '5d0c7a1e-2b9f-4e3a-8c61-0f7d2e4b9a35' }, undefined, { backgroundSnapshot: true });
+      expect(panel.type).toBe('terminal');
+      expect(farm.snapshot).toHaveBeenCalledOnce();
+      const launch = fixture.manager.initialSnapshot(session.id);
+      const selector = { sessionId: session.id };
+      await expect(fixture.manager.reloadProfile(selector)).rejects.toMatchObject({ code: 'ERR_SESSION_SNAPSHOT_PENDING' });
+      await fixture.manager.update(selector, { name: 'Renamed', archived: action !== 'rename' });
+      if (action === 'undo') {
+        await fixture.manager.update(selector, { archived: false });
+        farm.snapshot.mockResolvedValueOnce({ path: '.agent-farm/snapshots/restored', digest: 'restored', plugins: {} });
+      }
+      finish();
+      if (action === 'undo') {
+        expect(await launch).toBe(path.join(sessionWorkspacePath(session.id), '.agent-farm', 'snapshots', 'restored'));
+        return;
+      }
+      if (action === 'archive') await expect(launch).rejects.toMatchObject({ code: 'ERR_SESSION_UNAVAILABLE' });
+      else expect(await launch).toBe(path.join(sessionWorkspacePath(session.id), '.agent-farm', 'snapshots', 'frozen'));
+      const saved = await fixture.manager.get(selector);
+      expect(saved.name).toBe('Renamed');
+      expect(saved.agentFarmSnapshot).toBe(action === 'archive' ? undefined : '.agent-farm/snapshots/frozen');
+      expect(farm.snapshot).toHaveBeenCalledOnce();
+    }));
+
+    it('keeps the original files for a terminal that first starts after Reload', async () => withChatTabs(async (fixture, farm) => {
+      farm.snapshot.mockResolvedValueOnce({ path: '.agent-farm/snapshots/original', digest: 'original', plugins: {} });
+      const { session, panel } = await fixture.manager.create({ name: 'Late terminal', resume: '5d0c7a1e-2b9f-4e3a-8c61-0f7d2e4b9a35' }, undefined, { backgroundSnapshot: true });
+      expect(panel.state.customState?.pendingSnapshotSessionId).toBe(session.id);
+      await fixture.manager.initialSnapshot(session.id);
+      const reloaded = await fixture.manager.reloadProfileByCommand({ sessionId: session.id }, 'user');
+      expect(reloaded.applied).toBe('snapshot-only');
+      expect(reloaded.session.agentFarmSnapshot).not.toBe('.agent-farm/snapshots/original');
+      expect(await fixture.manager.initialSnapshot(session.id)).toBe(path.join(sessionWorkspacePath(session.id), '.agent-farm', 'snapshots', 'original'));
     }));
 
     // T-110 (D-4): every Profiles-on Session gets one snapshot, and its lead starts from it.
@@ -434,7 +500,8 @@ describe('OrchestrationSessionManager', () => {
       try {
         const created = await fixture.manager.create({ name: 'No snapshot', agentProfile: 'greenfield/orchestrator' });
         expect(created.session.agentFarmSnapshot).toBeUndefined();
-        expect(JSON.stringify(created.panel.state.customState)).not.toContain('snapshot');
+        expect(created.panel.state.customState).not.toHaveProperty('launch.snapshot');
+        expect(created.panel.state.customState).not.toHaveProperty('agentFarmSnapshot');
         expect(warn).toHaveBeenCalledWith(expect.stringContaining('disk full'));
         // Review F-2: the Session's own activity says it isn't pinned.
         expect(created.session.activity.at(-1)?.message).toContain('No Agent Farm snapshot');
@@ -604,7 +671,7 @@ describe('OrchestrationSessionManager', () => {
       const chatTabs = () => {
         const port = {
           ensure: vi.fn(async () => undefined), isRunning: () => false, agentState: () => 'unknown' as const,
-          setSessionFolder: vi.fn(), relaunch: vi.fn(), exportConversation: vi.fn((): ChatConversationExport => ({ transcript: '/sessions/s/transcripts/old.md' })), stop: vi.fn(async () => undefined), replying: vi.fn(() => false),
+          setSessionFolder: vi.fn(), holdForHandoff: () => () => undefined, relaunch: vi.fn(), exportConversation: vi.fn((): ChatConversationExport => ({ transcript: '/sessions/s/transcripts/old.md' })), stop: vi.fn(async () => undefined), replying: vi.fn(() => false),
         };
         return port;
       };
@@ -1475,7 +1542,7 @@ describe('OrchestrationSessionManager', () => {
     });
   });
 
-  it('starts a Session created by a phone app too old for chat tabs in a terminal (D-203)', async () => {
+  it('honors the creating client’s tab support and waits for desktop navigation before saving its selection', async () => {
     const fixture = createFixture();
     fixture.manager.attachChatTabs({ ensure: vi.fn(async () => undefined), isRunning: () => false, agentState: () => 'unknown' });
     Object.assign(fixture.configManager.getConfig(), { chatTabsEnabled: true });
@@ -1490,6 +1557,15 @@ describe('OrchestrationSessionManager', () => {
       // Apps released before chat tabs send no options, and crash on a tab kind they do not know.
       expect(await panelType([{ name: 'From an old phone', agent: 'claude' }])).toBe('terminal');
       expect(await panelType([{ name: 'From a current client', agent: 'claude' }, { chatTabs: true }])).toBe('chat');
+      const selectedName = () => {
+        const { sessions, selectedSessionId } = fixture.store.look();
+        return sessions.find(session => session.id === selectedSessionId)?.name;
+      };
+      expect(selectedName()).toBe('From a current client');
+      expect(await panelType([{ name: 'From desktop', agent: 'claude' }, { chatTabs: true, select: false }])).toBe('chat');
+      expect(selectedName()).toBe('From a current client');
+      await registry.invoke('orchestration-sessions:select', [{ name: 'From desktop' }]);
+      expect(selectedName()).toBe('From desktop');
     } finally {
       Object.assign(fixture.configManager.getConfig(), { chatTabsEnabled: false });
     }
@@ -1626,7 +1702,7 @@ describe('OrchestrationSessionManager', () => {
 
     it('keeps the chat protected when the record cannot be saved and the chat cannot be released', async () => {
       const { fixture, created, chat, owner } = await prepare();
-      vi.spyOn(fixture.store, 'write').mockImplementationOnce(() => { throw new Error('store is read-only'); });
+      vi.spyOn(fixture.store, 'save').mockImplementationOnce(() => { throw new Error('store is read-only'); });
       const real = panelManager.updatePanel.bind(panelManager);
       let writes = 0;
       vi.spyOn(panelManager, 'updatePanel').mockImplementation(async (id, updates) => {
@@ -1641,7 +1717,7 @@ describe('OrchestrationSessionManager', () => {
 
     it('releases the chat when only the record could not be saved', async () => {
       const { fixture, created, chat, owner } = await prepare();
-      vi.spyOn(fixture.store, 'write').mockImplementationOnce(() => { throw new Error('store is read-only'); });
+      vi.spyOn(fixture.store, 'save').mockImplementationOnce(() => { throw new Error('store is read-only'); });
       await expect(fixture.manager.adoptAgentPanel(created.panel.id, chat.id)).resolves.toMatchObject({ owner: 'terminal', chatReleased: true });
       expect(await owner()).toBe(created.panel.id);
       expect(panelManager.getPanel(chat.id)?.metadata.permanent).toBeFalsy();
@@ -2707,7 +2783,8 @@ describe('OrchestrationSessionManager', () => {
     expect(instructions()).toContain('runpane docs read --doc skills/handoff/SKILL.md');
     expect(instructions()).toContain('runpane docs read --doc skills/pane-work/SKILL.md');
     expect(overrides().handoff).toBeUndefined();
-    expect(Buffer.byteLength(instructions())).toBeLessThan(7000);
+    // This Session has its own name, a short goal and a watch; sessionInstructions.test.ts sizes the longer cases.
+    expect(Buffer.byteLength(instructions())).toBeLessThan(7500);
 
     Object.assign(config, { defaultSessionInstructionMode: 'standard' });
     await fixture.manager.update(selector, { name: 'Renamed' });
@@ -3137,16 +3214,107 @@ describe('OrchestrationSessionManager', () => {
       forwardsReports: () => true,
       readPane: async (_machineId, paneId) => (paneId === 'win-pane'
         ? { paneId, name: 'Windows build', archived: false, missing: false, panels: [{ panelId: 'tab', title: 'Codex', type: 'terminal', state: 'blocked', initialized: true }] }
-        : 'unreachable'),
+        : 'offline'),
     });
 
     const overview = await fixture.manager.overview({ sessionId: named.session.id });
 
     expect(overview.panes).toMatchObject([
       { paneId: 'win-pane', machine: { label: 'parsa-devbox', state: 'online' }, panels: [{ state: 'blocked' }] },
-      { paneId: 'wsl-pane', name: 'WSL build', machine: { label: 'parsa-devbox', state: 'unreachable' }, panels: [] },
+      { paneId: 'wsl-pane', name: 'WSL build', machine: { label: 'parsa-devbox', state: 'unreachable', reason: expect.stringContaining('offline') }, panels: [] },
     ]);
     expect(overview.status).toBe('blocked');
+  });
+
+  it('marks an offline member stale at the configured age and clears the mark when it reconnects', async () => {
+    const { manager } = createFixture();
+    const { session } = await manager.create({ name: 'Hub', agent: 'claude' });
+    const selector = { sessionId: session.id };
+    await manager.associateRemote(selector, { paneId: 'build', name: 'Build', machine: { id: 'vm', label: 'VM' } });
+    const connection = { status: 'offline', offlineSince: hoursFromNow(-2) };
+    manager.setRemoteMachines({ connection: () => connection, forwardsReports: () => true, readPane: async () => 'offline' });
+    const member = async () => (await manager.list({ summary: true })).sessions.find(row => row.id === session.id)?.associations[0].machine;
+    vi.stubEnv('PANE_REMOTE_MEMBER_STALE_MS', '10800000');
+    try {
+      expect((await member())?.stale).toBeUndefined();
+      vi.stubEnv('PANE_REMOTE_MEMBER_STALE_MS', '3600000');
+      expect(await member()).toMatchObject({ state: 'unreachable', stale: true });
+      expect((await manager.overview(selector)).panes[0].machine?.stale).toBe(true);
+      connection.status = 'online';
+      expect((await member())?.stale).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('starts a missing route timeout when the outage is observed, regardless of when the worker joined', async () => {
+    const { manager } = createFixture();
+    const { session } = await manager.create({ name: 'Hub', agent: 'claude' });
+    const selector = { sessionId: session.id };
+    await manager.associateRemote(selector, { paneId: 'build', name: 'Build', machine: { id: 'vm', label: 'VM' } });
+    manager.setRemoteMachines({ connection: () => undefined, forwardsReports: () => undefined, readPane: async () => 'no-route' });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.stubEnv('PANE_REMOTE_MEMBER_STALE_MS', '60000');
+    try {
+      vi.setSystemTime(Date.now() + 86_400_000);
+      expect((await manager.overview(selector)).panes[0].machine?.stale).toBeUndefined();
+      vi.setSystemTime(Date.now() + 60_000);
+      expect((await manager.overview(selector)).panes[0].machine?.stale).toBe(true);
+    } finally {
+      manager.setRemoteMachines(undefined);
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('refuses a stale card after the Pane id has been reassigned', async () => {
+    const { manager } = createFixture();
+    const { session } = await manager.create({ name: 'Hub', agent: 'claude' });
+    const selector = { sessionId: session.id };
+    const worker = { paneId: 'build', name: 'Build', machine: { id: 'vm', label: 'VM' } };
+    const old = await manager.associateRemote(selector, worker);
+    const target = { paneId: 'build', machineId: 'vm', attachedAt: old.associations[0].attachedAt };
+    await manager.detach(selector, target);
+    await manager.associateRemote(selector, { ...worker, machine: { id: 'new', label: 'New VM' } });
+    await expect(manager.detach(selector, target)).rejects.toMatchObject({ code: 'ERR_MEMBER_CHANGED' });
+    expect(manager.remoteMember('build')?.machine.id).toBe('new');
+  });
+
+  it('forgets only the selected computer across Sessions and drops its journal position', async () => {
+    const { manager } = createFixture();
+    const machine = { id: 'vm', label: 'VM' };
+    for (const name of ['First', 'Second']) {
+      const { session } = await manager.create({ name, agent: 'claude' });
+      await manager.associateRemote({ sessionId: session.id }, { paneId: name, name, machine });
+    }
+    manager.saveRemoteCursor('vm', { epoch: 'e', gen: 7 });
+    manager.saveRemoteCursor('other', { epoch: 'o', gen: 8 });
+    expect(await manager.forgetMachine('vm')).toBe(2);
+    expect(manager.remoteMember('First')).toBeUndefined();
+    expect(manager.remoteMember('Second')).toBeUndefined();
+    expect(manager.remoteCursor('vm')).toBeUndefined();
+    expect(manager.remoteCursor('other')).toEqual({ epoch: 'o', gen: 8 });
+  });
+
+  it('explains remote overview failures without exposing transport errors', async () => {
+    const { manager } = createFixture();
+    const { session } = await manager.create({ name: 'Remote', agent: 'claude' });
+    const selector = { sessionId: session.id };
+    await manager.associateRemote(selector, { paneId: 'build', name: 'Build', machine: { id: 'vm', label: 'VM' } });
+    const machine = async () => (await manager.overview(selector)).panes[0].machine;
+    expect(await machine()).toMatchObject({ state: 'unreachable', reason: expect.stringContaining('Session host') });
+
+    const readPane = vi.fn()
+      .mockRejectedValueOnce(new PaneError('ERR_MACHINE_TIMEOUT', 'https://private.example/?token=secret'))
+      .mockRejectedValueOnce(new Error('Authorization: Bearer secret'))
+      .mockResolvedValueOnce('older-pane');
+    manager.setRemoteMachines({ forwardsReports: () => true, readPane });
+    const timeout = await machine();
+    const failure = await machine();
+    expect(timeout?.reason).toContain('timed out');
+    expect(failure?.reason).toContain('saved connection');
+    expect(JSON.stringify([timeout, failure])).not.toContain('secret');
+    expect(await machine()).toMatchObject({ state: 'older-pane', reason: expect.stringContaining('Update Pane') });
   });
 
   it('reports an archived member Pane as archived when the database stores the flag as 1', async () => {
@@ -3831,6 +3999,21 @@ describe('OrchestrationSessionManager', () => {
         expect((await listed(fixture.manager, id)).latestMessage).toEqual(expected);
       });
 
+      it('flushes the last reply even when shutdown starts during the transcript check', async () => {
+        const { fixture, created } = await fixtureWithSession('Terminal lead');
+        let answer: ((value: TurnReply) => void) | undefined;
+        fixture.manager.setReplyProbe({ turnEnded: () => new Promise<TurnReply>(resolve => { answer = resolve; }) });
+        const ended = turn(fixture, created.panel.id);
+        await vi.waitFor(() => expect(answer).toBeDefined());
+        const flushed = fixture.manager.flush();
+        answer?.({ replied: true, text: 'Build complete.' });
+        await flushed;
+        const saved = fixture.store.read().sessions.find(session => session.id === created.session.id)!;
+        expect(saved.latestMessage?.text).toBe('Build complete.');
+        expect(sessionIsUnread(saved)).toBe(true);
+        await ended;
+      });
+
       it('keeps a terminal turn\'s reply, also one the person saw arrive, which stays read', async () => {
         const { fixture, created, record } = await fixtureWithSession('Terminal lead');
         let answer: ((value: TurnReply) => void) | undefined;
@@ -4081,6 +4264,19 @@ describe('OrchestrationSessionManager', () => {
     expect(preserved).toMatchObject({ name: 'Alpha', context: 'Keep this context', revision: first.session.revision });
   });
 
+  it('gives two default-named Sessions created together the next free name, and still refuses a typed one', async () => {
+    const fixture = createFixture();
+    // Both clients read the list before either Session existed, so both ask for the first default name.
+    const made = await Promise.all([1, 2, 3].map(() => fixture.manager.create({ name: 'New chat', nameFromFirstMessage: true })));
+    expect(made.map(view => view.session.name)).toEqual(['New chat', 'New chat 2', 'New chat 3']);
+    expect(made.every(view => view.session.nameIsDefault)).toBe(true);
+    await expect(fixture.manager.create({ name: 'New chat' })).rejects.toThrow('already exists');
+
+    // An archived holder still gives its name up (D-764).
+    await fixture.manager.update({ sessionId: made[0].session.id }, { archived: true });
+    expect((await fixture.manager.create({ name: 'New chat', nameFromFirstMessage: true })).session.name).toBe('New chat');
+  });
+
   it('gives an archived Session\'s name to a new or renamed Session, renaming the archived one, and still refuses an active one\'s (D-764)', async () => {
     const fixture = createFixture();
     let old: Awaited<ReturnType<typeof fixture.manager.create>>;
@@ -4216,6 +4412,155 @@ describe('OrchestrationSessionManager', () => {
     expect(listed.sessions).toHaveLength(1);
     expect(listed.selectedSessionId).toBeUndefined();
     expect(fixture.paneChatManager.getOrCreate).not.toHaveBeenCalled();
+  });
+
+  describe('Sessions already on disk at launch', () => {
+    /** An open and an archived Session, each with its Pane and lead tab as an earlier run saved them. */
+    function savedSessions(prefix: string) {
+      const open = { ...orchestrationRecord(`${prefix}-open`, `${prefix} open`), launchCommand: '', profile: 'Coordinate.' };
+      const shelved = { ...orchestrationRecord(`${prefix}-shelved`, `${prefix} shelved`), launchCommand: '', profile: 'Coordinate.', archived: true };
+      const fixture = createFixture('codex', { version: ORCHESTRATION_SESSION_STORE_VERSION, sessions: [open, shelved] });
+      for (const record of [open, shelved]) {
+        paneFixture(fixture, record.internalSessionId, { archived: record.archived === true, isHidden: true, worktreePath: sessionWorkspacePath(record.id) });
+        databaseService.createPanel({ id: record.panelIds.claude, sessionId: record.internalSessionId, type: 'terminal', title: 'Claude', state: { customState: { agentType: 'claude' } } });
+      }
+      return { fixture, open, shelved };
+    }
+
+    it('lists them without keeping an archived one\'s tabs in memory, or reading any Pane on its own', async () => {
+      const { fixture, open, shelved } = savedSessions('cold');
+      await fixture.manager.initialize();
+      vi.mocked(fixture.sessionManager.getSession).mockClear();
+      const { sessions } = await fixture.manager.list({ summary: true });
+      expect(sessions.map(session => [session.id, session.archived ?? false])).toEqual(expect.arrayContaining([[open.id, false], [shelved.id, true]]));
+      expect(fixture.manager.activityMembers().map(member => [member.sessionId, member.orchestratorPanelIds])).toContainEqual([open.id, [open.panelIds.claude]]);
+      expect(fixture.sessionManager.getSession).not.toHaveBeenCalled();
+
+      const reads = vi.spyOn(databaseService, 'getPanel');
+      panelManager.getPanel(open.panelIds.claude);
+      expect(reads).not.toHaveBeenCalled();
+      panelManager.getPanel(shelved.panelIds.claude);
+      expect(reads).toHaveBeenCalledTimes(1);
+    });
+
+    it('restores an open Session\'s folder, never an archived one\'s, even when its Pane is gone', async () => {
+      const { fixture, open, shelved } = savedSessions('folders');
+      fixture.sessions.delete(shelved.internalSessionId);
+      databaseService.getDb().prepare('DELETE FROM sessions WHERE id = ?').run(shelved.internalSessionId);
+      await fixture.manager.initialize();
+      expect(fs.existsSync(path.join(sessionWorkspacePath(open.id), 'AGENTS.md'))).toBe(true);
+      expect(fs.existsSync(sessionWorkspacePath(shelved.id))).toBe(false);
+      expect(databaseService.getSession(shelved.internalSessionId)?.worktree_path).toBe(sessionWorkspacePath(shelved.id));
+    });
+
+    it('restores and lists every other Session when one inactive tab can\'t be read', async () => {
+      const { fixture, open, shelved } = savedSessions('unreadable');
+      const broken = { ...orchestrationRecord('unreadable-tab', 'Unreadable tab'), launchCommand: '', profile: 'Coordinate.' };
+      paneFixture(fixture, broken.internalSessionId, { isHidden: true, worktreePath: sessionWorkspacePath(broken.id) });
+      databaseService.createPanel({ id: broken.panelIds.claude, sessionId: broken.internalSessionId, type: 'terminal', title: 'Claude', state: { customState: { agentType: 'claude' } } });
+      databaseService.createPanel({ id: broken.panelIds.codex, sessionId: broken.internalSessionId, type: 'terminal', title: 'Codex' });
+      databaseService.getDb().prepare('UPDATE tool_panels SET state = ? WHERE id = ?').run('{broken', broken.panelIds.codex);
+      // First, so the healthy Sessions come after the one that fails.
+      fixture.store.write({ version: ORCHESTRATION_SESSION_STORE_VERSION, sessions: [broken, open, shelved] });
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      const { sessions } = await fixture.manager.list({ summary: true });
+      expect(sessions.map(session => session.id)).toEqual(expect.arrayContaining([broken.id, open.id, shelved.id]));
+      expect(databaseService.getPanel(open.panelIds.claude)?.state.customState).toMatchObject({ orchestrationSessionId: open.id });
+      const lastActivity = (id: string) => fixture.store.read().sessions.find(session => session.id === id)?.activity.at(-1)?.message;
+      expect(lastActivity(broken.id)).toMatch(/^Session could not be restored: /);
+      expect(lastActivity(open.id)).toBe('Created existing Session.');
+      databaseService.deletePanel(broken.panelIds.codex);
+    });
+
+    describe('an archived Session whose hidden owner Pane is still open', () => {
+      /** Whether listing the owner, then its lead tab, reads the database each time. */
+      function readsEachTime(record: OrchestrationSessionRecord) {
+        const lists = vi.spyOn(databaseService, 'getPanelsForSession');
+        const tabs = vi.spyOn(databaseService, 'getPanel');
+        const read = () => {
+          panelManager.getPanel(record.panelIds.claude);
+          panelManager.getPanelsForSession(record.internalSessionId);
+          panelManager.getPanelsForSession(record.internalSessionId);
+          panelManager.getPanel(record.panelIds.claude);
+        };
+        read();
+        const counts = { lists: lists.mock.calls.length, tabs: tabs.mock.calls.length };
+        lists.mockRestore();
+        tabs.mockRestore();
+        return counts;
+      }
+
+      it('keeps none of its tabs in memory after a restart that repairs its launch', async () => {
+        const { fixture, shelved } = savedSessions('open-owner');
+        databaseService.getDb().prepare('UPDATE sessions SET archived = 0 WHERE id = ?').run(shelved.internalSessionId);
+        // In memory before the Sessions load, as a Logs or Browser tab is.
+        panelManager.getPanelsForSession(shelved.internalSessionId);
+        await fixture.manager.initialize();
+        expect(databaseService.getPanel(shelved.panelIds.claude)?.state.customState).toMatchObject({ orchestrationSessionId: shelved.id });
+        expect(readsEachTime(shelved)).toEqual({ lists: 2, tabs: 2 });
+      });
+
+      it('drops its tabs from memory when archived and keeps them again once restored', async () => {
+        const { fixture, open } = savedSessions('toggled');
+        await fixture.manager.initialize();
+        panelManager.getPanelsForSession(open.internalSessionId);
+        expect(readsEachTime(open)).toEqual({ lists: 0, tabs: 0 });
+
+        await fixture.manager.update({ sessionId: open.id }, { archived: true });
+        expect(databaseService.isSessionArchived(open.internalSessionId)).toBe(false);
+        expect(readsEachTime(open)).toEqual({ lists: 2, tabs: 2 });
+
+        await fixture.manager.update({ sessionId: open.id }, { archived: false });
+        panelManager.getPanelsForSession(open.internalSessionId);
+        expect(readsEachTime(open)).toEqual({ lists: 0, tabs: 0 });
+      });
+    });
+
+    it('saves the store only when the launch changed a record', async () => {
+      const { fixture, open } = savedSessions('unchanged');
+      await fixture.manager.initialize();
+      const restart = async () => {
+        const save = vi.spyOn(fixture.store, 'save');
+        await new OrchestrationSessionManager(fixture.configManager, fixture.sessionManager, fixture.skillCacheManager, fixture.paneChatManager, undefined, fixture.store).initialize();
+        const saves = save.mock.calls.length;
+        save.mockRestore();
+        return saves;
+      };
+      expect(await restart()).toBe(0);
+      const data = fixture.store.read();
+      fixture.store.write({ ...data, sessions: data.sessions.map(record => record.id === open.id ? { ...record, profile: undefined } : record) });
+      expect(await restart()).toBe(1);
+      expect(fixture.store.read().sessions.find(record => record.id === open.id)?.profile).toMatch(/^You are the user's coordination/);
+    });
+  });
+
+  it('takes the later pause of a Session\'s chat and its terminal tabs, and none while one still runs', async () => {
+    const fixture = createFixture();
+    fixture.manager.attachChatTabs({ ensure: vi.fn(async () => undefined), isRunning: () => false, agentState: () => 'unknown' });
+    Object.assign(fixture.configManager.getConfig(), { chatTabsEnabled: true });
+    try {
+      const created = await fixture.manager.create({ name: 'Two pauses', agent: 'claude' });
+      await panelManager.createPanel({ sessionId: created.session.internalSessionId, type: 'terminal', title: 'Shell', activate: false });
+      const pane = fixture.sessions.get(created.session.internalSessionId);
+      const state = decodeChatPanelState(panelManager.getPanel(created.panel.id)?.state.customState);
+      if (!pane || !state) throw new Error('The Session has no Pane or chat state');
+      const early = { at: '2026-12-16T20:00:00.000Z', by: 'auto' as const };
+      const late = { at: '2026-12-16T21:00:00.000Z', by: 'manual' as const };
+      const paused = async (terminals: typeof early | typeof late | undefined, chat: typeof early | typeof late | undefined, resumedAt?: string) => {
+        pane.paused = terminals;
+        panelManager.commitChatTab(created.panel.id, { ...state, paused: chat, resumedAt });
+        return (await fixture.manager.list()).sessions.find(session => session.id === created.session.id)?.paused;
+      };
+      expect(await paused(early, late)).toEqual(late);
+      expect(await paused(late, early)).toEqual(late);
+      expect(await paused(undefined, late)).toBeUndefined();
+      // Woken before the terminal tabs paused: their pause stands. Woken after: the Session is awake.
+      expect(await paused(late, undefined, early.at)).toEqual(late);
+      expect(await paused(early, undefined, late.at)).toBeUndefined();
+    } finally {
+      Object.assign(fixture.configManager.getConfig(), { chatTabsEnabled: false });
+    }
   });
 });
 
@@ -4356,7 +4701,7 @@ describe('OrchestrationSessionManager overview concurrency and fast HEAD branch 
       pathResolver: {},
       commandRunner: {
         wslContext: null,
-        execAsync: vi.fn(async () => {
+        execFile: vi.fn(async () => {
           enteredBranchRead();
           await branchReadGate;
           return { stdout: 'feat/unblocked\n', stderr: '' };
@@ -4416,7 +4761,7 @@ describe('OrchestrationSessionManager overview concurrency and fast HEAD branch 
       await fixture.manager.associate({ sessionId: created.session.id }, { paneId: pane.id });
     }
 
-    const execAsync = vi.fn(async (_cmd: string, cwd: string) => {
+    const execFile = vi.fn(async (_file: string, _args: readonly string[], cwd: string) => {
       if (cwd === reftableRepo) return { stdout: 'feat/from-reftable\n', stderr: '' };
       return { stdout: '\n', stderr: '' };
     });
@@ -4424,7 +4769,7 @@ describe('OrchestrationSessionManager overview concurrency and fast HEAD branch 
     vi.mocked(fixture.sessionManager.getProjectContext).mockReturnValue({
       project: { id: 1, name: 'p', path: root },
       pathResolver: {},
-      commandRunner: { wslContext: null, execAsync },
+      commandRunner: { wslContext: null, execFile },
     } as never);
 
     const overview = await fixture.manager.overview({ sessionId: created.session.id });
@@ -4435,7 +4780,7 @@ describe('OrchestrationSessionManager overview concurrency and fast HEAD branch 
       ['pane-reftable', 'feat/from-reftable'],
     ]);
     // Regular and linked worktrees must NOT spawn git; only detached and reftable fall back.
-    expect(execAsync).toHaveBeenCalledTimes(2);
-    expect(execAsync.mock.calls.map(([, cwd]) => cwd).sort()).toEqual([detachedRepo, reftableRepo].sort());
+    expect(execFile).toHaveBeenCalledTimes(2);
+    expect(execFile.mock.calls.map(([, , cwd]) => cwd).sort()).toEqual([detachedRepo, reftableRepo].sort());
   });
 });

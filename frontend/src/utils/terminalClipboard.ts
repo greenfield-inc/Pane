@@ -61,7 +61,10 @@ export function decodeOsc52Write(data: string): string | null {
   const payload = data.slice(separator + 1);
   if (!payload || payload === '?') return null;
   try {
-    const bytes = Uint8Array.from(atob(payload), (char) => char.charCodeAt(0));
+    const binary = atob(payload);
+    // A plain loop: `Uint8Array.from` with a callback is many times slower on a large selection.
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes) || null;
   } catch {
     return null;

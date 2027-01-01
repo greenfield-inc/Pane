@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PaneError } from '../../../../shared/paneError';
-import { agentFacingLinks, assertCard, bareIds, checkCard } from './cardCheck';
+import { tabLink } from '../../../../shared/types/notify';
+import { agentFacingLinks, assertCard, bareIds, checkCard, type CardFields } from './cardCheck';
 
 const subtitle = 'The one-day check passed: option A holds. Approving the cover sheet needs this answer.';
 /** The card's explainer: every card here has one unless the test is about a card without it. */
@@ -89,15 +90,21 @@ describe('checking an approval card', () => {
     const result = checkCard({ title: 'Ship the login timeout fix today?', context: subtitle, choices });
     expect(result.refusal).toBeUndefined();
     expect(result.warnings).toEqual([expect.stringMatching(/^No HTML page explains this decision: link the plan, design or page that does, or give the card an Explainer page.*--summary-file.*summary in needs_you/u)]);
+    expect(checkCard({ title: 'Ship today?', context: subtitle, choices, summaryPage: 'plan.html.txt' }).warnings).toEqual([expect.stringContaining('No HTML page')]);
     expect(checkCard({ title: 'Ship the login timeout fix today?', context: subtitle, choices, summaryPage: '  ' }).warnings).toHaveLength(1);
     const pr = { label: 'PR #1790', url: 'https://github.com/org/repo/pull/1790' };
     expect(checkCard({ title: 'Ship the login timeout fix today?', context: subtitle, choices, links: [pr, { label: 'Plan', path: '/Users/me/q/plan.md' }] }).warnings).toHaveLength(1);
+  });
+
+  it.each(['plan.htm', 'plan.html#section', 'release#1/plan.html', 'release#1\\plan.htm#section'])('accepts %s as the summary page', page => {
+    expect(checkCard({ title: 'Approve the login timeout plan?', context: subtitle, choices, summaryPage: page }).warnings).toEqual([]);
   });
 
   it('takes a linked HTML page, such as the plan it approves, as the explainer', () => {
     for (const plan of [
       { label: 'Plan', path: '/Users/me/q/plan.html' },
       { label: 'Design', path: '/Users/me/q/design.HTM#options' },
+      { label: 'Plan', path: 'release#1/plan.html#section' },
       { label: 'Plan', url: 'https://example.com/plans/login.html?v=2' },
     ]) expect(checkCard({ title: 'Approve the login timeout plan?', context: subtitle, choices, links: [plan] }).warnings, plan.label).toEqual([]);
   });
@@ -138,6 +145,44 @@ describe('checking an approval card', () => {
     const started = performance.now();
     expect(bareIds(long)).toEqual(['#1698', 'F-8', 'Q-12', '#77']);
     expect(performance.now() - started).toBeLessThan(200);
+  });
+
+  describe('a card asking the person to sign in', () => {
+    const tab = tabLink('Open App Store Connect', 'worker', 'signin-tab', true);
+    const page = { label: 'App Store Connect', url: 'https://appstoreconnect.apple.com' };
+    const check = (title: string, card: Partial<CardFields> = {}) => checkCard({ summaryPage, title, context: subtitle, ...card });
+
+    it('is refused when nothing on it opens the place to sign in, saying how to link one', () => {
+      const { refusal } = check('Sign in to App Store Connect');
+      expect(refusal?.code).toBe('ERR_NOTIFY_SIGNIN_LINK');
+      expect(refusal?.message).toContain('Sign in to App Store Connect');
+      expect(refusal?.next).toMatch(/--links.*"panel".*--act-in/u);
+      // A file explains the sign-in; it doesn't open it.
+      expect(check('Sign in to App Store Connect', { links: [{ label: 'Steps', path: '/Users/me/q/steps.html' }] }).refusal?.code).toBe('ERR_NOTIFY_SIGNIN_LINK');
+    });
+
+    it('passes with a web page, a tab, or the tab the worker said to act in', () => {
+      for (const card of [{ links: [page] }, { links: [tab] }, { actIn: tab }]) expect(check('Sign in to App Store Connect', card)).toEqual({ warnings: [] });
+    });
+
+    it('is found however the title or one of its questions asks', () => {
+      for (const title of ['Q-80: Sign in to gcloud so staging can continue', 'Please log in again', 'Log into Vercel?', 'Stripe is blocked: log back in to continue?', 'Can you sign in to Stripe?', 'Can you log in now?', 'You need to sign in at stripe.com', 'Staging is blocked until you sign in to gcloud', 'Login to the staging admin']) {
+        expect(check(title).refusal?.code, title).toBe('ERR_NOTIFY_SIGNIN_LINK');
+      }
+      expect(check('Two things before the release', { questions: [{ title: 'Which build?', choices }, { title: 'Sign in to Play Console?', choices }] }).refusal?.code).toBe('ERR_NOTIFY_SIGNIN_LINK');
+    });
+
+    it('is not a card about signing in', () => {
+      for (const title of ['Okta sign-out: keep other orgs’ sessions?', 'Ship the sign-in fix today?', 'Should people sign in again after the update?', 'When you sign in to the app, should it open Home or the last Session?', 'What should people see after you sign in?', 'Sign in with Apple: add it to the phone app?', 'Move the log in the footer?']) {
+        expect(check(title), title).toEqual({ warnings: [] });
+      }
+    });
+
+    it('is warned about, not refused, when only the subtitle asks', () => {
+      const context = 'The build is ready. Sign in to App Store Connect, then pick one.';
+      expect(check('Upload build 214?', { context })).toEqual({ warnings: [expect.stringMatching(/^The subtitle asks the person to sign in/u)] });
+      expect(check('Upload build 214?', { context, links: [page] })).toEqual({ warnings: [] });
+    });
   });
 
   it('throws the refusal as a PaneError with a code and next step', () => {

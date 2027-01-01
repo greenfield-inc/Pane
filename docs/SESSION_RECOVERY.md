@@ -14,6 +14,30 @@ answer already delivered to the worker. Acknowledge handled reports with
 the Session's approval instructions. For a remote worker, prefix commands
 for its tabs with `runpane workspace <machine>` in place of `runpane`.
 
+## An agent hit its usage limit
+
+When the lead reaches a plan limit, check **Approvals**. Pane offers to
+continue with another installed agent whose signed-in account it recognizes.
+Switching gives that agent the transcript in a new chat. The Session keeps
+its Panes and Approvals. The new agent may have different tools and skills.
+
+**Wait for reset** keeps the conversation where it is. **Always switch
+automatically** applies to future limits on this computer. In **Settings >
+AI & Agents**, choose which agents can take over and whether to ask, switch
+automatically or stay put. Switch-back has its own setting. Pane offers to
+restore the original profile only when it knows the reset time.
+
+Hover over **Limit** beside the Session name to see which agent is limited
+and when it resets, if known. Worker limits also appear here. A worker
+reaching a limit leaves the lead in place.
+
+Handoffs require Chat tabs and Profiles on a native Session. WSL Sessions
+are excluded. Ask also requires Approvals. Pane asks before acting on a
+message it cannot confirm, even in Auto. For a terminal lead, Pane first
+moves the identified conversation to chat. If it cannot identify the
+conversation, check the terminal history before using **Switch to chat**
+and **Switch profile** yourself.
+
 ## A launch or message looks stuck
 
 - **Setup pending or queued** means the Pane may start later. Keep its ID.

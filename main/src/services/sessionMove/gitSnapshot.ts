@@ -218,30 +218,32 @@ interface BundleHeader {
   refs: Map<string, string>;
 }
 
+/** More than any real header (a line per commit it builds on and per ref), so a file with no end to its header is never read whole. */
+const MAX_BUNDLE_HEADER_BYTES = 16 * 1024 * 1024;
+
 /** Reads the text header of a v2 or v3 bundle: capability lines, `-<oid>` prerequisites, `<oid> <ref>` lines, then a blank line. */
 async function readBundleHeader(bundleFile: string): Promise<BundleHeader> {
   const handle = await fs.promises.open(bundleFile, 'r');
-  const chunks: Buffer[] = [];
+  let read = Buffer.alloc(0);
+  let end = -1;
   try {
     const chunk = Buffer.alloc(64 * 1024);
-    let position = 0;
-    for (;;) {
-      const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
+    while (end === -1 && read.length < MAX_BUNDLE_HEADER_BYTES) {
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, read.length);
       if (bytesRead === 0) break;
-      chunks.push(Buffer.from(chunk.subarray(0, bytesRead)));
-      position += bytesRead;
-      if (Buffer.concat(chunks).includes('\n\n')) break;
+      // The blank line may straddle two reads.
+      const from = Math.max(0, read.length - 1);
+      read = Buffer.concat([read, chunk.subarray(0, bytesRead)]);
+      end = read.indexOf('\n\n', from);
     }
   } finally {
     await handle.close();
   }
-  const text = Buffer.concat(chunks).toString('utf8');
-  const end = text.indexOf('\n\n');
-  const lines = (end === -1 ? text : text.slice(0, end)).split('\n');
-  if (!/^# v[23] git bundle$/.test(lines[0] ?? '')) {
+  const lines = read.subarray(0, end === -1 ? read.length : end).toString('utf8').split('\n');
+  if (!/^# v[23] git bundle$/.test(lines[0] ?? '') || (end === -1 && read.length >= MAX_BUNDLE_HEADER_BYTES)) {
     throw new PaneError(
       'ERR_MOVE_BUNDLE_INVALID',
-      `${bundleFile} is not a git bundle (its first line is not "# v2 git bundle" or "# v3 git bundle"). Nothing was imported.`,
+      `${bundleFile} is not a git bundle (its first line is not "# v2 git bundle" or "# v3 git bundle", or its header never ends). Nothing was imported.`,
       'Start the move again from the source machine so a fresh bundle is sent.',
     );
   }

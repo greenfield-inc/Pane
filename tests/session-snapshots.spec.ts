@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { getPaneDaemonEndpoint } from '../main/src/daemon/socketPath';
@@ -52,6 +53,37 @@ async function snapshots(client: ReturnType<typeof daemon>, request: SessionSnap
 function toJson(request: SessionSnapshotsRequest): JsonValue {
   return decodeBoundary(JSON.parse(JSON.stringify(request)), boundary.json);
 }
+
+test('a failed profile snapshot keeps the first message in the open Session for Restart', async ({ baseURL }, testInfo) => {
+  const pane = isolatedPane('pane-session-profile');
+  const { app, page } = await launchIsolated(pane, baseURL, { PANE_CHAT_TEST_AGENT: AGENT });
+  try {
+    await page.evaluate(() => window.electronAPI.config.update({ chatTabsEnabled: true, sessionProfilesEnabled: true }));
+    await dismissDialogs(page);
+    const farm = path.join(pane.paneDir, 'agent-farm');
+    await expect.poll(() => existsSync(path.join(farm, 'pane-manifest.json')), { timeout: 60_000 }).toBe(true);
+    // An unreadable settings file makes the real Agent Farm refuse snapshot creation.
+    const settings = path.join(farm, 'settings.json');
+    const original = readFileSync(settings);
+    writeFileSync(settings, '{');
+    await page.locator('[data-sidebar-key="new"]').click();
+    const message = page.getByTestId('create-new-message');
+    await message.fill('Check stock levels');
+    await message.press('Enter');
+    const conversation = page.getByRole('region', { name: 'Conversation messages' });
+    await expect(conversation).toContainText('Check stock levels');
+    const stopped = page.getByRole('alert', { name: 'Chat stopped' });
+    await expect(stopped).toContainText('snapshot', { timeout: 30_000 });
+    await expect(conversation).not.toContainText('You said:');
+    await stopped.screenshot({ path: testInfo.outputPath('profile-retry.png') });
+    writeFileSync(settings, original);
+    await stopped.getByRole('button', { name: 'Restart' }).click();
+    await expect(conversation).toContainText('You said: Check stock levels', { timeout: 30_000 });
+    await expect(stopped).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+});
 
 test('a chat Session\'s host snapshot holds its newest messages and announces each change', async ({ baseURL }) => {
   test.setTimeout(120_000);

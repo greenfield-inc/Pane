@@ -3,6 +3,7 @@ import { AlertCircle, ArrowLeft } from 'lucide-react';
 import { Button } from './ui/Button';
 import { Bone, Skeleton, SkeletonSwap, TextBone, LoadingStatus } from './ui/Skeleton';
 import { ConfirmDialog } from './ConfirmDialog';
+import { SettingsHost } from './settings/settingsHost';
 import { SettingsLayout } from './settings/SettingsLayout';
 import { GeneralSettings } from './settings/categories/GeneralSettings';
 import { AppearanceSettings } from './settings/categories/AppearanceSettings';
@@ -247,10 +248,32 @@ export function Settings({ isOpen, onClose, category, onCategoryChange, openRequ
 
   if (!isOpen) return null;
 
+  const client = persistence.config?.remoteDaemon?.client;
+  const hostId = client?.mode === 'remote' ? client.activeProfileId : null;
+  const computer = client?.computers.find(item => item.id === hostId);
+  const connection = remote.connectionState;
+  const hostError = connection.mode === 'remote' && (connection.activeProfileId !== hostId || connection.status !== 'connected')
+    ? 'Waiting for the connection to return.'
+    : persistence.config?.hostSettingsError;
+  const host = hostId ? {
+    label: computer?.label ?? 'the connected computer',
+    os: computer?.os,
+    unavailable: Boolean(hostError),
+  } : null;
+
   return (
     <>
       <div data-testid="settings-page" data-pane-part="settings" className="flex h-full min-h-0 w-full flex-col bg-bg-primary">
         <div className="pane-settings-drag pane-drag-area h-[38px] flex-shrink-0" />
+        {host && (
+          <div className="flex items-center justify-between gap-3 border-b border-border-primary px-5 py-2 text-xs text-text-secondary" role="status">
+            <span className="min-w-0 break-words">
+              <strong className="text-text-primary">{host.label}</strong>
+              {hostError ? ` · ${hostError}` : ' · Host settings show this name. Appearance, app shortcuts and connections stay on this computer.'}
+            </span>
+            {hostError && <Button type="button" size="sm" variant="secondary" disabled={persistence.isLoading} onClick={() => void persistence.fetchConfig().catch(() => undefined)}>Retry</Button>}
+          </div>
+        )}
         {!persistence.config && persistence.configError && !persistence.isLoading ? (
           <div className="relative flex min-h-0 flex-1 items-center justify-center">
             <button type="button" onClick={requestClose} className="absolute left-3 top-3 inline-flex h-7 items-center gap-1.5 rounded px-2 text-[12px] text-text-secondary hover:bg-surface-hover hover:text-text-primary">
@@ -265,7 +288,9 @@ export function Settings({ isOpen, onClose, category, onCategoryChange, openRequ
         ) : (
           <SettingsLayout category={category} categories={SETTINGS_CATEGORIES} onCategoryChange={changeCategory} onBack={requestClose} fullBleed={category === 'usage'}>
             <SkeletonSwap loading={!persistence.config} skeleton={<SettingsPageSkeleton title={SETTINGS_CATEGORIES.find((item) => item.id === category)?.label ?? 'Settings'} />}>
-              {persistence.config && content()}
+              <SettingsHost.Provider key={hostId} value={host}>
+                {persistence.config && content()}
+              </SettingsHost.Provider>
             </SkeletonSwap>
           </SettingsLayout>
         )}

@@ -8,8 +8,9 @@ description: Drive Pane through the runpane CLI. Covers dispatching work to agen
 Use RunPane as the control plane. Keep every authorized workstream moving until
 its pull request is ready to merge or it reaches a real blocker: a missing
 decision, a scope question, or a hard stop. Advance every step that is ready,
-then yield to the watcher; a REPORT, READY, BLOCKED, or IDLE line is the cue
-to check on an agent.
+then end your turn. While workers run, wait the way your Session's wait rule says
+("Wait: the one wait primitive" in `pane-orchestration`); what wakes you is the
+cue to check on an agent.
 
 `pane-orchestrator` says what a Pane Session does and when; `orchestrate-sessions`
 covers routing work to planning, implementation, and bug-report sessions. This
@@ -117,6 +118,8 @@ agent reads the file and follows it; links inside it resolve from its folder.
 A delegated agent reads only the skills you name, so put Pane's conventions
 in every implementation prompt:
 
+- Include the [worker brief rule](../pane-orchestration/SKILL.md#worker-brief)
+  on repository restrictions and human approval for Git and GitHub actions.
 - The ticket is the plan. Its acceptance criteria are the agreed behaviors and
   test seams, so `tdd` starts from them; review checks against them.
 - Questions for the user come back to this Session: stop and run
@@ -126,8 +129,9 @@ in every implementation prompt:
   `runpane report --state <ready|blocked|failed|done> --pr <number> --head <sha> --summary-file <path>`
   (add `--question "<question>"` when blocked)." Inside a Pane terminal the
   report finds its own panel; the worker needs no ids.
-- Save pages and records to Grain when connected, otherwise as `page`
-  describes.
+- Save pages as `page` describes. Publish one elsewhere, such as Grain, only
+  when the person asks to keep or share it, or the repository's instructions say
+  to publish by default; pass that request on in the prompt.
 - Review and QA post nothing. They render their findings as a page (see
   `page`) under `tmp/pages/<slug>/`, open it, and report its path.
 - No merges, unless the prompt names the exact merge the user authorized.
@@ -240,8 +244,7 @@ and link questions, reports and agent starts with `--todo T-n`.
 
 A worker's `runpane report` is its hand-back, like a background subagent's
 result. How to wait for it, read it, and pair it with a status file is in
-[`pane-orchestration`](../pane-orchestration/SKILL.md); in this Session the
-Liveness Contract's follow watcher also delivers it as a REPORT line.
+[`pane-orchestration`](../pane-orchestration/SKILL.md).
 
 - A report is a claim. Check it as the PR-ready check says before you
   advance the workstream: the PR, head, and checks must match.

@@ -215,7 +215,14 @@ export class UsageManager {
     return { ...await getUsageMachineIdentity(), ...this.aggregator.getLeaderboardUsage(Date.now(), windowDays) };
   }
 
-  getPaneCosts(request?: UsageReportRequest): PaneCostsReport {
+  async getPaneCosts(request?: UsageReportRequest): Promise<PaneCostsReport> {
+    // A short-lived Pane can start and finish between two four-hour scans. Reconcile
+    // its transcripts on demand, including when the last scan overlapped the archive.
+    await this.scanQueue;
+    const since = this.status.lastScanStartedMs;
+    if (since === null || this.status.lastError || this.aggregator.hasArchiveSince(since)) {
+      await this.requestScan();
+    }
     const { fromMs, toMs } = resolveReportRange(request, Date.now(), DEFAULT_USAGE_RANGE_DAYS);
     const providers = request?.providers;
     return {

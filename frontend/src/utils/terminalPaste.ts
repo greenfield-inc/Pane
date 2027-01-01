@@ -8,6 +8,7 @@
  * (`pasteFromApp`), which raises a browser paste event; every paste event is
  * read by `clipboardContentFromEvent` and ends in `pasteIntoTerminal`.
  */
+import { attachTerminalPaste } from '../hooks/useHostUploads';
 import { toAgentPasteInput } from '../components/terminal/agentPasteInput';
 
 export interface ClipboardContent {
@@ -17,6 +18,8 @@ export interface ClipboardContent {
 }
 
 export interface TerminalPasteTarget {
+  /** A new terminal learns the program's paste mode from its first snapshot. */
+  whenModesReady?(send: () => void): void;
   /** xterm's paste: wraps the text in bracketed-paste markers when the program asked for them. */
   paste(text: string): void;
   /** Raw input to the PTY. */
@@ -40,6 +43,30 @@ export interface TerminalPasteTarget {
   /** False once the terminal is gone; checked after each wait. */
   isLive(): boolean;
   notify(message: string): void;
+}
+
+/** The mounted terminal owns all paste routes, including while its first paint is pending. */
+export function bindTerminalPaste(element: HTMLElement, panelId: string, target: TerminalPasteTarget, signal: AbortSignal) {
+  // Capture before xterm pastes the "[Image]" placeholder beside a copied bitmap.
+  element.addEventListener('paste', event => {
+    const content = clipboardContentFromEvent(event);
+    event.stopPropagation();
+    event.preventDefault();
+    void pasteIntoTerminal(content, target);
+  }, { capture: true, signal });
+  // Chromium can hide the files until drop. Allow the drop even during those drags.
+  element.addEventListener('dragover', event => {
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = target.isReadOnly() ? 'none' : 'copy';
+  }, { signal });
+  element.addEventListener('drop', event => {
+    event.preventDefault();
+    target.pasteFiles(Array.from(event.dataTransfer?.files ?? []));
+  }, { signal });
+  const detach = attachTerminalPaste(panelId, text => {
+    if (target.isLive()) pasteTextIntoTerminal(text, target);
+  });
+  signal.addEventListener('abort', detach, { once: true });
 }
 
 /** Windows puts this in text/plain beside a copied bitmap. */
@@ -124,7 +151,7 @@ export async function pasteIntoTerminal(content: ClipboardContent, target: Termi
     const filePath = await target.saveClipboardImage();
     if (!target.isLive()) return;
     if (filePath) {
-      target.paste(`${filePath}\n`);
+      withPasteMode(target, () => target.paste(`${filePath}\n`));
       return;
     }
   } catch (error) {
@@ -134,6 +161,11 @@ export async function pasteIntoTerminal(content: ClipboardContent, target: Termi
 
   if (!text) return;
   pasteTextIntoTerminal(text, target);
+}
+
+function withPasteMode(target: TerminalPasteTarget, send: () => void): void {
+  if (target.whenModesReady) target.whenModesReady(send);
+  else send();
 }
 
 /**
@@ -148,7 +180,9 @@ export async function pasteIntoTerminal(content: ClipboardContent, target: Termi
  * paste as one "[Pasted text]" badge only when the markers arrive (#1222).
  */
 export function pasteTextIntoTerminal(text: string, target: TerminalPasteTarget): void {
-  const typeAsLines = target.isCliPanel() && !target.isTuiActive() && !target.isBracketedPaste() && /[\r\n]/.test(text);
-  if (typeAsLines) target.sendInput(toAgentPasteInput(text));
-  else target.paste(text);
+  withPasteMode(target, () => {
+    const typeAsLines = target.isCliPanel() && !target.isTuiActive() && !target.isBracketedPaste() && /[\r\n]/.test(text);
+    if (typeAsLines) target.sendInput(toAgentPasteInput(text));
+    else target.paste(text);
+  });
 }

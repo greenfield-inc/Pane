@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { DiffModeEnum, DiffView } from '@git-diff-view/react';
 import type { DiffHighlighter } from '@git-diff-view/shiki';
 import { ExternalLink, FileDiff as FileDiffIcon } from 'lucide-react';
@@ -22,8 +22,24 @@ interface DiffTabViewProps {
   scrollPosition?: number;
   onStateChange?: (state: Partial<EditorPanelState>) => void;
 }
-const resultCache = new Map<string, FileDiffResult>();
+const resultCache = new Map<string, { result: FileDiffResult; bytes: number }>();
 const MAX_CACHE_ENTRIES = 50;
+const MAX_CACHE_BYTES = 24 * 1024 * 1024;
+const MAX_PATCH_BYTES = 4 * 1024 * 1024;
+
+function cacheResult(key: string, result: FileDiffResult) {
+  if (result.patch.length > MAX_PATCH_BYTES) return;
+  const bytes = new Blob([result.patch]).size;
+  if (bytes > MAX_PATCH_BYTES) return;
+  resultCache.set(key, { result, bytes });
+  let total = 0;
+  for (const entry of resultCache.values()) total += entry.bytes;
+  for (const [oldest, entry] of resultCache) {
+    if (resultCache.size <= MAX_CACHE_ENTRIES && total <= MAX_CACHE_BYTES) break;
+    total -= entry.bytes;
+    resultCache.delete(oldest);
+  }
+}
 
 interface FileDiffLoadState {
   key: string;
@@ -67,13 +83,10 @@ export function DiffTabView({ sessionId, filePath, diffRef, scrollPosition, onSt
   const { result, loading, error } = ownedState;
   const [highlighter, setHighlighter] = useState<DiffHighlighter | null>(null);
   const [viewType, setViewType] = useState<DiffModeEnum>(readViewType);
-  const [reloadTick, setReloadTick] = useState(0);
-  const requestId = useRef(0);
 
   useEffect(() => { void getShikiHighlighter().then(setHighlighter); }, []);
 
   useEffect(() => {
-    const owned = ++requestId.current;
     if (!normalized) {
       setLoadState({
         key: requestKey,
@@ -85,37 +98,52 @@ export function DiffTabView({ sessionId, filePath, diffRef, scrollPosition, onSt
     }
     const cached = resultCache.get(requestKey);
     if (cached && !isMutableScope(normalized.scope)) {
-      setLoadState({ key: requestKey, result: cached, loading: false, error: null });
+      setLoadState({ key: requestKey, result: cached.result, loading: false, error: null });
       return;
     }
-    // A diff on screen stays there until its newer version is read: an agent at work changes files every few seconds.
-    setLoadState(current => ({ key: requestKey, result: current.key === requestKey ? current.result : null, loading: true, error: null }));
-    void API.sessions.getFileDiff(sessionId, normalized.scope, { path: filePath, previousPath: normalized.previousPath }).then(response => {
-      if (owned !== requestId.current) return;
-      if (!response.success || !response.data) throw new Error(`${response.code ? `${response.code}: ` : ''}${response.error || 'Failed to load diff'}`);
-      const { data } = response;
-      // The change was to another file: the diff isn't drawn again.
-      setLoadState(({ key, result: shown }) => ({ key: requestKey, result: key === requestKey && shown && JSON.stringify(shown) === JSON.stringify(data) ? shown : data, loading: false, error: null }));
-      if (!isMutableScope(normalized.scope)) {
-        resultCache.set(requestKey, data);
-        while (resultCache.size > MAX_CACHE_ENTRIES) resultCache.delete(resultCache.keys().next().value!);
+    const mutable = isMutableScope(normalized.scope);
+    let disposed = false;
+    let reading = false;
+    let pending = false;
+    const reload = async () => {
+      if (reading) {
+        pending = true;
+        return;
       }
-    }).catch(cause => {
-      if (owned !== requestId.current) return;
-      // One failed read doesn't take away the diff on screen: the next change reads it again.
-      setLoadState(({ key, result: shown }) => ({
-        key: requestKey,
-        result: key === requestKey ? shown : null,
-        loading: false,
-        error: cause instanceof Error ? cause.message : 'Failed to load diff',
-      }));
-    });
-  }, [filePath, normalized, reloadTick, requestKey, sessionId]);
-
-  useEffect(() => {
-    if (!normalized || !isMutableScope(normalized.scope)) return;
-    return subscribeToSessionGitChanges(sessionId, () => setReloadTick(value => value + 1));
-  }, [normalized, sessionId]);
+      reading = true;
+      // Keep the previous patch on screen while the watcher reads the next one.
+      setLoadState(current => ({ key: requestKey, result: current.key === requestKey ? current.result : null, loading: true, error: null }));
+      try {
+        const response = await API.sessions.getFileDiff(sessionId, normalized.scope, { path: filePath, previousPath: normalized.previousPath });
+        if (disposed) return;
+        if (!response.success || !response.data) throw new Error(`${response.code ? `${response.code}: ` : ''}${response.error || 'Failed to load diff'}`);
+        const { data } = response;
+        // The change was to another file: the diff isn't drawn again.
+        setLoadState(({ key, result: shown }) => ({ key: requestKey, result: key === requestKey && shown && JSON.stringify(shown) === JSON.stringify(data) ? shown : data, loading: false, error: null }));
+        if (!mutable) cacheResult(requestKey, data);
+      } catch (cause) {
+        if (disposed) return;
+        setLoadState(({ key, result: shown }) => ({
+          key: requestKey,
+          result: key === requestKey ? shown : null,
+          loading: false,
+          error: cause instanceof Error ? cause.message : 'Failed to load diff',
+        }));
+      } finally {
+        reading = false;
+        if (pending && !disposed) {
+          pending = false;
+          void reload();
+        }
+      }
+    };
+    const unsubscribe = mutable ? subscribeToSessionGitChanges(sessionId, reload) : undefined;
+    void reload();
+    return () => {
+      disposed = true;
+      unsubscribe?.();
+    };
+  }, [filePath, normalized, requestKey, sessionId]);
 
   const handleViewTypeChange = useCallback((mode: DiffModeEnum) => {
     setViewType(mode);

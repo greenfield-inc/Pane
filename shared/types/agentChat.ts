@@ -4,13 +4,15 @@ export type AgentChatPart =
   | { type: 'text' | 'thought'; text: string }
   | { type: 'tool'; id: string; title: string; status: 'pending' | 'in_progress' | 'completed' | 'failed'; input?: JsonValue; output?: JsonValue; content?: JsonValue[]; kind?: string; locations?: JsonValue; terminal?: string;
       /** `pane`: Pane approved this step with the agent's "allow once", because the tab has full access. */
-      approvedBy?: 'pane' }
+      approvedBy?: 'pane' | 'you' }
   | { type: 'content'; content: JsonValue };
 
 export interface AgentChatMessage {
   id: string;
   role: 'user' | 'assistant';
   parts: AgentChatPart[];
+  /** The agent offers a fork immediately before this user message. */
+  editable?: true;
 }
 
 export interface AgentChatTranscript {
@@ -29,6 +31,15 @@ export interface AgentChatEvent {
     | { type: 'replace'; message: AgentChatMessage };
 }
 
+/** The message with a streamed part added: text joins a last part of its kind. The message, its parts list and that part are new objects; every other part is kept. */
+export function withStreamedPart(message: AgentChatMessage, part: AgentChatPart): AgentChatMessage {
+  const parts = [...message.parts];
+  const last = parts.at(-1);
+  if ((part.type === 'text' || part.type === 'thought') && last?.type === part.type) parts[parts.length - 1] = { ...last, text: last.text + part.text };
+  else parts.push(structuredClone(part));
+  return { ...message, parts };
+}
+
 export interface AgentChatApplyResult { transcript: AgentChatTranscript; resync: boolean }
 
 /** A gap requires a host snapshot. Replayed events never append text twice. */
@@ -44,10 +55,7 @@ export function applyAgentChatEvent(transcript: AgentChatTranscript, event: Agen
     if (index === -1) messages.push(structuredClone(change.message));
     else messages[index] = structuredClone(change.message);
   } else {
-    const message = index === -1 ? { id, role: change.role, parts: [] } : structuredClone(messages[index]);
-    const previous = message.parts.at(-1);
-    if ((change.part.type === 'text' || change.part.type === 'thought') && previous?.type === change.part.type) previous.text += change.part.text;
-    else message.parts.push(structuredClone(change.part));
+    const message = withStreamedPart(index === -1 ? { id, role: change.role, parts: [] } : messages[index], change.part);
     if (index === -1) messages.push(message);
     else messages[index] = message;
   }

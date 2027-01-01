@@ -97,7 +97,7 @@ export class ExecutionTracker extends EventEmitter {
       let commitMessage = '';
       if (afterCommitHash !== context.beforeCommitHash && afterCommitHash !== 'UNCOMMITTED') {
         try {
-          commitMessage = (await ctx.commandRunner.execAsync(`git log -1 --format=%s ${afterCommitHash}`, context.worktreePath)).stdout.trim();
+          commitMessage = (await ctx.commandRunner.execFile('git', ['log', '-1', '--format=%s', '--end-of-options', afterCommitHash], context.worktreePath)).stdout.trim();
           this.logger?.verbose(`Retrieved commit message: ${commitMessage}`);
         } catch (error) {
           this.logger?.warn(`Failed to get commit message: ${error}`);

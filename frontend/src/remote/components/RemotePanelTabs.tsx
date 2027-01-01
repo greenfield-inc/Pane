@@ -18,6 +18,7 @@ import { phoneShows } from '../stores/remoteSessionStore';
 const agentPresets = AGENT_LAUNCH_PRESETS;
 
 export interface RemoteTerminalCreateOptions {
+  savedCommand?: RemotePwaCustomCommand;
   title?: string;
   initialCommand?: string;
 }
@@ -160,7 +161,10 @@ export function RemotePanelTabs({
           >
             {paused ? <PausedGlyph size="sm" className="shrink-0" /> : (panel.type === 'terminal' || panel.type === 'chat') && <PanelTabStatusDot panelId={panel.id} sessionId={panel.sessionId} />}
             <span className="flex h-4 w-4 shrink-0 items-center justify-center" aria-hidden="true">{getPanelIcon(panel.type, panel, 'h-4 w-4')}</span>
-            <span className="truncate">{panel.title}</span>
+            <span className="min-w-0 text-left">
+              <span className="block truncate">{panel.title}</span>
+              {panel.progress && <span className="block truncate text-xs font-normal text-text-secondary" title={panel.progress}>{panel.progress}</span>}
+            </span>
           </button>
           );
         })}
@@ -247,10 +251,7 @@ export function RemotePanelTabs({
                 icon={getCliBrandIcon(command.command, 'h-4 w-4') ?? <TerminalSquare className="h-4 w-4" />}
                 title={command.name}
                 description={command.command}
-                onClick={() => addTerminal({
-                  title: command.name,
-                  initialCommand: command.command,
-                })}
+                onClick={() => addTerminal({ savedCommand: command })}
               />
             ))}
           </div>

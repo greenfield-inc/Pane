@@ -1,7 +1,9 @@
 import { useConfigStore } from '../stores/configStore';
+import { workspaceCovered } from '../stores/hotkeyStore';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
+import { personPlace } from './personPlace';
 import { API } from './api';
 import { focusChatSoon } from '../services/regionFocus';
 import { dropLaunchOutline, whileLaunchOutline } from './launchOutline';
@@ -204,7 +206,7 @@ export async function restoreLaunchChat(): Promise<void> {
   prepareLaunchChat();
   const chat = await launchChat;
   const sessions = useSessionStore.getState();
-  if (!chat || sessions.activeSessionId || useNavigationStore.getState().activeView !== 'sessions'
+  if (!chat || sessions.activeSessionId || workspaceCovered() || useNavigationStore.getState().activeView !== 'sessions'
     || !sessions.sessions.some(session => session.id === chat.paneId)) {
     dropLaunchOutline();
     return;
@@ -213,7 +215,7 @@ export async function restoreLaunchChat(): Promise<void> {
   // loading fallback (and its 300 ms reveal throttle).
   await loadChatTabRoute().catch(() => undefined);
   const now = useSessionStore.getState();
-  if (now.activeSessionId || useNavigationStore.getState().activeView !== 'sessions') {
+  if (now.activeSessionId || workspaceCovered() || useNavigationStore.getState().activeView !== 'sessions') {
     dropLaunchOutline();
     return;
   }
@@ -271,69 +273,36 @@ export async function restoreHostNavigation(
   const hostId = activeHostIdFromConfig();
   if (hostId === undefined) return;
 
+  const from = personPlace();
   const memory = saved && saved.hostId === hostId ? saved.memory : await readNavigationMemory(hostId);
-  if (!memory || !ownsRuntime()) return;
+  if (!memory || !ownsRuntime() || personPlace() !== from) return;
   // The resync that follows adopts this desktop's own Session over the host's.
   useOrchestrationSessionStore.getState().preferSelection(memory.orchestrationSessionId ?? undefined);
 
   const navigation = useNavigationStore.getState();
   const { setActiveSession } = useSessionStore.getState();
 
+  // Clear and navigate in one turn. The polling acknowledgement can arrive after another click.
   if (memory.view === 'project') {
-    // The repository view mounts the project's own main-repo Pane itself.
-    if (memory.projectId === null || !(await projectExists(memory.projectId)) || !ownsRuntime()) return;
-    await setActiveSession(null);
-    if (!ownsRuntime()) return;
+    if (memory.projectId === null || !(await projectExists(memory.projectId))) return;
+    if (!ownsRuntime() || personPlace() !== from) return;
+    const cleared = setActiveSession(null);
     navigation.navigateToProject(memory.projectId);
-    return;
+    return cleared;
   }
 
-  if (memory.view === 'mission-control') {
-    await setActiveSession(null);
-    navigation.navigateToMissionControl();
-    return;
-  }
-
-  if (memory.view === 'pane-chat') {
-    await setActiveSession(null);
-    if (!ownsRuntime()) return;
-    navigation.navigateToPaneChat();
-    return;
-  }
-
-  if (memory.view === 'notify') {
-    await setActiveSession(null);
-    if (!ownsRuntime()) return;
-    navigation.navigateToNotify();
-    return;
-  }
-
-  if (memory.view === 'todos') {
-    await setActiveSession(null);
-    if (!ownsRuntime()) return;
-    navigation.navigateToTodos({ number: memory.todoNumber ?? null });
-    return;
-  }
-
-  if (memory.view === 'profiles') {
-    await setActiveSession(null);
-    if (!ownsRuntime()) return;
-    navigation.navigateToProfiles();
-    return;
-  }
-
-  if (memory.view === 'ssh') {
-    await setActiveSession(null);
-    if (!ownsRuntime()) return;
-    navigation.navigateToSsh();
-    return;
-  }
-
-  if (memory.view === 'resources') {
-    await setActiveSession(null);
-    if (!ownsRuntime()) return;
-    navigation.navigateToResources();
-    return;
+  if (memory.view !== 'sessions') {
+    const cleared = setActiveSession(null);
+    switch (memory.view) {
+      case 'mission-control': navigation.navigateToMissionControl(); break;
+      case 'pane-chat': navigation.navigateToPaneChat(); break;
+      case 'notify': navigation.navigateToNotify(); break;
+      case 'todos': navigation.navigateToTodos({ number: memory.todoNumber ?? null }); break;
+      case 'profiles': navigation.navigateToProfiles(); break;
+      case 'ssh': navigation.navigateToSsh(); break;
+      case 'resources': navigation.navigateToResources(); break;
+    }
+    return cleared;
   }
 
   navigation.navigateToSessions();

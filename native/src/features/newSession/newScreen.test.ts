@@ -13,7 +13,7 @@ import type { ListRowProps } from '@/ui/ListRow';
 import type { NewComposerProps } from './NewComposer';
 import type { PickerSheetProps } from './PickerSheet';
 
-type Call = { channel: string; args: unknown[]; /** Sent so it can be found again (`useRepeatableCommand`), under this request id. */ repeatable?: string; answer: (value: unknown) => void };
+type Call = { channel: string; /** The computer it went to. */ on: string; args: unknown[]; /** Sent so it can be found again (`useRepeatableCommand`), under this request id. */ repeatable?: string; answer: (value: unknown) => void };
 /** The phone around New: what it read, what it sent, and where it went. */
 const phone = vi.hoisted(() => ({
   reads: {} as Record<string, unknown>, calls: [] as Call[], went: [] as string[], /** No other screen is over New. */ inFront: true, kind: 'session', groupId: undefined as string | undefined,
@@ -29,8 +29,12 @@ const phone = vi.hoisted(() => ({
   list: {} as { height?: number; below?: ViewProps },
   /** Every line of text New drew, and the style each was last drawn with. */
   said: [] as unknown[], styles: new Map<unknown, object>(), others: [] as Partial<Machine>[],
-  send(_machine: unknown, channel: string, args: unknown[], _unconfirmed?: string, _timeoutMs?: number, repeatable?: string): Promise<unknown> {
-    return channel in phone.reads ? Promise.resolve(phone.reads[channel]) : new Promise(answer => { phone.calls.push({ channel, args, answer, repeatable }); });
+  /** What the picker gives New. */
+  picked: [] as object[] | Promise<object[]>,
+  /** The live connection is there; a switch to another computer ends it. */
+  live: true,
+  send(machine: unknown, channel: string, args: unknown[], _unconfirmed?: string, _timeoutMs?: number, repeatable?: string): Promise<unknown> {
+    return channel in phone.reads ? Promise.resolve(phone.reads[channel]) : new Promise(answer => { phone.calls.push({ channel, on: (machine as { id: string }).id, args, answer, repeatable }); });
   },
 }));
 
@@ -79,7 +83,7 @@ vi.mock('@/ui/toast', () => ({ showToast: () => 1 }));
 vi.mock('@/daemon/machines', () => ({
   CREATE_ON_MACHINE: ['create-on-machine'], CREATE_TIMEOUT_MS: 1,
   useMachineQuery: (_machine: unknown, channel: string) => ({ data: phone.reads[channel], error: null, isPending: false, isError: false, refetch: () => undefined }),
-  useMachineCommand: () => (machine: unknown, channel: string, args: unknown[]) => phone.send(machine, channel, args),
+  useMachineCommand: () => (machine: unknown, channel: string, args: unknown[]) => phone.live ? phone.send(machine, channel, args) : Promise.reject(new Error('Not connected')),
   useRepeatableCommand: () => ({ send: phone.send }),
 }));
 vi.mock('@/features/machines/PaneLogo', () => ({ PaneLogo: () => null }));
@@ -98,8 +102,10 @@ vi.mock('@/features/hosts/useConnectionPresence', () => ({ useConnectionPresence
 vi.mock('@/features/panes/PaneKit', () => ({ Notice: () => null }));
 vi.mock('@/features/sessions/hooks', () => ({ useSessions: () => ({}), sessionsUnavailable: () => false }));
 vi.mock('../chatTab/chatDraftAdditions', () => ({ addToChatDraft: () => undefined }));
-vi.mock('../chatTab/pickChatImages', () => ({}));
-vi.mock('../receive/received', () => ({}));
+vi.mock('../upload/pickFiles', () => ({ pickFiles: async () => phone.picked }));
+vi.mock('../receive/discard', () => ({ discardReceived: () => undefined }));
+vi.mock('../demo/demoHost', () => ({ isDemoProfile: () => false }));
+vi.mock('../demo/explainDemoLimit', () => ({ explainDemoLimit: () => undefined }));
 vi.mock('../composer/ComposerSheet', () => ({ ComposerSheet: ({ visible, children }: { visible: boolean; children: ReactNode }) => (visible ? children : null) }));
 vi.mock('../home/homeSessions', () => ({ rowTime: () => 'now' }));
 vi.mock('./ProfileAvatar', () => ({ ProfileAvatar: () => null }));
@@ -151,7 +157,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   client = new QueryClient();
   Object.assign(phone, {
-    calls: [], groupId: undefined, said: [], list: {}, others: [], went: [], inFront: true, sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, fontScale: 1, ends: 0, composer: undefined,
+    calls: [], live: true, groupId: undefined, said: [], list: {}, others: [], went: [], inFront: true, sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, fontScale: 1, ends: 0, composer: undefined,
     reads: {
       'sessions:get-all-with-projects': projects(1), 'projects:list-branches': [{ name: 'main', isCurrent: true, hasWorktree: false, isRemote: false }],
       'orchestration-sessions:list': { sessions: [] }, 'chat-tab:profiles': { profiles: [] }, 'orchestration-sessions:runtimes': { distributions: [], chatTabs: true }, 'remote:pwa-affordances': {},
@@ -186,6 +192,87 @@ it('starts a Session in the group New was opened from', async () => {
   finger('new-session-create', tap);
   await settle();
   expect(sent('orchestration-sessions:create')[0].args[0]).toMatchObject({ groupId: 'shop' });
+});
+
+it('copies a picked file to the computer the Session starts on, then sends the message there with its path', async () => {
+  vi.stubGlobal('expo', { uuidv4: () => 'id-1' });
+  Object.assign(phone, {
+    others: [{ key: 'mini', name: 'Mini', profile: { id: 'mini', label: 'Mini' }, state: 'solid', current: false, readOnly: false }],
+    picked: [{ uri: 'file:///build.zip', name: 'build.zip', mimeType: 'application/zip', size: 3, md5: '', isImage: false, read: async () => 'emlw' }],
+  });
+  open('session');
+  await settle();
+  sheet('new-machine-sheet').onPick('mini');
+  await settle();
+  composer().onText('Unpack this');
+  composer().onAttach('files');
+  await settle();
+  expect(composer().files.map(({ name }) => name)).toEqual(['build.zip']);
+  finger('new-session-create', tap);
+  await settle();
+  const reply = async (channel: string, value: unknown) => {
+    const [call] = sent(channel);
+    call.answer(value);
+    await settle();
+    return call;
+  };
+  await reply('orchestration-sessions:create', { session: { id: 's1' }, panel: { id: 'chat-1', sessionId: 'pane-1', type: 'chat' } });
+  const start = await reply('terminal:upload-start', { receivedBytes: 0 });
+  expect(start).toMatchObject({ on: 'mini', args: [{ sessionId: 'pane-1', fileName: 'build.zip', mimeType: 'application/zip', keepName: true }] });
+  // The Session exists, so the wait for its files can be left.
+  expect(backHeld()).toBe(false);
+  expect(phone.said).toContain('Copying build.zip to Mini · 0%');
+  expect((await reply('terminal:upload-chunk', { receivedBytes: 3 })).args[2]).toBe('emlw');
+  expect(sent('chat-tab:send')).toEqual([]);
+  await reply('terminal:upload-commit', { filePath: '/files/build.zip' });
+  expect(sent('chat-tab:send')).toMatchObject([{ on: 'mini', args: ['chat-1', { text: 'Unpack this\n/files/build.zip' }] }]);
+  await reply('chat-tab:send', { state: 'accepted' });
+  expect(drafts().session).toMatchObject({ text: '', files: [] });
+});
+
+it('can be left once the Session exists, keeps the words until they are sent, and sends them after a switch to another computer', async () => {
+  vi.stubGlobal('expo', { uuidv4: () => 'id-1' });
+  phone.picked = [{ uri: 'file:///build.zip', name: 'build.zip', mimeType: 'application/zip', size: 3, md5: '', isImage: false, read: async () => 'emlw' }];
+  open('session');
+  composer().onText('Unpack this');
+  composer().onAttach('files');
+  await settle();
+  finger('new-session-create', tap);
+  await settle();
+  // Until the computer answers, it may never be a Session: Back waits, and the words aren't offered again.
+  expect(backHeld()).toBe(true);
+  expect(phone.kept).toBe('');
+  const reply = async (channel: string, value: unknown) => { sent(channel)[0].answer(value); await settle(); };
+  await reply('orchestration-sessions:create', { session: { id: 's1' }, panel: { id: 'chat-1', sessionId: 'pane-1', type: 'chat' } });
+  // The computer hasn't answered the first request of the copy.
+  expect(sent('terminal:upload-start')).toHaveLength(1);
+  expect(backHeld()).toBe(false);
+  expect(JSON.parse(phone.kept)).toMatchObject({ text: 'Unpack this' });
+  phone.live = false;
+  await reply('terminal:upload-start', { receivedBytes: 0 });
+  await reply('terminal:upload-chunk', { receivedBytes: 3 });
+  await reply('terminal:upload-commit', { filePath: '/files/build.zip' });
+  expect(sent('chat-tab:send')).toMatchObject([{ on: 'mac', args: ['chat-1', { text: 'Unpack this\n/files/build.zip' }] }]);
+  await reply('chat-tab:send', { state: 'accepted' });
+  expect(phone.kept).toBe('');
+});
+
+it('waits with Create for every pick still being read, also when another one ends or fails', async () => {
+  const reads = [0, 1, 2].map(() => Promise.withResolvers<object[]>());
+  open('session');
+  composer().onText('Look');
+  for (const { promise } of reads) { phone.picked = promise; composer().onAttach('files'); }
+  await settle();
+  const pdf = { uri: 'file:///a.pdf', name: 'a.pdf', mimeType: 'application/pdf', size: 3, md5: '', isImage: false };
+  reads[1].resolve([pdf]);
+  await settle();
+  expect(composer()).toMatchObject({ blocked: true, readingImages: true, files: [pdf] });
+  reads[2].reject(new Error('Pane could not read a file you picked.'));
+  await settle();
+  expect(composer().blocked).toBe(true);
+  reads[0].resolve([]);
+  await settle();
+  expect(composer()).toMatchObject({ blocked: false, readingImages: false, files: [pdf] });
 });
 
 it.each([

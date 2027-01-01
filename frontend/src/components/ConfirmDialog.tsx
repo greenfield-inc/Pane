@@ -11,6 +11,7 @@ interface ConfirmDialogProps {
   message: string;
   confirmText?: string;
   cancelText?: string;
+  defaultToCancel?: boolean;
   variant?: 'danger' | 'warning' | 'primary';
   icon?: ReactNode;
 }
@@ -23,10 +24,11 @@ export function ConfirmDialog({
   message,
   confirmText = 'Confirm',
   cancelText = 'Cancel',
+  defaultToCancel = false,
   variant = 'danger',
   icon
 }: ConfirmDialogProps) {
-  const confirmRef = useRef<HTMLButtonElement>(null);
+  const initialFocusRef = useRef<HTMLButtonElement>(null);
 
   if (!isOpen) return null;
 
@@ -36,7 +38,7 @@ export function ConfirmDialog({
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} size="sm" ariaLabel={title} initialFocusRef={confirmRef}>
+    <Modal isOpen={isOpen} onClose={onClose} size="sm" ariaLabel={title} initialFocusRef={initialFocusRef}>
       <div className="p-6 pt-2">
         <div className="flex items-start gap-3 mb-4 pr-6">
           {icon && <div className="flex-shrink-0">{icon}</div>}
@@ -46,8 +48,8 @@ export function ConfirmDialog({
           {message}
         </p>
         <div className="flex justify-end gap-3">
-          <Button variant="secondary" onClick={onClose}>{cancelText}</Button>
-          <Button variant={variant} onClick={handleConfirm} ref={confirmRef}>{confirmText}</Button>
+          <Button variant="secondary" onClick={onClose} ref={defaultToCancel ? initialFocusRef : undefined}>{cancelText}</Button>
+          <Button variant={variant} onClick={handleConfirm} ref={defaultToCancel ? undefined : initialFocusRef}>{confirmText}</Button>
         </div>
       </div>
     </Modal>

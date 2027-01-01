@@ -1,6 +1,7 @@
 import { promises as nodeFs } from 'fs';
 import { createRequire } from 'module';
 import path from 'path';
+import { PaneError } from '../../../shared/paneError';
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 
 // SAFETY: Electron original-fs has the same API, without ASAR virtualization.
@@ -12,6 +13,27 @@ export { archiveFs };
 
 export function archiveErrorCode(cause: unknown): string | undefined {
   return decodeOptionalBoundary(cause, boundary.object({ code: boundary.string }))?.code;
+}
+
+/** Node usually includes the code and path in the message. SQLite and wrapped errors often don't. */
+export function archiveFailure(cause: unknown) {
+  const seen = new Set<unknown>();
+  const reasons: string[] = [];
+  let code: string | undefined;
+  let next: string | undefined;
+  while (cause != null && !seen.has(cause)) {
+    seen.add(cause);
+    const current = archiveErrorCode(cause);
+    code ??= current;
+    if (cause instanceof PaneError) next ??= cause.next;
+    const target = decodeOptionalBoundary(cause, boundary.object({ path: boundary.string }))?.path;
+    let reason = cause instanceof Error ? cause.message : String(cause);
+    if (current && !reason.includes(current)) reason = `${current}: ${reason}`;
+    if (target && !reason.includes(target)) reason += ` (${target})`;
+    reasons.push(reason);
+    cause = cause instanceof Error ? cause.cause : undefined;
+  }
+  return { code, next, message: reasons.join(': ') || 'Unknown archive error' };
 }
 
 export function archivePathKey(value: string): string {

@@ -66,15 +66,15 @@ export function createAgentMessageHost(services: AppServices, commandRegistry: P
       return result?.action === 'resumed' || result?.action === 'already-running';
     },
 
-    async typeIntoTab(panelId, text, wanted) {
-      const typed = await typeIntoLocalTab(commandRegistry, panelId, text);
+    async typeIntoTab(panelId, text, wanted, staged) {
+      const typed = await typeIntoLocalTab(commandRegistry, panelId, text, { wanted, foregroundUnread: 'defer', staged });
       if (typed !== 'unsupported') return typed;
       // Windows, WSL and the PTY host can't say what runs in a tab. A reply goes there only to an agent whose prompt Pane can read, while its
       // input box shows: with any other, it could run in the shell after the agent quit, or go out with the person's unsent text.
       const agentType = terminalPanelManager.getTerminalSnapshot(panelId)?.agentType;
       if (agentType !== undefined && !hasReadableComposer(agentType)) return 'unsupported';
       if (agentType === undefined || !await terminalPanelManager.seemsAtAgentPrompt(panelId)) return 'not-ready';
-      return typeIntoLocalTab(commandRegistry, panelId, text, { wanted, foregroundUnread: true });
+      return typeIntoLocalTab(commandRegistry, panelId, text, { wanted, foregroundUnread: 'verify', staged: false });
     },
 
     log(message: string, error?: Error | string): void {

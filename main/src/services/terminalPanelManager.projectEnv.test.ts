@@ -10,10 +10,12 @@ import { ConfigManager } from './configManager';
 import { databaseService } from './database';
 import { panelManager as panelManagerMock } from '../test/setup';
 import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
-import { TerminalPanelManager } from './terminalPanelManager';
+import { terminalPanelManager, TerminalPanelManager } from './terminalPanelManager';
 import { ProjectEnvService } from './projectEnvVars';
 import { FakeKeychain } from '../test/fakeKeychain';
 import { memorySecretStore } from '../test/memorySecretStore';
+import * as wslUtils from '../utils/wslUtils';
+import { SessionManager } from './sessionManager';
 
 class FakePtyHandle implements PtyHandleLike {
   readonly pid = 4242;
@@ -26,7 +28,8 @@ class FakePtyHandle implements PtyHandleLike {
     for (const listener of this.listeners) listener(data);
   }
   onExit() { return { dispose: () => undefined }; }
-  async write(): Promise<void> {}
+  readonly writes: string[] = [];
+  async write(data: string): Promise<void> { this.writes.push(data); }
   async resize(): Promise<void> {}
   async kill(): Promise<void> {}
   async pause(): Promise<void> {}
@@ -56,6 +59,7 @@ class FakePtyHost implements PtyHostRuntime {
 describe('terminal panels and project environment variables', () => {
   let tempDir: string;
   let ptyHost: FakePtyHost;
+  let configManager: ConfigManager;
   let managers: TerminalPanelManager[];
   let curaId: number;
   let lastManager: TerminalPanelManager | undefined;
@@ -63,6 +67,7 @@ describe('terminal panels and project environment variables', () => {
   let projectEnv: ProjectEnvService;
 
   beforeEach(async () => {
+    vi.spyOn(wslUtils, 'listWSLDistributions').mockResolvedValue(['Ubuntu']);
     // The fake PTY pid may belong to a real process here: never snapshot or reap it when a terminal closes.
     vi.spyOn(ArchiveProcessTracker.prototype, 'capture').mockResolvedValue();
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-terminal-project-env-'));
@@ -71,7 +76,7 @@ describe('terminal panels and project environment variables', () => {
     keychain = new FakeKeychain();
     const secrets = memorySecretStore(keychain);
     projectEnv = new ProjectEnvService(databaseService, () => keychain, () => secrets);
-    const configManager = new ConfigManager();
+    configManager = new ConfigManager();
     vi.spyOn(configManager, 'getUsePtyHost').mockReturnValue(true);
     setPaneRuntime({
       eventSink: {
@@ -104,6 +109,7 @@ describe('terminal panels and project environment variables', () => {
     panelManagerMock.getPanel.mockReset();
     resetPaneRuntimeForTests();
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
@@ -118,13 +124,13 @@ describe('terminal panels and project environment variables', () => {
     };
   }
 
-  async function start(panel: ToolPanel, wslContext?: { enabled: boolean; distribution: string; linuxPath: string }): Promise<PtyHostSpawnOpts> {
+  async function start(panel: ToolPanel, wslContext?: wslUtils.WSLContext | null, cwd = wslContext?.linuxPath ?? tempDir): Promise<PtyHostSpawnOpts> {
     const manager = new TerminalPanelManager(inProcessEmulatorHost, undefined, undefined, projectEnv);
     managers.push(manager);
     lastManager = manager;
     panelManagerMock.getPanel.mockReturnValue(panel);
     databaseService.createPanel({ id: panel.id, sessionId: panel.sessionId, type: 'terminal', title: panel.title, state: panel.state });
-    await manager.initializeTerminal(panel, tempDir, wslContext);
+    await manager.initializeTerminal(panel, cwd, wslContext);
     const spawned = ptyHost.spawnOptions.at(-1);
     if (!spawned) throw new Error('no PTY was spawned');
     return spawned;
@@ -182,6 +188,120 @@ describe('terminal panels and project environment variables', () => {
     const shown = lastManager?.getTerminalSnapshot(panel.id)?.scrollbackBuffer ?? '';
     expect(shown).toContain('User interaction is not allowed');
     expect(shown).not.toContain('sk-test-secret');
+  });
+
+  it('resumes an interrupted agent in its WSL worktree even with no Windows tools on PATH', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    vi.stubEnv('SystemRoot', 'D:\\Windows');
+    vi.stubEnv('PATH', '');
+    const panel = panelIn('cura', 'interrupted', {
+      agentType: 'claude', initialCommand: 'claude', wasInterrupted: true,
+      agentSessionId: '22222222-2222-4222-8222-222222222222', hasClaudeSessionId: true,
+    });
+    databaseService.updateProject(curaId, { path: '/repos/cura', wsl_enabled: true, wsl_distribution: 'Ubuntu' });
+    databaseService.updateSession(panel.sessionId, { status: 'interrupted', worktree_path: '/repos/cura/worktrees/fix one' });
+    databaseService.createPanel(panel);
+    panelManagerMock.getPanel.mockImplementation((id: string) => databaseService.getPanel(id));
+    const manager = new TerminalPanelManager(inProcessEmulatorHost, undefined, undefined, projectEnv);
+    managers.push(manager);
+    vi.spyOn(terminalPanelManager, 'initializeTerminal').mockImplementation(manager.initializeTerminal.bind(manager));
+
+    await new SessionManager(databaseService).resumeInterruptedSessions([panel.sessionId]);
+
+    expect(ptyHost.spawnOptions[0]).toMatchObject({
+      shell: 'D:\\Windows\\System32\\wsl.exe', cwd: undefined,
+      args: ['-d', 'Ubuntu', '--exec', 'bash', '-c', expect.stringContaining("cd '/repos/cura/worktrees/fix one' &&")],
+    });
+  });
+
+  it('keeps a WSL repo with no saved distribution out of the Windows shell', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    databaseService.updateProject(curaId, { path: '/repos/unconfigured', wsl_enabled: true, wsl_distribution: null });
+    const panel = panelIn('cura', 'agent', { initialCommand: 'claude' });
+    const context = new SessionManager(databaseService).getProjectContext(panel.sessionId);
+    await expect(start(panel, context?.commandRunner.wslContext, '/repos/unconfigured/worktrees/fix')).rejects.toMatchObject({
+      code: 'ERR_WSL_UNAVAILABLE', message: expect.stringContaining('no WSL distribution configured'),
+    });
+    expect(ptyHost.spawnOptions).toHaveLength(0);
+  });
+
+  it.each(['ETIMEDOUT', 'EIO'])('still starts the WSL agent when listing distributions fails with %s', async code => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    const error = Object.assign(new Error('listing failed'), { code });
+    vi.mocked(wslUtils.listWSLDistributions).mockRejectedValue(error);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const spawned = await start(panelIn('cura', 'agent', { initialCommand: 'claude' }), {
+      enabled: true, distribution: 'Ubuntu', linuxPath: '/repos/cura',
+    });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Ubuntu'), error);
+    expect(spawned.args).toEqual(['-d', 'Ubuntu', '--exec', 'bash', '-c', expect.stringContaining("cd '/repos/cura' &&")]);
+  });
+
+  it.each([
+    { distribution: 'Ubuntu', launcherMissing: true, message: 'wsl.exe' },
+    { distribution: '', launcherMissing: false, message: 'no WSL distribution configured' },
+    { distribution: 'Debian', launcherMissing: false, message: "'Debian' is not installed" },
+  ])('explains $message before starting a PTY', async ({ distribution, launcherMissing, message }) => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    if (launcherMissing) {
+      vi.mocked(wslUtils.listWSLDistributions).mockRejectedValue(Object.assign(new Error('spawn failed'), { code: 'ENOENT' }));
+    }
+    await expect(start(panelIn('cura', 'agent', { initialCommand: 'claude' }), {
+      enabled: true, distribution, linuxPath: '/repos/cura',
+    })).rejects.toMatchObject({
+      code: 'ERR_WSL_UNAVAILABLE', message: expect.stringContaining(message), next: expect.stringContaining('wsl.exe --list'),
+    });
+    expect(ptyHost.spawnOptions).toHaveLength(0);
+  });
+
+  it('applies the repository permission mode on a built-in Claude launch and resume in WSL', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    databaseService.updateProject(curaId, { default_permission_mode: 'auto' });
+    const panel = panelIn('cura', 'agent', { agentType: 'claude', initialCommand: 'claude --dangerously-skip-permissions' });
+    await start(panel, { enabled: true, distribution: 'Ubuntu', linuxPath: '/home/u/cura' });
+    const first = ptyHost.handles.get('pty-1')!;
+    first.emit('$ ');
+    await vi.waitFor(() => expect(first.writes.join('')).toMatch(/^claude --permission-mode auto --session-id /));
+    const id = first.writes.join('').trim().split(' ').at(-1);
+    await lastManager!.respawnAll();
+    const second = ptyHost.handles.get('pty-2')!;
+    second.emit('$ ');
+    await vi.waitFor(() => expect(second.writes.join('').trim()).toBe(`claude --permission-mode auto --resume "${id}"`));
+  });
+
+  it('leaves a custom Claude command with its own settings intact under Auto', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    vi.spyOn(configManager, 'getConfig').mockReturnValue({ defaultPermissionMode: 'auto' });
+    const initialCommand = 'claude --dangerously-skip-permissions --settings mine.json';
+    await start(panelIn('cura', 'custom', { initialCommand }), { enabled: true, distribution: 'Ubuntu', linuxPath: '/home/u/cura' });
+    const handle = ptyHost.handles.get('pty-1')!;
+    handle.emit('$ ');
+    await vi.waitFor(() => expect(handle.writes.join('')).toContain(`${initialCommand} --session-id`));
+  });
+
+  it('rebuilds WSLENV from populated variables at launch and after a supervisor restart', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    vi.stubEnv('WSLENV', 'MY_PATH/p:GIT_COMMITTER_NAME');
+    vi.stubEnv('GIT_COMMITTER_NAME', undefined);
+    vi.stubEnv('GIT_COMMITTER_EMAIL', '');
+    const config = vi.spyOn(configManager, 'getConfig').mockReturnValue({ gitAttributionEnabled: false });
+    const first = await start(panelIn('cura', 'terminal'), { enabled: true, distribution: 'Ubuntu', linuxPath: '/home/u/cura' });
+    const names = first.env.WSLENV.split(':');
+    expect(names).toEqual(expect.arrayContaining(['MY_PATH/p', 'PANE_PANEL_ID', 'NODE_ENV']));
+    expect(names).not.toContain('GIT_COMMITTER_NAME');
+    expect(names).not.toContain('GIT_COMMITTER_EMAIL');
+    expect(names).not.toContain('PANE_UPDATE_RESUME_NONCE');
+
+    config.mockReturnValue({ gitAttributionEnabled: true });
+    await lastManager!.respawnAll();
+    const second = ptyHost.spawnOptions[1];
+    expect(second.args).toContain('Ubuntu');
+    expect(second.env.WSLENV.split(':')).toEqual(expect.arrayContaining(['GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL']));
+    expect(second.env.GIT_COMMITTER_NAME).toBe('Pane');
+
+    config.mockReturnValue({ gitAttributionEnabled: false });
+    await lastManager!.respawnAll();
+    expect(ptyHost.spawnOptions[2].env.WSLENV).not.toContain('GIT_COMMITTER_');
   });
 
   it('forwards the project\'s variables into a WSL shell', async () => {

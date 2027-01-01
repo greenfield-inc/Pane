@@ -205,6 +205,13 @@ async function addCanvasText(text, x, y) {
   assert.deepEqual(drafts, [], 'Successful saves clear renderer recovery drafts before quit');
   await stop();
   await launch();
+  // First-run setup can leave the Onboarding Session interrupted. Continue without starting its agent.
+  const resume = page.getByRole('dialog', { name: 'Resume Previous Panes', exact: true });
+  await page.addLocatorHandler(resume, async () => {
+    await expect(resume.getByRole('checkbox', { name: /Session: Onboarding/ })).toBeChecked();
+    await shot('04b-resume-onboarding');
+    await resume.getByRole('button', { name: 'Skip', exact: true }).click();
+  });
   await page.getByText('notes-qa', { exact: true }).click();
   await selectScope('Global Notes');
   await choose('Native checkout');

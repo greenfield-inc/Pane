@@ -15,30 +15,34 @@ import {
  * A malformed line must never abort a scan.
  */
 
+// Absent fields are common and return early: a failed decode costs a throw.
 function asObject(value: JsonValue | undefined): JsonObject | null {
+  if (value === undefined) return null;
   return decodeOptionalBoundary(value, boundary.jsonObject) ?? null;
 }
 
 function asNumber(value: JsonValue | undefined): number {
+  if (value === undefined) return 0;
   const number = decodeOptionalBoundary(value, boundary.number);
   return number !== undefined && Number.isFinite(number) ? number : 0;
 }
 
 function asString(value: JsonValue | undefined): string | null {
+  if (value === undefined) return null;
   const string = decodeOptionalBoundary(value, boundary.string);
   return string && string.length > 0 ? string : null;
 }
 
 function toEpochMs(value: JsonValue | undefined): number | null {
-  const number = decodeOptionalBoundary(value, boundary.number);
-  if (number !== undefined && Number.isFinite(number)) {
-    // Codex has used both seconds and milliseconds over time.
-    return number > 1e12 ? number : number * 1000;
-  }
   const raw = asString(value);
-  if (!raw) return null;
-  const parsed = Date.parse(raw);
-  return Number.isNaN(parsed) ? null : parsed;
+  if (raw) {
+    const parsed = Date.parse(raw);
+    return Number.isNaN(parsed) ? null : parsed;
+  }
+  const number = decodeOptionalBoundary(value, boundary.number);
+  if (number === undefined || !Number.isFinite(number)) return null;
+  // Codex has used both seconds and milliseconds over time.
+  return number > 1e12 ? number : number * 1000;
 }
 
 /**
@@ -90,18 +94,23 @@ function buildEvent(
   };
 }
 
+/** The fields read from an assistant message. Its content, often most of the line, is not copied. */
+const claudeMessageSchema = boundary.object({
+  id: boundary.optional(boundary.json),
+  model: boundary.optional(boundary.json),
+  usage: boundary.optional(boundary.json),
+});
+
 /**
  * Claude Code transcript line.
  *
  * Assistant entries carry `message.usage`; the timestamp, `sessionId` and
  * `cwd` live at the top level.
  */
-export function parseClaudeLine(value: JsonValue, fallbackTimestampMs: number): UsageEvent | null {
-  const record = asObject(value);
-  if (!record) return null;
+export function parseClaudeLine(record: JsonObject, fallbackTimestampMs: number): UsageEvent | null {
   if (record.type !== 'assistant') return null;
 
-  const message = asObject(record.message);
+  const message = decodeOptionalBoundary(record.message, claudeMessageSchema);
   if (!message) return null;
   // Claude Code writes its own error notices as assistant turns; no model ran.
   if (message.model === '<synthetic>') return null;
@@ -260,12 +269,10 @@ function collectCodexRateLimits(
  * cached part is subtracted out to keep the two priced separately.
  */
 export function parseCodexLine(
-  value: JsonValue,
+  record: JsonObject,
   fallbackTimestampMs: number,
   context?: CodexParseContext
 ): UsageEvent | null {
-  const record = asObject(value);
-  if (!record) return null;
   const payload = asObject(record.payload);
 
   // Context-carrying lines: remember what later usage events will need.
@@ -319,6 +326,25 @@ export function parseCodexLine(
 }
 
 /**
+ * What a line must contain to matter: the name of an entry type the parser reads. JSON can
+ * also spell a letter or underscore as an escape (`\u0061`), so a line with one is kept too.
+ */
+const RELEVANT_LINE = {
+  claude: /"assistant"|\\u00[567]/,
+  codex: /"(?:token_count|session_meta|turn_context|world_state)"|\\u00[567]/,
+} satisfies Record<UsageProvider, RegExp>;
+
+/**
+ * Whether a raw line can matter to {@link parseUsageLine}. Most transcript bytes are tool
+ * output that cannot, and this rules them out without decoding them. It may keep a line
+ * that turns out to carry nothing, but never drops one that counts.
+ */
+export function mayCarryUsage(provider: UsageProvider, line: Buffer): boolean {
+  // Latin-1 maps each byte to one character, so this is a plain copy and ASCII stays intact.
+  return RELEVANT_LINE[provider].test(line.toString('latin1'));
+}
+
+/**
  * Parse one raw JSONL line for a provider. Returns `null` for blank lines,
  * malformed JSON, and lines that carry no token accounting.
  */
@@ -331,16 +357,16 @@ export function parseUsageLine(
   const trimmed = line.trim();
   if (!trimmed || trimmed[0] !== '{') return null;
 
-  let value: JsonValue;
+  let record: JsonObject;
   try {
-    value = decodeBoundary(JSON.parse(trimmed), boundary.json);
+    record = decodeBoundary(JSON.parse(trimmed), boundary.jsonObject);
   } catch {
     return null;
   }
 
   return provider === 'claude'
-    ? parseClaudeLine(value, fallbackTimestampMs)
-    : parseCodexLine(value, fallbackTimestampMs, context);
+    ? parseClaudeLine(record, fallbackTimestampMs)
+    : parseCodexLine(record, fallbackTimestampMs, context);
 }
 
 /**
