@@ -778,6 +778,7 @@ interface PaneArchiveBulkItem {
   remainingPath?: string;
   worktreePath?: string;
   scratch?: PaneScratch;
+  strayProcesses?: PaneStrayProcess[];
 }
 
 /** `$PANE_SCRATCH_DIR` with everything in it, which archive deletes. */
@@ -785,6 +786,12 @@ interface PaneScratch {
   path: string;
   bytes: number;
   deletedAt?: string;
+}
+
+interface PaneStrayProcess {
+  pid: number;
+  command: string;
+  cwd: string;
 }
 
 interface PaneArchiveBulkResult {
@@ -809,6 +816,7 @@ interface PaneArchiveDryRunResult {
   safetyCheck: PaneArchiveSafetyCheck;
   blocked?: PaneArchiveBlockedResult['blocked'];
   scratch?: PaneScratch;
+  strayProcesses?: PaneStrayProcess[];
 }
 
 type PaneArchiveResult = PaneArchiveSuccessResult | PaneArchiveBlockedResult | PaneArchiveDryRunResult;
@@ -1428,6 +1436,11 @@ const initialInputSchema: BoundarySchema<InitialInputDeliveryResult> = boundary.
   nextCommand: boundary.optional(boundary.string),
 });
 const paneScratchSchema: BoundarySchema<PaneScratch> = boundary.object({ path: boundary.string, bytes: boundary.number, deletedAt: boundary.optional(boundary.string) });
+const paneStrayProcessSchema: BoundarySchema<PaneStrayProcess> = boundary.object({
+  pid: boundary.number,
+  command: boundary.string,
+  cwd: boundary.string,
+});
 const archiveSafetySchema: BoundarySchema<PaneArchiveSafetyCheck> = boundary.object({
   performed: boundary.boolean,
   hasUncommittedChanges: boundary.optional(boundary.boolean),
@@ -2038,6 +2051,7 @@ const paneArchiveResultSchema: BoundarySchema<PaneArchiveResult> = boundary.unio
       safetyCheck: archiveSafetySchema,
     })),
     scratch: boundary.optional(paneScratchSchema),
+    strayProcesses: boundary.optional(boundary.array(paneStrayProcessSchema)),
   }),
   boundary.object({
     ok: boundary.boolean,
@@ -2097,6 +2111,7 @@ const paneArchiveBulkResultSchema: BoundarySchema<PaneArchiveBulkResult> = bound
     remainingPath: boundary.optional(boundary.string),
     worktreePath: boundary.optional(boundary.string),
     scratch: boundary.optional(paneScratchSchema),
+    strayProcesses: boundary.optional(boundary.array(paneStrayProcessSchema)),
   })),
 });
 const panePinResultSchema: BoundarySchema<PanePinResult> = boundary.object({
@@ -5353,6 +5368,7 @@ function printPaneArchiveResult(result: PaneArchiveResult): void {
     }
     printArchiveCommitEvidence(result.safetyCheck);
     if (result.scratch) console.log(describeScratch(result.scratch));
+    if (result.strayProcesses?.length) printStrayProcesses(result.strayProcesses, '  ');
     return;
   }
   if (!('archived' in result)) {
@@ -5392,7 +5408,33 @@ function printPaneArchiveBulkResult(result: PaneArchiveBulkResult): void {
       const cleanup = item.worktreeCleanup ? ` worktree ${item.worktreeCleanup}${trash}` : '';
       console.log(`  ${item.outcome} ${label}${merged}${cleanup}`);
       if (item.scratch) console.log(`    ${describeScratch(item.scratch)}`);
+      if (item.strayProcesses?.length) printStrayProcesses(item.strayProcesses, '    ');
     }
+  }
+}
+
+/* oxlint-disable eslint/no-control-regex -- Stray process command lines are untrusted terminal output. */
+const STRAY_PROCESS_TERMINAL_PATTERNS: RegExp[] = [
+  /\x1b\[[0-?]*[ -/]*[@-~]/g,
+  /\x1b\][\s\S]*?(?:\x07|\x1b\\)/g,
+  /\x1b[PX^_][\s\S]*?\x1b\\/g,
+  /\x1b[()][0-2A-Z]/g,
+  /\x1b[@-_]/g,
+  /[\x00-\x1f\x7f-\x9f]/g,
+];
+/* oxlint-enable eslint/no-control-regex */
+
+function sanitizeStrayProcessText(value: string): string {
+  let result = value;
+  for (const pattern of STRAY_PROCESS_TERMINAL_PATTERNS) result = result.replace(pattern, '');
+  return result;
+}
+
+function printStrayProcesses(processes: readonly PaneStrayProcess[], indent: string): void {
+  console.log(`${indent}${processes.length} process(es) running from the Pane's worktree or scratch folder. Archive stops only what runs in the Pane's own tabs:`);
+  for (const process of processes) {
+    const command = sanitizeStrayProcessText(process.command);
+    console.log(`${indent}  ${process.pid} ${command} (cwd ${sanitizeStrayProcessText(process.cwd)})`);
   }
 }
 

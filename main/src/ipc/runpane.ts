@@ -153,6 +153,7 @@ import type {
   RunpanePaneArchiveSafetyCheck,
   RunpanePaneArchiveSafetyCheckReason,
   RunpanePaneArchiveSuccessResult,
+  RunpanePaneArchiveStrayProcess,
   RunpanePaneAdoptRequest,
   RunpanePaneAdoptResult,
   RunpanePaneCostRequest,
@@ -306,6 +307,7 @@ import {
 } from '../services/workspaceIdleTracker';
 import { agentConfig, agentLabel, agentTerminalCommand, configuredAgent, configuredAgentSchema, isAgentSessionId, isConfiguredAgent, typesStartingMessage } from '../../../shared/agents';
 import { paneScratchUsage } from '../services/paneScratch';
+import { archiveStrayRoots, createStrayProcessFinder, findStrayProcesses } from '../services/archiveStrayProcesses';
 import { archiveRetentionDays } from '../services/archiveExpiry';
 import { activeTodoService } from '../services/todos/todosFeature';
 
@@ -1388,6 +1390,13 @@ export function registerRunpaneHandlers(
       await assertRemovableWorktree(services, pane, removeWorktree);
       const { safetyCheck, blockCode, worktreeCleanupApplicable } = await checkPaneArchive(services, pane, removeWorktree);
       if (normalized.dryRun) {
+        const strayProcesses: RunpanePaneArchiveStrayProcess[] | undefined = worktreeCleanupApplicable
+          ? await findStrayProcesses(archiveStrayRoots(pane.id, pane.worktreePath))
+            .catch(error => {
+              console.warn(`[Runpane] could not list processes running from ${pane.worktreePath}:`, error);
+              return undefined;
+            })
+          : undefined;
         return {
           ok: true,
           paneId: normalized.paneId,
@@ -1403,6 +1412,7 @@ export function registerRunpaneHandlers(
               }
             : undefined,
           scratch: await paneScratchUsage(pane.id, worktreeCleanupApplicable ? pane.worktreePath : undefined, archiveRetentionDays(services.configManager.getConfig())),
+          strayProcesses,
         };
       }
 
@@ -7527,6 +7537,7 @@ async function archiveSessionPanes(
   const removeWorktree = Boolean(request.removeWorktree);
   const paneIds = [...new Set(record.associations.map(association => association.paneId))];
   const fetchedRemotes = new Map<string, Promise<void>>();
+  const findStrays = request.dryRun ? createStrayProcessFinder() : undefined;
 
   type PrecheckedPane =
     | { kind: 'done'; item: RunpanePaneArchiveBulkItem }
@@ -7582,7 +7593,14 @@ async function archiveSessionPanes(
       }
       if (request.dryRun) {
         const scratch = await paneScratchUsage(pane.id, removesWorktree ? pane.worktreePath : undefined, archiveRetentionDays(services.configManager.getConfig()));
-        return { kind: 'done', item: { ...base, outcome: 'would-archive', pr, safetyCheck, scratch } };
+        const strayProcesses: RunpanePaneArchiveStrayProcess[] | undefined = findStrays && removesWorktree
+          ? await findStrays(archiveStrayRoots(pane.id, pane.worktreePath))
+            .catch(error => {
+              console.warn(`[Runpane] could not list processes running from ${pane.worktreePath}:`, error);
+              return undefined;
+            })
+          : undefined;
+        return { kind: 'done', item: { ...base, outcome: 'would-archive', pr, safetyCheck, scratch, strayProcesses } };
       }
       const repoKey = services.sessionManager.getProjectForSession(pane.id)?.path ?? String(pane.projectId);
       return { kind: 'archive', pane, base, repoKey, pr };

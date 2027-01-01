@@ -310,7 +310,10 @@ older Pane saving here names no base, so the last text any older Pane read is us
   verifies exit before touching files. Survivors remain in the job across
   restart and Retry; missing captures and snapshot errors fail closed.
   Process-table reads are confined to archive preparation/teardown/retry, each
-  subprocess bounded to five seconds. Windows uses kernel start times and
+  subprocess bounded to five seconds. Archive never stops a program because of
+  a path: `panes archive --dry-run` only lists the programs whose working
+  directory is in the worktree or the Pane's scratch folder
+  (`archiveStrayProcesses.ts`), in one read bounded to 30 seconds. Windows uses kernel start times and
   pinned process handles; POSIX revalidates start times before individual signals.
   On Linux a start time is the boot id and start ticks from `/proc/<pid>/stat`,
   since `ps` lstart moves when the clock is stepped; macOS compares lstart.
