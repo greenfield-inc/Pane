@@ -150,6 +150,8 @@ export async function servePreviews(route: (request: http.IncomingMessage) => Pr
   });
 
   server.on('upgrade', (request: http.IncomingMessage, socket: net.Socket, head: Buffer) => {
+    // Node leaves an upgraded socket's errors to this handler, and a refused one can still have one.
+    socket.on('error', () => socket.destroy());
     const target = route(request);
     if (target.kind !== 'port') {
       const status = target.kind === 'refused' ? target.status : target.kind === 'redirect' ? 403 : 404;

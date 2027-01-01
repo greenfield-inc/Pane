@@ -1,13 +1,14 @@
 import fs from 'fs/promises';
 import http from 'http';
-import type { AddressInfo } from 'net';
+import net, { type AddressInfo } from 'net';
 import os from 'os';
 import path from 'path';
 import WebSocket, { WebSocketServer } from 'ws';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { pathToFileURL } from 'url';
 import type { ToolPanel } from '../../../shared/types/panels';
-import { createPreviewFiles, startPreviewProxy, type PreviewFiles as PreviewProxyFiles, type PreviewGate, type PreviewProxy } from './previewProxy';
+import { RelayPreviews } from './relay/relayPreviews';
+import { createPreviewFiles, servePreviews, startPreviewProxy, type PreviewFiles as PreviewProxyFiles, type PreviewGate, type PreviewProxy } from './previewProxy';
 
 const DNS_NAME = 'devbox.taila5e94c.ts.net';
 const BASE = '/pane-1a2b3c4d/s3cret';
@@ -174,6 +175,40 @@ describe('preview proxy', () => {
       client.once('error', () => resolve(-1));
     });
     expect(status).toBe(403);
+  });
+
+  it.each([
+    ['Tailscale', async () => (await startProxy({ ports: [] })).port, `${BASE}/5173/`, DNS_NAME],
+    ['the relay', async () => {
+      const previews = new RelayPreviews({ id: () => 'abcdefghijklmnop', domain: () => 'relay.test', isForwardedPort: () => true, clientActive: () => true });
+      const proxy = await servePreviews(previews.route, { readBundleFile: async () => { throw new Error('none'); }, resolveMediaPath: async () => { throw new Error('none'); } });
+      cleanups.push(() => proxy.close());
+      return proxy.port;
+    }, '/', 'p5173.abcdefghijklmnop.relay.test'],
+  ])('stays quiet when a WebSocket refused over %s closes or drops', async (_name, start, path, host) => {
+    const port = await start();
+    const uncaught = vi.fn<(error: Error) => void>();
+    const others = process.listeners('uncaughtException');
+    process.removeAllListeners('uncaughtException').on('uncaughtException', uncaught);
+    cleanups.push(() => {
+      process.removeAllListeners('uncaughtException');
+      for (const listener of others) process.on('uncaughtException', listener);
+    });
+    const answers: string[] = [];
+    const ask = (drops: boolean) => new Promise<void>(resolve => {
+      const client = net.connect(port, '127.0.0.1');
+      client.on('error', () => undefined);
+      client.on('data', data => { if (!drops) answers.push(String(data).split('\r\n')[0]); });
+      client.on('end', () => client.end());
+      client.on('close', () => resolve());
+      client.write(`GET ${path} HTTP/1.1\r\nHost: ${host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`, () => { if (drops) client.resetAndDestroy(); });
+    });
+    await Promise.all(Array.from({ length: 40 }, () => ask(true)));
+    await Promise.all(Array.from({ length: 40 }, () => ask(false)));
+
+    expect(uncaught.mock.calls).toEqual([]);
+    expect(answers).toHaveLength(40);
+    expect(new Set(answers)).toEqual(new Set([expect.stringMatching(/^HTTP\/1\.1 40[34] /)]));
   });
 
   it('reaches a dev server that listens only on IPv6 loopback, as Vite does by default', async () => {
