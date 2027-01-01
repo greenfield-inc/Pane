@@ -533,7 +533,6 @@ const DAEMON_PANEL_CHANNELS = [
   'terminal:reply',
   'terminal:resize',
   'terminal:getState',
-  'terminal:saveState',
   'terminal:saveSnapshot',
   'terminal:clearScrollback',
   'terminal:setVisibility',
@@ -918,10 +917,6 @@ export function registerPanelHandlers(
   
   commandRegistry.register('terminal:getState', async (panelId: string) => {
     return terminalPanelManager.getTerminalState(panelId);
-  });
-
-  commandRegistry.register('terminal:saveState', async (panelId: string) => {
-    return terminalPanelManager.saveTerminalState(panelId);
   });
 
   commandRegistry.register('terminal:saveSnapshot', async (panelId: string, serializedData: string) => {

@@ -70,8 +70,6 @@ const VOICE_CHANNELS = [
 
 const PROMPT_CHANNELS = [
   'sessions:get-prompts',
-  'prompts:get-all',
-  'prompts:get-by-id',
 ] as const;
 
 const PANE_CHAT_CHANNELS = [
@@ -166,7 +164,6 @@ const PANEL_CHANNELS = [
   'terminal:reply',
   'terminal:resize',
   'terminal:getState',
-  'terminal:saveState',
   'terminal:saveSnapshot',
   'terminal:clearScrollback',
   'terminal:setVisibility',
@@ -194,7 +191,6 @@ const SCRIPT_CHANNELS = [
   'sessions:resize-terminal',
   'logs:runScript',
   'logs:stopScript',
-  'logs:isRunning',
 ] as const;
 
 const SESSION_CHANNELS = [
@@ -727,12 +723,10 @@ describe('daemon registry IPC bindings', () => {
 
     expect(registry.listChannels()).toEqual([...SESSION_CHANNELS, 'sessions:set-active-session'].sort());
     expect(ipcMain.boundChannels).toContain('sessions:set-active-session');
-    expect(ipcMain.boundChannels).toContain('debug:get-table-structure');
     expect(
       ipcMain.boundChannels.filter(
         channel =>
-          channel !== 'sessions:set-active-session' &&
-          channel !== 'debug:get-table-structure',
+          channel !== 'sessions:set-active-session',
       ).sort(),
     ).toEqual([...SESSION_CHANNELS].sort());
     expect(registry.has('sessions:set-active-session')).toBe(true);

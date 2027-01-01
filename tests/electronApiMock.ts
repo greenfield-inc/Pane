@@ -103,7 +103,6 @@ export type ElectronApiMockOptions = {
   initialPanels?: JsonObject[];
   initialUiState?: Partial<{
     expandedProjects: number[];
-    expandedFolders: string[];
     sessionSortAscending: boolean;
     pinnedSectionExpanded: boolean;
     repositoriesSectionExpanded: boolean;
@@ -530,7 +529,6 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     const paneLayoutId = (hostId: string | null, paneId: string) => `${hostId ?? ''}/${paneId}`;
     const uiState = {
       expandedProjects: [] satisfies number[],
-      expandedFolders: [] satisfies string[],
       sessionSortAscending: false,
       pinnedSectionExpanded: true,
       repositoriesSectionExpanded: true,
@@ -1883,14 +1881,6 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       }),
       onboarding: namespace({
         detectEnvironment: () => success({}),
-        getGitHubAuthCommand: () => success({ command: '', reason: 'ready' }),
-        openGitHubAuthTerminal: () => success({ command: '', reason: 'ready', copied: false, openedTerminal: false, platform: process.platform }),
-        startGitHubAuthTerminal: () => success({ terminalId: 'mock-github-auth-terminal', command: '', reason: 'ready', cols: 80, rows: 18 }),
-        writeGitHubAuthTerminal: () => success(),
-        resizeGitHubAuthTerminal: () => success(),
-        killGitHubAuthTerminal: () => success(),
-        onGitHubAuthTerminalOutput: (callback: MockEventCallback) => subscribe('onboarding:github-auth-pty-output', callback),
-        onGitHubAuthTerminalExit: (callback: MockEventCallback) => subscribe('onboarding:github-auth-pty-exit', callback),
         setupDefaultRepo: () => success({}),
         findRepos: () => success({ repos: [], shells: [], wslDistro: null }),
         findWslRepos: (distro: string) => success({ distro, repos: [], agents: [] }),
@@ -2049,15 +2039,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           return success(clone(project));
         },
       }),
-      prompts: namespace({
-        getAll: () => success([]),
-      }),
       ptyHost: namespace({
         ack: () => Promise.resolve(),
         onExit: subscribe,
-      }),
-      resourceMonitor: namespace({
-        getSnapshot: () => success(null),
       }),
       sessions: namespace({
         // Pasted or dropped files (a to-do's composer saves them so): each "saved" under /tmp/pane-images by its name.
@@ -2421,14 +2405,8 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           holdNextExpandedRead = false;
           return new Promise(resolve => { heldExpandedReads.push(() => resolve(read)); });
         },
-        saveExpanded: () => success(),
         saveExpandedProjects: (projectIds: number[]) => {
           uiState.expandedProjects = clone(projectIds);
-          return success();
-        },
-        saveExpandedFolders: () => success(),
-        saveSessionSortAscending: (ascending: boolean) => {
-          uiState.sessionSortAscending = ascending;
           return success();
         },
         saveSidebarSectionExpanded: (section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'archived', expanded: boolean) => {

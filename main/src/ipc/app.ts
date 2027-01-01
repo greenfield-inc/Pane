@@ -33,10 +33,6 @@ export function registerAppHandlers(ipcMain: IpcMain, services: AppServices): vo
   const { app } = services;
 
   // Basic app info handlers
-  ipcMain.handle('get-app-version', () => {
-    return app.getVersion();
-  });
-
   ipcMain.handle('get-platform', () => {
     return process.platform;
   });
@@ -196,45 +192,6 @@ export function registerAppHandlers(ipcMain: IpcMain, services: AppServices): vo
     } catch (error) {
       console.error('Failed to show item in folder:', error);
       return { success: false, error: error instanceof Error ? error.message : 'Failed to show item' };
-    }
-  });
-
-  // Welcome tracking handler (for compatibility)
-  ipcMain.handle('track-welcome-dismissed', () => {
-    // This handler exists for compatibility with other parts of the codebase
-    // Our Discord popup logic handles this differently
-    console.log('[App] Welcome dismissed (tracked for compatibility)');
-    return { success: true };
-  });
-
-  // App opens tracking
-  ipcMain.handle('app:record-open', (_event, welcomeHidden: boolean, discordShown: boolean = false) => {
-    try {
-      services.databaseService.recordAppOpen(welcomeHidden, discordShown);
-      return { success: true };
-    } catch (error) {
-      console.error('Failed to record app open:', error);
-      return { success: false, error: error instanceof Error ? error.message : 'Failed to record app open' };
-    }
-  });
-
-  ipcMain.handle('app:get-last-open', () => {
-    try {
-      const lastOpen = services.databaseService.getLastAppOpen();
-      return { success: true, data: lastOpen };
-    } catch (error) {
-      console.error('Failed to get last app open:', error);
-      return { success: false, error: error instanceof Error ? error.message : 'Failed to get last app open' };
-    }
-  });
-
-  ipcMain.handle('app:update-discord-shown', () => {
-    try {
-      services.databaseService.updateLastAppOpenDiscordShown();
-      return { success: true };
-    } catch (error) {
-      console.error('Failed to update discord shown:', error);
-      return { success: false, error: error instanceof Error ? error.message : 'Failed to update discord shown' };
     }
   });
 
