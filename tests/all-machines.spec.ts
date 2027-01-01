@@ -751,6 +751,28 @@ test('pinned Sessions sit under Pinned above Sessions with no pin on their rows;
   await expect(nested.filter({ hasText: 'add-dark-mode' }).getByRole('img', { name: 'Pinned' })).toHaveCount(0);
 });
 
+test('Escape on a Session row\'s menu closes only the menu: the selected rows and focus stay', async ({ page }) => {
+  await openAllMachines(page);
+  const first = sessionRows(page).nth(0);
+  const second = sessionRows(page).nth(1);
+  const selected = page.getByTestId('all-machines-sidebar').locator('[data-session-selected]');
+  await first.click({ modifiers: ['Shift'] });
+  await second.click({ modifiers: ['Shift'] });
+  await expect(selected).toHaveCount(2);
+
+  await second.click({ button: 'right' });
+  const menu = page.getByRole('menu', { name: 'Session actions' });
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(selected).toHaveCount(2);
+  await expect(second.locator('[data-row-open]')).toBeFocused();
+
+  // With no menu open, Escape is the list's again and clears the selection.
+  await page.keyboard.press('Escape');
+  await expect(selected).toHaveCount(0);
+});
+
 test('with Profiles off, Session and Pane rows show their machine\'s bar, with no machine mark (T-63, D-526, D-122)', async ({ page }) => {
   await openAllMachines(page);
   for (const row of await page.getByTestId('all-machines-pane-row').all()) {

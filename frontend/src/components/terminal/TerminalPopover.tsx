@@ -99,14 +99,16 @@ export const TerminalPopover: React.FC<TerminalPopoverProps> = ({
 
     const handleEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        // The popover took this Esc: the view behind (a sidebar's row selection and focus) keeps its state.
+        e.stopPropagation();
         onClose();
       }
     };
 
-    // Add listeners after a tick to avoid immediate close
+    // Esc works from the moment the popover shows; outside clicks wait a tick, so the opening click doesn't close it.
+    document.addEventListener('keydown', handleEscape);
     const timer = setTimeout(() => {
       document.addEventListener('mousedown', handleClickOutside);
-      document.addEventListener('keydown', handleEscape);
     }, 0);
 
     return () => {
