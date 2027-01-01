@@ -2,7 +2,7 @@
  * Project Config File Detector
  *
  * Detects workspace configuration files at a project/worktree root and extracts
- * lifecycle scripts (setup, run, archive). Pane is tool-agnostic — it reads config
+ * lifecycle scripts (install, setup, run, archive). Pane is tool-agnostic — it reads config
  * files from multiple workspace managers, not just its own format.
  *
  * Detection priority (first file with at least one script wins):
@@ -11,7 +11,9 @@
  *   3. .gitpod.yml       — Gitpod workspace config (first task's init/command)
  *   4. .devcontainer/devcontainer.json — Dev Containers (postCreateCommand/postStartCommand)
  *
- * The returned {@link DetectedProjectConfig} maps to Pane's project settings:
+ * The returned {@link DetectedProjectConfig} supplies the dependency install override
+ * and maps lifecycle scripts to Pane's project settings:
+ *   - install → automatic dependency install (false disables it)
  *   - setup  → build_script  (runs on worktree creation)
  *   - run    → run_script    (runs on Play button click)
  *   - archive → archive_script (runs before worktree deletion)
@@ -38,6 +40,7 @@ import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDec
 // Internal schema interfaces — NOT exported
 interface PaneJsonSchema {
   scripts?: {
+    install?: string | false;
     setup?: string;
     run?: string;
     archive?: string;
@@ -59,6 +62,7 @@ interface DevcontainerJsonSchema {
 
 const paneJsonSchema = boundary.object({
   scripts: boundary.optional(boundary.object({
+    install: boundary.optional(boundary.union(boundary.string, boundary.literal(false))),
     setup: boundary.optional(boundary.string),
     run: boundary.optional(boundary.string),
     archive: boundary.optional(boundary.string),
@@ -130,7 +134,7 @@ const CONFIG_FILES: Array<{ file: string; parser: ConfigParser }> = [
  * Detects and parses the highest-priority config file at the given path.
  *
  * Checks pane.json → conductor.json → .gitpod.yml → devcontainer.json in order.
- * Returns the first config that defines at least one script (setup/run/archive).
+ * Returns the first config that defines at least one script (install/setup/run/archive).
  * If a file exists but has no scripts, falls through to the next file.
  *
  * @param projectPath - Path to check for config files (typically session worktree path)
@@ -151,8 +155,9 @@ export async function detectProjectConfig(
         const content = await readFile(filePath, environment, commandRunner, projectPath);
         const result = parser(content, file);
         // Only return if the config has at least one script defined — otherwise
-        // fall through to check lower-priority config files
-        if (result && (result.setup || result.run || result.archive)) {
+        // fall through to check lower-priority config files. `install: false` is
+        // a real setting, not an absent script.
+        if (result && (result.install !== undefined || result.setup || result.run || result.archive)) {
           return result;
         }
       } catch (err) {
@@ -164,9 +169,15 @@ export async function detectProjectConfig(
   return null;
 }
 
+function normalizeInstallCommand(install: string | false | undefined): string | false | undefined {
+  if (install === undefined || install === false) return install;
+  return install.trim().length > 0 ? install : false;
+}
+
 function parsePaneJson(content: string, source: string): DetectedProjectConfig | null {
   const json: PaneJsonSchema = decodeBoundary(JSON.parse(content), paneJsonSchema);
   return {
+    install: normalizeInstallCommand(json.scripts?.install),
     setup: json.scripts?.setup,
     run: json.scripts?.run,
     archive: json.scripts?.archive,
