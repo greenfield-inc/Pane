@@ -125,6 +125,7 @@ def invoke_daemon(
     """`timeout_ms=math.inf` waits as long as the call takes, for requests that wait on a person."""
     app_directory = resolve_pane_directory(pane_dir)
     endpoint = get_pane_daemon_endpoint(app_directory)
+    refuse_foreign_socket(endpoint)
     request = {
         "type": "request",
         "id": 1,
@@ -145,6 +146,24 @@ def invoke_daemon(
     if endpoint["transport"] == "pipe":
         return invoke_windows_pipe(endpoint["path"], encoded, timeout_ms or DEFAULT_TIMEOUT_MS, channel, connect_next(pane_dir))
     return invoke_unix_socket(endpoint["path"], encoded, timeout_ms or DEFAULT_TIMEOUT_MS, connect_next(pane_dir), app_directory, pane_dir)
+
+
+def refuse_foreign_socket(endpoint: Dict[str, str]) -> None:
+    """/tmp is shared, so the socket's folder can belong to another user. What listens there is then not this user's Pane."""
+    if endpoint["transport"] != "unix" or not hasattr(os, "getuid"):
+        return
+    folder = posixpath.dirname(endpoint["path"])
+    try:
+        owner = os.lstat(folder).st_uid
+    except OSError:
+        return  # Not there, or a sandbox hides it: connecting explains that.
+    if owner != os.getuid():
+        raise PaneDaemonClientError(
+            f"{folder} belongs to another user of this computer, so runpane did not connect. Nothing was sent.",
+            "ERR_RUNPANE_DAEMON_FOREIGN_SOCKET",
+            f"Ask an administrator to delete {folder}, then restart Pane.",
+            connection_failure=True,
+        )
 
 
 def invoke_unix_socket(
