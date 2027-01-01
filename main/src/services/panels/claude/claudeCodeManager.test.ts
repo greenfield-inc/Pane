@@ -39,3 +39,26 @@ it('keeps project MCP servers when the app selects Auto, even with permission IP
   expect(command).not.toContain('--dangerously-skip-permissions');
   expect(command).not.toContain('--permission-prompt-tool');
 });
+
+it('refuses to start Claude in Approve mode when approvals are unavailable, and still starts it in Ignore mode', async () => {
+  vi.spyOn(claudeCodeTest, 'testClaudeCodeInDirectory').mockResolvedValue({ success: true });
+  vi.spyOn(claudeCodeTest, 'testClaudeCodeAvailability').mockResolvedValue({ available: false, error: 'offline' });
+  const repo = join(getAppDirectory(), 'approve-repo');
+  mkdirSync(repo, { recursive: true });
+  const project = databaseService.createProject('Approve example', repo);
+  databaseService.createSession({
+    id: 'approve-example', project_id: project.id, name: 'Approve example', initial_prompt: '',
+    worktree_name: 'approve-example', worktree_path: repo,
+  });
+  // The approval service did not start, so there is no socket.
+  const manager = new ClaudeCodeManager(new SessionManager(databaseService), undefined, undefined, null);
+  const output = vi.fn();
+  manager.on('output', output);
+  manager.on('error', () => {});
+
+  await expect(manager.startSession('approve-example', repo, 'Review', 'approve')).rejects.toMatchObject({ code: 'CLAUDE_APPROVALS_UNAVAILABLE' });
+  expect(output).not.toHaveBeenCalled();
+
+  await expect(manager.startSession('approve-example', repo, 'Review', 'ignore')).rejects.toMatchObject({ code: 'CLAUDE_NOT_AVAILABLE' });
+  expect(output.mock.calls[0][0].data.claude_command).toContain('--dangerously-skip-permissions');
+});

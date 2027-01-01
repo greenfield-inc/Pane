@@ -436,6 +436,14 @@ export class ClaudeCodeManager extends EventEmitter {
         );
       }
 
+      if (permissionMode === 'approve' && !this.permissionIpcPath) {
+        throw new PaneError(
+          'CLAUDE_APPROVALS_UNAVAILABLE',
+          'This session asks before Claude uses a tool, and Pane could not start its approval service. Claude Code was not started.',
+          'Restart Pane, then send the message again. If it still fails, check the log for "Permission IPC". To start without approval prompts, set the session\'s permission mode to "ignore".',
+        );
+      }
+
       // A resume needs the id of Claude's own conversation.
       let claudeSessionId: string | undefined;
       if (isResume) {
@@ -476,7 +484,7 @@ export class ClaudeCodeManager extends EventEmitter {
       // With permission approval, Claude gets Pane's permission MCP server plus
       // the base project's MCP servers. Without it, only the base project's, so
       // a worktree still reaches the MCP servers configured for its project.
-      const mcpConfigPath = permissionMode === 'approve' && this.permissionIpcPath
+      const mcpConfigPath = permissionMode === 'approve'
         ? await this.setupPermissionMcpConfig(sessionId)
         : await this.setupBaseProjectMcpConfig(sessionId);
 
@@ -563,14 +571,11 @@ export class ClaudeCodeManager extends EventEmitter {
       this.logger?.verbose(`Using auto model selection (Claude Code's default)`);
     }
 
-    const approves = permissionMode === 'approve' && this.permissionIpcPath;
+    const approves = permissionMode === 'approve';
     if (permissionMode === 'auto') {
       args.push('--permission-mode', 'auto');
     } else if (!approves) {
       args.push('--dangerously-skip-permissions');
-      if (permissionMode === 'approve') {
-        this.logger?.warn(`Permission approval mode requested but IPC server not available. Using skip permissions mode.`);
-      }
     }
 
     if (claudeSessionId) {
