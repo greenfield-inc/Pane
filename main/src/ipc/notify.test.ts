@@ -7,9 +7,11 @@ import path from 'path';
 import { pathToFileURL } from 'url';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
-import { followSavedMachines, registerNotifyHandlers, type NotifyMachines, tabTakesText, typeIntoLocalTab } from './notify';
+import { followSavedMachines, registerNotifyHandlers, setMemberMachines, type NotifyMachines, tabTakesText, typeIntoLocalTab } from './notify';
 import { PaneError } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import type { ChatTabView } from '../../../shared/types/chatTab';
+import * as chatTabs from '../services/chatTabs';
 import { ConfigManager } from '../services/configManager';
 import { MachineConnections } from '../services/machineConnections';
 import { panelManager } from '../services/panelManager';
@@ -104,7 +106,7 @@ describe('Notify across machines, through the registered handlers', () => {
     host.notify.dispose();
   });
 
-  it('refuses an answer another device gives to a version its asker has since updated, and takes one that names no version', async () => {
+  it('accepts only the current version from another device after an update', async () => {
     const host = await startPane();
     const caller = { cwd: '/repo/api' };
     const asked = host.registry.invoke<NotifyResult>('runpane:notify', [{ ui: 'approve', title: 'Approve plan v1?', context: 'Retry queue with backoff.', compact: { headline: 'Approve plan v1?' }, caller }]);
@@ -124,9 +126,10 @@ describe('Notify across machines, through the registered handlers', () => {
       .rejects.toMatchObject({ code: 'ERR_NOTIFY_CHANGED', next: 'Review the new version, then answer again.' });
     expect((await host.registry.invoke<NotifySharedState>('notify:remote-snapshot', [])).items[0].state).toBe('waiting');
 
-    // A phone from before answers named a version is taken as before.
+    await expect(host.registry.invoke('notify:remote-command', [{ type: 'answer', id, answer: { approved: true } }, { device: 'parsa-air' }]))
+      .rejects.toMatchObject({ code: 'ERR_NOTIFY_CHANGED' });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    await host.registry.invoke('notify:remote-command', [{ type: 'answer', id, answer: { approved: true } }, { device: 'parsa-air' }]);
+    await host.registry.invoke('notify:remote-command', [{ type: 'answer', id, answer: { approved: true }, version: 2 }, { device: 'parsa-air' }]);
     await vi.advanceTimersByTimeAsync(3_000);
     vi.useRealTimers();
     expect(await updated).toEqual({ approved: true });
@@ -532,6 +535,7 @@ describe('Approvals items, through the registered handlers', () => {
   let sessionTriggers: Array<{ id: string; triggers: Array<{ enabled: boolean; cron?: string }> }> = [];
   const sessionListeners = new Set<() => void>();
   const sessions = {
+    remoteMember: (_paneId: string): { sessionId: string; machine: { id: string; label: string } } | undefined => undefined,
     approvalSession: (paneId: string) => paneId === 'session-pane' ? { ...launch, orchestrator: true } : paneId === 'worker' ? launch : undefined,
     approvalSessionRecord: (sessionId: string) => {
       const session = openSessions.find(candidate => candidate.id === sessionId);
@@ -563,6 +567,29 @@ describe('Approvals items, through the registered handlers', () => {
     };
     return { configManager, registry, notify: registerNotifyHandlers(ipcMain, services, registry) };
   }
+
+  it('withdraws a waiting chat form as soon as prompts are disabled', async () => {
+    const registration = vi.spyOn(chatTabs, 'setChatTabNotify');
+    const pane = await startWithSessions();
+    try {
+      const view = {
+        panelId: 'tab', agent: 'claude', generation: 1, status: 'blocked', canAttachImages: false,
+        controls: [], commands: [], permissions: [], queue: [], messageCount: 0,
+        questions: [{ id: 'q', generation: 1, message: 'Colour?', schema: { properties: { colour: { type: 'string' } } } }],
+      } satisfies ChatTabView;
+      vi.spyOn(chatTabs.getChatTabManager(), 'view').mockReturnValue(view);
+      vi.spyOn(panelManager, 'getPanel').mockReturnValue({
+        id: 'tab', sessionId: 'worker', type: 'chat', title: 'Chat',
+        state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 },
+      });
+      registration.mock.calls.at(-1)?.[0]?.observe(view);
+      expect(pane.notify.snapshot().items).toMatchObject([{ state: 'waiting' }]);
+      await pane.configManager.updateConfig({ answerPromptsFromPane: false });
+      expect(pane.notify.snapshot().items).toMatchObject([{ state: 'expired', closed: { by: 'pane' } }]);
+    } finally {
+      pane.notify.dispose();
+    }
+  });
 
   it('keeps the cards of a tab paused while its Session has a repeating trigger on, and withdraws the cards of any other paused tab', async () => {
     sessionTriggers = [{ id: 'session-1', triggers: [{ enabled: true, cron: '30 7 * * *' }] }, { id: 'session-2', triggers: [{ enabled: false, cron: '0 9 * * *' }] }];
@@ -600,6 +627,34 @@ describe('Approvals items, through the registered handlers', () => {
     id: 'in-1', sessionId: 'session-1', kind: 'report', at: new Date(at).toISOString(), paneId: 'worker', paneName: 'api-fix', panelId: 'worker-panel',
     report: { state: 'blocked', question: 'Use the invoice id or number in the PDF filename?', // What `runpane report --summary-file` sends: the whole status file, with its path.
     summary: JSON.stringify({ state: 'blocked', step: 'Invoice PDFs', needs_you: { questions: [{ q: 'Id or number?', why: 'Ids are stable; numbers can be reissued.' }] } }), summaryPath: '/work/api-fix/status.json', reportedAt: new Date(at).toISOString() },
+  });
+
+  it('keeps a remote question until detach even when a local Pane shares its id', async () => {
+    const member = vi.spyOn(sessions, 'remoteMember').mockReturnValue({ sessionId: 'session-1', machine: { id: 'vm', label: 'Build VM' } });
+    const pane = await startWithSessions(inboxOf([blocked(Date.now())]));
+    expect(pane.notify.snapshot().items[0]).toMatchObject({ state: 'waiting', source: { remoteMember: { machineId: 'vm' } } });
+    member.mockReturnValue(undefined);
+    for (const listener of sessionListeners) listener();
+    await vi.waitFor(() => expect(pane.notify.snapshot().items[0]).toMatchObject({ state: 'expired', closed: { reason: 'Remote Pane detached' } }));
+    pane.notify.dispose();
+  });
+
+  it('does not type a pending answer into a different worker reusing the same Pane id', async () => {
+    const member = vi.spyOn(sessions, 'remoteMember').mockReturnValue({ sessionId: 'session-1', machine: { id: 'vm', label: 'Build VM' } });
+    const pane = await startWithSessions(inboxOf([blocked(Date.now())]));
+    const invokeOn = vi.fn(async () => 'delivered');
+    setMemberMachines({ ...savedMachines({ other: stateOf('Other') }).machines, invokeOn });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      pane.notify.queue.run({ type: 'answer', id: 'in-1', answer: { text: 'Use the invoice id' } });
+      member.mockReturnValue({ sessionId: 'session-1', machine: { id: 'other', label: 'Other' } });
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(pane.notify.snapshot().items[0].undelivered).toBeDefined();
+      expect(invokeOn).not.toHaveBeenCalled();
+    } finally {
+      setMemberMachines(null);
+      pane.notify.dispose();
+    }
   });
 
   it("files the orchestrator's question under its Session, and a standalone Pane's under none", async () => {
@@ -825,6 +880,12 @@ describe('Approvals items, through the registered handlers', () => {
     void pane.registry.invoke('runpane:notify', [{ relays: 'in-1', ui: 'ask', title: 'Sign in to Stripe?', context: 'The worker needs the invoices.', links: [pr], caller: orchestrator }]);
     await flush();
     expect(pane.notify.snapshot().items[0].links).toEqual([signIn, { ...pr, ...relayed }]);
+
+    // A relay whose own links open no sign-in still has the worker's tab, so it isn't refused for missing one.
+    const again = await startWithSessions(inboxOf([{ ...item, report: { ...item.report, state: 'blocked', reportedAt: item.at, actIn: { panel: 'signin-tab', label: 'Stripe sign-in' } } }]));
+    await flush();
+    await expect(again.registry.invoke('runpane:notify:check', [{ relays: 'in-1', ui: 'ask', title: 'Sign in to Stripe?', context: 'The worker needs the invoices.', links: [{ label: 'Approval', approval: 'Q-1' }], caller: orchestrator }])).resolves.toMatchObject({ card: { title: 'Sign in to Stripe?' } });
+    again.notify.dispose();
     pane.notify.dispose();
   });
 
@@ -1231,7 +1292,7 @@ describe('Approvals items, through the registered handlers', () => {
       pane.notify.dispose();
     });
 
-    it('V-F7: an update keeps a reworded choice\'s word, and a changed title keeps the headline with a warning', async () => {
+    it('previews and posts the new headline while keeping button words for reworded choices', async () => {
       const pane = await startWithSessions();
       // The person asks back; the asker takes it as a question and updates the card by the reply's id.
       const asked = pane.registry.invoke<NotifyResult>('runpane:notify', [q13(true)]);
@@ -1244,11 +1305,14 @@ describe('Approvals items, through the registered handlers', () => {
       const reworded = await check(pane, { update: id, asked: 'What is the focus issue?', whatChanged: 'Reworded the fix', choices: [{ label: 'Merge #1848 as is', recommended: true }, { label: 'Fix the focus first, then merge', was: 'Fix focus, then merge' }, { label: 'Hold' }], caller });
       expect(reworded.small?.words.map(word => word.text)).toEqual(['Merge', 'Fix first', 'Hold']);
       expect(reworded.warnings.filter(warning => warning.startsWith('The title changed'))).toEqual([]);
-      const retitled = await check(pane, { update: id, asked: 'What is the focus issue?', whatChanged: 'Retitled', title: 'Q-13 Merge desktop launch D (#1848) after the focus fix?', caller });
-      expect(retitled.warnings).toContain('The title changed but the headline did not: phones still show "Merge the desktop launch animation?". Pass --headline with the new version if it no longer fits.');
-      expect(retitled.small?.headline).toEqual({ text: 'Merge the desktop launch animation?', from: 'agent' });
-      void pane.registry.invoke('runpane:notify', [{ update: id, asked: 'What is the focus issue?', whatChanged: 'Reworded the fix', choices: [{ label: 'Merge #1848 as is', recommended: true }, { label: 'Fix the focus first, then merge', was: 'Fix focus, then merge' }, { label: 'Hold' }], caller, returnAfterMs: 1 }]);
+      const update = { update: id, asked: 'What is the focus issue?', whatChanged: 'Retitled', title: 'Q-13 Merge after the focus fix?', caller };
+      const retitled = await check(pane, update);
+      expect(retitled.warnings).toContainEqual(expect.stringContaining('--choices'));
+      expect(retitled.small?.headline).toEqual({ text: 'Merge after the focus fix?', from: 'cut' });
+      expect((await check(pane, { ...update, compact: { headline: 'Merge now?' } })).small?.headline).toEqual({ text: 'Merge now?', from: 'agent' });
+      void pane.registry.invoke('runpane:notify', [{ ...update, choices: [{ label: 'Merge #1848 as is', recommended: true }, { label: 'Fix the focus first, then merge', was: 'Fix focus, then merge' }, { label: 'Hold' }], returnAfterMs: 1 }]);
       await flush();
+      expect(pane.notify.snapshot().items[0].compact?.headline).toBeUndefined();
       expect(pane.notify.snapshot().items[0].choices?.map(choice => choice.short)).toEqual(['Merge', 'Fix first', 'Hold']);
 
       pane.notify.dispose();
@@ -1410,6 +1474,25 @@ describe('tabTakesText', () => {
 
 describe('typeIntoLocalTab', () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it.each([
+    ['ready', 'delivered'],
+    ['waiting', 'busy'],
+    ['none', 'unsupported'],
+  ] as const)('checks the input box when the foreground is unknown: %s', async (box, outcome) => {
+    const registry = new PaneCommandRegistry();
+    const submit = vi.fn(() => ({ ok: true }));
+    registry.register('runpane:panels:submit', submit);
+    vi.spyOn(panelManager, 'getPanel').mockReturnValue({
+      id: 'tab', sessionId: 'pane', type: 'terminal', title: 'Pi',
+      state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 },
+    });
+    vi.spyOn(terminalPanelManager, 'getAgentStatus').mockReturnValue('idle');
+    vi.spyOn(terminalPanelManager, 'readForegroundAgent').mockResolvedValue(undefined);
+    vi.spyOn(terminalPanelManager, 'readAgentInputBox').mockReturnValue(box);
+    expect(await typeIntoLocalTab(registry, 'tab', 'reply')).toBe(outcome);
+    expect(submit).toHaveBeenCalledTimes(outcome === 'delivered' ? 1 : 0);
+  });
 
   it('delivers at a prompt with a background watch, but waits during a turn and checks the foreground agent', async () => {
     const registry = new PaneCommandRegistry();

@@ -122,7 +122,7 @@ async function play(steps: Step[]): Promise<void> {
         if (card.state !== 'waiting') {
           assertSame(refused, undefined, `${label}: a second answer is dropped quietly`);
           unchanged = true;
-        } else if (seen !== undefined && seen !== card.version) {
+        } else if ((seen ?? 1) !== card.version) {
           assertSame(refused, 'ERR_NOTIFY_CHANGED', `${label}: an answer to version ${seen} of a card now on version ${card.version}`);
           unchanged = true;
         } else {

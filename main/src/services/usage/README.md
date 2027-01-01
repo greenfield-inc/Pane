@@ -89,7 +89,7 @@ defaults contain exactly the preset's number of inclusive dates.
 
 ## Leaderboard snapshot
 
-`usage:get-leaderboard-snapshot` returns this machine's last 30 UTC days, today
+`usageManager.getLeaderboardSnapshot()` returns this machine's last 30 UTC days, today
 included, by day and model, with the machine id and leaderboard secret from
 `usageMachineId.ts`. Every Pane install that reads the same home folder gets the
 same id and secret. Without an operating-system id, the hostname names the
@@ -97,4 +97,5 @@ machine and the secret is a random one saved in Pane's data directory on that
 computer. A version change re-reads a file and replaces its events in one
 transaction, and only a scan without errors triggers a submission. Its
 totals cover exactly those days, unlike a 30d report, which starts at the current
-time of day. `LeaderboardService` submits it after each scan.
+time of day. `LeaderboardService` submits it after each scan,
+whatever host the window shows.

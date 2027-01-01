@@ -51,6 +51,7 @@ export interface WatchAnswerTap {
   token: string;
   question: string;
   value: string;
+  revision?: string;
 }
 
 const native = requireOptionalNativeModule<PaneWidgetsNativeModule>('PaneWidgets');

@@ -207,6 +207,7 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
       ?? panels.slice(0, panelIndex).reverse().find(isFocusable);
     onPanelClose(panel);
     requestAnimationFrame(() => {
+      if (panel.type === 'terminal' && document.getElementById(getPanelTabId(idNamespace, panel.id))) return;
       const preferredTarget = focusTarget
         ? document.getElementById(getPanelTabId(idNamespace, focusTarget.id))
         : null;
@@ -372,9 +373,10 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
         const shortcutHint = shortcutHints[index];
         const tabId = getPanelTabId(idNamespace, panel.id);
         const tabPanelId = getPanelTabPanelId(idNamespace, panel.id);
-        const tooltipContent = presentation?.disabledReason || shortcutHint ? (
+        const tooltipContent = presentation?.disabledReason || panel.progress || shortcutHint ? (
           <span className="flex flex-col items-start gap-1">
             <span className="text-text-secondary">{presentation?.disabledReason ?? displayTitle}</span>
+            {panel.progress && <span className="max-w-xs break-words">{panel.progress}</span>}
             {shortcutHint && (
               <Kbd variant="inline">{shortcutHint}</Kbd>
             )}
@@ -392,7 +394,7 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
             data-panel-type={panel.type}
             aria-disabled={isDisabled || undefined}
             aria-controls={tabPanelId}
-            aria-label={presentation?.badge ? `${displayTitle}, ${presentation.badge.label}` : displayTitle}
+            aria-label={[displayTitle, panel.progress, presentation?.badge?.label].filter(Boolean).join(', ')}
             tabIndex={panel.id === rovingPanelId ? 0 : -1}
             onFocus={() => setRovingPanelId(panel.id)}
             onClick={() => { if (!isDisabled) onPanelSelect(panel); }}
@@ -512,7 +514,7 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
                   compact && isPrimary && "font-semibold",
                   isPreviewTab && "italic",
                   isPaused && (isActive ? "text-text-secondary" : "text-text-tertiary"),
-                )}>{displayTitle}</span>
+                )}>{displayTitle}{panel.progress && <span className="font-normal text-text-secondary"> · {panel.progress}</span>}</span>
                 {presentation?.badge && (
                   <span className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-status-warning px-[5px] text-[11px] font-semibold tabular-nums text-text-on-status-warning" title={presentation.badge.label} data-testid="panel-tab-badge">
                     {presentation.badge.count}

@@ -31,6 +31,29 @@ for (const answer of ['a branch', 'an error']) {
   });
 }
 
+test('a double click on Create adds the project once', async ({ page }) => {
+  await installElectronApiMock(page);
+  await gotoApp(page);
+  await page.evaluate(() => {
+    const create = window.electronAPI.projects.create;
+    let calls = 0;
+    window.electronAPI.projects.create = async (request) => {
+      document.body.dataset.createCalls = String(++calls);
+      await new Promise<void>(resolve => window.addEventListener('finish-create', () => resolve(), { once: true }));
+      return create(request);
+    };
+  });
+  await openDialog(page);
+  await dialogOf(page).getByPlaceholder('Enter project name').fill('Twice clicked');
+  await dialogOf(page).getByPlaceholder('/path/to/your/repository').fill('/tmp/twice');
+  await dialogOf(page).getByRole('button', { name: 'Create', exact: true }).dblclick();
+  await expect(page.locator('body')).toHaveAttribute('data-create-calls', '1');
+  await expect(dialogOf(page).getByRole('button', { name: 'Creating...' })).toBeDisabled();
+  await release(page, 'finish-create');
+  await expect(dialogOf(page)).toHaveCount(0);
+  await expect(page.getByTestId('sidebar').getByText('Twice clicked')).toHaveCount(1);
+});
+
 test('a project that finishes adding after its dialog closed leaves the next dialog open', async ({ page }) => {
   await installElectronApiMock(page);
   await gotoApp(page);

@@ -122,7 +122,7 @@ export const useConfigStore = create<ConfigStore>((set, get) => ({
 
   updateConfig: async (updates: UpdateConfigRequest) => {
     try {
-      const response = await API.config.update(updates);
+      const response = await API.config.update(updates, getActiveRemoteHostId(get().config?.remoteDaemon));
       if (response.success && response.data) {
         set({ config: response.data, error: null });
         return response.data;

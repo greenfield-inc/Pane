@@ -251,6 +251,7 @@ async function switchToMachine(machineId: string, name: string): Promise<boolean
   try {
     const outcome = await switchMachine(machineId);
     if (outcome.ok) return true;
+    if (!outcome.needsPassword && outcome.cancelled) return false;
     showActionError(`Could not open ${name}`, outcome.needsPassword ? `${name} needs its password. Enter it in Remote Access settings, then try again.` : outcome.error);
   } catch (error) {
     showActionError(`Could not open ${name}`, error);

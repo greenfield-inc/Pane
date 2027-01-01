@@ -200,6 +200,43 @@ describe('connection checklist', () => {
     expect(controller.getConnectionState().check).toBeNull();
   });
 
+  it('dismisses only the selected attempt and keeps the connected workspace usable', async () => {
+    const { controller } = createController();
+    await controller.activateProfile(profile(await startHost()));
+    await waitFor(() => controller.getConnectionState().status === 'connected');
+    const other = profile(await closedPort(), { id: 'other' });
+    await expect(controller.activateProfile(other)).rejects.toThrow();
+    const first = controller.getConnectionState().check!;
+    await expect(controller.activateProfile(other)).rejects.toThrow();
+    controller.dismissCheck(first.id);
+    const retry = controller.getConnectionState().check!;
+    expect(retry).toMatchObject({ outcome: 'failed', profileId: 'other' });
+    const updates: unknown[] = [];
+    controller.on('state-changed', state => updates.push(state));
+    controller.dismissCheck(retry.id);
+    expect(updates).toContainEqual(expect.objectContaining({ status: 'connected', activeProfileId: 'devbox', check: null }));
+  });
+
+  it('clears the failed checklist on a switch back to a parked connection', async () => {
+    const { controller } = createController();
+    const host = profile(await startHost());
+    await controller.activateProfile(host);
+    await waitFor(() => controller.getConnectionState().status === 'connected');
+    await controller.switchToLocalMode({ park: true });
+    await expect(controller.activateProfile(profile(await closedPort(), { id: 'other' }))).rejects.toThrow();
+    await controller.activateProfile(host);
+    controller.commitActivation();
+    expect(controller.getConnectionState()).toMatchObject({ activeProfileId: 'devbox', status: 'connected', check: null });
+  });
+
+  it('clears a failed check when the saved computer disappears', async () => {
+    const { controller } = createController();
+    await expect(controller.activateProfile(profile(await closedPort()))).rejects.toThrow();
+    expect(controller.getConnectionState().check?.outcome).toBe('failed');
+    await controller.syncToConfig();
+    expect(controller.getConnectionState()).toMatchObject({ mode: 'local', check: null });
+  });
+
   it('continues on its own when the host is newer, and says this Pane is the older one', async () => {
     const { controller } = createController();
     await controller.activateProfile(profile(await startHost('2.4.210')));

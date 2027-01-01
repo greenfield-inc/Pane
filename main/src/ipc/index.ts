@@ -1,7 +1,7 @@
 import { registerChatTabHandlers } from './chatTabs';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import type { PaneCommandValue } from '../daemon/commandRegistry';
-import { app, dialog, ipcMain, powerMonitor, type BrowserWindow, type MessageBoxOptions } from 'electron';
+import { app, dialog, ipcMain, powerMonitor, session, type BrowserWindow, type MessageBoxOptions } from 'electron';
 import type { AppServices } from './types';
 import { registerAppHandlers } from './app';
 import { registerNotesHandlers } from './notes';
@@ -67,13 +67,14 @@ import { registerPaneLinkHandler } from '../services/paneLinks';
 import { RepositoryIdentities } from '../services/repositoryIdentity';
 import { registerStartLinkConfirm } from './startLinkConfirm';
 import { submitOnlyToAgent } from './runpane';
-import { isOnPath } from '../utils/onPath';
-import { configuredAgent, CONFIGURED_AGENT_IDS } from '../../../shared/agents';
+import { isAgentOnPath } from '../utils/onPath';
+import { CONFIGURED_AGENT_IDS } from '../../../shared/agents';
 import { normalizePaneChatAgent } from '../../../shared/types/paneChat';
 import { getPaneEventSink } from '../core/runtime';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
 import { registerWorkspaceAccessHandlers } from './workspaceAccess';
 import { registerBrowserHandlers } from './browser';
+import { SHARED_BROWSER_PARTITION } from '../../../shared/constants/browserPartitions';
 import { electronBrowserHost } from '../services/browser/browserHost';
 import { registerDeviceHandlers } from './devices';
 import { readTailscaleStatus, resolveTailnetMachineUrl, tailnetRelayKey } from '../services/tailnetMachines';
@@ -131,7 +132,12 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
   registerSharedCredentialHandlers(services, commandRegistry);
   registerPaneSecretHandlers(ipcMain, commandRegistry);
   registerDeviceHandlers(ipcMain, services, commandRegistry);
-  registerBrowserHandlers(services, commandRegistry, electronBrowserHost(services.getMainWindow, commandRegistry, services.sessionManager));
+  registerBrowserHandlers({
+    sessionManager: services.sessionManager,
+    configManager: services.configManager,
+    databaseService: services.databaseService,
+    cookies: session.fromPartition(SHARED_BROWSER_PARTITION).cookies,
+  }, commandRegistry, electronBrowserHost(services.getMainWindow, commandRegistry, services.sessionManager));
   registerCustomThemeHandlers(ipcMain, commandRegistry, services.configManager, services.getMainWindow);
   registerDialogHandlers(ipcMain, services);
   registerExportHandlers(ipcMain, services);
@@ -185,8 +191,7 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
       return projects.map((project, index) => ({ id: project.id, name: project.name, identity: identities[index] ?? null }));
     },
     installedAgents: async () => {
-      const installed = await Promise.all(CONFIGURED_AGENT_IDS.map(async (id) =>
-        (await Promise.all(configuredAgent(id).executables.map((executable) => isOnPath(executable)))).some(Boolean)));
+      const installed = await Promise.all(CONFIGURED_AGENT_IDS.map(isAgentOnPath));
       return CONFIGURED_AGENT_IDS.filter((_id, index) => installed[index]);
     },
     defaultAgent: () => normalizePaneChatAgent(services.configManager.getConfig().defaultOrchestratorAgent),

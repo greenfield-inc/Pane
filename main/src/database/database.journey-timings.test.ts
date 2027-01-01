@@ -35,6 +35,23 @@ describe('journey timings', () => {
     database.close();
   });
 
+  it('rolls back the new sample if pruning fails', () => {
+    const database = openDatabase();
+    try {
+      for (let i = 0; i < 200; i++) database.recordJourneyTiming('switch_pane', 15);
+      database.getDb().exec(`
+        CREATE TEMP TRIGGER reject_prune BEFORE DELETE ON journey_timings
+        BEGIN SELECT RAISE(ABORT, 'prune failed'); END
+      `);
+      expect(() => database.recordJourneyTiming('switch_pane', 99)).toThrow('prune failed');
+      expect(database.getJourneyTimingSummary()).toEqual([
+        { journey: 'switch_pane', count: 200, p50Ms: 15, p75Ms: 15 },
+      ]);
+    } finally {
+      database.close();
+    }
+  });
+
   it('keeps only the most recent 200 samples of each journey', () => {
     const database = openDatabase();
     for (let run = 0; run < 250; run++) {

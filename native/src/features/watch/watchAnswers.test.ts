@@ -27,6 +27,12 @@ describe('an answer tapped on the watch', () => {
     expect(versionedValue(3, 'choice:Ship it')).toBe('choice:Ship it::v3');
   });
 
+  it('sends the displayed revision separately from dictated words', () => {
+    expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: 'text:blue::v7', revision: '2' })).toEqual({
+      host: 'devbox', command: { type: 'answer', id: 'q-1', version: 2, answer: { text: 'blue::v7' } },
+    });
+  });
+
   it('sends a dictated reply as text, and nothing for an empty one', () => {
     expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: 'text: Ship it: today ' })).toEqual({ host: 'devbox', command: { type: 'answer', id: 'q-1', answer: { text: 'Ship it: today' } } });
     expect(commandForWatchAnswer({ question: 'devbox:question:q-1', value: 'text:  ' })).toBeNull();

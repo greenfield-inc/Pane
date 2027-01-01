@@ -1,3 +1,4 @@
+import { PermissionOverride } from './settings/SettingsControls';
 import React, { useState, useEffect, useCallback, useMemo, useRef, useId } from 'react';
 import { API } from '../utils/api';
 import type { CreateSessionRequest } from '../../../shared/types/session';
@@ -13,7 +14,9 @@ import { useSessionPreferencesStore, type SessionCreationPreferences } from '../
 import { useSessionStore } from '../stores/sessionStore';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
-import { areKeyboardShortcutsEnabled, isProfilesEnabled, useConfigStore } from '../stores/configStore';
+import { useAsOpened } from '../hooks/useAsOpened';
+import { startOwnPaneCreation } from '../utils/ownPaneCreations';
+import { areKeyboardShortcutsEnabled, isProfilesEnabled, shownHostId, useConfigStore } from '../stores/configStore';
 import { generatePaneName, sanitizePaneName } from '../../../shared/utils/paneName';
 
 interface BranchInfo {
@@ -47,6 +50,8 @@ interface CreateSessionDialogProps {
     listBranches: (projectId: number) => Promise<{ success: boolean; data?: BranchInfo[] }>;
     create: (request: CreateSessionRequest) => Promise<{ success: boolean; error?: string; details?: string; command?: string }>;
   };
+  /** The Session New was opened on, when this form can appear later than New did: the only one it offers to add to. */
+  openedOnSessionId?: string;
   /**
    * Create New (T-63, Profiles on): the form is split over two screens and has no Advanced toggle.
    * false shows the repository, branch and name; true shows only the advanced options.
@@ -86,6 +91,7 @@ export function CreatePaneForm({
   onSessionCreated,
   machineName,
   otherMachine,
+  openedOnSessionId,
   optionsScreen,
   renderFooter,
 }: CreateSessionDialogProps) {
@@ -102,7 +108,6 @@ export function CreatePaneForm({
     prompt: '',
     worktreeTemplate: '',
     count: 1,
-    permissionMode: 'ignore',
     baseBranch: initialBaseBranch
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -115,7 +120,9 @@ export function CreatePaneForm({
   const [addToSession, setAddToSession] = useState(true);
   const openSession = useOrchestrationSessionStore(state => state.sessions.find(session => session.id === state.selectedSessionId && session.archived !== true));
   const sessionViewShowing = useNavigationStore(state => state.activeView === 'pane-chat');
-  const targetSession = sessionViewShowing && !otherMachine ? openSession : undefined;
+  // One the app shows in its place later (this one was archived elsewhere) is not the one you asked to add to.
+  const [formOpenedOnSessionId] = useAsOpened(openSession?.id);
+  const targetSession = sessionViewShowing && !otherMachine && openSession?.id === (openedOnSessionId ?? formOpenedOnSessionId) ? openSession : undefined;
   // A Pane that joins a Session is listed under it, so it cannot start pinned.
   const joiningSession = addToSession && targetSession !== undefined;
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -131,7 +138,8 @@ export function CreatePaneForm({
   const branchInputRef = useRef<HTMLInputElement>(null);
   const branchListRef = useRef<HTMLDivElement>(null);
   const { showError } = useErrorStore();
-  const { preferences, loadPreferences, updatePreferences } = useSessionPreferencesStore();
+  const { preferences, loadPreferences, updatePreferences, isLoading: loadingPreferences, error: preferenceError } = useSessionPreferencesStore();
+  const hostId = useConfigStore(state => shownHostId(state.config));
   const existingSessions = useSessionStore(state => state.sessions);
   const keyboardShortcutsEnabled = useConfigStore((state) => areKeyboardShortcutsEnabled(state.config));
   // With Profiles on (T-63), New Pane shows no hotkey hint, like Create New.
@@ -147,9 +155,9 @@ export function CreatePaneForm({
       }
       setSessionCount(1);
       setAddToSession(true);
-      setFormData(prev => ({ ...prev, count: 1, baseBranch: initialBaseBranch }));
+      setFormData(prev => ({ ...prev, count: 1, permissionMode: undefined, baseBranch: initialBaseBranch }));
     }
-  }, [isOpen, loadPreferences, initialSessionName, initialBaseBranch]);
+  }, [isOpen, hostId, loadPreferences, initialSessionName, initialBaseBranch]);
 
   useEffect(() => {
     if (preferences) {
@@ -370,6 +378,8 @@ export function CreatePaneForm({
 
     setIsSubmitting(true);
     onSubmittingChange?.(true);
+    // Going elsewhere counts from here, also while the folder is made; another machine's create starts its own.
+    const clientRequestId = otherMachine ? undefined : startOwnPaneCreation();
 
     try {
       // Determine if we need to create a folder
@@ -396,13 +406,14 @@ export function CreatePaneForm({
         worktreeTemplate: cleanedName,
         count: sessionCount,
         toolType: 'none',
-        permissionMode: 'ignore',
+        permissionMode: formData.permissionMode,
         projectId,
         folderId,
         isMainRepo: !useWorktree,
         baseBranch: formData.baseBranch,
         startPinned: joiningSession ? undefined : startPinned,
-        associateSessionId: joiningSession ? targetSession.id : undefined
+        associateSessionId: joiningSession ? targetSession.id : undefined,
+        clientRequestId
       });
 
       if (!response.success) {
@@ -444,6 +455,12 @@ export function CreatePaneForm({
         <div className="flex-1 overflow-y-auto">
           <form id="create-session-form" onSubmit={handleSubmit}>
             {showMain && repositoryPicker}
+            {preferenceError && (
+              <div className="flex items-center gap-3 px-6 py-2 text-xs text-text-secondary" role="status">
+                <span>{preferenceError}. Changes here apply only to this Pane until preferences reload.</span>
+                <Button type="button" size="sm" variant="secondary" onClick={() => void loadPreferences()}>Retry</Button>
+              </div>
+            )}
             {/* 1. Base Branch (select first, auto-populates session name) */}
             {showMain && <SkeletonSwap loading={isLoadingBranches && branches.length === 0} skeleton={
               <>
@@ -506,11 +523,12 @@ export function CreatePaneForm({
                         placeholder={isBranchDropdownOpen ? 'Search branches...' : 'Select a branch'}
                         className="w-full px-2 py-2 bg-transparent text-text-primary text-sm focus:outline-none"
                         autoComplete="off"
-                        disabled={isLoadingBranches}
+                        disabled={isLoadingBranches || loadingPreferences}
                       />
                       <button
                         type="button"
                         tabIndex={-1}
+                        disabled={loadingPreferences}
                         aria-label={isBranchDropdownOpen ? 'Close branch options' : 'Open branch options'}
                         onClick={() => {
                           setBranchDropdownOpen(!isBranchDropdownOpen);
@@ -679,6 +697,7 @@ export function CreatePaneForm({
                   setShowAdvanced(newShowAdvanced);
                   savePreferences({ showAdvanced: newShowAdvanced });
                 }}
+                disabled={loadingPreferences}
                 aria-expanded={showAdvanced}
                 aria-controls={advancedOptionsId}
                 variant="ghost"
@@ -704,7 +723,7 @@ export function CreatePaneForm({
                     </div>
                     <Toggle
                       checked={startPinned && !joiningSession}
-                      disabled={joiningSession}
+                      disabled={joiningSession || loadingPreferences}
                       aria-label="Start pinned"
                       onChange={(checked) => {
                         setStartPinned(checked);
@@ -732,6 +751,15 @@ export function CreatePaneForm({
                         }
                       }}
                       size="sm"
+                    />
+                  </div>
+
+                  <div className="space-y-2 px-5 py-4">
+                    <div className="text-sm font-medium text-text-primary">Claude permissions</div>
+                    <PermissionOverride
+                      value={formData.permissionMode}
+                      inherit="Repo default"
+                      onChange={mode => setFormData(prev => ({ ...prev, permissionMode: mode || undefined }))}
                     />
                   </div>
 

@@ -15,10 +15,10 @@ import { PANEL_BUFFER_KEYS, splitPanelBufferState, type PanelBufferStore } from 
  * `serializedBuffer` and `alternateScreenBuffer` into `panel_buffers` under
  * the byte cap, and vacuums.
  *
- * Idempotent via `PRAGMA user_version`; a backup copy of the database file is
+ * Idempotent via `PRAGMA user_version`, which DATABASE_SCHEMA_VERSION later raises; a backup copy of the database file is
  * written before the first real run.
  */
-export const PANEL_BUFFER_SCHEMA_VERSION = 1;
+const PANEL_BUFFER_SCHEMA_VERSION = 1;
 
 const DEAD_KEYS = ['lastActiveCommand', 'commandHistory'] as const;
 const MOVED_PATHS = [...PANEL_BUFFER_KEYS, ...DEAD_KEYS].map((key) => `$.customState.${key}`);

@@ -116,7 +116,7 @@ function CardsOnPicker({ value, thisMachine, machines, disabled, onChange }: {
         if (picked) onChange({ id: picked.id, name: picked.name });
       }}
     >
-      <SelectTrigger aria-label="Show cards on" className="h-[30px] w-[240px]"><SelectValue /></SelectTrigger>
+      <SelectTrigger aria-label="Show cards on" className="h-[30px] w-[260px] max-w-full"><SelectValue /></SelectTrigger>
       <SelectContent>
         <SelectItem value={ANY_COMPUTER}>Whichever computer is in use</SelectItem>
         {options.map((option) => <SelectItem key={option.id} value={option.id}>{option.label}</SelectItem>)}

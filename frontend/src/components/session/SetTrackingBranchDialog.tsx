@@ -24,7 +24,6 @@ export function SetTrackingBranchDialog({
       onClose={onClose}
       size="sm"
       showCloseButton={false}
-      ariaLabel="Set Tracking Branch"
     >
       <ModalHeader title="Set Tracking Branch" />
       <ModalBody className="space-y-3">

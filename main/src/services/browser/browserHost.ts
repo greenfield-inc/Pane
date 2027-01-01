@@ -4,7 +4,7 @@ import { SHARED_BROWSER_PARTITION } from '../../../../shared/constants/browserPa
 import { BROWSER_PASSKEY_FAILED_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, type BrowserTabNotice, type StoppedSignIn } from '../../../../shared/types/browser';
 import path from 'path';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
-import { hardenWebviewPreferences } from '../webviewPreferences';
+import { hardenWebviewPreferences, limitPagePermissions } from '../webviewPreferences';
 import type { BrowserPanelState } from '../../../../shared/types/panels';
 import { getPaneWebviewContextMap } from '../../core/runtime';
 import type { PaneCommandRegistry } from '../../daemon/commandRegistry';
@@ -407,17 +407,13 @@ function hostOf(url: string): string {
   }
 }
 
-let headlessPartitionGuarded = false;
-
 /**
  * Nobody sits at a hidden page: its popups open as tabs (routeHiddenPage), and the OS hands it no
- * app, where a tab in a window would ask the person first. A window's tabs set the partition's own rules.
+ * app, where a tab in a window would ask the person first. A window's tabs replace these rules with their own.
  */
 function guardHeadlessPage(contents: Electron.WebContents): void {
   routeHiddenPage(contents);
-  if (headlessPartitionGuarded || !hasHeadlessDaemonLaunchArg()) return;
-  headlessPartitionGuarded = true;
-  session.fromPartition(SHARED_BROWSER_PARTITION).setPermissionRequestHandler((_contents, permission, callback) => callback(permission !== 'openExternal'));
+  limitPagePermissions(session.fromPartition(SHARED_BROWSER_PARTITION));
 }
 
 /** Closes the hosted pages of tabs that are no longer held: the tab sleeps, and reloads from its URL on next use. */

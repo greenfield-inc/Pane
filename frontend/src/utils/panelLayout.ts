@@ -17,6 +17,7 @@ import type {
   SessionPanelLayout,
   ToolPanel,
 } from '../../../shared/types/panels';
+import type { TabActivationRequest } from '../types/panelStore';
 import {
   allLeaves,
   containsLeaf,
@@ -87,6 +88,24 @@ export function findGroupContainingPanel(root: PanelLayoutNode, panelId: string)
     if (found) return found;
   }
   return null;
+}
+
+/** A popup follows its opener even if its creation event placed it in a different split. */
+export function activateRequestedPanel(layout: SessionPanelLayout, request: TabActivationRequest): SessionPanelLayout {
+  const { panelId, openerPanelId, placement } = request;
+  let root = layout.root;
+  const opener = openerPanelId && findGroupContainingPanel(root, openerPanelId);
+  if (opener) {
+    if (!opener.panelIds.includes(panelId)) {
+      root = movePanel(root, panelId, { groupId: opener.id, index: opener.panelIds.length });
+    }
+  } else if (placement === 'split') {
+    root = showPanelInSplit(root, panelId);
+  } else {
+    const group = findGroup(root, layout.focusedGroupId ?? '') ?? primaryGroup(root);
+    root = addPanelToGroup(root, group.id, panelId);
+  }
+  return activatePanelInLayout({ ...layout, root }, panelId);
 }
 
 /** Activate a panel and focus its containing group without changing the tree structure. */

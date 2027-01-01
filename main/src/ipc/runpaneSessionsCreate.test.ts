@@ -18,6 +18,8 @@ import type { SkillCacheManager } from '../services/skillCacheManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import type { Session } from '../types/session';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { isProcessAlive } from '../utils/processTree';
+import { registerChatTabHandlers } from './chatTabs';
 import { registerRunpaneHandlers } from './runpane';
 import type { AppServices } from './types';
 
@@ -44,6 +46,13 @@ async function startPane(chatTabsEnabled: boolean) {
   const sessionManager = stub<SessionManager>(Object.assign(new EventEmitter(), {
     getAllSessions: () => [],
     getSession: (id: string) => panes.get(id),
+    paneStates: (ids: readonly string[]) => new Map(ids.flatMap(id => {
+      const pane = panes.get(id);
+      return pane ? [[id, {
+        archived: pane.archived === true, lastViewedAt: pane.lastViewedAt, worktreePath: pane.worktreePath, paused: pane.paused,
+        hasTerminals: databaseService.getPanelTypesForSessions([id]).some(panel => panel.type === 'terminal'),
+      }] as const] : [];
+    })),
     createSessionWithId: (id: string, name: string, worktreePath: string, prompt: string) => {
       const pane: Session = {
         id, name, worktreePath, prompt, status: 'stopped', createdAt: new Date(), lastActivity: new Date(), output: [], jsonMessages: [],
@@ -73,7 +82,7 @@ async function startPane(chatTabsEnabled: boolean) {
   registerRunpaneHandlers(ipcMain, services, registry);
   setupEventListeners(services);
   return {
-    registry,
+    registry, services,
     manager: orchestrationSessionManager,
     create: async () => decodeBoundary(await registry.invoke('runpane:sessions:create', [{ name: `Sales ${++sessionCount}`, agent: 'claude' }]), createdSchema),
     submit: (panelId: string, input: string) => registry.invoke('runpane:panels:submit', [{ panelId, input, expectReport: false }]),
@@ -120,6 +129,63 @@ describe('runpane sessions create, then a first message straight away', () => {
     expect(turn.map(entry => entry.kind)).toEqual(['working', 'idle']);
     expect(Date.parse(turn[1].at) - Date.parse(turn[0].at)).toBeGreaterThan(1800);
     expect(startTerminal).not.toHaveBeenCalled();
+  });
+
+  it('can resume before the first prompt when the worker exited before session/new replied', { timeout: 60_000 }, async () => {
+    vi.stubEnv('SCRIPTED_AGENT_WORKER', 'exit-on-create');
+    const pane = await startPane(true);
+    const { panelId } = await pane.create();
+    const chat = getChatTabManager();
+    await expect.poll(() => chat.view(panelId).status, POLL).toBe('stopped');
+    vi.stubEnv('SCRIPTED_AGENT_WORKER', '1');
+    await expect(pane.registry.invoke('runpane:panels:resume', [{ panelId, waitReady: true }])).resolves.toMatchObject({ ok: true, action: 'resumed' });
+    expect(chat.view(panelId).status).toBe('idle');
+  });
+
+  it('resumes the conversation when the worker exits between prompts and leaves a healthy chat alone', { timeout: 60_000 }, async () => {
+    vi.stubEnv('SCRIPTED_AGENT_WORKER', '1');
+    const pane = await startPane(true);
+    const { panelId } = await pane.create();
+    const chat = getChatTabManager();
+    const resume = () => pane.registry.invoke('runpane:panels:resume', [{ panelId, waitReady: true }]);
+    await expect.poll(() => chat.view(panelId).status, POLL).toBe('idle');
+    const adapter = chat.processId(panelId)!;
+    chat.send(panelId, { operationId: 'file', text: 'missing-file' });
+    await expect.poll(() => chat.receipt(panelId, 'file')?.state, POLL).toBe('failed');
+    await expect(resume()).resolves.toMatchObject({ ok: true, action: 'already-running' });
+    expect(chat.processId(panelId)).toBe(adapter);
+
+    await pane.submit(panelId, 'lose-worker');
+    await expect.poll(() => chat.view(panelId).status, POLL).toBe('stopped');
+    expect(chat.isRunning(panelId)).toBe(false);
+    await expect(resume()).resolves.toMatchObject({ ok: true, action: 'resumed', readiness: { ok: true } });
+    expect(isProcessAlive(adapter)).toBe(false);
+    const parts = () => chat.view(panelId).transcript?.messages.flatMap(message => message.parts);
+    expect(parts()).toContainEqual(expect.objectContaining({ text: 'Worker started.' }));
+    await pane.submit(panelId, 'continue');
+    await expect.poll(parts, POLL).toContainEqual(expect.objectContaining({ text: 'You said: continue' }));
+  });
+
+  it('offers Restart when the adapter has lost the session and delivers queued work after replay', { timeout: 60_000 }, async () => {
+    const pane = await startPane(true);
+    registerChatTabHandlers(ipcMain, pane.services, pane.registry);
+    const { panelId } = await pane.create();
+    const chat = getChatTabManager();
+    const send = (operationId: string, text: string) => pane.registry.invoke('chat-tab:send', [panelId, { operationId, text }]);
+    await send('first', 'hello');
+    await expect.poll(() => chat.receipt(panelId, 'first')?.state, POLL).toBe('completed');
+    await send('lost', 'missing-session');
+    await send('queued', 'next');
+    await expect.poll(() => chat.view(panelId).status, POLL).toBe('stopped');
+    expect(chat.view(panelId).problem).toMatchObject({ code: 'exited', action: 'restart', message: 'The agent process exited.' });
+    expect(chat.receipt(panelId, 'lost')?.state).toBe('failed');
+    expect(chat.receipt(panelId, 'queued')?.state).toBe('accepted');
+    await pane.registry.invoke('chat-tab:restart', [panelId]);
+    await expect.poll(() => chat.receipt(panelId, 'queued')?.state, POLL).toBe('completed');
+    expect(chat.view(panelId).problem).toBeUndefined();
+    expect(chat.view(panelId).transcript?.messages.flatMap(message => message.parts)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ text: 'You said: hello' }), expect.objectContaining({ text: 'You said: next' }),
+    ]));
   });
 
   it('keeps a Session whose chat can\'t start, says why, and keeps its first message', { timeout: 60_000 }, async () => {

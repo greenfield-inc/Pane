@@ -142,6 +142,26 @@ runpane repos update --repo my-app --clear run-script --yes
 
 `repos get` reads the config file at the repository root. At run time Pane reads it from each Pane's worktree, as the next section explains.
 
+## Extra folders
+
+In **Project Settings > Extra folders**, choose **Add folder**. New agent tabs in this project can use the folder where it is. This includes worker tabs in a Session. Every Pane shares the same files, even for a Git repository. Removing a folder from the list or archiving a Pane leaves the external folder in place.
+
+Type `@` in chat to find files by name. Results from extra folders show the full path. If a folder is missing on this computer, Pane names it and starts the tab without it.
+
+Folders start **read-only**. Pane adds a file-edit deny rule for built-in Claude tabs and gives other agents the path without requesting write access. **Editable** allows edits in the original folder. These settings cannot restrict shell commands or take away access the agent already has, including full access.
+
+The built-in Claude terminal combines extra folder rules with Session permissions. Codex gets `--add-dir` for editable folders. Wrappers receive the available folders and access choices as JSON in `PANE_EXTRA_DIRECTORIES` and control their own access. Chat adapters can accept editable folders through ACP. The tab reports unsupported access.
+
+Use absolute paths outside Pane-managed worktrees. Overlapping folders must have the same access level. For WSL projects, use a Linux path, a Windows drive path, or a folder in the project's WSL distribution. The `--extra-directories` option replaces the entire list. Include every folder you want to keep.
+
+```bash
+runpane repos update --repo my-app --extra-directories '[{"path":"/work/shared library"},{"path":"/work/docs","editable":true}]' --yes
+runpane repos get --repo my-app --json
+runpane repos update --repo my-app --clear extra-directories --yes
+```
+
+The same array is available as `extraDirectories` in `--from-json` and in the response from `repos get`.
+
 ## Branch-Local Config
 
 Config files are read from the **session's worktree**, not the project root. This means:

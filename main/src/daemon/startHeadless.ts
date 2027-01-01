@@ -7,22 +7,41 @@ import {
 } from '../utils/appDirectory';
 import { setupConsoleWrapper } from '../utils/consoleWrapper';
 import { usageManager } from '../services/usage/usageManager';
+import { MachineConnections } from '../services/machineConnections';
+import { remotePaneClientController } from './client/remotePaneClient';
+import { setMemberMachines } from '../ipc/notify';
 
-let daemonHost: PaneDaemonHost | null = null;
+let startup: ReturnType<typeof startHeadlessHost> | undefined;
 let shutdownInProgress = false;
 let startupRegistered = false;
 
-interface UsageLifecycle {
-  start(): Promise<void>;
-}
-
-export async function startHeadlessHost<Host>(
-  createHost: () => Promise<Host>,
-  usageLifecycle: UsageLifecycle,
-): Promise<Host> {
+export async function startHeadlessHost(
+  createHost: () => Promise<PaneDaemonHost>,
+  usage: Pick<typeof usageManager, 'start' | 'stop'>,
+) {
   const host = await createHost();
-  await usageLifecycle.start();
-  return host;
+  const { configManager } = host.services;
+  const machines = new MachineConnections({
+    configManager,
+    invokeLocal: (channel, args) => host.commandRegistry.invoke(channel, args),
+    routes: remotePaneClientController,
+  });
+  const stop = async () => {
+    setMemberMachines(null);
+    usage.stop();
+    await machines.stop().catch(() => console.warn('[Pane daemon] Could not close all remote connections.'));
+    await host.shutdown();
+  };
+  try {
+    setMemberMachines(machines);
+    machines.followSessionMembers(host.services);
+    machines.start();
+    await usage.start();
+    return { paneDaemonServer: host.paneDaemonServer, shutdown: stop };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
 }
 
 async function shutdown(exitCode: number): Promise<void> {
@@ -32,8 +51,9 @@ async function shutdown(exitCode: number): Promise<void> {
 
   shutdownInProgress = true;
   try {
-    usageManager.stop();
-    await daemonHost?.shutdown();
+    // A failed start already stopped the services it opened.
+    const host = await startup?.catch(() => undefined);
+    await host?.shutdown();
   } finally {
     process.exit(exitCode);
   }
@@ -62,16 +82,15 @@ export function startHeadlessPaneProcess(): void {
   app.on('window-all-closed', () => {});
 
   app.whenReady().then(async () => {
-    daemonHost = await startHeadlessHost(
-      () => createPaneDaemonHost({
-        app,
-        getMainWindow: () => null,
-        getPtyHostRuntime: () => null,
-        mode: 'headless',
-        restoreSpotlights: false,
-      }),
-      usageManager,
-    );
+    startup = startHeadlessHost(() => createPaneDaemonHost({
+      app,
+      getMainWindow: () => null,
+      getPtyHostRuntime: () => null,
+      mode: 'headless',
+      restoreSpotlights: false,
+    }), usageManager);
+    const daemonHost = await startup;
+    if (shutdownInProgress) return;
 
     const endpoint = daemonHost.paneDaemonServer?.getEndpoint();
     if (endpoint) {
@@ -84,6 +103,10 @@ export function startHeadlessPaneProcess(): void {
     await shutdown(1);
   });
 
+  app.on('before-quit', event => {
+    event.preventDefault();
+    void shutdown(0);
+  });
   process.on('SIGINT', () => {
     void shutdown(0);
   });

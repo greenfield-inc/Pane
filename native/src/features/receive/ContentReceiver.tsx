@@ -6,7 +6,7 @@ import { useTheme } from '@/theme';
 import { NativeReceiver, type ReceivedContent } from '../../../modules/pane-content';
 
 export interface ContentReceiverProps {
-  /** The types to take: IMAGES_ONLY or ANY_FILE (./received). Text always goes to the text box. */
+  /** The types to take, such as ANY_FILE (./received). Text always goes to the text box. */
   accepts: string[];
   /** False while the composer can't take anything. */
   enabled?: boolean;

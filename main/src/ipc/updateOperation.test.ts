@@ -66,10 +66,11 @@ describe('durable panel restoration', () => {
 
 describe('the built-in update runpane hands off to', () => {
   const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  const argv = process.argv;
   const updater = { checkForUpdates: vi.fn(), downloadUpdate: vi.fn(), quitAndInstall: vi.fn() };
   beforeEach(() => {
-    // Linux installs need no signature check to update themselves.
     Object.defineProperty(process, 'platform', { value: 'linux', configurable: true });
+    vi.stubEnv('APPIMAGE', '/home/me/.local/bin/pane');
     vi.useFakeTimers();
     updater.checkForUpdates.mockReset().mockResolvedValue({ isUpdateAvailable: true, updateInfo: { version: '2.4.202' } });
     updater.downloadUpdate.mockReset();
@@ -79,6 +80,8 @@ describe('the built-in update runpane hands off to', () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
+    process.argv = argv;
     vi.restoreAllMocks();
     Object.defineProperty(process, 'platform', platform);
   });
@@ -88,6 +91,15 @@ describe('the built-in update runpane hands off to', () => {
     registerUpdateOperationHandlers({ app: { getVersion: () => '2.4.201', isPackaged: true }, databaseService: { getAllSessions: () => [] } } as AppServices, registry, () => updater);
     return registry.invoke('runpane:update:in-app', args);
   };
+
+  it('leaves system packages and headless daemons to their own installer and launcher', async () => {
+    vi.stubEnv('APPIMAGE', undefined);
+    await expect(update({ yes: true })).rejects.toMatchObject({ code: 'ERR_UPDATE_IN_APP_UNAVAILABLE', next: expect.stringContaining('sudo apt install') });
+    vi.stubEnv('APPIMAGE', '/home/me/.local/bin/pane');
+    process.argv = ['pane', '--daemon-headless', '--pane-dir', '/home/me/.pane_remote'];
+    await expect(update()).rejects.toMatchObject({ code: 'ERR_UPDATE_IN_APP_UNAVAILABLE', next: expect.stringContaining('systemctl --user restart') });
+    expect(updater.checkForUpdates).not.toHaveBeenCalled();
+  });
 
   it('downloads nothing while chats work or wait for an answer, until the person says yes', async () => {
     await expect(update({ yes: false })).rejects.toMatchObject({ code: 'ERR_UPDATE_STOPS_AGENTS', message: expect.stringContaining('2 agents'), next: expect.stringContaining('--yes') });

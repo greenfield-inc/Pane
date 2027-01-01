@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { runGroups, runSessionTimer } from './sessionGroups';
 import { runUpdate, runUpdateHelper } from './update';
+import { assertLinuxUpdateTarget } from './updatePreflight';
 import { RUNPANE_CONTRACT } from './generated/contract';
 import * as os from 'node:os';
 import { stdin as input, stdout as output } from 'node:process';
@@ -20,10 +21,10 @@ import { EXIT_NOT_RUN, runCommandInTab } from './run';
 import { isTodoCommand, todosDisabledError, todosOn } from './todosFeature';
 import { runLink } from './pairingLink';
 import { runSecretsDelete, runSecretsExec, runSecretsLease, runSecretsLeaseEnd, runSecretsList, runSecretsRequest, runSecretsSet } from './secrets';
-import { BROWSER_VERBS, runBrowser } from './browser';
+import { runBrowser, runBrowserSignedIn } from './browser';
 import { runDevicesAct, runDevicesClose, runDevicesFree, runDevicesList, runDevicesOpen, runDevicesRun, runDevicesScreenshot, runDevicesUsage } from './devices';
 import { runThemeRead, runThemeReset, runThemeSet } from './theme';
-import { runMachineCleanup, runMachineHealth } from './machine';
+import { runMachineCleanup, runMachineHealth, runSavedMachine } from './machine';
 import { helpText, isRunArgv, parseRunpaneArgs, splitWorkspacePassThrough, wantsJsonOutput, type ParsedArgs, type RunpaneCommand } from './commands';
 import { PaneDaemonClientError, resolvePaneDirectory, routeDaemonCallsTo, routedOtherMachine, withRoutedMachine } from './daemonClient';
 import { paneIntro, renderPaneIntro } from './paneIntro';
@@ -109,6 +110,8 @@ import { handOffToManagedCli } from './managedCli';
 import { assertSupportedCliRuntime } from './nodeRuntime';
 import {
   findMachine,
+  browserWorkspaceNext,
+  SIGN_IN_CHECK,
   readWorkspaceSummary,
   runWorkspaceExec,
   runWorkspaceList,
@@ -173,18 +176,24 @@ const THIS_MACHINE_ONLY = new Set<string>([
   // These pick their own machine with --machine (or --all).
   'ask', 'models',
   // Workspace commands pick their own machine; `workspace state` is a daemon call and passes through.
+  'machines save', 'machines forget',
   'workspace list', 'workspace enable', 'workspace disable', 'workspace read', 'workspace write', 'workspace exec',
   // These read or change this machine's own secret store; another machine runs its own.
   'secrets list', 'secrets set', 'secrets delete', 'secrets exec', 'secrets request', 'secrets lease', 'secrets lease end',
   // Device tools act for the calling tab's Pane; a machine without Xcode reaches its Mac itself.
   'devices list', 'devices open', 'devices screenshot', 'devices act', 'devices run', 'devices close', 'devices usage', 'devices free',
-  // Browser tools act on the browser tabs of the calling tab's Pane.
-  ...BROWSER_VERBS.map((verb) => `browser ${verb}`),
 ]);
 
 /** `runpane workspace <machine> <command...>`: the same command, answered by that machine's Pane. */
 async function runOnMachine(machineQuery: string, command: string[]): Promise<number> {
   const parsed = parseRunpaneArgs(command);
+  if (parsed.command === 'help' && parsed.helpTopic?.startsWith('browser')) return main(command);
+  if (parsed.command === 'browser signed-in') {
+    throw new RunpaneError('ERR_BROWSER_LOCAL_ONLY', `Run the sign-in check on ${os.hostname()} to include ${machineQuery}. Nothing ran.`, SIGN_IN_CHECK);
+  }
+  if (parsed.command.startsWith('browser ')) {
+    throw new RunpaneError('ERR_BROWSER_LOCAL_ONLY', `This agent runs on ${os.hostname()}. To drive a page hosted on ${machineQuery}, run an agent in a Pane there. Nothing ran.`, browserWorkspaceNext(machineQuery));
+  }
   if (THIS_MACHINE_ONLY.has(parsed.command)) {
     throw new Error(`runpane ${parsed.command} runs on this machine only. On ${machineQuery}, use: runpane workspace ${machineQuery} exec -- runpane ${command.join(' ')}`);
   }
@@ -291,6 +300,7 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'devices close': async (parsed) => runDevicesClose(parsed),
   'devices usage': async (parsed) => runDevicesUsage(parsed),
   'devices free': async (parsed) => runDevicesFree(parsed),
+  'browser signed-in': runBrowserSignedIn,
   'browser open': async (parsed) => runBrowser(parsed),
   'browser tabs': async (parsed) => runBrowser(parsed),
   'browser close': async (parsed) => runBrowser(parsed),
@@ -368,6 +378,8 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'lock list': async (parsed, _telemetryContext) => {
     return runLockList(parsed);
   },
+  'machines save': async (parsed) => runSavedMachine(parsed),
+  'machines forget': async (parsed) => runSavedMachine(parsed),
   'machine health': async (parsed) => runMachineHealth(parsed),
   'machine cleanup': async (parsed) => runMachineCleanup(parsed),
   'todos create': async (parsed) => runTodos(parsed),
@@ -714,6 +726,7 @@ async function updateOrReinstall(parsed: ParsedArgs, telemetryContext: WrapperTe
   } catch (error) {
     // Only the Pane host lookup connects to the daemon; --cli-only and --status never reach it.
     if (!(error instanceof PaneDaemonClientError && error.connectionFailure)) throw error;
+    assertLinuxUpdateTarget(resolvePaneDirectory(parsed.paneDir));
     console.log('runpane: Pane is not running on this machine, so runpane installs the release instead of updating it in place.');
     return installOrUpdate(parsed, telemetryContext);
   }

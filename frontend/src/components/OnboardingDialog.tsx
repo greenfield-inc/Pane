@@ -482,13 +482,14 @@ export default function OnboardingDialog({ isOpen, onClose, fromHome = false }: 
   const startMigrateSession = async (): Promise<boolean> => {
     try {
       // The built-in launch with no custom resume, so the agent always receives the opening prompt.
-      await useOrchestrationSessionStore.getState().create({
+      const result = await useOrchestrationSessionStore.getState().create({
         name: MIGRATE_SESSION_NAME,
         agent: pickedAgent ?? undefined,
         launchCommand: '',
         customResume: null,
         openingPrompt: firstRunMigratePrompt(FIRST_RUN_MIGRATE_SESSION_OPENING, '`migrate-to-pane`'),
       });
+      if (result.kind !== 'opened') return true;
     } catch (cause) {
       setError(`Pane couldn't start the Session that brings your work in (${reasonText(cause instanceof Error ? cause.message : undefined, 'it was not created')}). Try again.`);
       return false;

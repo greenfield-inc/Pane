@@ -63,6 +63,21 @@ describe('MemoryRelief', () => {
     expect(on.paused).toEqual([1, 1]);
   });
 
+  it('retries a failed pause while pressure continues', async () => {
+    let attempts = 0;
+    const { relief: r } = relief({
+      settings: () => ({ autoPauseUnderPressure: true }),
+      pauseIdle: async () => {
+        if (++attempts === 1) throw new Error('unavailable');
+        return ['idle-1'];
+      },
+    });
+    await expect(r.onSnapshot(snapshot([], 'warning'))).rejects.toThrow('unavailable');
+    await r.onSnapshot(snapshot([], 'warning'));
+    await r.onSnapshot(snapshot([], 'warning'));
+    expect(attempts).toBe(2);
+  });
+
   it('never offers or pauses a pinned Pane', async () => {
     const asked: string[][] = [];
     const { relief: r } = relief({ pinned: id => id === 'idle-2', pauseIdle: async (_hours, paneIds) => { asked.push([...paneIds]); return [...paneIds]; } });

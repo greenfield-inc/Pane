@@ -125,7 +125,7 @@ function NewScreen({ newKey, page, setPage, dictating, setDictating, finishing, 
     setOpenedOn(undefined);
     setNewKind(next);
   };
-  const started = session.text.trim().length > 0 || session.images.length > 0;
+  const started = session.text.trim().length > 0 || session.images.length > 0 || session.files.length > 0;
   const textSize = useTextSizeKey();
   const { notice, retry } = useConnectionPresence();
   const shared = machine?.profile ? {

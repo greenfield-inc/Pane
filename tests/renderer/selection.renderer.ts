@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 import { DEFAULT_SESSION_PROFILE } from '../../shared/types/sessionProfile';
 
 declare global {
-  interface Window { selectionTest: { transportCalls: () => Array<{ method: string; payload?: unknown; data?: unknown }>; commits: () => Array<{ selected?: string; contents: Array<string | null>; focused: string | null }>; resetCommits: () => void; runtimeRefreshes: () => number; emit: (kind: 'host' | 'pane' | 'resync') => void; resolve: (kind: string, id: string, error?: string) => void; state: () => { route: string; session?: string; pane: string | null }; pending: () => Array<{ kind: string; id: string }> } }
+  interface Window { selectionTest: { deletePanel: (sessionId: string, panelId: string) => void; transportCalls: () => Array<{ method: string; payload?: unknown; data?: unknown }>; commits: () => Array<{ selected?: string; contents: Array<string | null>; focused: string | null }>; resetCommits: () => void; runtimeRefreshes: () => number; emit: (kind: 'host' | 'pane' | 'resync') => void; resolve: (kind: string, id: string, error?: string) => void; state: () => { route: string; session?: string; pane: string | null }; pending: () => Array<{ kind: string; id: string }> } }
 }
 
 async function resolve(page: import('@playwright/test').Page, kind: string, id: string, error?: string) {
@@ -46,6 +46,9 @@ test('OpenCode creation sends the API payload and keeps the named Session agent 
   await resolve(page, 'get', 'b');
   await resolve(page, 'panels', 'internal-b');
   await resolve(page, 'layout', 'internal-b');
+  // The first open saves the selection separately from creation. Let it reply after the click on B.
+  await resolve(page, 'select', 'created');
+  expect(await state(page)).toMatchObject({ route: 'pane-chat', session: 'b', pane: null });
   await expect(page.getByRole('tab', { name: 'Agent b', exact: true })).toHaveAttribute('id', /codex-b/);
   await page.getByRole('button', { name: 'Open Session OpenCode review', exact: true }).click();
   await expect(page.locator('[data-session-content-id="b"]')).toHaveCount(0);
@@ -57,7 +60,9 @@ test('OpenCode creation sends the API payload and keeps the named Session agent 
   await expect(page.getByRole('tab', { name: 'Agent created', exact: true })).toHaveAttribute('id', /opencode-created/);
   await expect(page.locator('[data-session-content-id="created"]')).toBeVisible();
   await expect(page).toHaveTitle(/OpenCode review/);
-  expect(await page.evaluate(() => window.selectionTest.transportCalls().filter(call => call.method === 'orchestrationSessions.select').map(call => call.payload))).toEqual([{ sessionId: 'b' }, { sessionId: 'created' }]);
+  expect(await page.evaluate(() => window.selectionTest.transportCalls().filter(call => call.method === 'orchestrationSessions.select').map(call => call.payload))).toEqual([
+    { sessionId: 'created' }, { sessionId: 'b' }, { sessionId: 'created' },
+  ]);
 });
 
 test('an OpenCode Session is created without app launch defaults it cannot use, which stay saved', async ({ page }) => {
@@ -169,13 +174,21 @@ test('late remembered Session layout cannot replace a clicked Session', async ({
   expect(await state(page)).toMatchObject({ route: 'pane-chat', session: 'b' });
 });
 
-async function finishPane(page: import('@playwright/test').Page, id: string) {
+async function finishPane(page: import('@playwright/test').Page, id: string, layoutError?: string) {
   await resolve(page, 'panels', id);
-  await expect.poll(() => page.evaluate(id => window.selectionTest.pending().some(request => request.kind === 'panels' && request.id === id), id)).toBe(true);
-  await resolve(page, 'panels', id);
-  await expect.poll(() => page.evaluate(id => window.selectionTest.pending().some(request => request.kind === 'layout' && request.id === id), id)).toBe(true);
-  await resolve(page, 'layout', id);
+  await resolve(page, 'layout', id, layoutError);
 }
+
+test('a tab closed while the desktop layout loads stays closed', async ({ page }) => {
+  await page.goto('/renderer-tests/selection.html?tab-race');
+  await page.getByRole('button', { name: 'Pane B', exact: true }).click();
+  await resolve(page, 'panels', 'b');
+  await page.evaluate(() => window.selectionTest.deletePanel('b', 'Closed'));
+  await resolve(page, 'remembered', 'b');
+  await resolve(page, 'layout', 'b');
+  await expect(page.getByRole('tab', { name: 'Remaining' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: 'Closed' })).toHaveCount(0);
+});
 
 test('Pane retry completes and returning to A ignores the first A visit', async ({ page }) => {
   await page.getByRole('button', { name: 'Pane A', exact: true }).click();
@@ -248,11 +261,7 @@ test('B content stays mounted when the earlier A content reply arrives last', as
 
 test('Pane layout transport failure stays in the clicked Pane with Retry', async ({ page }) => {
   await page.getByRole('button', { name: 'Pane B', exact: true }).click();
-  await resolve(page, 'panels', 'b');
-  await expect.poll(() => page.evaluate(() => window.selectionTest.pending().some(request => request.kind === 'panels' && request.id === 'b'))).toBe(true);
-  await resolve(page, 'panels', 'b');
-  await expect.poll(() => page.evaluate(() => window.selectionTest.pending().some(request => request.kind === 'layout' && request.id === 'b'))).toBe(true);
-  await resolve(page, 'layout', 'b', 'Layout disconnected');
+  await finishPane(page, 'b', 'Layout disconnected');
   await expect(page.getByRole('alert').filter({ hasText: 'Layout disconnected' })).toBeVisible();
   await expect(page).toHaveTitle(/Pane B/);
   await page.getByRole('button', { name: 'Retry', exact: true }).click();

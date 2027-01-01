@@ -75,7 +75,10 @@ interface GetAllOptions {
 }
 
 interface HotkeyStore {
+  /** A new map when a command comes, goes or changes key. A new label changes it in place: see `labelRevision`. */
   hotkeys: Map<string, EffectiveHotkeyDefinition>;
+  /** Counts label changes, for a view that shows labels (the command palette). */
+  labelRevision: number;
   register: (def: HotkeyDefinition) => void;
   unregister: (id: string) => void;
   getAll: (options?: GetAllOptions) => EffectiveHotkeyDefinition[];
@@ -192,6 +195,11 @@ export function coverWorkspace(): () => void {
     released = true;
     workspaceCovers -= 1;
   };
+}
+
+/** Whether such a page is open now. */
+export function workspaceCovered(): boolean {
+  return workspaceCovers > 0;
 }
 
 /** Acts on the shown Pane or its tabs, so not while the workspace is covered. */
@@ -471,16 +479,24 @@ function detachListener(): void {
 
 export const useHotkeyStore = create<HotkeyStore>((set, get) => ({
   hotkeys: new Map(),
+  labelRevision: 0,
 
   register: (definition) => {
     set(state => {
-      const registered = new Map(state.hotkeys);
-      registered.set(definition.id, {
+      const current = state.hotkeys.get(definition.id);
+      const next: EffectiveHotkeyDefinition = {
         ...definition,
         ...(changesHost(definition.id) && { enabled: () => !isReadOnlyHost() && (definition.enabled?.() ?? true) }),
-        keys: '',
+        keys: current?.keys ?? '',
         registeredKeys: definition.keys,
-      });
+      };
+      // Same key, so the lookup index and every shown key stay right: views of keys need no render.
+      if (current && current.registeredKeys === next.registeredKeys && current.category === next.category && current.devOnly === next.devOnly) {
+        state.hotkeys.set(definition.id, next);
+        return { labelRevision: state.labelRevision + 1 };
+      }
+      const registered = new Map(state.hotkeys);
+      registered.set(definition.id, next);
       const rebuilt = rebuildIndex(registered);
       lookupIndex = rebuilt.index;
       attachListener();

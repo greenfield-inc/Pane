@@ -56,6 +56,14 @@ describe('ConfigManager keeps outside edits to config.json', () => {
     await fs.rm(dir, { recursive: true, force: true });
   });
 
+  it('shares unchanged config across terminal mounts and picks up the next external edit', async () => {
+    const reads = vi.spyOn(fs, 'readFile');
+    await Promise.all(Array.from({ length: 12 }, () => manager.reloadFromDisk()));
+    expect(reads).not.toHaveBeenCalled();
+    await atomicHandEdit(configPath, addKeys);
+    expect((await manager.reloadFromDisk()).keyboardShortcutOverrides).toEqual(HAND_OVERRIDES);
+  });
+
   it('loads the settings of the removed Profiles engine and keeps them through a save', async () => {
     const retired = { profilesEnabled: true, profiles: { enabled: ['greenfield', 'mine'] } };
     await atomicHandEdit(configPath, (c) => { Object.assign(c, retired); });

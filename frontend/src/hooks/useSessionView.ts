@@ -8,7 +8,6 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { Session, GitCommands, GitErrorDetails, AttachedImage, AttachedText } from '../types/session';
 import { getScriptTerminalTheme } from '../utils/terminalTheme';
-import { createVisibilityAwareInterval } from '../utils/performanceUtils';
 import { commitAll, useFailedCommit } from './useFailedCommit';
 import { useHotkey } from './useHotkey';
 import { useConfigStore } from '../stores/configStore';
@@ -30,10 +29,6 @@ export const useSessionView = (
 ) => {
   const { theme, themeRevision } = useTheme();
   const activeSessionId = activeSession?.id;
-  const activeSessionStatus = activeSession?.status;
-  const activeSessionOutputLength = activeSession?.output?.length ?? 0;
-  const activeSessionMessageLength = activeSession?.jsonMessages?.length ?? 0;
-  const activeSessionRunStartedAt = activeSession?.runStartedAt;
   const isRemoteMode = useConfigStore((state) => state.config?.remoteDaemon?.client.mode === 'remote');
 
   // Terminal instances
@@ -43,11 +38,11 @@ export const useSessionView = (
   // States
   const [isEditingName, setIsEditingName] = useState(false);
   const [editName, setEditName] = useState('');
-  const [scriptOutput, setScriptOutput] = useState<string[]>([]);
+  const scriptOutput = useSessionStore(state => activeSessionId ? state.terminalOutput[activeSessionId] : undefined);
   const [isPathCollapsed, setIsPathCollapsed] = useState(true);
   const [input, setInput] = useState('');
   const [ultrathink, setUltrathink] = useState(false);
-  const [isLoadingOutput, setIsLoadingOutput] = useState(false);
+  const [isAbortingRebase, setIsAbortingRebase] = useState(false);
   const [isMerging, setIsMerging] = useState(false);
   const [isMergingAndArchiving, setIsMergingAndArchiving] = useState(false);
   const [mergeError, setMergeError] = useState<string | null>(null);
@@ -62,12 +57,9 @@ export const useSessionView = (
   const [showGitErrorDialog, setShowGitErrorDialog] = useState(false);
   const [gitErrorDetails, setGitErrorDetails] = useState<GitErrorDetails | null>(null);
   const [shouldSquash, setShouldSquash] = useState(true);
-  const [isWaitingForFirstOutput, setIsWaitingForFirstOutput] = useState(false);
-  const [elapsedTime, setElapsedTime] = useState(0);
   const [isOpeningIDE, setIsOpeningIDE] = useState(false);
   const [contextCompacted, setContextCompacted] = useState(false);
   const [compactedContext, setCompactedContext] = useState<string | null>(null);
-  const [hasConversationHistory, setHasConversationHistory] = useState(false);
 
   // Archive confirm dialog state (triggered by Ctrl+Shift+W)
 
@@ -77,423 +69,124 @@ export const useSessionView = (
   const [folderArchiveFolderId, setFolderArchiveFolderId] = useState<string | null>(null);
   const [folderSessionCount, setFolderSessionCount] = useState(0);
 
-  const [, forceUpdate] = useState({});
-  const [shouldReloadOutput, setShouldReloadOutput] = useState(false);
-
-  // Refs
   const previousSessionIdRef = useRef<string | null>(null);
-  const loadingRef = useRef(false);
-  const loadingSessionIdRef = useRef<string | null>(null); // Track which session is loading
   const lastProcessedScriptOutputLength = useRef(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const previousStatusRef = useRef<string | null>(null);
-  const isContinuingConversationRef = useRef(false);
-  const abortControllerRef = useRef<AbortController | null>(null);
-  const outputLoadTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  
-  // Force reset stuck state
-  const forceResetLoadingState = useCallback(() => {
-    loadingRef.current = false;
-    loadingSessionIdRef.current = null;
-    setIsLoadingOutput(false);
-    setOutputLoadState('idle');
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
-    }
-    if (outputLoadTimeoutRef.current) {
-      clearTimeout(outputLoadTimeoutRef.current);
-      outputLoadTimeoutRef.current = null;
-    }
-  }, []);
 
-
-  const loadOutputContent = useCallback(async (sessionId: string, retryCount = 0) => {
-    
-    // Cancel any existing load request
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
-    }
-    
-    // Clear any pending timeout
-    if (outputLoadTimeoutRef.current) {
-      clearTimeout(outputLoadTimeoutRef.current);
-      outputLoadTimeoutRef.current = null;
-    }
-    
-    // Check if already loading this session
-    if (loadingRef.current && loadingSessionIdRef.current === sessionId) {
-      return;
-    }
-    
-    // If loading a different session, abort the old one
-    if (loadingRef.current && loadingSessionIdRef.current !== sessionId) {
-      loadingRef.current = false;
-      loadingSessionIdRef.current = null;
-    }
-    
-    // Check if session is still active
-    const currentActiveSession = useSessionStore.getState().getActiveSession();
-    if (!currentActiveSession || currentActiveSession.id !== sessionId) {
-      return;
-    }
-
-    // Set loading state - CRITICAL: Must be reset in all code paths
-    loadingRef.current = true;
-    loadingSessionIdRef.current = sessionId;
-    setIsLoadingOutput(true);
-    setOutputLoadState('loading');
+  const startVisit = useCallback((session: Session | undefined) => {
+    previousSessionIdRef.current = session?.id ?? null;
+    // An open commit dialog must never follow a switch to a different Pane.
+    setShowCommitMessageDialog(false);
+    setMergeError(null);
+    setContextCompacted(false);
+    setCompactedContext(null);
     setLoadError(null);
+    setOutputLoadState('idle');
+    if (!session) return;
+    const id = session.id;
 
-    // Create new AbortController for this request
-    abortControllerRef.current = new AbortController();
-
-    try {
-      const response = await API.sessions.getOutput(sessionId);
-      if (!response.success) {
-        // Check if the session was archived (404 error)
-        if (response.error && response.error.includes('not found')) {
-          // CRITICAL: Reset loading state before returning
-          loadingRef.current = false;
-          loadingSessionIdRef.current = null;
-          setIsLoadingOutput(false);
+    let live = true;
+    let latest: { moreOutput: boolean } | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let lastRead = 0;
+    const read = async (retry = 0) => {
+      if (!live) return;
+      clearTimeout(timer);
+      timer = undefined;
+      const request = { moreOutput: false };
+      latest = request;
+      lastRead = Date.now();
+      setOutputLoadState('loading');
+      setLoadError(null);
+      try {
+        const response = await API.sessions.getOutput(id);
+        if (!live || request !== latest) return;
+        if (!response.success) {
+          if (response.error?.includes('not found')) {
+            setOutputLoadState('idle');
+            return;
+          }
+          throw new Error(response.error || 'Failed to load output');
+        }
+        const outputs = response.data ?? [];
+        useSessionStore.getState().setSessionOutputs(id, outputs);
+        setOutputLoadState('loaded');
+      } catch (error) {
+        if (!live || request !== latest) return;
+        if (error instanceof Error && error.name === 'AbortError') {
           setOutputLoadState('idle');
           return;
         }
-        throw new Error(response.error || 'Failed to load output');
-      }
-      
-      const outputs = response.data || [];
-      
-      // Check if still the active session after async operation
-      const stillActiveSession = useSessionStore.getState().getActiveSession();
-      if (!stillActiveSession || stillActiveSession.id !== sessionId) {
-        // CRITICAL: Reset loading state before returning
-        loadingRef.current = false;
-        loadingSessionIdRef.current = null;
-        setIsLoadingOutput(false);
-        setOutputLoadState('idle');
-        return;
-      }
-      
-      // Set outputs
-      useSessionStore.getState().setSessionOutputs(sessionId, outputs);
-      
-      // Outputs have been set
-      
-      setOutputLoadState('loaded');
-      
-      if (isWaitingForFirstOutput && outputs.length > 0) {
-        setIsWaitingForFirstOutput(false);
-      }
-      
-      // Reset continuing conversation flag after successfully loading output
-      if (isContinuingConversationRef.current) {
-        isContinuingConversationRef.current = false;
-      }
-      
-      setLoadError(null);
-    } catch (error: unknown) {
-      if (error instanceof Error && error.name === 'AbortError') {
-        // CRITICAL: Reset loading state before returning
-        loadingRef.current = false;
-        loadingSessionIdRef.current = null;
-        setIsLoadingOutput(false);
-        setOutputLoadState('idle');
-        return;
-      }
-      
-      console.error(`[loadOutputContent] Error loading output for session ${sessionId}:`, error);
-      setOutputLoadState('error');
-      
-      // Retry logic for new sessions only
-      const isNewSession = activeSession?.status === 'initializing';
-      const maxRetries = isNewSession ? 3 : 0;
-      
-      if (retryCount < maxRetries) {
-        const delay = 1000 * (retryCount + 1);
-        // Reset loading state before retry
-        loadingRef.current = false;
-        loadingSessionIdRef.current = null;
-        setIsLoadingOutput(false);
-        outputLoadTimeoutRef.current = setTimeout(() => {
-          const currentActiveSession = useSessionStore.getState().getActiveSession();
-          if (currentActiveSession && currentActiveSession.id === sessionId) {
-            loadOutputContent(sessionId, retryCount + 1);
-          }
-        }, delay);
-      } else {
-        setLoadError(error instanceof Error ? error.message : 'Failed to load output content');
-      }
-    } finally {
-      // Always reset loading state
-      loadingRef.current = false;
-      loadingSessionIdRef.current = null;
-      setIsLoadingOutput(false);
-    }
-  }, [activeSession?.status, isWaitingForFirstOutput]);
-
-  useEffect(() => {
-    if (!activeSessionId) return;
-    // Performance optimization: Check session status only, not entire state
-    let previousStatus = activeSessionStatus;
-    const unsubscribe = useSessionStore.subscribe((state) => {
-      const updatedSession = state.sessions.find(s => s.id === activeSessionId);
-      
-      // Only trigger update if status actually changed
-      if (updatedSession && updatedSession.status !== previousStatus) {
-        previousStatus = updatedSession.status;
-        if (activeSessionStatus === 'initializing' && updatedSession.status === 'running') {
-          // Only clear terminal and reload for new sessions, not when continuing conversations
-          const hasExistingOutput = (updatedSession.output?.length ?? 0) > 0;
-          if (!hasExistingOutput && !isContinuingConversationRef.current) {
-            setShouldReloadOutput(true);
-          }
+        setOutputLoadState('error');
+        if (retry < 3 && useSessionStore.getState().getActiveSession()?.status === 'initializing') {
+          timer = setTimeout(() => void read(retry + 1), 1000 * (retry + 1));
+        } else {
+          setLoadError(error instanceof Error ? error.message : 'Failed to load output content');
         }
-        forceUpdate({});
+      } finally {
+        if (request === latest) {
+          latest = undefined;
+          if (request.moreOutput && live) scheduleRead();
+        }
       }
-    });
-    const handleStatusChange = (event: CustomEvent) => {
-      if (event.detail.sessionId === activeSessionId) forceUpdate({});
     };
-    // SAFETY: The registered DOM/custom-event source establishes this target and detail shape.
-    window.addEventListener('session-status-changed', handleStatusChange as EventListener);
+
+    // A slow host may take longer than the throttle interval to answer. Show that
+    // snapshot and read once more for the whole burst of notifications.
+    const scheduleRead = () => {
+      if (!live || timer) return;
+      if (latest) {
+        latest.moreOutput = true;
+        return;
+      }
+      const size = useSessionStore.getState().getActiveSession()?.output?.length ?? 0;
+      const interval = size > 2000 ? 3000 : size > 1000 ? 2000 : size > 500 ? 1500 : 1000;
+      const remaining = lastRead + interval - Date.now();
+      if (remaining > 0) timer = setTimeout(() => void read(), remaining);
+      else void read();
+    };
+    void read();
+
+    let status = session.status;
+    const onStatus = (next: Session['status']) => {
+      if (status === next) return;
+      const previous = status;
+      status = next;
+      if ((previous === 'stopped' && next === 'initializing') || (previous === 'initializing' && next === 'running')) void read();
+    };
+    const stop = () => {
+      live = false;
+      clearTimeout(timer);
+    };
+    return { id, onStatus, scheduleRead, stop };
+  }, []);
+
+  // Start IPC as soon as the store selects the Pane, before rendering its tabs.
+  // Each move ends the previous visit, even when React batches A -> B -> A.
+  useEffect(() => {
+    let visit = startVisit(useSessionStore.getState().getActiveSession());
+    const onOutput = (event: Event) => {
+      if (visit && event instanceof CustomEvent && event.detail?.sessionId === visit.id) visit.scheduleRead();
+    };
+    window.addEventListener('session-output-available', onOutput);
+    const unsubscribe = useSessionStore.subscribe((state, previous) => {
+      if (state.activeSessionId === previous.activeSessionId && state.sessions === previous.sessions) return;
+      const session = state.getActiveSession();
+      if (visit?.id === session?.id) {
+        if (session) visit?.onStatus(session.status);
+        return;
+      }
+      visit?.stop();
+      visit = startVisit(session);
+    });
     return () => {
+      window.removeEventListener('session-output-available', onOutput);
       unsubscribe();
-      // SAFETY: The registered DOM/custom-event source establishes this target and detail shape.
-      window.removeEventListener('session-status-changed', handleStatusChange as EventListener);
+      visit?.stop();
     };
-  }, [activeSessionId, activeSessionStatus]);
+  }, [startVisit]);
 
-  useEffect(() => {
-    if (!activeSessionId) {
-      setScriptOutput([]);
-      return;
-    }
-    // Performance optimization: Track previous terminal output to avoid unnecessary updates
-    let previousOutput = useSessionStore.getState().terminalOutput[activeSessionId];
-    const unsubscribe = useSessionStore.subscribe((state) => {
-      const sessionTerminalOutput = state.terminalOutput[activeSessionId] || [];
-      // Only update if output actually changed
-      if (sessionTerminalOutput !== previousOutput) {
-        previousOutput = sessionTerminalOutput;
-        setScriptOutput(sessionTerminalOutput);
-        // Terminal is now independent - no automatic unread indicators
-        // Users explicitly interact with the terminal, so they know when there's output
-      }
-    });
-    setScriptOutput(useSessionStore.getState().terminalOutput[activeSessionId] || []);
-    return unsubscribe;
-  }, [activeSessionId]);
-
-  useEffect(() => {
-    const currentSessionId = activeSessionId || null;
-    if (currentSessionId === previousSessionIdRef.current) return;
-
-    previousSessionIdRef.current = currentSessionId;
-    
-    // Force reset any stuck loading state when switching sessions
-    forceResetLoadingState();
-
-    // A commit dialog and a Git error belong to the Pane they came up in: open, the dialog would commit this one.
-    setShowCommitMessageDialog(false);
-    setMergeError(null);
-    
-    // View mode and activity tracking removed - handled by panels
-    
-    // Reset context compaction state when switching sessions
-    setContextCompacted(false);
-    setCompactedContext(null);
-    
-    if (!activeSessionId) {
-      // Clear any error states when no session is active
-      setLoadError(null);
-      setOutputLoadState('idle');
-      return;
-    }
-    let cancelled = false;
-    
-    // Check if session has conversation history
-    const checkConversationHistory = async () => {
-      try {
-        const response = await API.sessions.getConversationMessageCount(activeSessionId);
-        const hasMessages = (response.data ?? 0) > 0;
-        if (cancelled) return;
-        if (response.success) {
-          setHasConversationHistory(hasMessages);
-        }
-      } catch (error) {
-        console.error('Failed to check conversation history:', error);
-        if (cancelled) return;
-        setHasConversationHistory(false);
-      }
-    };
-    checkConversationHistory();
-    
-    // Don't reset the terminal when switching sessions - preserve the state
-    // if (scriptTerminalInstance.current) {
-    //   scriptTerminalInstance.current.reset();
-    // }
-    
-    // Reset output tracking
-    lastProcessedScriptOutputLength.current = 0;
-
-    const hasOutput = activeSessionOutputLength > 0;
-    const hasMessages = activeSessionMessageLength > 0;
-    const isNewSession = activeSessionStatus === 'initializing' || (activeSessionStatus === 'running' && !hasOutput && !hasMessages);
-    
-    
-    if (isNewSession) {
-      setIsWaitingForFirstOutput(true);
-    } else {
-      setIsWaitingForFirstOutput(false);
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [activeSessionId, activeSessionStatus, activeSessionOutputLength, activeSessionMessageLength, forceResetLoadingState]);
-
-  // After the effect above, which clears the Pane left behind's error on a switch.
   const failedCommit = useFailedCommit(activeSession, setMergeError);
-
-  // Consolidated effect for loading output
-  useEffect(() => {
-    if (!activeSessionId) {
-      return;
-    }
-    let loadTimeout: NodeJS.Timeout | null = null;
-    
-    // Skip initial load if continuing conversation, but allow explicit reloads
-    if (isContinuingConversationRef.current && outputLoadState === 'idle' && !shouldReloadOutput) {
-      return;
-    }
-    
-    // Check if session has output data
-    
-    
-    // Check for stuck loading state and force reset if needed
-    if (loadingRef.current && outputLoadState === 'idle') {
-      // Stuck loading state detected - debug logging removed
-      forceResetLoadingState();
-    }
-    
-    // Determine if we need to load output
-    let shouldLoad = false;
-    let loadDelay = 0;
-    
-    if (outputLoadState === 'idle') {
-      // Always load when idle - let the backend be the source of truth
-      shouldLoad = true;
-      loadDelay = activeSessionStatus === 'initializing' ? 500 : 200;
-    } else if (shouldReloadOutput) {
-      // Explicit reload requested
-      shouldLoad = true;
-      loadDelay = 0;
-      setShouldReloadOutput(false);
-    } else if (outputLoadState === 'error' && !loadingRef.current) {
-      // Retry after error if not currently loading
-      shouldLoad = true;
-      loadDelay = 1000;
-    }
-    
-    if (shouldLoad && !loadingRef.current) {
-      if (loadDelay > 0) {
-        loadTimeout = setTimeout(() => {
-          if (!loadingRef.current) {
-            loadOutputContent(activeSessionId);
-          }
-        }, loadDelay);
-        outputLoadTimeoutRef.current = loadTimeout;
-      } else {
-        loadOutputContent(activeSessionId);
-      }
-    }
-    return () => {
-      if (loadTimeout) {
-        clearTimeout(loadTimeout);
-        if (outputLoadTimeoutRef.current === loadTimeout) {
-          outputLoadTimeoutRef.current = null;
-        }
-      }
-    };
-  }, [
-    activeSessionId,
-    activeSessionStatus,
-    activeSessionOutputLength,
-    activeSessionMessageLength,
-    outputLoadState,
-    shouldReloadOutput,
-    loadOutputContent,
-    forceResetLoadingState
-  ]);
-  
-  // Listen for output available events with aggressive throttling for performance
-  useEffect(() => {
-    let reloadDebounceTimer: NodeJS.Timeout | null = null;
-    let lastReloadTime = 0;
-    // PERFORMANCE: Adaptive reload interval based on output size
-    const getMinReloadInterval = () => {
-      const sessionState = useSessionStore.getState();
-      const currentSession = sessionState.sessions.find(session => session.id === activeSessionId);
-      const outputSize = currentSession?.output?.length ?? 0;
-      if (outputSize > 2000) return 3000; // 3 seconds for very large outputs
-      if (outputSize > 1000) return 2000; // 2 seconds for large outputs  
-      if (outputSize > 500) return 1500;  // 1.5 seconds for medium outputs
-      return 1000; // 1 second for small outputs
-    };
-    const MIN_RELOAD_INTERVAL = getMinReloadInterval();
-    
-    const handleOutputAvailable = (event: CustomEvent) => {
-      const { sessionId } = event.detail;
-      
-      // Check if this is for the active session
-      if (activeSessionId === sessionId) {
-        // Trigger reload if we're loaded or if we're continuing a conversation
-        if (outputLoadState === 'loaded' || isContinuingConversationRef.current) {
-          const now = Date.now();
-          const timeSinceLastReload = now - lastReloadTime;
-          
-          // PERFORMANCE FIX: Throttle reloads to prevent CPU overload
-          if (timeSinceLastReload < MIN_RELOAD_INTERVAL) {
-            // Schedule for later if too soon
-            if (reloadDebounceTimer) {
-              clearTimeout(reloadDebounceTimer);
-            }
-            reloadDebounceTimer = setTimeout(() => {
-              setShouldReloadOutput(true);
-              lastReloadTime = Date.now();
-              reloadDebounceTimer = null;
-            }, MIN_RELOAD_INTERVAL - timeSinceLastReload);
-          } else {
-            // Can reload immediately
-            setShouldReloadOutput(true);
-            lastReloadTime = now;
-          }
-        }
-      }
-    };
-    
-    // SAFETY: The registered DOM/custom-event source establishes this target and detail shape.
-    window.addEventListener('session-output-available', handleOutputAvailable as EventListener);
-    return () => {
-      // SAFETY: The registered DOM/custom-event source establishes this target and detail shape.
-      window.removeEventListener('session-output-available', handleOutputAvailable as EventListener);
-      if (reloadDebounceTimer) {
-        clearTimeout(reloadDebounceTimer);
-      }
-    };
-  }, [activeSessionId, outputLoadState]);
-
-
-
-  useEffect(() => {
-    if (!scriptTerminalInstance.current || !activeSessionId) return;
-    // Don't reset terminal on session change - this causes the terminal to clear
-    // scriptTerminalInstance.current.reset();
-    // Instead, just reset the tracking counter
-    lastProcessedScriptOutputLength.current = 0;
-  }, [activeSessionId]);
 
   // Performance: Memoize terminal output join operation
   const fullScriptOutputMemo = useMemo(() => {
@@ -579,33 +272,11 @@ export const useSessionView = (
     }
   }, [fullScriptOutputMemo, activeSessionId, activeSession]);
 
-  useEffect(() => {
-    // Listen for session deletion events
-    const handleSessionDeleted = (event: CustomEvent) => {
-      // The event detail contains just { id } from the backend
-      if (event.detail?.id === activeSessionId) {
-        // Force reset loading states
-        forceResetLoadingState();
-      }
-    };
-
-    // SAFETY: The registered DOM/custom-event source establishes this target and detail shape.
-    window.addEventListener('session-deleted', handleSessionDeleted as EventListener);
-
-    return () => {
-      // SAFETY: The registered DOM/custom-event source establishes this target and detail shape.
-      window.removeEventListener('session-deleted', handleSessionDeleted as EventListener);
-      // Cancel any pending operations
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-      }
-      if (outputLoadTimeoutRef.current) {
-        clearTimeout(outputLoadTimeoutRef.current);
-      }
-      scriptTerminalInstance.current?.dispose();
-      scriptTerminalInstance.current = null;
-    };
-  }, [activeSessionId, forceResetLoadingState]);
+  useEffect(() => () => {
+    scriptTerminalInstance.current?.dispose();
+    scriptTerminalInstance.current = null;
+    lastProcessedScriptOutputLength.current = 0;
+  }, [activeSessionId]);
 
   useEffect(() => {
     const handleResize = () => {
@@ -628,23 +299,6 @@ export const useSessionView = (
     
     return () => clearTimeout(timer);
   }, [themeRevision]);
-
-  useEffect(() => {
-    if (!activeSessionStatus) return;
-    if (['running', 'initializing'].includes(activeSessionStatus)) {
-      const sessionStartTime = activeSessionRunStartedAt ? new Date(activeSessionRunStartedAt).getTime() : Date.now();
-      setElapsedTime(Math.floor((Date.now() - sessionStartTime) / 1000));
-      // Use visibility-aware interval that slows down when tab is not visible
-      const cleanup = createVisibilityAwareInterval(
-        () => setElapsedTime(Math.floor((Date.now() - sessionStartTime) / 1000)),
-        5000, // 5 seconds when visible
-        30000 // 30 seconds when not visible
-      );
-      return cleanup;
-    } else {
-      setElapsedTime(0);
-    }
-  }, [activeSessionStatus, activeSessionRunStartedAt, activeSessionId]);
 
   useEffect(() => {
     if (!activeSessionId) {
@@ -681,30 +335,6 @@ export const useSessionView = (
     }
   }, [input]);
 
-  useEffect(() => {
-    if (!activeSessionStatus) return;
-    const status = activeSessionStatus;
-    const prevStatus = previousStatusRef.current;
-    
-    if (prevStatus === 'initializing' && status === 'running') {
-      // Reset the flag after status changes to running
-      if (isContinuingConversationRef.current) {
-        isContinuingConversationRef.current = false;
-      }
-    }
-    
-    // Trigger reload when status changes indicate output might be available
-    if (prevStatus && prevStatus !== status) {
-      if (prevStatus === 'stopped' && status === 'initializing') {
-        setShouldReloadOutput(true);
-      } else if (prevStatus === 'initializing' && status === 'running') {
-        setShouldReloadOutput(true);
-      }
-    }
-    
-    previousStatusRef.current = status;
-  }, [activeSessionStatus, activeSessionId]);
-  
   const isSessionBusy = activeSession?.status === 'running' || activeSession?.status === 'initializing';
   const getGitCommandDisabledReason = (command: 'commit' | 'push' | 'undo' | 'pull' | 'rebase' | 'merge'): string | null => {
     if (!activeSession) return 'No active session';
@@ -868,9 +498,6 @@ export const useSessionView = (
     modelOverride?: string
   ) => {
     if (!input.trim() || !activeSession) return;
-    
-    // Mark that we're continuing a conversation to prevent output reload
-    isContinuingConversationRef.current = true;
     
     let finalInput = ultrathink ? `${input}\nultrathink` : input;
     
@@ -1140,7 +767,7 @@ export const useSessionView = (
   const handleAbortRebaseAndUseClaude = async () => {
     if (!activeSession) return;
     setShowGitErrorDialog(false);
-    setIsLoadingOutput(true);
+    setIsAbortingRebase(true);
     try {
       const response = await API.sessions.abortRebaseAndUseClaude(activeSession.id);
       if (response.success) {
@@ -1152,7 +779,7 @@ export const useSessionView = (
     } catch (error) {
       setMergeError(error instanceof Error ? error.message : 'Failed to abort rebase and use Claude Code');
     } finally {
-      setIsLoadingOutput(false);
+      setIsAbortingRebase(false);
     }
   };
   
@@ -1410,13 +1037,6 @@ export const useSessionView = (
     }
   };
 
-  const formatElapsedTime = (seconds: number): string => {
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    const s = seconds % 60;
-    return h > 0 ? `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}` : `${m}:${s.toString().padStart(2, '0')}`;
-  };
-
   const handleStartEditName = () => {
     if (!activeSession) return;
     setEditName(activeSession.name);
@@ -1538,7 +1158,7 @@ export const useSessionView = (
     setInput,
     ultrathink,
     setUltrathink,
-    isLoadingOutput,
+    isLoadingOutput: outputLoadState === 'loading' || isAbortingRebase,
     outputLoadState,
     isMerging,
     isMergingAndArchiving,
@@ -1559,8 +1179,6 @@ export const useSessionView = (
     gitErrorDetails,
     shouldSquash,
     setShouldSquash,
-    isWaitingForFirstOutput,
-    elapsedTime,
     textareaRef,
     handleSendInput,
     handleContinueConversation,
@@ -1581,19 +1199,15 @@ export const useSessionView = (
     performSquashWithCommitMessageAndArchive,
     handleOpenIDE,
     isOpeningIDE,
-    formatElapsedTime,
     handleStartEditName,
     handleSaveEditName,
     handleCancelEditName,
     handleNameKeyDown,
-    loadOutputContent,
     formatGitOutput,
     getGitErrorTips,
-    forceResetLoadingState,
     handleClearTerminal,
     handleCompactContext,
     contextCompacted,
-    hasConversationHistory,
     compactedContext,
     // Archive confirm dialog (Ctrl+Shift+W)
     // Folder archive dialog

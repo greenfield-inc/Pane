@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3-multiple-ciphers';
 import {
-  TODO_ATTACHMENT_KINDS, TODO_STATES, TODO_WAKE_ACTIONS, todoRef,
+  OPEN_TODO_STATES, TODO_ATTACHMENT_KINDS, TODO_STATES, TODO_WAKE_ACTIONS, todoRef,
   type TodoActivity, type TodoAttachment, type TodoAttachmentKind, type TodoAttachmentSource, type TodoAuthorKind,
   type TodoDoneWhenItem, type TodoRecord, type TodoRequester, type TodoSnooze, type TodoState, type TodoWakeAction,
 } from '../../../../shared/types/todos';
@@ -337,7 +337,7 @@ export class TodoStore {
   }
 
   listOpen(): TodoRecord[] {
-    return decodeBoundary(this.db.prepare("SELECT * FROM todos WHERE state NOT IN ('done', 'dropped') ORDER BY number").all(), boundary.array(todoRowSchema)).map(toRecord);
+    return decodeBoundary(this.db.prepare(`SELECT * FROM todos WHERE state IN (${OPEN_TODO_STATES.map(state => `'${state}'`).join(', ')}) ORDER BY number`).all(), boundary.array(todoRowSchema)).map(toRecord);
   }
 
   /** Snoozed to-dos whose time is at or before `now`, oldest first (round 9: each wake check). */

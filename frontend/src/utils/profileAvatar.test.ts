@@ -3,15 +3,17 @@ import { profileAvatar, profileDisplayName } from '../../../shared/profileAvatar
 import { profileEntryName } from '../../../shared/agentProfiles';
 
 describe('profileAvatar', () => {
-  it('shows a plain Claude or Codex Session, and one from before profiles, as its agent logo', () => {
+  it('shows a plain chat agent Session, and one from before profiles, as its agent logo', () => {
     expect(profileAvatar({ profileRef: 'pane/claude' })).toEqual({ kind: 'logo', agent: 'claude' });
     expect(profileAvatar({ profileRef: 'pane/codex' })).toEqual({ kind: 'logo', agent: 'codex' });
+    expect(profileAvatar({ profileRef: 'pane/opencode' })).toEqual({ kind: 'logo', agent: 'opencode' });
+    expect(profileAvatar({ profileRef: 'pane/agy' })).toEqual({ kind: 'logo', agent: 'agy' });
     expect(profileAvatar({ agent: 'codex' })).toEqual({ kind: 'logo', agent: 'codex' });
   });
 
-  it('shows another agent by its initial', () => {
+  it('shows a non-chat agent by its initial', () => {
     expect(profileAvatar({ agent: 'cursor' })).toEqual({ kind: 'letter', text: 'C' });
-    expect(profileAvatar({ agent: 'opencode' })).toEqual({ kind: 'letter', text: 'O' });
+    expect(profileAvatar({ agent: 'pi' })).toEqual({ kind: 'letter', text: 'P' });
   });
 
   it('shows a profile as its initials on one of eight tints, the same tint every time', () => {

@@ -7,7 +7,7 @@ Canonical repo: `greenfield-inc/Pane` (`dcouple/Pane` redirects to it).
 
 - Run: `PANE_DIR=~/.pane_test pnpm dev`. Before a push: `pnpm check:fast`, plus
   any other tests your change touches.
-- Main tests: `pnpm rebuild better-sqlite3-multiple-ciphers`, then
+- For main tests, run `pnpm node:rebuild`, then
   `pnpm --filter main exec vitest run` (plain `test` is watch mode), then
   `pnpm electron:rebuild` before starting the app again.
 - Playwright: `pnpm test:ci:minimal` serves the renderer from Vite alone;
@@ -29,7 +29,7 @@ Canonical repo: `greenfield-inc/Pane` (`dcouple/Pane` redirects to it).
 - Dependencies changed: run `pnpm run generate-notices` and commit `NOTICES`.
   Don't change build targets without discussion.
 - Keep the npm and Python `runpane`, `contracts/runpane/contract.json` and the
-  Liveness Contract in `skillCacheManager.ts` aligned.
+  wait rules in the bundled `pane-orchestration` guide aligned.
 - The full terminal refresh on panel activation is load-bearing: read the
   comment above `TerminalPanel` (`frontend/src/components/panels/TerminalPanel.tsx`)
   first, and keep refits hidden behind its loading overlay (`isRefreshing`).

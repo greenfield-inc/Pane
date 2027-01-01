@@ -136,6 +136,8 @@ export const BrowserWindow = Object.assign(vi.fn(), { getAllWindows: vi.fn(() =>
 
 export const webContents = { fromId: vi.fn() };
 
+export const session = { fromPartition: vi.fn(() => ({ setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn() })) };
+
 export const WebContentsView = vi.fn();
 
 export const nativeTheme = {
@@ -151,9 +153,11 @@ export const panelManager = {
   getPanel: vi.fn(),
   getPanelsForSession: vi.fn((): ToolPanel[] => []),
   updatePanel: vi.fn(),
+  setProgress: vi.fn(),
   commitPaused: vi.fn(),
   updateCommand: vi.fn(),
   commitProgramResume: vi.fn(async () => {}),
+  forgetPanelList: vi.fn(),
   onPanelDeleted: vi.fn((_listener: (panelId: string) => void) => () => {}),
 };
 

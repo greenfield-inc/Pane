@@ -390,21 +390,96 @@ test('moves to the next visible Session tab when another client closes the one i
   await expect(selectedTab(page)).toHaveText('Tool B');
 });
 
+async function recordTerminalInput(page: Page) {
+  const writes: string[] = [];
+  await page.route('http://anim-pane.test/**/invoke', route => {
+    // SAFETY: this fixture intercepts the PWA's JSON invoke envelope for terminal:input(panelId, data).
+    const { channel, args } = route.request().postDataJSON() as { channel: string; args: string[] };
+    if (channel === 'terminal:input') writes.push(args[1]);
+    return route.fallback();
+  });
+  return writes;
+}
+
+test('the terminal ignores invalid positions and still reports desktop clicks, scrolling and typing', async ({ page }) => {
+  await openConnectedRemotePwa(page);
+  const writes = await recordTerminalInput(page);
+  const screen = page.locator('.xterm-screen:visible');
+  await expect(screen.locator('.xterm-rows')).toHaveText(/\S/);
+  await emitRemoteHostEvent(page, 'terminal:output', { panelId: 'anim-panel-0', output: '\x1b[?1000h\x1b[?1006h' });
+  await expect(page.locator('.xterm.enable-mouse-events')).toBeVisible();
+  await screen.evaluate(element => {
+    const { left, top } = element.getBoundingClientRect();
+    // After a finger lifts, xterm continues the gesture without a position.
+    element.dispatchEvent(Object.assign(new CustomEvent('-xterm-gesturechange'), { translationY: -80 }));
+    const wheel = () => new WheelEvent('wheel', { bubbles: true, clientX: left + 2, clientY: top + 2, deltaY: -100 });
+    element.dispatchEvent(Object.defineProperty(wheel(), 'clientX', { value: Infinity }));
+    element.dispatchEvent(Object.defineProperty(wheel(), 'clientY', { value: NaN }));
+    element.dispatchEvent(wheel());
+  });
+  await screen.click({ position: { x: 2, y: 2 } });
+  await page.keyboard.press('x');
+  // On keypress, 229 is the printable character å.
+  await page.locator('.xterm:visible textarea').dispatchEvent('keypress', { key: 'å', keyCode: 229, charCode: 229 });
+  await expect.poll(() => writes.join('')).toBe('\x1b[<64;1;1M\x1b[<0;1;1M\x1b[<0;1;1mxå');
+});
+
 test.describe('phone terminal', () => {
   test.use({ hasTouch: true, viewport: { width: 320, height: 568 } });
+
+  test('Android composition sends only the committed text to a Windows terminal', async ({ page }) => {
+    await openConnectedRemotePwa(page);
+    const writes = await recordTerminalInput(page);
+    const screen = page.locator('.xterm-screen:visible');
+    await expect(screen.locator('.xterm-rows')).toHaveText(/\S/);
+    await emitRemoteHostEvent(page, 'terminal:output', { panelId: 'anim-panel-0', output: '\x1b[?9001h\r\nready' });
+    await expect(screen).toContainText('ready');
+    const input = page.locator('.xterm:visible textarea');
+    await input.focus();
+    const cdp = await page.context().newCDPSession(page);
+    const key = { key: 'Unidentified', keyCode: 229 };
+    await input.dispatchEvent('keydown', key);
+    await cdp.send('Input.imeSetComposition', { text: 'hel', selectionStart: 3, selectionEnd: 3 });
+    await input.dispatchEvent('keyup', key);
+    const enter = { key: 'Enter', code: 'Enter', keyCode: 13 };
+    await input.dispatchEvent('keydown', { ...enter, isComposing: true });
+    await cdp.send('Input.insertText', { text: 'hello' });
+    await input.dispatchEvent('keyup', enter);
+    await expect.poll(() => writes.join('')).toBe('hello');
+
+    // The same keyboard can insert punctuation without a composition.
+    await input.evaluate((element: HTMLTextAreaElement, init) => {
+      element.dispatchEvent(new KeyboardEvent('keydown', init));
+      element.setRangeText('!', element.selectionStart, element.selectionEnd, 'end');
+      element.dispatchEvent(new InputEvent('input', { composed: true, data: '!', inputType: 'insertText' }));
+      element.dispatchEvent(new KeyboardEvent('keyup', init));
+    }, key);
+    await expect.poll(() => writes.join('')).toBe('hello!');
+    await input.press('Enter');
+    await expect.poll(() => writes.join('')).toBe('hello!\x1b[13;28;13;1;0;1_\x1b[13;28;13;0;0;1_');
+  });
+
+  test('the input bar keeps an IME Enter in the draft until Send', async ({ page }) => {
+    await openConnectedRemotePwa(page);
+    const writes = await recordTerminalInput(page);
+    const draft = page.getByRole('textbox', { name: 'Command or prompt' });
+    await draft.tap();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.imeSetComposition', { text: 'hel', selectionStart: 3, selectionEnd: 3 });
+    await draft.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 });
+    await cdp.send('Input.insertText', { text: 'hello' });
+    await expect(draft).toHaveValue('hello');
+    await page.getByRole('button', { name: 'Send input' }).tap();
+    await expect(draft).toHaveValue('');
+    expect(writes).toEqual(['hello', '\r']);
+  });
 
   test('shortcuts and Paste edit the draft while a control key explains itself and sends immediately', async ({ page }) => {
     await page.addInitScript(() => {
       Object.defineProperty(navigator, 'clipboard', { value: { readText: async () => ' --short' } });
     });
     await openConnectedRemotePwa(page, { shortcuts: [{ id: 'status', key: 'g', label: 'Check changes', text: 'git status' }] });
-    const writes: string[] = [];
-    await page.route('http://anim-pane.test/**/invoke', route => {
-      // SAFETY: this fixture intercepts the PWA's JSON invoke envelope for terminal:input(panelId, data).
-      const { channel, args } = route.request().postDataJSON() as { channel: string; args: string[] };
-      if (channel === 'terminal:input') writes.push(args[1]);
-      return route.fallback();
-    });
+    const writes = await recordTerminalInput(page);
 
     const draft = page.getByRole('textbox', { name: 'Command or prompt' });
     await page.getByRole('button', { name: 'Shortcuts' }).tap();

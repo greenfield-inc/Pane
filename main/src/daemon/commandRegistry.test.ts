@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { IpcMainInvokeEvent } from 'electron';
-import { PaneCommandRegistry, isRemotePaneCommand, rejectWithPaneErrorText, type PaneCommandValue } from './commandRegistry';
+import { PaneCommandRegistry, isProgrammaticPaneCommand, isRemotePaneCommand, rejectWithPaneErrorText, type PaneCommandValue } from './commandRegistry';
 import { PaneError } from '../../../shared/paneError';
 import { runpaneWaits } from '../services/agentStatus/midTurn';
 
@@ -46,6 +46,15 @@ describe('PaneCommandRegistry', () => {
     // Electron replies with error.toString(); the renderer reads the code back from it.
     expect(String(rejected)).toBe('Error [CHAT_SWITCH_FAILED]: The chat did not open. Next: Try again.');
     expect(rejected.message).toBe('The chat did not open. Next: Try again.');
+  });
+  it('requires viewer provenance for permission decisions even when the caller is omitted', async () => {
+    const registry = new PaneCommandRegistry();
+    registry.register('terminal:input', isProgrammaticPaneCommand);
+    expect(await registry.invoke('terminal:input')).toBe(false);
+    expect(await registry.invokeConnected('terminal:input', [], new AbortController().signal)).toBe(true);
+    expect(await registry.invokeRemote('terminal:input')).toBe(true);
+    expect(await registry.invokeRemote('terminal:input', [], { phone: true })).toBe(false);
+    expect(await registry.invokeRemote('terminal:input', [], { phone: true, caller: { panelId: 'agent' } })).toBe(true);
   });
   it('keeps remote provenance through async handlers without affecting concurrent local calls', async () => {
     const registry = new PaneCommandRegistry();
