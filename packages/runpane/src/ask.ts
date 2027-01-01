@@ -10,7 +10,7 @@ import { RunpaneError } from './errors';
 import { RUNPANE_CONTRACT } from './generated/contract';
 import { paneListResultSchema, repoListResultSchema } from './localControl';
 import { quote } from './handoff';
-import { windowsBatchCommand } from './secrets';
+import { childToStart } from './secrets';
 import { findMachine, runsHere, workspaceTarget } from './workspace';
 
 /**
@@ -122,19 +122,18 @@ async function runInWsl(place: Place, argv: string[], options: { cwd?: string; e
 }
 
 function runHere(argv: string[], options: RunOptions): Promise<RunResult> {
-  const env = { ...process.env, ...options.env };
   // No shell. A Windows .cmd shim runs through cmd, which can't pass every character literally,
   // so the prompt goes on stdin rather than the command line.
-  const [file, args, verbatim] = windowsBatchCommand(argv, env) ?? [argv[0], argv.slice(1), false];
+  const start = childToStart(argv, { ...process.env, ...options.env }, options.cwd);
+  if (!start) return Promise.resolve({ exitCode: null, stdout: '', stderr: `${argv[0]} is not on PATH`, timedOut: false, missing: true });
   return new Promise((resolve) => {
-    const child = spawn(file, args, {
+    const child = spawn(start.file, start.args, {
+      ...start.options,
       cwd: options.cwd,
-      env,
       stdio: 'pipe',
       // Its own process group, so a timeout stops everything the agent started.
       detached: process.platform !== 'win32',
       windowsHide: true,
-      windowsVerbatimArguments: verbatim,
     });
     let stdout = '';
     let stderr = '';

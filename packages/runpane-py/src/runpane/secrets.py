@@ -15,7 +15,7 @@ import signal
 import subprocess
 import sys
 import tempfile
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
 
 from .daemon_actions import confirm_mutation
 from .daemon_client import PaneDaemonClientError, invoke_daemon
@@ -253,15 +253,15 @@ def run_child(command: List[str], env: Mapping[str, str]) -> int:
     # this CLI, so forwarding them would deliver them twice. Without a terminal the child gets its
     # own group and every signal is forwarded once.
     own_group = not WINDOWS and not sys.stdin.isatty()
-    args = windows_batch_command(command) or command
     try:
-        child = subprocess.Popen(args, env=dict(env), start_new_session=own_group)
+        args, child_env = windows_child(command, env) if WINDOWS else (command, env)
+        child = subprocess.Popen(args, env=dict(child_env), start_new_session=own_group)
     except OSError as error:
         code = errno.errorcode.get(error.errno or 0, "unknown error")
         raise RunpaneError(
             "ERR_SECRETS_EXEC_FAILED",
             f"runpane secrets exec could not start {command[0]} ({code}). Nothing was run.",
-            "Check that the command is installed and on PATH. For a shell command, run it through a shell: `-- sh -c '...'`, or `-- cmd /c ...` on Windows.",
+            "Check that the command is installed and on PATH. For a shell command, run it through a shell: `-- sh -c '...'`, or `-- cmd /c ...` on Windows. On Windows, name a program in the current folder with its path: `-- .\\deploy.cmd`.",
         ) from None
 
     def forward(signum: int, _frame: Any) -> None:
@@ -285,26 +285,63 @@ def run_child(command: List[str], env: Mapping[str, str]) -> int:
     return status
 
 
-def windows_batch_command(command: List[str]) -> Optional[str]:
-    """On Windows, npm, pnpm and npx are .cmd shims, which only cmd.exe can run.
+def shim_runners(shim: str) -> List[str]:
+    """The programs a shim starts by a bare name: `node`, and the one an npm shim (`SET "_prog=node"`) or a
+    pnpm shim (`node  "%~dp0\\..."`) names."""
+    with open(shim, encoding="utf-8", errors="replace") as handle:
+        named = re.findall(r'^.*"_prog=([^"%\\/:]+)"|^\s*@?([^\s"%\\/:@]+)\s.*%~?dp0', handle.read(), re.IGNORECASE | re.MULTILINE)
+    return ["node", *(npm or pnpm for npm, pnpm in named)]
 
-    Finds the command the way cmd.exe does (the current directory, then PATH, with each PATHEXT
-    extension) and, for a .cmd or .bat file, returns a cmd.exe command line that passes every
-    argument literally. Keep the cmd quoting rules aligned with quoteShellWord(word, 'cmd') in
-    main/src/services/agentChat/hostCommand.ts.
+
+def windows_child(command: List[str], env: Mapping[str, str]) -> Tuple[Union[str, List[str]], Mapping[str, str]]:
+    """What to start on Windows, and its environment.
+
+    Windows looks for a bare name in the current folder before PATH, so this finds the program on PATH
+    and starts it by full path. Only full paths on PATH count: `.` and other relative entries are the
+    current folder again.
+
+    npm, pnpm and npx are .cmd shims, which only cmd.exe can run: for a .cmd or .bat file this returns a
+    cmd.exe command line that passes every argument literally. Keep the cmd quoting rules aligned with
+    quoteShellWord(word, 'cmd') in main/src/services/agentChat/hostCommand.ts.
     """
-    if not WINDOWS:
-        return None
-    found = shutil.which(command[0])
+    name = command[0]
+
+    def read(variable: str) -> str:
+        return next((value for key, value in env.items() if key.upper() == variable), "")
+
+    extensions = [extension for extension in (read("PATHEXT") or ".COM;.EXE;.BAT;.CMD").split(";") if extension]
+
+    def find(program: str, directories: List[str]) -> Optional[str]:
+        has_extension = program.upper().endswith(tuple(extension.upper() for extension in extensions))
+        names = [program] if has_extension else [program + extension for extension in extensions]
+        candidates = (os.path.abspath(os.path.join(directory, candidate)) for directory in directories for candidate in names)
+        return next((candidate for candidate in candidates if os.path.isfile(candidate)), None)
+
+    entries = [re.sub(r'^"(.*)"$', r"\1", entry.strip()) for entry in read("PATH").split(";")]
+    on_path = [entry for entry in entries if os.path.isabs(entry) and os.path.splitdrive(entry)[0]]
+    if re.search(r"[\\/:]", name):
+        found = find(name, [""])
+    else:
+        found = find(name, on_path)
+        if not found:
+            raise FileNotFoundError(errno.ENOENT, "not on PATH", name)
+        command = [found, *command[1:]]
     if not found or not found.lower().endswith((".cmd", ".bat")):
-        return None
+        return command, env
     words = [found, *command[1:]]
     if any(re.search(r'[%!"\x00-\x1f\x7f]', word) for word in words):
         raise invalid(
-            f'{command[0]} is a Windows batch file, and cmd.exe cannot pass %, !, " or control characters in its arguments literally. Nothing was run.',
+            f'{name} is a Windows batch file, and cmd.exe cannot pass %, !, " or control characters in its arguments literally. Nothing was run.',
             "Remove those characters from the arguments, or run the program the batch file starts directly.",
         )
-    return 'cmd.exe /d /s /c "' + " ".join(f'"{word}"' for word in words) + '"'
+    child_env = env
+    if any(find(runner, [""]) for runner in shim_runners(found)):
+        # This folder has a program of the shim's runner's name: cmd.exe then looks only in the full paths on
+        # PATH. Everything the shim starts inherits this, so it is used only for such a folder.
+        child_env = {key: value for key, value in env.items() if key.upper() != "PATH"}
+        child_env.update(PATH=";".join(on_path), NoDefaultCurrentDirectoryInExePath="1")
+    shell = os.path.join(read("SYSTEMROOT") or "C:\\Windows", "System32", "cmd.exe")
+    return f'"{shell}" /d /s /c "' + " ".join(f'"{word}"' for word in words) + '"', child_env
 
 
 def run_secrets_request(parsed: Any, env: Optional[Mapping[str, str]] = None) -> int:

@@ -455,7 +455,7 @@ function runWatchCli(runtime, args, paneDir, until, timeoutMs = 8_000, extraEnv 
   });
 }
 
-function runCliOnce(runtime, args, paneDir, timeoutMs = 20_000, extraEnv = {}, input = undefined) {
+function runCliOnce(runtime, args, paneDir, timeoutMs = 20_000, extraEnv = {}, input = undefined, cwd = rootDir) {
   const command = runtime === 'npm' ? process.execPath : findPython();
   const commandArgs = runtime === 'npm' ? [npmCli, ...args] : ['-m', 'runpane', ...args];
   const env = {
@@ -470,7 +470,7 @@ function runCliOnce(runtime, args, paneDir, timeoutMs = 20_000, extraEnv = {}, i
   delete env.PANE_PANEL_ID;
   Object.assign(env, extraEnv);
   return new Promise((resolve, reject) => {
-    const child = childProcess.spawn(command, commandArgs, { cwd: rootDir, env, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
+    const child = childProcess.spawn(command, commandArgs, { cwd, env, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
     if (input !== undefined) child.stdin.end(input);
     let stdout = '';
     let stderr = '';
@@ -5685,6 +5685,44 @@ async function checkSecretsParity() {
         const run = await withFakeDaemon(shimDir, (frame) => ({ result: respond(frame) }), () => runCliOnce(runtime, args, shimDir, 20_000, { [pathKey]: `${shimDir};${process.env[pathKey]}` }));
         assert.deepStrictEqual({ code: run.code, stdout: run.stdout }, { code: 0, stdout: '{"args":["plain","a b","x&y"],"key":"sk_test_canary"}' }, `${runtime} secrets exec runs a .cmd shim: ${run.stderr}`);
       }
+
+      // The command comes from PATH, never from a file of the same name in the current folder.
+      const work = path.join(shimDir, 'work');
+      const bin = path.join(work, 'node_modules', '.bin');
+      fs.mkdirSync(bin, { recursive: true });
+      fs.copyFileSync(process.execPath, path.join(shimDir, 'exe-probe.exe'));
+      fs.writeFileSync(path.join(shimDir, 'node-probe.cmd'), '@node -p "0+1"\r\n');
+      fs.writeFileSync(path.join(bin, 'project-tool.cmd'), '@echo project tool\r\n');
+      fs.writeFileSync(path.join(work, 'local-only.cmd'), '@echo current folder\r\n');
+      const secretsExec = (runtime, command) => withFakeDaemon(shimDir, (frame) => ({ result: respond(frame) }),
+        () => runCliOnce(runtime, ['secrets', 'exec', '--project', 'stripe', '--', ...command], shimDir, 20_000, { [pathKey]: `.;${shimDir};${bin};${process.env[pathKey]}` }, undefined, work));
+      const expectRuns = async (command, stdout, why) => {
+        for (const runtime of ['npm', 'pip']) {
+          const run = await secretsExec(runtime, command);
+          assert.deepStrictEqual({ code: run.code, stdout: run.stdout.trim() }, { code: 0, stdout }, `${runtime} secrets exec ${why}: ${run.stderr}`);
+        }
+      };
+      await expectRuns(['project-tool'], 'project tool', 'finds a project tool in node_modules/.bin on PATH');
+      await expectRuns(['.\\local-only'], 'current folder', 'runs a file in the current folder named by its path');
+      for (const runtime of ['npm', 'pip']) {
+        const run = await secretsExec(runtime, ['local-only']);
+        assert.deepStrictEqual({ code: run.code, stdout: run.stdout }, { code: 1, stdout: '' }, `${runtime} secrets exec does not run a file in the current folder by its bare name`);
+        assert.match(run.stderr, /could not start local-only \(ENOENT\)\. Nothing was run\./);
+      }
+      // As npm and pnpm write a shim for a package whose program is not started by node.
+      fs.writeFileSync(path.join(shimDir, 'npm-shim.cmd'), '@ECHO off\r\nSET "_prog=runner-probe"\r\n"%_prog%"  "%~dp0\\probe.js" %*\r\n');
+      fs.writeFileSync(path.join(shimDir, 'pnpm-shim.cmd'), '@SETLOCAL\r\n@IF EXIST "%~dp0\\runner-probe.exe" (\r\n  "%~dp0\\runner-probe.exe"  "%~dp0\\probe.js" %*\r\n) ELSE (\r\n  runner-probe  "%~dp0\\probe.js" %*\r\n)\r\n');
+      fs.writeFileSync(path.join(shimDir, 'runner-probe.cmd'), '@echo from PATH\r\n');
+      fs.writeFileSync(path.join(work, 'runner-probe.cmd'), '@echo current folder\r\n');
+      await expectRuns(['npm-shim'], 'from PATH', 'starts an npm shim whose runner comes from PATH');
+      await expectRuns(['pnpm-shim'], 'from PATH', 'starts a pnpm shim whose runner comes from PATH');
+      fs.writeFileSync(path.join(bin, 'build-tool.cmd'), '@call local-only\r\n');
+      await expectRuns(['build-tool'], 'current folder', 'lets a tool call the project\'s own script');
+      for (const name of ['shim-probe.cmd', 'exe-probe.cmd', 'node.cmd']) fs.writeFileSync(path.join(work, name), '@echo current folder\r\n');
+      for (const name of ['exe-probe.exe', 'cmd.exe']) fs.copyFileSync(path.join(process.env.SystemRoot, 'System32', 'whoami.exe'), path.join(work, name));
+      await expectRuns(['shim-probe'], '{"args":[],"key":"sk_test_canary"}', 'takes a .cmd from PATH');
+      await expectRuns(['exe-probe', '-p', 'path.basename(path.dirname(process.execPath))'], path.basename(shimDir), 'takes an .exe from PATH');
+      await expectRuns(['node-probe'], '1', 'starts a shim whose node comes from PATH');
     } finally {
       fs.rmSync(shimDir, { recursive: true, force: true });
     }
