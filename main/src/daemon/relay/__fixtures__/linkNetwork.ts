@@ -108,8 +108,9 @@ export function network(options: { signs?: boolean } = {}) {
     return computer;
   };
 
-  const post: PostToComputer = async (address, path, body) => {
-    const { route } = at(address);
+  const post: PostToComputer = async (computer, path, body) => {
+    const { route, info } = at(computer.address);
+    if (info.id !== computer.id) throw new Error(`${computer.name} showed a different key.`);
     // As the listener reads it: JSON off the wire.
     const request = decodeBoundary(JSON.parse(JSON.stringify(body)), boundary.jsonObject);
     const secret = String(request.secret);
@@ -180,9 +181,9 @@ export function network(options: { signs?: boolean } = {}) {
     saw(id, JSON.stringify(answer));
     return answer;
   };
-  const postFrom = (id: string): PostToComputer => async (address, path, body, label) => {
-    saw(at(address).info.id, JSON.stringify(body));
-    const answer = await post(address, path, body, label);
+  const postFrom = (id: string): PostToComputer => async (computer, path, body) => {
+    saw(at(computer.address).info.id, JSON.stringify(body));
+    const answer = await post(computer, path, body);
     saw(id, JSON.stringify(answer));
     return answer;
   };

@@ -265,7 +265,7 @@ export class ComputerLinking {
       const routes = await this.deps.routesReport();
       if (routes) offer.routes = routes;
       const request: RelayExchangeRequest = { secret: link.secret, label: self.name, known: before.map((profile) => profile.relay.computerId), computer: offer };
-      answer = await this.deps.post(relayComputerAddress(link), '/pair/exchange', request, maker);
+      answer = await this.deps.post({ id: link.computerId, address: relayComputerAddress(link), name: maker }, '/pair/exchange', request);
     } catch (error) {
       await links.dropClient(minted.clientId);
       throw new PaneError('ERR_LINK_UNREACHABLE', `Can't reach ${maker}: ${reasonOf(error)}. Nothing was linked.`, `Check that Pane is open on ${maker} with phone access on, then open the link again.`);
@@ -356,7 +356,7 @@ export class ComputerLinking {
     };
     let answer: { status: number; json: unknown };
     try {
-      answer = await this.deps.post(relayComputerAddress(link), '/pair/exchange', request, maker);
+      answer = await this.deps.post({ id: link.computerId, address: relayComputerAddress(link), name: maker }, '/pair/exchange', request);
     } catch (error) {
       throw new PaneError('ERR_LINK_UNREACHABLE', `Can't reach ${maker}: ${reasonOf(error)}. Nothing was linked.`, `Check that Pane is open on ${maker} with phone access on, then open the link again.`);
     }
@@ -390,7 +390,7 @@ export class ComputerLinking {
   private async fetchPreview(link: RelayPairingLink): Promise<FetchedPreview> {
     let answer: { status: number; json: unknown };
     try {
-      answer = await this.deps.post(relayComputerAddress(link), '/pair/preview', { secret: link.secret }, link.name);
+      answer = await this.deps.post({ id: link.computerId, address: relayComputerAddress(link), name: link.name }, '/pair/preview', { secret: link.secret });
     } catch (error) {
       throw new PaneError('ERR_LINK_UNREACHABLE', `Can't reach ${link.name}: ${reasonOf(error)}. Nothing was linked.`, `Check that Pane is open on ${link.name} with phone access on, then open the link again.`);
     }
