@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, realpathSync, statSync } from 'fs';
+import { existsSync, mkdtempSync, realpathSync, statSync } from 'fs';
 import { copyFile, mkdir, rename, rm, writeFile } from 'fs/promises';
 import os from 'os';
 import { randomUUID } from 'crypto';
@@ -403,8 +403,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     }
     // The scratch folder is found (and made) only after Electron needs the path, so the file saves
     // beside the system's temporary files first and moves when it is complete.
-    const staging = path.join(os.tmpdir(), `pane-browser-download-${randomUUID()}`);
-    mkdirSync(staging, { recursive: true });
+    const staging = mkdtempSync(path.join(os.tmpdir(), 'pane-browser-download-'));
     download.saveAs(path.join(staging, name));
     void download.finished.then(async done => {
       try {
