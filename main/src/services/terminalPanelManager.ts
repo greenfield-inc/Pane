@@ -1539,7 +1539,7 @@ export class TerminalPanelManager extends EventEmitter {
     }
 
     this.emit('initial-input-delivery', panelId);
-    this.writeToTerminal(panelId, input.endsWith('\r') ? input : `${input}\r`);
+    this.typeCommandLine(panelId, input.endsWith('\r') ? input : `${input}\r`);
   }
 
   /**
@@ -1670,11 +1670,21 @@ export class TerminalPanelManager extends EventEmitter {
     return match?.[1];
   }
 
+  /**
+   * Type Pane's own command line at a shell prompt. After a resize, Git Bash loses the next byte it reads,
+   * however much later that comes, so its line starts with a space it can lose.
+   */
+  private typeCommandLine(panelId: string, line: string): void {
+    const terminal = this.terminals.get(panelId);
+    const isGitBash = process.platform === 'win32' && !terminal?.isWSL && terminal?.shellProcessName === 'bash';
+    this.writeToTerminal(panelId, isGitBash ? ` ${line}` : line);
+  }
+
   /** Stop holding input: write `first` (the launch command), then whatever arrived while held. */
   private releaseHeldInput(terminal: TerminalProcess, first?: string): void {
     const held = terminal.heldInput ?? [];
     terminal.heldInput = undefined;
-    if (first) this.writeToTerminal(terminal.panelId, first);
+    if (first) this.typeCommandLine(terminal.panelId, first);
     if (held.length > 0) this.writeToTerminal(terminal.panelId, held.join(''));
   }
 
@@ -2310,7 +2320,7 @@ export class TerminalPanelManager extends EventEmitter {
   }
 
   async stageInitialCommand(panelId: string, initialCommand: string): Promise<void> {
-    this.writeToTerminal(panelId, (await this.resolveLaunchInShell(panelId, initialCommand)).commandToRun);
+    this.typeCommandLine(panelId, (await this.resolveLaunchInShell(panelId, initialCommand)).commandToRun);
   }
 
   /**
@@ -2364,7 +2374,7 @@ export class TerminalPanelManager extends EventEmitter {
     if (this.terminals.get(panelId) !== terminal || terminal.destroying) {
       throw new Error(`Panel ${panelId} closed before its launch command could run again`);
     }
-    this.writeToTerminal(panelId, `${this.bindRelaunch(terminal, launch, launch.commandToRun)}\r`);
+    this.typeCommandLine(panelId, `${this.bindRelaunch(terminal, launch, launch.commandToRun)}\r`);
     terminal.launchCommandWrittenAt = Date.now();
     terminal.launchedCommand = launch.commandToRun;
     this.watchRelaunch(terminal);

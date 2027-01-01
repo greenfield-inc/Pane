@@ -188,6 +188,8 @@ describe('terminal panel persistence', () => {
     vi.spyOn(processTree, 'isProcessAlive').mockReturnValue(false);
     // Launch resolution checks Claude transcripts on disk; keep the developer's ~/.claude out of it.
     vi.spyOn(claudeTranscripts, 'canReadClaudeTranscripts').mockReturnValue(false);
+    // One shell on every machine: Git Bash, a Windows default, gets its command lines with a space in front.
+    vi.spyOn(ShellDetector, 'getDefaultShell').mockReturnValue({ path: 'sh', name: 'sh', args: [] });
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-terminal-persistence-'));
     ptyHost = new FakePtyHost();
     events = [];
@@ -554,6 +556,157 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
       expect(saved?.agentLaunch).toBe('my-launcher run');
       expect(await startedOnBundledConpty('wrapper-tab-restarted', { ...saved, agentDetection: 'process' })).toBe(true);
     });
+  });
+
+  describe('command lines Pane types at a prompt after a resize', () => {
+    const REAL_GIT_BASH = path.join(process.env.PROGRAMFILES ?? 'C:\\Program Files', 'Git', 'bin', 'bash.exe');
+
+    function useShell(platform: NodeJS.Platform, shellPath: string, name: string): void {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+      vi.spyOn(ShellDetector, 'getDefaultShell').mockReturnValue({ path: shellPath, name, args: [] });
+    }
+
+    /** Real Git Bash loses the first byte it reads after a resize, however long it waits. Returns what it read. */
+    function losesByteAfterResize(handle: FakePtyHandle): () => string {
+      let read = '';
+      let resized = false;
+      vi.spyOn(handle, 'resize').mockImplementation(async () => { resized = true; });
+      vi.spyOn(handle, 'write').mockImplementation(async data => {
+        read += resized ? data.slice(1) : data;
+        resized = false;
+      });
+      return () => read;
+    }
+
+    async function initialize(panel: ToolPanel, cwd: string, wslContext?: wslUtils.WSLContext): Promise<TerminalPanelManager> {
+      databaseService.createPanel({ id: panel.id, sessionId: panel.sessionId, type: 'terminal', title: panel.title, state: panel.state });
+      panelManagerMock.getPanel.mockReturnValue(panel);
+      const manager = new TerminalPanelManager(inProcessEmulatorHost);
+      managers.push(manager);
+      await manager.initializeTerminal(panel, cwd, wslContext);
+      return manager;
+    }
+
+    async function startAtPrompt(id: string, customState: TerminalPanelState) {
+      const panel = makePanel(id);
+      panel.state.customState = customState;
+      const { manager, handle } = await startTerminal(panel);
+      const read = losesByteAfterResize(handle);
+      handle.emit('$ ');
+      await manager.resizeTerminal(panel.id, 100, 40);
+      return { panel, manager, handle, read };
+    }
+
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => { vi.clearAllTimers(); });
+
+    it('launches and relaunches the whole command in Git Bash', async () => {
+      useShell('win32', 'bash.exe', 'gitbash');
+      const { panel, manager, handle, read } = await startAtPrompt('git-bash-launch', { initialCommand: 'npm run dev' });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(read().trimStart()).toBe('npm run dev\r');
+
+      handle.emit('$ ');
+      await manager.resizeTerminal(panel.id, 120, 30);
+      await manager.relaunchInShell(panel.id);
+      expect(read().split('\r').map(line => line.trimStart())).toEqual(['npm run dev', 'npm run dev', '']);
+    });
+
+    it('stages the whole command in Git Bash', async () => {
+      useShell('win32', 'bash.exe', 'gitbash');
+      const { panel, manager, read } = await startAtPrompt('git-bash-stage', {});
+      await vi.advanceTimersByTimeAsync(500);
+      await manager.stageInitialCommand(panel.id, 'npm run dev');
+      expect(read().trimStart()).toBe('npm run dev');
+    });
+
+    it('types a plain tab\'s whole starting command in Git Bash', async () => {
+      useShell('win32', 'bash.exe', 'gitbash');
+      const { read } = await startAtPrompt('git-bash-initial-input', { initialInput: 'git status' });
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(read().trimStart()).toBe('git status\r');
+    });
+
+    it('types the whole resume line for a program\'s saved record in Git Bash', async () => {
+      useShell('win32', 'bash.exe', 'gitbash');
+      const { read } = await startAtPrompt('git-bash-program-resume', {
+        programResume: { argv: ['claude', '--resume', 'abc'], pid: 7, time: 1, user: os.userInfo().username },
+      });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(read().trimStart()).toMatch(/^sh .*pane-resume\.sh.*\r$/);
+    });
+
+    it('leaves what a person types in Git Bash as it is', async () => {
+      useShell('win32', 'bash.exe', 'gitbash');
+      const panel = makePanel('git-bash-typed');
+      const { manager, handle } = await startTerminal(panel);
+      manager.writeToTerminal(panel.id, 'l');
+      handle.emit('$ ');
+      await vi.advanceTimersByTimeAsync(500);
+      manager.writeToTerminal(panel.id, 's\r');
+      expect(handle.written).toEqual(['l', 's\r']);
+    });
+
+    it.each<[string, NodeJS.Platform, string, string]>([
+      ['PowerShell', 'win32', 'powershell.exe', 'PS C:\\> '],
+      ['PowerShell 7', 'win32', 'pwsh.exe', 'PS C:\\> '],
+      ['cmd', 'win32', 'cmd.exe', 'C:\\>'],
+      ['bash on macOS', 'darwin', '/bin/bash', '$ '],
+      ['bash on Linux', 'linux', '/bin/bash', '$ '],
+    ])('sends %s the exact command', async (_name, platform, shellPath, prompt) => {
+      useShell(platform, shellPath, path.basename(shellPath, '.exe'));
+      const panel = makePanel(`exact-${platform}-${path.basename(shellPath)}`);
+      panel.state.customState = { initialCommand: 'npm run dev' };
+      const { manager, handle } = await startTerminal(panel);
+      handle.emit(prompt);
+      await vi.advanceTimersByTimeAsync(500);
+      await manager.relaunchInShell(panel.id);
+      await manager.stageInitialCommand(panel.id, 'npm run dev');
+      expect(handle.written).toEqual(['npm run dev\r', 'npm run dev\r', 'npm run dev']);
+    });
+
+    it('sends WSL the exact command', async () => {
+      useShell('win32', 'bash.exe', 'gitbash');
+      vi.spyOn(wslUtils, 'listWSLDistributions').mockResolvedValue(['Ubuntu']);
+      const panel = makePanel('exact-wsl');
+      panel.state.customState = { initialCommand: 'npm run dev' };
+      const manager = await initialize(panel, '/home/me', { enabled: true, distribution: 'Ubuntu', linuxPath: '/home/me' });
+      const handle = ptyHost.latest();
+      handle.emit('$ ');
+      await vi.advanceTimersByTimeAsync(500);
+      await manager.relaunchInShell(panel.id);
+      expect(handle.written).toEqual(['npm run dev\r', 'npm run dev\r']);
+    });
+
+    // A tab Pane starts an agent in runs on the bundled ConPTY, any other Git Bash tab on the one built into Windows.
+    it.runIf(process.platform === 'win32' && fs.existsSync(REAL_GIT_BASH)).each<[string, TerminalPanelState]>([
+      ['a plain tab', {}],
+      ['an agent tab', { agentType: 'agy', agentDetection: 'declared', launchMode: 'wrapped' }],
+    ])('runs every launch and relaunch whole in real Git Bash, in %s', async (name, tab) => {
+      vi.useRealTimers();
+      vi.spyOn(configManager, 'getUsePtyHost').mockReturnValue(false);
+      vi.spyOn(ShellDetector, 'getDefaultShell').mockReturnValue({ path: REAL_GIT_BASH, name: 'gitbash', args: ['--noprofile', '--norc', '-i'] });
+      const panel = makePanel(`real-git-bash-${name}`);
+      // The typed line shows `$((`, so only its output reads `ran-1.`.
+      panel.state.customState = { ...tab, initialCommand: 'echo ran-$((++pane_runs)).' };
+      // Not in tempDir: Windows can't delete a folder a shell is still leaving.
+      const manager = await initialize(panel, os.tmpdir());
+      // Windows may draw the space after the prompt's `$` as a cursor move.
+      const promptAfter = (text: string) => vi.waitFor(() => {
+        const output = manager.getTerminalSnapshot(panel.id)?.scrollbackBuffer ?? '';
+        expect(output).toContain(text);
+        expect(output.slice(output.indexOf(text) + text.length)).toMatch(/\$(?: |.\[1C)/);
+      }, { timeout: 15_000, interval: 10 });
+
+      await promptAfter('');
+      await manager.resizeTerminal(panel.id, 100, 40);
+      await promptAfter('ran-1.');
+      for (let run = 2; run <= 20; run += 1) {
+        await (run % 2 ? manager.resizeTerminal(panel.id, 94, 50) : manager.resizeTerminal(panel.id, 80, 30));
+        await manager.relaunchInShell(panel.id);
+        await promptAfter(`ran-${run}.`);
+      }
+    }, 45_000);
   });
 
   it.each([
