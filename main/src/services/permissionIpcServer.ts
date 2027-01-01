@@ -15,43 +15,35 @@ export function getPermissionIpcEndpoint(
     : path.posix.join(socketDirectory, `pane-permissions-${processId}.sock`);
 }
 
+/** A folder only this user can open. With default modes the umask decides who can connect and raise permission requests. */
+function createPrivateSocketDirectory(): string {
+  const directory = getAppSubdirectory('sockets');
+  try {
+    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    // mkdir leaves the mode of a folder an earlier Pane made.
+    fs.chmodSync(directory, 0o700);
+    return directory;
+  } catch (error) {
+    console.error('[Permission IPC] Failed to prepare the socket directory, falling back to a private temp directory:', error);
+    // A new random name: with a predictable one, another user could create it first and keep this server from starting.
+    return fs.mkdtempSync(path.join(os.tmpdir(), 'pane-perm-'));
+  }
+}
+
 export class PermissionIpcServer {
   private server: net.Server | null = null;
   private clients: Map<string, net.Socket> = new Map();
-  private socketPath: string;
   private readonly usesFilesystemSocket = process.platform !== 'win32';
-
-  constructor() {
-    if (!this.usesFilesystemSocket) {
-      this.socketPath = getPermissionIpcEndpoint(process.platform, process.pid, '');
-      return;
-    }
-
-    // Use a directory without spaces for better compatibility
-    // DMG apps can write to user's home directory
-    let socketDir: string;
-    try {
-      socketDir = getAppSubdirectory('sockets');
-      
-      // Ensure the directory exists
-      if (!fs.existsSync(socketDir)) {
-        fs.mkdirSync(socketDir, { recursive: true });
-      }
-      
-      // Test write access
-      const testFile = path.join(socketDir, '.test');
-      fs.writeFileSync(testFile, 'test');
-      fs.unlinkSync(testFile);
-    } catch (error) {
-      console.error('[Permission IPC] Failed to create socket directory, falling back to system temp:', error);
-      socketDir = os.tmpdir();
-    }
-    
-    this.socketPath = getPermissionIpcEndpoint(process.platform, process.pid, socketDir);
-  }
+  private socketPath = '';
 
   start(): Promise<void> {
     return new Promise((resolve, reject) => {
+      this.socketPath = getPermissionIpcEndpoint(
+        process.platform,
+        process.pid,
+        this.usesFilesystemSocket ? createPrivateSocketDirectory() : '',
+      );
+
       // Clean up any existing socket file (skip on Windows: named pipes are not filesystem entries)
       if (this.usesFilesystemSocket && fs.existsSync(this.socketPath)) {
         fs.unlinkSync(this.socketPath);
@@ -116,8 +108,13 @@ export class PermissionIpcServer {
       });
 
       this.server.listen(this.socketPath, () => {
-        
-        resolve();
+        try {
+          if (this.usesFilesystemSocket) fs.chmodSync(this.socketPath, 0o600);
+          resolve();
+        } catch (error) {
+          this.server?.close();
+          reject(error);
+        }
       });
     });
   }
