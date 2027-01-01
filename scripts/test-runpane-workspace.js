@@ -372,7 +372,13 @@ https.request = (url, options, callback) => {
   });
   await new Promise((resolve) => linked.listen(0, '127.0.0.1', resolve));
   const held = [];
-  const silent = net.createServer((socket) => { held.push(socket); });
+  // The connections that started TLS, as runpane's do. A running Pane also asks each new local port
+  // for a web page (HEAD, in plain HTTP), to find dev servers.
+  const asked = [];
+  const silent = net.createServer((socket) => {
+    held.push(socket);
+    socket.once('data', (data) => { if (data[0] === 0x16) asked.push(socket); });
+  });
   await new Promise((resolve) => silent.listen(0, '127.0.0.1', resolve));
   const addresses = {
     laptop: `https://localhost:${linked.address().port}`,
@@ -407,7 +413,7 @@ https.request = (url, options, callback) => {
     child.on('close', (status) => resolve({ status, output, ms: Date.now() - started }));
   });
   try {
-    await check(run, requests, { held });
+    await check(run, requests, { asked });
   } finally {
     for (const socket of held) socket.destroy();
     await pane.close();
@@ -579,11 +585,11 @@ test('when a route does not answer, the next one does, within 10 seconds', posix
       relayRoute(laptop, keys.laptop),
     ])],
   });
-  await withComputer({ computers }, async (run, requests, { held }) => {
+  await withComputer({ computers }, async (run, requests, { asked }) => {
     const read = await run('workspace', 'travel-laptop', 'read', '~/notes.md');
     assert.equal(read.output, 'from the laptop\n');
     assert.ok(read.ms < 10_000, `took ${read.ms} ms`);
-    assert.equal(held.length, 1, 'the Tailscale route was tried first');
+    assert.equal(asked.length, 1, 'the Tailscale route was tried first');
     assert.deepEqual(requests, [{ authorization: 'Bearer link-token', channel: 'runpane:machine:read' }]);
   });
 });
