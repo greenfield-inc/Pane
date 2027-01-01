@@ -1,10 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { Dir, promises as fs, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getAppDirectory } from '../../utils/appDirectory';
 import type { MachineHealthSettings, ReclaimItem, StorageInventory } from '../../../../shared/types/machineHealth';
 import { CleanupEngine, type CleanupDeps } from './cleanupEngine';
+import { measureSizesHere } from './sizeWalker';
+import { recheckItem } from './storageInventory';
 
 let root: string;
 beforeEach(() => { root = mkdtempSync(path.join(tmpdir(), 'pane-cleanup-')); });
@@ -56,6 +58,28 @@ describe('CleanupEngine', () => {
     expect(existsSync(snapshot)).toBe(false);
     expect(readdirSync(path.join(root, 'pane', 'updates'))).toEqual([]);
     expect(cleanup.history()).toHaveLength(1);
+  });
+
+  it('reports no measured savings when the first free space reading failed', async () => {
+    const { cleanup } = engine([item('update-snapshot', 1, folder('old'))], {
+      freeBytes: vi.fn<CleanupDeps['freeBytes']>().mockRejectedValueOnce(new Error('timeout')).mockResolvedValue(50_000),
+    });
+    const run = await cleanup.run({ source: 'schedule', tiers: [1] });
+    expect(run.removed).toHaveLength(1);
+    expect(run.freedBytes).toBe(0);
+  });
+
+  it.each(['pin', 'process'])('keeps a folder when a %s appears during the lock wait', async change => {
+    const leftover = folder('repo/worktrees/old');
+    let locked = false;
+    const { cleanup } = engine([item('archived-pane-folder', 2, leftover, 'p1')], {
+      moveWorktree: async (_, move) => { locked = true; await move(); },
+      protectionOf: async () => locked && change === 'pin' ? 'Pinned' : null,
+      processCwds: async () => locked && change === 'process' ? [leftover] : [],
+    });
+    const run = await cleanup.run({ source: 'ui', tiers: [2], kinds: ['archived-pane-folder'] });
+    expect(run.skipped.map(entry => entry.reason)).toEqual([change === 'pin' ? 'Pinned' : 'A running process is working in this folder.']);
+    expect(readdirSync(path.dirname(leftover))).toEqual(['old']);
   });
 
   it('leaves tier 2 alone on a schedule until its automatic switch is on', async () => {
@@ -135,6 +159,68 @@ describe('CleanupEngine', () => {
     expect(run.skipped.map(entry => [path.basename(entry.path), entry.reason])).toEqual([['old', 'Pane could not check for running processes.']]);
     expect(run.removed.map(entry => path.basename(entry.path))).toEqual(['backup.bak']);
     expect(existsSync(temp)).toBe(true);
+  });
+
+  it('keeps loose agent temp when a read error hides a recent edit during cleanup', async () => {
+    const nested = folder('temp/nested');
+    const temp = path.dirname(nested);
+    const now = Date.now() + 4 * 86_400_000;
+    await fs.utimes(path.join(nested, 'data.bin'), new Date(now), new Date(now));
+    const { cleanup, settings } = engine([item('agent-temp', 2, temp)], {
+      recheck: target => recheckItem(target, {
+        now: () => now, panes: () => [], listGitWorktrees: async () => [], measure: async requests => measureSizesHere(requests),
+      }),
+    });
+    settings.autoClearAgentTemp = true;
+    const read = Dir.prototype.readSync;
+    const spy = vi.spyOn(Dir.prototype, 'readSync').mockImplementation(function (this: Dir) {
+      if (this.path === nested) throw new Error('read failed');
+      return read.call(this);
+    });
+    try {
+      const run = await cleanup.run({ source: 'schedule', tiers: [2] });
+      expect(run.skipped).toMatchObject([{ path: temp }]);
+      expect(existsSync(path.join(nested, 'data.bin'))).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('keeps scratch when the Pane resumes during the free space check', async () => {
+    const scratch = folder('pane/scratch');
+    let paused = true;
+    const { cleanup, settings } = engine([item('paused-scratch', 2, scratch, 'p1')], {
+      recheck: async () => paused ? null : 'Resumed',
+      freeBytes: async () => {
+        paused = false;
+        writeFileSync(path.join(scratch, 'draft'), 'new');
+        return 100;
+      },
+    });
+    settings.autoClearPausedScratch = true;
+    const run = await cleanup.run({ source: 'schedule', tiers: [2] });
+    expect(run.skipped).toMatchObject([{ reason: 'Resumed' }]);
+    expect(readFileSync(path.join(scratch, 'draft'), 'utf8')).toBe('new');
+  });
+
+  it('honors a pin placed while a busy scratch folder waits for retry', async () => {
+    const scratch = folder('pane/scratch');
+    let pinned = false;
+    const { cleanup, settings } = engine([item('paused-scratch', 2, scratch, 'p1')], {
+      protectionOf: async () => pinned ? 'Pinned' : null,
+    });
+    settings.autoClearPausedScratch = true;
+    const rename = vi.spyOn(fs, 'rename').mockImplementationOnce(async () => {
+      pinned = true;
+      throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+    });
+    try {
+      const run = await cleanup.run({ source: 'schedule', tiers: [2] });
+      expect(run.skipped).toMatchObject([{ reason: 'Pinned' }]);
+      expect(readdirSync(path.dirname(scratch))).toEqual(['scratch']);
+    } finally {
+      rename.mockRestore();
+    }
   });
 
   it('skips an item that changed since the inventory was taken', async () => {

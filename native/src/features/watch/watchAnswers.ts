@@ -13,6 +13,8 @@ export interface WatchAnswer {
    * each ending `::v<version>`), `text:<words>` for a dictated reply, or `open` to open the
    * question on this iPhone.
    */
+  /** The revision shown when dictation began. Older watches omit it. */
+  revision?: string;
   value: string;
 }
 
@@ -29,7 +31,7 @@ function readValue(value: string): { value: string; version?: number } {
  * The computer to send to and the command to send, or null when the tap can't be an answer: the
  * id isn't an approval's, or the value isn't one the snapshot offers.
  */
-export function commandForWatchAnswer(answer: Pick<WatchAnswer, 'question' | 'value'>): { host: string; command: NotifyRemoteCommand } | null {
+export function commandForWatchAnswer(answer: Pick<WatchAnswer, 'question' | 'value' | 'revision'>): { host: string; command: NotifyRemoteCommand } | null {
   const at = answer.question.indexOf(MARK);
   if (at <= 0) return null;
   const host = answer.question.slice(0, at);
@@ -49,7 +51,14 @@ export function commandForWatchAnswer(answer: Pick<WatchAnswer, 'question' | 'va
   }
   if (value.startsWith('text:')) {
     const text = value.slice('text:'.length).trim();
-    return text ? send({ text }) : null;
+    if (!text) return null;
+    const reply = send({ text });
+    if (answer.revision !== undefined) {
+      const revision = Number(answer.revision);
+      if (!Number.isSafeInteger(revision) || revision < 1) return null;
+      reply.command.version = revision;
+    }
+    return reply;
   }
   return null;
 }

@@ -68,6 +68,13 @@ function fixture(agent: PaneChatAgent = 'claude') {
   const sessionManager = serviceStub<SessionManager>({
     emit: vi.fn(),
     getSession: vi.fn((id: string) => sessions.get(id)),
+    paneStates: (ids: readonly string[]) => new Map(ids.flatMap(id => {
+      const pane = sessions.get(id);
+      return pane ? [[id, {
+        archived: pane.archived === true, lastViewedAt: pane.lastViewedAt, worktreePath: pane.worktreePath, paused: pane.paused,
+        hasTerminals: databaseService.getPanelTypesForSessions([id]).some(panel => panel.type === 'terminal'),
+      }] as const] : [];
+    })),
     createSessionWithId: vi.fn((id: string, name: string, worktreePath: string): Session => {
       const created = session(id, name, { worktreePath, isHidden: true });
       sessions.set(id, created);

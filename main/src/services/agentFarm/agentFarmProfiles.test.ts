@@ -83,18 +83,25 @@ describe('profileListEntries', () => {
 
 describe('Pane\'s plain profiles', () => {
   it('are pane/<agent> for each agent the contract gives an Agent Farm model', () => {
-    expect(plainProfileAgents()).toEqual(['claude', 'codex']);
+    expect(plainProfileAgents()).toEqual(['claude', 'codex', 'opencode', 'agy']);
     expect(plainProfileRef('claude')).toBe('pane/claude');
+    expect(plainProfileRef('agy')).toBe('pane/agy');
+    expect(plainProfileRef('opencode')).toBe('pane/opencode');
     expect(plainProfileRef('cursor')).toBeUndefined();
     expect(plainProfileAgent('pane/codex')).toBe('codex');
     expect(plainProfileAgent('pane/codex:fast')).toBe('codex');
+    expect(plainProfileAgent('pane/agy')).toBe('agy');
     expect(plainProfileAgent('greenfield/orchestrator')).toBeUndefined();
     expect(plainProfileAgent('pane/cursor')).toBeUndefined();
   });
 
   it('hold only the harness and the contract\'s model: no instructions, skills or subagents', () => {
     const files = panePluginFiles();
-    expect([...files.keys()].sort()).toEqual(['agents/claude.md', 'agents/codex.md', 'plugin.yaml', 'profiles/claude.yaml', 'profiles/codex.yaml']);
+    expect([...files.keys()].sort()).toEqual([
+      'agents/agy.md', 'agents/claude.md', 'agents/codex.md', 'agents/opencode.md',
+      'plugin.yaml',
+      'profiles/agy.yaml', 'profiles/claude.yaml', 'profiles/codex.yaml', 'profiles/opencode.yaml',
+    ]);
     expect(files.get('agents/codex.md')).toBe(`---\nharness: codex\nmodel:\n  name: "${configuredAgent('codex').chat?.profileModel}"\ndescription: "Codex on its own, as Pane starts a Session without a profile."\n---\n`);
   });
 });

@@ -143,7 +143,7 @@ export function RemoteAccessSettings({ controller, onOpenSubview, onOpenMachine,
       return;
     }
     if (outcome.needsPassword) setPassword({ id: machine.id, value: '' });
-    else setSelectError(outcome.error);
+    else if (!outcome.cancelled) setSelectError(outcome.error);
   };
 
   const reorder = async (computerId: string, routeIds: string[]): Promise<string | null> => {

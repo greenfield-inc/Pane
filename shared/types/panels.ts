@@ -15,6 +15,8 @@ import type { DeviceDriver } from './devices';
 export type ProjectEnvironment = 'wsl' | 'windows' | 'linux' | 'macos';
 
 export interface ToolPanel {
+  /** Current progress from the running worker. Never saved with the tab. */
+  progress?: string;
   id: string;                    // Unique panel instance ID (uuid)
   sessionId: string;             // Associated session/worktree
   type: ToolPanelType;          // 'terminal' for now
@@ -64,6 +66,8 @@ export interface TerminalAgentReport {
   questions?: NotifySubQuestion[];
   /** A blocked report's small text (`--headline`, `--subhead`, or needs_you.compact), as notify takes it. */
   compact?: NotifyCompact;
+  /** A done report's `--keep`: why what the tab still runs (a dev server, a simulator) was left running. */
+  keep?: string;
   /** A blocked report's `--act-in`: the tab of the worker's Pane the person must act in, and its title then. */
   actIn?: { panel: string; label: string };
   /** To-dos (D-408): `--todo T-14`, the to-do the report (and its question) is about. */
@@ -208,7 +212,12 @@ export function commandOf(panel: Pick<ToolPanel, 'type' | 'state'>): TerminalCom
   return (panel.state.customState as TerminalPanelState | undefined)?.command;
 }
 
+/** A running command may have no reliable executable name. */
+export type TerminalCloseCheck = { state: 'idle' | 'unknown' } | { state: 'running'; names: string[] };
+
 export interface TerminalPanelState {
+  /** Wait for this Session's first snapshot before starting the terminal. */
+  pendingSnapshotSessionId?: string;
   // Basic state (implemented in Phase 1-2)
   isInitialized?: boolean;       // Whether PTY process has been started
   cwd?: string;                  // Current working directory
@@ -471,6 +480,8 @@ export interface BrowserPageSize {
 }
 
 export interface ToolPanelMetadata {
+  /** A terminal title follows the conversation until someone names the tab. Older tabs have no marker. */
+  autoTitle?: boolean;
   createdAt: string;
   lastActiveAt: string;
   position: number;              // Tab order
@@ -562,7 +573,6 @@ export type PanelEventType =
   | 'explorer:file_changed'      // When file content changes in explorer
   // Logs panel events
   | 'process:started'            // When a script process starts
-  | 'process:output'             // When process produces output
   | 'process:ended'              // When process exits
   // Git operation events
   | 'git:operation_started'      // When a git operation begins
@@ -646,7 +656,7 @@ export const PANEL_CAPABILITIES: PanelCapabilityRegistry = {
     canAppearInWorktrees: true
   },
   logs: {
-    canEmit: ['process:started', 'process:output', 'process:ended'],
+    canEmit: ['process:started', 'process:ended'],
     canConsume: [],                  // Logs doesn't listen to other panels
     requiresProcess: true,           // Manages script processes
     singleton: true,                 // ONLY ONE logs panel per session

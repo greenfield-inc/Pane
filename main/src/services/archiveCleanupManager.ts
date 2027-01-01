@@ -10,7 +10,7 @@ import { classifyWorktree } from './worktreeTrash';
 import { stopFsmonitorDaemon } from './gitPerformanceConfig';
 import { forgetWorktree, listWorktreePaths } from './gitPlumbingCommands';
 import { detectProjectConfig } from './projectConfigDetector';
-import { archiveFs, archiveErrorCode, archivePathKey, directoryIdentity, purgeArchiveBatch, type ArchivePurgeCursor } from './archiveCleanupFilesystem';
+import { archiveFs, archiveErrorCode, archiveFailure, archivePathKey, directoryIdentity, purgeArchiveBatch, type ArchivePurgeCursor } from './archiveCleanupFilesystem';
 import { getAppSubdirectory } from '../utils/appDirectory';
 import { withArchiveRepositoryKey } from './archiveRepositoryLock';
 import { ArchiveProcessTracker, type ArchiveProcessIdentity } from './archiveProcessTracker';
@@ -112,6 +112,7 @@ export class ArchiveCleanupManager {
       job.source = await archiveFs.realpath(job.source);
       job.identity = identity;
       const classification = await classifyWorktree(job.source, job.projectPath, context.commandRunner);
+      if (classification.kind === 'unknown' && classification.cause) throw classification.cause;
       if (classification.kind !== 'linked') throw new Error(`Expected a linked worktree; found ${classification.kind}`);
       job.repository = classification.commonDirectory;
       job.gitDirectory = classification.gitDirectory;
@@ -124,7 +125,7 @@ export class ArchiveCleanupManager {
       // Restore. No teardown or filesystem mutation has begun at this point.
       if (!job.identity || !job.quarantine) throw error;
       job.status = 'failed';
-      job.error = error instanceof Error ? error.message : String(error);
+      job.error = paneErrorText(archiveFailure(error));
       job.endTime = new Date().toISOString();
     }
     return job;
@@ -282,7 +283,7 @@ export class ArchiveCleanupManager {
     this.purgeCursors.delete(job.id);
     job.status = 'failed';
     job.errorCode = archiveErrorCode(cause);
-    const reason = cause instanceof PaneError ? paneErrorText(cause) : cause instanceof Error ? cause.message : String(cause);
+    const reason = paneErrorText(archiveFailure(cause));
     const remaining = remainingFolder(job);
     job.error = (RETRYABLE_CLEANUP_CODES.has(job.errorCode ?? '') && remaining
       ? `Something still has a file open in ${remaining}, so the folder is still on disk (${reason}). Close what is using it, then choose Retry cleanup; Pane also retries when it next starts.`
@@ -329,6 +330,7 @@ export class ArchiveCleanupManager {
     const context = job.projectId ? this.sessions.getProjectContextByProjectId(job.projectId) : null;
     if (!context || context.project.path !== job.projectPath) throw new Error('Cleanup project identity changed');
     const classification = await classifyWorktree(job.source, job.projectPath, context.commandRunner);
+    if (classification.kind === 'unknown' && classification.cause) throw classification.cause;
     if (classification.kind !== 'linked' || archivePathKey(classification.gitDirectory) !== archivePathKey(job.gitDirectory)
       || archivePathKey(classification.commonDirectory) !== archivePathKey(job.repository)) throw new Error('Worktree Git identity changed');
     try {

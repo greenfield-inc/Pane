@@ -91,16 +91,16 @@
     "reason": "Deferred terminal status detection: reads each agent's terminal screen.",
     "count": 17
   },
+  "main/src/services/agents/codexInstructionLimit.ts": {
+    "reason": "Deferred terminal launch and resume: Codex's own AGENTS.md size limit, raised for Sessions.",
+    "count": 1
+  },
   "main/src/services/agents/opencodeLaunch.ts": {
     "reason": "Deferred terminal launch and resume for one agent.",
     "count": 3
   },
   "main/src/services/claudePrompts/claudePromptQuestion.ts": {
     "reason": "Deferred terminal status: wording for Claude Code's own terminal permission prompts.",
-    "count": 2
-  },
-  "main/src/services/leaderboardService.ts": {
-    "reason": "Vendor file format: parses this agent's usage logs and rate limits.",
     "count": 2
   },
   "main/src/services/orchestrationSessionManager.ts": {

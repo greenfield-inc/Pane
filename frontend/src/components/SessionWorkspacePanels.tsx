@@ -5,7 +5,8 @@ import { useTitleBarSlotStore } from '../stores/titleBarSlotStore';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, ListTodo, PanelRight, Terminal, X } from 'lucide-react';
 import { commandOf, type PanelLayoutNode, type SessionPanelLayout, type TerminalPanelState, type ToolPanel } from '../../../shared/types/panels';
-import { panelApi } from '../services/panelApi';
+import { panelApi, toolPanelRequest } from '../services/panelApi';
+import { confirmTerminalClose } from './terminalClose';
 import { isArchivedOrchestrationSession, useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { isProfilesEnabled, isTodosEnabled, useConfigStore } from '../stores/configStore';
 import { readPaneLayout, rememberPaneLayout } from '../utils/paneLayoutMemory';
@@ -56,7 +57,7 @@ import {
   sessionTodosTabId,
   reconcile,
   removePanelFromLayout,
-  showPanelInSplit,
+  activateRequestedPanel,
   splitGroup,
   subsetInsertIndex,
   updateSizes,
@@ -230,19 +231,25 @@ export function SessionWorkspacePanels({
   const keepTerminalOpen = (open: boolean) => { setTerminalOpen(open); hold(TERMINAL_OPEN_KEY, open); };
   const keepSidebarOpen = (open: boolean) => {
     if (open) openSidebar();
-    else setSidebarVisible(false);
+    else {
+      setAsideMaximized(false);
+      setSidebarVisible(false);
+    }
     hold(SIDEBAR_OPEN_KEY, open);
   };
   const keepSidebarTab = (tab: SessionInspectorTab) => { setSidebarTab(tab); hold(SIDEBAR_TAB_KEY, tab); };
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(960);
   const [asideMaximized, setAsideMaximized] = useState(false);
+  // Set while the sidebar is maximized only because it had no room beside the chat, not by the person.
+  const [maximizedForRoom, setMaximizedForRoom] = useState(false);
   const showStage = useCallback(() => setAsideMaximized(false), []);
   // Too narrow for the chat, an approval and the sidebar, the one opened last shows: asking for the
-  // sidebar closes the approval it gave way to. Set once the approval's place is known, below.
-  const closeForSidebar = useRef<(() => void) | null>(null);
+  // sidebar closes the approval it gave way to, and opens it maximized where it has no room beside
+  // the chat either. Set once the approval's place is known, below.
+  const makeRoomForSidebar = useRef<(() => void) | null>(null);
   const openSidebar = useCallback(() => {
-    closeForSidebar.current?.();
+    makeRoomForSidebar.current?.();
     setSidebarVisible(true);
   }, []);
   useEffect(() => {
@@ -507,12 +514,7 @@ export function SessionWorkspacePanels({
     const panel = store.panels[sessionId]?.find(saved => saved.id === activationRequest.panelId);
     if (!current || !panel) return;
     if (panel.id !== agentPanelId && !isStagePanel(panel, agentPanelIdsRef.current, layoutPanelIds(current))) return;
-    const focused = findGroup(current.root, current.focusedGroupId ?? '') ?? primaryGroup(current.root);
-    // A split request also moves a tab out of the conversation's group.
-    const root = activationRequest.placement === 'split'
-      ? showPanelInSplit(current.root, panel.id)
-      : addPanelToGroup(current.root, focused.id, panel.id);
-    applyLayout(activatePanelInLayout({ ...current, root }, panel.id));
+    applyLayout(activateRequestedPanel(current, activationRequest));
   }, [activationRequest, loaded, sessionId, agentPanelId, todosId, applyLayout, openSidebar, showStage]);
 
   async function toggleTool(type: 'terminal' | 'explorer') {
@@ -548,13 +550,7 @@ export function SessionWorkspacePanels({
           return;
         }
       }
-      let initialState: { customState: Pick<TerminalPanelState, 'initialCommand' | 'customResume'> } | undefined;
-      if (tool.initialCommand) {
-        const customState: Pick<TerminalPanelState, 'initialCommand' | 'customResume'> = { initialCommand: tool.initialCommand };
-        if (tool.customResume !== undefined) customState.customResume = tool.customResume;
-        initialState = { customState };
-      }
-      const panel = await panelApi.createPanel({ sessionId, type: tool.type, title: tool.title, initialState });
+      const panel = await panelApi.createPanel(toolPanelRequest(sessionId, tool.type, tool));
       usePanelStore.getState().addPanel(panel);
       const stored = usePanelStore.getState().layouts[sessionId];
       // The panel:created event may have put it in the focused group already: the placeholder takes it.
@@ -594,6 +590,7 @@ export function SessionWorkspacePanels({
 
   const closePanel = useCallback(async (panel: ToolPanel) => {
     if (panel.id === agentPanelId || panel.id === todosId) return;
+    if (panel.type === 'terminal' && !await confirmTerminalClose(panel)) return;
     // Read before the delete: its panel:deleted event can close the split first.
     const before = usePanelStore.getState().layouts[sessionId];
     try {
@@ -608,6 +605,12 @@ export function SessionWorkspacePanels({
   }, [sessionId, agentPanelId, todosId, freshLayout, applyGesture]);
 
   const approvalOpen = approval?.open ?? false;
+  // An approval opens on the stage, which a maximized sidebar covers: the sidebar gives way in the same render.
+  const [approvalWasOpen, setApprovalWasOpen] = useState(approvalOpen);
+  if (approvalWasOpen !== approvalOpen) {
+    setApprovalWasOpen(approvalOpen);
+    if (approvalOpen) setAsideMaximized(false);
+  }
   const right = rightSplit(shownLayout);
   // Decided when it opens: over the split there was, or in a split of its own that ✕ collapses.
   const [approvalMode, setApprovalMode] = useState<'over' | 'split' | null>(null);
@@ -620,15 +623,26 @@ export function SessionWorkspacePanels({
   const placement = approvalMode === 'over' && !right ? 'split' : approvalMode;
   // An approval in a split of its own comes out of the sidebar's room first, so the chat keeps its width.
   // When even the narrowest sidebar doesn't fit beside both, it waits, mounted, until the approval closes.
+  // Beside the chat alone it waits only when no column fits at all.
+  const { bounds: sidebarBounds, legacyMin: sidebarMin } = OUTER_PANEL_CONFIGS.worktreeInspector;
   const sidebarRoom = placement === 'split' ? width - APPROVAL_SPLIT_MIN_PX : width;
-  const sidebarWaits = placement === 'split' && !asideMaximized
-    && OUTER_PANEL_CONFIGS.worktreeInspector.bounds(sidebarRoom).cap < OUTER_PANEL_CONFIGS.worktreeInspector.legacyMin;
+  const sidebarWaits = !asideMaximized && sidebarBounds(sidebarRoom).cap < (placement === 'split' ? sidebarMin : 1);
   const showSidebar = sidebarVisible && !sidebarWaits;
   const filesResize = useOuterPanelResize({ config: OUTER_PANEL_CONFIGS.worktreeInspector, containerPx: sidebarRoom, enabled: showSidebar });
+  if (maximizedForRoom && sidebarBounds(width).cap > 0) {
+    setMaximizedForRoom(false);
+    setAsideMaximized(false);
+  }
   const closeApproval = approval?.onClose;
   useEffect(() => {
-    closeForSidebar.current = sidebarWaits && closeApproval ? closeApproval : null;
-  }, [sidebarWaits, closeApproval]);
+    // A hidden Session measures 0 wide, which says nothing about its room.
+    makeRoomForSidebar.current = sidebarWaits && width > 0 ? () => {
+      closeApproval?.();
+      if (sidebarBounds(width).cap > 0) return;
+      setMaximizedForRoom(true);
+      setAsideMaximized(true);
+    } : null;
+  }, [sidebarWaits, closeApproval, width, sidebarBounds]);
   const toggleSidebar = () => keepSidebarOpen(!showSidebar);
 
   const sidebarToggle = (
@@ -698,7 +712,7 @@ export function SessionWorkspacePanels({
   const asideRef = useRef<HTMLElement>(null);
   useRegionActions(asideRef, {
     toggleMaximize: () => setAsideMaximized(value => !value),
-    minimize: () => { setAsideMaximized(false); keepSidebarOpen(false); },
+    minimize: () => keepSidebarOpen(false),
   });
   const terminalRegionRef = useRef<HTMLDivElement>(null);
   useRegionActions(terminalRegionRef, { minimize: () => keepTerminalOpen(false) });

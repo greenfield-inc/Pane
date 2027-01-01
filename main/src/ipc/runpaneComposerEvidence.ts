@@ -170,7 +170,7 @@ function agyComposer(text: string): string | undefined {
  * three rows ending in pi's stats row (`0.0%/128k`) follows the closing rule.
  * The opening rule may carry the working spinner (`── ⠋ Working ───`).
  */
-function piComposer(text: string): string | undefined {
+export function piComposer(text: string): string | undefined {
   const lines = text.split(/\r?\n/u);
   const bottom = lines.map(line => /^\s*─{3,}\s*$/u.test(line)).lastIndexOf(true);
   if (bottom < 1) return undefined;

@@ -37,6 +37,15 @@ const SNAPSHOT_IDLE_WAIT_TIMEOUT_MS = 1_000;
 const VIEWER_PRUNE_INTERVAL_MS = 60_000;
 const VIEWER_STALE_AFTER_MS = 180_000;
 
+/** Longest raw text a tile keeps to recognize an unchanged screen. A screen fits; a raw history does not. */
+const MAX_REMEMBERED_TEXT_LENGTH = 16_384;
+
+interface FormattedTile {
+  rawText: string;
+  maxLines: number;
+  text: string;
+}
+
 interface AgentPanelRow {
   id: string;
   session_id: string;
@@ -141,6 +150,9 @@ export function registerMissionControlHandlers(
     }
   });
 
+  /** The last poll's tiles. Each poll replaces the map, so it never holds more than one batch. */
+  let formattedTiles = new Map<string, FormattedTile>();
+
   /**
    * Plain-text screen snapshots for a batch of panels.
    *
@@ -159,6 +171,7 @@ export function registerMissionControlHandlers(
       );
 
       const snapshots: MissionControlSnapshot[] = [];
+      const nextFormattedTiles = new Map<string, FormattedTile>();
 
       // Waiting for emulator idle is a wait, not work, so every panel waits at
       // once: one busy agent would otherwise delay every later tile in the batch
@@ -193,18 +206,25 @@ export function registerMissionControlHandlers(
         const liveSnapshot = terminalPanelManager.getTerminalSnapshot(panelId);
         // SAFETY: Panel state is written by terminalPanelManager for terminal panels; an absent value falls back to {}.
         const customState = (panel.state.customState ?? {}) as TerminalPanelState;
-        const { rawText } = selectPanelScreenText(liveSnapshot, customState, databaseService.getPanelBuffers(panelId));
-        const bounded = boundSanitizedLines(rawText, maxLines);
+        // The stored history is up to megabytes, and is shown only when there is no screen to show.
+        const storedHistory = liveSnapshot || customState.screenText ? null : databaseService.getPanelBuffers(panelId);
+        const { rawText } = selectPanelScreenText(liveSnapshot, customState, storedHistory);
+        const previous = formattedTiles.get(panelId);
+        const text = previous && previous.maxLines === maxLines && previous.rawText === rawText
+          ? previous.text
+          : boundSanitizedLines(rawText, maxLines).text;
+        if (rawText.length <= MAX_REMEMBERED_TEXT_LENGTH) nextFormattedTiles.set(panelId, { rawText, maxLines, text });
 
         snapshots.push({
           panelId,
-          text: bounded.text,
+          text,
           lastActivityAt: liveSnapshot?.lastActivityTime ?? customState.lastActivityTime ?? null,
           cols: liveSnapshot?.cols ?? customState.dimensions?.cols ?? null,
           rows: liveSnapshot?.rows ?? customState.dimensions?.rows ?? null,
         });
       }
 
+      formattedTiles = nextFormattedTiles;
       const result: MissionControlSnapshotResult = {
         snapshots,
       };

@@ -62,7 +62,7 @@ export interface MachineHealthSnapshot {
   platform: NodeJS.Platform;
   hostname: string;
   disk: {
-    level: HealthLevel;
+    level: HealthLevel | 'unavailable';
     volumes: DiskVolume[];
   };
   memory: {

@@ -83,15 +83,15 @@ function listed(rows: HealthCardRow[]): string {
 }
 
 /** The card for a low disk: how much is free. It warns and opens Resources; it never offers a cleanup. */
-export function diskCard(snapshot: MachineHealthSnapshot): CardQuestion {
+export function diskCard(snapshot: MachineHealthSnapshot, level: HealthLevel): CardQuestion {
   const volume = [...snapshot.disk.volumes].sort((a, b) => a.freeBytes - b.freeBytes)[0];
   const free = volume?.freeBytes ?? 0;
   return {
-    title: snapshot.disk.level === 'critical' ? 'Disk is almost full' : 'Disk space is low',
+    title: level === 'critical' ? 'Disk is almost full' : 'Disk space is low',
     context: `${formatBytes(free)} free. Open Resources to see what uses the disk.`,
     choices: [NOT_NOW],
     card: {
-      kind: 'disk', level: snapshot.disk.level, hostname: snapshot.hostname,
+      kind: 'disk', level, hostname: snapshot.hostname,
       freeBytes: free, totalBytes: volume?.totalBytes, rows: [],
       // An older linked Pane still offers Ask an agent on this card.
       agentPrompt: `${snapshot.hostname} has ${formatBytes(free)} of disk free. Run \`runpane machine health --json\` to see what uses it. ${agentRule}`,

@@ -15,13 +15,13 @@ struct PaneWatchApp: App {
   init() {
     // Set before anything else runs: the system may have started the app in
     // the background only to run an answer button's intent.
-    WatchAnswerRoute.sender = { question, value in
+    WatchAnswerRoute.sender = { question, value, revision in
       await MainActor.run {
         let model = PaneWatchModel.shared
         model.sending = true
         model.say(value == "open" ? "Asking your iPhone…" : "Sending your answer…", .busy, for: nil)
       }
-      let outcome = await PaneWatchDelegate.answer(question: question, value: value)
+      let outcome = await PaneWatchDelegate.answer(question: question, value: value, revision: revision)
       await MainActor.run {
         let model = PaneWatchModel.shared
         model.sending = false
@@ -83,13 +83,13 @@ final class PaneWatchModel: ObservableObject {
 
   /// Sends `value` for a question, or `open` for a Pane, exactly as the
   /// Smart Stack card's button does. Main thread only.
-  func send(_ value: String, to id: String) {
+  func send(_ value: String, to id: String, revision: Int? = nil) {
     WatchLog.note("tap: \(value.hasPrefix("text:") ? "text" : value) for \(id)")
     guard !sending else { return say("Still sending the last one…", .busy) }
     WKInterfaceDevice.current().play(.click)
     // Said here too, before the task starts: the tap must show at once.
     say(value == "open" ? "Asking your iPhone…" : "Sending your answer…", .busy, for: nil)
-    Task { await PaneAnswerIntent.run(question: id, value: value) }
+    Task { await PaneAnswerIntent.run(question: id, value: value, revision: revision) }
   }
 
   /// Checks the link to the iPhone and says what it found. Main thread only.
@@ -153,13 +153,15 @@ final class PaneWatchDelegate: NSObject, WKApplicationDelegate, WCSessionDelegat
   /// is queued: with the iPhone out of reach the answer is not sent at all,
   /// because one delivered hours later could approve something the person
   /// has since thought better of.
-  static func answer(question: String, value: String) async -> WatchAnswerOutcome {
+  static func answer(question: String, value: String, revision: Int?) async -> WatchAnswerOutcome {
     WatchLog.note("send: checking the link")
     guard await linkReady() else { return .unreachable }
     // The buttons go away with old data, but a dimmed screen may still show them.
     guard value == "open" || WatchSnapshotStore.load().canAnswer(now: Date()) else { return .outdated }
     let session = WCSession.default
-    let message: [String: Any] = ["answer": ["token": UUID().uuidString, "question": question, "value": value]]
+    var answer = ["token": UUID().uuidString, "question": question, "value": value]
+    if let revision { answer["revision"] = String(revision) }
+    let message: [String: Any] = ["answer": answer]
     WatchLog.note("send: handed to the iPhone, waiting for its reply")
     return await withCheckedContinuation { continuation in
       let once = Once(continuation)

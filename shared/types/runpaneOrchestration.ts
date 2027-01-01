@@ -1,3 +1,4 @@
+import type { ProjectDirectory } from './projectDirectory';
 import type { ProjectEnvVar } from './projectEnvVars';
 import type { NotifyChoice, NotifyCompact, NotifySubQuestion } from './notify';
 import type { PanelOpener, ProjectEnvironment, TerminalAgentReport, TerminalAgentReportState, TerminalCommand, TerminalExpectedReport, TerminalPausedMark, ToolPanelType } from './panels';
@@ -173,6 +174,7 @@ export type RunpaneWorkspaceEntryKind =
   | 'panel.unpaused'
   /** A worker report, delivered only when explicitly requested in kinds. */
   | 'agent.report'
+  | 'agent.progress'
   /**
    * A panel sent work with `--expect-report` went ready or exited without running `runpane report`.
    * Delivered only when explicitly requested in kinds.
@@ -252,6 +254,7 @@ export interface RunpaneWorkspaceEntry {
   panels?: RunpaneWorkspacePanelSummary[];
   /** The report of an `agent.report` entry; its summary is cut to 2,000 characters (the panel keeps up to 16,000). */
   report?: TerminalAgentReport;
+  progress?: string;
   /**
    * What an `agent.report.missing` entry's agent said last, up to 2,000 characters: its last reply
    * from the transcript, or else the last lines on its screen (`lastOutputSource`).
@@ -477,6 +480,7 @@ export interface RunpaneRepoSettings {
   buildScript: RunpaneRepoScriptSetting;
   runScript: RunpaneRepoScriptSetting;
   archiveScript: RunpaneRepoScriptSetting;
+  extraDirectories: ProjectDirectory[];
   /** Project environment variables: plain values in full, keychain items and Pane secrets as references only. */
   envVars: ProjectEnvVar[];
 }
@@ -496,12 +500,13 @@ export interface RunpaneRepoSettingsUpdate {
   worktreeFolder?: string | null;
   openIdeCommand?: string | null;
   systemPrompt?: string | null;
+  extraDirectories?: ProjectDirectory[];
   envVars?: RunpaneRepoEnvVarsUpdate;
 }
 
 export type RunpaneRepoSettingField = keyof RunpaneRepoSettingsUpdate;
 /** The settings stored as one nullable text column each. */
-export type RunpaneRepoTextSettingField = Exclude<RunpaneRepoSettingField, 'envVars'>;
+export type RunpaneRepoTextSettingField = Exclude<RunpaneRepoSettingField, 'envVars' | 'extraDirectories'>;
 
 export interface RunpaneRepoGetResult {
   ok: true;
@@ -1149,6 +1154,7 @@ export interface RunpanePanelSummary {
   lastActiveAt?: string;
   /** Latest `runpane report` from this panel's agent. */
   report?: TerminalAgentReport;
+  progress?: string;
   /** Set while the tab is paused; it stays stopped until `panels resume --panel` or its Pane or Session resumes. */
   paused?: TerminalPausedMark;
   /** The agent session ID Pane saved for reopening this panel; omitted when none is saved. */
@@ -1382,6 +1388,19 @@ export interface RunpanePanelOpenResult {
   placement: RunpanePanelOpenPlacement;
   active: boolean;
   reused: boolean;
+  /** Present when the opened host HTML page names local files a connected desktop won't load. */
+  warnings?: RunpanePanelOpenWarning[];
+}
+
+/**
+ * A host file page loads, on a connected desktop, only files in its own folder and the folders
+ * inside it. `OUTSIDE_PAGE_FOLDER` lists the files the page names outside it; the tab still opens.
+ */
+export interface RunpanePanelOpenWarning {
+  code: 'OUTSIDE_PAGE_FOLDER';
+  /** Host paths of the referenced files outside the page's folder. */
+  files: string[];
+  fix: string;
 }
 
 export interface RunpanePanelCloseRequest {
@@ -1493,7 +1512,7 @@ export interface RunpaneReportRequest {
   /** The panel's Pane; when given it must own `panelId`. */
   paneId?: string;
   panelId: string;
-  state: TerminalAgentReportState;
+  state: TerminalAgentReportState | 'working';
   pr?: number;
   head?: string;
   summary?: string;
@@ -1507,6 +1526,13 @@ export interface RunpaneReportRequest {
   compact?: NotifyCompact;
   /** `--state blocked` only: the panel id of the tab the person must act in (`--act-in`). */
   actIn?: string;
+  /** `--state done` only: why what the tab still runs stays up (`--keep`). Without it a tab that left something running is refused. */
+  keep?: string;
+  /**
+   * `--state done`: the reporting process's own pid, so Pane can tell the agent and the command that reports from
+   * what the agent left running. A CLI from before `--keep` sends none, and its reports are not checked.
+   */
+  callerPid?: number;
   /** To-dos (D-408): "T-14"; links a blocked question to that to-do. */
   todo?: string;
 }
@@ -1516,7 +1542,7 @@ export interface RunpaneReportResult {
   generation?: number;
   paneId: string;
   panelId: string;
-  report: TerminalAgentReport;
+  report: TerminalAgentReport | { state: 'working'; summary: string; reportedAt: string };
   /** Named Sessions the Pane is associated with, which recorded the report as activity. */
   sessionIds: string[];
   /**

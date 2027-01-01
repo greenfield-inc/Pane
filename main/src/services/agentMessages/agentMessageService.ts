@@ -1,4 +1,5 @@
 import { EventEmitter } from 'events';
+import { WORKER_REPLY_HINT } from '../../../../shared/agentMessagePresentation';
 import { PaneError } from '../../../../shared/paneError';
 import { messageRef, type AgentMessageParty, type AgentMessageRecord } from '../../../../shared/types/agentMessages';
 import { AGENT_MESSAGE_RETENTION_MS, messageRecord, type AgentMessageStore, type MessagePointer, type StoredMessage } from './agentMessageStore';
@@ -26,7 +27,7 @@ export interface AgentMessageHost {
    * Types into a tab only at a live agent's prompt (typeIntoLocalTab), and only while `wanted` holds.
    * `unconfirmed`: typed where Pane can't see what runs in the tab, and the agent wasn't seen to take it. Never typed again.
    */
-  typeIntoTab(panelId: string, text: string, wanted: () => boolean): Promise<MessageTypeResult | 'unconfirmed'>;
+  typeIntoTab(panelId: string, text: string, wanted: () => boolean, staged: boolean): Promise<MessageTypeResult | 'unconfirmed' | 'staged'>;
   log(message: string, error?: Error | string): void;
 }
 
@@ -68,6 +69,8 @@ function party(info: MessagePanelInfo): AgentMessageParty {
  */
 export class AgentMessageService extends EventEmitter {
   private readonly outbox: number[] = [];
+  /** The tab that already has this queued reply in its composer. */
+  private readonly staged = new Map<number, string>();
   private readonly resumeFailures = new Map<number, number>();
   /** The tab a reply last found `not-ready`, and since when. */
   private readonly notReady = new Map<number, { panelId: string; since: number }>();
@@ -115,7 +118,9 @@ export class AgentMessageService extends EventEmitter {
       operationId: input.operationId, requestKey, pointer: input.pointer,
     });
     if (!replayed) this.changed();
-    return { number: message.number, ref: messageRef(message.number), text: withReplyRoute(message.body, message.number, message.sender.name), pointer: message.pointer };
+    const toWorker = message.sender.orchestrator && message.sender.sessionId && message.sender.sessionId === message.receiver.sessionId && !message.receiver.orchestrator;
+    const text = withReplyRoute(message.body, message.number, message.sender.name) + (toWorker ? WORKER_REPLY_HINT : '');
+    return { number: message.number, ref: messageRef(message.number), text, pointer: message.pointer };
   }
 
   /**
@@ -280,7 +285,16 @@ export class AgentMessageService extends EventEmitter {
   private async deliver(reply: StoredMessage, panelId: string): Promise<'rerouted' | undefined> {
     const waited = this.notReady.get(reply.number);
     this.notReady.delete(reply.number);
+    const staged = this.staged.get(reply.number);
+    if (staged && staged !== panelId) {
+      this.settleUndelivered(reply, UNDELIVERED.unconfirmed, staged);
+      return undefined;
+    }
     if (await this.host.isPanelDown(panelId)) {
+      if (staged) {
+        this.settleUndelivered(reply, UNDELIVERED.unconfirmed, panelId);
+        return undefined;
+      }
       // A tab the Session left while Pane checked it isn't resumed: the reply goes to the new route.
       const before = this.store.get(reply.number);
       if (before?.state === 'queued' && this.targetOf(before) !== panelId) return 'rerouted';
@@ -302,7 +316,7 @@ export class AgentMessageService extends EventEmitter {
       this.resumeFailed(reply, why);
       return undefined;
     }
-    if (this.host.isMidTurn(panelId) || await this.host.hasUnsentText(panelId)) return undefined;
+    if (!staged && (this.host.isMidTurn(panelId) || await this.host.hasUnsentText(panelId))) return undefined;
     const current = this.store.get(reply.number);
     if (current?.state !== 'queued') return undefined;
     if (this.targetOf(current) !== panelId) return 'rerouted';
@@ -311,7 +325,12 @@ export class AgentMessageService extends EventEmitter {
       const now = this.store.get(reply.number);
       return now?.state === 'queued' && this.targetOf(now) === panelId;
     };
-    const result = await this.host.typeIntoTab(panelId, replyLine(original?.number ?? reply.number, reply.number, reply.body, reply.sender.name), wanted);
+    const text = replyLine(original?.number ?? reply.number, reply.number, reply.body, reply.sender.name);
+    const result = await this.host.typeIntoTab(panelId, text, wanted, staged !== undefined);
+    if (result === 'staged') {
+      this.staged.set(reply.number, panelId);
+      return undefined;
+    }
     if (result === 'busy') return undefined;
     if (result === 'not-ready') {
       const since = waited?.panelId === panelId ? waited.since : this.now();
@@ -374,6 +393,7 @@ export class AgentMessageService extends EventEmitter {
   }
 
   private dropFromOutbox(number: number): void {
+    this.staged.delete(number);
     const index = this.outbox.indexOf(number);
     if (index >= 0) this.outbox.splice(index, 1);
   }

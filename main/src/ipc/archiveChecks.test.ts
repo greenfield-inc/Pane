@@ -8,12 +8,14 @@ import { DatabaseService } from '../database/database';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { ArchiveCleanupManager } from '../services/archiveCleanupManager';
 import { ArchiveProgressManager } from '../services/archiveProgressManager';
-import { rememberCheckout, rememberedCheckout } from '../services/archivedCheckout';
+import { ConfigManager } from '../services/configManager';
+import * as checkout from '../services/archivedCheckout';
 import { forgetWorktree, workOnlyHere } from '../services/gitPlumbingCommands';
 import { SessionManager } from '../services/sessionManager';
 import { WorktreeManager } from '../services/worktreeManager';
 import type { AppServices } from './types';
 import { registerSessionHandlers } from './session';
+import { registerRunpaneHandlers } from './runpane';
 
 /** `sessions:delete` against real git worktrees; only the removal itself, which runs later, is left out. */
 
@@ -23,6 +25,7 @@ let worktree: string;
 let db: DatabaseService;
 let manager: SessionManager;
 let registry: PaneCommandRegistry;
+let services: AppServices;
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'protocol.file.allow=always', '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', ...args], { cwd, encoding: 'utf8' }).trim();
 /** Commits in the Pane's worktree; returns the commit. */
 const commit = (message: string) => { git(worktree, 'commit', '-q', '--allow-empty', '-m', message); return git(worktree, 'rev-parse', 'HEAD'); };
@@ -63,7 +66,7 @@ beforeEach(() => {
   registry = new PaneCommandRegistry();
   const runCommandManager = { getArchiveProcessPids: () => [], stopRunCommands: async () => undefined };
   // SAFETY: archiving a Pane with a durable cleanup reads only these services before the cleanup is queued.
-  const services = { sessionManager: manager, databaseService: db, archiveCleanupManager, worktreeManager: new WorktreeManager(), runCommandManager } as AppServices;
+  services = { sessionManager: manager, databaseService: db, archiveCleanupManager, worktreeManager: new WorktreeManager(), runCommandManager } as AppServices;
   // SAFETY: registration only needs the IPC handle boundary; the test invokes through the real registry.
   registerSessionHandlers({ handle: vi.fn() } as never, services, registry);
 });
@@ -105,6 +108,34 @@ describe('deleting an archived Pane for good', { timeout: 30_000 }, () => {
 });
 
 describe('archiving a Pane whose files look clean', { timeout: 30_000 }, () => {
+  it.each(['checkout', 'cleanup'] as const)('reports a lock during %s after a clean preview and archives on retry', async stage => {
+    services.configManager = new ConfigManager();
+    const progress = new ArchiveProgressManager();
+    services.archiveProgressManager = progress;
+    // SAFETY: Runpane handlers only need the registry for these commands.
+    registerRunpaneHandlers({} as never, services, registry);
+    const archive = (dryRun = false) => registry.invoke('runpane:panes:archive', [{ paneId: 'pane', dryRun }]);
+    expect(await archive(true)).toMatchObject({ wouldArchive: true });
+
+    const locked = path.join(worktree, '.git');
+    const cause = Object.assign(new Error('file in use'), { code: 'EBUSY', path: locked });
+    const failure = new Error('Cannot inspect worktree', { cause });
+    if (stage === 'checkout') vi.spyOn(checkout, 'rememberCheckout').mockRejectedValueOnce(failure);
+    else vi.spyOn(services.archiveCleanupManager!, 'prepare').mockRejectedValueOnce(failure);
+    await expect(archive()).rejects.toMatchObject({
+      code: 'EBUSY', message: expect.stringContaining(`Cannot inspect worktree: EBUSY: file in use (${locked})`),
+      next: expect.stringMatching(/Close programs.*runpane panes archive --pane pane --yes/),
+    });
+    expect(db.getSession('pane')?.archived).toBeFalsy();
+    expect(db.getArchiveCleanupJobs()).toEqual([]);
+
+    vi.mocked(services.archiveCleanupManager!.enqueue).mockImplementation(job => {
+      progress.addTask(job.sessionId, job.sessionName, job.worktreeName, job.projectName, async () => undefined);
+    });
+    expect(await archive()).toMatchObject({ ok: true, archived: true, worktreeCleanup: 'completed' });
+    expect(db.getSession('pane')?.archived).toBeTruthy();
+  });
+
   it.each([
     ['has changes in a submodule', () => fs.writeFileSync(path.join(submodule(), 'draft.txt'), 'draft'), 'The git submodule lib in it has uncommitted changes.'],
     ['has a commit in a submodule that is on no remote', () => { git(submodule(), 'commit', '-q', '--allow-empty', '-m', 'only here'); }, 'Pane can\'t find the latest commits of the git submodule lib in it on a remote.'],
@@ -153,8 +184,8 @@ describe('archiving a Pane whose files look clean', { timeout: 30_000 }, () => {
       },
     };
     expect(await workOnlyHere(worktree, oldGit)).toBeUndefined();
-    await rememberCheckout(repo, worktree, 'pane', oldGit);
-    expect(await rememberedCheckout(repo, 'pane', oldGit)).toEqual({ branch: 'feature', commit: git(worktree, 'rev-parse', 'HEAD') });
+    await checkout.rememberCheckout(repo, worktree, 'pane', oldGit);
+    expect(await checkout.rememberedCheckout(repo, 'pane', oldGit)).toEqual({ branch: 'feature', commit: git(worktree, 'rev-parse', 'HEAD') });
     pauseRebase(worktree);
     expect(await workOnlyHere(worktree, oldGit)).toContain('A rebase is in progress in it.');
   });

@@ -37,6 +37,8 @@ export class FakeHost implements TodoHost {
     return { sessionId: id, orchestratorPanelId: panelId, prompted: true };
   }
   session(id: string) { return this.sessions.get(id) ?? null; }
+  sessionsById(ids: readonly string[]) { return new Map(ids.flatMap(id => { const session = this.sessions.get(id); return session ? [[id, session] as const] : []; })); }
+  orchestratorAgents(ids: readonly string[]) { return new Map(ids.flatMap(id => { const agentId = this.panels.get(id)?.agentId; return agentId ? [[id, agentId] as const] : []; })); }
   panel(id: string) { return this.panels.get(id) ?? null; }
   projectName() { return 'Pane'; }
   isMidTurn(id: string) { return this.midTurn.has(id); }

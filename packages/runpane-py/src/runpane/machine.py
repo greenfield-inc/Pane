@@ -34,6 +34,22 @@ TIER_TITLES = {
 SCANNING = "Pane has not finished its first storage scan; one is running now. Run this again in a few minutes."
 
 
+def run_saved_machine(parsed: Any) -> int:
+    words = parsed.machine_args
+    name = words[0].strip() if words else ""
+    save = parsed.command == "machines save"
+    if not name or len(words) != 1:
+        raise RunpaneError("ERR_MACHINE_ARGUMENT", f"runpane {parsed.command} needs one machine.", f"Run runpane {parsed.command} --help.")
+    result = invoke_daemon("computers:save" if save else "computers:forget", [{"name": name}], pane_dir=parsed.pane_dir)
+    if parsed.json:
+        print(json.dumps({"ok": True, **{key: result[key] for key in ("id", "label", "detached") if key in result}}, indent=2, ensure_ascii=False))
+    elif save:
+        print(f"Saved {result['label']} ({result['id']}).")
+    else:
+        print(f"Forgot {result['label']} ({result['id']}). Detached Panes: {result['detached']}.")
+    return 0
+
+
 def run_machine_health(parsed: Any) -> int:
     snapshot = invoke_daemon(SNAPSHOT_CHANNEL, [], pane_dir=parsed.pane_dir)
     inventory = invoke_daemon(INVENTORY_CHANNEL, [{"refresh": False}], pane_dir=parsed.pane_dir)

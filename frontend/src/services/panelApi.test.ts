@@ -1,8 +1,20 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { panelApi } from './panelApi';
+import { panelApi, toolPanelRequest } from './panelApi';
 import type { ToolPanel } from '../../../shared/types/panels';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('keeps a saved name distinct from the identical built-in terminal preset', () => {
+  const title = 'Claude Code';
+  const command = 'claude --dangerously-skip-permissions';
+  const preset = toolPanelRequest('pane', 'terminal', { title, initialCommand: command });
+  const shortcut = toolPanelRequest('pane', 'terminal', { savedCommand: { name: title, command, resume: null } });
+  expect(preset.metadata?.autoTitle).not.toBe(false);
+  expect(shortcut).toMatchObject({
+    title: 'Claude Code', metadata: { autoTitle: false },
+    initialState: { customState: { initialCommand: 'claude --dangerously-skip-permissions', customResume: null } },
+  });
+});
 
 it('refetches delayed outgoing panel responses after a host switch', async () => {
   const outgoing: ToolPanel = {

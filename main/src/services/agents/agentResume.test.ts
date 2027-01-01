@@ -10,6 +10,17 @@ const CAPTURED_ID = '7403f755-6758-40d3-bb69-2cd356dd9bf0';
 const OPENCODE_SESSION_ID = 'ses_123ABCxyz';
 
 describe('resolveResumeId', () => {
+  it('skips Session launches that would ignore the recorded conversation', () => {
+    const state = { orchestrationSessionId: 'session', agentSessionId: CAPTURED_ID };
+    expect(resolveResumeId('codex', PANEL_ID, { ...state, initialCommand: 'codex resume --last' })).toBeUndefined();
+    expect(resolveResumeId('codex', PANEL_ID, { ...state, initialCommand: 'bash -lc codex', preserveLaunchCommand: true })).toBeUndefined();
+    expect(resolveResumeId('claude', PANEL_ID, { ...state, initialCommand: 'claude --continue' })).toBeUndefined();
+    expect(resolveResumeId('cursor', PANEL_ID, { ...state, initialCommand: 'agent --resume other' })).toBeUndefined();
+    expect(resolveResumeId('opencode', PANEL_ID, {
+      ...state, initialCommand: 'opencode', agentSessionId: 'ses_ba586d4622f44c55b6f595aec9b95fb7',
+    })).toBeUndefined();
+  });
+
   it('prefers the saved Claude ID and retains the legacy panel ID fallback', () => {
     expect(resolveResumeId('claude', PANEL_ID, {})).toBe(PANEL_ID);
     expect(resolveResumeId('claude', PANEL_ID, { agentSessionId: CAPTURED_ID })).toBe(CAPTURED_ID);

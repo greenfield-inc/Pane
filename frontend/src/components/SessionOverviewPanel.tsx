@@ -1,3 +1,5 @@
+import { remoteMemberStatus } from '../../../shared/types/orchestrationSession';
+import { showActionError } from '../stores/errorStore';
 import { useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { cachedOverview, rememberOverview, sessionViewGeneration } from '../stores/sessionViewCache';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -13,8 +15,9 @@ import type { ToolPanelType } from '../../../shared/types/panels';
 import { Button } from './ui/Button';
 import { Bone, LoadingStatus, Skeleton, SkeletonSwap } from './ui/Skeleton';
 import { Input } from './ui/Input';
+import { WorktreeDownload } from './documents/DownloadButton';
 import { SessionStatusPage } from './SessionStatusPage';
-import { openBesideChat, useSessionStatusPage } from '../hooks/useSessionStatusPage';
+import { openBesideChat, useSessionStatusPage, SESSION_STATUS_PAGE } from '../hooks/useSessionStatusPage';
 import { cn } from '../utils/cn';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { useNavigationStore } from '../stores/navigationStore';
@@ -268,6 +271,11 @@ export function SessionOverviewPanel({ record, folderSessionId, overview, error,
 
   const progress = useMemo(() => (overview ? boardProgress(sessionBoard(overview, approvals)) : null), [overview, approvals]);
 
+  const cards = overview?.panes.map(pane => (
+    <PaneOverviewCard key={`${pane.machine?.id ?? 'local'}:${pane.paneId}`} pane={pane} sessionId={record.id}
+      attachedAt={pane.machine?.stale ? overview.session.associations.find(member => member.paneId === pane.paneId && member.machine?.id === pane.machine?.id)?.attachedAt : undefined} />
+  ));
+
   const renameForm = <>
     <Input label="Name" value={name} onChange={event => setName(event.target.value)} fullWidth />
     {saveError && <p role="alert" className="text-status-error">{saveError}</p>}
@@ -289,6 +297,7 @@ export function SessionOverviewPanel({ record, folderSessionId, overview, error,
           <button type="button" aria-label="Refresh Session overview" title="Refresh" onClick={() => void onRefresh()} className={OVERVIEW_ACTION}><RefreshCw className="h-3.5 w-3.5" /></button>
           <button type="button" aria-label={editing ? 'Cancel renaming Session' : 'Rename Session'} title={editing ? 'Cancel renaming' : 'Rename Session'} onClick={() => setEditing(value => !value)} className={cn('needs-full-access', OVERVIEW_ACTION)}>{editing ? <X className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}</button>
           {statusPage && <>
+            {showPage && <WorktreeDownload sessionId={folderSessionId} filePath={SESSION_STATUS_PAGE} />}
             <button type="button" aria-label="Open as a browser tab" title="Open as a browser tab" className={OVERVIEW_ACTION}
               onClick={() => void openBesideChat(folderSessionId, statusPage).catch((cause: unknown) => console.error('[SessionOverview] Did not open the status page beside chat:', cause))}>
               <PanelRight className="h-3.5 w-3.5" />
@@ -301,7 +310,13 @@ export function SessionOverviewPanel({ record, folderSessionId, overview, error,
         </div>
       </div>
       {showPage && editing && <div className="flex-shrink-0 space-y-3 border-b border-border-primary p-3 text-xs">{renameForm}</div>}
-      {showPage ? <SessionStatusPage url={statusPage} folderSessionId={folderSessionId} /> : <div ref={bodyRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 text-xs">
+      {showPage ? <>
+        <SessionStatusPage url={statusPage} folderSessionId={folderSessionId} />
+        {!!cards?.length && <div ref={bodyRef} className="max-h-[40%] shrink-0 overflow-y-auto border-t border-border-primary px-4 py-3 text-xs">
+          <h3 className={OVERVIEW_HEADING}>Panes ({cards.length})</h3>
+          {cards}
+        </div>}
+      </> : <div ref={bodyRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 text-xs">
         {editing ? renameForm : null}
 
         {overview?.terminalReason && (
@@ -323,7 +338,7 @@ export function SessionOverviewPanel({ record, folderSessionId, overview, error,
           {overview && <SessionBoardView overview={overview} approvals={approvals} recordedDecisions={record.decisions} actions={actions}>
             {overview.panes.length > 0 && (
               <BoardFold title="Panes" hint={String(overview.panes.length)}>
-                {overview.panes.map(pane => <PaneOverviewCard key={pane.paneId} pane={pane} />)}
+                {cards}
               </BoardFold>
             )}
             <BoardFold title="Goal and activity">
@@ -442,14 +457,21 @@ const PANEL_TYPE_LABELS = {
   browser: 'Page', editor: 'File', logs: 'Logs', notes: 'Notes', dashboard: 'Dashboard', 'setup-tasks': 'Setup tasks', device: 'Device',
 } satisfies Record<ToolPanelType, string | null>;
 
-/** What a remote member's row adds after its machine's name. */
-const REMOTE_STATE_NOTES = {
-  online: '',
-  unreachable: ' · unreachable',
-  'older-pane': ' · needs a Pane update',
-} satisfies Record<NonNullable<OrchestrationSessionOverview['panes'][number]['machine']>['state'], string>;
-
-function PaneOverviewCard({ pane }: { pane: OrchestrationSessionOverview['panes'][number] }) {
+function PaneOverviewCard({ pane, sessionId, attachedAt }: { pane: OrchestrationSessionOverview['panes'][number]; sessionId: string; attachedAt?: string }) {
+  const [detaching, setDetaching] = useState(false);
+  const detach = async () => {
+    if (!pane.machine || !attachedAt) return;
+    setDetaching(true);
+    try {
+      const result = await API.orchestrationSessions.detach({ sessionId }, { paneId: pane.paneId, machineId: pane.machine.id, attachedAt });
+      if (!result.success) throw new Error(result.error || 'Session update failed');
+      await useOrchestrationSessionStore.getState().refresh();
+    } catch (error) {
+      showActionError('Could not detach the Pane', error);
+    } finally {
+      setDetaching(false);
+    }
+  };
   const setActiveSession = useSessionStore(state => state.setActiveSession);
   const navigateToSessions = useNavigationStore(state => state.navigateToSessions);
   // A Pane on another saved machine is read-only here; it opens from All machines.
@@ -465,7 +487,9 @@ function PaneOverviewCard({ pane }: { pane: OrchestrationSessionOverview['panes'
   return (
     <div className="mt-2 rounded border border-border-primary bg-surface-secondary p-2">
       <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0"><p className="truncate font-medium text-text-primary">{pane.name}</p><p className="truncate text-[10px] text-text-muted">{remote ? `On ${remote.label}${pane.branch ? ` · ${pane.branch}` : ''}` : pane.branch || 'Branch unknown'}{pane.archived ? ' · archived' : pane.missing ? ' · missing' : ''}{remote && (hostReadOnly ? ' · not shared with you' : REMOTE_STATE_NOTES[remote.state])}</p></div>
+        <div className="min-w-0"><p className="truncate font-medium text-text-primary">{pane.name}</p><p className="truncate text-[10px] text-text-muted">{remote ? `On ${remote.label}${pane.branch ? ` · ${pane.branch}` : ''}` : pane.branch || 'Branch unknown'}{pane.archived ? ' · archived' : pane.missing ? ' · missing' : ''}{remote && (hostReadOnly ? ' · not shared with you' : ` \u00b7 ${remoteMemberStatus(remote)}`)}</p></div>
+        {remote?.stale && attachedAt && !hostReadOnly && <button type="button" disabled={detaching} onClick={() => void detach()}
+          className="shrink-0 rounded px-1.5 py-0.5 text-xs text-interactive hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-interactive">Detach</button>}
         {!readOnly && <button type="button" onClick={openPane} className="flex-shrink-0 rounded px-1.5 py-0.5 text-[10px] text-interactive hover:bg-surface-hover focus:outline-none focus:ring-2 focus:ring-interactive">Open Pane</button>}
       </div>
       {pane.panels.length > 0 && <div className="-mx-1 mt-1">{pane.panels.map(panel => {
@@ -489,6 +513,7 @@ function PaneOverviewCard({ pane }: { pane: OrchestrationSessionOverview['panes'
             className="flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left text-[11px] enabled:hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive">
             <span className="flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center text-text-muted" aria-hidden="true">{panel.type && getPanelIcon(panel.type, { title: panel.title }, 'h-3.5 w-3.5')}</span>
             <span className="min-w-0 flex-1 truncate text-text-secondary">{inspector?.label ?? panel.title}</span>
+            {panel.progress && <span className="max-w-[60%] truncate text-text-secondary" title={panel.progress}>{panel.progress}</span>}
             {stateLabel && <span className={cn('flex-shrink-0', panel.state === 'blocked' ? 'text-status-error' : panel.state === 'working' ? 'text-status-warning' : 'text-text-muted')}>{stateLabel}</span>}
           </button>
         );

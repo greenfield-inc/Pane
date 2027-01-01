@@ -15,6 +15,8 @@ export interface GitIndexStatus {
   hasStaged: boolean;
   hasUntracked: boolean;
   hasConflicts: boolean;
+  /** The commit checked out; absent when git couldn't answer or the branch has none. */
+  head?: string;
 }
 
 export interface GitAheadBehind {
@@ -49,8 +51,9 @@ async function directoryExists(cwd: string, wslContext?: WSLContext | null): Pro
 }
 
 /**
- * Fast check if working directory has any changes using git plumbing commands
- * Much faster than running full `git status --porcelain`
+ * What a worktree's changes are, from one `git status`. Pane asks this for every Pane, and on Windows
+ * starting a process blocks the main process for tens of milliseconds, so one command does the work of
+ * the five plumbing commands (update-index, diff-files, diff-index, ls-files, diff) that also answer it.
  */
 export async function fastCheckWorkingDirectory(cwd: string, wslContext?: WSLContext | null): Promise<GitIndexStatus> {
   if (!await directoryExists(cwd, wslContext)) {
@@ -65,36 +68,23 @@ export async function fastCheckWorkingDirectory(cwd: string, wslContext?: WSLCon
   }
 
   try {
-    // 1. Refresh the index first so git's stat cache is warm before read-only checks.
-    try {
-      await commandExecutor.execFileAsync('git', ['update-index', '--refresh', '--ignore-submodules'], { cwd, silent: true }, wslContext);
-    } catch {
-      // Some files may have been modified, that's ok
-    }
-
-    // 2. Run the four independent read-only plumbing checks concurrently without taking optional index locks.
-    const readOnlyEnv = { GIT_OPTIONAL_LOCKS: '0' };
-    const [hasModified, hasStaged, hasUntracked, hasConflicts] = await Promise.all([
-      commandExecutor
-        .execFileAsync('git', ['diff-files', '--quiet', '--ignore-submodules'], { cwd, silent: true, env: readOnlyEnv }, wslContext)
-        .then(() => false, () => true),
-      commandExecutor
-        .execFileAsync('git', ['diff-index', '--cached', '--quiet', 'HEAD', '--ignore-submodules'], { cwd, silent: true, env: readOnlyEnv }, wslContext)
-        .then(() => false, () => true),
-      commandExecutor
-        .execFileAsync(
-          'git',
-          ['ls-files', '--others', '--exclude-standard', '--directory', '--no-empty-directory'],
-          { cwd, silent: true, env: readOnlyEnv },
-          wslContext,
-        )
-        .then(res => Boolean(res.stdout.trim())),
-      commandExecutor
-        .execFileAsync('git', ['diff', '--name-only', '--diff-filter=U'], { cwd, silent: true, env: readOnlyEnv }, wslContext)
-        .then(res => Boolean(res.stdout.trim())),
-    ]);
-
-    return { hasModified, hasStaged, hasUntracked, hasConflicts };
+    const { stdout } = await commandExecutor.execFileAsync(
+      'git', ['status', '--porcelain=v2', '-z', '--untracked-files=normal', '--ignore-submodules=all', '--no-renames', '--branch', '--no-ahead-behind'],
+      // Without the optional lock, git leaves the index alone; a write would wake the file watcher for another refresh.
+      { cwd, silent: true, env: { GIT_OPTIONAL_LOCKS: '0' } }, wslContext,
+    );
+    // Without renames, each entry is one field: "1 XY ..." changed (X staged, Y not), "u ..." conflicted, "? path" untracked.
+    const entries = stdout.split('\0');
+    const head = entries.find(entry => entry.startsWith('# branch.oid '))?.slice('# branch.oid '.length);
+    const changed = entries.filter(entry => entry.startsWith('1 '));
+    const hasConflicts = entries.some(entry => entry.startsWith('u '));
+    return {
+      hasModified: hasConflicts || changed.some(entry => entry[3] !== '.'),
+      hasStaged: hasConflicts || changed.some(entry => entry[2] !== '.'),
+      hasUntracked: entries.some(entry => entry.startsWith('? ')),
+      hasConflicts,
+      head: head === '(initial)' ? undefined : head,
+    };
   } catch {
     // If any unexpected error, return safe defaults
     return {
@@ -104,6 +94,69 @@ export async function fastCheckWorkingDirectory(cwd: string, wslContext?: WSLCon
       hasConflicts: false
     };
   }
+}
+
+/**
+ * The text of `<worktreePath>/.git/HEAD` (or of the linked worktree's `gitdir:` target) and the
+ * git folder it is in, or undefined on any read error.
+ */
+async function readGitHead(worktreePath: string): Promise<{ gitDir: string; head: string } | undefined> {
+  const dotGitPath = path.join(worktreePath, '.git');
+  let gitDir = dotGitPath;
+  try {
+    const pointer = (await fs.promises.readFile(dotGitPath, 'utf8')).trim();
+    if (!pointer.startsWith('gitdir:')) return undefined;
+    const target = pointer.slice('gitdir:'.length).trim();
+    if (!target) return undefined;
+    gitDir = path.resolve(worktreePath, target);
+  } catch (error) {
+    // SAFETY: Node filesystem errors carry the optional errno code.
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code !== 'EISDIR' && code !== 'EPERM') return undefined;
+  }
+
+  try {
+    return { gitDir, head: (await fs.promises.readFile(path.join(gitDir, 'HEAD'), 'utf8')).trim() };
+  } catch {
+    return undefined;
+  }
+}
+
+/** The checked-out branch, or undefined on a detached HEAD, reftable (`.invalid`) or a read error. */
+async function readBranchFromGitHead(worktreePath: string): Promise<string | undefined> {
+  const head = (await readGitHead(worktreePath))?.head;
+  if (!head?.startsWith('ref: refs/heads/')) return undefined;
+  const branch = head.slice('ref: refs/heads/'.length).trim();
+  return !branch || branch === '.invalid' ? undefined : branch;
+}
+
+/** The checked-out commit, or undefined when it is not in HEAD or a loose branch file (packed refs, reftable). */
+async function readCommitFromGitHead(worktreePath: string): Promise<string | undefined> {
+  const found = await readGitHead(worktreePath);
+  if (!found) return undefined;
+  let commit = found.head;
+  if (commit.startsWith('ref: refs/heads/')) {
+    // A linked worktree's branches are in the repository's git folder, which `commondir` names.
+    const commonDir = await fs.promises.readFile(path.join(found.gitDir, 'commondir'), 'utf8').then(text => text.trim(), () => '.');
+    commit = await fs.promises.readFile(path.resolve(found.gitDir, commonDir, commit.slice('ref: '.length)), 'utf8').then(text => text.trim(), () => '');
+  }
+  return /^[0-9a-f]{40,}$/.test(commit) ? commit : undefined;
+}
+
+/** The commit checked out in `cwd`, read from the worktree's git files when they name it and from git otherwise. Rejects when git can't answer. */
+export async function currentCommit(cwd: string, runner: Pick<CommandRunner, 'execFile' | 'wslContext'>): Promise<string> {
+  const known = runner.wslContext ? undefined : await readCommitFromGitHead(cwd);
+  return known ?? (await runner.execFile('git', ['rev-parse', '--verify', 'HEAD'], cwd, { silent: true })).stdout.trim();
+}
+
+/**
+ * The branch checked out in `cwd`, or '' on a detached HEAD, as `git branch --show-current` prints it.
+ * Read from the worktree's HEAD file when it names one, and from git otherwise (a detached HEAD, a
+ * folder inside a repository, WSL, reftable). Rejects when git can't answer.
+ */
+export async function currentBranch(cwd: string, runner: Pick<CommandRunner, 'execFile' | 'wslContext'>): Promise<string> {
+  const known = runner.wslContext ? undefined : await readBranchFromGitHead(cwd);
+  return known ?? (await runner.execFile('git', ['branch', '--show-current'], cwd, { silent: true })).stdout.trim();
 }
 
 /**
@@ -168,7 +221,7 @@ export async function fastGetDiffStats(cwd: string, wslContext?: WSLContext | nu
 
   try {
     // Use numstat for machine-readable output (faster to parse)
-    const result = (await commandExecutor.execFileAsync('git', ['diff', '--numstat', 'HEAD'], { cwd }, wslContext)).stdout.trim();
+    const result = (await commandExecutor.execFileAsync('git', ['diff', '--numstat', 'HEAD'], { cwd, env: { GIT_OPTIONAL_LOCKS: '0' } }, wslContext)).stdout.trim();
 
     if (!result) {
       return { additions: 0, deletions: 0, filesChanged: 0 };

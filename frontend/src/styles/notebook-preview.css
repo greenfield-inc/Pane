@@ -178,6 +178,8 @@
   display: flex;
   justify-content: flex-start;
   padding: 4px 0;
+  /* Keeps output with its own position: fixed inside its cell, not over Pane. */
+  contain: paint;
 }
 
 .nb-output-image img {
@@ -196,6 +198,7 @@
   padding: 4px 0;
   overflow-x: auto;
   color: var(--color-text-primary);
+  contain: paint;
 }
 
 .nb-output-html table {

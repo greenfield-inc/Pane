@@ -48,7 +48,7 @@ interface OrchestrationAssociation {
   panelIds: string[];
   attachedAt: string;
   /** A Pane on another saved machine, and its name there. */
-  machine?: { id: string; label: string };
+  machine?: { id: string; label: string; installId?: string; state?: 'online' | 'unreachable' | 'older-pane'; stale?: boolean };
   name?: string;
 }
 
@@ -174,6 +174,7 @@ interface OrchestrationPanelOverview {
   lastActivityAt?: string;
   missing?: boolean;
   /** This panel's latest `runpane report`. Absent from daemons that predate per-panel reports. */
+  progress?: string;
   report?: PanelReport;
 }
 
@@ -186,7 +187,7 @@ interface OrchestrationPaneOverview {
   paneId: string;
   name: string;
   /** A Pane on another saved machine: `unreachable` when it didn't answer, `older-pane` when its Pane can't send reports here. */
-  machine?: { id: string; label: string; state: 'online' | 'unreachable' | 'older-pane' };
+  machine?: { id: string; label: string; state: 'online' | 'unreachable' | 'older-pane'; stale?: boolean; reason?: string };
   worktreePath?: string;
   branch?: string;
   archived: boolean;
@@ -321,6 +322,7 @@ interface RepoSettings {
   runScript: RepoScriptSetting;
   archiveScript: RepoScriptSetting;
   /** Absent from a Pane older than project environment variables. */
+  extraDirectories?: { path: string; editable: boolean }[];
   envVars?: ProjectEnvVar[];
 }
 
@@ -671,6 +673,14 @@ interface PanelOpenResult {
   placement: 'split' | 'tab';
   active: boolean;
   reused: boolean;
+  /** `OUTSIDE_PAGE_FOLDER`: the page names local files a connected desktop won't load. */
+  warnings?: PanelOpenWarning[];
+}
+
+interface PanelOpenWarning {
+  code: string;
+  files: string[];
+  fix: string;
 }
 
 interface PanelCloseRequest {
@@ -816,6 +826,8 @@ export interface AgentReport {
   choices?: NotifyChoice[];
   /** A blocked report's several questions (`--questions`). */
   questions?: NotifySubQuestion[];
+  /** Why a done report's tab left something running (`--keep`). */
+  keep?: string;
   /** To-dos: the `--todo` reference ("T-28"). The Session's machine reads it as its own to-do. */
   todo?: string;
   /** The install id of the machine the report was made on, sent with `todo`. */
@@ -828,7 +840,7 @@ interface ReportResult {
   generation?: number;
   paneId: string;
   panelId: string;
-  report: AgentReport;
+  report: AgentReport | { state: 'working'; summary: string; reportedAt: string };
   sessionIds: string[];
   /** Watches waiting when the report was journaled; absent from older daemons. */
   liveWatchers?: number;
@@ -874,6 +886,7 @@ interface PanelSummary {
   position?: number;
   createdAt?: string;
   lastActiveAt?: string;
+  progress?: string;
   report?: AgentReport;
   paused?: PausedMark;
   /** Saved agent session ID that reopens this panel. */
@@ -1172,6 +1185,7 @@ type WorkspaceEntryKind =
   | 'panel.paused'
   | 'panel.unpaused'
   | 'agent.report'
+  | 'agent.progress'
   | 'agent.report.missing'
   | 'pane.associated'
   | 'pane.detached'
@@ -1229,6 +1243,7 @@ interface WorkspaceEntry {
   checks?: 'passed' | 'failed';
   failingChecks?: string[];
   panels?: WorkspacePanelSummary[];
+  progress?: string;
   report?: AgentReport;
   lastOutput?: string;
   lastOutputSource?: 'transcript' | 'screen';
@@ -1465,6 +1480,7 @@ const agentReportFields = {
     choices: boundary.array(reportChoiceSchema),
     why: boundary.optional(boundary.string),
   }))),
+  keep: boundary.optional(boundary.string),
   todo: boundary.optional(boundary.string),
   installId: boundary.optional(boundary.string),
   reportedAt: boundary.string,
@@ -1476,7 +1492,9 @@ const reportResultSchema: BoundarySchema<ReportResult> = boundary.object({
   generation: boundary.optional(boundary.number),
   paneId: boundary.string,
   panelId: boundary.string,
-  report: agentReportSchema,
+  report: boundary.union(agentReportSchema, boundary.object({
+    state: boundary.literal('working'), summary: boundary.string, reportedAt: boundary.string,
+  })),
   sessionIds: boundary.array(boundary.string),
   liveWatchers: boundary.optional(boundary.number),
   warnings: boundary.optional(boundary.array(boundary.string)),
@@ -1540,6 +1558,7 @@ const panelSummarySchema: BoundarySchema<PanelSummary> = boundary.object({
   position: boundary.optional(boundary.number),
   createdAt: boundary.optional(boundary.string),
   lastActiveAt: boundary.optional(boundary.string),
+  progress: boundary.optional(boundary.string),
   report: boundary.optional(agentReportSchema),
   paused: boundary.optional(pausedMarkSchema),
   resumeId: boundary.optional(boundary.string),
@@ -1589,6 +1608,7 @@ const repoSettingsSchema: BoundarySchema<RepoSettings> = boundary.object({
   buildScript: repoScriptSettingSchema,
   runScript: repoScriptSettingSchema,
   archiveScript: repoScriptSettingSchema,
+  extraDirectories: boundary.optional(boundary.array(boundary.object({ path: boundary.string, editable: boundary.boolean }))),
   envVars: boundary.optional(boundary.array(boundary.union(
     boundary.object({ key: boundary.string, source: boundary.literal('plain'), value: boundary.string }),
     boundary.object({ key: boundary.string, source: boundary.literal('keychain'), service: boundary.string, account: boundary.string }),
@@ -1640,7 +1660,13 @@ const orchestrationAssociationSchema: BoundarySchema<OrchestrationAssociation> =
   paneId: boundary.nonEmptyString,
   panelIds: boundary.array(boundary.nonEmptyString),
   attachedAt: boundary.nonEmptyString,
-  machine: boundary.optional(boundary.object({ id: boundary.nonEmptyString, label: boundary.nonEmptyString })),
+  machine: boundary.optional(boundary.object({
+    id: boundary.nonEmptyString,
+    label: boundary.nonEmptyString,
+    installId: boundary.optional(boundary.string),
+    state: boundary.optional(boundary.enumeration('online', 'unreachable', 'older-pane')),
+    stale: boundary.optional(boundary.boolean),
+  })),
   name: boundary.optional(boundary.nonEmptyString),
 });
 const orchestrationActivitySchema: BoundarySchema<OrchestrationActivity> = boundary.object({
@@ -1742,6 +1768,7 @@ const orchestrationPanelOverviewSchema = boundary.object({
   initialized: boundary.boolean,
   lastActivityAt: boundary.optional(boundary.nonEmptyString),
   missing: boundary.optional(boundary.boolean),
+  progress: boundary.optional(boundary.string),
   report: boundary.optional(boundary.object({ ...agentReportFields, data: boundary.optional(boundary.jsonObject) })),
 });
 const orchestrationPaneOverviewSchema: BoundarySchema<OrchestrationPaneOverview> = boundary.object({
@@ -1768,6 +1795,8 @@ const orchestrationPaneOverviewSchema: BoundarySchema<OrchestrationPaneOverview>
     id: boundary.nonEmptyString,
     label: boundary.nonEmptyString,
     state: boundary.enumeration('online', 'unreachable', 'older-pane'),
+    stale: boundary.optional(boundary.boolean),
+    reason: boundary.optional(boundary.string),
   })),
 });
 const lockOwnerSchema: BoundarySchema<LockOwner> = boundary.object({
@@ -2101,6 +2130,11 @@ const panelOpenResultSchema: BoundarySchema<PanelOpenResult> = boundary.object({
   placement: boundary.enumeration('split', 'tab'),
   active: boundary.boolean,
   reused: boundary.boolean,
+  warnings: boundary.optional(boundary.array(boundary.object({
+    code: boundary.string,
+    files: boundary.array(boundary.string),
+    fix: boundary.string,
+  }))),
 });
 const panelCloseResultSchema: BoundarySchema<PanelCloseResult> = boundary.object({
   ok: boundary.boolean,
@@ -2338,6 +2372,7 @@ const workspaceEntryKindSchema = boundary.enumeration(
   'github.unavailable',
   'github.recovered',
   'agent.report',
+  'agent.progress',
   'agent.report.missing',
 );
 const agentStateSchema = boundary.enumeration('blocked', 'working', 'idle', 'unknown');
@@ -2380,6 +2415,7 @@ const workspaceEntrySchema: BoundarySchema<WorkspaceEntry> = boundary.object({
   base: boundary.optional(boundary.object({ from: boundary.string, to: boundary.string })),
   checks: boundary.optional(boundary.enumeration('passed', 'failed')),
   failingChecks: boundary.optional(boundary.array(boundary.string)),
+  progress: boundary.optional(boundary.string),
   report: boundary.optional(agentReportSchema),
   panels: boundary.optional(boundary.array(workspacePanelSummarySchema)),
   lastOutput: boundary.optional(boundary.string),
@@ -2516,6 +2552,7 @@ const REPO_SETTINGS = [
   { key: 'archiveScript', flag: '--archive-script', value: (parsed: ParsedArgs) => parsed.archiveScript },
   { key: 'worktreeFolder', flag: '--worktree-folder', value: (parsed: ParsedArgs) => parsed.worktreeFolder },
   { key: 'openIdeCommand', flag: '--open-ide-command', value: (parsed: ParsedArgs) => parsed.openIdeCommand },
+  { key: 'extraDirectories', flag: '--extra-directories', value: (parsed: ParsedArgs) => parsed.extraDirectories },
   { key: 'systemPrompt', flag: '--system-prompt', value: (parsed: ParsedArgs) => parsed.systemPrompt },
 ] as const;
 const CLEARABLE_REPO_SETTINGS = REPO_SETTINGS.filter((setting) => setting.key !== 'name').map((setting) => setting.flag.slice(2));
@@ -2585,7 +2622,13 @@ function buildRepoSettingsUpdate(parsed: ParsedArgs): RepoSettingsUpdate {
     if (value !== undefined && clear) {
       throw invalidRepoSettings(`runpane repos update both sets and clears ${setting.flag.slice(2)}; pass one.`);
     }
-    if (value !== undefined) settings[setting.key] = value;
+    if (value !== undefined && setting.key === 'extraDirectories') {
+      try {
+        settings.extraDirectories = decodeBoundary(JSON.parse(value), boundary.array(boundary.json));
+      } catch {
+        throw invalidRepoSettings('--extra-directories must be a JSON array of folders.');
+      }
+    } else if (value !== undefined) settings[setting.key] = value;
     if (clear) settings[setting.key] = null;
   }
   applyEnvVarFlags(parsed, settings);
@@ -2640,6 +2683,9 @@ function printRepoSettings(repo: RepoSummary, settings: RepoSettings): void {
       : `from ${effective.source}`;
     const command = effective.command.includes('\n') ? `\n    ${effective.command.split('\n').join('\n    ')}` : ` ${effective.command}`;
     console.log(`${label} (${from}):${command}`);
+  }
+  for (const folder of settings.extraDirectories ?? []) {
+    console.log('Extra folder (' + (folder.editable ? 'editable' : 'read-only') + '): ' + folder.path);
   }
   if (settings.envVars === undefined) return;
   console.log(`Environment variables:${settings.envVars.length === 0 ? ' none' : ''}`);
@@ -2825,11 +2871,11 @@ export async function runSessionsOverview(parsed: ParsedArgs): Promise<number> {
   }
   console.log(`${result.session.name}: ${result.status}`);
   for (const pane of result.panes) {
-    const details = pane.machine?.state === 'unreachable' ? 'unreachable'
+    const details = pane.machine?.state === 'unreachable' ? `unreachable${pane.machine.stale ? ' (stale)' : ''}${pane.machine.reason ? `: ${pane.machine.reason}` : ''}`
       : pane.machine?.state === 'older-pane' ? `older Pane on ${pane.machine.label}: update it there for its reports to reach this Session`
         : pane.missing ? 'missing' : pane.archived ? 'archived' : pane.panels.map(panel => `${panel.title}=${panel.type === undefined || panel.type === 'terminal' ? panel.state : panel.type}`).join(', ') || 'no panels';
     console.log(`  ${pane.name}${pane.machine ? ` (${pane.machine.label})` : ''}: ${details}`);
-    if (pane.panels.some(panel => panel.report)) {
+    if (pane.panels.some(panel => panel.progress || panel.report)) {
       for (const panel of pane.panels) console.log(`    ${describePanelOverview(panel)}`);
     } else if (pane.report) {
       console.log(`    report ${describeReport(pane.report)} (panel ${pane.report.panelId}, ${pane.report.reportedAt})`);
@@ -2844,6 +2890,7 @@ export async function runSessionsOverview(parsed: ParsedArgs): Promise<number> {
 /** `Reviewer (panel <id>): idle, report ready pr#747 fc5dce9 at <reportedAt>`; a panel without a report shows only its state. */
 function describePanelOverview(panel: OrchestrationPanelOverview): string {
   const line = `${panel.title} (panel ${panel.panelId}): ${panel.state}`;
+  if (panel.progress) return `${line}, progress: ${panel.progress}`;
   return panel.report ? `${line}, report ${describeReport(panel.report)} at ${panel.report.reportedAt}` : line;
 }
 
@@ -3600,8 +3647,16 @@ export async function runPanelsOpen(parsed: ParsedArgs): Promise<number> {
     const target = result.url ?? result.filePath ?? result.title;
     console.log(`${result.reused ? 'Reused' : 'Opened'} ${result.type} panel ${result.panelId} in pane ${result.paneId} (${result.placement}): ${target}`);
   }
+  for (const line of panelOpenWarningLines(result.warnings)) console.error(line);
 
   return 0;
+}
+
+/** A readable stderr line for each warning `panels open` returns. */
+function panelOpenWarningLines(warnings: readonly PanelOpenWarning[] | undefined): string[] {
+  return (warnings ?? []).map(warning => warning.code === 'OUTSIDE_PAGE_FOLDER'
+    ? `Warning: the page references ${warning.files.length === 1 ? 'a file' : `${warning.files.length} files`} outside its folder, which won't load on a connected desktop: ${warning.files.join(', ')}. Fix: ${warning.fix}.`
+    : `Warning: ${warning.code}: ${warning.files.join(', ')}. Fix: ${warning.fix}.`);
 }
 
 export async function runPanelsClose(parsed: ParsedArgs): Promise<number> {
@@ -3941,6 +3996,9 @@ export async function runReport(parsed: ParsedArgs, env: NodeJS.ProcessEnv = pro
     summaryPath,
     question: parsed.question,
     ...options,
+    keep: parsed.reportKeep,
+    // A done report is checked for what its tab still runs: the pid tells Pane which processes are this command's.
+    callerPid: parsed.reportState === 'done' ? process.pid : undefined,
     todo: parsed.todo,
   }], reportResultSchema, {
     paneDir: parsed.paneDir,
@@ -3962,6 +4020,7 @@ function describeReportDelivery(result: ReportResult): string[] {
   const sessions = result.sessionIds.length > 0 ? ` Recorded on Session ${result.sessionIds.join(', ')}.` : '';
   const watchers = result.liveWatchers ?? 0;
   const delivered = watchers > 0 ? ` Delivered to ${watchers} waiting watcher${watchers === 1 ? '' : 's'}.` : '';
+  if (result.report.state === 'working') return [`Progress for panel ${result.panelId}: ${result.report.summary}`];
   const lines = [`Reported ${describeReport(result.report)} for panel ${result.panelId}.${sessions}${delivered}`];
   // The blocked question's card check: posted anyway, but worth fixing next time.
   const warnings = (result.warnings ?? []).map(warning => `Warning: ${warning}`);
@@ -5180,6 +5239,7 @@ function workspaceLabel(kind: WorkspaceEntryKind): string {
     'pr.stopped': 'PR.STOPPED',
     'github.unavailable': 'GITHUB.UNAVAILABLE',
     'github.recovered': 'GITHUB.RECOVERED',
+    'agent.progress': 'PROGRESS',
     'agent.report': 'REPORT',
     'agent.report.missing': 'MISSING REPORT',
   } satisfies Record<WorkspaceEntryKind, string>;

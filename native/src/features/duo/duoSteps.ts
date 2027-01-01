@@ -88,6 +88,9 @@ export const BACK = {
   approval: { label: 'Back to the approval', ios: 'chevron.left', android: 'arrow_back' },
 } as const;
 
+/** Full screen's button; the way back from it is `BACK.split`. */
+export const FULL = { label: 'Full screen', ios: 'arrow.up.left.and.arrow.down.right', android: 'open_in_full' } as const;
+
 export function backTarget(state: DuoState): BackTarget {
   if (state.pair) return 'close-file';
   const last = state.history.at(-1);

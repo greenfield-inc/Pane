@@ -25,6 +25,7 @@ const WINDOWS_NOTE = ' DO_NOT_TRACK stops all of this too, if you set it as a Wi
 /** Why the switch is locked. */
 const ENVIRONMENT_NOTES = {
   'opted-out': 'DO_NOT_TRACK or RUNPANE_TELEMETRY_DISABLED is set, so Pane sends no analytics, error reports or ping until it is unset. ',
+  development: 'This Pane runs from source or has the CI environment variable set, so it sends no analytics, error reports or ping. ',
   asking: 'Pane is asking your shell whether DO_NOT_TRACK is set, and sends no analytics, error reports or ping until it answers. ',
   unanswered: 'Your shell did not say whether DO_NOT_TRACK is set, so Pane sends no analytics, error reports or ping. It asks again when you restart it. ',
 };

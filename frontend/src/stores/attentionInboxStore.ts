@@ -5,6 +5,7 @@ import { API } from '../utils/api';
 import { rollupAgentState } from '../../../shared/utils/agentStatus';
 import { usePanelStore } from './panelStore';
 import { useSessionStore } from './sessionStore';
+import type { Session } from '../types/session';
 
 /**
  * How long a Pane must keep needing the user (or keep not needing them) before
@@ -34,6 +35,8 @@ interface AttentionInboxState {
   setShowAll: (showAll: boolean) => void;
   dismiss: (sessionId: string) => void;
   markFinished: (sessionId: string) => void;
+  /** An agent in the Pane started working, which ends what its last turn or a dismissal left. */
+  clearMark: (sessionId: string) => void;
   loadEnabled: () => Promise<void>;
 }
 
@@ -50,6 +53,12 @@ export const useAttentionInboxStore = create<AttentionInboxState>((set) => ({
     return { members, marks: { ...state.marks, [sessionId]: 'dismissed' } };
   }),
   markFinished: (sessionId) => set(state => ({ marks: { ...state.marks, [sessionId]: 'finished' } })),
+  clearMark: (sessionId) => set(state => {
+    if (!state.marks[sessionId]) return state;
+    const marks = { ...state.marks };
+    delete marks[sessionId];
+    return { marks };
+  }),
   loadEnabled: async () => {
     try {
       set({ enabled: await API.preferences.get(SETTINGS_PREFERENCE_KEYS.sidebarAttentionInbox) === 'true' });
@@ -71,29 +80,57 @@ function rollupBySession(agentStatus: Record<string, AgentState>, agentStatusSes
   return new Map([...states].map(([sessionId, list]) => [sessionId, rollupAgentState(list)]));
 }
 
+function needsYou(session: Session | undefined, state: AgentState | undefined): boolean {
+  if (!session || session.archived || session.isHidden) return false;
+  const mark = useAttentionInboxStore.getState().marks[session.id];
+  if (mark === 'dismissed') return false;
+  return state === 'blocked' || session.status === 'error' || (mark === 'finished' && state === 'idle');
+}
+
+/** The Panes that need the user: the inbox's while it is on, else worked out now, as nothing follows them then. */
+export function panesNeedingYou(): ReadonlySet<string> {
+  const { enabled, members } = useAttentionInboxStore.getState();
+  return enabled ? members : panesNeedingYouNow();
+}
+
+function panesNeedingYouNow(): Set<string> {
+  const { agentStatus, agentStatusSession } = usePanelStore.getState();
+  const rollups = rollupBySession(agentStatus, agentStatusSession);
+  return new Set(useSessionStore.getState().sessions.filter(session => needsYou(session, rollups.get(session.id))).map(session => session.id));
+}
+
+/** Tracks the inbox's Panes while the preference is on, and nothing while it is off. Returns the unsubscribe function. */
+export function subscribeAttentionInbox(): () => void {
+  let stop: (() => void) | undefined;
+  const follow = () => {
+    if (useAttentionInboxStore.getState().enabled) stop ??= trackAttentionInbox();
+    else { stop?.(); stop = undefined; }
+  };
+  follow();
+  const unsubscribeEnabled = useAttentionInboxStore.subscribe((state, previous) => {
+    if (state.enabled !== previous.enabled) follow();
+  });
+  return () => {
+    unsubscribeEnabled();
+    stop?.();
+  };
+}
+
 /**
  * Track which Panes need the user: waiting on input or approval, finished a
  * turn this run, or errored. Opening a Pane does not change membership; its
  * agent working again does. Returns the unsubscribe function.
  */
-export function subscribeAttentionInbox(): () => void {
+function trackAttentionInbox(): () => void {
   let panelStates: Record<string, AgentState> = {};
   let rollups = new Map<string, AgentState>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
-  const needsYou = (sessionId: string, sessionsById = new Map(useSessionStore.getState().sessions.map(item => [item.id, item]))): boolean => {
-    const session = sessionsById.get(sessionId);
-    if (!session || session.archived || session.isHidden) return false;
-    const mark = useAttentionInboxStore.getState().marks[sessionId];
-    if (mark === 'dismissed') return false;
-    const state = rollups.get(sessionId);
-    return state === 'blocked' || session.status === 'error' || (mark === 'finished' && state === 'idle');
-  };
-
   const settle = (sessionId: string) => {
     timers.delete(sessionId);
     const members = new Set(useAttentionInboxStore.getState().members);
-    if (needsYou(sessionId)) members.add(sessionId);
+    const session = useSessionStore.getState().sessions.find(item => item.id === sessionId);
+    if (needsYou(session, rollups.get(sessionId))) members.add(sessionId);
     else members.delete(sessionId);
     useAttentionInboxStore.setState({ members });
   };
@@ -103,7 +140,7 @@ export function subscribeAttentionInbox(): () => void {
     const sessionsById = new Map(useSessionStore.getState().sessions.map(session => [session.id, session]));
     for (const sessionId of new Set([...members, ...timers.keys(), ...sessionsById.keys()])) {
       const pending = timers.get(sessionId);
-      if (needsYou(sessionId, sessionsById) === members.has(sessionId)) {
+      if (needsYou(sessionsById.get(sessionId), rollups.get(sessionId)) === members.has(sessionId)) {
         if (pending) clearTimeout(pending);
         timers.delete(sessionId);
       } else if (!pending) {
@@ -131,6 +168,8 @@ export function subscribeAttentionInbox(): () => void {
     reconcile();
   };
 
+  // Turned on, the inbox lists what already waits at once; only changes from here on are held.
+  useAttentionInboxStore.setState({ members: panesNeedingYouNow() });
   onAgentStatus();
   const unsubscribePanels = usePanelStore.subscribe((state, previous) => {
     if (state.agentStatus !== previous.agentStatus || state.agentStatusSession !== previous.agentStatusSession) onAgentStatus();

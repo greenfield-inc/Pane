@@ -23,6 +23,7 @@ import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDec
 import { createRequire } from 'node:module';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
 import type { ProjectEnvVarInput } from '../../../shared/types/projectEnvVars';
+import { projectDirectories } from '../services/projectDirectories';
 import { ProjectEnvService } from '../services/projectEnvVars';
 import { markScratchArchived } from '../services/archiveRetention';
 
@@ -217,9 +218,11 @@ export function registerProjectHandlers(
   commandRegistry.register('projects:get-all', async () => {
     try {
       const projects = databaseService.getAllProjects();
+      const mainIds = databaseService.getVisibleMainSessionIds();
       const projectsWithEnv = projects.map(p => ({
         ...p,
-        environment: new PathResolver(p).environment
+        environment: new PathResolver(p).environment,
+        mainSessionId: mainIds.get(p.id),
       }));
       return { success: true, data: projectsWithEnv };
     } catch (error) {
@@ -296,6 +299,10 @@ export function registerProjectHandlers(
         }
       }
 
+      // Looked up right beside the insert, with nothing awaited between: two quick requests both pass an earlier look.
+      const existing = databaseService.getProjectByPath(actualPath);
+      if (existing) throw new PaneError('PROJECT_ALREADY_ADDED', `No project was added: ${actualPath} is already in Pane as "${existing.name}".`, 'Open it from the Projects list in the sidebar.');
+
       const project = databaseService.createProject(
         projectData.name,
         actualPath,  // Use actualPath (Linux path for WSL, original for non-WSL)
@@ -351,7 +358,9 @@ export function registerProjectHandlers(
       let errorDetails = '';
       let command = '';
 
-      if (error instanceof Error) {
+      if (error instanceof PaneError) {
+        errorMessage = paneErrorText(error);
+      } else if (error instanceof Error) {
         errorMessage = error.message;
         errorDetails = error.stack || error.toString();
 
@@ -413,11 +422,14 @@ export function registerProjectHandlers(
 
   commandRegistry.register('projects:update', async (projectId: string, updates: UpdateProjectRequest) => {
     try {
+      if (updates.extra_directories !== undefined) {
+        updates.extra_directories = await projectDirectories(updates.extra_directories, { ...databaseService.getProject(parseInt(projectId)), ...updates }, databaseService);
+      }
       const project = saveProjectSettings(services, parseInt(projectId), updates);
       return { success: true, data: project };
     } catch (error) {
       console.error('Failed to update project:', error);
-      return { success: false, error: 'Failed to update project' };
+      return { success: false, error: error instanceof PaneError ? paneErrorText(error) : 'Failed to update project' };
     }
   });
 

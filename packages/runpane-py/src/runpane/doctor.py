@@ -14,7 +14,7 @@ from urllib.parse import quote
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, Optional
 
-from .daemon_client import get_pane_daemon_endpoint, invoke_daemon, resolve_pane_directory
+from .daemon_client import PaneDaemonClientError, get_pane_daemon_endpoint, invoke_daemon, resolve_pane_directory
 from .workspaces import read_workspace_summary
 from .pane_intro import pane_intro, render_pane_intro
 from .generated_contract import RUNPANE_CONTRACT
@@ -742,7 +742,10 @@ def collect_daemon_health(pane_dir: Optional[str], endpoint: Dict[str, str]) -> 
             "reachable": False,
             "endpoint": endpoint,
             "error": str(error),
-            "nextCommand": resolve_daemon_recovery_command(endpoint, str(error)),
+            "nextCommand": (
+                error.next if isinstance(error, PaneDaemonClientError) and error.access_blocked
+                else resolve_daemon_recovery_command(endpoint, str(error))
+            ),
         }
 
 
@@ -813,6 +816,8 @@ def render_doctor_text(report: Dict[str, Any]) -> None:
             print(f"Terminal images: {', '.join(protocols)}")
     else:
         print(f"Pane daemon: unreachable - {daemon.get('error') or 'unknown error'}")
+        if daemon.get("nextCommand"):
+            print(f"  Next: {daemon['nextCommand']}")
 
     remote_setup = report["remoteSetup"]
     print(f"Remote setup preflight: {'ready' if remote_setup['ready'] else 'action required'}")

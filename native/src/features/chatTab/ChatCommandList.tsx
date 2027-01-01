@@ -73,7 +73,7 @@ export function ChatCommandList({ chat, panelId, trigger, view, onPick }: {
     if (files.state === 'ready') rows = files.files.map(file => <FileRow key={`${file.path}:${file.isDirectory}`} file={file} query={trigger.query} onPick={onPick} />);
     if (!rows.length) note = files.state === 'searching' ? COMPOSER_MENU_TEXT.searchingFiles : files.state === 'failed' ? COMPOSER_MENU_TEXT.filesFailed : COMPOSER_MENU_TEXT.noFiles;
   } else {
-    const commands = commandRows(trigger, menuCommands(view.commands, true, false), view.mentions);
+    const commands = commandRows(trigger, menuCommands(view.commands, true), view.mentions);
     if (!commands) return null;
     rows = commands.map(command => <CommandRow key={command.name} command={command} trigger={trigger} onPick={onPick} />);
     if (!rows.length) note = view.status === 'starting' && !view.commands.length ? COMPOSER_MENU_TEXT.loadingSkills : COMPOSER_MENU_TEXT.noSkills;

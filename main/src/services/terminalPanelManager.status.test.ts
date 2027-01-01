@@ -619,12 +619,45 @@ describe('terminal status events', () => {
       await pollAgentStatus();
       await pollAgentStatus();
       expect(fixture.terminal.agentType).toBe('codex');
-      fixture.terminal.pty.write.mockImplementation((data: string) => { if (data === 'say hi') fixture.data('x'); });
+      fixture.terminal.pty.write.mockImplementation((data: string) => {
+        if (data === 'say hi') fixture.data('\x1b[2J\x1b[H› say hi\r\n\r\n  gpt-5.6 high\r\n  ? for shortcuts');
+      });
       vi.setSystemTime(Date.now() + 11_000);
       await pollAgentStatus();
       expect(manager.getAgentStatus('p')).toBe('idle');
       await settle(1_500);
       expect(fixture.terminal.pty.write.mock.calls.map(call => call[0])).toEqual(['say hi', '\x1b[13;5u\r']);
+    });
+
+    it.each([false, true])('checks the live Claude box before submitting a Codex wrapper message (exited: %s)', async exited => {
+      const fixture = attachWrapper('say hi');
+      Object.assign(customState, {
+        agentType: 'codex', agentDetection: 'declared', launchMode: 'wrapped', initialInputSubmitStrategy: 'codex-ctrl-enter',
+      });
+      fixture.terminal.agentType = 'codex';
+      // Keep the emulator's existing data listener when the launch adds its CLI-ready listener.
+      fixture.terminal.pty.onData = () => ({ dispose() {} });
+      await manager.relaunchInShell('p');
+      fixture.terminal.pty.write.mockClear();
+      fixture.data('› ');
+      await pollAgentStatus();
+      vi.setSystemTime(Date.now() + 11_000);
+      await pollAgentStatus();
+      await settle(100);
+      expect(fixture.terminal.pty.write).not.toHaveBeenCalled();
+
+      fixture.data(`\x1b[2J\x1b[H${rule}\r\n❯ \r\n${rule}\r\n`);
+      await pollAgentStatus();
+      await pollAgentStatus();
+      expect(manager.getTerminalSnapshot('p')).toMatchObject({ agentType: 'claude' });
+      expect(customState).toMatchObject({ agentDetection: 'screen', launchCommand: 'agent-farm run greenfield/planner:opus' });
+      fixture.terminal.pty.write.mockImplementation((data: string) => {
+        if (data === 'say hi') fixture.data(exited ? '\r\nPS C:\\repo> ' : `\x1b[2J\x1b[H${rule}\r\n❯ say hi\r\n${rule}`);
+      });
+      vi.setSystemTime(Date.now() + 11_000);
+      await pollAgentStatus();
+      await settle();
+      expect(fixture.terminal.pty.write.mock.calls.map(call => call[0])).toEqual(exited ? ['say hi'] : ['say hi', '\r']);
     });
 
     it('never types the message when no supported agent appears, and records why', async () => {
@@ -1042,6 +1075,25 @@ describe('program status reports (OSC 7501)', () => {
     manager.writeViewerInput('p', '\x1b[?1;2c');
     manager.writeViewerInput('p', '\x1b[1;1R');
     expect(fixture.terminal.pty.write.mock.calls.map(call => call[0])).toEqual(['\x1b[?1;2c', '\x1b[1;1R']);
+  });
+
+  it('keeps permission keys for the viewer while trust, recaps and questions still take automated input', async () => {
+    const tab = attach('codex');
+    const draw = async (text: string) => {
+      tab.data('\x1b[2J\x1b[H' + text.replaceAll('\n', '\r\n'));
+      await pollAgentStatus();
+    };
+    await draw('Codex wants to run a command\nallow command?\n Yes    No');
+    expect(() => manager.writeProgrammaticInput('p', 'y')).toThrow('human approval');
+    await draw('The recap says Yes, proceed (y)\nWhich suite?\n\u203a 1. Unit\n  2. All\nPress enter to confirm or esc to cancel');
+    manager.writeProgrammaticInput('p', '1');
+    await draw('\x1b]7501;state=blocked:app=codex:kind=permission\x07Trust this folder?\n\u203a 1. Trust and continue\n2. Quit\nenter continue \u00b7 esc quit');
+    manager.writeProgrammaticInput('p', '\r');
+    await draw('Field 1/1\nAllow the files MCP server to run tool "save"?\npassword: private\n\u203a 1. Allow  Run the tool and continue\n  2. Cancel  Cancel this tool call\nenter to submit | esc to cancel');
+    expect(JSON.stringify(statuses().at(-1))).not.toContain('private');
+    expect(() => manager.writeProgrammaticInput('p', '\r')).toThrow('human approval');
+    manager.writeViewerInput('p', '\r');
+    expect(tab.terminal.pty.write.mock.calls.map(call => call[0])).toEqual(['1', '\r', '\r']);
   });
 
   it('follows the reports real agents send, and reads the prompt off the screen when a blocked report has no message', async () => {

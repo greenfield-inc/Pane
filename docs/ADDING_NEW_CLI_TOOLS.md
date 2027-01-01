@@ -51,7 +51,7 @@ same ids. The schema is `$defs/agent` and `$defs/agentChat` in
 | `signIn` | Arguments to the CLI that sign it in, run in a terminal tab when a chat agent advertises no terminal sign-in of its own; required with `chat` |
 | `models` | How the CLI takes a model (`flag`, and `effortFlag` or `effortConfig` for reasoning effort), its model `list` command and output `format`, or `aliases` when it has none, and its sign-in `status` command. `runpane handoff`, `runpane ask` and `runpane models` read it |
 | `ask` | One read-only headless turn for `runpane ask`: `args` that run a single turn and refuse edits and shell commands, any `env` it needs, and the `output` format its answer is read from. Leave it out unless a prompt asking the agent to write a file with its edit tool and with a shell command leaves the disk unchanged on macOS, Windows and WSL |
-| `onboarding` | Offered on the first-run screen |
+| `onboarding` | Defaults to `true` on supported platforms. First run offers the agent when any of its `executables` is on the terminal PATH and shows its install link otherwise. Set to `false` to hide it. |
 | `chat` | Present when chat tabs run the agent (below) |
 
 `chat` fields:

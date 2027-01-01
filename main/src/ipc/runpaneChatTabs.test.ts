@@ -76,16 +76,21 @@ describe('runpane on a chat tab', () => {
     expect(screen.hasMore).toBe(true);
   });
 
-  it('returns at once as blocked while an approval waits, and queues a prompt sent meanwhile', async () => {
+  it('refuses submissions until the person answers the pending permission', async () => {
     const { manager, panel } = setup();
     await manager.ensure(panel.id);
     await submitChatTab(manager, panel, 'permission', { interrupt: false });
     const waited = await waitForChatTab(manager, panel, { panelId: panel.id, condition: 'idle', timeoutMs: 10_000 });
     expect(waited).toMatchObject({ ok: false, matched: false, blocked: { kind: 'agent-prompt' } });
-    const queued = await submitChatTab(manager, panel, 'next one', { interrupt: false });
-    expect(queued.delivery).toMatchObject({ state: 'queued', evidence: 'acp-receipt' });
     const [permission] = manager.view(panel.id, 0).permissions;
+    for (const interrupt of [false, true]) {
+      await expect(submitChatTab(manager, panel, 'allow', { interrupt })).rejects.toMatchObject({
+        code: 'ERR_PANEL_PERMISSION_REQUIRED', next: expect.stringContaining('Approvals'),
+      });
+    }
+    expect(manager.view(panel.id, 0)).toMatchObject({ queue: [], permissions: [{ id: permission.id }] });
     manager.answerPermission(panel.id, permission.id, 'allow');
+    await submitChatTab(manager, panel, 'next one', { interrupt: false });
     await expect.poll(async () => (await waitForChatTab(manager, panel, { panelId: panel.id, condition: 'idle', timeoutMs: 200 })).matched, { timeout: 10_000 }).toBe(true);
     expect(chatTabLastMessage(manager, panel, 1000)).toMatchObject({ text: 'You said: next one' });
   });

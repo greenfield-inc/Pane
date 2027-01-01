@@ -1,3 +1,6 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { PaneWorkspaceHostController } from '../daemon/workspaceHost';
@@ -9,7 +12,7 @@ interface TestConfig {
   workspaces?: WorkspaceAccessConfig;
 }
 
-function setup(workspaces: WorkspaceAccessConfig = {}) {
+function setup(workspaces: WorkspaceAccessConfig = {}, sessionFolder?: (paneId: string) => string | undefined) {
   let config: TestConfig = { workspaces };
   const configManager = {
     getConfig: () => config,
@@ -23,11 +26,37 @@ function setup(workspaces: WorkspaceAccessConfig = {}) {
   // Tailscale is absent, so the host stays off and touches nothing on this machine.
   const host = new PaneWorkspaceHostController(new PaneCommandRegistry(), configManager, { kind: 'allowed', onByDefault: true }, async () => ({ ok: false, stdout: '', stderr: '' }));
   const registry = new PaneCommandRegistry();
-  registerWorkspaceCommands(registry, host, configManager, '2.5.0');
+  registerWorkspaceCommands(registry, host, configManager, '2.5.0', undefined, sessionFolder);
   return { registry, config: () => config.workspaces, host };
 }
 
 describe('workspace access commands', () => {
+  it('reads named ask files only inside the owning Session, including through links', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ask-'));
+    const folder = path.join(root, 'sessions', 'one');
+    const sibling = folder + '-other';
+    const { registry, host } = setup({}, paneId => paneId === 'worker' ? folder : undefined);
+    const read = (sessionFile: string, paneId = 'worker') => registry.invoke('runpane:machine:read', [{ paneId, sessionFile }]);
+    try {
+      await fs.mkdir(folder, { recursive: true });
+      await fs.mkdir(sibling);
+      await fs.writeFile(path.join(folder, 'plan.md'), 'approved');
+      await fs.writeFile(path.join(sibling, 'plan.md'), 'private');
+      await fs.symlink(sibling, path.join(folder, 'link'), 'junction');
+      await expect(read('plan.md')).resolves.toMatchObject({ content: 'approved' });
+      await expect(read('plan.md', 'unassociated')).rejects.toMatchObject({ code: 'ERR_ASK_SESSION_FILE' });
+      for (const file of ['../one-other/plan.md', path.join(sibling, 'plan.md'), 'link/plan.md']) {
+        await expect(read(file)).rejects.toMatchObject({ code: 'ERR_ASK_SESSION_FILE' });
+      }
+      await fs.rename(folder, path.join(root, 'original'));
+      await fs.symlink(sibling, folder, 'junction');
+      await expect(read('plan.md')).rejects.toMatchObject({ code: 'ERR_ASK_SESSION_FILE' });
+    } finally {
+      await host.shutdown();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('defaults to "Only me" with no password', async () => {
     const { registry, host } = setup();
     await expect(registry.invoke('runpane:workspaces:access')).resolves.toMatchObject({ visibility: 'owner', passwordProtected: false });

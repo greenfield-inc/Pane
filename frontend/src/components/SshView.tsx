@@ -4,6 +4,7 @@ import type { SessionPanelLayout, ToolPanel } from '../../../shared/types/panels
 import { SSH_HOSTS_SESSION_ID } from '../../../shared/types/sshHosts';
 import { SessionProvider } from '../contexts/SessionProvider';
 import { panelApi } from '../services/panelApi';
+import { confirmTerminalClose } from './terminalClose';
 import type { Session } from '../types/session';
 import { API } from '../utils/api';
 import { useConfigStore } from '../stores/configStore';
@@ -121,7 +122,8 @@ function SshViewForHost() {
     void panelApi.setActivePanel(SSH_HOSTS_SESSION_ID, panel.id).catch(() => {});
   }, []);
   const selectGroupPanel = useCallback((_groupId: string, panel: ToolPanel) => selectPanel(panel), [selectPanel]);
-  const closePanel = useCallback((panel: ToolPanel) => {
+  const closePanel = useCallback(async (panel: ToolPanel) => {
+    if (!await confirmTerminalClose(panel)) return;
     void panelApi.deletePanel(panel.id).then(() => {
       usePanelStore.getState().removePanel(SSH_HOSTS_SESSION_ID, panel.id);
     }).catch(() => setError('Could not close the tab. Please try again.'));

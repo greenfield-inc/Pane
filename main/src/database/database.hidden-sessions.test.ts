@@ -26,6 +26,26 @@ afterEach(() => {
 });
 
 describe('hidden sessions', () => {
+  it('links only open, visible main sessions and leaves them out of Pane lists', () => {
+    const { db, tempDir } = createTestDatabase();
+    try {
+      const repo = db.createProject('Repo', path.join(tempDir, 'repo'));
+      const other = db.createProject('Other', path.join(tempDir, 'other'));
+      const main = {
+        id: 'main', name: 'Repo (Main)', initial_prompt: '', worktree_name: 'main',
+        worktree_path: repo.path, project_id: repo.id, is_main_repo: true,
+      };
+      db.createSession(main);
+      db.createSession({ ...main, id: 'hidden', project_id: other.id, worktree_path: other.path, is_hidden: true });
+      expect([...db.getVisibleMainSessionIds()]).toEqual([[repo.id, 'main']]);
+      expect(db.getAllSessions()).toEqual([]);
+      db.archiveSession('main');
+      expect([...db.getVisibleMainSessionIds()]).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
   it('allows detached hidden sessions and filters them from normal session lists', () => {
     const { db, tempDir } = createTestDatabase();
     const project = db.createProject('Repo', path.join(tempDir, 'repo'));

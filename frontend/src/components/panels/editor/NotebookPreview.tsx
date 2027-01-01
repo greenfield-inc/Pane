@@ -8,6 +8,13 @@ import {
   type JsonObject,
 } from '../../../../../shared/validation/boundaryDecoder';
 
+/**
+ * A notebook comes from the repository, and its output is drawn in Pane's own page. DOMPurify takes
+ * scripts out; these tags need none: a form or an image map takes the window elsewhere, and a
+ * stylesheet restyles Pane itself.
+ */
+const FORBID_TAGS = ['form', 'area', 'style'];
+
 // --- Notebook JSON types ---
 
 interface NotebookCellOutput {
@@ -161,7 +168,7 @@ function CellOutputRenderer({ output, index }: { output: NotebookCellOutput; ind
 
     const svg = getMimeData(data, 'image/svg+xml');
     if (svg) {
-      const sanitized = DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true } });
+      const sanitized = DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true }, FORBID_TAGS });
       return (
         <div
           className="nb-output-image"
@@ -172,7 +179,7 @@ function CellOutputRenderer({ output, index }: { output: NotebookCellOutput; ind
 
     const html = getMimeData(data, 'text/html');
     if (html) {
-      const sanitized = DOMPurify.sanitize(html);
+      const sanitized = DOMPurify.sanitize(html, { FORBID_TAGS });
       return (
         <div
           className="nb-output-html"

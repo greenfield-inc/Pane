@@ -323,7 +323,7 @@ interface Destination {
   name: string;
   shell: string;
   os: 'macOS' | 'Windows' | 'Linux';
-  run(command: string[], timeoutMs?: number): Promise<{ exitCode: number | null; stdout: string; stderr: string }>;
+  run(command: string[], timeoutMs?: number, env?: Record<string, string>): Promise<{ exitCode: number | null; stdout: string; stderr: string }>;
   write(target: string, content: string, encoding?: 'utf8' | 'base64'): Promise<string>;
   repos(): Promise<ReturnType<typeof repoListResultSchema.decode>>;
   create(request: PaneCreateRequest): Promise<ReturnType<typeof paneCreateResultSchema.decode>>;
@@ -347,8 +347,18 @@ async function remoteDestination(machine: TailnetMachine): Promise<Destination> 
     os: probe.os,
     repos: () => invokeRemoteDaemon(target, 'runpane:repos:list', [], repoListResultSchema),
     create: (request) => invokeRemoteDaemon(target, 'runpane:panes:create', [request], paneCreateResultSchema, REPORT_TIMEOUT_MS),
-    run: (argv, timeoutMs = 120_000) =>
-      invokeRemoteDaemon(target, 'runpane:machine:exec', [{ command: argv.map((arg) => quote(arg, shell)).join(' '), timeoutMs }], execResultSchema, timeoutMs + 30_000),
+    run: (argv, timeoutMs = 120_000, env) => {
+      let command = argv.map(arg => quote(arg, shell)).join(' ');
+      // The remote shell starts a fresh process for each call. Set its child's environment there.
+      if (env) {
+        const entries = Object.entries(env);
+        const prefix = /(?:powershell|pwsh)(?:\.exe)?$/i.test(shell)
+          ? entries.map(([key, value]) => `$env:${key}=${quoted(value, true)};`).join(' ')
+          : `env ${entries.map(([key, value]) => quote(`${key}=${value}`, shell)).join(' ')}`;
+        command = `${prefix} ${command}`;
+      }
+      return invokeRemoteDaemon(target, 'runpane:machine:exec', [{ command, timeoutMs }], execResultSchema, timeoutMs + 30_000);
+    },
     write: async (file, content, encoding = 'utf8') =>
       (await invokeRemoteDaemon(target, 'runpane:machine:write', [{ path: file, content, encoding }], writeResultSchema, REPORT_TIMEOUT_MS)).path,
     invoke: (channel, args, schema) => invokeRemoteDaemon(target, channel, args, schema, REPORT_TIMEOUT_MS),
@@ -362,8 +372,8 @@ function localDestination(name: string, paneDir?: string): Destination {
     create: (request) => invokeDaemon('runpane:panes:create', [request], paneCreateResultSchema, { paneDir, timeoutMs: REPORT_TIMEOUT_MS }),
     os: process.platform === 'win32' ? 'Windows' : process.platform === 'darwin' ? 'macOS' : 'Linux',
     shell: process.platform === 'win32' ? 'powershell' : (process.env.SHELL ?? 'sh'),
-    run: (command, timeoutMs = 120_000) => new Promise((resolve) => {
-      const child = spawn(command[0], command.slice(1), { shell: false, timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'] });
+    run: (command, timeoutMs = 120_000, env) => new Promise((resolve) => {
+      const child = spawn(command[0], command.slice(1), { env: { ...process.env, ...env }, shell: false, timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'] });
       let stdout = '';
       let stderr = '';
       child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
@@ -616,7 +626,8 @@ async function existingCopy(destination: Destination, session: NativeSession): P
   const store = session.files[0].home.split('/').slice(0, 2).join('/');
   const result = destination.os === 'Windows'
     ? await destination.run(['powershell', '-NoProfile', '-Command',
-      `Get-ChildItem -Recurse -File -Path '${store}' -Filter '${name}' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }`], 60_000)
+      'Get-ChildItem -Recurse -File -LiteralPath $env:PANE_HANDOFF_STORE -Filter $env:PANE_HANDOFF_NAME -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }'],
+      60_000, { PANE_HANDOFF_STORE: store, PANE_HANDOFF_NAME: name })
     : await destination.run(['find', store, '-name', name, '-type', 'f'], 60_000);
   const found = result.stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   if (found.length > 1) {

@@ -37,6 +37,7 @@ export type ChatAgentLine =
   | { type: 'pane'; kind: 'answer' | 'reply' | 'closed' | 'correction'; refs: string[] };
 
 const ROUTE_HEAD = /Reply with runpane reply (M-[0-9]+) "…": it reaches /u;
+export const WORKER_REPLY_HINT = ' If your runpane report answers this message, reply with one line like "Done; see my report."';
 const ROUTE_END = /, who never sees your own chat\.\s*$/u;
 const REPLY_HEAD = /^reply: (M-[0-9]+) → "/u;
 const REPLY_FROM = '" (from ';
@@ -67,7 +68,8 @@ function paneInSession(name: string): { pane: string; session: string } | undefi
  * sees your own chat.`: where it starts (the blank lines before it included), its id and its sender.
  */
 function replyRoute(text: string): { index: number; ref: string; name: string } | undefined {
-  const end = ROUTE_END.exec(text);
+  const trimmed = text.trimEnd();
+  const end = ROUTE_END.exec(trimmed.endsWith(WORKER_REPLY_HINT) ? trimmed.slice(0, -WORKER_REPLY_HINT.length) : trimmed);
   if (!end) return undefined;
   const lineStart = text.lastIndexOf('\n', end.index - 1) + 1;
   const head = ROUTE_HEAD.exec(text.slice(lineStart, end.index));
@@ -187,7 +189,7 @@ export function checkedChatLine(line: ChatAgentLine | undefined, records: ChatMe
 }
 
 /** The text as the record keeps it: line endings and the ends' whitespace aside, every character counts. */
-const sameText = (text: string) => text.replace(/\r\n?/gu, '\n').trim();
+const sameText = (text: string) => (text.includes('\r') ? text.replace(/\r\n?/gu, '\n') : text).trim();
 
 /** The message a reply thread starts from: M-3 answers M-2, which answers M-1, gives M-1. */
 export function threadRoot(ref: string, byRef: ReadonlyMap<string, AgentMessageRecord>): string {
@@ -295,8 +297,10 @@ export function sentMessagesByTurn(turns: readonly TurnSpan[], records: readonly
       if (starts[middle] <= made) { found = middle; low = middle + 1; } else high = middle - 1;
     }
     if (found < 0) continue;
-    const turn = turns[found];
-    placed.set(turn.id, [...(placed.get(turn.id) ?? []), record]);
+    const { id } = turns[found];
+    const inTurn = placed.get(id);
+    if (inTurn) inTurn.push(record);
+    else placed.set(id, [record]);
   }
   return placed;
 }
@@ -392,17 +396,35 @@ export interface RetriedAttempts {
  */
 export function retriedAttempts(records: readonly AgentMessageRecord[], panelId: string): RetriedAttempts {
   const sent = records.filter(record => record.kind === 'message' && record.sender.panelId === panelId).sort((a, b) => a.number - b.number);
+  // Each failed send's retry: the next message to the same tab with the same text, found from the end back.
+  const retries = new Map<AgentMessageRecord, AgentMessageRecord>();
+  const next = new Map<string, AgentMessageRecord>();
   const target = (record: AgentMessageRecord) => record.receiver.panelId ?? `name:${record.receiver.name}`;
+  const failed = sent.filter(record => record.state === 'undelivered');
+  const failedTo = new Set(failed.map(target));
+  for (let index = sent.length - 1, left = failed.length; left > 0; index--) {
+    const record = sent[index];
+    const to = target(record);
+    if (!failedTo.has(to)) continue;
+    const key = `${to}\0${sameText(record.text)}`;
+    if (record.state === 'undelivered') {
+      left--;
+      const retry = next.get(key);
+      if (retry) retries.set(record, retry);
+    }
+    next.set(key, record);
+  }
   const folded = new Set<string>();
   const attempts = new Map<string, AgentMessageRecord[]>();
-  sent.forEach((record, index) => {
-    if (record.state !== 'undelivered') return;
-    const retry = sent.slice(index + 1).find(later => target(later) === target(record) && sameText(later.text) === sameText(record.text));
-    if (!retry) return;
+  for (const record of sent) {
+    const retry = retries.get(record);
+    if (!retry) continue;
     folded.add(record.ref);
     // A chain (M-16 failed, M-17 failed, M-18 went) gathers under the last one.
-    attempts.set(retry.ref, [...(attempts.get(record.ref) ?? []), record]);
+    const earlier = attempts.get(record.ref) ?? [];
+    earlier.push(record);
+    attempts.set(retry.ref, earlier);
     attempts.delete(record.ref);
-  });
+  }
   return { folded, attempts };
 }

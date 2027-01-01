@@ -1,6 +1,6 @@
 import { app } from 'electron';
 import { usageManager } from './usage/usageManager';
-import { remotePaneClientController } from '../daemon/client/remotePaneClient';
+import { getUsageMachineIdentity } from './usage/usageMachineId';
 import { isDoNotTrackSet } from '../utils/environmentOptOut';
 import type { ConfigManager } from './configManager';
 import type { AnalyticsIdentity } from '../../../shared/types/config';
@@ -14,7 +14,6 @@ import {
   type LeaderboardStatus,
   type LeaderboardWindow,
 } from '../../../shared/types/leaderboard';
-import { boundary, decodeBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 
 const LEADERBOARD_API_BASE =
   process.env.PANE_LEADERBOARD_URL || 'https://runpane.com';
@@ -22,59 +21,9 @@ const REQUEST_TIMEOUT_MS = 10_000;
 /** The server's limits on one submission. */
 const MAX_MODELS = 50;
 const MAX_MODEL_NAME_LENGTH = 80;
-const SCAN_RETRY_MS = 15_000;
-const SCAN_RETRY_ATTEMPTS = 20;
-
-const usageTotalsFields = {
-  totalTokens: boundary.number,
-  inputTokens: boundary.number,
-  outputTokens: boundary.number,
-  cacheReadTokens: boundary.number,
-  cacheCreationTokens: boundary.number,
-  messageCount: boundary.number,
-  estimatedCostUsd: boundary.number,
-  costIncomplete: boundary.boolean,
-  cacheSavingsUsd: boundary.number,
-};
-const modelFields = { model: boundary.string, provider: boundary.enumeration('claude', 'codex') };
-// Decode only the aggregate fields used in the submission.
-const snapshotSchema: BoundarySchema<LeaderboardSnapshot> = boundary.object({
-  machineId: boundary.string,
-  submitSecret: boundary.string,
-  totals: boundary.object({ ...usageTotalsFields, cacheCreation1hTokens: boundary.number }),
-  byModel: boundary.array(boundary.object({ ...usageTotalsFields, ...modelFields })),
-  daily: boundary.array(boundary.object({
-    date: boundary.string,
-    models: boundary.array(boundary.object({
-      ...modelFields,
-      inputTokens: boundary.number,
-      outputTokens: boundary.number,
-      cacheReadTokens: boundary.number,
-      cacheCreationTokens: boundary.number,
-      cacheCreation1hTokens: boundary.number,
-      messageCount: boundary.number,
-    })),
-  })),
-});
-const usageStatusSchema = boundary.object({ scanning: boundary.boolean });
-const usageResponseSchema = boundary.object({
-  success: boundary.boolean,
-  data: boundary.optional(boundary.json),
-  error: boundary.optional(boundary.string),
-});
-
-type UsageResponse = ReturnType<typeof usageResponseSchema.decode>;
-
-function readUsageResponse<Value>(result: UsageResponse, schema: BoundarySchema<Value>): Value {
-  if (!result.success || result.data === undefined) {
-    throw new Error(result.error || 'Failed to read usage from the selected runtime');
-  }
-  return decodeBoundary(result.data, schema);
-}
 
 /** There is nothing to send yet. Automatic submissions pass over it; the person sees the message. */
 class UsageNotReadyError extends Error {}
-class UsageScanningError extends UsageNotReadyError {}
 
 /** Custom model ids can be long resource paths; the model's name is at the end. */
 function modelName(model: string): string {
@@ -82,9 +31,8 @@ function modelName(model: string): string {
 }
 
 function buildSubmission(
-  { machineId, totals, byModel, daily }: LeaderboardSnapshot,
+  { machineId, submitSecret, totals, byModel, daily }: LeaderboardSnapshot,
   installId: string,
-  submitSecret: string,
   analytics: Pick<AnalyticsIdentity, 'githubUsername' | 'gitEmailHash'> | undefined,
 ): LeaderboardSubmission {
   return {
@@ -127,18 +75,25 @@ function request(path: string, init?: { method: 'POST' | 'DELETE'; body: object 
   });
 }
 
+/**
+ * Submits and removes this computer's usage, whatever host the window shows:
+ * every other computer sends its own from its own Pane.
+ */
 export class LeaderboardService {
   /** Joining, leaving and submitting run one at a time, so a submission in flight cannot undo a leave. */
   private queue: Promise<unknown> = Promise.resolve();
   /** When this app last changed the board; its reads after that skip the copy the CDN holds. */
   private changedAtMs: number | null = null;
-  /** Checks again while the selected runtime, maybe a remote one, is still scanning. */
-  private scanRetry: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private configManager: ConfigManager, private readonly dependencies: {
-    usage?: Pick<typeof usageManager, 'getLeaderboardSnapshot' | 'getStatus'>;
-    runtime?: Pick<typeof remotePaneClientController, 'invoke'>;
-  } = {}) {}
+    getLeaderboardSnapshot: typeof usageManager.getLeaderboardSnapshot;
+    getStatus: () => { scanning: boolean };
+    getMachineIdentity: typeof getUsageMachineIdentity;
+  } = {
+    getLeaderboardSnapshot: () => usageManager.getLeaderboardSnapshot(),
+    getStatus: () => usageManager.getStatus(),
+    getMachineIdentity: getUsageMachineIdentity,
+  }) {}
 
   private enqueue<Result>(operation: () => Promise<Result>): Promise<Result> {
     const run = this.queue.then(operation);
@@ -146,20 +101,12 @@ export class LeaderboardService {
     return run;
   }
 
-  /** The selected runtime's usage, once its index is complete and holds any. */
+  /** This computer's usage, once its index is complete and holds any. */
   private async readUsage(): Promise<LeaderboardSnapshot> {
-    const runtime = this.dependencies.runtime ?? remotePaneClientController;
-    const usage = this.dependencies.usage ?? usageManager;
-
-    const status = await runtime.invoke('usage:get-status', [], async () => ({ success: true, data: usage.getStatus() }));
-    if (readUsageResponse(decodeBoundary(status, usageResponseSchema), usageStatusSchema).scanning) {
-      throw new UsageScanningError('Pane is still reading your agent usage. Try again when the scan finishes.');
+    if (this.dependencies.getStatus().scanning) {
+      throw new UsageNotReadyError('Pane is still reading your agent usage. Try again when the scan finishes.');
     }
-
-    const response = await runtime.invoke('usage:get-leaderboard-snapshot', [], async () => ({
-      success: true, data: await usage.getLeaderboardSnapshot(),
-    }));
-    const snapshot = readUsageResponse(decodeBoundary(response, usageResponseSchema), snapshotSchema);
+    const snapshot = await this.dependencies.getLeaderboardSnapshot();
     if (snapshot.totals.totalTokens === 0 && snapshot.totals.messageCount === 0) {
       throw new UsageNotReadyError('No agent usage in the last 30 days to send yet. Run Claude Code or Codex, then try again.');
     }
@@ -195,13 +142,9 @@ export class LeaderboardService {
 
   /**
    * Runs after every usage scan: retries an unconfirmed removal, then submits
-   * when due. Says nothing to the person: the next scan tries again. While the
-   * selected runtime is still scanning, it checks again every 15 seconds for
-   * up to 5 minutes.
+   * when due. Says nothing to the person: the next scan tries again.
    */
-  submitAfterScan(attempt = 0): Promise<void> {
-    if (this.scanRetry) clearTimeout(this.scanRetry);
-    this.scanRetry = null;
+  submitAfterScan(): Promise<void> {
     return this.enqueue(async () => {
       await this.sendPendingLeave();
       const config = this.configManager.getConfig().leaderboard;
@@ -211,12 +154,7 @@ export class LeaderboardService {
         await this.submitInternal();
         console.log('[Leaderboard] Submitted after a usage scan');
       } catch (error) {
-        if (error instanceof UsageScanningError) {
-          if (attempt < SCAN_RETRY_ATTEMPTS) {
-            this.scanRetry = setTimeout(() => void this.submitAfterScan(attempt + 1), SCAN_RETRY_MS);
-            this.scanRetry.unref?.();
-          }
-        } else if (!(error instanceof UsageNotReadyError)) {
+        if (!(error instanceof UsageNotReadyError)) {
           console.warn('[Leaderboard] Submission after a usage scan failed:', error);
         }
       }
@@ -226,11 +164,10 @@ export class LeaderboardService {
   /** Stops submitting at once; the entry stays queued for removal until the server confirms it. */
   leave(): Promise<void> {
     return this.enqueue(async () => {
-      const { analytics, leaderboard } = this.configManager.getConfig();
-      const removal = analytics?.installId
-        ? { installId: analytics.installId, machineId: leaderboard?.lastMachineId, submitSecret: leaderboard?.lastSubmitSecret }
-        : undefined;
-      await this.configManager.updateConfigWith(() => ({ leaderboard: { optIn: false, pendingLeave: removal } }));
+      const installId = this.configManager.getConfig().analytics?.installId;
+      await this.configManager.updateConfigWith(() => ({
+        leaderboard: { optIn: false, pendingLeave: installId ? { installId } : undefined },
+      }));
       await this.sendPendingLeave();
     });
   }
@@ -239,7 +176,11 @@ export class LeaderboardService {
     const removal = this.configManager.getConfig().leaderboard?.pendingLeave;
     if (!removal) return;
     try {
-      const response = await request('/submit', { method: 'DELETE', body: { ...removal } });
+      // Never the ids in a saved removal: earlier versions could save another host's there.
+      const { machineId, submitSecret } = await this.dependencies.getMachineIdentity();
+      const response = await request('/submit', {
+        method: 'DELETE', body: { installId: removal.installId, machineId, submitSecret },
+      });
       if (!response.ok && response.status !== 404) throw new Error(`HTTP ${response.status}`);
     } catch (error) {
       console.warn('[Leaderboard] Removal failed; it is retried after the next usage scan:', error);
@@ -260,11 +201,10 @@ export class LeaderboardService {
     const snapshot = await this.readUsage();
     const installId = await this.configManager.getOrCreateAnalyticsInstallId();
     const { analytics } = this.configManager.getConfig();
-    const { submitSecret } = snapshot;
 
     const response = await request('/submit', {
       method: 'POST',
-      body: buildSubmission(snapshot, installId, submitSecret, analytics),
+      body: buildSubmission(snapshot, installId, analytics),
     });
     if (response.status === 403) {
       throw new Error("This computer's leaderboard entry belongs to another Pane install, so this one cannot update it. An entry expires 35 days after its last update.");
@@ -282,8 +222,6 @@ export class LeaderboardService {
       lastSubmittedAtMs: nowMs,
       lastRank: result.rank,
       lastDisplayName: result.displayName,
-      lastMachineId: snapshot.machineId,
-      lastSubmitSecret: submitSecret,
     });
     return result;
   }

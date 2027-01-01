@@ -3,9 +3,12 @@ import { useSessionRowsWaiting } from '../../stores/todosStore';
 import { useRemoteSessionStore } from '../stores/remoteSessionStore';
 import { useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import { ListTodo, LogOut, Menu } from 'lucide-react';
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { RemotePaneConnectionProfile, RemotePaneConnectionStatus } from '../../../../shared/types/remoteDaemon';
+import type { RemoteRuntimeAdapter } from '../runtime/remoteRuntimeAdapter';
 import { sessionWhenShort } from '../../../../shared/utils/sessionWhen';
+
+type SeenConnection = Pick<RemoteRuntimeAdapter, 'getStatus' | 'onStatus'>;
 
 interface RemoteStatusBarProps {
   profile: RemotePaneConnectionProfile;
@@ -14,7 +17,8 @@ interface RemoteStatusBarProps {
   status: RemotePaneConnectionStatus;
   lastError: string | null;
   updateIntent?: import('../../../../shared/remoteClient/updateIntent').RemoteUpdateIntent | null;
-  lastSeenAt: string | null;
+  /** Read here for when the computer was last heard from, so its regular reports draw only that text. */
+  connection: SeenConnection;
   onDisconnect: () => void;
   onRetry: () => void;
   onOpenSidebar: () => void;
@@ -27,7 +31,7 @@ export const RemoteStatusBar = memo(function RemoteStatusBar({
   openName,
   status,
   lastError: reportedError,
-  lastSeenAt,
+  connection,
   updateIntent,
   onDisconnect,
   onRetry,
@@ -104,7 +108,7 @@ export const RemoteStatusBar = memo(function RemoteStatusBar({
           </p>
           <p className="truncate text-xs text-text-tertiary">
             {lastError || (updateIntent ? `Updating remote Pane. Session saved; reconnecting automatically. Operation ${updateIntent.id}, checkpoint confirmed.` : unreachable ? 'Computer not reachable' : hostDetail)}
-            {lastSeenAt ? (unreachable ? `, last seen ${sessionWhenShort(Date.parse(lastSeenAt), Date.now())}` : ` · seen ${formatLastSeen(lastSeenAt)}`) : ''}
+            <LastSeen connection={connection} unreachable={unreachable} />
           </p>
         </div>
       </div>
@@ -134,6 +138,14 @@ export const RemoteStatusBar = memo(function RemoteStatusBar({
     </div>
   );
 });
+
+function LastSeen({ connection, unreachable }: { connection: SeenConnection; unreachable: boolean }) {
+  const subscribe = useCallback((onChange: () => void) => connection.onStatus(onChange), [connection]);
+  const readLastSeen = () => connection.getStatus().lastSeenAt;
+  const lastSeenAt = useSyncExternalStore(subscribe, readLastSeen, readLastSeen);
+  if (!lastSeenAt) return null;
+  return unreachable ? `, last seen ${sessionWhenShort(Date.parse(lastSeenAt), Date.now())}` : ` · seen ${formatLastSeen(lastSeenAt)}`;
+}
 
 function getStatusLabel(status: RemotePaneConnectionStatus): string {
   switch (status) {

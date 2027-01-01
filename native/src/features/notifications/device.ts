@@ -1,5 +1,5 @@
 import * as Notifications from 'expo-notifications';
-import { Platform } from 'react-native';
+import { Platform, TurboModuleRegistry, type TurboModule } from 'react-native';
 
 import { secureStore } from '@/auth/secureStore';
 import { silentUpdatesWanted } from '@/features/liveBoard/liveBoardSetting';
@@ -30,8 +30,8 @@ let lastToken: string | null = null;
 
 export const devicePush: Omit<PushDeps, 'invoke'> = {
   platform: Platform.OS === 'android' ? 'android' : 'ios',
-  getPermission: async () => permissionState(await Notifications.getPermissionsAsync()),
-  requestPermission: async () => permissionState(await Notifications.requestPermissionsAsync()),
+  getPermission: async () => afterFirstNo(permissionState(await Notifications.getPermissionsAsync())),
+  requestPermission: async () => afterFirstNo(permissionState(await Notifications.requestPermissionsAsync())),
   getDeviceToken: () => withTimeout(Notifications.getDevicePushTokenAsync().then(token => {
     lastToken = String(token.data);
     return lastToken;
@@ -90,6 +90,21 @@ async function loadInstallationId(): Promise<string> {
 function permissionState(status: Notifications.NotificationPermissionsStatus): PermissionState {
   if (status.granted || status.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL) return 'granted';
   return status.canAskAgain ? 'undetermined' : 'denied';
+}
+
+interface AndroidPermissions extends TurboModule {
+  shouldShowRequestPermissionRationale(permission: string): Promise<boolean>;
+}
+
+/**
+ * Android lets an app ask twice and takes the second no for good, so Pane keeps to the first. Android reports a first
+ * no as it does a phone that was never asked, or that left the question open; only this tells them apart.
+ */
+async function afterFirstNo(permission: PermissionState): Promise<PermissionState> {
+  if (permission !== 'undetermined' || Platform.OS !== 'android') return permission;
+  const saidNo = await TurboModuleRegistry.get<AndroidPermissions>('PermissionsAndroid')
+    ?.shouldShowRequestPermissionRationale('android.permission.POST_NOTIFICATIONS').catch(() => false);
+  return saidNo ? 'denied' : permission;
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {

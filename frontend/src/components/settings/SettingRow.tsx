@@ -1,8 +1,18 @@
-import type { ReactNode } from 'react';
+import { useContext, type ReactNode } from 'react';
+import { SettingsHost } from './settingsHost';
 import { AlertCircle, Check, Loader2 } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import type { SettingSaveState, SettingsSettingId } from '../../types/settings';
 import { settingDomId } from './catalog';
+
+const hostRows = new Set<SettingsSettingId>([
+  'terminal-shell', 'terminal-shortcuts', 'commit-footer', 'git-attribution', 'worktree-file-sync', 'archive-retention',
+  'keep-awake', 'background-activity', 'port-probes', 'resume-paused-on-open', 'auto-pause',
+  'chat-tabs', 'chat-prompt-suggestions', 'default-pane-chat-agent', 'mcp-registration', 'mcp-toolsets', 'agent-skill',
+  'agent-context', 'answer-prompts-from-pane', 'agent-farm-telemetry', 'session-defaults',
+  'snooze-morning', 'claude-permissions', 'claude-executable', 'pty-host', 'additional-paths',
+  'auto-continue', 'usage-limit-mode', 'usage-limit-fallbacks', 'usage-limit-return',
+]);
 
 interface SettingRowProps {
   /** Search and deep links land on this row; a row in a list the search reaches as a whole has none. */
@@ -31,28 +41,36 @@ export function SettingRow({
   leading,
   details,
 }: SettingRowProps) {
+  const host = useContext(SettingsHost);
+  const target = settingId && (hostRows.has(settingId) || settingId.startsWith('machine-health-')) ? host : null;
   return (
     <div
       id={settingId && settingDomId(settingId)}
       data-setting-id={settingId}
       tabIndex={-1}
       className={cn(
-        'grid gap-4 py-4 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring-subtle sm:grid-cols-[minmax(0,1fr)_minmax(180px,auto)]',
+        // The control stands beside its label, and under it where that would leave the label less than 12rem.
+        'flex flex-col gap-4 py-4 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring-subtle sm:flex-row sm:flex-wrap',
         align === 'center' ? 'sm:items-center' : 'sm:items-start',
         disabled && 'opacity-60',
         className,
       )}
     >
-      <div className="flex min-w-0 items-start gap-2">
-        {leading}
+      <div className="flex min-w-0 items-start gap-2 sm:flex-1 sm:basis-48">
+        {!target?.unavailable && leading}
         <div className="min-w-0">
           <div className="text-sm font-medium text-text-primary">{label}</div>
+          {target && <div className="mt-1 break-words text-xs text-text-secondary">On {target.label}</div>}
           {description && <p className="mt-1 max-w-2xl text-xs leading-relaxed text-text-tertiary">{description}</p>}
           <SaveState state={saveState} />
         </div>
       </div>
-      <div className="min-w-0 sm:justify-self-end">{children}</div>
-      {details && <div className="min-w-0 sm:col-span-2">{details}</div>}
+      <div className="min-w-0 sm:min-w-[180px] sm:max-w-full">
+        {target?.unavailable
+          ? <span className="text-xs text-text-tertiary">Unavailable</span>
+          : <div className="sm:ml-auto sm:w-fit sm:max-w-full sm:[&>*]:max-w-full">{children}</div>}
+      </div>
+      {!target?.unavailable && details && <div className="w-full min-w-0">{details}</div>}
     </div>
   );
 }

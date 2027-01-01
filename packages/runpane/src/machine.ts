@@ -97,6 +97,21 @@ const cleanupRunSchema = boundary.object({
   deleting: boundary.optional(boundary.boolean),
 });
 
+export async function runSavedMachine(parsed: ParsedArgs): Promise<number> {
+  const words = parsed.machineArgs ?? [];
+  const name = words[0]?.trim();
+  const save = parsed.command === 'machines save';
+  if (!name || words.length !== 1) {
+    throw new RunpaneError('ERR_MACHINE_ARGUMENT', `runpane ${parsed.command} needs one machine.`, `Run runpane ${parsed.command} --help.`);
+  }
+  const result = await invokeDaemon(save ? 'computers:save' : 'computers:forget', [{ name }], boundary.object({
+    id: boundary.string, label: boundary.string, detached: boundary.optional(boundary.number),
+  }), { paneDir: parsed.paneDir });
+  if (parsed.json) console.log(JSON.stringify({ ok: true, ...result }, null, 2));
+  else console.log(save ? `Saved ${result.label} (${result.id}).` : `Forgot ${result.label} (${result.id}). Detached Panes: ${result.detached}.`);
+  return 0;
+}
+
 export async function runMachineHealth(parsed: ParsedArgs): Promise<number> {
   const options = { paneDir: parsed.paneDir };
   const snapshot = await invokeDaemon(SNAPSHOT_CHANNEL, [], boundary.jsonObject, options);

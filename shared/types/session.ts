@@ -1,3 +1,4 @@
+import type { PermissionMode } from './config';
 import type { TerminalPausedMark } from './panels';
 import type { SessionStatus } from './sessionStatus';
 import type { JsonObject } from '../validation/boundaryDecoder';
@@ -22,7 +23,7 @@ export interface SessionBase {
   lastViewedAt?: string;
   projectId?: number;
   folderId?: string;
-  permissionMode?: 'approve' | 'ignore';
+  permissionMode?: PermissionMode;
   runStartedAt?: string;
   isMainRepo?: boolean;
   worktreeOwnership?: 'pane' | 'external';
@@ -79,7 +80,7 @@ export interface CreateSessionRequest {
   prompt: string;
   worktreeTemplate?: string;
   count?: number;
-  permissionMode?: 'approve' | 'ignore';
+  permissionMode?: PermissionMode;
   projectId?: number;
   folderId?: string;
   isMainRepo?: boolean;
@@ -92,7 +93,7 @@ export interface CreateSessionRequest {
   toolType?: 'claude' | 'none';
   claudeConfig?: {
     model?: string;
-    permissionMode?: 'approve' | 'ignore';
+    permissionMode?: PermissionMode;
     ultrathink?: boolean;
   };
 }

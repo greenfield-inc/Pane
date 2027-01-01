@@ -3,6 +3,7 @@ import type * as monaco from 'monaco-editor';
 import type { FilePreviewKind } from '../../../../../shared/utils/filePreview';
 import type { FilePreviewListing } from '../../../../../shared/types/filePreview';
 import type { EditorPanelState } from '../../../../../shared/types/panels';
+import { PdfDocument } from '../../documents/PdfDocument';
 import { MarkdownPreview } from '../../MarkdownPreview';
 import { MonacoErrorBoundary } from '../../MonacoErrorBoundary';
 import { isLightTheme, useTheme } from '../../../contexts/ThemeContext';
@@ -206,7 +207,7 @@ export function DocumentFilePreview({ sessionId, filePath, fileName, kind, initi
         {formatError ? notice(formatError) : kind === 'image' ? (
           <div data-find-empty="" className="h-full flex items-center justify-center p-4 overflow-auto"><img src={url} alt={fileName} className="max-w-full max-h-full object-contain" onError={() => setError('Cannot preview this image.')} /></div>
         ) : kind === 'pdf' ? (
-          <object data-find-empty="" data={url} onError={() => setError('Cannot preview this PDF.')} type="application/pdf" aria-label={fileName} className="w-full h-full">{notice('Cannot preview this PDF.')}</object>
+          <div className="flex h-full flex-col"><PdfDocument url={url} label={fileName} fallback={notice('Cannot preview this PDF.')} /></div>
         ) : kind === 'font' ? <FontSpecimen url={url} sessionId={sessionId} filePath={filePath} />
         : listing ? <PreviewTable columns={listing.columns} rows={listing.rows} scroll={scroll} />
         : table ? <PreviewTable columns={table.rows[0] ?? []} rows={table.rows.slice(1)} scroll={scroll} />

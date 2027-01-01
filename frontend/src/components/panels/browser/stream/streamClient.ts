@@ -1,6 +1,6 @@
 import type { BrowserFrameAnswer, BrowserInput, BrowserInputResult, BrowserTabView } from '../../../../../../shared/types/browserStream';
 import { VIEWER_ID } from '../browserWatch';
-import { decodeBoundary, type JsonValue } from '../../../../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonValue } from '../../../../../../shared/validation/boundaryDecoder';
 import { browserFrameAnswerSchema, browserInputResultSchema, browserTabViewSchema } from '../../../../../../shared/validation/browserStreamSchemas';
 
 /**
@@ -32,14 +32,25 @@ function within<Value>(work: Promise<Value>, ms: number): Promise<Value> {
 
 /** A host channel call: rejects with the host's error, so an older host's unknown channel shows. */
 type Invoke = (channel: string, ...args: Array<string | number | BrowserInput[]>) => Promise<JsonValue>;
+const refusal = boundary.object({ success: boundary.literal(false), error: boundary.optional(boundary.string) });
 
-export function streamClient(invoke: Invoke): BrowserStreamClient {
+export function streamClient(call: Invoke): BrowserStreamClient {
+  // Some connections return a refusal as data. A refused input would otherwise
+  // decode as an empty result, and an unknown frame channel as a broken link.
+  const invoke: Invoke = async (channel, ...args) => {
+    const reply = await call(channel, ...args);
+    const failed = decodeOptionalBoundary(reply, refusal);
+    if (failed) {
+      throw new Error(isOlderHost(new Error(failed.error)) ? 'ERR_HOST_OUTDATED' : 'The host refused the request.');
+    }
+    return reply;
+  };
   return {
     frame: async (panelId, after) => decodeBoundary(await invoke('browser:frame', panelId, VIEWER_ID, after), browserFrameAnswerSchema),
     view: async (panelId, after) => decodeBoundary(await within(invoke('browser:view', panelId, after), VIEW_MS), browserTabViewSchema),
     input: async (panelId, batch) => decodeBoundary(await within(invoke('browser:input', panelId, VIEWER_ID, batch), INPUT_MS), browserInputResultSchema),
     pointer: async (panelId, x, y) => { await within(invoke('browser:pointer', panelId, VIEWER_ID, x, y), SHORT_MS); },
-    driver: async (panelId, who) => { await within(invoke('browser:driver', panelId, who, VIEWER_ID), SHORT_MS); },
+    driver: async (panelId, who) => { decodeBoundary(await within(invoke('browser:driver', panelId, who, VIEWER_ID), SHORT_MS), boundary.object({ success: boundary.literal(true) })); },
   };
 }
 
