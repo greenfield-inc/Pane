@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import os from 'os';
 import path from 'path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { gitSteps } from '../../test/gitBudget';
 import { applySnapshot, checkoutHas, snapshotBundle } from './deviceSync';
 
 const roots: string[] = [];
@@ -24,7 +25,8 @@ function syncer(root: string) {
 }
 
 // A sync starts 13 Git processes and the repository before it 4 more, which a busy Windows runner takes
-// seconds over. Both are made once, and each test works on a copy.
+// seconds over. Both are made once, and each test works on a copy. Each test's limit is the Git
+// processes its own body starts, counted as gitBudget.ts says.
 const templates = mkdtempSync(path.join(os.tmpdir(), 'pane-device-sync-template-'));
 const fresh = path.join(templates, 'fresh');
 const synced = path.join(templates, 'synced');
@@ -64,7 +66,7 @@ describe('device checkout sync', () => {
     expect(readFileSync(path.join(checkout, 'App.tsx'), 'utf8')).toBe('two, not committed');
     expect(readFileSync(path.join(checkout, 'new.txt'), 'utf8')).toBe('untracked');
     expect(existsSync(path.join(checkout, 'node_modules'))).toBe(false);
-  });
+  }, gitSteps(13));
 
   it('applies a later edit and a deletion as a delta, and keeps the checkout\'s ignored build products', async () => {
     const { worktree, checkout, sync } = copyOf(synced);
@@ -77,7 +79,7 @@ describe('device checkout sync', () => {
     expect(readFileSync(path.join(checkout, 'App.tsx'), 'utf8')).toBe('three');
     expect(existsSync(path.join(checkout, 'old.txt'))).toBe(false);
     expect(readFileSync(path.join(checkout, 'node_modules', 'installed.js'), 'utf8')).toBe('built on the Mac');
-  });
+  }, gitSteps(14));
 
   it('sends nothing when the worktree has not changed since the last sync', async () => {
     const { sync } = copyOf(synced);
@@ -92,5 +94,5 @@ describe('device checkout sync', () => {
     const before = state();
     await sync();
     expect(state()).toBe(before);
-  });
+  }, gitSteps(15));
 });
