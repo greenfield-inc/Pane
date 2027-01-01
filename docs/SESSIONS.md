@@ -417,9 +417,9 @@ startup; no transcript or workspace files are deleted by this migration.
 
 Sessions use the same built-in launch presets and saved custom commands as
 ordinary project/worktree panels, including custom arguments. The application
-default seeds new Sessions. Creating a Session remembers its launch command and
-arguments for the next creation; cancelling, or a create Pane refuses, leaves that default unchanged.
-Selecting the agent default clears the remembered custom command. Each Session saves its own launch configuration
+default seeds new Sessions: each agent has its own launch command in Settings › AI & Agents,
+and a wrapper saved before there was one per agent applies to agents without their own.
+A command typed while creating a Session is for that Session alone. Each Session saves its own launch configuration
 and behavior. Changing defaults does not overwrite existing Sessions.
 Launch changes take effect on the next explicit restart.
 Use **Edit behavior…** during creation or in Session settings to open the
