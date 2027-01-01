@@ -2,7 +2,7 @@ import net from 'net';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { PermissionManager } from './permissionManager';
+import { PermissionManager, type PermissionResponse } from './permissionManager';
 import { getAppSubdirectory } from '../utils/appDirectory';
 
 export function getPermissionIpcEndpoint(
@@ -54,43 +54,13 @@ export class PermissionIpcServer {
         this.clients.set(clientId, client);
         
 
-        client.on('data', async (data) => {
-          try {
-            const message = JSON.parse(data.toString());
-            
-            if (message.type === 'permission-request') {
-              const { requestId, sessionId, toolName, input } = message;
-              
-              
-              try {
-                // Request permission from the frontend
-                const response = await PermissionManager.getInstance().requestPermission(
-                  sessionId,
-                  toolName,
-                  input
-                );
-                
-                // Send response back to MCP bridge
-                client.write(JSON.stringify({
-                  type: 'permission-response',
-                  requestId,
-                  response
-                }));
-              } catch (error) {
-                // Send error response
-                client.write(JSON.stringify({
-                  type: 'permission-response',
-                  requestId,
-                  response: {
-                    behavior: 'deny',
-                    message: error instanceof Error ? error.message : 'Permission denied'
-                  }
-                }));
-              }
-            }
-          } catch (error) {
-            console.error('[Permission IPC] Error handling message:', error);
-          }
+        // One JSON message per line: the system delivers a large one in pieces.
+        let buffer = '';
+        client.setEncoding('utf8');
+        client.on('data', (chunk: string) => {
+          const lines = (buffer + chunk).split('\n');
+          buffer = lines.pop() ?? '';
+          for (const line of lines) void this.handleMessage(client, line);
         });
 
         client.on('error', (error) => {
@@ -117,6 +87,23 @@ export class PermissionIpcServer {
         }
       });
     });
+  }
+
+  private async handleMessage(client: net.Socket, line: string): Promise<void> {
+    try {
+      const message = JSON.parse(line);
+      if (message.type !== 'permission-request') return;
+      const { requestId, sessionId, toolName, input } = message;
+      let response: PermissionResponse;
+      try {
+        response = await PermissionManager.getInstance().requestPermission(sessionId, toolName, input);
+      } catch (error) {
+        response = { behavior: 'deny', message: error instanceof Error ? error.message : 'Permission denied' };
+      }
+      client.write(`${JSON.stringify({ type: 'permission-response', requestId, response })}\n`);
+    } catch (error) {
+      console.error('[Permission IPC] Error handling message:', error);
+    }
   }
 
   stop(): Promise<void> {

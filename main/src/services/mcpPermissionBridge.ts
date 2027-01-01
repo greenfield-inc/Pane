@@ -35,18 +35,25 @@ function connectToMainProcess() {
     // Connected successfully
   });
   
-  ipcClient.on('data', (data) => {
-    try {
-      const message = JSON.parse(data.toString());
-      if (message.type === 'permission-response' && message.requestId) {
-        const resolver = pendingRequests.get(message.requestId);
-        if (resolver) {
-          resolver(message.response);
-          pendingRequests.delete(message.requestId);
+  // One JSON message per line: the system delivers a large one in pieces.
+  let buffer = '';
+  ipcClient.setEncoding('utf8');
+  ipcClient.on('data', (chunk: string) => {
+    const lines = (buffer + chunk).split('\n');
+    buffer = lines.pop() || '';
+    for (const line of lines) {
+      try {
+        const message = JSON.parse(line);
+        if (message.type === 'permission-response' && message.requestId) {
+          const resolver = pendingRequests.get(message.requestId);
+          if (resolver) {
+            resolver(message.response);
+            pendingRequests.delete(message.requestId);
+          }
         }
+      } catch (error) {
+        console.error(`[MCP Bridge] Error parsing IPC message: ${error}`);
       }
-    } catch (error) {
-      console.error(`[MCP Bridge] Error parsing IPC message: ${error}`);
     }
   });
   
@@ -74,7 +81,7 @@ async function requestPermission(toolName: string, input: PanePermissionInput): 
         sessionId,
         toolName,
         input
-      }));
+      }) + '\n');
     } else {
       pendingRequests.delete(requestId);
       reject(new Error('IPC client not connected'));

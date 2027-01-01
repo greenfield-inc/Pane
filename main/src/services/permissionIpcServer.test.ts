@@ -1,8 +1,13 @@
+import { execFileSync, spawn } from 'child_process';
+import { once } from 'events';
 import fs from 'fs';
 import net from 'net';
 import os from 'os';
 import path from 'path';
+import { createInterface } from 'readline';
+import { buildSync } from 'esbuild';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { JsonObject } from '../../../shared/validation/boundaryDecoder';
 import { getAppSubdirectory } from '../utils/appDirectory';
 import { getPermissionIpcEndpoint, PermissionIpcServer } from './permissionIpcServer';
 import { PermissionManager } from './permissionManager';
@@ -84,9 +89,9 @@ describe('PermissionIpcServer', () => {
       client.once('data', (data) => resolve(data.toString()));
       client.once('error', reject);
     });
-    client.write(JSON.stringify({
+    client.write(`${JSON.stringify({
       type: 'permission-request', requestId: 'r1', sessionId: 's1', toolName: 'Bash', input: { command: 'ls' },
-    }));
+    })}\n`);
 
     const manager = PermissionManager.getInstance();
     await vi.waitFor(() => expect(manager.getPendingRequests()).toHaveLength(1));
@@ -95,6 +100,45 @@ describe('PermissionIpcServer', () => {
     expect(JSON.parse(await reply)).toEqual({ type: 'permission-response', requestId: 'r1', response: { behavior: 'allow' } });
     client.destroy();
   });
+
+  // Development starts the compiled bridge, packaged Pane the standalone script.
+  it.each([
+    ['compiled', (file: string) => { buildSync({ entryPoints: [path.join(__dirname, 'mcpPermissionBridge.ts')], outfile: file, bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent' }); }],
+    ['standalone', (file: string) => { execFileSync(process.execPath, [path.join(__dirname, '../../build-mcp-bridge.js'), file]); }],
+  ])('carries small and large requests and answers through the %s bridge', async (_name, writeBridge) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-bridge-'));
+    scratch.push(directory);
+    const script = path.join(directory, 'bridge.js');
+    writeBridge(script);
+    server = new PermissionIpcServer();
+    await server.start();
+    const bridge = spawn(process.execPath, [script, 's1', server.getSocketPath()], { stdio: ['pipe', 'pipe', 'inherit'] });
+    try {
+      const replies = new Map<number, string>();
+      createInterface({ input: bridge.stdout }).on('line', (line) => {
+        const message = JSON.parse(line);
+        if (message.id === 2 || message.id === 3) replies.set(message.id, message.result.content[0].text);
+      });
+      const send = (message: JsonObject) => bridge.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+      send({ id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1' } } });
+      const manager = PermissionManager.getInstance();
+      // Far past one read on every system, in characters that take several bytes each.
+      const large = 'é漢\n'.repeat(100_000);
+      for (const [id, content] of [[2, 'small'], [3, large]] as const) {
+        send({ id, method: 'tools/call', params: { name: 'approve_permission', arguments: { tool_name: 'Write', input: { content } } } });
+        await vi.waitFor(() => expect(manager.getPendingRequests()).toHaveLength(1), { timeout: 15_000 });
+        const [request] = manager.getPendingRequests();
+        expect(request.input).toEqual({ content });
+        manager.respondToRequest(request.id, { behavior: 'allow', updatedInput: { content: `${content}edited` } });
+        await vi.waitFor(() => expect(replies.has(id)).toBe(true), { timeout: 15_000 });
+        expect(JSON.parse(replies.get(id) ?? '')).toMatchObject({ behavior: 'allow', updatedInput: { content: `${content}edited` } });
+      }
+    } finally {
+      const exited = once(bridge, 'exit');
+      bridge.kill();
+      await exited;
+    }
+  }, 60_000);
 
   it('stops promptly even when a connected client never closes its half', async () => {
     server = new PermissionIpcServer();

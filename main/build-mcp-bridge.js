@@ -34,19 +34,25 @@ function connectToMainProcess() {
     // Connected successfully
   });
   
-  ipcClient.on('data', (data) => {
-    try {
-      const message = JSON.parse(data.toString());
-      
-      if (message.type === 'permission-response' && message.requestId) {
-        const resolver = pendingRequests.get(message.requestId);
-        if (resolver) {
-          resolver(message.response);
-          pendingRequests.delete(message.requestId);
+  // One JSON message per line: the system delivers a large one in pieces.
+  let buffer = '';
+  ipcClient.setEncoding('utf8');
+  ipcClient.on('data', (chunk) => {
+    const lines = (buffer + chunk).split('\\n');
+    buffer = lines.pop() || '';
+    for (const line of lines) {
+      try {
+        const message = JSON.parse(line);
+        if (message.type === 'permission-response' && message.requestId) {
+          const resolver = pendingRequests.get(message.requestId);
+          if (resolver) {
+            resolver(message.response);
+            pendingRequests.delete(message.requestId);
+          }
         }
+      } catch (error) {
+        console.error(\`[MCP Bridge] Error parsing IPC message: \${error}\`);
       }
-    } catch (error) {
-      console.error(\`[MCP Bridge] Error parsing IPC message: \${error}\`);
     }
   });
   
@@ -74,7 +80,7 @@ async function requestPermission(toolName, input) {
         sessionId,
         toolName,
         input
-      }));
+      }) + '\\n');
     } else {
       pendingRequests.delete(requestId);
       reject(new Error('IPC client not connected'));
@@ -261,7 +267,7 @@ process.on('SIGINT', () => {
 `;
 
 // Write the standalone script
-const outputPath = path.join(__dirname, 'dist/main/src/services/mcpPermissionBridgeStandalone.js');
+const outputPath = process.argv[2] || path.join(__dirname, 'dist/main/src/services/mcpPermissionBridgeStandalone.js');
 const outputDir = path.dirname(outputPath);
 if (!fs.existsSync(outputDir)) {
   fs.mkdirSync(outputDir, { recursive: true });
