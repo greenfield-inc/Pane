@@ -305,6 +305,9 @@ describe('removeWorktreeViaTrash', () => {
       clearTimeout(deadline);
       releaseDeletion();
       await next;
+      // Let the second callback leave processQueue and arm its delayed removal.
+      await new Promise<void>(resolve => setImmediate(resolve));
+      manager.clearAll();
     }
   });
 
@@ -362,6 +365,7 @@ describe('archive callback lifetime', () => {
       expect(manager.getActiveTasks()).toEqual([]);
     } finally {
       release();
+      manager.clearAll();
       vi.useRealTimers();
     }
   });
