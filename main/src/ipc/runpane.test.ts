@@ -11381,7 +11381,11 @@ describe('runpane IPC handlers', () => {
         const registry = createRegistry(services);
         const sessionsDelete = registerSessionsDeleteStub(registry, services);
 
-        const result = await registry.invoke('runpane:panes:archive', [{ sessionId: 'refactor', merged: true, dryRun: true }]);
+        const server = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60000)'], { cwd: panes[0].worktreePath, stdio: 'ignore', windowsHide: true });
+        const exited = once(server, 'exit');
+        await once(server, 'spawn');
+        const result = await registry.invoke('runpane:panes:archive', [{ sessionId: 'refactor', merged: true, dryRun: true }])
+          .finally(async () => { server.kill('SIGKILL'); await exited; });
 
         expect(get).toHaveBeenCalledWith({ sessionId: 'refactor' });
         expect(sessionsDelete).not.toHaveBeenCalled();
@@ -11395,14 +11399,14 @@ describe('runpane IPC handlers', () => {
           skipped: 4,
           failed: 0,
           items: [
-            { paneId: 'pane-merged', name: 'pane-merged', outcome: 'would-archive', pr: { state: 'merged', number: 7 } },
+            { paneId: 'pane-merged', name: 'pane-merged', outcome: 'would-archive', pr: { state: 'merged', number: 7 }, strayProcesses: [{ pid: server.pid }] },
             { paneId: 'pane-no-pr', outcome: 'skipped', skipped: { code: 'pr-not-merged', message: expect.stringMatching(/^The Pane's branch has no PR yet\. Would keep the Pane;/) } },
             { paneId: 'pane-archived', outcome: 'skipped', skipped: { code: 'already-archived' } },
             { paneId: 'pane-main', outcome: 'skipped', skipped: { code: 'main-repo' } },
             { paneId: 'pane-missing', outcome: 'skipped', skipped: { code: 'missing-pane' } },
           ],
         });
-      }, 15000);
+      }, 60000);
 
       it('keeps work written while the PR lookup is in flight', async () => {
         const { pane } = createRemoteRepo();

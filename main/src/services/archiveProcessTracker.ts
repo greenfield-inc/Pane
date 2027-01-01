@@ -3,7 +3,6 @@ import { readFile } from 'fs/promises';
 import { promisify } from 'util';
 import { cLocaleEnv, isProcessAlive, readControllingTerminals } from '../utils/processTree';
 import { readWindowsProcessTable } from '../utils/windowsProcessTable';
-import type { ArchiveStrayProcess, FindStrayProcessesOptions } from './archiveStrayProcesses';
 
 const execFileAsync = promisify(execFile);
 
@@ -79,7 +78,7 @@ export async function readArchiveProcesses(): Promise<ArchiveProcessObservation[
     }
   }
   // LC_ALL=C: lstart is compared as text with machine health's process table, and other locales reorder it.
-  const options = { encoding: 'utf8' as const, timeout: 30_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' }, windowsHide: true };
+  const options = { encoding: 'utf8' as const, timeout: 5000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' }, windowsHide: true };
   const { stdout } = process.platform === 'win32'
     ? await execFileAsync('powershell', ['-NoProfile', '-NonInteractive', '-Command',
       '$ErrorActionPreference = "Stop"; Get-CimInstance Win32_Process | ForEach-Object { if ($_.CreationDate) { [long]$ticks = $_.CreationDate.ToUniversalTime().Ticks; $birth = ($ticks - ($ticks % [long]10)).ToString(); "$($_.ProcessId) $($_.ParentProcessId) $birth" } }'], options)
@@ -217,24 +216,6 @@ export class ArchiveProcessTracker {
       }
     }
     this.captureTable(table, selected);
-  }
-
-  async captureStrays(
-    roots: readonly string[],
-    find: (roots: readonly string[], options?: FindStrayProcessesOptions) => Promise<ArchiveStrayProcess[]>,
-  ): Promise<void> {
-    if (roots.length === 0) return;
-    const strays = await find(roots);
-    if (strays.length === 0) return;
-    const table = await this.read();
-    const observed = new Map(table.map(record => [record.pid, record]));
-    const known = new Set(this.identities.map(identity => identity.pid));
-    const selected = new Set<number>();
-    for (const stray of strays) {
-      const record = observed.get(stray.pid);
-      if (record && !record.exited && !known.has(record.pid) && record.started === stray.started) selected.add(record.pid);
-    }
-    if (selected.size > 0) this.captureTable(table, selected);
   }
 
   private captureTable(table: ArchiveProcessObservation[], selected: Set<number>): void {

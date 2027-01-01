@@ -2848,12 +2848,11 @@ def sanitize_stray_process_text(value: Any) -> str:
 
 
 def print_stray_processes(processes: List[Dict[str, Any]], indent: str) -> None:
-    print(f"{indent}Would stop {len(processes)} process(es) running from the Pane's worktree or scratch folder:")
+    print(f"{indent}{len(processes)} process(es) running from the Pane's worktree or scratch folder. Archive stops only what runs in the Pane's own tabs:")
     for process in processes:
         command = sanitize_stray_process_text(process.get("command"))
-        cwd_value = process.get("cwd")
-        cwd = f" (cwd {sanitize_stray_process_text(cwd_value)})" if cwd_value else ""
-        print(f"{indent}  {process.get('pid')} {command}{cwd}")
+        cwd = sanitize_stray_process_text(process.get("cwd"))
+        print(f"{indent}  {process.get('pid')} {command} (cwd {cwd})")
 
 
 def print_pane_archive_result(result: Dict[str, Any]) -> None:

@@ -307,7 +307,7 @@ import {
 } from '../services/workspaceIdleTracker';
 import { agentConfig, agentLabel, agentTerminalCommand, configuredAgent, configuredAgentSchema, isAgentSessionId, isConfiguredAgent, typesStartingMessage } from '../../../shared/agents';
 import { paneScratchUsage } from '../services/paneScratch';
-import { archiveStrayRoots, createStrayProcessFinder, findStrayProcesses, summarizeStrayProcess } from '../services/archiveStrayProcesses';
+import { archiveStrayRoots, createStrayProcessFinder, findStrayProcesses } from '../services/archiveStrayProcesses';
 import { archiveRetentionDays } from '../services/archiveExpiry';
 import { activeTodoService } from '../services/todos/todosFeature';
 
@@ -1392,7 +1392,6 @@ export function registerRunpaneHandlers(
       if (normalized.dryRun) {
         const strayProcesses: RunpanePaneArchiveStrayProcess[] | undefined = worktreeCleanupApplicable
           ? await findStrayProcesses(archiveStrayRoots(pane.id, pane.worktreePath))
-            .then(found => found.map(summarizeStrayProcess))
             .catch(error => {
               console.warn(`[Runpane] could not list processes running from ${pane.worktreePath}:`, error);
               return undefined;
@@ -7596,7 +7595,6 @@ async function archiveSessionPanes(
         const scratch = await paneScratchUsage(pane.id, removesWorktree ? pane.worktreePath : undefined, archiveRetentionDays(services.configManager.getConfig()));
         const strayProcesses: RunpanePaneArchiveStrayProcess[] | undefined = findStrays && removesWorktree
           ? await findStrays(archiveStrayRoots(pane.id, pane.worktreePath))
-            .then(found => found.map(summarizeStrayProcess))
             .catch(error => {
               console.warn(`[Runpane] could not list processes running from ${pane.worktreePath}:`, error);
               return undefined;

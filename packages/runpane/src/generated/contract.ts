@@ -16365,13 +16365,13 @@ const CONTRACT_SECTION_16 = {
           },
           "strayProcesses": {
             "type": "array",
-            "description": "Processes whose working directory or command line is inside the Pane's worktree or scratch folder; archive stops them before removing the worktree.",
+            "description": "Programs whose working directory is inside the Pane's worktree or scratch folder, whoever started them. Archive stops only those running in the Pane's own tabs; the others keep running. Absent when the list could not be read, and for a Pane whose worktree archive keeps.",
             "items": {
               "type": "object",
               "required": [
                 "pid",
                 "command",
-                "matchedBy"
+                "cwd"
               ],
               "properties": {
                 "pid": {
@@ -16382,12 +16382,6 @@ const CONTRACT_SECTION_16 = {
                 },
                 "cwd": {
                   "type": "string"
-                },
-                "matchedBy": {
-                  "enum": [
-                    "cwd",
-                    "command"
-                  ]
                 }
               },
               "additionalProperties": false
@@ -26109,6 +26103,7 @@ const CONTRACT_SECTION_17 = {
         "If the result has ok:false with a blocked field, the pane was NOT archived; inspect blocked.code and rerun with --force if discarding the flagged work is intentional.",
         "Inspect safetyCheck.unpushedCommitDetails for exact commit IDs and subjects; upstreamRefreshed confirms the tracking ref was refreshed first.",
         "A --dry-run result sets dryRun:true and wouldArchive without deleting the Pane or its worktree.",
+        "When archive would remove the worktree, a --dry-run result lists in `strayProcesses` the programs whose working directory is in it or in the Pane's scratch folder. Archive stops only those running in the Pane's own tabs; stop any others, such as a dev server left in the background, yourself.",
         "A successful archive reports worktreeCleanup `completed` once the worktree is gone from its path and from git. trashDeletion `pending` means a large worktree (for example one with node_modules) is still being deleted from .git/pane-trash in the background; that is still ok:true. `timeout` (also ok:true) means removal is still running; only `failed` sets ok:false.",
         "safetyCheck.mergedViaPr names the merged PR whose head is HEAD; it needs an authenticated `gh`. Without it, a squash-merged branch whose remote branch was deleted reports unpushed-commits.",
         "An adopted Pane (panes adopt) keeps its worktree unless --remove-worktree is passed. `panes restore` does not recreate a removed adopted worktree; the local branch is kept, so `git worktree add <path> <branch>` brings it back.",

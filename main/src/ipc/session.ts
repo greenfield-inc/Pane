@@ -41,7 +41,6 @@ import { comparePaneOrder } from '../../../shared/utils/paneOrder';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { clearScratchArchived, markScratchArchived } from '../services/archiveRetention';
-import { archiveStrayRoots, stopStrayProcesses } from '../services/archiveStrayProcesses';
 
 const DAEMON_SESSION_CHANNELS = [
   'sessions:get-logs',
@@ -564,11 +563,6 @@ export function registerSessionHandlers(
         // is where we wait for them to be gone. Removing the worktree while one
         // is still sitting in it fails on Windows.
         await terminalsExited;
-
-        if (removesWorktree && dbSession.worktree_path) {
-          await stopStrayProcesses(archiveStrayRoots(sessionId, dbSession.worktree_path))
-            .catch(error => console.warn(`[ArchiveCleanup] could not stop processes running from ${dbSession.worktree_path}:`, error));
-        }
 
         // Clean up the worktree if session has one (but not for main repo sessions)
         if (removesWorktree && dbSession.worktree_name && dbSession.project_id) {

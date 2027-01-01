@@ -1,10 +1,12 @@
-import { execFileSync } from 'child_process';
+import { execFileSync, spawn } from 'child_process';
+import { once } from 'events';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ARCHIVE_WOULD_LOSE_WORK } from '../../../shared/constants/archiveCheck';
 import { DatabaseService } from '../database/database';
+import { resetPaneRuntimeForTests, setPaneRuntime } from '../core/runtime';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { ArchiveCleanupManager } from '../services/archiveCleanupManager';
 import { ArchiveProgressManager } from '../services/archiveProgressManager';
@@ -188,6 +190,43 @@ describe('archiving a Pane whose files look clean', { timeout: 30_000 }, () => {
     expect(await checkout.rememberedCheckout(repo, 'pane', oldGit)).toEqual({ branch: 'feature', commit: git(worktree, 'rev-parse', 'HEAD') });
     pauseRebase(worktree);
     expect(await workOnlyHere(worktree, oldGit)).toContain('A rebase is in progress in it.');
+  });
+});
+
+describe('programs running near an archived worktree', { timeout: 60_000 }, () => {
+  // Windows won't delete a folder that a program works in, so the archive can't finish there.
+  it.skipIf(process.platform === 'win32').each(['durable', 'in-memory'] as const)('lists the ones working in it and stops none (%s cleanup)', async cleanup => {
+    const progress = new ArchiveProgressManager();
+    const archiveCleanupManager = cleanup === 'durable' ? new ArchiveCleanupManager(db, manager, progress) : undefined;
+    const runCommandManager = { getArchiveProcessPids: () => [], stopRunCommands: async () => undefined, retireRunCommandsForArchive: async () => undefined };
+    const configManager = new ConfigManager();
+    setPaneRuntime({ eventSink: { send: () => undefined }, getConfigManager: () => configManager, getPtyHostRuntime: () => null, getWebviewContextMap: () => new Map() });
+    // SAFETY: a whole archive of a Pane with no tabs uses only these services.
+    const live = { ...services, configManager, archiveProgressManager: progress, archiveCleanupManager, runCommandManager, gitStatusManager: { clearSessionCache: () => undefined } } as AppServices;
+    const registry = new PaneCommandRegistry();
+    // SAFETY: registration only needs the IPC handle boundary; the test invokes through the real registry.
+    registerSessionHandlers({ handle: vi.fn() } as never, live, registry);
+    // SAFETY: Runpane handlers only need the registry for these commands.
+    registerRunpaneHandlers({} as never, live, registry);
+    const start = (cwd: string, ...args: string[]) => spawn(process.execPath, ['-e', 'setInterval(() => {}, 60000)', ...args], { cwd, stdio: 'ignore' });
+    const working = start(worktree);
+    const naming = start(root, path.join(worktree, 'server.js'));
+    const exits = [working, naming].map(child => once(child, 'exit'));
+    try {
+      await Promise.all([working, naming].map(child => once(child, 'spawn')));
+      expect(await registry.invoke('runpane:panes:archive', [{ paneId: 'pane', dryRun: true }]))
+        .toMatchObject({ wouldArchive: true, strayProcesses: [{ pid: working.pid, cwd: worktree }] });
+
+      expect(await registry.invoke('runpane:panes:archive', [{ paneId: 'pane' }])).toMatchObject({ archived: true, worktreeCleanup: 'completed' });
+      expect(fs.existsSync(worktree)).toBe(false);
+      for (const child of [working, naming]) expect([child.exitCode, child.signalCode]).toEqual([null, null]);
+    } finally {
+      working.kill('SIGKILL');
+      naming.kill('SIGKILL');
+      await Promise.all(exits);
+      await archiveCleanupManager?.stop();
+      resetPaneRuntimeForTests();
+    }
   });
 });
 

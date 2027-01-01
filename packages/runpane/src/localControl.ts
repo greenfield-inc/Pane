@@ -791,8 +791,7 @@ interface PaneScratch {
 interface PaneStrayProcess {
   pid: number;
   command: string;
-  cwd?: string;
-  matchedBy: 'cwd' | 'command';
+  cwd: string;
 }
 
 interface PaneArchiveBulkResult {
@@ -1440,8 +1439,7 @@ const paneScratchSchema: BoundarySchema<PaneScratch> = boundary.object({ path: b
 const paneStrayProcessSchema: BoundarySchema<PaneStrayProcess> = boundary.object({
   pid: boundary.number,
   command: boundary.string,
-  cwd: boundary.optional(boundary.string),
-  matchedBy: boundary.enumeration('cwd', 'command'),
+  cwd: boundary.string,
 });
 const archiveSafetySchema: BoundarySchema<PaneArchiveSafetyCheck> = boundary.object({
   performed: boundary.boolean,
@@ -5433,11 +5431,10 @@ function sanitizeStrayProcessText(value: string): string {
 }
 
 function printStrayProcesses(processes: readonly PaneStrayProcess[], indent: string): void {
-  console.log(`${indent}Would stop ${processes.length} process(es) running from the Pane's worktree or scratch folder:`);
+  console.log(`${indent}${processes.length} process(es) running from the Pane's worktree or scratch folder. Archive stops only what runs in the Pane's own tabs:`);
   for (const process of processes) {
     const command = sanitizeStrayProcessText(process.command);
-    const cwd = process.cwd ? ` (cwd ${sanitizeStrayProcessText(process.cwd)})` : '';
-    console.log(`${indent}  ${process.pid} ${command}${cwd}`);
+    console.log(`${indent}  ${process.pid} ${command} (cwd ${sanitizeStrayProcessText(process.cwd)})`);
   }
 }
 

@@ -1063,11 +1063,11 @@ export interface RunpanePaneArchiveSuccessResult {
   safetyCheck: RunpanePaneArchiveSafetyCheck;
 }
 
+/** A program whose working directory is in the Pane's worktree or scratch folder. Archive lists it, whoever started it. */
 export interface RunpanePaneArchiveStrayProcess {
   pid: number;
   command: string;
-  cwd?: string;
-  matchedBy: 'cwd' | 'command';
+  cwd: string;
 }
 
 export interface RunpanePaneArchiveDryRunResult {

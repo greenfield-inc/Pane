@@ -1,11 +1,11 @@
 import { execFile } from 'child_process';
-import { readdir, readFile, readlink, realpath } from 'fs/promises';
+import { readdir, readlink, realpath } from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
 import { app } from 'electron';
+import type { RunpanePaneArchiveStrayProcess } from '../../../shared/types/runpaneOrchestration';
 import { PANE_SCRATCH_FOLDER } from '../../../shared/constants/paneFolders';
-import { cLocaleEnv, terminateProcessTrees } from '../utils/processTree';
 import { windowsProgramToStart } from '../utils/windowsProgram';
 import { appScratchDirectory } from './archiveRetention';
 
@@ -13,33 +13,14 @@ const execFileAsync = promisify(execFile);
 const SNAPSHOT_TIMEOUT_MS = 30_000;
 const SNAPSHOT_MAX_BUFFER = 64 * 1024 * 1024;
 
-export interface ArchiveStrayProcess {
-  pid: number;
-  parentPid: number;
-  started: string;
-  command: string;
-  cwd?: string;
-  matchedBy: 'cwd' | 'command';
-}
-
-export interface ArchiveStrayProcessSummary {
-  pid: number;
-  command: string;
-  cwd?: string;
-  matchedBy: 'cwd' | 'command';
-}
-
 export interface StrayProcessSnapshotRow {
   pid: number;
   parentPid: number;
-  started: string;
   command: string;
-  args?: readonly string[];
   cwd?: string;
 }
 
 export interface FindStrayProcessesOptions {
-  excludePids?: readonly number[];
   snapshot?: Promise<StrayProcessSnapshotRow[]>;
   platform?: NodeJS.Platform;
 }
@@ -67,15 +48,6 @@ export function archiveStrayRoots(
     appScratchDirectory(paneId),
   ];
   return platform === 'win32' ? roots.filter(isWindowsHostPath) : roots;
-}
-
-export function summarizeStrayProcess(process: ArchiveStrayProcess): ArchiveStrayProcessSummary {
-  return {
-    pid: process.pid,
-    command: process.command,
-    cwd: process.cwd,
-    matchedBy: process.matchedBy,
-  };
 }
 
 function pathKey(value: string, platform: NodeJS.Platform): string {
@@ -112,296 +84,9 @@ async function normalizeRoots(roots: readonly string[], platform: NodeJS.Platfor
   return [...normalized.values()];
 }
 
-interface CommandToken {
-  value: string;
-  quoted: boolean;
-  operator?: boolean;
-}
-
-interface TokenizeOptions {
-  shellOperators?: boolean;
-}
-
-interface FlattenedPathCandidate {
-  value: string;
-  end: number;
-  quoted: boolean;
-}
-
-function shellOperatorAt(command: string, index: number): string | undefined {
-  const pair = command.slice(index, index + 2);
-  if (pair === '&&' || pair === '||') return pair;
-  const char = command[index];
-  return char === ';' || char === '|' || char === '&' ? char : undefined;
-}
-
-function isShellOperator(value: string): boolean {
-  return /^(?:&&|\|\||[;|&<>])/u.test(value);
-}
-
-function isPlainFilesystemPath(value: string): boolean {
-  return value.startsWith('/') || /^[A-Za-z]:[\\/]/u.test(value) || value.startsWith('\\\\');
-}
-
-function startsWithShellCommand(value: string): boolean {
-  return /^(?:cd|chdir|pushd|set-location|sl|push-location)(?:\s|$)/iu.test(value);
-}
-
-function shouldExpandCompoundToken(value: string): boolean {
-  const trimmed = value.trim();
-  if (!trimmed || isPlainFilesystemPath(trimmed)) return false;
-  return /(?:&&|\|\||[;|])/u.test(trimmed) || startsWithShellCommand(trimmed);
-}
-
-function tokenizePosixCommand(command: string, options: TokenizeOptions = {}): CommandToken[] {
-  const tokens: CommandToken[] = [];
-  let current = '';
-  let started = false;
-  let tokenQuoted = false;
-  let quote: "'" | '"' | undefined;
-  const pushCurrent = () => {
-    if (!started) return;
-    tokens.push({ value: current, quoted: tokenQuoted });
-    current = '';
-    started = false;
-    tokenQuoted = false;
-  };
-  for (let i = 0; i < command.length; i++) {
-    const char = command[i];
-    if (quote === "'") {
-      if (char === "'") quote = undefined;
-      else current += char;
-      started = true;
-      continue;
-    }
-    if (quote === '"') {
-      if (char === '"') quote = undefined;
-      else if (char === '\\' && i + 1 < command.length && ['"', '\\', '$', '`', '\n'].includes(command[i + 1])) {
-        i++;
-        if (command[i] !== '\n') current += command[i];
-      } else current += char;
-      started = true;
-      continue;
-    }
-    if (char === "'" || char === '"') {
-      quote = char;
-      started = true;
-      tokenQuoted = true;
-      continue;
-    }
-    if (options.shellOperators) {
-      const operator = shellOperatorAt(command, i);
-      if (operator) {
-        pushCurrent();
-        tokens.push({ value: operator, quoted: false, operator: true });
-        i += operator.length - 1;
-        continue;
-      }
-    }
-    if (/\s/u.test(char)) {
-      pushCurrent();
-      continue;
-    }
-    current += char;
-    started = true;
-  }
-  pushCurrent();
-  return tokens;
-}
-
-function tokenizeWindowsCommand(command: string, options: TokenizeOptions = {}): CommandToken[] {
-  const tokens: CommandToken[] = [];
-  let current = '';
-  let started = false;
-  let quoted = false;
-  let tokenQuoted = false;
-  const pushCurrent = () => {
-    if (!started) return;
-    tokens.push({ value: current, quoted: tokenQuoted });
-    current = '';
-    started = false;
-    tokenQuoted = false;
-  };
-  let i = 0;
-  while (i < command.length) {
-    const char = command[i];
-    if (/\s/u.test(char)) {
-      if (quoted) current += char;
-      else pushCurrent();
-      i++;
-      continue;
-    }
-    if (char === '"') {
-      quoted = !quoted;
-      started = true;
-      tokenQuoted = true;
-      i++;
-      continue;
-    }
-    if (options.shellOperators && !quoted) {
-      const operator = shellOperatorAt(command, i);
-      if (operator) {
-        pushCurrent();
-        tokens.push({ value: operator, quoted: false, operator: true });
-        i += operator.length;
-        continue;
-      }
-    }
-    if (char === '\\') {
-      let end = i;
-      while (end < command.length && command[end] === '\\') end++;
-      const count = end - i;
-      if (command[end] === '"') {
-        current += '\\'.repeat(Math.floor(count / 2));
-        if (count % 2 === 1) {
-          current += '"';
-        } else {
-          quoted = !quoted;
-          tokenQuoted = true;
-        }
-        started = true;
-        i = end + 1;
-        continue;
-      }
-      current += '\\'.repeat(count);
-      started = true;
-      i = end;
-      continue;
-    }
-    current += char;
-    started = true;
-    i++;
-  }
-  pushCurrent();
-  return tokens;
-}
-
-function tokenizeCommand(
-  command: string,
-  platform: NodeJS.Platform,
-  options: TokenizeOptions = {},
-): CommandToken[] {
-  return platform === 'win32'
-    ? tokenizeWindowsCommand(command, options)
-    : tokenizePosixCommand(command, options);
-}
-
-function commandPathKey(value: string, platform: NodeJS.Platform): string | undefined {
-  if (platform === 'win32') {
-    if (!isWindowsHostPath(value)) return undefined;
-  } else if (!value.startsWith('/')) {
-    return undefined;
-  }
-  return pathKey(value, platform);
-}
-
 function keyInsideRoots(key: string, rootKeys: readonly string[], platform: NodeJS.Platform): boolean {
   const separator = platform === 'win32' ? '\\' : '/';
   return rootKeys.some(rootKey => key === rootKey || key.startsWith(rootKey.endsWith(separator) ? rootKey : rootKey + separator));
-}
-
-function pathCandidateValues(value: string): string[] {
-  const candidates = [value];
-  for (let index = value.indexOf('='); index >= 0; index = value.indexOf('=', index + 1)) {
-    const suffix = value.slice(index + 1);
-    if (suffix) candidates.push(suffix);
-  }
-  return candidates;
-}
-
-function isShellBoundaryToken(token: CommandToken): boolean {
-  return token.operator === true || isShellOperator(token.value);
-}
-
-function isPathContinuation(value: string, platform: NodeJS.Platform): boolean {
-  if (!value || value.startsWith('/') || value.startsWith('-') || value.startsWith('\\')) return false;
-  if (isWindowsHostPath(value) || isShellOperator(value)) return false;
-  return platform === 'win32' ? /[\\/]/u.test(value) : value.includes('/');
-}
-
-function flattenedPathCandidates(
-  tokens: readonly CommandToken[],
-  platform: NodeJS.Platform,
-): FlattenedPathCandidate[] {
-  const candidates: FlattenedPathCandidate[] = [];
-  for (let start = 0; start < tokens.length; start++) {
-    const token = tokens[start];
-    if (isShellBoundaryToken(token)) continue;
-    for (const pathValue of pathCandidateValues(token.value)) {
-      if (commandPathKey(pathValue, platform) === undefined) continue;
-      let combined = pathValue;
-      candidates.push({ value: combined, end: start, quoted: token.quoted });
-      if (token.quoted) continue;
-      for (let end = start + 1; end < tokens.length; end++) {
-        const next = tokens[end];
-        if (next.quoted || isShellBoundaryToken(next)) break;
-        combined += ` ${next.value}`;
-        candidates.push({ value: combined, end, quoted: false });
-      }
-    }
-  }
-  return candidates;
-}
-
-function compoundCommandReferencesRoot(
-  value: string,
-  root: NormalizedRoot,
-  platform: NodeJS.Platform,
-  depth: number,
-): boolean {
-  if (depth >= 4 || !shouldExpandCompoundToken(value)) return false;
-  const inner = tokenizeCommand(value, platform, { shellOperators: true });
-  if (inner.length === 1 && inner[0].value === value) return false;
-  return flattenedCommandReferencesRoot(inner, root, platform, depth + 1);
-}
-
-function flattenedCommandReferencesRoot(
-  tokens: readonly CommandToken[],
-  root: NormalizedRoot,
-  platform: NodeJS.Platform,
-  depth = 0,
-): boolean {
-  for (const candidate of flattenedPathCandidates(tokens, platform)) {
-    const key = commandPathKey(candidate.value, platform);
-    if (!key || !keyInsideRoots(key, root.keys, platform)) continue;
-    const last = tokens[candidate.end];
-    if (!last.quoted) {
-      const next = tokens[candidate.end + 1];
-      if (next && !next.quoted && !isShellBoundaryToken(next) && isPathContinuation(next.value, platform)) {
-        continue;
-      }
-    }
-    return true;
-  }
-  if (depth >= 4) return false;
-  for (const token of tokens) {
-    if (compoundCommandReferencesRoot(token.value, root, platform, depth)) return true;
-  }
-  return false;
-}
-
-function exactArgumentsReferenceRoot(
-  args: readonly string[],
-  root: NormalizedRoot,
-  platform: NodeJS.Platform,
-): boolean {
-  for (const arg of args) {
-    for (const candidate of pathCandidateValues(arg)) {
-      const key = commandPathKey(candidate, platform);
-      if (key && keyInsideRoots(key, root.keys, platform)) return true;
-    }
-    if (compoundCommandReferencesRoot(arg, root, platform, 0)) return true;
-  }
-  return false;
-}
-
-function commandReferencesRoot(
-  row: StrayProcessSnapshotRow,
-  root: NormalizedRoot,
-  platform: NodeJS.Platform,
-): boolean {
-  if (row.args !== undefined) return exactArgumentsReferenceRoot(row.args, root, platform);
-  return flattenedCommandReferencesRoot(tokenizeCommand(row.command, platform), root, platform);
 }
 
 async function pathInside(candidate: string, root: NormalizedRoot, platform: NodeJS.Platform): Promise<boolean> {
@@ -432,32 +117,15 @@ function ownProcessPids(snapshot: readonly StrayProcessSnapshotRow[]): Set<numbe
 function parsePosixSnapshot(stdout: string): StrayProcessSnapshotRow[] {
   const rows: StrayProcessSnapshotRow[] = [];
   for (const line of stdout.split('\n')) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s?(.*)$/u.exec(line);
+    const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/u.exec(line);
     if (!match) continue;
     rows.push({
       pid: Number(match[1]),
       parentPid: Number(match[2]),
-      started: match[3],
-      command: match[4].trim(),
+      command: match[3].trim(),
     });
   }
   return rows;
-}
-
-async function readLinuxArgvs(): Promise<Map<number, readonly string[]>> {
-  const argvs = new Map<number, readonly string[]>();
-  const entries = await readdir('/proc').catch((): string[] => []);
-  await Promise.all(entries.filter(name => /^\d+$/u.test(name)).map(async name => {
-    try {
-      const cmdline = await readFile(`/proc/${name}/cmdline`, 'utf8');
-      const args = cmdline.split('\0');
-      if (args[args.length - 1] === '') args.pop();
-      argvs.set(Number(name), args);
-    } catch {
-      // Another user's process, or it exited.
-    }
-  }));
-  return argvs;
 }
 
 async function readPosixCwds(platform: NodeJS.Platform): Promise<Map<number, string>> {
@@ -474,21 +142,15 @@ async function readPosixCwds(platform: NodeJS.Platform): Promise<Map<number, str
     }));
     return cwds;
   }
-  if (platform === 'darwin') {
-    try {
-      const { stdout } = await execFileAsync('lsof', ['-a', '-d', 'cwd', '-Fpn', '-u', String(os.userInfo().uid)], {
-        encoding: 'utf8',
-        timeout: SNAPSHOT_TIMEOUT_MS,
-        maxBuffer: SNAPSHOT_MAX_BUFFER,
-      });
-      let pid: number | undefined;
-      for (const line of stdout.split('\n')) {
-        if (line.startsWith('p')) pid = Number(line.slice(1));
-        else if (line.startsWith('n') && pid !== undefined) cwds.set(pid, line.slice(1));
-      }
-    } catch {
-      // lsof is unavailable or denied; command-line matching still applies.
-    }
+  const { stdout } = await execFileAsync('lsof', ['-a', '-d', 'cwd', '-Fpn', '-u', String(os.userInfo().uid)], {
+    encoding: 'utf8',
+    timeout: SNAPSHOT_TIMEOUT_MS,
+    maxBuffer: SNAPSHOT_MAX_BUFFER,
+  });
+  let pid: number | undefined;
+  for (const line of stdout.split('\n')) {
+    if (line.startsWith('p')) pid = Number(line.slice(1));
+    else if (line.startsWith('n') && pid !== undefined) cwds.set(pid, line.slice(1));
   }
   return cwds;
 }
@@ -596,39 +258,16 @@ public static class PaneStrayProcessCwd {
 function windowsSnapshotScript(): string {
   return [
     "$ErrorActionPreference = 'Stop'",
-    '$canReadCwd = $false',
-    'try {',
-    "  Add-Type -TypeDefinition @'",
+    "Add-Type -TypeDefinition @'",
     WINDOWS_CWD_TYPE,
-    "'@ -ErrorAction Stop",
-    '  $canReadCwd = $true',
-    '} catch {}',
-    '$rows = @(Get-CimInstance -Query "SELECT ProcessId,ParentProcessId,CreationDate,CommandLine FROM Win32_Process" | Where-Object { $_.CreationDate })',
-    '$pids = @($rows | ForEach-Object { [int]$_.ProcessId })',
-    '$cwds = @()',
-    'if ($canReadCwd -and $pids.Count -gt 0) { try { $cwds = @([PaneStrayProcessCwd]::ReadMany([int[]]$pids)) } catch { $canReadCwd = $false } }',
-    '$useBase64 = $true',
+    "'@",
+    '$rows = @(Get-CimInstance -Query "SELECT ProcessId,ParentProcessId,CommandLine FROM Win32_Process")',
+    '$cwds = [PaneStrayProcessCwd]::ReadMany([int[]]@($rows | ForEach-Object { [int]$_.ProcessId }))',
     'for ($i = 0; $i -lt $rows.Count; $i++) {',
     '  $row = $rows[$i]',
-    "  $born = ''",
-    '  try {',
-    '    [long]$ticks = $row.CreationDate.ToUniversalTime().Ticks',
-    '    $born = ($ticks - ($ticks % [long]10)).ToString()',
-    '  } catch { $born = [string]$row.CreationDate }',
-    "  $cwd = ''",
-    '  if ($canReadCwd -and $i -lt $cwds.Count) { $cwd = [string]$cwds[$i] }',
-    '  if ($useBase64) {',
-    '    try {',
-    '      $command64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$row.CommandLine))',
-    '      $cwd64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$cwd))',
-    '      "$($row.ProcessId)`t$($row.ParentProcessId)`t$born`t$cwd64`t$command64"',
-    '    } catch { $useBase64 = $false }',
-    '  }',
-    '  if (-not $useBase64) {',
-    '    $safeCwd = ([string]$cwd) -replace "[\\t\\r\\n]", " "',
-    '    $safeCommand = ([string]$row.CommandLine) -replace "[\\t\\r\\n]", " "',
-    '    "PANE1`t$($row.ProcessId)`t$($row.ParentProcessId)`t$born`t$safeCwd`t$safeCommand"',
-    '  }',
+    '  $cwd64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$cwds[$i]))',
+    '  $command64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$row.CommandLine))',
+    '  "$($row.ProcessId)`t$($row.ParentProcessId)`t$cwd64`t$command64"',
     '}',
   ].join('\n');
 }
@@ -637,26 +276,12 @@ export function parseWindowsSnapshot(stdout: string): StrayProcessSnapshotRow[] 
   const rows: StrayProcessSnapshotRow[] = [];
   for (const line of stdout.split(/\r?\n/u)) {
     const parts = line.split('\t');
-    if (parts[0] === 'PANE1') {
-      if (parts.length < 6 || !/^\d+$/u.test(parts[1]) || !/^\d+$/u.test(parts[2])) continue;
-      const cwd = parts[4];
-      const command = parts.slice(5).join('\t').replace(/\s+/gu, ' ').trim();
-      rows.push({
-        pid: Number(parts[1]),
-        parentPid: Number(parts[2]),
-        started: parts[3],
-        command,
-        cwd: cwd || undefined,
-      });
-      continue;
-    }
-    if (parts.length < 5 || !/^\d+$/u.test(parts[0]) || !/^\d+$/u.test(parts[1])) continue;
-    const cwd = Buffer.from(parts[3], 'base64').toString('utf8');
-    const command = Buffer.from(parts[4], 'base64').toString('utf8').replace(/\s+/gu, ' ').trim();
+    if (parts.length < 4 || !/^\d+$/u.test(parts[0]) || !/^\d+$/u.test(parts[1])) continue;
+    const cwd = Buffer.from(parts[2], 'base64').toString('utf8');
+    const command = Buffer.from(parts[3], 'base64').toString('utf8').replace(/\s+/gu, ' ').trim();
     rows.push({
       pid: Number(parts[0]),
       parentPid: Number(parts[1]),
-      started: parts[2],
       command,
       cwd: cwd || undefined,
     });
@@ -676,79 +301,47 @@ async function readStrayProcessSnapshot(platform: NodeJS.Platform = process.plat
     });
     return parseWindowsSnapshot(stdout);
   }
-  const [{ stdout }, cwds, argvs] = await Promise.all([
-    execFileAsync('ps', ['-ww', '-Ao', 'pid=,ppid=,lstart=,args='], {
+  const [{ stdout }, cwds] = await Promise.all([
+    execFileAsync('ps', ['-ww', '-Ao', 'pid=,ppid=,args='], {
       encoding: 'utf8',
       timeout: SNAPSHOT_TIMEOUT_MS,
       maxBuffer: SNAPSHOT_MAX_BUFFER,
-      env: cLocaleEnv(),
     }),
     readPosixCwds(platform),
-    platform === 'linux' ? readLinuxArgvs() : Promise.resolve(new Map<number, readonly string[]>()),
   ]);
-  return parsePosixSnapshot(stdout).map(row => {
-    const result: StrayProcessSnapshotRow = { ...row };
-    const cwd = cwds.get(row.pid);
-    const args = argvs.get(row.pid);
-    if (cwd) result.cwd = cwd;
-    if (args !== undefined) result.args = args;
-    return result;
-  });
+  return parsePosixSnapshot(stdout).map(row => ({ ...row, cwd: cwds.get(row.pid) }));
 }
 
+/**
+ * Lists the programs whose working directory is inside one of `roots`, leaving out Pane's own
+ * processes. A program that only names a root on its command line is not listed.
+ */
 export async function findStrayProcesses(
   roots: readonly string[],
   options: FindStrayProcessesOptions = {},
-): Promise<ArchiveStrayProcess[]> {
+): Promise<RunpanePaneArchiveStrayProcess[]> {
   const platform = options.platform ?? process.platform;
   const normalized = await normalizeRoots(roots, platform);
   if (normalized.length === 0) return [];
   const snapshot = await (options.snapshot ?? readStrayProcessSnapshot(platform));
-  const excluded = new Set(options.excludePids ?? []);
-  for (const pid of ownProcessPids(snapshot)) excluded.add(pid);
-  const found: ArchiveStrayProcess[] = [];
-  for (const row of snapshot) {
-    if (excluded.has(row.pid)) continue;
-    let cwdMatch = false;
-    if (row.cwd !== undefined) {
-      for (const root of normalized) {
-        if (await pathInside(row.cwd, root, platform)) {
-          cwdMatch = true;
-          break;
-        }
-      }
+  const own = ownProcessPids(snapshot);
+  const found: RunpanePaneArchiveStrayProcess[] = [];
+  for (const { pid, command, cwd } of snapshot) {
+    if (cwd === undefined || own.has(pid)) continue;
+    for (const root of normalized) {
+      if (!await pathInside(cwd, root, platform)) continue;
+      found.push({ pid, command, cwd });
+      break;
     }
-    const commandMatch = !cwdMatch && normalized.some(root => commandReferencesRoot(row, root, platform));
-    if (!cwdMatch && !commandMatch) continue;
-    found.push({
-      pid: row.pid,
-      parentPid: row.parentPid,
-      started: row.started,
-      command: row.command,
-      cwd: row.cwd,
-      matchedBy: cwdMatch ? 'cwd' : 'command',
-    });
   }
   return found.sort((a, b) => a.pid - b.pid);
 }
 
-export function createStrayProcessFinder(platform: NodeJS.Platform = process.platform) {
+/** Reads the process table once, for a sweep over several Panes. */
+export function createStrayProcessFinder() {
   let snapshot: Promise<StrayProcessSnapshotRow[]> | undefined;
-  return (roots: readonly string[], options: Omit<FindStrayProcessesOptions, 'snapshot' | 'platform'> = {}) => {
-    snapshot ??= readStrayProcessSnapshot(platform);
-    return findStrayProcesses(roots, { ...options, platform, snapshot });
+  return (roots: readonly string[]) => {
+    snapshot ??= readStrayProcessSnapshot();
+    return findStrayProcesses(roots, { snapshot });
   };
-}
-
-export async function stopStrayProcesses(
-  roots: readonly string[],
-  options: Omit<FindStrayProcessesOptions, 'snapshot'> = {},
-): Promise<ArchiveStrayProcess[]> {
-  const found = await findStrayProcesses(roots, options);
-  if (found.length === 0) return [];
-  const current = await findStrayProcesses(roots, options);
-  const confirmed = found.filter(process => current.some(item => item.pid === process.pid && item.started === process.started));
-  if (confirmed.length === 0) return [];
-  await terminateProcessTrees(confirmed.map(process => process.pid), { timeoutMs: 30_000 });
-  return confirmed;
 }

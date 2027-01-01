@@ -5116,7 +5116,6 @@ async function checkPaneArchiveStrayProcessSanitizing() {
     pid: 4242,
     command: `node ${esc}[31mred${esc}[0m${bell}`,
     cwd: `/tmp/${esc}]0;title${bell}cwd${String.fromCharCode(0)}`,
-    matchedBy: 'command',
   }];
   const single = {
     ok: true,
@@ -5156,7 +5155,7 @@ async function checkPaneArchiveStrayProcessSanitizing() {
     console.log = originalConsoleLog;
   }
   const output = stdout.join('\n');
-  assertIncludes(output, "Would stop 1 process(es) running from the Pane's worktree or scratch folder:");
+  assertIncludes(output, "1 process(es) running from the Pane's worktree or scratch folder. Archive stops only what runs in the Pane's own tabs:");
   assertIncludes(output, '4242 node red (cwd /tmp/cwd)');
   assert.strictEqual(output.includes(esc), false, 'terminal escapes must not reach dry-run output');
   assert.strictEqual(output.includes('\u0000'), false, 'control characters must not reach dry-run output');
@@ -5176,7 +5175,7 @@ with contextlib.redirect_stdout(stdout):
 print(json.dumps(stdout.getvalue().splitlines()))
 `));
   const pythonOutput = python.join('\n');
-  assertIncludes(pythonOutput, "Would stop 1 process(es) running from the Pane's worktree or scratch folder:");
+  assertIncludes(pythonOutput, "1 process(es) running from the Pane's worktree or scratch folder. Archive stops only what runs in the Pane's own tabs:");
   assertIncludes(pythonOutput, '4242 node red (cwd /tmp/cwd)');
   assert.strictEqual(pythonOutput.includes(esc), false, 'Python dry-run output must strip terminal escapes');
   assert.strictEqual(pythonOutput.includes('\u0000'), false, 'Python dry-run output must strip control characters');
