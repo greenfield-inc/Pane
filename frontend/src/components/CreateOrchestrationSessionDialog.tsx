@@ -7,7 +7,7 @@ import { DEFAULT_SESSION_PROFILE, type SessionInstructionMode } from '../../../s
 import { CONFIGURED_AGENT_IDS } from '../../../shared/agents';
 import type { ProjectEnvironment } from '../../../shared/types/panels';
 import type { AppConfig } from '../../../shared/types/config';
-import { defaultLaunch } from '../../../shared/newSession/sessionResume';
+import { defaultLaunch, hostChecksDefault } from '../../../shared/newSession/sessionResume';
 import { useConfigStore } from '../stores/configStore';
 import { visibleAgentPresets } from '../utils/agentPresets';
 import { cn } from '../utils/cn';
@@ -121,6 +121,7 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
   const updateConfig = useConfigStore(state => state.updateConfig);
   const userSelectedAgent = useRef(false);
   const userToggledPinned = useRef(false);
+  const userEditedBehavior = useRef(false);
 
   useEffect(() => {
     if (!isOpen || userSelectedAgent.current) return;
@@ -134,13 +135,14 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
     userSelectedAgent.current = false;
     editedLaunch.current.clear();
     userToggledPinned.current = false;
+    userEditedBehavior.current = false;
     const savedConfig = useConfigStore.getState().config;
     dispatch({ type: 'reset', config: savedConfig, environment });
     if (!savedConfig) {
       void fetchConfig().then(nextConfig => {
         if (!userSelectedAgent.current) dispatch({ type: 'update', values: { agent: supportedSessionAgent(nextConfig.defaultOrchestratorAgent, environment) } });
         if (!userToggledPinned.current) dispatch({ type: 'update', values: { startPinned: nextConfig.defaultSessionPinned ?? false } });
-        if (editedLaunch.current.size === 0) {
+        if (editedLaunch.current.size === 0 && !userEditedBehavior.current) {
           dispatch({ type: 'update', values: {
             ...defaultLaunch(nextConfig, supportedSessionAgent(nextConfig.defaultOrchestratorAgent, environment)),
             profile: nextConfig.defaultSessionProfile ?? DEFAULT_SESSION_PROFILE,
@@ -176,15 +178,17 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
       // change only in Settings › AI & Agents › Session defaults.
       const prompt = composer.prompt(goal).trim();
       const hasMentions = prompt !== goal.trim();
+      // An untouched saved profile is left out of the request, so the computer applies it only to an agent it runs.
+      const hostDecides = !editedLaunch.current.has(agent) && hostChecksDefault(config, agent);
+      const resume = hostDecides ? config?.defaultSessionResume : customResume;
       await onCreate({
         agent,
         name: name.trim() || undefined,
         goal: goal.trim() || undefined,
-        ...(hasMentions && (customResume ? { context: prompt } : { openingPrompt: `${PANE_ONE_TIME_PROMPT_OPENING} when this Session was created. The user entered:\n\n${prompt}` })),
-        launchCommand,
+        ...(hasMentions && (resume ? { context: prompt } : { openingPrompt: `${PANE_ONE_TIME_PROMPT_OPENING} when this Session was created. The user entered:\n\n${prompt}` })),
+        ...(!hostDecides && { launchCommand, customResume }),
         profile,
         instructionMode,
-        customResume,
         runtime: wslDistribution ? 'wsl' : undefined,
         wslDistribution: wslDistribution || undefined,
         isPinned: startPinned,
@@ -293,7 +297,7 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
               instructionMode={instructionMode}
               customCommands={config?.customCommands}
               onCommandChange={value => editLaunch({ launchCommand: value })}
-              onProfileChange={values => { editLaunch({}); dispatch({ type: 'update', values }); }}
+              onProfileChange={values => { userEditedBehavior.current = true; dispatch({ type: 'update', values }); }}
             />
           </details>
           {error && <p role="alert" className="text-sm text-status-error">{error}</p>}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createBlockedReason } from '@shared/newSession/newSession';
+import { createBlockedReason, sessionCreateInput } from '@shared/newSession/newSession';
 
 import { ALL_AGENTS, machineRead, sessionOptions, startsPinned, type SessionMachine } from './sessionOptions';
 
@@ -97,6 +97,15 @@ describe('New Session on the phone', () => {
     expect(blocked(options({}, { wslDistribution: 'Ubuntu' }), { hasImages: true })).toContain('in Session options');
     const resumes = { ...options(), launch: { launchCommand: 'claude --resume x', customResume: { command: 'x' } as never } };
     expect(blocked(resumes, { hasText: true })).toContain('in Session options');
+  });
+
+  it('names a picked agent and nothing else, so the computer starts it on its own', () => {
+    const { to, launch } = options({ agents: { agents: ['claude', 'agy'], defaultAgent: 'claude' } }, { toKey: 'agent:agy', hasMessage: true });
+    expect(to?.detail).toBe('Gemini 4 Neon · nothing added');
+    const input = sessionCreateInput({ to: to!, startPinned: false, goal: '', launch });
+    expect(input).toMatchObject({ agent: 'agy', customResume: null });
+    expect(input.agentProfile).toBeUndefined();
+    expect(input.launchCommand).toBeUndefined();
   });
 
   it('sends a typed launch command for an agent, never for a profile', () => {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { opensInChat } from '../../../../shared/newSession/firstMessageDelivery';
 import { defaultLaunch, settingsResume } from '../../../../shared/newSession/sessionResume';
 
 const DEFAULT_RESUME = { mode: 'reported' as const, initialTemplate: '{command}', resumeTemplate: '{command} --resume {sessionId}' };
@@ -49,6 +50,23 @@ describe('defaultLaunch: each agent\'s own Session defaults only (#2023)', () =>
     expect(defaultLaunch(saved, 'codex').launchCommand).toBe('codex --y');
     // OpenCode Sessions refuse wrappers.
     expect(defaultLaunch(saved, 'opencode').launchCommand).toBe('');
+  });
+
+  it('offers a saved Agent Farm profile to the default agent alone, and to none with Profiles on', () => {
+    const saved = { defaultSessionCommand: 'agent-farm run greenfield/orchestrator', defaultSessionResume: DEFAULT_RESUME };
+    expect(defaultLaunch(saved, 'agy')).toEqual({ launchCommand: '', customResume: null });
+    expect(defaultLaunch(saved, 'codex')).toEqual({ launchCommand: '', customResume: null });
+    for (const agent of ['claude', 'codex', 'opencode', 'agy'] as const) {
+      const { launchCommand, customResume } = defaultLaunch({ ...saved, sessionProfilesEnabled: true }, agent);
+      // Create New's own question before it takes images: does the picked agent open in a chat?
+      expect(opensInChat({ here: true, machineName: 'this computer', runtimes: null, chatTabsHere: true, wsl: false, agent, profile: false, launchCommand, customResume })).toBe(true);
+    }
+  });
+
+  it('keeps other saved commands with Profiles on, and a profile saved for one agent with Profiles off', () => {
+    expect(defaultLaunch({ defaultSessionCommand: 'my-agent --chat', sessionProfilesEnabled: true }, 'agy').launchCommand).toBe('my-agent --chat');
+    expect(defaultLaunch({ defaultSessionCommands: { claude: 'claude --model sonnet' }, sessionProfilesEnabled: true }, 'claude').launchCommand).toBe('claude --model sonnet');
+    expect(defaultLaunch({ defaultSessionCommands: { codex: 'agent-farm run acme/researcher' } }, 'codex').launchCommand).toBe('agent-farm run acme/researcher');
   });
 
   it('pairs a saved default command with the resume template Settings holds for it', () => {

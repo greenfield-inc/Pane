@@ -100,6 +100,10 @@ describe('Session launch command per agent (#2023)', () => {
     });
   });
 
+  it('says a saved profile command is skipped for a picked agent with Profiles on', () => {
+    expect(render({})).toContain('With Profiles on, a command that runs an Agent Farm profile is skipped when you pick an agent; pick the profile instead.');
+  });
+
   it('gives one agent its own command and leaves the wrapper to the others', async () => {
     await mount({ defaultOrchestratorAgent: 'claude', defaultSessionCommand: WRAPPER });
     type('claude --x');

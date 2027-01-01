@@ -1375,6 +1375,27 @@ test('Create New has no resume options: Pane resumes chat Sessions itself, and a
   expect(configUpdates.filter(update => 'defaultSessionCommand' in update || 'defaultSessionCommands' in update || 'defaultSessionResume' in update)).toEqual([]);
 });
 
+test('a picked agent takes images and adds nothing when Settings\' saved default command runs a profile', async ({ page }, testInfo) => {
+  await openApp(page, { initialConfig: { defaultOrchestratorAgent: 'claude', defaultSessionCommand: 'agent-farm run greenfield/orchestrator' } });
+  await page.getByTestId('new-orchestration-session').click();
+  await to(page).click();
+  await toList(page).getByRole('option', { name: /Codex.*nothing added/ }).click();
+  await dialog(page).locator('input[type="file"]').setInputFiles([{ name: 'screenshot.png', mimeType: 'image/png', buffer: PNG }]);
+  await expect(dialog(page).getByRole('list', { name: 'Attachments' })).toContainText('screenshot.png');
+  await expect(dialog(page).getByTestId('create-new-submit')).toBeEnabled();
+  await dialog(page).screenshot({ path: testInfo.outputPath('plain-agent-with-image.png') });
+  await dialog(page).getByRole('button', { name: 'More options', exact: true }).click();
+  await expect(dialog(page).getByLabel('Custom command and arguments')).toHaveValue('');
+  await dialog(page).screenshot({ path: testInfo.outputPath('plain-agent-options.png') });
+  await dialog(page).getByRole('button', { name: 'Back', exact: true }).click();
+  await dialog(page).getByTestId('create-new-submit').click();
+  await expect(dialog(page)).toHaveCount(0);
+  const [input] = await createInputs(page);
+  expect(input).toMatchObject({ agent: 'codex' });
+  expect(input.launchCommand ?? '').toBe('');
+  expect(input).not.toHaveProperty('agentProfile');
+});
+
 test('with Profiles off, the Create Session dialog keeps its resume options', async ({ page }) => {
   await installSessionsFixture(page, [], [], { agentFarmProfiles: PROFILES });
   await gotoApp(page);

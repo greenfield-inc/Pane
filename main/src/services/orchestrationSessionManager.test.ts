@@ -591,6 +591,92 @@ describe('OrchestrationSessionManager', () => {
       expect(created.panel.state.customState).not.toHaveProperty('launch.fromSession');
     }));
 
+    const SAVED_PROFILE = 'agent-farm run greenfield/orchestrator';
+
+    it.each(['claude', 'codex', 'opencode', 'agy'] as const)('starts %s on its own when the saved default command runs a profile', async agent => withChatTabs(async fixture => {
+      Object.assign(fixture.configManager.getConfig(), { defaultSessionCommand: SAVED_PROFILE });
+      const created = await fixture.manager.create({ name: 'Nothing added', agent });
+      expect(created.session).toMatchObject({ agent, launchCommand: '', agentProfile: { ref: `pane/${agent}` } });
+      expect(created.panel.state.customState).toMatchObject({ agent, launch: { kind: 'profile', profile: `pane/${agent}` } });
+    }));
+
+    it.each(['codex', 'opencode', 'agy'] as const)('starts %s directly with Profiles off when the saved default command runs another agent\'s profile', async agent => withProfilesOff(async (fixture, port) => {
+      port.harness.mockResolvedValue('claude');
+      Object.assign(fixture.configManager.getConfig(), { defaultSessionCommand: SAVED_PROFILE });
+      const created = await fixture.manager.create({ name: 'Nothing added', agent });
+      expect(created.session).toMatchObject({ agent, launchCommand: '' });
+      expect(created.session.agentProfile).toBeUndefined();
+      expect(created.panel.state.customState).toMatchObject({ agent, launch: { kind: 'agent' } });
+    }));
+
+    it('leaves out a profile saved as an agent\'s own default, with the resume saved beside it', async () => withChatTabs(async fixture => {
+      Object.assign(fixture.configManager.getConfig(), {
+        defaultSessionCommands: { agy: SAVED_PROFILE, codex: 'codex --yolo' },
+        defaultSessionResume: { mode: 'reported', initialTemplate: '{command} --new', resumeTemplate: '{command} --resume {sessionId}' },
+      });
+      const agy = await fixture.manager.create({ name: 'Antigravity', agent: 'agy' });
+      // A custom resume left in place would put this Session in a terminal.
+      expect(agy.panel.type).toBe('chat');
+      expect(agy.session).toMatchObject({ launchCommand: '', customResume: null, agentProfile: { ref: 'pane/agy' } });
+      const codex = await fixture.manager.create({ name: 'Codex', agent: 'codex' });
+      expect(codex.session.launchCommand).toBe('codex --yolo');
+    }));
+
+    it('keeps the saved default profile for a Session that names no agent, when the default agent runs it', async () => withChatTabs(async (fixture, port) => {
+      port.harness.mockResolvedValue('claude');
+      Object.assign(fixture.configManager.getConfig(), { defaultSessionCommand: SAVED_PROFILE, defaultOrchestratorAgent: 'claude' });
+      const claude = await fixture.manager.create({ name: 'Computer default' });
+      expect(claude.session).toMatchObject({ agent: 'claude', agentProfile: { ref: 'greenfield/orchestrator' } });
+      // Picking Antigravity once on the desktop makes it the default agent, which this profile doesn't run.
+      Object.assign(fixture.configManager.getConfig(), { defaultOrchestratorAgent: 'agy' });
+      const agy = await fixture.manager.create({ name: 'Another default agent' });
+      expect(agy.session).toMatchObject({ agent: 'agy', launchCommand: '', agentProfile: { ref: 'pane/agy' } });
+    }));
+
+    it('keeps a saved Codex profile for Codex with Profiles off', async () => withProfilesOff(async (fixture, port) => {
+      port.harness.mockResolvedValue('codex');
+      Object.assign(fixture.configManager.getConfig(), { defaultSessionCommands: { codex: 'agent-farm run greenfield/product-researcher' } });
+      const created = await fixture.manager.create({ name: 'Researcher', agent: 'codex' });
+      expect(created.panel.state.customState).toMatchObject({ agent: 'codex', launch: { kind: 'profile', profile: 'greenfield/product-researcher' } });
+    }));
+
+    it.each([
+      ['when it is the default agent', {}],
+      ['when it is picked', { agent: 'claude' as const }],
+    ])('leaves a saved Codex profile out for Claude with Profiles off, %s', async (_, picked) => withProfilesOff(async (fixture, port) => {
+      port.harness.mockResolvedValue('codex');
+      Object.assign(fixture.configManager.getConfig(), { defaultOrchestratorAgent: 'claude', defaultSessionCommand: 'agent-farm run greenfield/product-researcher' });
+      const created = await fixture.manager.create({ name: 'Claude', ...picked });
+      expect(created.session).toMatchObject({ agent: 'claude', launchCommand: '' });
+      expect(created.panel.state.customState).toMatchObject({ agent: 'claude', launch: { kind: 'agent' } });
+    }));
+
+    it('keeps a profile Pane\'s Agent Farm doesn\'t know for the agent it was saved for and for Claude, with Profiles off', async () => withProfilesOff(async (fixture, port) => {
+      port.harness.mockResolvedValue(undefined);
+      Object.assign(fixture.configManager.getConfig(), {
+        defaultSessionCommand: 'agent-farm run acme/orchestrator',
+        defaultSessionCommands: { codex: 'agent-farm run acme/researcher' },
+      });
+      const launched = async (agent: 'claude' | 'codex' | 'agy', name: string = agent) => (await fixture.manager.create({ name, agent })).session.launchCommand;
+      expect(await launched('codex')).toBe('agent-farm run acme/researcher');
+      expect(await launched('claude')).toBe('agent-farm run acme/orchestrator');
+      // Saved for every agent, and nothing says it runs Antigravity or Codex.
+      expect(await launched('agy')).toBe('');
+      Object.assign(fixture.configManager.getConfig(), { defaultSessionCommands: undefined });
+      expect(await launched('codex', 'Codex without its own')).toBe('');
+    }));
+
+    it('still runs a profile the caller names, and a saved wrapper that runs none', async () => withChatTabs(async fixture => {
+      Object.assign(fixture.configManager.getConfig(), { defaultSessionCommand: SAVED_PROFILE });
+      const typed = await fixture.manager.create({ name: 'Typed', agent: 'claude', launchCommand: SAVED_PROFILE });
+      expect(typed.session).toMatchObject({ launchCommand: SAVED_PROFILE, agentProfile: { ref: 'greenfield/orchestrator' } });
+      const picked = await fixture.manager.create({ name: 'Picked', agentProfile: 'greenfield/orchestrator' });
+      expect(picked.session).toMatchObject({ agent: 'claude', agentProfile: { ref: 'greenfield/orchestrator' } });
+      Object.assign(fixture.configManager.getConfig(), { defaultSessionCommand: 'my-agent --chat' });
+      const wrapped = await fixture.manager.create({ name: 'Wrapped', agent: 'claude' });
+      expect(wrapped.session.launchCommand).toBe('my-agent --chat');
+    }));
+
     it('starts a named profile with the agent it runs, and refuses one this computer lacks', async () => withChatTabs(async fixture => {
       const created = await fixture.manager.create({ name: 'Researcher', agentProfile: 'greenfield/product-researcher' });
       expect(created.session).toMatchObject({ agent: 'codex', launchCommand: '', agentProfile: { ref: 'greenfield/product-researcher', hash: 'hash-greenfield' } });
