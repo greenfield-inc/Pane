@@ -6,11 +6,9 @@ import {
   answeredItems,
   approvalItems,
   approvalLinkTarget,
-  approvalKindLabel,
   approvalListOrder,
   approvalOrder,
   approvalParams,
-  approvalPosition,
   approvalWorkspace,
   askerLine,
   connectedLink,
@@ -27,7 +25,6 @@ import {
   questionDetail,
   receiptLines,
   sessionKey,
-  sessionsByPane,
   questionSubtitle,
   startOfDay,
   staleItems,
@@ -127,15 +124,6 @@ describe('Approvals grouping', () => {
     expect(approvalItems(state).map(entry => entry.id)).toEqual(['loose', 'worker', 'orch', 'later', 'relay', 'held']);
     expect(approvalItems(undefined)).toEqual([]);
   });
-
-  it('files permission requests under the Session their Pane works in', () => {
-    const lookup = sessionsByPane([
-      { id: 's1', name: 'Launch', associations: [{ paneId: 'p1' }] },
-      { id: 's2', name: 'Old', archived: true, associations: [{ paneId: 'p2' }] },
-    ]);
-    expect(lookup.get('p1')).toEqual({ id: 's1', name: 'Launch' });
-    expect(lookup.has('p2')).toBe(false);
-  });
 });
 
 describe('waiting counts on home', () => {
@@ -173,11 +161,8 @@ describe('waiting counts on home', () => {
 describe('the approval screen', () => {
   const order = approvalOrder(state, 'recent');
 
-  it('steps through items in home\'s order and says "1 of N"', () => {
+  it('steps through items in home\'s order', () => {
     expect(order).toEqual(['held', 'relay', 'later', 'orch', 'worker', 'loose']);
-    expect(approvalPosition(order, 'held')).toBe('1 of 6');
-    expect(approvalPosition(order, 'loose')).toBe('6 of 6');
-    expect(approvalPosition(order, 'gone')).toBeNull();
   });
 
   it('follows the sort home shows, group by group', () => {
@@ -294,14 +279,6 @@ describe('the Done today group', () => {
   it('shows its receipt before its question on the row', () => {
     expect(questionDetail(closed)).toBe('Closed by Autopilot: stale · Question closed');
     expect(questionDetail(item('byYou', 1, { state: 'answered', answerSummary: 'Approved' }))).toBe('Approved · Question byYou');
-  });
-
-  it('labels a card by what happened to it', () => {
-    expect(approvalKindLabel(item('open', 1))).toBe('Needs approval');
-    expect(approvalKindLabel(item('open', 1, { ui: 'ask' }))).toBe('Needs an answer');
-    expect(approvalKindLabel(answered)).toBe('Answered');
-    expect(approvalKindLabel(closed)).toBe('Closed');
-    expect(approvalKindLabel(item('ended', 1, { state: 'expired' }))).toBe('Ended');
   });
 });
 

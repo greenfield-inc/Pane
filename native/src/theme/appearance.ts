@@ -49,11 +49,6 @@ export function activeTheme(appearance: PhoneAppearance, system: 'light' | 'dark
   return appearance.mode === 'fixed' ? appearance.theme : appearance[system];
 }
 
-/** The slot a picker for the active theme fills: the pinned theme, or the system's current slot. */
-export function activeSlot(appearance: PhoneAppearance, system: 'light' | 'dark'): AppearanceSlot {
-  return appearance.mode === 'fixed' ? 'theme' : system;
-}
-
 export function isAppearanceSlot(value: unknown): value is AppearanceSlot {
   return value === 'theme' || value === 'light' || value === 'dark';
 }

@@ -226,7 +226,7 @@ export function removeLeaf<Leaf extends LayoutLeaf>(
 // Geometry (for directional focus)
 // ---------------------------------------------------------------------------
 
-export interface LayoutRect {
+interface LayoutRect {
   x: number;
   y: number;
   w: number;
@@ -234,7 +234,7 @@ export interface LayoutRect {
 }
 
 /** Assign each leaf a rect in unit space [0,1]x[0,1]. */
-export function leafRects<Leaf extends LayoutLeaf>(root: LayoutTree<Leaf>): Map<string, LayoutRect> {
+function leafRects<Leaf extends LayoutLeaf>(root: LayoutTree<Leaf>): Map<string, LayoutRect> {
   const result = new Map<string, LayoutRect>();
 
   function walk(node: LayoutTree<Leaf>, x: number, y: number, w: number, h: number) {

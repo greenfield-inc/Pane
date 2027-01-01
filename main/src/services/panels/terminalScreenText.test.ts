@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   boundSanitizedLines,
-  normalizeScrollbackBuffer,
   selectPanelScreenText,
 } from './terminalScreenText';
 import type { TerminalPanelSnapshot } from '../terminalPanelManager';
@@ -90,20 +89,6 @@ describe('selectPanelScreenText', () => {
 
   it('reports empty for a panel with neither a terminal nor persisted output', () => {
     expect(selectPanelScreenText(null, {})).toEqual({ source: 'empty', rawText: '' });
-  });
-});
-
-describe('normalizeScrollbackBuffer', () => {
-  it('passes a string through', () => {
-    expect(normalizeScrollbackBuffer('text')).toBe('text');
-  });
-
-  it('joins an array with newlines', () => {
-    expect(normalizeScrollbackBuffer(['a', 'b'])).toBe('a\nb');
-  });
-
-  it('returns empty for an absent buffer', () => {
-    expect(normalizeScrollbackBuffer(undefined)).toBe('');
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { badgeCount, columnWidth, fitsAboveKeyboard, hasStatusColumn, STATUS_COLUMN_TALL, STRIP_BOTTOM, STRIP_BUTTON, STRIP_TOP, STRIP_TOP_INNER, stripActionsBottom, bottomSlots, placeStripMenu, slotSource } from './statusColumn';
+import { columnWidth, fitsAboveKeyboard, hasStatusColumn, STATUS_COLUMN_TALL, STRIP_BOTTOM, STRIP_BUTTON, STRIP_TOP, STRIP_TOP_INNER, stripActionsBottom, bottomSlots, placeStripMenu, slotSource } from './statusColumn';
 
 const DUO = { top: 0, left: 0, right: 84 };
 
@@ -116,14 +116,5 @@ describe('placeStripMenu', () => {
     expect(place.maxHeight).toBeGreaterThanOrEqual(88);
     expect(place.originY).toBeGreaterThanOrEqual(0);
     expect(place.originY).toBeLessThanOrEqual(200);
-  });
-});
-
-describe('badgeCount', () => {
-  it('shows nothing for none, the count, and 99+ past two digits', () => {
-    expect(badgeCount(0)).toBeUndefined();
-    expect(badgeCount(7)).toBe('7');
-    expect(badgeCount(99)).toBe('99');
-    expect(badgeCount(100)).toBe('99+');
   });
 });

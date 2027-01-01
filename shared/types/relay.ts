@@ -86,17 +86,6 @@ export interface RelayExchangeRequest {
   computer?: RelayComputerOffer;
 }
 
-/** `POST /pair/exchange` answer: the token, this computer, and tokens for every computer linked with it. */
-export interface RelayExchangeResult {
-  ok: true;
-  token: string;
-  clientId: string;
-  computer: RelayComputer;
-  linked: RelayComputerGrant[];
-  /** To a computer only: the maker's own routes, so the redeemer saves every way to reach it. */
-  routes?: ComputerRoutesReport;
-}
-
 /** What a link would join, shown before it is redeemed (`relay:link-preview`). */
 export interface LinkPreview {
   /** The computer whose link this is. */

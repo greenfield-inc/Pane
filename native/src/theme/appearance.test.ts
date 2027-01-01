@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { activeSlot, activeTheme, DEFAULT_PHONE_APPEARANCE, parsePhoneAppearance } from './appearance';
+import { activeTheme, DEFAULT_PHONE_APPEARANCE, parsePhoneAppearance } from './appearance';
 
 describe('parsePhoneAppearance', () => {
   it('starts on Folio in light and Graphite in dark, following the system', () => {
@@ -31,13 +31,11 @@ describe('activeTheme', () => {
   it('follows the system between its two themes', () => {
     expect(activeTheme(appearance, 'light')).toBe('folio');
     expect(activeTheme(appearance, 'dark')).toBe('dusk-oled');
-    expect(activeSlot(appearance, 'dark')).toBe('dark');
   });
 
   it('keeps a pinned theme in either', () => {
     const pinned = { ...appearance, mode: 'fixed' } as const;
     expect(activeTheme(pinned, 'light')).toBe('ember');
     expect(activeTheme(pinned, 'dark')).toBe('ember');
-    expect(activeSlot(pinned, 'light')).toBe('theme');
   });
 });

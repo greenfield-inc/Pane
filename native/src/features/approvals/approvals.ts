@@ -2,7 +2,6 @@ import { decisionLine, receiptLine } from '@shared/approvalReceipts';
 import { approvalHolder } from '@shared/approvalStatus';
 import { isTabLink, type NotifyItem, type NotifyLink, type NotifySharedState, type NotifyTabLink } from '@shared/types/notify';
 
-import { NOTIFY_KIND_LABEL } from '@/features/notify/notifyQuestions';
 
 /** The group for items asked outside any Session (and every item from an older host). */
 export const NOT_IN_A_SESSION = 'Not in a Session';
@@ -196,12 +195,6 @@ export function approvalOrder(state: NotifySharedState | undefined, sort: Approv
   return approvalListOrder(state, 'waiting', 0, sort);
 }
 
-/** "1 of 5": where `id` sits in `order`, or null when it isn't there. */
-export function approvalPosition(order: readonly string[], id: string): string | null {
-  const index = order.indexOf(id);
-  return index < 0 ? null : `${index + 1} of ${order.length}`;
-}
-
 /** The tabs after an approval's own: a Session's (with its orchestrator chat), or one Pane's. */
 export type ApprovalWorkspace =
   | { kind: 'session'; sessionId: string; paneId: string }
@@ -266,13 +259,6 @@ export function linkIcon(link: NotifyLink) {
 /** An older machine's mirror of a worker's question: it takes no answer here. */
 export const OLDER_MACHINE_NOTE = 'Its machine runs an older Pane, so only its orchestrator can answer this one. Update Pane there to answer it here.';
 
-/** The card's top line: what it needs, or what happened to it. */
-export function approvalKindLabel(item: NotifyItem): string {
-  if (item.state === 'answered') return 'Answered';
-  if (item.state === 'expired') return item.closed ? 'Closed' : 'Ended';
-  return NOTIFY_KIND_LABEL[item.ui];
-}
-
 /** Every receipt a card shows: who acted, the decision it was recorded as, and the latest correction. */
 export function receiptLines(item: NotifyItem): string[] {
   const correction = item.corrections?.at(-1);
@@ -316,12 +302,6 @@ export interface OfflineMachine {
   name: string;
   /** What was waiting there when it was last read. */
   waiting: number;
-}
-
-/** Each Pane's Session, from the host's Session list, for permission requests (which name only their Pane). */
-export function sessionsByPane(sessions: ReadonlyArray<{ id: string; name: string; archived?: boolean; associations: ReadonlyArray<{ paneId: string }> }> | undefined): Map<string, { id: string; name: string }> {
-  return new Map((sessions ?? []).filter(session => !session.archived)
-    .flatMap(session => session.associations.map(association => [association.paneId, { id: session.id, name: session.name }] as const)));
 }
 
 /** A question's row on home: its title, what was sent while the answer is held for Undo, or its receipt once it's done. */

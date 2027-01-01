@@ -357,14 +357,6 @@ export function normalizeEnvironmentPlatform(platform: string): string {
   return platform;
 }
 
-export function isDynamicShortcutId(id: string): id is `terminal-shortcut-${string}` {
-  return id.startsWith('terminal-shortcut-');
-}
-
-export function isTerminalActionId(id: string): id is TerminalActionId {
-  return TERMINAL_ACTION_IDS.some(actionId => actionId === id);
-}
-
 export function scopesOverlap(left: ShortcutScope, right: ShortcutScope): boolean {
   return !(
     (left === 'session-panels' && right === 'usage')

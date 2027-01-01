@@ -185,7 +185,6 @@ export type MachineCommand =
 
 /** What All machines can do to a Session's snooze and triggers on another machine; each is `orchestration-sessions:<action>` there. */
 export const SESSION_TIMER_ACTIONS = ['snooze', 'wake', 'save-trigger', 'delete-trigger', 'run-trigger', 'see-trigger'] as const;
-export type SessionTimerAction = typeof SESSION_TIMER_ACTIONS[number];
 /** One snooze or trigger call, each action with its own request. */
 export type SessionTimerCall =
   | { action: 'snooze'; request: { until: number; message?: string } }
