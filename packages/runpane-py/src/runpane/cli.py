@@ -785,7 +785,7 @@ def parse_args(argv: List[str]) -> ParsedArgs:
         # Every word after `relay` is pane-relay's; this package points to npx instead.
         del args[:]
     if parsed.command == "link":
-        parsed.pairing_link = next(iter(take_todo_words(args, 1)), None)
+        parsed.pairing_link = next(iter(take_arguments(args, 1)), None)
     if parsed.command.startswith("todos "):
         parsed.todo_args = take_todo_words(args)
     if parsed.command.startswith("machines "):
@@ -795,7 +795,7 @@ def parse_args(argv: List[str]) -> ParsedArgs:
     if parsed.command == "reply" or parsed.command.startswith("messages "):
         parsed.message_args = take_todo_words(args)
     if parsed.command == "inbox ack":
-        parsed.inbox_ids = take_todo_words(args)
+        parsed.inbox_ids = take_arguments(args)
     if parsed.command == "install" and args and not args[0].startswith("-"):
         target = args.pop(0)
         if target not in TARGETS:
@@ -852,10 +852,13 @@ def parse_args(argv: List[str]) -> ParsedArgs:
 OPTION_TOKEN_PATTERN = re.compile(r"--?[a-zA-Z][a-zA-Z0-9-]*(?:=.*)?", re.DOTALL)
 
 
-def take_todo_words(args: List[str], limit: Optional[int] = None) -> List[str]:
+def is_option_token(arg: str) -> bool:
+    return OPTION_TOKEN_PATTERN.fullmatch(arg) is not None
+
+
+def take_todo_words(args: List[str], is_option: Callable[[str], bool] = is_option_token, limit: Optional[int] = None) -> List[str]:
     """A command's words: every word that is not an option or an option's value, wherever it stands,
-    and everything after `--` (for a title that starts with "-"). They leave `args`. With `limit`,
-    only that many are taken and any further word stays in `args`, where it is refused."""
+    and everything after `--` (for a title that starts with "-"). They leave `args`."""
     words: List[str] = []
     rest: List[str] = []
     index = 0
@@ -865,10 +868,12 @@ def take_todo_words(args: List[str], limit: Optional[int] = None) -> List[str]:
             after = args[index + 1:]
             room = len(after) if limit is None else limit - len(words)
             words.extend(after[:room])
-            rest.extend(after[room:])
+            # With its `--`, so a word too many is refused instead of read as an option.
+            if after[room:]:
+                rest.extend(["--", *after[room:]])
             break
         # Only `-x`, `--flag` or `--flag=value` is an option: text such as "- fix the tests" (an MCP tool's positional input) is a word.
-        if not OPTION_TOKEN_PATTERN.fullmatch(arg):
+        if not is_option(arg):
             (words if limit is None or len(words) < limit else rest).append(arg)
         else:
             rest.append(arg)
@@ -878,6 +883,11 @@ def take_todo_words(args: List[str], limit: Optional[int] = None) -> List[str]:
         index += 1
     args[:] = rest
     return words
+
+
+def take_arguments(args: List[str], limit: Optional[int] = None) -> List[str]:
+    """Ids or a link: at most `limit`. Anything that starts with "-" is an option, so a mistyped one is refused."""
+    return take_todo_words(args, lambda arg: arg.startswith("-"), limit)
 
 
 def take_secret_names(args: List[str]) -> Optional[List[str]]:

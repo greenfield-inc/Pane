@@ -696,11 +696,11 @@ function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs
   if (command.startsWith('groups ')) return { groupArgs: takeTodoWords(args) };
   if (command === 'reply' || command.startsWith('messages ')) return { messageArgs: takeTodoWords(args) };
   if (command === 'link') {
-    const [pairingLink] = takeTodoWords(args, 1);
+    const [pairingLink] = takeArguments(args, 1);
     return pairingLink === undefined ? {} : { pairingLink };
   }
   if (command === 'inbox ack') {
-    const ids = takeTodoWords(args);
+    const ids = takeArguments(args);
     return ids.length ? { inboxIds: ids } : {};
   }
   // secrets lease takes the names as words before, between or after its options.
@@ -713,7 +713,7 @@ function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs
     return names.length ? { secretNames: names } : {};
   }
   if (command === 'handoff') {
-    const words = takeTodoWords(args);
+    const words = takeArguments(args);
     return words.length ? { handoffDestination: words.join(' ') } : {};
   }
   // Every word after `relay` is pane-relay's, --help included.
@@ -734,7 +734,7 @@ function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs
     return start < args.length ? { execCommand: args.splice(start) } : {};
   }
   if (command === 'workspace read' || command === 'workspace write') {
-    const [workspacePath] = takeTodoWords(args, 1);
+    const [workspacePath] = takeArguments(args, 1);
     return workspacePath === undefined ? {} : { workspacePath };
   }
   return {};
@@ -742,12 +742,11 @@ function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs
 
 /**
  * A command's words: every word that is not an option or an option's value, wherever it stands,
- * and everything after `--` (for a title that starts with "-"). They leave `args`. With `limit`,
- * only that many are taken and any further word stays in `args`, where it is refused.
+ * and everything after `--` (for a title that starts with "-"). They leave `args`.
  */
 const OPTION_TOKEN_PATTERN = /^--?[a-zA-Z][a-zA-Z0-9-]*(?:=[\s\S]*)?$/;
 
-function takeTodoWords(args: string[], limit = Infinity): string[] {
+function takeTodoWords(args: string[], isOption = (arg: string) => OPTION_TOKEN_PATTERN.test(arg), limit = Infinity): string[] {
   const words: string[] = [];
   const rest: string[] = [];
   for (let index = 0; index < args.length; index++) {
@@ -755,11 +754,12 @@ function takeTodoWords(args: string[], limit = Infinity): string[] {
     if (arg === '--') {
       const after = args.slice(index + 1);
       words.push(...after.splice(0, limit - words.length));
-      rest.push(...after);
+      // With its `--`, so a word too many is refused instead of read as an option.
+      if (after.length > 0) rest.push('--', ...after);
       break;
     }
     // Only `-x`, `--flag` or `--flag=value` is an option: text such as "- fix the tests" (an MCP tool's positional input) is a word.
-    if (!OPTION_TOKEN_PATTERN.test(arg)) {
+    if (!isOption(arg)) {
       (words.length < limit ? words : rest).push(arg);
       continue;
     }
@@ -768,6 +768,11 @@ function takeTodoWords(args: string[], limit = Infinity): string[] {
   }
   args.splice(0, args.length, ...rest);
   return words;
+}
+
+/** Ids, a link, a path or a destination: at most `limit`. Anything that starts with `-` is an option, so a mistyped one is refused. */
+function takeArguments(args: string[], limit = Infinity): string[] {
+  return takeTodoWords(args, (arg) => arg.startsWith('-'), limit);
 }
 
 /** Whether runpane itself was asked for JSON: a `--json` inside an exec command belongs to that command. */

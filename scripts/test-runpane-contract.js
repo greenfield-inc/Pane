@@ -1983,6 +1983,13 @@ print(json.dumps([[asdict(parse_args(args)) for args in forms] for forms in json
     [['inbox', 'ack', '--decision', 'D-1'], /^runpane inbox ack needs the item ids to clear/],
     [['inbox', 'ack', '--bogus', 'in-1'], /^Unknown option for inbox ack: --bogus$/],
     [['link', '--yes', 'pane://link/abc', 'extra'], /^Unknown option for link: extra$/],
+    // A mistyped option is refused, never taken as an id or a link.
+    [['inbox', 'ack', '--decision_id', 'D-1', 'in-1'], /^Unknown option for inbox ack: --decision_id$/],
+    [['inbox', 'ack', 'in-1', '--dry_run'], /^Unknown option for inbox ack: --dry_run$/],
+    [['link', '--ye_s', 'pane://link/abc'], /^Unknown option for link: --ye_s$/],
+    // Words after `--` are never options, so one too many is refused.
+    [['link', 'pane://link/abc', '--', '--yes'], /^Unknown option for link: --$/],
+    [['link', '--', 'pane://link/abc', '--yes'], /^Unknown option for link: --$/],
     [['watch', '--kinds', 'foo,agent.ready,bar'], /^Unknown --kinds "foo", "bar"\. Valid kinds: agent\.ready, agent\.busy, .*, github\.recovered\. Nothing was watched\.$/],
   ];
   const pythonRefusals = JSON.parse(runPythonSnippet(`
@@ -2005,6 +2012,24 @@ print(json.dumps(errors))
       return true;
     });
   });
+
+  const npmOnlyRefusals = [
+    [['handoff', 'claude', '--note_file', '/n'], /^Unknown option for handoff: --note_file$/],
+    [['workspace', 'read', '--js_on', '/a'], /^Unknown option for workspace read: --js_on$/],
+    [['workspace', 'read', '--', '/a', '--json'], /^Unknown option for workspace read: --$/],
+  ];
+  for (const [args, message] of npmOnlyRefusals) assert.throws(() => parseRunpaneArgs(args), { message }, `npm: ${args.join(' ')}`);
+  // To-do and message text may start with a hyphen.
+  const hyphenText = [['todos', 'create', '- fix the tests'], ['reply', 'M-1', '- done']];
+  assert.deepStrictEqual(parseRunpaneArgs(hyphenText[0]).todoArgs, ['- fix the tests']);
+  assert.deepStrictEqual(parseRunpaneArgs(hyphenText[1]).messageArgs, ['M-1', '- done']);
+  assert.deepStrictEqual(JSON.parse(runPythonSnippet(`
+import json
+import sys
+from runpane.cli import parse_args
+todo, reply = [parse_args(args) for args in json.loads(sys.stdin.read())]
+print(json.dumps([todo.todo_args, reply.message_args]))
+`, JSON.stringify(hyphenText))), [['- fix the tests'], ['M-1', '- done']]);
 
   const removedFlags = ['--settle', '--format', '--quiet', '--no-control-lines', '--agents-only', '--all-managed', '--idle-backoff', '--present', '--profile'];
   const pythonErrors = JSON.parse(runPythonSnippet(`
