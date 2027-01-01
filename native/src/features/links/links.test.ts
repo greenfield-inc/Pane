@@ -71,7 +71,7 @@ describe('parseNotifyPush', () => {
       },
     };
     expect(parseNotifyPush(request)).toEqual({
-      host: work.id, notifyId: 'q1', paneId: 's1', sessionPaneId: 's1', panelId: 'p1', ui: 'options', choices: ['Ship it', 'Wait'], clear: false,
+      host: work.id, notifyId: 'q1', eventId: 'notify:q1:ask:1', paneId: 's1', sessionPaneId: 's1', panelId: 'p1', ui: 'options', choices: ['Ship it', 'Wait'], clear: false,
     });
   });
 
@@ -84,7 +84,7 @@ describe('parseNotifyPush', () => {
       },
     };
     expect(parseNotifyPush(payload)).toEqual({
-      host: home.id, notifyId: 'q2', ui: 'options', choices: ['Yes', 'No', 'Later'], title: 'docs', body: 'docs has a question', tag: 'abc123', clear: false,
+      host: home.id, notifyId: 'q2', eventId: 'notify:q2:ask:1', ui: 'options', choices: ['Yes', 'No', 'Later'], title: 'docs', body: 'docs has a question', tag: 'abc123', clear: false,
     });
   });
 

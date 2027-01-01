@@ -92,6 +92,8 @@ export interface NotifyPush {
   tag?: string;
   /** A silent update: the question stopped waiting, so its alert should go. */
   clear: boolean;
+  /** This alert's own id. An alert raised again for the same question has a new one. */
+  eventId?: string;
   /** The question's version when the alert was raised; a button's answer names it. Absent from a computer that sends none. */
   version?: number;
 }
@@ -125,6 +127,7 @@ export function parseNotifyPush(value: unknown): NotifyPush | null {
       subtitle: stringField(data, 'notifySubtitle'),
       body: stringField(data, 'notifyBody'),
       tag: stringField(data, 'notifyTag'),
+      eventId: stringField(data, 'eventId'),
       version: pushVersion(data),
     }),
   };
