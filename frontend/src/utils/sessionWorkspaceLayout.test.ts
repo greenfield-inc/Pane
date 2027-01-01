@@ -267,6 +267,7 @@ describe('findSessionTileInDirection', () => {
     expect(findSessionTileInDirection(layout, 'left')).toBe('t1');
     expect(findSessionTileInDirection(layout, 'down')).toBe('t3');
     expect(findSessionTileInDirection(layout, 'up')).toBeNull();
+    expect(findSessionTileInDirection(focusSessionTile(layout, 't1'), 'right')).toBe('t2');
   });
 });
 
