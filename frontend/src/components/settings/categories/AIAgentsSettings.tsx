@@ -196,7 +196,7 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
         <SettingRow
           settingId="session-defaults"
           label="Launch command and behavior"
-          description="Used for new Sessions, per agent: pick the agent to view and change its own launch command. Existing Sessions keep their saved settings. Pane runs the agent with its permission prompts off."
+          description="Used for new Sessions, per agent: pick the agent to view and change its own launch command. With Profiles on, a command that runs an Agent Farm profile is skipped when you pick an agent; pick the profile instead. Existing Sessions keep their saved settings. Pane runs the agent with its permission prompts off."
           saveState={persistence.saveStates['session-defaults']}
           align="start"
         >

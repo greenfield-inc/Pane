@@ -89,6 +89,39 @@ describe('New Session dialog (#2023)', () => {
     expect(created[0]).toMatchObject({ agent: 'claude', launchCommand: 'agent-farm run acme/orchestrator' });
   });
 
+  it.each([
+    ['saved for every agent', 'codex', { defaultSessionCommand: 'agent-farm run greenfield/orchestrator:codex' }],
+    ['saved for Codex', 'codex', { defaultSessionCommands: { codex: 'agent-farm run greenfield/orchestrator' } }],
+    ['saved for Claude', 'claude', { defaultSessionCommands: { claude: 'agent-farm run greenfield/product-researcher' } }],
+  ] as const)('leaves an untouched profile %s to the computer, which knows the agent it runs', async (_, agent, saved) => {
+    useConfigStore.setState({ config: { defaultOrchestratorAgent: agent, ...saved } });
+    await mount();
+    await submit();
+    expect(created[0].agent).toBe(agent);
+    expect(created[0].launchCommand).toBeUndefined();
+    expect(created[0].customResume).toBeUndefined();
+  });
+
+  it('leaves the saved profile to the computer when only the Session behavior was edited', async () => {
+    useConfigStore.setState({ config: { defaultOrchestratorAgent: 'codex', defaultSessionCommand: 'agent-farm run greenfield/orchestrator:codex' } });
+    await mount();
+    const press = (name: string) => act(async () => [...document.querySelectorAll('button')].find(item => item.textContent === name)!.click());
+    await press('Edit behavior…');
+    await press('Save behavior');
+    await submit();
+    expect(created[0].launchCommand).toBeUndefined();
+  });
+
+  it('sends a command typed over a saved profile, and a cleared one as none', async () => {
+    useConfigStore.setState({ config: { defaultOrchestratorAgent: 'codex', defaultSessionCommand: 'agent-farm run greenfield/orchestrator:codex' } });
+    await mount();
+    type('codex --typed');
+    await submit();
+    type('');
+    await submit();
+    expect(created.map(request => request.launchCommand)).toEqual(['codex --typed', '']);
+  });
+
   it('keeps a cleared launch command from wiping the saved default', async () => {
     const updateConfig = vi.fn(async (_updates: UpdateConfigRequest) => ({}));
     useConfigStore.setState({

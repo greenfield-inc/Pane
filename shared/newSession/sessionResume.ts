@@ -40,6 +40,16 @@ export function settingsResume(
 /** A command OpenCode Sessions accept: `opencode` itself, after optional `NAME=value` or `env` prefixes. */
 const DIRECT_OPENCODE_COMMAND = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:env\s+(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*)?(?:\S*[\\/])?opencode(?:\.exe)?(?:\s|$)/i;
 
+/**
+ * Whether the computer that creates the Session should apply `agent`'s saved default itself, because
+ * the default runs an Agent Farm profile and only that computer knows which agent the profile runs.
+ * A profile saved for every agent is still offered to Claude as it stands.
+ */
+export function hostChecksDefault(config: SessionDefaultsConfig | null, agent: PaneChatAgent): boolean {
+  return isAgentFarmLaunchCommand(sessionDefaultCommand(config, agent))
+    && (agent !== DEFAULT_PANE_CHAT_AGENT || config?.defaultSessionCommands?.[agent] !== undefined);
+}
+
 /** The launch settings New Session offers for an agent: a command and the resume template paired with it. */
 export interface SessionLaunchDefaults {
   launchCommand: string;

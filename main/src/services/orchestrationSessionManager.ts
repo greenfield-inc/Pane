@@ -2984,14 +2984,16 @@ export class OrchestrationSessionManager extends EventEmitter {
   /**
    * Whether a new Session on `agent` can start with the saved default `command`. An agent the caller
    * picked runs on its own with Profiles on, where a profile is picked by name. Otherwise a saved
-   * profile must run that agent; Claude, the one Agent Farm runs by default, keeps it unchecked.
+   * profile must run that agent. One Pane's Agent Farm doesn't know, which the person's own may, is
+   * kept for the agent it was saved for and for Claude, the one Agent Farm runs by default.
    */
   private async savedCommandSuits(command: string, agent: PaneChatAgent, picked: boolean): Promise<boolean> {
     if (!runsAgentFarm(command)) return true;
     if (picked && this.profilesOn()) return false;
-    if (agent === DEFAULT_PANE_CHAT_AGENT) return true;
     const ref = agentFarmRunProfile(command);
-    return ref !== undefined && await this.agentFarm().harness(ref) === agent;
+    const harness = ref && await this.agentFarm().harness(ref);
+    if (harness) return harness === agent;
+    return agent === DEFAULT_PANE_CHAT_AGENT || this.configManager.getConfig().defaultSessionCommands?.[agent] === command;
   }
 
   /** The profile a caller named for a new Session, and the agent it runs; refused when it can't start. */

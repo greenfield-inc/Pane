@@ -640,6 +640,32 @@ describe('OrchestrationSessionManager', () => {
       expect(created.panel.state.customState).toMatchObject({ agent: 'codex', launch: { kind: 'profile', profile: 'greenfield/product-researcher' } });
     }));
 
+    it.each([
+      ['when it is the default agent', {}],
+      ['when it is picked', { agent: 'claude' as const }],
+    ])('leaves a saved Codex profile out for Claude with Profiles off, %s', async (_, picked) => withProfilesOff(async (fixture, port) => {
+      port.harness.mockResolvedValue('codex');
+      Object.assign(fixture.configManager.getConfig(), { defaultOrchestratorAgent: 'claude', defaultSessionCommand: 'agent-farm run greenfield/product-researcher' });
+      const created = await fixture.manager.create({ name: 'Claude', ...picked });
+      expect(created.session).toMatchObject({ agent: 'claude', launchCommand: '' });
+      expect(created.panel.state.customState).toMatchObject({ agent: 'claude', launch: { kind: 'agent' } });
+    }));
+
+    it('keeps a profile Pane\'s Agent Farm doesn\'t know for the agent it was saved for and for Claude, with Profiles off', async () => withProfilesOff(async (fixture, port) => {
+      port.harness.mockResolvedValue(undefined);
+      Object.assign(fixture.configManager.getConfig(), {
+        defaultSessionCommand: 'agent-farm run acme/orchestrator',
+        defaultSessionCommands: { codex: 'agent-farm run acme/researcher' },
+      });
+      const launched = async (agent: 'claude' | 'codex' | 'agy', name: string = agent) => (await fixture.manager.create({ name, agent })).session.launchCommand;
+      expect(await launched('codex')).toBe('agent-farm run acme/researcher');
+      expect(await launched('claude')).toBe('agent-farm run acme/orchestrator');
+      // Saved for every agent, and nothing says it runs Antigravity or Codex.
+      expect(await launched('agy')).toBe('');
+      Object.assign(fixture.configManager.getConfig(), { defaultSessionCommands: undefined });
+      expect(await launched('codex', 'Codex without its own')).toBe('');
+    }));
+
     it('still runs a profile the caller names, and a saved wrapper that runs none', async () => withChatTabs(async fixture => {
       Object.assign(fixture.configManager.getConfig(), { defaultSessionCommand: SAVED_PROFILE });
       const typed = await fixture.manager.create({ name: 'Typed', agent: 'claude', launchCommand: SAVED_PROFILE });
