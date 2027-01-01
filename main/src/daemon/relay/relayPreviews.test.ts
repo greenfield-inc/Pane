@@ -262,4 +262,48 @@ describe('previews under the computer’s names', () => {
     vi.advanceTimersByTime(6_000);
     await vi.waitFor(() => expect(closed).toHaveBeenCalled());
   });
+
+  it('ends a removed phone’s open event stream, and leaves it and a download alone while access lasts', async () => {
+    const { previews, proxyPort, devPort, active, dev } = await setup();
+    const answers = new Map<string, http.ServerResponse>();
+    dev.removeAllListeners('request').on('request', (request: http.IncomingMessage, response: http.ServerResponse) => {
+      response.writeHead(200, { 'content-type': request.url === '/events' ? 'text/event-stream' : 'application/zip' });
+      response.write('first ');
+      answers.set(request.url ?? '', response);
+    });
+    closers.push(() => dev.closeAllConnections());
+    const address = new URL(previews.address({ port: devPort }, 'phone-1'));
+    const cookie = await redeem(proxyPort, address);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    closers.push(() => { vi.useRealTimers(); });
+    const open = async (path: string) => {
+      const request = http.get({ host: '127.0.0.1', port: proxyPort, path, headers: { host: address.hostname, cookie } });
+      // SAFETY: an http.ClientRequest emits `response` with the one IncomingMessage.
+      const [response] = await once(request, 'response') as [http.IncomingMessage];
+      const seen = { text: '', ended: false, closed: false };
+      response.on('data', (chunk) => { seen.text += String(chunk); });
+      response.on('end', () => { seen.ended = true; });
+      response.on('error', () => undefined);
+      response.on('close', () => { seen.closed = true; });
+      return seen;
+    };
+    const events = await open('/events');
+    const download = await open('/app.zip');
+
+    vi.advanceTimersByTime(60_000);
+    // Access lost for one check only.
+    active.delete('phone-1');
+    vi.advanceTimersByTime(3_000);
+    active.add('phone-1');
+    vi.advanceTimersByTime(60_000);
+    answers.get('/app.zip')?.end('last');
+    answers.get('/events')?.write('second ');
+    await vi.waitFor(() => expect(download).toEqual({ text: 'first last', ended: true, closed: true }));
+    await vi.waitFor(() => expect(events).toEqual({ text: 'first second ', ended: false, closed: false }));
+
+    active.delete('phone-1');
+    vi.advanceTimersByTime(6_000);
+    await vi.waitFor(() => expect(events.closed).toBe(true));
+    expect(events).toEqual({ text: 'first second ', ended: false, closed: true });
+  });
 });
