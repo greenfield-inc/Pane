@@ -2,7 +2,7 @@ import fs from 'fs/promises';
 import { spawn, spawnSync, type SpawnOptions } from 'child_process';
 import os from 'os';
 import path from 'path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SkillCacheManager } from './skillCacheManager';
 import { buildPaneHomeSkill } from './paneHomeSkill';
 import { withTodosText } from '../../../shared/todosText';
@@ -130,19 +130,6 @@ function localCliEnvironment(binDirectory: string): NodeJS.ProcessEnv {
 describe('SkillCacheManager Pane Chat guide', () => {
   const originalPaneDir = process.env.PANE_DIR;
   let tempDir: string | undefined;
-  // For the tests that run watch.py: an install writes some 250 files, which alone can take a busy
-  // Windows runner over 5 s, before Python and Node start.
-  let installedDir: string;
-  let installed: SkillCacheManager;
-
-  beforeAll(async () => {
-    installedDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-skill-cache-installed-'));
-    process.env.PANE_DIR = installedDir;
-    installed = new SkillCacheManager();
-    await installed.ensurePaneChatGuide();
-  });
-
-  afterAll(() => fs.rm(installedDir, { recursive: true, force: true }));
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-skill-cache-test-'));
@@ -236,13 +223,15 @@ describe('SkillCacheManager Pane Chat guide', () => {
   it.skipIf(pythonProbe.status !== 0)(
     'makes launcher child failures unmistakable',
     async () => {
+      const manager = new SkillCacheManager();
+      await manager.ensurePaneChatGuide();
       if (!tempDir) throw new Error('expected test temp directory');
       const shimDirectory = await writeLocalRunpaneStub(tempDir, [
         "process.stdout.write('READY Pane-雪 pane P panel Q\\n');",
         "process.stderr.write('daemon-stderr\\n');",
         'process.exit(3);',
       ].join('\n'));
-      const result = await runProcess(pythonExecutable, [installed.paneWatchScriptPath, '--once'], {
+      const result = await runProcess(pythonExecutable, [manager.paneWatchScriptPath, '--once'], {
         cwd: tempDir,
         env: localCliEnvironment(shimDirectory),
       });
@@ -256,11 +245,13 @@ describe('SkillCacheManager Pane Chat guide', () => {
   it.skipIf(process.platform !== 'win32' || pythonProbe.status !== 0)(
     'reports when Windows has no shell-safe launcher',
     async () => {
+      const manager = new SkillCacheManager();
+      await manager.ensurePaneChatGuide();
       if (!tempDir) throw new Error('expected test temp directory');
       const shimDirectory = path.join(tempDir, 'unsafe-shim-bin');
       await fs.mkdir(shimDirectory, { recursive: true });
       await fs.writeFile(path.join(shimDirectory, 'runpane.cmd'), '@echo off\r\nexit /b 99\r\n', 'utf8');
-      const result = await runProcess(pythonExecutable, [installed.paneWatchScriptPath, '--once'], {
+      const result = await runProcess(pythonExecutable, [manager.paneWatchScriptPath, '--once'], {
         cwd: tempDir,
         env: { ...process.env, PATH: shimDirectory },
       });
