@@ -911,8 +911,8 @@ export class ChatTabManager {
     await runtime.cancel();
   }
 
-  answerPermission(panelId: string, requestId: string, optionId: string): void {
-    this.liveRuntime(panelId).answerPermission(requestId, optionId);
+  answerPermission(panelId: string, requestId: string, optionId: string, byPerson = true): void {
+    this.liveRuntime(panelId).answerPermission(requestId, optionId, byPerson);
   }
 
   answerQuestion(panelId: string, questionId: string, answer: ChatTabAnswer): void {

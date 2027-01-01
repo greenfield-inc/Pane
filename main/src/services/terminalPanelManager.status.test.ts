@@ -1077,24 +1077,47 @@ describe('program status reports (OSC 7501)', () => {
     expect(fixture.terminal.pty.write.mock.calls.map(call => call[0])).toEqual(['\x1b[?1;2c', '\x1b[1;1R']);
   });
 
-  it('keeps permission keys for the viewer while trust, recaps and questions still take automated input', async () => {
+  it('counts only a viewer\'s key on a permission prompt as a person\'s decision', async () => {
     const tab = attach('codex');
+    const openedAt = Date.now();
     const draw = async (text: string) => {
       tab.data('\x1b[2J\x1b[H' + text.replaceAll('\n', '\r\n'));
       await pollAgentStatus();
     };
     await draw('Codex wants to run a command\nallow command?\n Yes    No');
-    expect(() => manager.writeProgrammaticInput('p', 'y')).toThrow('human approval');
+    manager.writeToTerminal('p', 'y');
     await draw('The recap says Yes, proceed (y)\nWhich suite?\n\u203a 1. Unit\n  2. All\nPress enter to confirm or esc to cancel');
-    manager.writeProgrammaticInput('p', '1');
+    manager.writeViewerInput('p', '1');
     await draw('\x1b]7501;state=blocked:app=codex:kind=permission\x07Trust this folder?\n\u203a 1. Trust and continue\n2. Quit\nenter continue \u00b7 esc quit');
-    manager.writeProgrammaticInput('p', '\r');
+    manager.writeViewerInput('p', '\r');
     await draw('Field 1/1\nAllow the files MCP server to run tool "save"?\npassword: private\n\u203a 1. Allow  Run the tool and continue\n  2. Cancel  Cancel this tool call\nenter to submit | esc to cancel');
     expect(JSON.stringify(statuses().at(-1))).not.toContain('private');
-    expect(() => manager.writeProgrammaticInput('p', '\r')).toThrow('human approval');
+    expect(manager.viewerDecidedSince('p', openedAt)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const mcpOpenedAt = Date.now();
     manager.writeViewerInput('p', '\r');
-    expect(tab.terminal.pty.write.mock.calls.map(call => call[0])).toEqual(['1', '\r', '\r']);
+    expect(manager.viewerDecidedSince('p', mcpOpenedAt)).toBe(true);
+    expect(tab.terminal.pty.write.mock.calls.map(call => call[0])).toEqual(['y', '1', '\r', '\r']);
   });
+
+  it.each([['the person first', ['viewer', 'agent']], ['the agent first', ['agent', 'viewer']]] as const)(
+    'counts no decision as the person\'s when an agent also typed at the prompt, %s', async (_name, order) => {
+      const tab = attach('codex');
+      tab.data('Codex wants to run a command\r\nallow command?\r\n Yes    No');
+      await pollAgentStatus();
+      const openedAt = Date.now();
+      for (const from of order) {
+        if (from === 'agent') manager.writeToTerminal('p', '\r');
+        else manager.writeViewerInput('p', 'y');
+        await vi.advanceTimersByTimeAsync(1);
+      }
+      expect(manager.viewerDecidedSince('p', openedAt)).toBe(false);
+
+      // The next prompt starts clean.
+      const nextOpenedAt = Date.now();
+      manager.writeViewerInput('p', 'y');
+      expect(manager.viewerDecidedSince('p', nextOpenedAt)).toBe(true);
+    });
 
   it('follows the reports real agents send, and reads the prompt off the screen when a blocked report has no message', async () => {
     // Captured from Codex 0.172.0 (ST-terminated, no msg) and Claude Code 2.1.335 (BEL-terminated).

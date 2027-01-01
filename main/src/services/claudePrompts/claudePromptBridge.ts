@@ -48,7 +48,8 @@ export interface ClaudePromptBridgeOptions {
   hookTimeoutSeconds: number;
   /** Each prompt Pane shows, before it shows. */
   onPrompt?(): void;
-  lastDecision?(panelId: string): number | undefined;
+  /** Whether a person, and no agent, answered in the tab since `openedAt`. */
+  viewerDecidedSince?(panelId: string, openedAt: number): boolean;
   /** The loopback listener and tab tokens it shares with Pane's other tab features. */
   listener?: TabListener;
 }
@@ -151,8 +152,7 @@ export class ClaudePromptBridge {
   }
 
   private settle(prompt: WaitingPrompt): void {
-    const at = this.options.lastDecision?.(prompt.panelId);
-    if (at && at >= prompt.openedAt) this.options.queue.settle(prompt.id, ANSWERED_IN_TERMINAL, 'you');
+    if (this.options.viewerDecidedSince?.(prompt.panelId, prompt.openedAt)) this.options.queue.settle(prompt.id, ANSWERED_IN_TERMINAL, 'you');
     else this.options.queue.settle(prompt.id, 'The Claude prompt ended in the terminal', 'pane');
   }
 

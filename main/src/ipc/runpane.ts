@@ -1694,7 +1694,7 @@ export function registerRunpaneHandlers(
       }
 
       if (normalized.source === 'user') getMobilePushSender(configManager).observeInput(panel.id, normalized.input);
-      terminalPanelManager.writeProgrammaticInput(panel.id, normalized.input, terminalPanelManager.getTerminalSnapshot(panel.id) ?? undefined);
+      terminalPanelManager.writeToTerminal(panel.id, normalized.input);
 
       return {
         ok: true,
@@ -2151,9 +2151,6 @@ export function registerRunpaneHandlers(
 
     let beforeScreen = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
     if (isWrappedLaunch(panel) && (!beforeScreen.state.running || shellHasForeground())) return notAgent();
-    if (terminalPanelManager.showsPermission(panel.id, { screenText: beforeScreen.text, agentType: screenAgentType(beforeScreen) })) {
-      return blocked('This permission prompt requires human approval, so Pane typed nothing. Ask the person to answer in Approvals or directly in the tab.');
-    }
     // In a question or menu, typed words press its shortcut keys and Enter picks an option. One key is an answer to it,
     // but not when it answers something else: an approval card's answer (fromPane) or a message only an agent may get.
     const answersQuestion = isOneKey(normalized) && !agentOnlySubmits.has(panel.id);
@@ -2212,7 +2209,7 @@ export function registerRunpaneHandlers(
       }
       if (beforeScreen.state.activityStatus === 'active') {
         if (normalized.agentOnly && agentUnconfirmed()) return notAgent();
-        terminalPanelManager.writeProgrammaticInput(panel.id, agentType === 'cursor' ? '\x03' : '\x1b');
+        terminalPanelManager.writeToTerminal(panel.id, agentType === 'cursor' ? '\x03' : '\x1b');
         // Activity stays working for 10 seconds after the final interrupt redraw.
         beforeScreen = await waitForPanelScreen(panel, ready, DEFAULT_PANEL_WAIT_TIMEOUT_MS);
       }
@@ -2223,7 +2220,7 @@ export function registerRunpaneHandlers(
         const generation = terminalPanelManager.getOutputGeneration(panel.id);
         const input = ensureSubmitEnter(stagedInput);
         if (!beforeDelivery()) return notAgent();
-        terminalPanelManager.writeProgrammaticInput(panel.id, input);
+        terminalPanelManager.writeToTerminal(panel.id, input);
         const screen = await waitForPanelScreen(panel, current =>
           panelHasFreshOutputSince(panel.id, generation) &&
           detectAgentState(CURSOR_MANIFEST, { screen: current.text, oscTitle: '', oscProgress: '' }).visibleWorking === true,
@@ -2339,7 +2336,7 @@ export function registerRunpaneHandlers(
       if (normalized.agentOnly && agentUnconfirmed()) return notAgent();
       const pastePayload = bracketedPaste(stagedInput);
       const pasteBytes = Buffer.byteLength(pastePayload, 'utf8');
-      terminalPanelManager.writeProgrammaticInput(panel.id, pastePayload);
+      terminalPanelManager.writeToTerminal(panel.id, pastePayload);
       await sleep(300);
       await waitForPanelOutputQuiet(panel.id);
       if (shellTookOver()) beforeDelivery();
@@ -2368,7 +2365,7 @@ export function registerRunpaneHandlers(
       if (!beforeDelivery()) {
         return { ...blocked('Pane pasted the text, then could no longer confirm an agent in the foreground of this tab, so it did not press Enter. Check the screen before retrying.'), inputBytes: pasteBytes };
       }
-      terminalPanelManager.writeProgrammaticInput(panel.id, '\r');
+      terminalPanelManager.writeToTerminal(panel.id, '\r');
       return {
         ok: true,
         panelId: panel.id,
@@ -2394,7 +2391,7 @@ export function registerRunpaneHandlers(
     const probe = probeBase ? { ...probeBase, sentAtMs: Date.now() } : undefined;
     const outputGenerationBeforeWrite = terminalPanelManager.getOutputGeneration(panel.id);
     if (!beforeDelivery()) return notAgent();
-    terminalPanelManager.writeProgrammaticInput(panel.id, input);
+    terminalPanelManager.writeToTerminal(panel.id, input);
     const verification = probe
       ? await verifyComposerSubmitted(panel, beforeScreen, outputGenerationBeforeWrite, probe)
       : undefined;
@@ -2428,9 +2425,6 @@ export function registerRunpaneHandlers(
       const result = await submitComposerForPanel(panel, normalized.strategy, {
         cwd: sessionManager.getSession(panel.sessionId)?.worktreePath,
       }, undefined, () => askingAgent(panel.id) === undefined);
-      if (result.blocked && result.inputBytes === 0 && terminalPanelManager.showsPermission(panel.id, terminalPanelManager.getTerminalSnapshot(panel.id) ?? undefined)) return { ...result, blocked: {
-        ...result.blocked, kind: 'agent-prompt', message: 'This permission prompt requires human approval, so Pane pressed nothing. Ask the person to answer in Approvals or directly in the tab.',
-      } };
       const asking = result.blocked && result.inputBytes === 0 ? askingAgent(panel.id) : undefined;
       if (!asking || !result.blocked) return result;
       return { ...result, blocked: {
@@ -3661,7 +3655,7 @@ async function submitCreateInitialInput(
   if (!agent) {
     // A plain terminal with no launch command: its bytes as typed, then Enter.
     terminalPanelManager.emit('initial-input-delivery', panel.id);
-    terminalPanelManager.writeProgrammaticInput(panel.id, ensureSubmitEnter(tool.initialInput));
+    terminalPanelManager.writeToTerminal(panel.id, ensureSubmitEnter(tool.initialInput));
     return { delivered: true, submitted: true, verifiedSubmitted: false, verification: 'unverifiable', inputBytes, nextCommand: panelScreenCommand(panel.id) };
   }
   // An agent's composer reads CR as Enter; a detected agent gets the same text a declared one would.
@@ -3673,7 +3667,7 @@ async function submitCreateInitialInput(
     const paste = typesStartingMessage(agent) && isLongPrompt(text)
       && terminalPanelManager.isBracketedPasteEnabled(panel.id);
     logStartingMessage(panel.id, 'writing', { agent, detection, bytes: Buffer.byteLength(text, 'utf8'), submit: 'enter' });
-    terminalPanelManager.writeProgrammaticInput(panel.id, paste ? bracketedPaste(text) : text);
+    terminalPanelManager.writeToTerminal(panel.id, paste ? bracketedPaste(text) : text);
     await sleep(300);
     if (paste) await waitForPanelOutputQuiet(panel.id);
     const result = await submitCreateComposerInput(panel, agentTool, text);
@@ -3830,7 +3824,7 @@ async function submitCreateComposerInput(
     attempts = attempt;
     const outputGenerationBeforeSubmit = terminalPanelManager.getOutputGeneration(panel.id);
     terminalPanelManager.emit('initial-input-delivery', panel.id);
-    terminalPanelManager.writeProgrammaticInput(panel.id, submit.input);
+    terminalPanelManager.writeToTerminal(panel.id, submit.input);
     const attemptStartedAt = Date.now();
     let retryConfirmed = false;
 
@@ -5124,7 +5118,7 @@ async function submitComposerForPanel(
       },
     };
   }
-  terminalPanelManager.writeProgrammaticInput(panel.id, submit.input);
+  terminalPanelManager.writeToTerminal(panel.id, submit.input);
   let inputBytes = Buffer.byteLength(submit.input, 'utf8');
   let verification = await verifyComposerSubmitted(panel, beforeScreen, outputGenerationBeforeSubmit, probe);
 
@@ -5135,7 +5129,7 @@ async function submitComposerForPanel(
     && !wrapperMissingComposer(panel, verification.latestScreen, agentType) && mayPressEnter?.() !== false) {
     const outputGenerationBeforeRetry = terminalPanelManager.getOutputGeneration(panel.id);
     submit = resolveComposerSubmit('auto', agentType, verification.latestScreen.state.activityStatus);
-    terminalPanelManager.writeProgrammaticInput(panel.id, submit.input);
+    terminalPanelManager.writeToTerminal(panel.id, submit.input);
     inputBytes += Buffer.byteLength(submit.input, 'utf8');
     verification = await verifyComposerSubmitted(panel, verification.latestScreen, outputGenerationBeforeRetry, probe);
   }
@@ -5202,7 +5196,7 @@ async function stageComposerText(
   // A short Codex stage waits a fixed delay and reads no output.
   const watchesEcho = agentType === 'claude' || pasted;
   const outputGenerationBeforeStage = watchesEcho ? terminalPanelManager.getOutputGeneration(panel.id) : 0;
-  terminalPanelManager.writeProgrammaticInput(panel.id, payload);
+  terminalPanelManager.writeToTerminal(panel.id, payload);
   const landed = (screen: RunpanePanelScreenResult) =>
     screen.composer.hasUndeliveredText && panelHasFreshOutputSince(panel.id, outputGenerationBeforeStage);
 
@@ -5459,7 +5453,7 @@ function questionOpenedState(panelId: string, agentType: RunpaneAgentId | undefi
  * answer (`fromPane`), a message only an agent may get and a replacement (`interrupt`) are never meant for it.
  */
 function isOneKey(request: RunpanePanelSubmitRequest): boolean {
-  return [...request.input.trim()].length <= 1 && !request.asFilePointer && !request.fromPane && !request.agentOnly && !request.interrupt;
+  return [...request.input.trim()].length === 1 && !request.asFilePointer && !request.fromPane && !request.agentOnly && !request.interrupt;
 }
 
 /**
@@ -5467,7 +5461,7 @@ function isOneKey(request: RunpanePanelSubmitRequest): boolean {
  * to another option of the same question, so it never picks one the key did not name, and never answers the next question.
  */
 async function answerWithKey(panel: ToolPanel, key: string, before: RunpanePanelScreenResult): Promise<RunpanePanelSubmitResult> {
-  terminalPanelManager.writeProgrammaticInput(panel.id, key);
+  terminalPanelManager.writeToTerminal(panel.id, key);
   await waitForPanelScreen(panel, screen => screen.text !== before.text, KEY_REACTION_TIMEOUT_MS);
   await waitForPanelOutputQuiet(panel.id);
   const after = await buildPanelScreenResult(panel, DEFAULT_PANEL_SCREEN_LIMIT);
@@ -5475,7 +5469,7 @@ async function answerWithKey(panel: ToolPanel, key: string, before: RunpanePanel
   const withoutMarker = (text: string) => text.replace(/[›»❯→>]/gu, ' ').replace(/\s+/gu, ' ');
   const stillAsks = taken && showsAgentQuestion(panel.id, after.text, screenAgentType(after));
   const confirms = stillAsks && withoutMarker(after.text) === withoutMarker(before.text);
-  if (confirms) terminalPanelManager.writeProgrammaticInput(panel.id, '\r');
+  if (confirms) terminalPanelManager.writeToTerminal(panel.id, '\r');
   return {
     ok: taken, panelId: panel.id, paneId: panel.sessionId, inputBytes: Buffer.byteLength(key, 'utf8') + (confirms ? 1 : 0),
     enter: 'cr', sequenceName: 'enter-cr', verifiedSubmitted: false, sentAt: new Date().toISOString(),

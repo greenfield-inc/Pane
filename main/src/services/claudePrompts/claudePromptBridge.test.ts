@@ -26,7 +26,7 @@ const launchHooksSchema = boundary.object({
 async function setup(onPrompt?: () => void) {
   let enabled = true;
   const queue = new NotifyQueue({ settings: () => DEFAULT_NOTIFY_SETTINGS, showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [] });
-  const bridge = new ClaudePromptBridge({ queue, tab: () => ({ source, project: 'acme-web' }), enabled: () => enabled, hookTimeoutSeconds: 600, onPrompt, lastDecision: () => Date.now() });
+  const bridge = new ClaudePromptBridge({ queue, tab: () => ({ source, project: 'acme-web' }), enabled: () => enabled, hookTimeoutSeconds: 600, onPrompt, viewerDecidedSince: () => true });
   await bridge.start();
   const hook = decodeBoundary(bridge.hookSettings('panel-1'), launchHooksSchema).hooks.PermissionRequest[0].hooks[0];
   /** POSTs one hook event as Claude does, to the URL Pane registered for it; resolves with the response. */

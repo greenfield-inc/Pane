@@ -96,10 +96,9 @@ export function chatTabOutput(manager: ChatTabManager, panel: ToolPanel, limit: 
 
 export async function submitChatTab(manager: ChatTabManager, panel: ToolPanel, text: string, options: { interrupt: boolean; operationId?: string }): Promise<RunpanePanelSubmitResult> {
   const operationId = options.operationId ?? randomUUID();
-  if (manager.isRunning(panel.id)) {
+  if (options.interrupt && manager.isRunning(panel.id)) {
     const view = manager.view(panel.id, 0, false);
-    if (view.permissions.length) throw new PaneError('ERR_PANEL_PERMISSION_REQUIRED', 'This prompt requires human approval. Pane sent no input.', 'Ask the person to answer in Approvals or the chat tab.');
-    if (options.interrupt && (view.status === 'working' || view.status === 'blocked')) {
+    if (view.status === 'working' || view.status === 'blocked') {
       await manager.cancel(panel.id);
       const deadline = Date.now() + 30_000;
       while (Date.now() < deadline && ['working', 'blocked'].includes(manager.view(panel.id, 0, false).status)) await new Promise(resolve => setTimeout(resolve, 50));
