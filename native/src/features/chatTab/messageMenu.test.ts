@@ -53,6 +53,16 @@ describe('Copy last reply', () => {
 });
 
 describe("a message's menu", () => {
+  it('offers an editable message on long press and to screen readers', () => {
+    const edit = vi.fn();
+    const menu = messageMenu('Question', vi.fn(), edit);
+    menu.onLongPress();
+    const actions = showActionMenu.mock.calls[0]![0].actions as { label: string; onPress(): void }[];
+    actions.find(action => action.label === 'Edit and continue')!.onPress();
+    expect(edit).toHaveBeenCalledOnce();
+    expect(menu.accessibility.accessibilityActions).toContainEqual({ name: 'edit', label: 'Edit and continue' });
+  });
+
   it('keeps its press when the list scrolls under the finger, as it does while an agent writes', () => {
     expect(messageMenu('hello', vi.fn()).cancelable).toBe(false);
   });

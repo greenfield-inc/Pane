@@ -1,3 +1,4 @@
+import type { PermissionMode } from '../../../shared/types/config';
 import Database from "better-sqlite3-multiple-ciphers";
 import type { NewPanePlacement } from '../../../shared/utils/paneOrder';
 import { readFileSync, mkdirSync } from "fs";
@@ -53,6 +54,13 @@ import { ensureAgentMessagesSchema } from "./agentMessagesSchema";
  */
 export const PANEL_STATE_CEILING_BYTES = 256 * 1024;
 
+/**
+ * The `PRAGMA user_version` of a database every migration has run on; a start that finds it skips runMigrations().
+ * Raise it with every change to runMigrations() or a schema it ensures, or existing databases never get the change.
+ * Version 1 is the terminal-buffer move alone (PANEL_BUFFER_SCHEMA_VERSION).
+ */
+export const DATABASE_SCHEMA_VERSION = 2;
+
 const loadDatabaseDependency = createRequire(__filename);
 
 // Interface for legacy claude_panel_settings during migration
@@ -66,6 +74,12 @@ interface ClaudePanelSetting {
   temperature?: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface PanelTypeRow {
+  id: string;
+  type: string;
+  session_id: string;
 }
 
 // Interface for tool panel database rows
@@ -239,11 +253,23 @@ const NEW_PANE_PLACEMENT_KEY = 'panes.newPanePlacement';
 /** An archived Pane's rows, set aside under other ids while a move back replaces it. */
 export interface SetAsideSession { id: string; asideId: string; panelIds: Record<string, string>; hidden: number }
 
+type ProjectRow = Omit<Project, 'extra_directories'> & { extra_directories: string | null };
+
+function projectFromRow(row: ProjectRow): Project {
+  const { extra_directories, ...project } = row;
+  if (!extra_directories) return project;
+  const directories = decodeBoundary(JSON.parse(extra_directories), boundary.array(boundary.object({
+    path: boundary.string, editable: boundary.boolean,
+  })));
+  return { ...project, extra_directories: directories };
+}
+
 export class DatabaseService {
   private db: Database.Database;
   private readonly dbPath: string;
   private readonly panelBuffers: PanelBufferStore;
   private panelBufferMigration: PanelBufferMigrationOutcome = { result: null, error: null };
+  private readonly statements = new Map<string, Database.Statement>();
 
   constructor(dbPath: string) {
     // Ensure the directory exists before creating the database
@@ -267,6 +293,16 @@ export class DatabaseService {
     // the pragmas left at their defaults.
     this.db.pragma(`mmap_size = ${256 * 1024 * 1024}`);
     this.panelBuffers = new PanelBufferStore(this.db);
+  }
+
+  /**
+   * A fixed query, compiled once. For the reads that every Session row, Pane and tab makes many times
+   * in one list: compiling the text costs more than running it. SQLite recompiles it after a schema change.
+   */
+  private fixed(sql: string): Database.Statement {
+    let statement = this.statements.get(sql);
+    if (!statement) this.statements.set(sql, statement = this.db.prepare(sql));
+    return statement;
   }
 
   /**
@@ -311,7 +347,8 @@ export class DatabaseService {
 
   initialize(): void {
     this.initializeSchema();
-    this.runMigrations();
+    const current = this.pragmaNumber("user_version") >= DATABASE_SCHEMA_VERSION;
+    const migrated = !current && this.migrateUntilSettled();
     // Runs before any pane opens: services/database.ts initializes at module
     // load. A failure here must not keep the app from starting, so it is
     // captured and logged by the daemon bootstrap instead of thrown.
@@ -326,6 +363,30 @@ export class DatabaseService {
         error: error instanceof Error ? error : new Error(String(error)),
       };
     }
+    // Last, since the terminal-buffer move is skipped from version 1 on. Anything that failed is tried again next start.
+    if (migrated && !this.panelBufferMigration.error) this.db.pragma(`user_version = ${DATABASE_SCHEMA_VERSION}`);
+  }
+
+  private pragmaNumber(name: "user_version" | "schema_version"): number {
+    return decodeBoundary(this.db.pragma(name, { simple: true }), boundary.number);
+  }
+
+  /** Changes when another connection, such as a second Pane on this data directory, has written to the database. */
+  externalWriteMark(): number {
+    return decodeBoundary(this.fixed("PRAGMA data_version").get(), boundary.object({ data_version: boundary.number })).data_version;
+  }
+
+  /**
+   * Runs the migrations until a pass changes nothing: a legacy table rebuild drops columns that only the
+   * next pass adds back. False when one failed or they never settled.
+   */
+  private migrateUntilSettled(): boolean {
+    for (let pass = 0; pass < 3; pass += 1) {
+      const before = this.pragmaNumber("schema_version");
+      if (!this.runMigrations()) return false;
+      if (this.pragmaNumber("schema_version") === before) return true;
+    }
+    return false;
   }
 
   /** Outcome of the startup terminal-buffer migration, for the bootstrap logger. */
@@ -348,7 +409,9 @@ export class DatabaseService {
     });
   }
 
-  private runMigrations(): void {
+  /** Every migration, each a no-op once applied. Returns whether all of them succeeded. Raise DATABASE_SCHEMA_VERSION with any change. */
+  private runMigrations(): boolean {
+    let succeeded = true;
     ensureApprovalsSchema(this.db);
     ensureTodosSchema(this.db);
     ensureFileVersionsSchema(this.db);
@@ -630,7 +693,7 @@ export class DatabaseService {
       // Add permission_mode column to sessions table
       this.db
         .prepare(
-          "ALTER TABLE sessions ADD COLUMN permission_mode TEXT DEFAULT 'ignore' CHECK(permission_mode IN ('approve', 'ignore'))",
+          "ALTER TABLE sessions ADD COLUMN permission_mode TEXT CHECK(permission_mode IN ('approve', 'ignore', 'auto'))",
         )
         .run();
     }
@@ -787,10 +850,27 @@ export class DatabaseService {
     if (!hasDefaultPermissionModeColumn) {
       this.db
         .prepare(
-          "ALTER TABLE projects ADD COLUMN default_permission_mode TEXT DEFAULT 'ignore' CHECK(default_permission_mode IN ('approve', 'ignore'))",
+          "ALTER TABLE projects ADD COLUMN default_permission_mode TEXT CHECK(default_permission_mode IN ('approve', 'ignore', 'auto'))",
         )
         .run();
     }
+
+    // Older schemas constrained both columns to approve/ignore and wrote ignore
+    // even when no choice was made. NULL follows the next default at launch.
+    this.db.transaction(() => {
+      for (const [table, column] of [['projects', 'default_permission_mode'], ['sessions', 'permission_mode']]) {
+        const legacy = this.db.prepare(
+          "SELECT 1 FROM pragma_table_info(?) WHERE name = ? AND dflt_value IS NOT NULL",
+        ).get(table, column);
+        if (!legacy) continue;
+        this.db.exec(`
+          ALTER TABLE ${table} RENAME COLUMN ${column} TO old_permission_mode;
+          ALTER TABLE ${table} ADD COLUMN ${column} TEXT CHECK(${column} IN ('approve', 'ignore', 'auto'));
+          UPDATE ${table} SET ${column} = 'approve' WHERE old_permission_mode = 'approve';
+          ALTER TABLE ${table} DROP COLUMN old_permission_mode;
+        `);
+      }
+    })();
 
     // Add open_ide_command column to projects table if it doesn't exist
     const hasOpenIdeCommandColumn = projectsTableInfo.some(
@@ -1033,7 +1113,7 @@ export class DatabaseService {
             archived BOOLEAN DEFAULT 0,
             last_viewed_at DATETIME,
             project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
-            permission_mode TEXT DEFAULT 'ignore' CHECK(permission_mode IN ('approve', 'ignore')),
+            permission_mode TEXT CHECK(permission_mode IN ('approve', 'ignore', 'auto')),
             run_started_at DATETIME,
             is_main_repo BOOLEAN DEFAULT 0,
             display_order INTEGER
@@ -1084,6 +1164,7 @@ export class DatabaseService {
           "[Database] Timestamp normalization migration completed successfully",
         );
       } catch (error) {
+        succeeded = false;
         console.error("[Database] Failed to normalize timestamps:", error);
         // Don't throw - allow app to continue with TEXT fields
       }
@@ -1334,7 +1415,7 @@ export class DatabaseService {
             archived BOOLEAN DEFAULT 0,
             last_viewed_at DATETIME,
             project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
-            permission_mode TEXT DEFAULT 'ignore' CHECK(permission_mode IN ('approve', 'ignore')),
+            permission_mode TEXT CHECK(permission_mode IN ('approve', 'ignore', 'auto')),
             run_started_at DATETIME,
             is_main_repo BOOLEAN DEFAULT 0,
             display_order INTEGER,
@@ -1695,6 +1776,10 @@ export class DatabaseService {
       (col: SqliteTableInfo) => col.name === "worktree_folder",
     );
 
+    if (!projectsTableInfoWorktree.some(col => col.name === "extra_directories")) {
+      this.db.prepare("ALTER TABLE projects ADD COLUMN extra_directories TEXT").run();
+    }
+
     if (!hasWorktreeFolderColumn) {
       this.db
         .prepare("ALTER TABLE projects ADD COLUMN worktree_folder TEXT")
@@ -1820,6 +1905,7 @@ export class DatabaseService {
           .run();
         console.log("[Database] Added commit_mode column to sessions table");
       } catch (error) {
+        succeeded = false;
         console.error("[Database] Error adding commit_mode column:", error);
       }
     }
@@ -1833,6 +1919,7 @@ export class DatabaseService {
           "[Database] Added commit_mode_settings column to sessions table",
         );
       } catch (error) {
+        succeeded = false;
         console.error(
           "[Database] Error adding commit_mode_settings column:",
           error,
@@ -2176,6 +2263,7 @@ export class DatabaseService {
           .run();
         console.log("[Database] Completed Claude panels migration 004");
       } catch (error) {
+        succeeded = false;
         console.error(
           "[Database] Failed to run Claude panels migration:",
           error,
@@ -2254,6 +2342,7 @@ export class DatabaseService {
           .run();
         console.log("[Database] Completed diff panels migration 005");
       } catch (error) {
+        succeeded = false;
         console.error("[Database] Failed to run diff panels migration:", error);
         // Don't throw - allow app to continue
       }
@@ -2346,6 +2435,7 @@ export class DatabaseService {
           "[Database] Completed unified panel settings migration 006",
         );
       } catch (error) {
+        succeeded = false;
         console.error(
           "[Database] Failed to run unified panel settings migration:",
           error,
@@ -2527,6 +2617,7 @@ export class DatabaseService {
           );
         }
       } catch (error) {
+        succeeded = false;
         console.error(
           "[Database] Failed to fix folder/session ordering:",
           error,
@@ -2609,6 +2700,16 @@ export class DatabaseService {
     this.db.prepare(
       "CREATE INDEX IF NOT EXISTS idx_sessions_worktree_ownership ON sessions(worktree_ownership, project_id)",
     ).run();
+
+    this.db.exec("CREATE INDEX IF NOT EXISTS idx_prompt_markers_session_time ON prompt_markers(session_id, timestamp, id)");
+    // Migration 004 adds panel_id to these tables, so they lack it while that migration keeps failing.
+    if (succeeded) {
+      this.db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_session_outputs_panel_time ON session_outputs(panel_id, timestamp, id);
+        CREATE INDEX IF NOT EXISTS idx_prompt_markers_panel_time ON prompt_markers(panel_id, timestamp, id);
+      `);
+    }
+    return succeeded;
   }
 
   // Project operations
@@ -2618,7 +2719,7 @@ export class DatabaseService {
     systemPrompt?: string,
     runScript?: string,
     buildScript?: string,
-    defaultPermissionMode?: "approve" | "ignore",
+    defaultPermissionMode?: PermissionMode,
     openIdeCommand?: string,
     wslEnabled?: boolean,
     wslDistribution?: string | null,
@@ -2649,7 +2750,7 @@ export class DatabaseService {
         systemPrompt || null,
         runScript || null,
         buildScript || null,
-        defaultPermissionMode || "ignore",
+        defaultPermissionMode ?? null,
         openIdeCommand || null,
         displayOrder,
         wslEnabled ? 1 : 0,
@@ -2666,33 +2767,28 @@ export class DatabaseService {
 
   getProject(id: number): Project | undefined {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    return this.db.prepare("SELECT * FROM projects WHERE id = ?").get(id) as
-      | Project
-      | undefined;
+    const row = this.fixed("SELECT * FROM projects WHERE id = ?").get(id) as ProjectRow | undefined;
+    return row && projectFromRow(row);
   }
 
   getProjectByPath(path: string): Project | undefined {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    return this.db
-      .prepare("SELECT * FROM projects WHERE path = ?")
-      .get(path) as Project | undefined;
+    const row = this.db.prepare("SELECT * FROM projects WHERE path = ?").get(path) as ProjectRow | undefined;
+    return row && projectFromRow(row);
   }
 
   getActiveProject(): Project | undefined {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
     const project = this.db
       .prepare("SELECT * FROM projects WHERE active = 1 LIMIT 1")
-      .get() as Project | undefined;
-    return project;
+      .get() as ProjectRow | undefined;
+    return project && projectFromRow(project);
   }
 
   getAllProjects(): Project[] {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    return this.db
-      .prepare(
-        "SELECT * FROM projects ORDER BY display_order ASC, created_at ASC",
-      )
-      .all() as Project[];
+    const rows = this.db.prepare("SELECT * FROM projects ORDER BY display_order ASC, created_at ASC").all() as ProjectRow[];
+    return rows.map(projectFromRow);
   }
 
   updateProject(
@@ -2735,6 +2831,10 @@ export class DatabaseService {
     if (updates.open_ide_command !== undefined) {
       fields.push("open_ide_command = ?");
       values.push(updates.open_ide_command);
+    }
+    if (updates.extra_directories !== undefined) {
+      fields.push("extra_directories = ?");
+      values.push(updates.extra_directories.length ? JSON.stringify(updates.extra_directories) : null);
     }
     if (updates.worktree_folder !== undefined) {
       fields.push("worktree_folder = ?");
@@ -3234,7 +3334,7 @@ export class DatabaseService {
           data.worktree_path,
           data.project_id ?? null,
           data.folder_id || null,
-          data.permission_mode || "ignore",
+          data.permission_mode ?? null,
           data.is_main_repo ? 1 : 0,
           data.worktree_ownership ?? "pane",
           displayOrder,
@@ -3260,10 +3360,24 @@ export class DatabaseService {
 
   getSession(id: string): Session | undefined {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    const session = this.db
-      .prepare("SELECT * FROM sessions WHERE id = ?")
-      .get(id) as Session | undefined;
-    return session;
+    return this.fixed("SELECT * FROM sessions WHERE id = ?").get(id) as Session | undefined;
+  }
+
+  getPermissionMode(sessionId: string): PermissionMode | undefined {
+    const mode = this.fixed(`
+      SELECT COALESCE(s.permission_mode, p.default_permission_mode)
+      FROM sessions s LEFT JOIN projects p ON p.id = s.project_id WHERE s.id = ?
+    `).pluck().get(sessionId);
+    return mode === 'auto' || mode === 'approve' || mode === 'ignore' ? mode : undefined;
+  }
+
+  /** Include hidden and archived Panes whose cleanup may still be pending. */
+  managedWorktreePaths(): Array<{ folder: string; distro: string }> {
+    return decodeBoundary(this.db.prepare(`
+      SELECT DISTINCT s.worktree_path AS folder, CASE WHEN p.wsl_enabled THEN COALESCE(p.wsl_distribution, '') ELSE '' END AS distro
+      FROM sessions s JOIN projects p ON p.id = s.project_id
+      WHERE s.worktree_ownership = 'pane' AND s.is_main_repo = 0 AND s.worktree_name != ''
+    `).all(), boundary.array(boundary.object({ folder: boundary.string, distro: boundary.string })));
   }
 
   getSessionByWorktreePath(worktreePath: string): Session | undefined {
@@ -3408,6 +3522,16 @@ export class DatabaseService {
       )
       .all(...excludeProjectIds, limit) as Array<{ id: string }>;
     return rows.map(row => row.id);
+  }
+
+  /** Existing repository views for sidebar links and their initial agent statuses. */
+  getVisibleMainSessionIds(): Map<number, string> {
+    // SAFETY: The query selects only session IDs with a project.
+    const rows = this.db.prepare(
+      `SELECT project_id, id FROM sessions WHERE is_main_repo = 1 AND project_id IS NOT NULL
+       AND (archived = 0 OR archived IS NULL) AND (is_hidden = 0 OR is_hidden IS NULL)`,
+    ).all() as Array<{ project_id: number; id: string }>;
+    return new Map(rows.map(row => [row.project_id, row.id]));
   }
 
   getMainRepoSession(projectId: number): Session | undefined {
@@ -4589,19 +4713,21 @@ export class DatabaseService {
 
   // Journey timing operations: each journey keeps its most recent samples only.
   recordJourneyTiming(journey: Journey, durationMs: number): void {
-    this.db
-      .prepare("INSERT INTO journey_timings (journey, duration_ms) VALUES (?, ?)")
-      .run(journey, Math.round(durationMs));
-    this.db
-      .prepare(
-        `
-      DELETE FROM journey_timings
-      WHERE journey = ? AND id <= (
-        SELECT id FROM journey_timings WHERE journey = ? ORDER BY id DESC LIMIT 1 OFFSET ?
-      )
-    `,
-      )
-      .run(journey, journey, JOURNEY_TIMING_SAMPLES);
+    this.transaction(() => {
+      this.db
+        .prepare("INSERT INTO journey_timings (journey, duration_ms) VALUES (?, ?)")
+        .run(journey, Math.round(durationMs));
+      this.db
+        .prepare(
+          `
+        DELETE FROM journey_timings
+        WHERE journey = ? AND id <= (
+          SELECT id FROM journey_timings WHERE journey = ? ORDER BY id DESC LIMIT 1 OFFSET ?
+        )
+      `,
+        )
+        .run(journey, journey, JOURNEY_TIMING_SAMPLES);
+    });
   }
 
   getJourneyTimingSummary(): JourneyTimingSummary[] {
@@ -4925,23 +5051,18 @@ export class DatabaseService {
 
   getPanel(panelId: string): ToolPanel | null {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    const row = this.db
-      .prepare("SELECT * FROM tool_panels WHERE id = ?")
-      .get(panelId) as ToolPanelRow | undefined;
+    const row = this.fixed("SELECT * FROM tool_panels WHERE id = ?").get(panelId) as ToolPanelRow | undefined;
 
     if (!row) return null;
 
-    // Check if this panel is the active one for its session
-    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    const activePanel = this.db
-      .prepare("SELECT active_panel_id FROM sessions WHERE id = ?")
-      .get(row.session_id) as { active_panel_id: string | null } | undefined;
-    const isActive = activePanel?.active_panel_id === panelId;
+    return this.panelFromRow(row, this.getActivePanelId(row.session_id));
+  }
 
+  private panelFromRow(row: ToolPanelRow, activePanelId: string | null): ToolPanel {
     // SAFETY: Panel state JSON is written from ToolPanelState by createPanel/updatePanel.
     const state = parsePanelJson<ToolPanelState>(row.state, { isActive: false, hasBeenViewed: false, customState: {} });
     // Update isActive based on whether this panel is the active one
-    state.isActive = isActive;
+    state.isActive = row.id === activePanelId;
 
     // SAFETY: Panel metadata JSON is written from ToolPanelMetadata by createPanel/updatePanel.
     return {
@@ -4962,29 +5083,52 @@ export class DatabaseService {
   // Panel rows never carry terminal bytes (see panel_buffers), so one query
   // serves both startup summaries and full restoration reads.
   /**
-   * Each terminal tab's pause mark (its JSON, or null when running), read with one indexed query
-   * instead of parsing every tab's state. One Pane when `sessionId` is given, else every Pane.
+   * The pause mark of each terminal tab in the given Panes (its JSON, or null when running), read
+   * with one indexed query instead of parsing every tab's state.
    */
-  getTerminalPauseMarks(sessionId?: string): Array<{ session_id: string; paused: string | null }> {
+  getTerminalPauseMarks(sessionIds: readonly string[]): Array<{ session_id: string; paused: string | null }> {
+    if (sessionIds.length === 0) return [];
     // json_valid keeps one tab with unreadable state from failing every Pane read.
     const columns = "SELECT session_id, CASE WHEN json_valid(state) THEN json_extract(state, '$.customState.paused') END AS paused";
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    return (sessionId === undefined
-      ? this.db.prepare(`${columns} FROM tool_panels WHERE type = 'terminal'`).all()
-      // `+type` keeps the planner off the type index, which would read every terminal tab ever created.
-      : this.db.prepare(`${columns} FROM tool_panels WHERE session_id = ? AND +type = 'terminal'`).all(sessionId)) as Array<{ session_id: string; paused: string | null }>;
+    // `+type` keeps the planner off the type index, which would read every terminal tab ever created.
+    return (sessionIds.length === 1
+      // Looking one id up directly is cheaper than going through json_each.
+      ? this.fixed(`${columns} FROM tool_panels WHERE session_id = ? AND +type = 'terminal'`).all(sessionIds[0])
+      : this.fixed(`${columns} FROM tool_panels WHERE session_id IN (SELECT value FROM json_each(?)) AND +type = 'terminal'`).all(JSON.stringify(sessionIds))) as Array<{ session_id: string; paused: string | null }>;
   }
 
-  /** A Pane's tabs as ids and types only, for hot reads that need nothing else (the Session row's activity). */
-  getPanelTypesForSession(sessionId: string): Array<{ id: string; type: string }> {
+  /** These tabs' types and Panes, for hot reads that need nothing else (the Session row's activity). */
+  getPanelTypes(panelIds: readonly string[]): PanelTypeRow[] {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    return this.db.prepare("SELECT id, type FROM tool_panels WHERE session_id = ?").all(sessionId) as Array<{ id: string; type: string }>;
+    return this.fixed("SELECT id, type, session_id FROM tool_panels WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(panelIds)) as PanelTypeRow[];
+  }
+
+  /** Every tab of these Panes, as `getPanelTypes`, in the order they were added. */
+  getPanelTypesForSessions(sessionIds: readonly string[]): PanelTypeRow[] {
+    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
+    return this.fixed("SELECT id, type, session_id FROM tool_panels WHERE session_id IN (SELECT value FROM json_each(?)) ORDER BY rowid").all(JSON.stringify(sessionIds)) as PanelTypeRow[];
+  }
+
+  /** What a list of Sessions reads of each of these Panes, in one query. A Pane that is gone has no row. */
+  getPaneStates(sessionIds: readonly string[]): Array<{ id: string; archived: number | null; last_viewed_at: string | null; worktree_path: string }> {
+    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
+    return this.fixed("SELECT id, archived, last_viewed_at, worktree_path FROM sessions WHERE id IN (SELECT value FROM json_each(?))")
+      .all(JSON.stringify(sessionIds)) as Array<{ id: string; archived: number | null; last_viewed_at: string | null; worktree_path: string }>;
+  }
+
+  /** `getPanel` for many tabs, in one query. */
+  getPanelsById(panelIds: readonly string[]): ToolPanel[] {
+    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
+    const rows = this.fixed(`SELECT tp.*, s.active_panel_id FROM tool_panels tp LEFT JOIN sessions s ON s.id = tp.session_id
+      WHERE tp.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(panelIds)) as Array<ToolPanelRow & { active_panel_id: string | null }>;
+    return rows.map(row => this.panelFromRow(row, row.active_panel_id));
   }
 
   /** Whether a Pane is archived, or undefined when there is no such Pane. */
   isSessionArchived(id: string): boolean | undefined {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    const row = this.db.prepare("SELECT archived FROM sessions WHERE id = ?").get(id) as { archived: number | null } | undefined;
+    const row = this.fixed("SELECT archived FROM sessions WHERE id = ?").get(id) as { archived: number | null } | undefined;
     return row === undefined ? undefined : Boolean(row.archived);
   }
 
@@ -4994,34 +5138,9 @@ export class DatabaseService {
       .prepare("SELECT * FROM tool_panels WHERE session_id = ? ORDER BY created_at")
       .all(sessionId) as ToolPanelRow[];
 
-    // Get the active panel ID for this session
-    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    const activePanel = this.db
-      .prepare("SELECT active_panel_id FROM sessions WHERE id = ?")
-      .get(sessionId) as { active_panel_id: string | null } | undefined;
-    const activePanelId = activePanel?.active_panel_id;
+    const activePanelId = this.getActivePanelId(sessionId);
 
-    return rows.map((row) => {
-      // SAFETY: Panel state JSON is written from ToolPanelState by createPanel/updatePanel.
-      const state = parsePanelJson<ToolPanelState>(row.state, { isActive: false, hasBeenViewed: false, customState: {} });
-      // Update isActive based on whether this panel is the active one
-      state.isActive = row.id === activePanelId;
-
-      // SAFETY: Panel metadata JSON is written from ToolPanelMetadata by createPanel/updatePanel.
-      return {
-        id: row.id,
-        sessionId: row.session_id,
-        // SAFETY: The panel type column is constrained to values written from ToolPanelType.
-        type: row.type as ToolPanelType,
-        title: row.title,
-        state,
-        metadata: parsePanelJson<ToolPanelMetadata>(row.metadata, {
-          createdAt: row.created_at,
-          lastActiveAt: row.created_at,
-          position: 0,
-        }),
-      };
-    });
+    return rows.map(row => this.panelFromRow(row, activePanelId));
   }
 
   // Only these panel types need restart cleanup. Terminal history stays on disk
@@ -5029,8 +5148,26 @@ export class DatabaseService {
   getPanelsForStartup(): ToolPanel[] {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
     const rows = this.db
-      .prepare("SELECT * FROM tool_panels WHERE type IN ('logs', 'browser') ORDER BY created_at")
-      .all() as ToolPanelRow[];
+      .prepare(`SELECT tp.*, s.active_panel_id FROM tool_panels tp
+        LEFT JOIN sessions s ON s.id = tp.session_id
+        WHERE tp.type IN ('logs', 'browser') ORDER BY tp.created_at`)
+      .all() as Array<ToolPanelRow & { active_panel_id: string | null }>;
+
+    return rows.map(row => this.panelFromRow(row, row.active_panel_id));
+  }
+
+  getActivePanels(type?: ToolPanelType): ToolPanel[] {
+    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
+    const rows = this.db
+      .prepare(
+        `
+      SELECT tp.* FROM tool_panels tp
+      JOIN sessions s ON tp.session_id = s.id
+      WHERE (s.archived = 0 OR s.archived IS NULL) ${type ? "AND tp.type = ?" : ""}
+      ORDER BY tp.created_at
+    `,
+      )
+      .all(...(type ? [type] : [])) as ToolPanelRow[];
 
     // SAFETY: Panel state and metadata JSON are written by the matching typed panel serializers.
     return rows.map((row) => ({
@@ -5048,33 +5185,11 @@ export class DatabaseService {
     }));
   }
 
-  getActivePanels(): ToolPanel[] {
-    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
-    const rows = this.db
-      .prepare(
-        `
-      SELECT tp.* FROM tool_panels tp
-      JOIN sessions s ON tp.session_id = s.id
-      WHERE s.archived = 0 OR s.archived IS NULL
-      ORDER BY tp.created_at
-    `,
-      )
-      .all() as ToolPanelRow[];
-
-    // SAFETY: Panel state and metadata JSON are written by the matching typed panel serializers.
-    return rows.map((row) => ({
-      id: row.id,
-      sessionId: row.session_id,
-      // SAFETY: The panel type column is constrained to values written from ToolPanelType.
-      type: row.type as ToolPanelType,
-      title: row.title,
-      state: parsePanelJson<ToolPanelState>(row.state, { isActive: false }),
-      metadata: parsePanelJson<ToolPanelMetadata>(row.metadata, {
-        createdAt: row.created_at,
-        lastActiveAt: row.created_at,
-        position: 0,
-      }),
-    }));
+  getActivePanelId(sessionId: string): string | null {
+    // SAFETY: The query returns the nullable session pointer or no row.
+    const row = this.fixed("SELECT active_panel_id FROM sessions WHERE id = ?")
+      .get(sessionId) as { active_panel_id: string | null } | undefined;
+    return row?.active_panel_id ?? null;
   }
 
   setActivePanel(sessionId: string, panelId: string | null): void {

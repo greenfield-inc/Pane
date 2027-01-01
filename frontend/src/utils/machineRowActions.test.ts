@@ -36,6 +36,13 @@ afterEach(() => {
 });
 
 describe('openOnMachine (T-128)', () => {
+  it('drops a cancelled Session landing without opening an error over the workspace', async () => {
+    const { openOnMachine, landOn, shownError } = await setup(async () => ({ ok: false, cancelled: true, error: 'Cancelled' }));
+    expect(await openOnMachine('build', { kind: 'session', id: 'release', name: 'Release' })).toEqual({ kind: 'failed', reason: 'Cancelled' });
+    expect(landOn).toHaveBeenLastCalledWith(undefined);
+    expect(shownError()).toBeNull();
+  });
+
   it('asks the switch to land on the pressed Session', async () => {
     const { openOnMachine, landOn } = await setup(async () => ({ ok: true }));
 

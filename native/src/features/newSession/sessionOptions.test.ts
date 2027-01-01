@@ -18,6 +18,12 @@ const blocked = (made: ReturnType<typeof options>, has: { hasImages?: boolean; h
 });
 
 describe('New Session on the phone', () => {
+  it('says that a Session in a terminal takes no files', () => {
+    const made = options({}, { toKey: 'other:cursor', launchCommand: 'my-agent', hasMessage: true });
+    const reason = createBlockedReason({ machineUnavailable: undefined, readingImages: false, hasImages: true, attachments: 'files', hasText: false, to: made.to, launch: made.launch, target: made.target });
+    expect(reason).toMatch(/can't take files: .* which takes no files\. Pick an agent/);
+  });
+
   it('lists that computer\'s agents and profiles, starting with its default agent', () => {
     expect(options().choices.map(choice => choice.key)).toEqual(['agent:claude', 'agent:codex', 'profile:acme/writer', 'other:cursor']);
     expect(options().to?.key).toBe('agent:codex');

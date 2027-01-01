@@ -200,7 +200,13 @@ async function afterPack(context) {
   // Chat tabs run the bundled ACP adapters; a build that cannot start them fails here.
   await verifyChatAdapters(context.appOutDir, context.electronPlatformName, Arch[context.arch]);
 
-  if (context.electronPlatformName === 'win32') verifyWindowsBundledConpty(context.appOutDir, Arch[context.arch]);
+  if (context.electronPlatformName === 'win32') {
+    const arch = Arch[context.arch];
+    verifyWindowsBundledConpty(context.appOutDir, arch);
+    const binding = path.join(context.appOutDir, 'resources', 'app.asar.unpacked', 'node_modules',
+      '@koromix', `koffi-win32-${arch}`, `win32_${arch}`, 'koffi.node');
+    if (!fs.existsSync(binding)) throw new Error(`Missing Windows ${arch} job object binding at ${binding}`);
+  }
   if (context.electronPlatformName !== 'linux') return;
   verifyLinuxSqliteArchitecture(context.appOutDir, context.arch);
   if (Arch[context.arch] === 'x64') verifyLinuxX64Baseline(context.appOutDir);

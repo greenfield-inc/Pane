@@ -181,12 +181,14 @@ export function useSessionNavigationHotkeys({
   // so we re-register when session names/projects change.
   const sessionLabelKey = visibleSessions.slice(0, 9).map(s => `${s.name}:${s.projectId}`).join('|');
 
+  useEffect(() => () => {
+    for (let i = 1; i <= 9; i++) unregister(`switch-session-${i}`);
+  }, [unregister]);
+
   useEffect(() => {
-    const ids: SwitchSessionId[] = [];
     for (let i = 1; i <= 9; i++) {
       // SAFETY: the loop is bounded to the catalog's 1..9 Pane slots.
       const id = `switch-session-${i}` as SwitchSessionId;
-      ids.push(id);
       const session = visibleSessionsRef.current[i - 1];
       let label = `Switch to pane ${i}`;
       if (session) {
@@ -213,7 +215,6 @@ export function useSessionNavigationHotkeys({
         },
       });
     }
-    return () => ids.forEach(id => unregister(id));
   }, [
     navigateToSessionsRef,
     projectByIdRef,
@@ -221,7 +222,6 @@ export function useSessionNavigationHotkeys({
     sessionLabelKey,
     setActiveSessionRef,
     setSidebarNavigationScopeRef,
-    unregister,
     visibleSessionsRef,
   ]);
 }

@@ -106,7 +106,7 @@ async function openFilesTab(page: import('@playwright/test').Page, failing: stri
       if (channel === 'file:list') {
         // SAFETY: The public file:list IPC contract supplies a directory path.
         const { path } = args[0] as { path: string };
-        const files = (folders.get(path) ?? []).map(name => ({ name, path: path ? `${path}/${name}` : name, isDirectory: false }));
+        const files = (folders.get(path) ?? []).map(name => ({ name, path: path ? `${path}/${name}` : name, isDirectory: name === 'brand' }));
         return { success: true, files: path === '' ? [{ name: 'assets', path: 'assets', isDirectory: true }, ...files] : files };
       }
       if (channel === 'file:copy' || channel === 'file:move') {
@@ -119,6 +119,18 @@ async function openFilesTab(page: import('@playwright/test').Page, failing: stri
         if (channel === 'file:move') folders.set('', (folders.get('') ?? []).filter(existing => existing !== name));
         return { success: true };
       }
+      if (channel === 'file:search') {
+        // SAFETY: file:search takes a pattern and returns worktree-relative paths.
+        const { pattern } = args[0] as { pattern: string };
+        if (pattern === 'brand') {
+          folders.set('assets', ['brand']);
+          folders.set('assets/brand', ['logo.svg']);
+          return { success: true, files: [{ name: 'brand', path: 'assets/brand', isDirectory: true }] };
+        }
+        const paths = ['src/ProjectA.API/appsettings.json', 'src/ProjectB.API/appsettings.Development.json'];
+        const files = paths.map(path => ({ path, name: path.split('/').pop(), isDirectory: false }));
+        return { success: true, files: pattern === 'missing' ? [] : files };
+      }
       return invoke(channel, ...args);
     };
   }, failing);
@@ -126,6 +138,38 @@ async function openFilesTab(page: import('@playwright/test').Page, failing: stri
   await page.getByRole('button', { name: 'Tree paste', exact: true }).click();
   await expect(page.getByRole('treeitem', { name: 'notes.md', exact: true })).toBeVisible();
 }
+
+test('search opens a nested file from the keyboard without browsing its parent folders', async ({ page }, testInfo) => {
+  await openFilesTab(page);
+  await page.getByTitle(/^Search files/).click();
+  const input = page.getByRole('textbox', { name: 'Search files' });
+  await input.fill('missing');
+  await expect(page.getByText('No matching files')).toBeVisible();
+  await input.press('Escape');
+  await expect(page.getByRole('treeitem', { name: 'notes.md' })).toBeVisible();
+  await input.fill('api appset');
+  const first = page.getByRole('button', { name: 'src/ProjectA.API/appsettings.json' });
+  await expect(first.locator('mark')).toHaveText(['appset', 'API']);
+  await input.press('ArrowDown');
+  await page.locator('.pane-explorer-tree').screenshot({ path: testInfo.outputPath('sidebar-search.png') });
+  await input.press('Enter');
+  await expect(page.getByRole('tab', { name: 'appsettings.Development.json' })).toBeVisible();
+});
+
+test('a new folder found by search can be opened even when its parent was already loaded', async ({ page }) => {
+  await openFilesTab(page);
+  const assets = page.getByRole('treeitem', { name: 'assets', exact: true });
+  await assets.click();
+  await assets.press('ControlOrMeta+f');
+  await page.getByRole('textbox', { name: 'Search files' }).fill('brand');
+  const result = page.getByRole('button', { name: 'assets/brand' });
+  const dialogs: string[] = [];
+  page.on('dialog', dialog => { dialogs.push(dialog.message()); void dialog.dismiss(); });
+  await result.press('Delete');
+  expect(dialogs).toEqual([]);
+  await result.click();
+  await expect(page.getByRole('treeitem', { name: 'logo.svg' })).toBeVisible();
+});
 
 test('pasting with a folder selected pastes into that folder', async ({ page }) => {
   await openFilesTab(page);

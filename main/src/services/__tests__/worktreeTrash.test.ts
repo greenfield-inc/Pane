@@ -375,7 +375,7 @@ describe('classifyWorktree', () => {
     await expect(classifyWorktree(worktree, repo, runner)).resolves.toMatchObject({ kind: 'linked' });
     await expect(classifyWorktree(repo, repo, runner)).resolves.toEqual({ kind: 'main' });
     await expect(classifyWorktree(other.worktree, repo, runner)).resolves.toEqual({ kind: 'foreign' });
-    await expect(classifyWorktree(join(repo, 'missing'), repo, runner)).resolves.toEqual({ kind: 'unknown' });
+    await expect(classifyWorktree(join(repo, 'missing'), repo, runner)).resolves.toMatchObject({ kind: 'unknown', cause: expect.any(Error) });
   });
 });
 

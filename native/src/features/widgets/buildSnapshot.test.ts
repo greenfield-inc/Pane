@@ -352,7 +352,7 @@ describe('the Live Activity\'s part of the snapshot', () => {
   it('marks an Approve/Deny approval on a reachable computer as answerable, with its version and small text', () => {
     const [question] = build({ computers: [withNotify(approve({ version: 3 }))] }).waiting;
     expect(question).toMatchObject({ answerable: true, revision: 3, headline: 'Run migration 0042 on the staging…', subhead: 'It adds a column.' });
-    // The watch is sent the buttons but not `revision`, so each button's value names the version.
+    // Each button carries the revision of the question it answers.
     expect(question?.quick.map(answer => answer.value)).toEqual(['deny::v3', 'approve::v3']);
     expect(question?.options.map(answer => answer.value)).toEqual(['approve::v3', 'deny::v3']);
     expect([...(question?.headline ?? '')].length).toBeLessThanOrEqual(40);

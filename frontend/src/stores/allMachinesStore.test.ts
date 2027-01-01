@@ -41,6 +41,12 @@ afterEach(() => {
 });
 
 describe('All machines feed', () => {
+  it('leaves an offline notice when its computer is forgotten', () => {
+    useAllMachinesStore.setState({ offlineNotice: { machineId: 'build', title: 'Compiler', question: null } });
+    emit({ type: 'machines', machines: machines.filter(machine => machine.id !== 'build') });
+    expect(useAllMachinesStore.getState().offlineNotice).toBeNull();
+  });
+
   it('re-reads only the machine an event came from, once per burst', async () => {
     emit({ type: 'event', machineId: 'build', channel: 'session:updated', args: [] });
     emit({ type: 'event', machineId: 'build', channel: 'panel:agentStatus', args: [] });

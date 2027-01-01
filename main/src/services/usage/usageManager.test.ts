@@ -135,6 +135,29 @@ afterEach(async () => {
 });
 
 describe('usage polling', () => {
+  it('counts a Pane archived between scans on the next cost request without counting it twice', async () => {
+    vi.spyOn(databaseService, 'getDb').mockReturnValue(db);
+    db.exec(`CREATE TABLE sessions (
+      id TEXT PRIMARY KEY, name TEXT, worktree_path TEXT, project_id INTEGER,
+      archived INTEGER, created_at TEXT, updated_at TEXT
+    )`);
+    await manager.rescan();
+    const start = Date.now() + 1000;
+    vi.setSystemTime(start + 3000);
+    const file = join(home, '.claude', 'projects', 'project', 'session.jsonl');
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify({
+      type: 'assistant', timestamp: new Date(start + 1000).toISOString(), cwd: '/work/finished',
+      message: { id: 'm1', model: 'claude-sonnet-4', usage: { input_tokens: 10, output_tokens: 2 } },
+    }) + '\n');
+    db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?, 1, ?, ?)').run(
+      'finished', 'Finished', '/work/finished', 1, new Date(start).toISOString(), new Date(start + 2000).toISOString(),
+    );
+    const costs = await manager.getPaneCosts();
+    expect(costs.byPane.panes).toMatchObject([{ paneId: 'finished', archived: true, totalTokens: 12 }]);
+    expect((await manager.getPaneCosts()).totals.totalTokens).toBe(12);
+  });
+
   it('indexes every layout at startup and discovers appends, new directories and files on the four-hour tick', async () => {
     const layouts: Array<[string, UsageProvider]> = [
       ['.claude/projects/project/session.jsonl', 'claude'],

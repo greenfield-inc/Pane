@@ -1,7 +1,7 @@
 import type { IpcMain } from 'electron';
 import fs from 'fs/promises';
 import path from 'path';
-import { teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
+import { isProgrammaticPaneCommand, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import { teammateSecretRefusal } from '../../../shared/types/paneSecrets';
 import type { AppServices } from './types';
 import type { ChatAgent, ChatPanelState, ChatTabAnswer, ChatTabCreate, ChatTabFile, ChatTabHistoryRead } from '../../../shared/types/chatTab';
@@ -34,6 +34,7 @@ import { getAppDirectory } from '../utils/appDirectory';
 import { canReadClaudeTranscripts, findClaudeSessionTranscript } from '../services/claudeSessionTranscript';
 import type { TerminalPanelState } from '../../../shared/types/panels';
 import { paneScratchDirectory } from '../services/paneScratch';
+import { availableDirectories, type AvailableDirectories } from '../services/projectDirectories';
 import { contains, existingFiles, fileSearch, leavesFolder } from '../services/fileSearch';
 import { decodeChatPanelState } from '../services/chatTabs/state';
 import { isOrchestrationInternalSessionId } from '../../../shared/types/orchestrationSession';
@@ -145,16 +146,28 @@ export function registerChatTabHandlers(ipcMain: IpcMain, services: AppServices,
   // `{ withStatus: true }` (T-116 D-19): `{ messages, unavailable }`, saying when earlier messages exist but
   // can't be read until the chat runs. Without it, the bare list, as older desktops expect.
   registry.register('chat-tab:history', (id: string, before: number, limit: number, options?: PaneCommandValue) => historyAnswer(manager, panelId(id), before, limit, options));
-  registry.register('chat-tab:send', (id: string, request: PaneCommandValue) => manager.send(panelId(id), decodeBoundary(request, sendSchema)));
+  function inputPanel(id: string): string {
+    const panel = panelId(id);
+    if (isProgrammaticPaneCommand() && manager.isRunning(panel) && manager.view(panel, 0, false).permissions.length) {
+      throw new PaneError('ERR_PANEL_PERMISSION_REQUIRED', 'This prompt requires human approval.', 'Ask the person to answer in Approvals or the chat tab.');
+    }
+    return panel;
+  }
+
+  registry.register('chat-tab:send', (id: string, request: PaneCommandValue) => manager.send(inputPanel(id), decodeBoundary(request, sendSchema)));
   registry.register('chat-tab:receipt', (id: string, operationId: string) => manager.receipt(panelId(id), decodeBoundary(operationId, boundary.nonEmptyString)) ?? null);
   registry.register('chat-tab:unqueue', (id: string, operationId: string) => { manager.unqueue(panelId(id), decodeBoundary(operationId, boundary.nonEmptyString)); return undefined; });
-  registry.register('chat-tab:send-now', (id: string, operationId: string) => { manager.sendNow(panelId(id), decodeBoundary(operationId, boundary.nonEmptyString)); return undefined; });
+  registry.register('chat-tab:send-now', (id: string, operationId: string) => { manager.sendNow(inputPanel(id), decodeBoundary(operationId, boundary.nonEmptyString)); return undefined; });
   registry.register('chat-tab:edit-queued', (id: string, operationId: string, text: string) => { manager.editQueued(panelId(id), decodeBoundary(operationId, boundary.nonEmptyString), decodeBoundary(text, boundary.string)); return undefined; });
   registry.register('chat-tab:clear', async (id: string) => { await manager.clear(panelId(id)); });
   registry.register('chat-tab:stop-task', async (id: string, taskId: string) => { await manager.stopTask(panelId(id), decodeBoundary(taskId, boundary.nonEmptyString)); });
-  registry.register('chat-tab:configure', async (id: string, configId: string, chosen: string) => { await manager.configure(panelId(id), decodeBoundary(configId, boundary.nonEmptyString), decodeBoundary(chosen, boundary.string)); });
-  registry.register('chat-tab:cancel', async (id: string) => { await manager.cancel(panelId(id)); });
-  registry.register('chat-tab:permission', (id: string, requestId: string, optionId: string) => { manager.answerPermission(panelId(id), decodeBoundary(requestId, boundary.nonEmptyString), decodeBoundary(optionId, boundary.string)); return undefined; });
+  registry.register('chat-tab:configure', async (id: string, configId: string, chosen: string) => { await manager.configure(inputPanel(id), decodeBoundary(configId, boundary.nonEmptyString), decodeBoundary(chosen, boundary.string)); });
+  registry.register('chat-tab:cancel', async (id: string) => { await manager.cancel(inputPanel(id)); });
+  registry.register('chat-tab:permission', (id: string, requestId: string, optionId: string) => {
+    if (isProgrammaticPaneCommand()) throw new PaneError('ERR_PANEL_PERMISSION_REQUIRED', 'This prompt requires human approval.', 'Ask the person to answer in Approvals or the chat tab.');
+    manager.answerPermission(panelId(id), decodeBoundary(requestId, boundary.nonEmptyString), decodeBoundary(optionId, boundary.string));
+    return undefined;
+  });
   registry.register('chat-tab:answer', (id: string, questionId: string, answer: PaneCommandValue) => {
     const decoded: ChatTabAnswer = decodeBoundary(answer, answerSchema);
     manager.answerQuestion(panelId(id), decodeBoundary(questionId, boundary.nonEmptyString), decoded);
@@ -162,6 +175,9 @@ export function registerChatTabHandlers(ipcMain: IpcMain, services: AppServices,
   });
   registry.register('chat-tab:restart', async (id: string) => { await manager.restart(panelId(id)); });
   registry.register('chat-tab:conversations', (id: string) => manager.conversations(panelId(id)));
+  registry.register('chat-tab:edit-message', (id: string, generation: number, messageId: string, text: string) => manager.editMessage(
+    panelId(id), decodeBoundary(generation, boundary.number), decodeBoundary(messageId, boundary.nonEmptyString), decodeBoundary(text, boundary.string),
+  ));
   registry.register('chat-tab:resume', async (id: string, sessionId: string) => { await manager.resume(panelId(id), decodeBoundary(sessionId, boundary.nonEmptyString)); });
   registry.register('chat-tab:dismiss-banner', (id: string) => { manager.dismissBanner(panelId(id)); return undefined; });
   registry.register('chat-tab:files', (id: string, query: string) => chatTabFiles(services, panelId(id), decodeBoundary(query, boundary.string)));
@@ -252,8 +268,8 @@ class QuietGitRunner extends CommandRunner {
 }
 
 /**
- * The @ menu's files (chat-tab:files): names under the tab's own folder, which the host finds from the
- * tab. Nothing when that folder is outside the tab's Pane (a Session's chat is in the Session's own Pane).
+ * The host chooses the tab's folder and its project's extra roots. A query cannot select another root.
+ * An extra result uses its absolute path so identical relative names stay distinct in the menu and prompt.
  */
 async function chatTabFiles(services: AppServices, id: string, query: string): Promise<ChatTabFile[]> {
   const panel = panelManager.getPanel(id);
@@ -270,7 +286,10 @@ async function chatTabFiles(services: AppServices, id: string, query: string): P
   const roots = await Promise.all([worktree, state.cwd].map(folder => fs.realpath(pathResolver.toFileSystem(folder)))).catch(() => undefined);
   if (!roots || !contains(roots[0], roots[1])) return [];
   const commandRunner = new QuietGitRunner(context?.project ?? { path: worktree });
-  const found = fileSearch.search({ storedPath: state.cwd, pathResolver, commandRunner, walk }, query, CHAT_FILES_LIMIT);
+  const current = fileSearch.search({ storedPath: state.cwd, pathResolver, commandRunner, walk }, query, CHAT_FILES_LIMIT);
+  const found = context?.project.extra_directories?.length
+    ? withExtraFiles(current, availableDirectories(services.databaseService, context.project, state.cwd, state.sessionFolder), query, pathResolver, commandRunner)
+    : current;
   if (query.trim() || walk || !context) return found;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const changes = services.gitDiffManager.getDiffManifest(worktree, { kind: 'session' }, commandRunner, {
@@ -286,11 +305,34 @@ async function chatTabFiles(services: AppServices, id: string, query: string): P
   return [...first, ...files.filter(file => !shown.has(file.path))].slice(0, CHAT_FILES_LIMIT);
 }
 
+async function withExtraFiles(
+  current: Promise<ChatTabFile[]>, directories: Promise<AvailableDirectories>, query: string,
+  pathResolver: PathResolver, commandRunner: QuietGitRunner,
+): Promise<ChatTabFile[]> {
+  const [local, { folders }] = await Promise.all([current, directories]);
+  const others = await Promise.all(folders.map(async folder => {
+    const files = await fileSearch.search({ storedPath: folder.path, pathResolver, commandRunner }, query, CHAT_FILES_LIMIT).catch(() => []);
+    const prefix = folder.path.split(path.sep).join('/');
+    return files.map(file => ({ ...file, path: prefix + '/' + file.path }));
+  }));
+  const lists = [local, ...others];
+  // Give every root a turn even when the first has more than a menu full of matches.
+  const results: ChatTabFile[] = [];
+  for (let i = 0; i < CHAT_FILES_LIMIT; i++) {
+    for (const list of lists) {
+      if (list[i]) results.push(list[i]);
+      if (results.length === CHAT_FILES_LIMIT) return results;
+    }
+  }
+  return results;
+}
+
 /** `openedBy` is set only by runpane (`--source`), never from a renderer's request. */
 export async function createChatTab(services: AppServices, request: ChatTabCreate, openedBy?: PanelOpener): Promise<{ panelId: string }> {
   if (!chatTabsEnabled()) throw new PaneError('CHAT_TABS_DISABLED', 'Chat tabs are turned off on this machine. No tab was created.', 'Turn on Chat tabs in Settings > AI & Agents, or open a terminal agent tab.');
   const session = services.sessionManager.getSession(request.sessionId);
   if (!session?.worktreePath) throw new PaneError('CHAT_PANE_MISSING', 'That Pane was not found, so no chat tab was created.', 'Open the Pane first, then add the tab.');
+  if (session.archived) throw new PaneError('CHAT_PANE_ARCHIVED', `"${session.name}" is archived, so no chat tab was created.`, 'Restore it from the archive icon at the bottom of the sidebar, then add the tab.');
   const launch = request.launch ?? { kind: 'agent' as const };
   // A launch link's parent token is an Agent Farm 0.3 rule, run only by Pane's bundled copy (T-83 P3, D-474).
   if (launch.kind === 'profile' && launch.parent && !profilesOn()) {
@@ -370,7 +412,7 @@ const transcriptLookup: TranscriptLookup = id => {
 };
 
 /** Switch to chat over the real terminal, chat tab and Session owners. */
-function switchPorts(services: AppServices, registry: PaneCommandRegistry): SwitchToChatPorts {
+export function switchPorts(services: AppServices, registry: PaneCommandRegistry): SwitchToChatPorts {
   const manager = getChatTabManager();
   const releasePermanent = async (id: string) => {
     const panel = panelManager.getPanel(id);

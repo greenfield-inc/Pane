@@ -124,6 +124,20 @@ plain terminal can report the command that resumes it after a restart
 (OSC 7577, `main/src/services/programResume/`,
 [PROGRAM_RESUME.md](PROGRAM_RESUME.md)).
 
+## File search
+
+In the right sidebar, open Files and click Search or press Cmd/Ctrl+F with
+the tree focused. Type a name, a relative path with either slash, or parts
+in order. For example, `api appset` finds `ProjectA.API/appsettings.json`
+even when the folder is collapsed. Use the arrow keys and Enter to open a
+result. Esc clears the search.
+
+`FileEditor.tsx` asks `file:search` for the best 100 matches. The sidebar
+uses the same worktree listing as chat mentions, including tracked and
+untracked files that Git lists. The first query and Refresh all request a
+fresh listing. `shared/filePathMatch.ts` ranks names and path segments
+ahead of scattered letters and supplies the highlight positions.
+
 ## File previews
 
 `FileEditorView.tsx` routes editor tabs from the Files inspector, terminal links,
@@ -133,8 +147,7 @@ and auto-save.
 Images, PDFs, fonts, video and audio load through `pane-media`, registered in
 `main/src/services/mediaPreview.ts`. A revocable URL grants access to one file;
 each request rechecks the existing worktree/symlink boundary through
-`file:getPath`. `mediaStream.ts` streams byte ranges from disk. File bodies do
-not pass through text/base64 IPC. On a remote desktop, the URL is bound to the
+`file:getPath`. `mediaStream.ts` streams byte ranges from disk. Preview bodies stay out of text/base64 IPC. On a remote desktop, the URL is bound to the
 connected host, and each request streams from the host's authenticated `/media`
 route with the same boundary check and byte ranges. Archive and SQLite listings
 (`file:preview-list`) run on the host. "Open with system app" on a remote desktop
@@ -149,6 +162,12 @@ editable source, and an HTML file's right-click menu offers both "Open preview
 in browser" and "Open as file". A browser tab showing a worktree file offers
 "View source", and an HTML editor tab offers "Preview", which works like a click. `panels open --file` always
 opens the source; `--url file://...` renders.
+
+Choose **Download** in the file toolbar to save the last version on disk to
+the device you are viewing it on. The host serves worktree files and linked
+approval files up to 8 MiB. File pages in browser tabs use the tab's existing
+folder grant and 16 MiB limit. HTML downloads contain the original source.
+Keep any linked assets beside the file when opening it elsewhere.
 
 Markdown, CSV/TSV and structured text fetch at most 1 MiB. Markdown renders
 with a source toggle.
@@ -270,7 +289,8 @@ older Pane saving here names no base, so the last text any older Pane read is us
   at startup (`gitStatusManager.ts`).
   `worktreePoolManager.ts` keeps
   empty reserve worktrees on `_reserve/<hex>` branches so new panes open fast;
-  a reserve is only claimed while its base ref still points at its commit.
+  a claim updates one that is over 30 minutes old or behind its base in place, and
+  discards it when it might differ from a fresh worktree.
 - Archive cleanup intents live in SQLite's `archive_cleanup_jobs`, atomically
   committed with the session archive flag. `ArchiveCleanupManager` resumes only
   those intents, validates physical directory/Git identity, and serializes work

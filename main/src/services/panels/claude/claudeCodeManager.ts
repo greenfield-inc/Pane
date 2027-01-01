@@ -1,3 +1,4 @@
+import type { PermissionMode } from '../../../../../shared/types/config';
 import { EventEmitter } from 'events';
 import { app } from 'electron';
 import * as pty from '@lydell/node-pty';
@@ -55,8 +56,6 @@ interface PtyLike {
   onData(listener: (data: string) => void): { dispose(): void };
   onExit(listener: (event: { exitCode: number; signal?: number }) => void): { dispose(): void };
 }
-
-type PermissionMode = 'approve' | 'ignore';
 
 /** Environment variables for a spawned process. */
 interface ProcessEnvironment {
@@ -140,9 +139,9 @@ export class ClaudeCodeManager extends EventEmitter {
   /**
    * @deprecated Use startPanel with real panel IDs instead
    */
-  async startSession(sessionId: string, worktreePath: string, prompt: string, permissionMode?: PermissionMode, model?: string): Promise<void> {
+  async startSession(sessionId: string, worktreePath: string, prompt: string, permissionMode?: PermissionMode | null, model?: string): Promise<void> {
     console.warn(`[ClaudeCodeManager] DEPRECATED: startSession called with virtual panel ID for session ${sessionId}. Use real panel IDs instead.`);
-    return this.startPanel(`session-${sessionId}`, sessionId, worktreePath, prompt, permissionMode, model);
+    return this.startPanel(`session-${sessionId}`, sessionId, worktreePath, prompt, permissionMode ?? undefined, model);
   }
 
   /**
@@ -211,7 +210,7 @@ export class ClaudeCodeManager extends EventEmitter {
       // Get the session's permission mode from database
       const dbSession = this.sessionManager.getDbSession(sessionId);
       const permissionModeFromDb = dbSession?.permission_mode;
-      const permissionMode = permissionModeOverride ?? permissionModeFromDb;
+      const permissionMode = permissionModeOverride ?? permissionModeFromDb ?? undefined;
 
       // Check if we should skip --resume flag this time (after prompt compaction)
       const skipContinueRaw = dbSession?.skip_continue_next;
@@ -425,7 +424,9 @@ export class ClaudeCodeManager extends EventEmitter {
 
   private async spawnCliProcess(options: ClaudeSpawnOptions): Promise<void> {
     return await withLock(`claude-spawn-${options.panelId}`, async () => {
-      const { panelId, sessionId, isResume, permissionMode } = options;
+      const { panelId, sessionId, isResume } = options;
+      const permissionMode = options.permissionMode ?? this.sessionManager.db.getPermissionMode(sessionId)
+        ?? this.configManager?.getConfig()?.defaultPermissionMode ?? 'ignore';
 
       if (this.processes.has(panelId)) {
         throw new PaneError(
@@ -475,11 +476,11 @@ export class ClaudeCodeManager extends EventEmitter {
       // With permission approval, Claude gets Pane's permission MCP server plus
       // the base project's MCP servers. Without it, only the base project's, so
       // a worktree still reaches the MCP servers configured for its project.
-      const mcpConfigPath = this.usesPermissionApproval(permissionMode)
+      const mcpConfigPath = permissionMode === 'approve' && this.permissionIpcPath
         ? await this.setupPermissionMcpConfig(sessionId)
         : await this.setupBaseProjectMcpConfig(sessionId);
 
-      const args = this.buildCommandArgs(options, mcpConfigPath, claudeSessionId);
+      const args = this.buildCommandArgs({ ...options, permissionMode }, mcpConfigPath, claudeSessionId);
 
       this.emitOutput(panelId, sessionId, 'json', {
         type: 'session_info',
@@ -487,7 +488,7 @@ export class ClaudeCodeManager extends EventEmitter {
         claude_command: `claude ${args.join(' ')}`,
         worktree_path: options.worktreePath,
         model: options.model || 'default',
-        permission_mode: options.permissionMode || 'default',
+        permission_mode: permissionMode,
         timestamp: new Date().toISOString()
       });
 
@@ -549,11 +550,6 @@ export class ClaudeCodeManager extends EventEmitter {
     this.logger?.info(`Claude Code spawned successfully for panel ${panelId} (session ${sessionId})`);
   }
 
-  private usesPermissionApproval(permissionMode?: PermissionMode): boolean {
-    const defaultMode = this.configManager?.getConfig()?.defaultPermissionMode || 'ignore';
-    return (permissionMode || defaultMode) === 'approve' && Boolean(this.permissionIpcPath);
-  }
-
   private buildCommandArgs(options: ClaudeSpawnOptions, mcpConfigPath: string | null, claudeSessionId: string | undefined): string[] {
     const { sessionId, prompt, permissionMode, model, isInteractive } = options;
 
@@ -567,11 +563,12 @@ export class ClaudeCodeManager extends EventEmitter {
       this.logger?.verbose(`Using auto model selection (Claude Code's default)`);
     }
 
-    const approves = this.usesPermissionApproval(permissionMode);
-    if (!approves) {
+    const approves = permissionMode === 'approve' && this.permissionIpcPath;
+    if (permissionMode === 'auto') {
+      args.push('--permission-mode', 'auto');
+    } else if (!approves) {
       args.push('--dangerously-skip-permissions');
-      const defaultMode = this.configManager?.getConfig()?.defaultPermissionMode || 'ignore';
-      if ((permissionMode || defaultMode) === 'approve') {
+      if (permissionMode === 'approve') {
         this.logger?.warn(`Permission approval mode requested but IPC server not available. Using skip permissions mode.`);
       }
     }

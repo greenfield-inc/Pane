@@ -17,6 +17,7 @@ function partial<Contract>(value: Partial<Contract>): Contract {
 type TerminalSnapshot = NonNullable<ReturnType<typeof terminalPanelManager.getTerminalSnapshot>>;
 
 let db: Database.Database;
+let host: ReturnType<typeof createAgentMessageHost>;
 let service: AgentMessageService;
 let typed: string[];
 let resumed: string[];
@@ -26,7 +27,7 @@ let composer: () => { hasUndeliveredText: boolean };
 let blocked: boolean;
 /** The agent in the sender's tab. */
 let agentType: string;
-interface SubmitAnswer { ok: boolean; inputBytes?: number; verifiedSubmitted?: boolean }
+interface SubmitAnswer { ok: boolean; inputBytes?: number; verifiedSubmitted?: boolean; delivery?: { state: string } }
 /** What `runpane panels submit` says of text it typed. */
 let submitted: SubmitAnswer;
 
@@ -58,10 +59,29 @@ beforeEach(() => {
   });
   const services = partial<AppServices>({ sessionManager: partial<AppServices['sessionManager']>({ getSession: () => undefined }) });
   db = new Database(':memory:');
-  service = new AgentMessageService(new AgentMessageStore(db), createAgentMessageHost(services, commands));
+  host = createAgentMessageHost(services, commands);
+  service = new AgentMessageService(new AgentMessageStore(db), host);
   service.beginMessage({ callerPanelId: 'sender', receiverPanelId: 'worker', body: 'Is the API frozen?' });
 });
 afterEach(() => { vi.restoreAllMocks(); db.close(); });
+
+it('checks the destination again after reading the foreground agent', async () => {
+  let wanted = true;
+  vi.mocked(terminalPanelManager.readForegroundAgent).mockImplementationOnce(async () => {
+    wanted = false;
+    return true;
+  });
+  expect(await host.typeIntoTab('sender', 'reply', () => wanted, false)).toBe('busy');
+  expect(typed).toEqual([]);
+});
+
+it('keeps the prompt and the rest of the inbox readable with damaged attachment data', () => {
+  db.exec("UPDATE agent_messages SET prompt_file = 'work.md', prompt_attachments = '[' WHERE number = 1");
+  service.beginMessage({ callerPanelId: 'sender', receiverPanelId: 'worker', body: 'Follow up' });
+  expect(new AgentMessageStore(db).list()).toMatchObject([
+    { body: 'Follow up' }, { pointer: { promptFile: 'work.md', attachments: [] } },
+  ]);
+});
 
 const reply = () => service.reply({ to: 1, body: 'Yes', callerPanelId: 'worker' });
 
@@ -82,6 +102,33 @@ it('keeps a reply the tab would not take, and types it on a later try', async ()
   expect(typed).toEqual([expect.stringContaining('reply: M-1 → "Yes"')]);
 });
 
+it.each([true, undefined])('records a late take without typing the queued reply again (foreground %s)', async foreground => {
+  vi.mocked(terminalPanelManager.readForegroundAgent).mockResolvedValue(foreground);
+  vi.spyOn(terminalPanelManager, 'seemsAtAgentPrompt').mockResolvedValue(true);
+  vi.spyOn(terminalPanelManager, 'readAgentInputBox').mockReturnValue('ready');
+  submitted = { ok: false, inputBytes: 100, delivery: { state: 'in-composer' } };
+  expect((await reply()).delivery).toBe('queued');
+  // A missing prompt proves nothing. Only the empty composer confirms delivery.
+  await service.flush();
+  expect(service.show(2).message.state).toBe('queued');
+  vi.mocked(terminalPanelManager.getAgentStatus).mockReturnValue('working');
+  vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(partial<TerminalSnapshot>({
+    agentType: 'claude', screenText: '────\n❯ \n────',
+  }));
+  await service.flush();
+  expect(service.show(2).message.state).toBe('delivered');
+  expect(typed).toHaveLength(1);
+});
+
+it('keeps delivery unconfirmed if the agent exits with a staged reply', async () => {
+  submitted = { ok: false, inputBytes: 100, delivery: { state: 'in-composer' } };
+  expect((await reply()).delivery).toBe('queued');
+  vi.mocked(terminalPanelManager.hasLaunchCommandExited).mockResolvedValue(true);
+  await service.flush();
+  expect(service.show(2).message).toMatchObject({ state: 'undelivered', undeliveredReason: 'Pane typed it but could not see the agent take it' });
+  expect(resumed).toEqual([]);
+});
+
 it("resumes a sender's tab whose agent exited to its shell before it types the reply", async () => {
   vi.mocked(terminalPanelManager.hasLaunchCommandExited).mockImplementation(async () => resumed.length === 0);
   expect((await reply()).delivery).toBe('queued');
@@ -99,6 +146,7 @@ it.each([
 ])("types a reply at most once where it can't see what runs in the tab: $delivery when $when", async ({ atPrompt, took, delivery, times, why }) => {
   vi.mocked(terminalPanelManager.readForegroundAgent).mockResolvedValue(undefined);
   vi.spyOn(terminalPanelManager, 'seemsAtAgentPrompt').mockResolvedValue(atPrompt);
+  vi.spyOn(terminalPanelManager, 'readAgentInputBox').mockReturnValue(atPrompt ? 'ready' : 'none');
   submitted = took;
   expect(await reply()).toMatchObject({ delivery, reply: { undeliveredReason: why } });
   await service.flush();

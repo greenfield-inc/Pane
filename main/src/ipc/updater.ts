@@ -23,7 +23,8 @@ export const MAC_UPDATE_COMMAND = 'curl -fsSL https://runpane.com/install.sh | s
 
 const RESTART_SOURCES: readonly RestartToUpdateSource[] = ['toast', 'pill', 'tonight', 'runpane'];
 
-export function registerUpdaterHandlers(ipcMain: IpcMain, { app, versionChecker, sessionManager, databaseService, analyticsManager }: AppServices): void {
+export function registerUpdaterHandlers(ipcMain: IpcMain, services: AppServices): void {
+  const { app, versionChecker } = services;
   ipcMain.handle('updater:get-restart-state', () => {
     try {
       return { success: true, data: getRestartToUpdateState() };
@@ -60,7 +61,7 @@ export function registerUpdaterHandlers(ipcMain: IpcMain, { app, versionChecker,
 
   ipcMain.handle('updater:take-restore-result', async () => {
     try {
-      return { success: true, data: await takeUpdateRestoreResult({ sessionManager, databaseService, analyticsManager }) };
+      return { success: true, data: await takeUpdateRestoreResult(services) };
     } catch (error) {
       console.error('Failed to restore after the update restart:', error);
       return { success: false, error: 'Failed to restore after the update restart' };

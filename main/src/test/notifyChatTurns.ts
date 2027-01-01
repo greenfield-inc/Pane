@@ -58,6 +58,10 @@ export async function startPane({ archiveCleanup = false } = {}) {
   const panes = new Map<string, Session>();
   const sessionManager = stub<SessionManager>(Object.assign(new EventEmitter(), {
     getSession: (id: string) => panes.get(id),
+    paneStates: (ids: readonly string[]) => new Map(ids.flatMap(id => {
+      const pane = panes.get(id);
+      return pane ? [[id, { archived: pane.archived === true, worktreePath: pane.worktreePath, hasTerminals: false }] as const] : [];
+    })),
     getAllSessions: () => [...panes.values()],
     getProjectForSession: () => undefined,
     createSessionWithId: (id: string, name: string, worktreePath: string, prompt: string) => {

@@ -127,6 +127,24 @@ describe('SessionWaker', () => {
     fs.rmSync(directory, { recursive: true, force: true });
   });
 
+  it.each(['report', 'switch'])('leaves a late %s delivery pending after disposal', async kind => {
+    await settled();
+    let finish!: () => void;
+    host.typeIntoTab = () => new Promise(resolve => { finish = () => resolve('delivered'); });
+    if (kind === 'report') report('docs', 'ready');
+    else {
+      host.on = false;
+      waker.sync();
+    }
+    await wait(1000);
+    waker.dispose();
+    const place = structuredClone(cursors.forSession(SESSION));
+    finish();
+    await wait(1000);
+    expect(cursors.forSession(SESSION)).toEqual(place);
+    if (kind === 'report') expect(inbox.list(SESSION)[0].toldAt).toBeUndefined();
+  });
+
   it('starts the next turn with one message when a worker reports', async () => {
     await settled();
     report('docs', 'ready', { pr: 2031, head: '1a2b3c4d5e6f' });

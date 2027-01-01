@@ -19,6 +19,28 @@ Keep `advanced_disable_flags` enabled. Pane uses no feature flags, and the SDK
 then makes no `/array/<token>/config` or `/flags` requests. Those requests carry
 the identity stored in localStorage, including after opt-out.
 
+## Event Budget
+
+PostHog's free tier takes 1,000,000 events per billing period for the whole
+organization, and drops the rest until the next one. The events it drops are
+lost, active-user counts included. So:
+
+- Pane sends only the events it names. The SDK's own `$autocapture`,
+  `$rageclick`, `$pageview`, `$pageleave` and `$opt_in` are off in
+  `frontend/src/services/posthog.ts`; `app_opened` counts each launch.
+- Identity (`$identify`, `$create_alias`) goes out when Pane starts and when
+  analytics is turned on, never because settings were read. The two analytics
+  effects in `frontend/src/App.tsx` depend on the analytics settings' values,
+  never on the config object, which is new on every read.
+- Active-user counts read `app_opened`, `app_heartbeat`, `app_closed`,
+  `session_created`, `terminal_panel_created` and `panel_switched`. The first five
+  are never throttled.
+- An event that can repeat without a person acting, or that dashboards only
+  count users by, is sent once per UTC day for the same properties: add it to
+  `ONCE_A_DAY` in `main/src/services/analyticsManager.ts`. PostHog counts days in
+  UTC too, so daily, weekly and monthly users stay exact.
+- Before adding an event, estimate its monthly count: users × times per day × 30.
+
 ## Identity Comes First
 
 Resolve analytics identity in the main process before the renderer captures any
@@ -80,9 +102,13 @@ install heartbeat. It is off when any of these holds:
   shell that gave no answer don't stop it.
   The config the renderer receives then says `enabled: false` with
   `disabledByEnvironment` (`rendererConfig` in `main/src/ipc/config.ts`): its
-  value is `opted-out`, `asking` or `unanswered`. The renderer sends nothing,
+  value is `opted-out`, `development`, `asking` or `unanswered`. The renderer sends nothing,
   the default-on experiment waits, and Settings locks the switch with a note.
   config.json keeps its own value.
+- Pane runs from source (not packaged), or `CI` is set to anything but `0` or
+  `false`. Each test launch has a new data directory, so to PostHog it is a new
+  install and a new user. `DO_NOT_TRACK=0` doesn't change this. Other CI variables
+  only tag events, because a person can have `JENKINS_URL` set for a tool. `disabledByEnvironment` is `development`.
 - config.json exists but Pane has not read it since launch, because it is not
   JSON or a field fails to decode. Pane can't know whether it holds an off, so
   analytics stay off until the file reads, and the renderer receives
@@ -92,10 +118,8 @@ install heartbeat. It is off when any of these holds:
 
 ## Addresses Stay on This Computer
 
-PostHog adds addresses to events after its own masking: a clicked link's (`attr__href`,
-`$external_click_url`, `$elements_chain`), the page's (`$current_url`, `$pathname`, `$host` and
-their `$initial_` and `$session_entry_` copies) and its referrer. A page view also carries the
-window title, which is the open Pane's name. `removeAddresses` in
+PostHog adds addresses to events after its own masking: the page's (`$current_url`, `$pathname`,
+`$host` and their `$initial_` and `$session_entry_` copies) and its referrer. `removeAddresses` in
 `frontend/src/services/posthog.ts` takes all of them out as the SDK's `before_send` step, along
 with any other name or value that is a whole path or holds a full address. The names that say who the
 event is about (`distinct_id`, `git_user_name`) stay. It is a net, not a licence: a path inside a
@@ -160,8 +184,9 @@ copy and this section in the same PR.
 `app_heartbeat` and the events Pane captures itself (`capture`, direct
 captures such as `app_first_opened`, and main-process events such as
 `app_opened` forwarded through the renderer) say where Pane runs, so dashboards
-can tell people apart from automated installs. Events the PostHog SDK generates
-on its own, such as `$pageview` and `$autocapture`, don't carry them. They tag; they never drop an event. The main process detects them once
+can tell people apart from automated installs. `$identify`, `$set` and
+`$create_alias`, which the PostHog SDK builds, don't carry them. A Pane from source or with
+`CI` set sends nothing at all. The main process detects them once
 per launch (`main/src/utils/analyticsEnvironment.ts`) and sends them on the
 analytics identity, never saving them to config:
 
@@ -301,7 +326,8 @@ PostHog: see [relay/deploy/RUNBOOK.md](../relay/deploy/RUNBOOK.md#watch).
 ## Failure Volume and Error Privacy
 
 Keep core desktop activity (`app_opened`, `app_closed`, `session_created`,
-`panel_switched`, `terminal_panel_created`). Neither wrapper emits routine
+`panel_switched`, `terminal_panel_created`); `panel_switched` is sent once a day
+for each pair of tab types. Neither wrapper emits routine
 command starts or successes. Preserve sanitized wrapper failures and download
 lifecycle events; honor explicit local analytics opt-out as well as CI,
 `DO_NOT_TRACK` (anything but `0` or `false`) and `RUNPANE_TELEMETRY_DISABLED`.
@@ -330,7 +356,7 @@ its first failed item's error code, or why the agent was not ready
 Pane `ERR_*` code; anything else is `unknown`. Its properties are `action`, `status`, `command_ok`,
 `failure_kind`, `error_type`, `error_code`, and `failure_category`, plus app version,
 platform and Electron version. Each coarse operation/category/code combination
-reports at most once per five minutes, with an overall cap of 20 per hour per
+reports at most once per 24 hours, with an overall cap of 20 per hour per
 app process. Limits are in memory and reset on restart. Local logging remains
 independent of analytics suppression.
 
@@ -354,9 +380,8 @@ frames. Frames contain relative app filenames and numeric line/column offsets,
 never absolute paths, function names or source context. Raw messages, causes,
 CLI argv, terminal contents, prompts, source code, repository paths, usernames,
 home paths and environment values are excluded. Development/server URLs and
-external dependency frames are omitted. Restricted interactive-element
-autocapture and pageviews stay enabled, with text and attributes masked;
-automatic exception capture is disabled. Session replay policy is unchanged.
+external dependency frames are omitted. Autocapture, page views and
+automatic exception capture are disabled. Session replay policy is unchanged.
 
 Main fatal capture uses `uncaughtExceptionMonitor`, preserving exit behavior.
 Delivery during process exit is best effort. Native main-process aborts and
@@ -377,14 +402,15 @@ Changes to disclosure, analytics config, or first-run event ordering should upda
 or add coverage in:
 
 - `main/src/services/analyticsIdentity.test.ts`
-- `main/src/services/analyticsManager.test.ts` (error events and the heartbeat)
+- `main/src/services/analyticsManager.test.ts` (error events, the heartbeat, and which events repeat or go once a day)
 - `main/src/utils/analyticsEnvironment.test.ts` (environment tags)
-- `main/src/utils/environmentOptOut.test.ts` (DO_NOT_TRACK in the environment and in the login shell)
+- `main/src/utils/environmentOptOut.test.ts` (DO_NOT_TRACK in the environment and in the login shell; a Pane from source or with CI set)
 - `frontend/src/services/posthog.test.ts` (aliases and environment tags on events)
-- `frontend/src/services/posthogAddresses.test.ts` (no address or path in what the SDK sends; clicked links are in `tests/analytics-consent.spec.ts`)
+- `frontend/src/services/posthogAddresses.test.ts` (what a launch sends, and no address or path in it)
 - `main/src/services/pairingAnalytics.test.ts` and `frontend/src/hooks/pairingReport.test.ts` (pairing and certificate events)
 - `tests/analytics-consent.spec.ts`
 
 The Playwright test should verify both event order and payload shape, including
-SDK identity and interaction events, and reject external script, `/config` and
+SDK identity events, that identity goes out once however often settings are read,
+and reject external script, `/config` and
 `/flags` requests.

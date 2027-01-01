@@ -177,6 +177,8 @@ runpane pr watch [--pane <id>] --url <PR URL> [--head <full-sha>] [--json] [--pa
 runpane pr unwatch [--pane <id>] --url <PR URL> [--json] [--pane-dir <path>]
 runpane pr list [--pane <id>] [--json] [--pane-dir <path>]
 runpane run --wait --timeout 10m --json -- pnpm test
+runpane machines save build-box --json
+runpane machines forget build-box --json
 ```
 
 `runpane` with no arguments and `runpane setup` open an interactive wizard when stdin and stdout are TTYs. The remote-host wizard asks only for a name, then runs interactive Tailscale setup with automatic port selection; explicit install daemon flags remain available for SSH and manual URLs. In non-interactive shells or CI, both forms must print help, common commands, and agent discovery hints, then exit successfully instead of waiting for input.
@@ -233,7 +235,7 @@ For `panes create --wait-ready` (and `panels create`, `panes adopt --launch`), r
 
 `runpane panes focus` raises the Pane window and selects a Pane (and optionally one of its panels) exactly like clicking it in the UI. Because it steals the user's window focus, run it only on an explicit user request to open, focus, show, or switch to a Pane; never focus a Pane proactively, the same doctrine that keeps `panes create` background/no-focus for `--source agent`.
 
-`runpane panels open` opens a URL or a file from the Pane worktree as a tab in an existing Pane (default: the calling panel's Pane from `PANE_SESSION_ID`), in split view beside the agent unless `--tab` is passed. Files open in an editor tab with read-only previews for supported formats, and HTML opens as editable source; an existing tab showing the same target is reused. Given a `pane://open?pane=<id>&panel=<id>` link as `--url`, it brings that tab forward in its own Pane and opens nothing. It brings the tab forward for clients already showing that Pane, and never raises or focuses the Pane window or switches anyone's Pane.
+`runpane panels open` opens a URL or a file from the Pane worktree as a tab in an existing Pane (default: the calling panel's Pane from `PANE_SESSION_ID`), in split view beside the agent unless `--tab` is passed. Files open in an editor tab with read-only previews for supported formats, and HTML opens as editable source; an existing tab showing the same target is reused. Given a `pane://open?pane=<id>&panel=<id>` link as `--url`, it brings that tab forward in its own Pane and opens nothing. It brings the tab forward for clients already showing that Pane, and never raises or focuses the Pane window or switches anyone's Pane. A host file page loads, on a connected desktop, only files in its own folder and the folders inside it, so when an opened HTML page references local files outside that folder the tab still opens and the result carries `warnings: [{code: "OUTSIDE_PAGE_FOLDER", files, fix}]` (a `Warning:` line on stderr even with --json).
 
 `runpane panels close --panel <panel-id>` closes a tab exactly like closing it in Pane (a terminal tab's process stops) and never archives the Pane or touches its worktree. Only a tab an agent opened with `--source agent` can close; Pane records that opener, and `panels list` shows it as `openedBy`. It refuses, without closing, the person's tabs and every tab from before Pane recorded openers (`opened-by-user`), permanent tabs (`permanent`), an agent mid-turn or waiting for an answer (`agent-busy`), unsent composer text or unsaved editor edits (`unsent-input`), and a live tab whose input Pane cannot read, such as agents other than Claude and Codex or chat tabs (`input-unknown`). A refusal prints `{ ok: false, closed: false, refused: { code, message, next } }` and exits 1. A tab id that no longer exists returns `alreadyClosed: true`. `--dry-run` reports `wouldClose` and any refusal without closing. `--force` closes the tab anyway, as its close button does, for a stuck tab or one the person asked to close (`forced: true`); only a permanent tab still stays.
 
@@ -289,7 +291,9 @@ The desktop app treats one consumer name specially: while a `runpane watch --as 
 
 `runpane agents start|status|send` finish the three common agent jobs in one call each: start an agent on a task (a new tab in the work's Pane with `--pane <id>`, or a new Pane for new work), check on it, and send it a follow-up.
 
-`runpane report --state ready|blocked|failed|done` is how a worker hands back its result. It stores the latest report on the worker's panel (state, `--pr`, `--head`, up to 16,000 characters of `--summary` or `--summary-file`, and the `--question` a blocked worker needs answered, with its buttons as `--choices` or `--questions` in notify's JSON), journals an opt-in `agent.report` watch event (`REPORT <pane-name> pane <pane-id> panel <panel-id> ready pr#747 fc5dce9`; it skips the `--min-interval` batch), records it as Session activity, and shows it in `agents status`, `panels list`, and `sessions overview` (each panel's own report as `panes[].panels[].report`, with a JSON object summary as `data`, and the Pane's newest as `panes[].report`). Inside a Pane terminal the panel comes from `PANE_SESSION_ID` and `PANE_PANEL_ID`; elsewhere pass `--pane` and `--panel`. It prints how many watches were waiting for the report and received it (`Delivered to 1 waiting watcher.`, `liveWatchers` in JSON). Zero means nobody was waiting right now, not that the report is lost: it stays on the panel, and a named-cursor watch receives it when it next waits.
+`runpane report --state working --summary "Testing 9 of 21"` shows one line of up to 2,000 characters. A working update replaces the current progress line on the tab and Session board. Read progress in agents status, panels list or sessions overview. The next terminal report or a stopped tab clears it. Progress leaves the expected report open and creates no inbox item or approval. Use --kinds agent.progress to receive progress updates. Both --until-event and --follow omit them by default.
+
+`runpane report --state ready|blocked|failed|done` is how a worker hands back its result. It stores the latest report on the worker's panel (state, `--pr`, `--head`, up to 16,000 characters of `--summary` or `--summary-file`, and the `--question` a blocked worker needs answered, with its buttons as `--choices` or `--questions` in notify's JSON), journals an opt-in `agent.report` watch event (`REPORT <pane-name> pane <pane-id> panel <panel-id> ready pr#747 fc5dce9`; it skips the `--min-interval` batch), records it as Session activity, and shows it in `agents status`, `panels list`, and `sessions overview` (each panel's own report as `panes[].panels[].report`, with a JSON object summary as `data`, and the Pane's newest as `panes[].report`). A `done` report from a tab that still runs what its agent started (a simulator or emulator, a dev server, a background command) is refused with each one and its memory, until they stop or `--keep <reason>` says why they stay; the reason is kept on the report. Inside a Pane terminal the panel comes from `PANE_SESSION_ID` and `PANE_PANEL_ID`; elsewhere pass `--pane` and `--panel`. It prints how many watches were waiting for the report and received it (`Delivered to 1 waiting watcher.`, `liveWatchers` in JSON). Zero means nobody was waiting right now, not that the report is lost: it stays on the panel, and a named-cursor watch receives it when it next waits.
 
 `runpane notify` asks the person a question, or tells them something, in Pane, and prints their answer: `--ui options` with 1 to 9 `--choices` returns `{answer, note?}` (the chosen label), or with 2 to 4 `--questions` (`[{title, choices}]`) one answer each, as `{answer, answers}` (`answers` holds one per question, in order: the chosen label, the person's own typed words, `<label> — "<words>"`, or `Not answered` for a question the person sent the others without), `--ui approve` returns `{approved, note?}`, `--ui ask` returns `{answer}`, and `--ui info` returns `{delivered: "screen"|"inbox"}` at once. Any ui takes up to 6 `--links` (`{label, path}`, `{label, url}` or `{label, approval}` for another approval), shown as chips on the card. When the person types a reply it returns `{reply, picks?, id, next}` (or, with no open call, types a `reply:` line into the asking tab), and Pane records the reply as the answer once it is delivered. The answered card takes no more replies: a misread reply is corrected in the agent's tab. If the reply asks something instead, `runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text>` with any changed `--title`, `--context`, `--choices`, `--questions` or `--links` reopens the approval, saves a new version and waits on it. `--took` is deprecated: it is accepted and changes nothing. `runpane notify --close <id|Q-n>` withdraws a waiting card the calling tab asked and prints `{closed: true, id}`; nothing is sent to anyone. Only the reply's reader (the asker, or the orchestrator that relayed it) may run them. The call waits with no time limit. A question asked from a Pane tab outlives its call: if the call ends first (killed, timed out, the agent restarted), the card stays open and its answer is typed into the asking tab as `answer: Q-n → <answer> (by you)`. A `{waiting: true, id, next}` result means the wait can continue with `runpane notify --resume <id>`; `runpane mcp` asks for it only for clients whose tool calls time out. When Pane is not running or Notify is off it prints `{unavailable, next}` and exits 0, so the agent asks in its terminal. Invalid input fails before anything is shown, with a message naming the field. A Session orchestrator adds `--relays <item>` (an id from `runpane inbox`) to relay a worker's question: the same card gains the choices, context and links, the call waits on it as usual, and the answer also goes straight to the worker's tab. It needs no `--yes`: asking the person is the point.
 
@@ -333,6 +337,10 @@ Commands with a contract `daemonAction` (the `panes` git, script, restore, and m
 
 `runpane groups list|show|create|edit|delete|move|add|remove` manages Session Groups, the tiles above the Sessions list: their names, icons (a letter, a named icon, an emoji or an image), order, instructions each Session's agent reads at start, and which Sessions are in them (one group per Session). Groups are the same on every computer. The commands work whether or not the experimental Session Groups switch shows them in Pane.
 
+`runpane machines save <tailnet-name>` saves a computer on this host using its Tailscale name. Adds a Tailscale route without a password. Saving the same route again preserves its credentials.
+
+`runpane machines forget <machine>` detaches Session members on the saved computer and forgets it on this host. Closes open approvals for detached workers and drops the saved journal position. The remote Panes keep running.
+
 ## Command reference
 
 Every command and its options, from `commands` in `contracts/runpane/contract.json`.
@@ -352,7 +360,7 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `repos list`: List repositories saved in the running Pane app.
 - `repos add`: Register an existing git repository with the running Pane app.
 - `repos get`: Show a saved repository's Project Settings and the scripts Pane will run.
-- `repos update`: Change a saved repository's Project Settings: scripts, worktree folder, name, IDE command, system prompt, and environment variables.
+- `repos update`: Change a saved repository's Project Settings: scripts, worktree folder, name, IDE command, system prompt, extra folders, and environment variables.
 - `repos rename`: Rename a repository saved in the running Pane app.
 - `secrets list`: List the Pane secrets on this machine: typed secrets, 1Password references and live leases, with when and where each was set. Never shows a value.
 - `secrets set`: Save a Pane secret, adding or replacing it, or the website agents start at with it. Reads the value from stdin.
@@ -370,6 +378,7 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `devices usage`: Report every simulator and emulator on this machine, and the memory and disk they, Pane's device tools and build checkouts use.
 - `devices free`: Shut down unused devices (--idle), or also delete every unused device Pane made and the build checkouts no Pane holds (--all).
 - `browser open`: Pane's browser, shared with the person, signed in as them. Open a URL in a browser tab beside you, in a split, owned by you. Its page stays alive while the person looks elsewhere; you can drive up to 4 tabs this way, and one idle 15 minutes goes to sleep.
+- `browser signed-in`: Check Pane's browser for signs of a session on a site, even outside a Pane tab.
 - `browser tabs`: Pane's browser, shared with the person, signed in as them. List this Pane's browser tabs: id, URL, title, who opened it, who is driving, any pending dialog, whether an agent holds it or it is asleep, which of the person's screens show it, its page size while a person's screen controls it, and files you downloaded.
 - `browser close`: Pane's browser, shared with the person, signed in as them. Close a browser tab you opened.
 - `browser snapshot`: Pane's browser, shared with the person, signed in as them. Read the page as an accessibility tree with element refs (e12), plus its URL and title.
@@ -450,9 +459,9 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `docs search`: Search Pane's docs, runpane help, and the Pane Chat skills.
 - `docs read`: Read one Pane doc, help topic, or skill in full.
 - `agents start`: Start an agent on a task and wait until it is ready: as a new tab in an existing Pane with --pane <id> (review, audit, fix, QA), or in a new Pane with --repo and --name for new work.
-- `agents status`: Check on an agent: whether it is working, ready, blocked, or idle, plus its current screen.
+- `agents status`: Check an agent's state, current progress line, last result and screen.
 - `agents send`: Send a follow-up message to an agent and confirm it was submitted.
-- `report`: Hand back a worker's structured report: state, PR, head commit, summary, and the question when blocked.
+- `report`: Update a worker's progress or hand back its result.
 - `notify`: Ask the person a question, or tell them something, wherever they are, and get their answer back.
 - `inbox`: List the reports, missing reports, and on-screen questions a Session's orchestrator has not acknowledged, and the answers its workers got.
 - `inbox ack`: Clear Session inbox items once they are handled, and record an answer's D-n.
@@ -508,6 +517,8 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `todos stop`: Stop a to-do: Pane stops keeping it moving until it is started again.
 - `todos snooze`: Snooze a to-do until a time: its agents stop after their current step, and Pane wakes them then with your note.
 - `todos wake`: Wake a snoozed to-do now, as its time arriving would.
+- `machines save`: Save a computer on this host using its Tailscale name.
+- `machines forget`: Detach Session members on the saved computer and forget it on this host.
 
 ```bash
 runpane help [command]
@@ -531,7 +542,7 @@ runpane link <link> [--yes] [--json] [--pane-dir <path>]
 runpane repos list [--json] [--pane-dir <path>]
 runpane repos add --path <path> [--name <name>] [--json] [--yes] [--pane-dir <path>]
 runpane repos get [--repo <selector>] [--json] [--pane-dir <path>]
-runpane repos update --repo <selector> [--name <name>] [--build-script <script>] [--run-script <script>] [--archive-script <script>] [--worktree-folder <path>] [--open-ide-command <command>] [--system-prompt <text>] [--env <json>] [--env-remove <name,...>] [--clear <setting,...>] [--from-json <path|->] --yes [--dry-run] [--json] [--pane-dir <path>]
+runpane repos update --repo <selector> [--name <name>] [--build-script <script>] [--run-script <script>] [--archive-script <script>] [--worktree-folder <path>] [--open-ide-command <command>] [--system-prompt <text>] [--extra-directories <json>] [--env <json>] [--env-remove <name,...>] [--clear <setting,...>] [--from-json <path|->] --yes [--dry-run] [--json] [--pane-dir <path>]
 runpane repos rename --repo <selector> --name <name> --yes [--json] [--pane-dir <path>]
 runpane secrets list [--project <project>] [--json] [--pane-dir <path>]
 runpane secrets set --project <project> --name <name> [--site <url,...>] --yes [--json] [--pane-dir <path>]
@@ -549,6 +560,7 @@ runpane devices close [--platform <ios|android>] [--json] [--pane-dir <path>]
 runpane devices usage [--json] [--pane-dir <path>]
 runpane devices free (--idle|--all) --yes [--json] [--pane-dir <path>]
 runpane browser open --url <url> [--json] [--pane-dir <path>]
+runpane browser signed-in --site <domain> [--all-machines] [--json] [--pane-dir <path>]
 runpane browser tabs [--json] [--pane-dir <path>]
 runpane browser close [--tab <tab-id>] [--json] [--pane-dir <path>]
 runpane browser snapshot [--tab <tab-id>] [--json] [--pane-dir <path>]
@@ -646,7 +658,7 @@ runpane docs read --doc <path> [--json]
 runpane agents start (--pane <pane-id> | --repo <selector> --name <name> [--base-branch <branch>]) (--agent <codex|claude|cursor|opencode|pi|agy>|--tool-command <command>) --prompt <task> --yes [--todo <T-n>] [--json] [--pane-dir <path>]
 runpane agents status (--pane <pane-id>|--panel <panel-id>) [--limit <count>] [--json] [--pane-dir <path>]
 runpane agents send (--pane <pane-id>|--panel <panel-id>|--session <id|name>) --text <message> [--as-file-pointer] [--no-expect-report] --yes [--json] [--pane-dir <path>]
-runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>] [--act-in <panel-id>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]
+runpane report --state <working|ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>] [--act-in <panel-id>]] [--keep <reason>] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]
 runpane notify --ui <options|approve|ask|info> --title <text> [--context <text>] [--headline <text>] [--subhead <text>] [--choices <json>] [--questions <json>] [--detail <text>] [--detail-label <text>] [--suggestions <json>] [--action <json>] [--links <json>] [--relays <item>] [--todo <T-n>] [--check] [--json] [--pane-dir <path>]
 runpane notify --close <id|Q-n> [--json] [--pane-dir <path>]
 runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text> [--title <text>] [--context <text>] [--headline <text>] [--subhead <text>] [--choices <json>] [--questions <json>] [--links <json>] [--check] [--json] [--pane-dir <path>]
@@ -706,6 +718,8 @@ runpane todos start <todo> [--json] [--pane-dir <path>]
 runpane todos stop <todo> [--json] [--pane-dir <path>]
 runpane todos snooze <todo> --until <time> [--note <text>] [--remind-me] [--json] [--pane-dir <path>]
 runpane todos wake <todo> [--json] [--pane-dir <path>]
+runpane machines save <tailnet-name> [--json] [--pane-dir <path>]
+runpane machines forget <machine> [--json] [--pane-dir <path>]
 ```
 
 ## Agent Context
@@ -739,7 +753,7 @@ Brief tools:
 - `repos list`: List repositories saved in the running Pane app.
 - `repos add`: Register an existing git repository with the running Pane app.
 - `repos get`: Show a saved repository's Project Settings and the scripts Pane will run.
-- `repos update`: Change a saved repository's Project Settings: scripts, worktree folder, name, IDE command, system prompt, and environment variables.
+- `repos update`: Change a saved repository's Project Settings: scripts, worktree folder, name, IDE command, system prompt, extra folders, and environment variables.
 - `repos rename`: Rename a repository saved in the running Pane app.
 - `secrets list`: List Pane secrets: project, name, time and machine, plus 1Password references and live leases. Never a value.
 - `secrets exec`: Run a command with Pane secrets in its environment.
@@ -867,7 +881,7 @@ These flags are consumed by local daemon-control commands:
 --doc <path>
 --toolsets <name,...>
 --keys <name,...>
---state <ready|blocked|failed|done>
+--state <working|ready|blocked|failed|done>
 --pr <number>
 --head <sha>
 --summary <text>
@@ -885,6 +899,7 @@ These flags are consumed by local daemon-control commands:
 --worktree-folder <path>
 --open-ide-command <command>
 --system-prompt <text>
+--extra-directories <json>
 --clear <setting,...>
 --env <VAR=NAME|json>
 --env-remove <name,...>
@@ -899,6 +914,7 @@ These flags are consumed by local daemon-control commands:
 --headline <text>
 --subhead <text>
 --act-in <panel-id>
+--keep <reason>
 --choices <json>
 --detail <text>
 --detail-label <text>
@@ -907,7 +923,7 @@ These flags are consumed by local daemon-control commands:
 --links <json>
 --content <text>
 --agent-farm <profile>
---mode <mode>
+--mode <mode> (aliases: --permission-mode)
 --arg <key=value>
 --relays <item>
 --questions <json>
@@ -1043,7 +1059,7 @@ If the website route cannot satisfy the download, wrappers may fall back to the 
 Wrappers emit best-effort telemetry to `https://runpane.com/api/runpane/telemetry` for command failures, download request/success/failure, and GitHub fallback usage. Routine command starts and successes emit nothing. A command failure is a thrown error, or a non-zero exit from `install` or `update` (also when setup runs them); other exit codes are documented results (such as `panels wait` not ready or `doctor` findings) and emit nothing. Polling and status commands (`panes list`, `panels wait`, `watch`, `panes archive`, `workspace state`, `agents status`, `doctor`) emit no failure events, and neither does a `not_found` failure outside `install` and `update`. A failure event carries the command, `failure_stage`, `failure_category`, `exit_code` when known, and `error_code` (the code printed in the `--json` error). Both wrappers share a per-install limit in `<PANE_DIR>/runpane-wrapper-telemetry.json`: one failure event per cause per hour and at most 10 per hour.
 Wrapper telemetry uses a persisted anonymous `install_id` in the form `install_<uuid>` and PostHog `distinct_id = install:<install_id>` so installs reporting failures or downloads can be counted with `count(DISTINCT properties.install_id)`; this is not a count of all CLI users.
 Wrapper telemetry must be disabled in CI (`CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `BUILDKITE`, `CIRCLECI`, `TF_BUILD`, `JENKINS_URL`, `TEAMCITY_VERSION` or `CODEBUILD_BUILD_ID` set), when `DO_NOT_TRACK` (anything but `0` or `false`) or `RUNPANE_TELEMETRY_DISABLED` is set, and when the local config explicitly disables analytics. It must not include raw paths, labels, prompts, raw error text, or environment values.
-Desktop local control reports useful failures as `runpane_local_control_failed`; normal polling, wait deadlines, and optional agent unavailability emit nothing. Reports contain coarse operation and failure classification only, with a five-minute deduplication interval and a maximum of 20 per hour per app process. Handled CLI failures are ordinary events, not exceptions.
+Desktop local control reports useful failures as `runpane_local_control_failed`; normal polling, wait deadlines, and optional agent unavailability emit nothing. Reports contain coarse operation and failure classification only, each cause at most once per 24 hours and at most 20 per hour per app process. Handled CLI failures are ordinary events, not exceptions.
 
 ## Publishing Credentials
 

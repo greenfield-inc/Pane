@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'fs';
+import { Dir, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import * as path from 'path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { measureSizesHere } from './sizeWalker';
 import { recheckItem, scanStorage, type InventoryDeps, type InventoryPane } from './storageInventory';
 
@@ -25,6 +25,23 @@ const dirAge = (rel: string, ageDays: number) => {
 
 beforeEach(() => { root = mkdtempSync(path.join(tmpdir(), 'pane-inventory-')); });
 afterEach(() => { rmSync(root, { recursive: true, force: true }); });
+
+it('continues measuring other roots after a directory read or close fails', () => {
+  const broken = path.dirname(file('broken/file', 10));
+  const healthy = path.dirname(file('healthy/file', 40));
+  const close = Dir.prototype.closeSync;
+  const read = vi.spyOn(Dir.prototype, 'readSync').mockImplementationOnce(() => { throw new Error('read failed'); });
+  const closing = vi.spyOn(Dir.prototype, 'closeSync').mockImplementationOnce(function (this: Dir) {
+    close.call(this);
+    throw new Error('close failed');
+  });
+  try {
+    expect(measureSizesHere([{ path: broken }, { path: healthy }]).map(result => result.totalBytes)).toEqual([0, 40]);
+  } finally {
+    read.mockRestore();
+    closing.mockRestore();
+  }
+});
 
 function deps(panes: InventoryPane[], overrides: Partial<InventoryDeps> = {}): InventoryDeps {
   return {

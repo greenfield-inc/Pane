@@ -115,8 +115,8 @@ export function PaneChatIntroOffer({ suppressed }: { suppressed: boolean }) {
       try {
         // The built-in launch with no custom resume, so the agent always receives the opening prompt.
         // A shell that can't carry it on the launch command line gets none; the user pastes it instead.
-        const view = await createSession({ name, launchCommand: '', customResume: null, openingPrompt: promptAtLaunch ? prompt : undefined });
-        open(view.session.id);
+        const result = await createSession({ name, launchCommand: '', customResume: null, openingPrompt: promptAtLaunch ? prompt : undefined });
+        if (result.kind === 'opened') open(result.view.session.id);
       } catch (cause) {
         // Main can save the Session and then fail to open its tab; open the saved one instead of creating another.
         await refreshSessions();

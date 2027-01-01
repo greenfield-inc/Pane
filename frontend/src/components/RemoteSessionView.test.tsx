@@ -101,6 +101,28 @@ describe("another machine's Session under the cursor, read-only (T-116 PR 6)", (
     expect(text(html)).toContain('Messages load when this Session is opened on Build box.');
     expect(html).not.toContain('Type to continue');
   });
+
+  it('respects the last active terminal tab in a multi-tab Session instead of flashing the hidden chat tab', async () => {
+    const termActive: ToolPanel = {
+      ...tab('term-r', 'Antigravity', 'terminal'),
+      state: { isActive: true, customState: { cwd: '/repos/Pane' } },
+    };
+    const multiTabSnapshot: SessionSnapshot = {
+      ...snapshot,
+      tabs: [tab('chat-r', 'Claude', 'chat'), termActive],
+      layout: {
+        version: 1,
+        focusedGroupId: 'left',
+        root: { type: 'group', id: 'left', panelIds: ['chat-r', 'term-r'], activePanelId: 'term-r' },
+      },
+    };
+    const html = await render({ snapshot: multiTabSnapshot });
+    expect(html).toContain('data-testid="remote-terminal-preview"');
+    expect(html).toMatch(/role="tab" aria-selected="true" aria-disabled="true"[^>]*>Antigravity</);
+    expect(html).toMatch(/role="tab" aria-selected="false" aria-disabled="true"[^>]*>Claude</);
+    expect(html).toContain('placeholder="Type to send to Antigravity on Build box"');
+    expect(text(html)).not.toContain('ship the mirror');
+  });
 });
 
 describe("engaging another machine's Session (T-132)", () => {

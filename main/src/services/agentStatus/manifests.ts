@@ -240,6 +240,14 @@ export const CODEX_MANIFEST: AgentManifest = {
   id: 'codex',
   rules: [
     {
+      id: 'mcp_tool_approval',
+      state: 'blocked',
+      priority: 1150,
+      region: 'bottom_non_empty_lines(20)',
+      visibleBlocker: true,
+      regex: [/(?:^|\n)\s*\u203a?\s*[234]\.\s+Cancel\s+Cancel this tool call\s+enter to submit(?: answer| all)?\s*\|\s*esc to cancel\s*$/iu],
+    },
+    {
       id: 'osc_title_blocked',
       state: 'blocked',
       priority: 1100,

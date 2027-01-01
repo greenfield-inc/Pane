@@ -21,7 +21,7 @@ const execFileAsync = promisify(execFile);
 /** The npm package Pane ships (pinned in package.json and main/package.json). */
 const AGENT_FARM_PACKAGE = '@greenfieldco/agent-farm';
 /** Plugins Pane installs from the bundled package into its own config root. */
-export const BUNDLED_AGENT_FARM_PLUGINS = ['greenfield'] as const;
+export const BUNDLED_AGENT_FARM_PLUGINS = ['greenfield', 'greenfield-experimental'] as const;
 /**
  * Plugins older Pane builds installed into its config root (dcouple was bundled; bigbrain is
  * older still). Each start uninstalls whichever of them is still there.

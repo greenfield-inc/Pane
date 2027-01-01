@@ -4,7 +4,7 @@ import {
   client, methods, RequestError, type AvailableCommand, type ClientConnection, type ContentBlock, type CreateElicitationRequest, type CreateElicitationResponse,
   type ClientCapabilities, type InitializeResponse, type LoadSessionRequest, type LoadSessionResponse, type NewSessionRequest, type NewSessionResponse,
   type PromptResponse, type AnyMessage, type Stream, type RequestPermissionRequest, type SessionInfo, type SessionNotification, type RequestPermissionResponse, type SessionConfigOption, type SessionUpdate,
-} from '@agentclientprotocol/sdk';
+} from '@agentclientprotocol/sdk/unstable';
 import type { AgentChatConfigOption } from '../../../../shared/types/agentChat';
 import { CHAT_CONVERSATION_LIMIT, type ChatTabCommand, type ChatTabContextUsage, type ChatTabTask } from '../../../../shared/types/chatTab';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
@@ -22,7 +22,7 @@ export interface ChatTabRuntimeOptions {
   command: AgentCommand;
   generation: number;
   onUpdate: (update: SessionUpdate) => void;
-  onState: () => void;
+  onState: (answeredPrompt?: string) => void;
   /** The agent started or ended a turn of its own; ending says how. */
   onOwnTurn?: (outcome: 'started' | 'end_turn' | 'cancelled' | 'error') => void;
   onExit: (exit: RuntimeExit) => void;
@@ -37,7 +37,14 @@ export interface ChatTabRuntimeOptions {
   skills?: 'meta' | 'dollar';
   /** Advertise text-only follow-ups to agents that support ACP's draft capability. */
   promptSuggestions?: boolean;
-  onApprovedOnce?: (request: RequestPermissionRequest) => void;
+  onApproved?: (request: RequestPermissionRequest, actor: 'pane' | 'you') => void;
+}
+
+/** ACP quota errors may carry a reset even when the adapter supplies no human-readable notice. */
+export class ChatQuotaError extends PaneError {
+  constructor(message: string, readonly resetsAt?: string) {
+    super('CHAT_QUOTA_EXCEEDED', message, 'Wait for the limit to reset or switch agents.');
+  }
 }
 
 /** ACP's JSON-RPC code for "authentication required". */
@@ -48,6 +55,8 @@ const RESOURCE_NOT_FOUND = RequestError.resourceNotFound().code;
 const INVALID_PARAMS = RequestError.invalidParams().code;
 const terminalSignIn = boundary.object({ args: boundary.optional(boundary.array(boundary.string)), env: boundary.optional(boundary.record(boundary.string)) });
 const rpcError = boundary.object({ code: boundary.number, message: boundary.optional(boundary.string), data: boundary.optional(boundary.json) });
+const missingResource = boundary.object({ sessionId: boundary.string, uri: boundary.optional(boundary.string) });
+const endedSession = RequestError.internalError(undefined, 'The Claude Agent session has ended. Please start a new session.');
 
 /**
  * Every failure that leaves the runtime is a PaneError. An ACP authRequired
@@ -56,6 +65,10 @@ const rpcError = boundary.object({ code: boundary.number, message: boundary.opti
 export function chatFailure(cause: unknown, fallback: { code: string; next: string } = { code: 'CHAT_AGENT_FAILED', next: 'Press Restart.' }): PaneError {
   if (cause instanceof PaneError) return cause;
   const rpc = decodeOptionalBoundary(cause, rpcError);
+  if (rpc?.code === -32003) {
+    const resetsAt = decodeOptionalBoundary(rpc.data, boundary.object({ resetsAt: boundary.string }))?.resetsAt;
+    return new ChatQuotaError(rpc.message ?? 'Quota exceeded', resetsAt);
+  }
   if (rpc?.code === AUTH_REQUIRED) return new PaneError('CHAT_NOT_SIGNED_IN', 'The agent is not signed in on this machine.', 'Sign in with the agent\'s own login in a terminal tab, then press Retry.');
   // An agent's JSON-RPC `data` often says what is wrong (a missing provider, a bad setting).
   const detail = decodeOptionalBoundary(rpc?.data, boundary.string) ?? decodeOptionalBoundary(rpc?.data, boundary.object({ message: boundary.string }))?.message;
@@ -141,6 +154,7 @@ export class ChatTabRuntime {
   private connection?: ClientConnection;
   private initialization?: InitializeResponse;
   private sessionId?: string;
+  private sessionRequest?: NewSessionRequest;
   private configOptions: SessionConfigOption[] = [];
   private availableCommands: ChatTabCommand[] = [];
   /** The adapter's last `usage_update`; a new conversation has none until it reports. */
@@ -161,10 +175,22 @@ export class ChatTabRuntime {
   private sequence = 0;
 
   constructor(private readonly options: ChatTabRuntimeOptions) {
-    this.process = new AgentProcess(options.command);
+    this.process = new AgentProcess(options.command, output => this.checkWorkerExit(output));
+  }
+
+  /** claude-agent-acp reports a worker exit even when idle and keeps serving ACP. */
+  private checkWorkerExit(output: string): void {
+    if (!this.sessionId || this.stopping || this.initialization?.agentInfo?.name !== '@agentclientprotocol/claude-agent-acp') return;
+    if (('\n' + output).includes(`\nSession ${this.sessionId}: Claude Agent process died:`)) this.sessionExited();
+  }
+
+  private sessionExited(): void {
+    if (!this.isAlive()) return;
+    this.options.onExit({ expected: false, message: 'The agent process exited.', stderr: '' });
   }
 
   get pid(): number | undefined { return this.process.pid; }
+  get session(): string | undefined { return this.sessionId; }
   isRunning(): boolean { return this.running; }
   /** The agent is working on a turn of its own, for example after a background task finished. */
   isWorkingAlone(): boolean { return this.ownTurn !== undefined; }
@@ -211,7 +237,7 @@ export class ChatTabRuntime {
         if (params.sessionId !== this.sessionId || signal.aborted) return { outcome: { outcome: 'cancelled' } };
         const once = this.options.approveOnce?.() ? params.options.find(option => option.kind === 'allow_once') : undefined;
         if (once) {
-          this.options.onApprovedOnce?.(params);
+          this.options.onApproved?.(params, 'pane');
           return { outcome: { outcome: 'selected', optionId: once.optionId } };
         }
         const id = `${this.options.generation}:p${++this.sequence}`;
@@ -255,8 +281,7 @@ export class ChatTabRuntime {
     });
     try {
       const clientCapabilities: ClientCapabilities = { elicitation: { form: {} }, _meta: { terminal_output_delta: true, jetbrains: { air: { version: 1, capabilities: ['asyncTasks'] } } } };
-      // The draft capability is newer than the SDK's ClientSessionCapabilities.
-      if (this.options.promptSuggestions !== false) Object.assign(clientCapabilities, { session: { promptSuggestions: {} } });
+      clientCapabilities.session = { cursors: {}, ...(this.options.promptSuggestions !== false && { promptSuggestions: {} }) };
       if (this.options.terminalAuth) clientCapabilities.auth = { terminal: true };
       this.initialization = await this.bounded(this.connection.agent.request(methods.agent.initialize, {
         protocolVersion: 1,
@@ -296,7 +321,10 @@ export class ChatTabRuntime {
     try {
       response = await this.bounded(this.agent().request(methods.agent.session.new, request)).catch(error => { throw chatFailure(error); });
     } finally { this.opening = false; }
+    this.sessionRequest = request;
     this.sessionId = response.sessionId;
+    // The exit on stderr can arrive before session/new names the session on stdout.
+    this.checkWorkerExit(this.process.stderrTail());
     this.configOptions = response.configOptions ?? [];
     for (const params of this.early.splice(0)) this.receive(params);
     this.options.onState();
@@ -304,19 +332,37 @@ export class ChatTabRuntime {
   }
 
   /** Loads a saved conversation; the agent replays its history as updates before this resolves. */
-  async load(request: LoadSessionRequest): Promise<LoadSessionResponse> {
+  async load(request: LoadSessionRequest, forEdit = false): Promise<LoadSessionResponse> {
     if (!this.canLoad()) throw new PaneError('CHAT_LOAD_UNSUPPORTED', 'This agent adapter cannot reopen a saved conversation.', 'Start a new chat tab, or update the adapter.');
     this.acceptSuggestions = true;
     this.setSuggestion(undefined);
+    this.sessionRequest = request;
     this.sessionId = request.sessionId;
     this.opening = true;
-    // History replay of a long session can take a while; it is bounded by the process, not a timer.
-    const response = await this.agent().request(methods.agent.session.load, request).catch(error => {
+    // Ordinary history replay can take as long as necessary. A modal edit waits for the load.
+    const loading = this.agent().request(methods.agent.session.load, request);
+    const response = await (forEdit ? this.bounded(loading) : loading).catch(error => {
       throw chatFailure(error, decodeOptionalBoundary(error, rpcError)?.code === RESOURCE_NOT_FOUND ? { code: 'CHAT_CONVERSATION_NOT_FOUND', next: 'Press Restart.' } : undefined);
     }).finally(() => { this.opening = false; });
     this.configOptions = response.configOptions ?? [];
     this.options.onState();
     return response;
+  }
+
+  canFork(): boolean {
+    return !!this.initialization?.agentCapabilities?.sessionCapabilities?.fork && this.canLoad();
+  }
+
+  /** ACP copies the history before the cursor. The source stays open until the host switches. */
+  async fork(cursorId: string): Promise<string> {
+    if (!this.canFork() || !this.sessionId || !this.sessionRequest || !cursorId) {
+      throw new PaneError('CHAT_EDIT_UNAVAILABLE', 'This agent cannot continue from that message.', 'Keep working in this conversation.');
+    }
+    const result = await this.bounded(this.agent().request(methods.agent.session.fork, {
+      ...this.sessionRequest, sessionId: this.sessionId, cursorId,
+    })).catch(error => { throw chatFailure(error, { code: 'CHAT_FORK_FAILED', next: 'Try editing again or continue in the original conversation.' }); });
+    if (!result.sessionId || result.sessionId === this.sessionId) throw new PaneError('CHAT_FORK_FAILED', 'The agent did not create a new conversation.', 'Try editing again.');
+    return result.sessionId;
   }
 
   async prompt(content: ContentBlock[]): Promise<PromptResponse> {
@@ -328,7 +374,15 @@ export class ChatTabRuntime {
     this.options.onState();
     let succeeded = false;
     try {
-      const response = await this.agent().request(methods.agent.session.prompt, { sessionId: this.sessionId, prompt: content }).catch(error => { throw chatFailure(error, { code: 'CHAT_TURN_FAILED', next: 'Send the message again, or press Restart if the agent stopped.' }); });
+      const response = await this.agent().request(methods.agent.session.prompt, { sessionId: this.sessionId, prompt: content }).catch(error => {
+        // An adapter can also close the query without logging a crash. Only a missing
+        // session ends the chat. A missing file or other resource fails just this turn.
+        const rpc = decodeOptionalBoundary(error, rpcError);
+        const missing = rpc?.code === RESOURCE_NOT_FOUND && decodeOptionalBoundary(rpc.data, missingResource);
+        if ((missing && missing.uri === undefined && missing.sessionId === this.sessionId)
+          || (rpc?.code === endedSession.code && rpc.message === endedSession.message)) this.sessionExited();
+        throw chatFailure(error, { code: 'CHAT_TURN_FAILED', next: 'Send the message again, or press Restart if the agent stopped.' });
+      });
       succeeded = response.stopReason !== 'cancelled';
       return response;
     } finally {
@@ -368,12 +422,14 @@ export class ChatTabRuntime {
   answerPermission(id: string, optionId: string): void {
     const pending = this.permissionRequests.get(id);
     if (!pending) throw new PaneError('CHAT_PERMISSION_ALREADY_ANSWERED', 'This approval was already answered or withdrawn. Nothing was sent.', 'Look at the conversation for the agent\'s current request.');
-    if (!pending.permission.request.options.some(option => option.optionId === optionId)) {
+    const selected = pending.permission.request.options.find(option => option.optionId === optionId);
+    if (!selected) {
       throw new PaneError('CHAT_PERMISSION_OPTION_INVALID', 'That answer is not one of the choices the agent offered. Nothing was sent.', 'Pick one of the shown choices.');
     }
+    if (selected.kind.startsWith('allow')) this.options.onApproved?.(pending.permission.request, 'you');
     this.permissionRequests.delete(id);
     pending.resolve({ outcome: { outcome: 'selected', optionId } });
-    this.options.onState();
+    this.options.onState(id);
   }
 
   answerQuestion(id: string, response: CreateElicitationResponse): void {
@@ -381,7 +437,7 @@ export class ChatTabRuntime {
     if (!pending) throw new PaneError('CHAT_QUESTION_ALREADY_ANSWERED', 'This question was already answered or withdrawn. Nothing was sent.', 'Look at the conversation for the agent\'s current question.');
     this.questionRequests.delete(id);
     pending.resolve(response);
-    this.options.onState();
+    this.options.onState(response.action === 'cancel' ? undefined : id);
   }
 
   async configure(configId: string, value: string): Promise<void> {
@@ -464,6 +520,7 @@ export class ChatTabRuntime {
   private receive(params: SessionNotification): void {
     if (params.sessionId !== this.sessionId || this.stopping) return;
     const update = params.update;
+    if (update.sessionUpdate === 'cursor_update' && !this.canFork()) return;
     if (update.sessionUpdate === 'session_info_update') {
       const meta = decodeOptionalBoundary(update._meta, suggestionMeta);
       if (meta) this.setSuggestion(meta.promptSuggestions.suggestions[0]?.text.trim() || undefined);

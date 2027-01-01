@@ -170,11 +170,10 @@ import { SessionGroupSync } from './services/sessionGroupSync';
 import { sessionGroupStore } from './services/sessionGroups';
 import { profileSync } from './ipc/profiles';
 import { startSecretLeases } from './services/secretLeaseRuntime';
-import { MachineConnections, remoteMachineAccess } from './services/machineConnections';
+import { MachineConnections } from './services/machineConnections';
 import { MachineMirror } from './services/machineMirror';
 import { readTailscaleStatus, tailnetLoginMatches, tailnetRelayKey } from './services/tailnetMachines';
 import { MACHINE_MIRROR_FOLDER } from '../../shared/types/machineMirror';
-import { RemoteMemberEvents } from './services/remoteMemberEvents';
 import { registerMachineConnectionHandlers } from './ipc/machineConnections';
 import { registerMachineMirrorHandlers, type MachineMirrorHandlers } from './ipc/machineMirror';
 import { followSavedMachines, prepareNotifyForQuit } from './ipc/notify';
@@ -201,7 +200,8 @@ import { PaneError, paneErrorText } from '../../shared/paneError';
 import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
 import type { PaneWebviewContext } from './core/runtime';
 import { DOCS_BROWSER_PARTITION } from '../../shared/constants/browserPartitions';
-import { hardenWebviewPreferences } from './services/webviewPreferences';
+import { hardenWebviewPreferences, limitPagePermissions } from './services/webviewPreferences';
+import { keepOwnPage, OWN_WINDOW_PREFERENCES, withoutQueryOrHash } from './services/ownWindow';
 import { approvalPagePreferences, confineApprovalPage, isApprovalPageWebview } from './services/approvalPageRules';
 import { approvalPageSession, registerApprovalPageIpc } from './services/approvalPageSession';
 import { closeInlineDevTools, openInlineDevTools, resizeInlineDevTools } from './services/browser/browserPanelHost';
@@ -232,7 +232,7 @@ let appearanceConfigSyncRegistered = false;
 
 // Track partitions that already have the localhost header-stripping hook registered,
 // so we don't add duplicate listeners when multiple webviews share the same partition.
-const registeredPartitions = new Set<string>();
+const preparedPageSessions = new WeakSet<Electron.Session>();
 
 // Module-level shutdown guard to prevent multiple shutdown attempts
 let shutdownInProgress = false;
@@ -524,8 +524,6 @@ async function markAgentsInterrupted(): Promise<Map<string, string[]>> {
   return interrupted;
 }
 
-const withoutQueryOrHash = (url: string): string => url.split(/[?#]/u)[0];
-
 /** "Quit and stop agents" from the sidebar. A page a link opened in Pane's window, or a frame in it, can't end agents. */
 function quitFromSidebar(event: Electron.IpcMainInvokeEvent): void {
   const frame = event.senderFrame;
@@ -758,6 +756,7 @@ async function createWindow() {
     show: false,
     backgroundColor: launchIntro.backgroundColor ?? appearanceOptions.backgroundColor,
     webPreferences: {
+      ...OWN_WINDOW_PREFERENCES,
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
@@ -792,6 +791,7 @@ async function createWindow() {
   const win = new BrowserWindow(mainWindowOptions);
   const launchInBackground = startsInBackground(getAppDirectory());
   mainWindow = win;
+  keepOwnPage(win.webContents, openExternalUrl);
   win.webContents.once('did-navigate', (_event, url) => { paneDocument = withoutQueryOrHash(url); });
   resumeHostingPages();
   ensureNativeThemeForwarding(() => mainWindow);
@@ -1002,18 +1002,15 @@ async function createWindow() {
     // Apply the same localhost header-stripping to the webview's session/partition.
     // Without this, webview partitions don't inherit the defaultSession's onHeadersReceived
     // hook, so localhost apps that send X-Frame-Options headers would be blocked.
-    // Only register once per partition to avoid duplicate listeners accumulating.
+    // Only register once per session to avoid duplicate listeners accumulating.
+    // The approval pages' session keeps the rules it was made with: it refuses everything.
     const wvSession = wvContents.session;
-    const partitionKey = wvSession.storagePath ?? 'default';
-    if (wvSession !== session.defaultSession && !registeredPartitions.has(partitionKey)) {
-      registeredPartitions.add(partitionKey);
-      // A page asking the OS to open an app link (zoommtg:, slack:) waits for the person's OK in its
-      // tab (appLinks.ts). Every other permission keeps Electron's default, which grants it.
-      wvSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-        if (permission !== 'openExternal') return callback(true);
-        callback(false);
+    if (wvSession !== session.defaultSession && wvSession !== approvalPageSession() && !preparedPageSessions.has(wvSession)) {
+      preparedPageSessions.add(wvSession);
+      // A page asking the OS to open an app link (zoommtg:, slack:) waits for the person's OK in its tab (appLinks.ts).
+      limitPagePermissions(wvSession, (url, contents) => {
         const context = contents ? webviewContextMap.get(contents.id) : undefined;
-        if (context && 'externalURL' in details && details.externalURL) offerAppLink(details.externalURL, context.panelId, sendTabNotice);
+        if (context) offerAppLink(url, context.panelId, sendTabNotice);
       });
       wvSession.webRequest.onHeadersReceived(
         { urls: [
@@ -1198,17 +1195,6 @@ async function createWindow() {
   // Always apply the configured scale. Chromium can retain a zoom level for
   // this origin across windows, including when the configured scale is 1x.
   mainWindow.webContents.setZoomFactor(configManager.getConfig().uiScale ?? 1);
-
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('about:')) {
-      return { action: 'deny' };
-    }
-
-    void openExternalUrl(url).catch((error) => {
-      console.error('Failed to open external URL from window.open:', error);
-    });
-    return { action: 'deny' };
-  });
 
   mainWindow.on('closed', () => {
     mainWindow = null;
@@ -1576,10 +1562,7 @@ async function initializeServices() {
   machineConnections = new MachineConnections({
     configManager,
     invokeLocal: (channel, args) => commandRegistry.invoke(channel, args),
-    routes: {
-      prepare: (route) => remotePaneClientController.prepareRoute(route),
-      saveReport: (computerId, routeId, report) => remotePaneClientController.saveRoutesReport(computerId, routeId, report),
-    },
+    routes: remotePaneClientController,
     // D-500: a saved computer is yours when its Tailscale owner is this computer's Tailscale login.
     ownership: {
       check: (tailnet) => tailnetLoginMatches(tailnet, readTailscaleStatus),
@@ -1609,17 +1592,7 @@ async function initializeServices() {
   powerMonitor.on('resume', () => machines.resume());
   // The Notify inbox, badge and tray count cover every saved machine, in any mode.
   followSavedMachines(machineConnections);
-  // A Session's members on saved machines: their reports reach this computer's journal and overview.
-  const sessionsManager = services.orchestrationSessionManager;
-  if (sessionsManager && services.workspaceJournal) {
-    const remoteMembers = new RemoteMemberEvents({
-      machines: { subscribe: listener => machines.subscribe(listener), invoke: (machineId, channel, args) => machines.invokeOn(machineId, channel, args) },
-      journal: services.workspaceJournal,
-      members: sessionsManager,
-    });
-    remoteMembers.start();
-    sessionsManager.setRemoteMachines(remoteMachineAccess(machines));
-  }
+  machines.followSessionMembers(services);
 
   // Read before the first identity lookup overwrites it, so the renderer can
   // tell when the desktop id changed since the last launch.

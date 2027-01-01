@@ -5,27 +5,53 @@ import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSess
 import type { EditorPanelState, ToolPanel, ToolPanelType } from '@shared/types/panels';
 import type { RemotePwaCustomCommand } from '@shared/types/remoteDaemon';
 
+import type { Column } from './sessionSplit';
+
 /** How the phone draws a tab. A placeholder names the computer, where the tab opens. */
 export type TabView = 'terminal' | 'chat' | 'browser' | 'explorer' | 'diff' | 'editor' | 'file-diff' | 'logs' | 'device' | 'overview' | 'approvals' | 'files' | 'placeholder';
+
+/** Where a tab of one type opens on this app. */
+interface TabPlace {
+  /** The column it opens in where Home is docked, as on the desktop: agents and terminals left, everything else beside them. */
+  column: Column;
+}
+
+/** A type the phone draws, or one it doesn't, with what its placeholder says about why. */
+export type PhoneTab = TabPlace & (
+  | { view: Exclude<TabView, 'placeholder'> }
+  | { view: 'placeholder'; title: string; reason: string }
+);
+
+/**
+ * Every tab type and what the phone does with it. A type added to `ToolPanelType` fails the type
+ * check here until someone picks its view and column, or writes why the phone only names it.
+ */
+const PHONE_TABS = {
+  terminal: { view: 'terminal', column: 'left' },
+  chat: { view: 'chat', column: 'left' },
+  browser: { view: 'browser', column: 'right' },
+  explorer: { view: 'explorer', column: 'right' },
+  diff: { view: 'diff', column: 'right' },
+  editor: { view: 'editor', column: 'right' },
+  logs: { view: 'logs', column: 'right' },
+  device: { view: 'device', column: 'right' },
+  notes: { view: 'placeholder', column: 'right', title: 'Notes', reason: 'Notes are written and drawn on the computer.' },
+  dashboard: { view: 'placeholder', column: 'right', title: 'Dashboard', reason: 'The dashboard’s charts and lists show on the computer.' },
+  'setup-tasks': { view: 'placeholder', column: 'right', title: 'Setup tasks', reason: 'Setup tasks run once, on the computer.' },
+} satisfies Record<ToolPanelType, PhoneTab>;
+
+/** What the phone does with this tab's type. A computer on a newer Pane can send a type this app has never heard of. */
+export function phoneTab(panel: Pick<ToolPanel, 'type' | 'title'>): PhoneTab {
+  const known: Partial<Record<ToolPanelType, PhoneTab>> = PHONE_TABS;
+  return known[panel.type] ?? { view: 'placeholder', column: 'right', title: panel.title, reason: 'This tab shows on the computer.' };
+}
 
 export function tabView(panel: ToolPanel): TabView {
   if (overviewSessionId(panel) !== undefined) return 'overview';
   if (panel.id.startsWith(APPROVALS_TAB)) return 'approvals';
   if (panel.id.startsWith(FILES_TAB)) return 'files';
-  switch (panel.type) {
-    case 'terminal':
-    case 'chat':
-    case 'browser':
-    case 'explorer':
-    case 'diff':
-    case 'logs':
-    case 'device':
-      return panel.type;
-    case 'editor':
-      return (panel.state.customState as EditorPanelState | undefined)?.diff ? 'file-diff' : 'editor';
-    default:
-      return 'placeholder';
-  }
+  const { view } = phoneTab(panel);
+  return view === 'editor' && (panel.state.customState as EditorPanelState | undefined)?.diff ? 'file-diff' : view;
 }
 
 const OVERVIEW_TAB = 'session-overview:';
@@ -175,6 +201,7 @@ export function createPanelRequest(sessionId: string, option: NewPanelOption) {
     sessionId,
     type: 'terminal' as const,
     title: option.title,
+    ...(option.id.startsWith('custom-') && { metadata: { autoTitle: false } }),
     initialState: option.initialCommand ? { customState: { initialCommand: option.initialCommand } } : undefined,
   };
 }

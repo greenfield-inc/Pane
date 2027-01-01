@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { API } from '../utils/api';
 import { useConfigStore } from '../stores/configStore';
+import { reportActionFailure } from '../stores/errorStore';
 import { buildMachineList, machineOsFromPlatform, type MachineEntry, type MachineOs } from '../utils/machineList';
 import { useConnectionPresence } from './useConnectionPresence';
 import { saveColorRepair } from '../components/machines/saveMachineMark';
@@ -14,7 +15,7 @@ import type { MachineState } from '../../../shared/types/machineConnections';
 export type MachineSelectOutcome =
   | { ok: true }
   | { ok: false; needsPassword: true }
-  | { ok: false; needsPassword?: false; error: string };
+  | { ok: false; needsPassword?: false; error: string; cancelled?: boolean };
 
 interface UseMachinesOptions {
   connectionState: RemotePaneConnectionState;
@@ -176,7 +177,7 @@ export function useMachines({ connectionState, refreshMs, wrapConnect }: UseMach
         if (!computerId) return { ok: false, error: failure };
         const targetId = computerId;
         const switched = await connect(() => API.remoteDaemon.updateClientState({ activeProfileId: targetId, mode: 'remote' }));
-        if (!switched.success) return { ok: false, error: switched.error ?? failure };
+        if (!switched.success) return { ok: false, error: switched.error ?? failure, cancelled: switched.code === 'ERR_REMOTE_SWITCH_CANCELLED' };
       }
       return { ok: true };
     } catch (cause) {
@@ -190,11 +191,16 @@ export function useMachines({ connectionState, refreshMs, wrapConnect }: UseMach
 
   const select = useCallback(async (machine: MachineEntry, password?: string): Promise<MachineSelectOutcome> => {
     if (machine.action === 'password' && password === undefined) return { ok: false, needsPassword: true };
+    // Picking the current computer normally has no work to do. A failed switch can still cover it.
+    const check = connectionState.check;
+    if (machine.active && machine.action === 'none' && check && check.outcome !== 'passed') {
+      void reportActionFailure('Could not close the connection checklist', API.remoteDaemon.dismissCheck(check.id));
+    }
     const press = { id: machine.id, kind: machine.kind, action: machine.action, computerId: machine.computer?.id };
     const result = await requestMachinePress(press, () => switchTo(machine, password));
     // A newer press replaced this one: it says nothing, and the newer one reports for both.
-    return result.superseded ? { ok: true } : result.value;
-  }, [switchTo]);
+    return result.superseded ? { ok: false, cancelled: true, error: 'A newer machine switch took its place.' } : result.value;
+  }, [switchTo, connectionState.check]);
 
   return { machines, tailnet, listError, refreshing, refresh, select, switchingId };
 }

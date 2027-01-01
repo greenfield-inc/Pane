@@ -29,9 +29,9 @@ function host(executable: string) {
   return { protocol: 1, machine: os.hostname(), bootId: 'boot', pid: process.pid, executable, version: runningVersion, paneDir, userData: path.join(root, 'profile'), packaged: true, remoteEnabled: false, remoteHealthy: true, endpointFingerprint: 'fingerprint', active: working, idle: 0, blocked: 0, asksToStopAgents: asksToStopAgents || undefined };
 }
 
-async function startDesktop({ inAppUpdate = true, updateHost = true, executable = path.join(root, 'Pane.app/Contents/MacOS/Pane') } = {}) {
+async function startDesktop({ inAppUpdate = true, updateHost = true, executable = path.join(root, 'Pane.app/Contents/MacOS/Pane'), linuxUpdateMode = '' } = {}) {
   const registry = new PaneCommandRegistry();
-  if (updateHost) registry.register('runpane:update:host', () => host(executable));
+  if (updateHost) registry.register('runpane:update:host', () => ({ ...host(executable), linuxUpdateMode: linuxUpdateMode || undefined }));
   if (inAppUpdate) registry.register('runpane:update:in-app', request => inApp(request));
   registry.register('runpane:update:checkpoint', () => checkpoint());
   server = new PaneDaemonServer(registry, paneDir);
@@ -79,6 +79,79 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe.skipIf(process.platform !== 'linux')('Linux update targets', () => {
+  beforeEach(() => {
+    vi.stubEnv('HOME', root);
+    vi.stubEnv('PANE_DIR', path.join(root, '.pane'));
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('unexpected release request')));
+  });
+
+  it.each(['.pane_remote', 'custom daemon'])(
+    'keeps the service in %s when the desktop socket is missing',
+    async directory => {
+      paneDir = path.join(root, directory);
+      const launcher = path.join(paneDir, 'remote-daemon/start.sh');
+      fs.mkdirSync(path.dirname(launcher), { recursive: true });
+      fs.writeFileSync(launcher, `exec /opt/Pane/pane --daemon-headless --pane-dir "${paneDir}"\n`);
+      if (directory !== '.pane_remote') {
+        const unit = path.join(root, '.config/systemd/user/pane-remote-daemon.service');
+        fs.mkdirSync(path.dirname(unit), { recursive: true });
+        fs.writeFileSync(unit, `[Service]\nEnvironment="PANE_DIR=${paneDir}"\nExecStart="${launcher}"\n`);
+      }
+      await startDesktop({ executable: '/opt/Pane/pane' });
+      runAsManagedCli(path.join(root, 'empty'));
+      await expect(main(['update'])).rejects.toMatchObject({
+        code: 'ERR_UPDATE_HOST_UNSUPPORTED', next: expect.stringContaining('systemctl --user restart pane-remote-daemon.service'),
+      });
+      await expect(update('--yes')).rejects.toMatchObject({ code: 'ERR_UPDATE_HOST_UNSUPPORTED' });
+      expect(fetch).not.toHaveBeenCalled();
+      expect(inApp).not.toHaveBeenCalled();
+      expect(fs.readFileSync(launcher, 'utf8')).toContain(`--pane-dir "${paneDir}"`);
+      expect(fs.existsSync(path.join(root, '.local/bin/pane'))).toBe(false);
+    },
+  );
+
+  it('protects an older AppImage daemon with no service, launcher or reported launch mode', async () => {
+    paneDir = path.join(root, '.pane_remote');
+    await startDesktop({ executable: path.join(root, 'Pane.AppImage') });
+    await expect(main(['update', '--pane-only'])).rejects.toMatchObject({ code: 'ERR_UPDATE_HOST_UNSUPPORTED' });
+    await expect(update('--pane-only', '--yes')).rejects.toMatchObject({ code: 'ERR_UPDATE_HOST_UNSUPPORTED' });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(inApp).not.toHaveBeenCalled();
+    expect(checkpoint).not.toHaveBeenCalled();
+  });
+
+  it('respects the headless launch mode in a custom data directory', async () => {
+    await startDesktop({ executable: path.join(root, 'Pane.AppImage'), linuxUpdateMode: 'headless' });
+    await expect(update('--pane-only', '--yes')).rejects.toMatchObject({ code: 'ERR_UPDATE_HOST_UNSUPPORTED' });
+    expect(inApp).not.toHaveBeenCalled();
+  });
+
+  it('refuses a running .deb before handoff or shutdown, even with --yes', async () => {
+    await startDesktop({ executable: '/opt/Pane/pane' });
+    for (const args of [['--pane-only', '--dry-run'], ['--pane-only']]) {
+      await expect(update(...args)).rejects.toMatchObject({
+        code: 'ERR_UPDATE_HOST_UNSUPPORTED', next: expect.stringContaining('sudo apt install'),
+      });
+    }
+    runAsManagedCli(path.join(root, 'empty'));
+    await expect(update('--yes')).rejects.toMatchObject({ code: 'ERR_UPDATE_HOST_UNSUPPORTED' });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(inApp).not.toHaveBeenCalled();
+    expect(checkpoint).not.toHaveBeenCalled();
+  });
+
+  it('hands the running desktop AppImage to its updater even when a separate daemon exists', async () => {
+    fs.mkdirSync(path.join(root, '.pane_remote/remote-daemon'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.pane_remote/remote-daemon/start.sh'), '');
+    await startDesktop({ executable: path.join(root, '.local/bin/pane') });
+    runAsManagedCli(path.join(root, 'empty'));
+    expect(await update('--yes')).toBe(0);
+    expect(inApp).toHaveBeenCalledOnce();
+    expect(printed()).toMatchObject({ mode: 'in-app', phase: 'installing' });
+  });
 });
 
 describe('runpane update hands off to the in-app updater', () => {

@@ -23,7 +23,7 @@ export interface ChatStep {
   diff?: { path: string; oldText: string | null; newText: string };
   command?: string;
   /** `pane`: Pane approved this step with "allow once" because the tab has full access. */
-  approvedBy?: 'pane';
+  approvedBy?: 'pane' | 'you';
   /** Command output or tool result as text, for the step's own row. */
   output?: string;
   input?: JsonValue;
@@ -90,6 +90,8 @@ export interface ChatTurn {
   divider?: { text: string; at: string; profile?: string; previous?: string };
 }
 
+/** A content part's own `type`, read first so each part is decoded only as what it says it is. */
+const tagged = boundary.object({ type: boundary.string });
 const dividerContent = boundary.object({ type: boundary.literal('pane_divider'), text: boundary.string, at: boundary.string, profile: boundary.optional(boundary.string), previous: boundary.optional(boundary.string) });
 const marker = boundary.object({ type: boundary.literal('pane_turn'), stopReason: boundary.string, startedAt: boundary.string, endedAt: boundary.string });
 const plan = boundary.object({ type: boundary.literal('plan'), entries: boundary.array(boundary.object({ content: boundary.string, status: boundary.string, priority: boundary.optional(boundary.string) })) });
@@ -216,7 +218,13 @@ export function groupSteps(steps: ChatStep[]): StepGroup[] {
 }
 
 /** Where each built turn came from, so a rebuild hands back the same object for a turn whose messages kept their identity. */
-interface TurnSource { turn: ChatTurn; messages: AgentChatMessage[]; fromPart: number }
+interface TurnSource {
+  turn: ChatTurn;
+  messages: AgentChatMessage[];
+  fromPart: number;
+  /** Built from whole messages, whatever came before them: another turn starts in none of them, and no stray end marker opened it. */
+  whole: boolean;
+}
 const builtTurns = new WeakMap<AgentChatMessage, TurnSource>();
 
 /**
@@ -233,23 +241,46 @@ export function chatTurns(messages: readonly AgentChatMessage[], options: { runn
     turn.items.push({ type: 'steps', id: `steps:${pending[0].id}`, groups: groupSteps(pending) });
     pending = [];
   };
-  const open = (id: string, message: AgentChatMessage, fromPart: number, user?: AgentChatMessage) => {
+  const open = (id: string, message: AgentChatMessage, fromPart: number, user?: AgentChatMessage, whole = fromPart <= 0) => {
     flush();
+    const previous = sources.at(-1);
+    if (previous?.messages.at(-1) === message) previous.whole = false;
     turn = { id, user, items: [], running: false };
-    sources.push({ turn, messages: [message], fromPart });
+    sources.push({ turn, messages: [message], fromPart, whole });
     return turn;
   };
-  for (const message of messages) {
+  /** The turn built before from this message on, when nothing in it or after it can have changed it. */
+  const finished = (at: number): TurnSource | undefined => {
+    const before = builtTurns.get(messages[at]);
+    if (!before?.whole || before.turn.running) return undefined;
+    if (!before.messages.every((message, offset) => message === messages[at + offset])) return undefined;
+    if (before.turn.endedAt) return before;
+    // Without an end marker, only a new prompt ends a turn.
+    const next = messages[at + before.messages.length];
+    return next?.role === 'user' && !next.id.startsWith(steeredMessageId('')) ? before : undefined;
+  };
+  for (let at = 0; at < messages.length; at++) {
+    const message = messages[at];
     if (message.role === 'user' && message.id.startsWith(steeredMessageId('')) && turn && !turn.endedAt) {
       flush();
       turn.items.push({ type: 'user', id: message.id, message });
       sources.at(-1)!.messages.push(message);
       continue;
     }
+    const before = message.role === 'user' || !turn || turn.endedAt ? finished(at) : undefined;
+    if (before) {
+      flush();
+      turn = before.turn;
+      sources.push(before);
+      at += before.messages.length - 1;
+      continue;
+    }
     if (message.role === 'user') { open(`turn:${message.id}`, message, -1, message); continue; }
     for (const [index, part] of message.parts.entries()) {
       const id = `${message.id}:${index}`;
-      const divider = part.type === 'content' ? decodeOptionalBoundary(part.content, dividerContent) : undefined;
+      const content = part.type === 'content' ? part.content : undefined;
+      const tag = part.type === 'content' ? decodeOptionalBoundary(content, tagged)?.type : undefined;
+      const divider = tag === 'pane_divider' ? decodeOptionalBoundary(content, dividerContent) : undefined;
       if (divider) {
         // A turn of its own, already over: whatever follows opens the next turn.
         const line = open(`divider:${id}`, message, index);
@@ -260,10 +291,10 @@ export function chatTurns(messages: readonly AgentChatMessage[], options: { runn
         line.endedAt = divider.at;
         continue;
       }
-      const end = part.type === 'content' ? decodeOptionalBoundary(part.content, marker) : undefined;
+      const end = tag === 'pane_turn' ? decodeOptionalBoundary(content, marker) : undefined;
       // A finished turn stays finished: what the agent does afterwards, with no prompt open, is a turn of its own.
       if (end && turn?.endedAt) continue;
-      const current: ChatTurn = turn && !turn.endedAt ? turn : open(`turn:start:${message.id}`, message, index);
+      const current: ChatTurn = turn && !turn.endedAt ? turn : open(`turn:start:${message.id}`, message, index, undefined, index === 0 && !end);
       const used = sources.at(-1)!.messages;
       if (used.at(-1) !== message) used.push(message);
       if (part.type === 'tool') { pending.push(cachedStep(part)); continue; }
@@ -274,9 +305,9 @@ export function chatTurns(messages: readonly AgentChatMessage[], options: { runn
         continue;
       }
       if (part.type !== 'content') continue;
-      const todo = decodeOptionalBoundary(part.content, plan);
+      const todo = tag === 'plan' ? decodeOptionalBoundary(content, plan) : undefined;
       if (todo) { current.items.push({ type: 'plan', id, entries: todo.entries.map(entry => entry.priority ? entry : { content: entry.content, status: entry.status }) }); continue; }
-      const picture = decodeOptionalBoundary(part.content, image);
+      const picture = tag === 'image' ? decodeOptionalBoundary(content, image) : undefined;
       if (picture) { current.items.push({ type: 'image', id, mimeType: picture.mimeType, data: picture.data }); continue; }
       current.items.push({ type: 'content', id, content: part.content });
     }

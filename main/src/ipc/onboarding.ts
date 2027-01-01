@@ -15,11 +15,11 @@ import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDec
 import { toPaneDaemonError } from '../../../shared/paneError';
 import type { PaneDaemonError } from '../../../shared/types/daemon';
 import type { FirstRunAgent, FirstStepsState } from '../../../shared/types/onboarding';
-import { agentPresetsForPlatform } from '../../../shared/constants/agentLaunchPresets';
+import { firstRunAgentPresets } from '../../../shared/constants/agentLaunchPresets';
 import { getDefaultWSLDistribution } from '../utils/wslUtils';
 import { checkRepoFolder, findHostRepoContext, findWslRepos } from '../services/repoFinder';
 import { samePath } from '../services/paneChatMigrateOffer';
-import { configuredAgent } from '../../../shared/agents';
+import { isAgentOnPath } from '../utils/onPath';
 import { windowsCommandShell, windowsProgramToStart } from '../utils/windowsProgram';
 
 /** Returns exec options that include the user's full shell PATH (Homebrew, nvm, etc.). */
@@ -37,16 +37,11 @@ async function runProbe(command: string, timeout?: number): Promise<string> {
   return (await execAsync(command, shellExecOpts({ encoding: 'utf-8', timeout, windowsHide: true }))).stdout;
 }
 
-/** The agents the first-run screen offers on this platform, and whether a login shell finds each CLI. */
+/** The agents the first-run screen offers and whether the terminal PATH includes each CLI. */
 async function findFirstRunAgents(): Promise<FirstRunAgent[]> {
-  const presets = agentPresetsForPlatform(process.platform)
-    .filter(preset => configuredAgent(preset.id).onboarding);
-  return Promise.all(presets.map(async preset => {
-    const binary = preset.command.split(' ')[0];
-    const found = await runProbe(process.platform === 'win32' ? `where $PATH:${binary}` : `command -v ${binary}`, 10_000)
-      .then(output => output.trim().length > 0, () => false);
-    return { id: preset.id, found };
-  }));
+  return Promise.all(firstRunAgentPresets(process.platform).map(async ({ id }) => ({
+    id, found: await isAgentOnPath(id),
+  })));
 }
 
 const PANE_REPO = 'greenfield-inc/Pane';

@@ -120,7 +120,8 @@ export function MachineSwitcher({ machineId, hostname, onSelect, all, describe }
             const local = machine.kind === 'local';
             const snapshot = summary?.kind === 'ok' ? summary.snapshot : undefined;
             const label = local ? (snapshot?.hostname ?? (machine.id === machineId ? hostname : undefined) ?? machine.label) : machine.label;
-            const level = summary?.kind === 'ok' ? (summary.snapshot.disk.level === 'ok' ? summary.snapshot.memory.level : summary.snapshot.disk.level) : 'ok';
+            const disk = summary?.kind === 'ok' ? summary.snapshot.disk.level : 'ok';
+            const level = summary?.kind === 'ok' && (disk === 'ok' || disk === 'unavailable') ? summary.snapshot.memory.level : disk;
             return (
               <li key={machine.id} role="option" aria-selected={machine.id === machineId}>
                 <button type="button" onClick={() => pick(machine.id)}

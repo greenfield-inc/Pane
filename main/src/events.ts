@@ -1,4 +1,4 @@
-import { getPaneEventSink } from './core/runtime';
+import { getPaneDaemonEventSink, getPaneEventSink } from './core/runtime';
 import type { AppServices } from './ipc/types';
 import type { VersionInfo } from './services/versionChecker';
 import { addSessionLog } from './services/session-logs';
@@ -12,7 +12,7 @@ import {
 import type { GitCommit } from './services/gitDiffManager';
 import type { Project } from './database/models';
 import type { GitStatus } from '../../shared/types/session';
-import type { PaneEventArgument } from './core/eventSink';
+import type { PaneEventArgument, PaneEventSink } from './core/eventSink';
 import type { AgentState, PanelAgentStatusEvent } from '../../shared/types/agentStatus';
 import type { SessionActivity } from '../../shared/types/orchestrationSession';
 
@@ -24,8 +24,12 @@ function isArchivedSessionOutputValidation(validation: { error?: string; session
 }
 
 function sendRendererEvent(channel: string, ...args: PaneEventArgument[]): void {
+  sendEvent(getPaneEventSink(), channel, ...args);
+}
+
+function sendEvent(sink: PaneEventSink, channel: string, ...args: PaneEventArgument[]): void {
   try {
-    getPaneEventSink().send(channel, ...args);
+    sink.send(channel, ...args);
   } catch (error) {
     console.error(`[Main] Failed to send ${channel} event:`, error);
   }
@@ -434,9 +438,15 @@ export function setupEventListeners(services: AppServices): void {
   });
 
   // Listen to gitStatusManager events and broadcast to renderer
-  // Only broadcast for active sessions or recent updates to reduce EventEmitter load
-  gitStatusManager.on('git-status-updated', (sessionId: string, gitStatus: GitStatus) => {
-    sendRendererEvent('git-status-updated', { sessionId, gitStatus });
+  // This window takes a batch as one message. Connected computers, older ones too, take one event per Pane.
+  gitStatusManager.on('git-status-updated-batch', (updates: Array<{ sessionId: string; status: GitStatus }>) => {
+    sendRendererEvent('git-status-updated-batch', updates);
+  });
+  gitStatusManager.on('git-status-loading-batch', (sessionIds: string[]) => {
+    sendRendererEvent('git-status-loading-batch', sessionIds);
+  });
+  gitStatusManager.on('git-status-updated', (sessionId: string, gitStatus: GitStatus, inBatch = false) => {
+    sendEvent(inBatch ? getPaneDaemonEventSink() : getPaneEventSink(), 'git-status-updated', { sessionId, gitStatus });
   });
 
   // A watched Pane's files changed on disk; `paths` is null when which ones isn't known. Open editors read theirs again.
@@ -445,8 +455,8 @@ export function setupEventListeners(services: AppServices): void {
   });
 
   // Listen for git status loading events
-  gitStatusManager.on('git-status-loading', (sessionId: string) => {
-    sendRendererEvent('git-status-loading', { sessionId });
+  gitStatusManager.on('git-status-loading', (sessionId: string, inBatch = false) => {
+    sendEvent(inBatch ? getPaneDaemonEventSink() : getPaneEventSink(), 'git-status-loading', { sessionId });
   });
 
   // Listen for archive progress events

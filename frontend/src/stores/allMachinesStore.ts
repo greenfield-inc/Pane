@@ -345,9 +345,9 @@ function connectAllMachinesFeed(): () => void {
     const ids = new Set(machines.map((machine) => machine.id));
     const kept = Object.fromEntries(Object.entries(snapshots).filter(([id]) => ids.has(id)));
     const notice = useAllMachinesStore.getState().offlineNotice;
-    // The machine answers again, so its row can be opened.
+    // A recovered or forgotten machine no longer needs its offline notice.
     useAllMachinesStore.setState({ machines, snapshots: kept });
-    if (notice && machines.find((machine) => machine.id === notice.machineId)?.status === 'online') {
+    if (notice && (!ids.has(notice.machineId) || machines.find((machine) => machine.id === notice.machineId)?.status === 'online')) {
       useAllMachinesStore.setState({ offlineNotice: null });
     }
     scheduleGraceTick(machines);
@@ -415,6 +415,7 @@ export function machineViews(state: Pick<AllMachinesState, 'machines' | 'snapsho
     return {
       machine: {
         ...(entries.get(machine.id) ?? { id: machine.id, name: machine.label, os: null, slot: 0, letters: machineLetter(machine.label) }),
+        ...(machine.installId && { installId: machine.installId }),
         ...(machine.access === 'read' && { readOnly: true }),
       },
       snapshot: state.snapshots[machine.id] ?? null,

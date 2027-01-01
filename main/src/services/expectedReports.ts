@@ -69,7 +69,7 @@ export interface ExpectedReportTrackerOptions {
 
 export class ExpectedReportTracker {
   private readonly expectations = new Map<string, Expectation>();
-  private readonly raising = new Set<string>();
+  private readonly raising = new Map<string, TerminalExpectedReport>();
   /** Ready panels waiting for their background work to end, with the READY that started the wait. */
   private readonly waiting = new Map<string, { entry: RunpaneWorkspaceEntry; timer: ReturnType<typeof setTimeout> }>();
   private readonly unsubscribe: () => void;
@@ -151,13 +151,13 @@ export class ExpectedReportTracker {
     if (!expected || this.raising.has(panelId)) return;
     this.stopWaiting(panelId);
     if (expected.pending || this.fulfilled(panelId, expected)) { this.clear(panelId); return; }
-    this.raising.add(panelId);
+    this.raising.set(panelId, expected);
     try {
       await this.raise({ ...panel, reason: 'exited' }, panelId, expected);
     } catch (error) {
       this.options.log?.('[ExpectedReports] Could not journal the missing report of an exited agent', error instanceof Error ? error : new Error(String(error)));
     } finally {
-      this.raising.delete(panelId);
+      if (this.raising.get(panelId) === expected) this.raising.delete(panelId);
       // Its agent is gone either way: keeping the expectation would refuse every new piece of work.
       if (this.expectations.get(panelId) === expected) this.clear(panelId);
     }
@@ -177,12 +177,17 @@ export class ExpectedReportTracker {
     }
     // Pause stopped the agent mid-work; like its withdrawn Notify cards, the report it owed is dropped.
     if (entry.kind === 'panel.paused') {
-      if (!this.raising.has(panelId)) this.clear(panelId);
+      this.raising.delete(panelId);
+      this.clear(panelId);
       return;
     }
     if (entry.kind !== 'agent.ready' && entry.kind !== 'panel.exited') return;
     const expected = this.expectations.get(panelId);
-    if (!expected || this.raising.has(panelId) || (expected.pending && entry.kind !== 'panel.exited')) return;
+    if (!expected || this.raising.has(panelId)) return;
+    if (expected.pending) {
+      if (entry.kind === 'panel.exited') this.clear(panelId);
+      return;
+    }
     if (entry.kind === 'agent.ready' && this.options.backgroundWork?.(panelId)) {
       this.waitForBackground(panelId, entry);
       return;
@@ -193,13 +198,13 @@ export class ExpectedReportTracker {
   private raiseNow(entry: RunpaneWorkspaceEntry, panelId: string, expected: TerminalExpectedReport): void {
     // One missing report per expectation: the next dispatch arms it again.
     if (this.fulfilled(panelId, expected)) { this.clear(panelId); return; }
-    this.raising.add(panelId);
+    this.raising.set(panelId, expected);
     void this.raise(missingReportSource(entry), panelId, expected)
       .catch(error => {
         this.options.log?.('[ExpectedReports] Could not journal a missing report', asError(error));
         if (!this.disposed && this.expectations.get(panelId) === expected) this.waitForBackground(panelId, entry);
       })
-      .finally(() => this.raising.delete(panelId));
+      .finally(() => { if (this.raising.get(panelId) === expected) this.raising.delete(panelId); });
   }
 
   private async raise(source: MissingReportSource, panelId: string, expected: TerminalExpectedReport): Promise<void> {

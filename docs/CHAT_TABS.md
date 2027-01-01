@@ -36,7 +36,11 @@ entries and new Sessions open their orchestrator in a terminal. Open chat tabs k
   `--full-access` turns on the composer's Full access for the new tab, and
   `--mode`, `--model` and `--effort` pick the composer's permission mode, model
   and effort (a choice's value or its shown name), all before the first prompt is
-  sent. The JSON says what happened: `fullAccess: {requested, applied}` and
+  sent. `--permission-mode` is an alias for `--mode`. Use
+  `--chat --agent codex --permission-mode ask` to let Codex edit the workspace
+  and send approval requests, including MCP tools configured to prompt, to you.
+  Both `ask` and `default` select `workspace-write`. Pane checks the mode
+  before sending the first prompt. The JSON says what happened: `fullAccess: {requested, applied}` and
   `chat` with the settings the composer now shows. A setting the agent can't
   take stops the tab with the prompt unsent (`ok: false`, `chat.reason`). Full
   access that the agent doesn't allow on this computer doesn't stop it: the chat
@@ -162,7 +166,7 @@ Pane never asks the running Claude.
   banner. If it has no messages yet, the chat starts new with a "Started a new
   conversation" note instead.
 - **Not sure**: no report from this launch (a terminal started before the update
-  or by an older Agent Farm, WSL and SSH tabs) and every terminal of another
+  or by an older Agent Farm, or a tab without the hook) and every terminal of another
   agent (Codex, OpenCode, Antigravity). The chat
   lists the folder's conversations (ACP `session/list`), leaves out any open in
   another Pane tab on this machine, and opens the newest, with the banner
@@ -203,6 +207,23 @@ A terminal Codex that runs through Codex's shared background service
 (`codex app-server daemon`) stays that thread's writer after the terminal stops,
 so loading it in chat fails with "in use by another Codex client".
 
+**Restarting a terminal in WSL or over SSH.** A WSL Session that runs
+`claude` directly saves the conversation ID for restart. With the default
+**CLI reports its ID** template, Pane also adds the SessionStart hook so
+it can follow a later `/resume`, unless the command supplies its own
+`--settings`. A tab closed before the first message can start again with
+the same ID. Explicit conversation flags and Agent Farm launches keep
+their own restart rules.
+
+If an older WSL Session used that template and has no saved ID, Pane
+opens the newest conversation in the Session folder in that distribution
+that another tab isn't using. The terminal says “Opened the most recent
+conversation here · Pick another with /resume.” If none is available,
+Pane says it started a new conversation.
+
+An SSH tab reconnects to its host. To continue a conversation there,
+start Claude and type `/resume`.
+
 ## Files and skills in a message
 
 Type `@`, `$` or `/` at the start of a word. One menu opens above the message box,
@@ -212,7 +233,7 @@ on desktop, the web app and the phone, and a pick goes into the text.
 | --- | --- | --- |
 | `@` | files and folders of the tab's folder; with nothing typed, the files this Pane changed, then top-level folders and files | `@path`, or `@"path"` when it has a space; a folder ends with `/` |
 | `$` | the agent's skills | `$name` |
-| `/` first in the message | the agent's commands and skills, plus Pane's own **/clear** and, except on the phone, **/resume** | `/name` for a command, `$name` for a skill |
+| `/` first in the message | the agent's commands and skills, plus Pane's own **/clear** and **/resume** | `/name` for a command, `$name` for a skill |
 | `/` later in the message | skills whose name it begins | `$name` |
 
 - **Keys**: the first row is chosen. ↑ and ↓ wrap, Enter or Tab picks, Escape closes
@@ -239,22 +260,34 @@ on desktop, the web app and the phone, and a pick goes into the text.
   the message as typed, also after a restart: Pane keeps its text beside the conversation, for any tab that opens it, since
   Claude's own history holds only the skill's part.
 
+## Edit and continue
+
+Hover over your message and choose **Edit and continue**. On the phone,
+press and hold the message. When you choose **Send edit**, Pane starts a
+new conversation with the history before that message and sends your edit
+with its attached images. Type `/resume` and choose **Original before edit**
+to reopen the full conversation, including the later turns.
+
+Files stay as they are. The agent can change them as it responds. The action
+appears when the agent is idle, the queue is empty and the agent offers a
+fork at that message. Claude and Codex both offer these fork points.
+
 ## Continuing a past conversation (/resume)
 
 Any chat tab can continue another conversation from its folder. Type `/resume`
 (the composer menu lists it as Pane's own, since Claude Code hides its `/resume`
 from chat and Codex has none) or press **Pick another** on the banner. The
-picker lists the folder's conversations newest first, with a filter. The tab's
-own is marked "open here"; one open in another Pane tab shows "Open in tab …"
+picker puts the original before your edit first, then lists the other
+conversations in this folder from newest to oldest. Desktop and web also
+offer a filter. The current conversation is marked "open here"; one open in another Pane tab shows "Open in tab …"
 and can't be picked, so two processes never write one conversation. Picking one
 reloads the tab on it with its history; the tab keeps its Session. Picking is
 refused while the agent is in the middle of a turn, and while messages wait in
 the queue, since they were written for the current conversation (remove them or
 let them send first). Pane lists up to the newest 2,000 conversations of a
-folder; past that the picker says older ones aren't shown. A conversation running
+folder. A conversation running
 outside Pane (a plain shell `claude`) can't be detected and is listed like any
-other. The picker works in the desktop chat tab and the remote web app. The phone
-has no picker: `/resume` there isn't sent to the agent, and a line says where to use it.
+other. The picker works on desktop, in the web app and on the phone.
 
 ## Where the agent runs, and sign-in
 
@@ -743,7 +776,9 @@ sessions resume`, `runpane panes resume`) starts the chat again.
 ## runpane on chat tabs
 
 `panels submit` sends an ACP prompt and returns an `acp-receipt` (queued while
-the agent works). `panels wait` is ready when a turn ended and nothing is queued,
+the agent works). If a permission prompt is open, Pane refuses the submission,
+including `--interrupt`. Answer in Approvals or the chat tab and submit again.
+`panels wait` is ready when a turn ended and nothing is queued,
 and returns at once as blocked while an approval or question waits. A text
 wait (`--for text`) searches only what the agent writes after the wait starts,
 plus a reply still streaming then, never the person's prompts. `screen`
@@ -1012,8 +1047,8 @@ When Pane resolves a Session's printed launch it:
 
 - moves the profile's instructions (Claude's `_meta.systemPrompt.append`, Codex's
   `CODEX_CONFIG` `developer_instructions`, both with LAUNCH CONTEXT) into the
-  Session folder as `PROFILE.md` and a marked section of its `AGENTS.md`, which
-  `CLAUDE.md` imports. A resumed conversation reads instruction files again but not
+  Session folder as `PROFILE.md` and a marked section of its `AGENTS.md` (above
+  Pane's own section), which `CLAUDE.md` imports. A resumed conversation reads instruction files again but not
   a launch's system prompt, so a later reload or switch of profile reaches it.
   Pane marks its `PROFILE.md` on the first line and replaces or removes only a
   marked one: a `PROFILE.md` a person or agent wrote stays as it is;

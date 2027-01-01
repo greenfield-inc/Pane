@@ -129,6 +129,31 @@ describe('sentMessagesByTurn', () => {
   });
 });
 
+describe('sentMessagesByTurn with times that overlap or are missing', () => {
+  const at = (time: string) => `2026-11-25T${time}.000Z`;
+  const placed = (spans: { id: string; startedAt?: string; endedAt?: string }[], ...times: string[]) =>
+    [...sentMessagesByTurn(spans, times.map((time, index) => record(index + 1, { sender: party('me', 'x'), createdAt: at(time) })), 'me')]
+      .map(([turn, sent]) => [turn, sent.map(item => item.ref)]);
+
+  it('puts a message in the latest turn that had started, when turns overlap or start together', () => {
+    const spans = [
+      { id: 'A', startedAt: at('10:00:00'), endedAt: at('10:10:00') },
+      { id: 'B', startedAt: at('10:03:00'), endedAt: at('10:06:00') },
+      { id: 'C', startedAt: at('10:05:00'), endedAt: at('10:08:00') },
+      { id: 'D', startedAt: at('10:05:00'), endedAt: at('10:07:00') },
+    ];
+    // B holds two in the order they were sent; nothing falls back to A, though A ends last.
+    expect(placed(spans, '10:02:59', '10:03:00', '10:04:59', '10:05:00', '10:09:00')).toEqual([['A', ['M-1']], ['B', ['M-2', 'M-3']], ['D', ['M-4', 'M-5']]]);
+  });
+
+  it('leaves out a message older than the first turn with a time, even below a turn without one', () => {
+    const spans = [{ id: 'A' }, { id: 'B', startedAt: at('10:00:00'), endedAt: at('10:01:00') }];
+    expect(placed(spans, '09:59:59', '10:00:00')).toEqual([['B', ['M-2']]]);
+    // With no time to compare, the last turn takes them.
+    expect(placed([{ id: 'A' }, { id: 'B' }], '09:59:59', '10:00:00')).toEqual([['B', ['M-1', 'M-2']]]);
+  });
+});
+
 describe('checkedChatLine', () => {
   const ROUTE = '\n\nReply with runpane reply M-12 "…": it reaches the "Omni Chat" Session orchestrator, who never sees your own chat.';
   const records = (list: AgentMessageRecord[]) => ({ available: true, panelId: 'receiver', byRef: new Map(list.map(item => [item.ref, item])) });
@@ -271,12 +296,29 @@ describe('own workers and retried sends (T-133)', () => {
     expect(sentMessagesByTurn(turns, [failed, retry], 'orch').get('t')?.map(item => item.ref)).toEqual(['M-18']);
   });
 
+  it.each([
+    [1, ['M-1']],
+    [2, ['M-1', 'M-2']],
+    [3, ['M-1', 'M-2', 'M-3']],
+  ])('gathers %i failed sends, oldest first, under the retry that went and leaves other messages alone', (failures, refs) => {
+    const failed = Array.from({ length: failures }, (_, index) => sent(index + 1, { state: 'undelivered' }));
+    // A failed send with other text, and one to another tab, sit between the failures and the retry.
+    const others = [sent(10, { state: 'undelivered', text: 'Something else' }), sent(11, { state: 'undelivered', receiver: party('w2', 'Other') })];
+    const { folded, attempts } = retriedAttempts([sent(20), ...others, ...failed.reverse()], 'orch');
+    expect([...folded]).toEqual(refs);
+    expect([...attempts].map(([ref, earlier]) => [ref, earlier.map(item => item.ref)])).toEqual([['M-20', refs]]);
+  });
+
   it('gathers a chain of failed sends under the last one, and keeps a failed send nobody retried', () => {
     const chain = [sent(16, { state: 'undelivered' }), sent(17, { state: 'undelivered' }), sent(18)];
     const { folded, attempts } = retriedAttempts(chain, 'orch');
     expect([...folded].sort()).toEqual(['M-16', 'M-17']);
     expect(attempts.get('M-18')?.map(item => item.ref)).toEqual(['M-16', 'M-17']);
     expect(attempts.has('M-17')).toBe(false);
+    // With no delivered retry, the newest failed send keeps its card and gathers the rest.
+    const failing = retriedAttempts(chain.slice(0, 2), 'orch');
+    expect([...failing.folded]).toEqual(['M-16']);
+    expect(failing.attempts.get('M-17')?.map(item => item.ref)).toEqual(['M-16']);
     // Different text, a different tab, or a send from another tab is not a retry.
     expect(retriedAttempts([sent(1, { state: 'undelivered' }), sent(2, { text: 'Something else' })], 'orch').folded.size).toBe(0);
     expect(retriedAttempts([sent(1, { state: 'undelivered' }), sent(2, { receiver: party('w2', 'Other') })], 'orch').folded.size).toBe(0);

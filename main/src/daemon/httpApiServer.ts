@@ -47,7 +47,6 @@ import {
   NATIVE_APP_WEBSOCKET_ORIGIN,
   type RemoteDaemonConnectedClient,
   type RemoteDaemonConfig,
-  type RemoteDaemonEventEnvelope,
   type RemoteDaemonHeartbeatPayload,
   type RemoteInvokeRequest,
 } from '../../../shared/types/remoteDaemon';
@@ -55,7 +54,7 @@ import { remoteHostRuntimeStateStore } from './remoteHostRuntimeState';
 import { getRemotePwaAssetResponse } from './pwaStaticAssets';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import type { BoundarySchema, JsonValue } from '../../../shared/validation/boundaryDecoder';
-import { serializeJsonTransport } from './jsonTransport';
+import { serializeJsonTransport, stringifyJsonTransport } from './jsonTransport';
 import { PaneError, toPaneDaemonError } from '../../../shared/paneError';
 import { DEEPGRAM_LISTEN_ENDPOINT } from '../../../shared/voice/deepgramLive';
 import { relayDeepgramLive, savedDeepgramKey } from '../services/voiceStreamRelay';
@@ -199,6 +198,7 @@ type RemoteRequestAuthResult =
       label: string;
       /** "computer" for a computer linked through QR pairing. */
       kind?: 'glasses' | 'computer';
+      phoneId?: string;
       /** Linked computers only: the computer's relay id. */
       computerId?: string;
       /** "read" for a device paired Read only; absent for full access. */
@@ -379,11 +379,11 @@ export class PaneRemoteHttpApiServer {
   private server: http.Server | null = null;
   private voiceDeepgramWss: WebSocketServer | null = null;
   private portStreamWss: WebSocketServer | null = null;
-  /** Open port and glasses voice streams and who opened them; each one closes when its caller loses access. */
-  private readonly admittedSockets = new Map<WebSocket, AdmittedIdentity>();
+  /** How to close each WebSocket or media response when its caller loses access. */
+  private readonly admittedStreams = new Map<() => void, AdmittedIdentity>();
   /** Who each unused screen ticket was given to, so the stream it opens closes when they lose access. */
   private readonly screenTicketOwners = new Map<string, AdmittedIdentity>();
-  private admittedSocketCheckTimer: NodeJS.Timeout | null = null;
+  private admittedStreamCheckTimer: NodeJS.Timeout | null = null;
   private readonly eventClients = new Map<string, ConnectedRemoteEventClient>();
   /** Per remote client/runtime visibility map: clientPrefix -> viewerId -> visible panel IDs. */
   private readonly visiblePanelsByClientPrefix = new Map<string, Map<string, Set<string>>>();
@@ -427,16 +427,13 @@ export class PaneRemoteHttpApiServer {
             return;
           }
 
-          const eventArgs = serializeJsonTransport(args, boundary.array(boundary.json));
-          const payload: RemoteDaemonEventEnvelope = {
-            channel,
-            args: eventArgs,
-            timestamp: new Date().toISOString(),
-          };
-
-          // Pre-serialize once per broadcast instead of once per connected client.
-          const terminalOutputPanelId = channel === 'terminal:output' ? extractTerminalOutputPanelId(eventArgs[0]) : null;
-          const fullFrame = formatSseEvent('daemon-event', payload);
+          const terminalOutputPanelId = channel === 'terminal:output'
+            ? decodeOptionalBoundary(args[0], terminalOutputPanelIdSchema)?.panelId ?? null
+            : null;
+          // Serialized once per broadcast, and only when some client receives the event.
+          let argsJson: string | undefined;
+          let timestamp = '';
+          let fullFrame: string | undefined;
           let readFrame: string | null | undefined;
 
           for (const [clientConnectionId, client] of this.eventClients) {
@@ -446,19 +443,25 @@ export class PaneRemoteHttpApiServer {
             if (terminalOutputPanelId !== null && !this.isPanelVisibleToClient(client.visibilityPrefix, terminalOutputPanelId)) {
               continue;
             }
-            let frame: string | null = fullFrame;
-            if (client.access === 'read') {
-              if (readFrame === undefined) {
-                const readArgs = readableEvent(channel, eventArgs);
-                readFrame = readArgs ? formatSseEvent('daemon-event', { ...payload, args: readArgs }) : null;
-              }
-              frame = readFrame;
-            }
-            if (!frame) continue;
             if (!this.isStillAdmitted(client)) {
               this.dropEventClient(clientConnectionId);
               continue;
             }
+            if (argsJson === undefined) {
+              argsJson = stringifyJsonTransport(args);
+              timestamp = new Date().toISOString();
+            }
+            let frame: string | null;
+            if (client.access === 'read') {
+              if (readFrame === undefined) {
+                const readArgs = readableEvent(channel, decodeBoundary(JSON.parse(argsJson), boundary.array(boundary.json)));
+                readFrame = readArgs ? formatDaemonEvent(channel, JSON.stringify(readArgs), timestamp) : null;
+              }
+              frame = readFrame;
+            } else {
+              frame = fullFrame ??= formatDaemonEvent(channel, argsJson, timestamp);
+            }
+            if (!frame) continue;
 
             try {
               writeRawSseFrame(client.stream, frame);
@@ -499,14 +502,13 @@ export class PaneRemoteHttpApiServer {
       this.dropEventClient(clientConnectionId);
     }
 
-    const streams = [...this.admittedSockets.entries()]
-      .filter(([, identity]) => !clientIdSet || (identity.remoteClientId !== null && clientIdSet.has(identity.remoteClientId)))
-      .map(([stream]) => stream);
-    for (const stream of streams) {
-      stream.terminate();
+    let disconnected = clientConnectionIds.length;
+    for (const [close, identity] of this.admittedStreams) {
+      if (clientIdSet && (!identity.remoteClientId || !clientIdSet.has(identity.remoteClientId))) continue;
+      close();
+      disconnected++;
     }
-
-    return clientConnectionIds.length + streams.length;
+    return disconnected;
   }
 
   async start(): Promise<void> {
@@ -610,8 +612,8 @@ export class PaneRemoteHttpApiServer {
     this.address = null;
     this.stopWatchingGlassesRevokes?.();
     this.stopWatchingGlassesRevokes = null;
-    if (this.admittedSocketCheckTimer) clearInterval(this.admittedSocketCheckTimer);
-    this.admittedSocketCheckTimer = null;
+    if (this.admittedStreamCheckTimer) clearInterval(this.admittedStreamCheckTimer);
+    this.admittedStreamCheckTimer = null;
     const webSocketServers = [this.voiceDeepgramWss, this.portStreamWss];
     this.voiceDeepgramWss = null;
     this.portStreamWss = null;
@@ -706,7 +708,7 @@ export class PaneRemoteHttpApiServer {
     const glassesClient = glasses?.client;
     const identity = glassesClient ? glassesIdentity(glassesClient) : auth?.ok ? this.admittedIdentity(request, auth, url) : null;
     wss.handleUpgrade(request, socket, head, (client) => {
-      if (identity) this.trackAdmittedSocket(client, identity);
+      if (identity) this.trackAdmittedStream(client, identity);
       relayDeepgramLive(client, deepgramApiKey, { endpoint: this.deepgramListenEndpoint, language: dictationLanguageOf(config) });
     });
   }
@@ -764,7 +766,7 @@ export class PaneRemoteHttpApiServer {
     }
     const identity = this.admittedIdentity(request, auth, url);
     wss.handleUpgrade(request, socket, head, (client) => {
-      this.trackAdmittedSocket(client, identity);
+      this.trackAdmittedStream(client, identity);
       // By name, so a service on either IPv4 or IPv6 loopback answers.
       const upstream = net.connect({ host: 'localhost', port });
       const stream = createWebSocketStream(client);
@@ -792,7 +794,7 @@ export class PaneRemoteHttpApiServer {
       return;
     }
     wss.handleUpgrade(request, socket, head, (client) => {
-      this.trackAdmittedSocket(client, owner);
+      this.trackAdmittedStream(client, owner);
       host.attach(client, phone);
     });
   }
@@ -834,8 +836,8 @@ export class PaneRemoteHttpApiServer {
     writeRawHttpError(socket, 403, `${refusal.message} ${refusal.next}`, refusal.code);
   }
 
-  /** Who an admitted WebSocket belongs to, so a later revoke or narrower access closes it. */
-  private admittedIdentity(request: IncomingMessage, auth: Extract<RemoteRequestAuthResult, { ok: true }>, url: URL): AdmittedIdentity {
+  /** Pass the URL only on routes that accept a token from the query string. */
+  private admittedIdentity(request: IncomingMessage, auth: Extract<RemoteRequestAuthResult, { ok: true }>, url?: URL): AdmittedIdentity {
     return {
       remoteClientId: auth.client?.id ?? null,
       remoteClientTokenHash: auth.client?.tokenHash ?? null,
@@ -843,30 +845,31 @@ export class PaneRemoteHttpApiServer {
       workspaceCredentials: this.workspace
         ? {
           login: request.headers['tailscale-user-login'],
-          authorization: getAuthorizationHeaderForRequest(request, url.searchParams.get('access_token')),
+          authorization: getAuthorizationHeaderForRequest(request, url?.searchParams.get('access_token')),
         }
         : null,
       glassesOrigin: null,
     };
   }
 
-  /**
-   * A removed pairing code, narrower visibility, a new password, a revoked glasses device or a
-   * removed glasses origin closes the socket within one heartbeat.
-   */
-  private trackAdmittedSocket(client: WebSocket, identity: AdmittedIdentity): void {
-    this.admittedSockets.set(client, identity);
-    this.admittedSocketCheckTimer ??= setInterval(() => {
-      for (const [stream, admitted] of this.admittedSockets) {
-        if (!this.isStillAdmitted(admitted)) stream.terminate();
+  /** Recheck idle or backpressured streams within one heartbeat. */
+  private trackAdmittedStream(client: WebSocket | ServerResponse, identity: AdmittedIdentity): void {
+    const close = () => {
+      if (client instanceof WebSocket) client.terminate();
+      else client.destroy();
+    };
+    this.admittedStreams.set(close, identity);
+    this.admittedStreamCheckTimer ??= setInterval(() => {
+      for (const [disconnect, admitted] of this.admittedStreams) {
+        if (!this.isStillAdmitted(admitted)) disconnect();
       }
     }, this.heartbeatIntervalMs);
-    this.admittedSocketCheckTimer.unref?.();
+    this.admittedStreamCheckTimer.unref?.();
     client.once('close', () => {
-      this.admittedSockets.delete(client);
-      if (this.admittedSockets.size === 0 && this.admittedSocketCheckTimer) {
-        clearInterval(this.admittedSocketCheckTimer);
-        this.admittedSocketCheckTimer = null;
+      this.admittedStreams.delete(close);
+      if (this.admittedStreams.size === 0 && this.admittedStreamCheckTimer) {
+        clearInterval(this.admittedStreamCheckTimer);
+        this.admittedStreamCheckTimer = null;
       }
     });
   }
@@ -1158,7 +1161,7 @@ export class PaneRemoteHttpApiServer {
       const result = await this.commandRegistry.invokeRemote(
         invokeRequest.channel,
         this.getInvokeArgsForRequest(invokeRequest, auth, request),
-        { teammate, readOnly: access === 'read', owner: this.ownerOf(request, auth), caller: invokeRequest.caller },
+        { teammate, readOnly: access === 'read', owner: this.ownerOf(request, auth), phone: Boolean(auth.client?.phoneId), caller: invokeRequest.caller },
       );
       const compacted = compactRemoteInvokeResult(invokeRequest.channel, result);
       return access === 'read' ? readableResult(invokeRequest.channel, serializeJsonTransport(compacted ?? null, boundary.json)) : compacted;
@@ -1204,6 +1207,9 @@ export class PaneRemoteHttpApiServer {
       this.writeJson(response, 403, { ok: false, error: readOnlyRefusal('file previews') } satisfies RemoteInvokeErrorPayload);
       return;
     }
+    if (response.destroyed || request.socket.destroyed) return;
+    const identity = this.admittedIdentity(request, auth);
+    const stillAdmitted = () => this.isStillAdmitted(identity);
     const abort = new AbortController();
     response.once('close', () => abort.abort());
     const range = request.headers.range;
@@ -1211,6 +1217,14 @@ export class PaneRemoteHttpApiServer {
       sessionId: url.searchParams.get('sessionId') ?? '',
       filePath: url.searchParams.get('filePath') ?? '',
     }, new Request(url, { method: request.method, headers: range ? { Range: range } : {}, signal: abort.signal }));
+    // Resolving the worktree path and opening the file can outlast the caller's access.
+    if (response.destroyed || request.socket.destroyed) return abort.abort();
+    if (!stillAdmitted()) {
+      abort.abort();
+      response.writeHead(403, withCorsHeaders());
+      response.end();
+      return;
+    }
     const headers: http.OutgoingHttpHeaders = {};
     media.headers.forEach((value, name) => { headers[name] = value; });
     response.writeHead(media.status, withCorsHeaders(headers));
@@ -1218,9 +1232,18 @@ export class PaneRemoteHttpApiServer {
       response.end();
       return;
     }
+    this.trackAdmittedStream(response, identity);
     // SAFETY: the DOM and Node typings describe the same WHATWG ReadableStream.
-    // A client that stops reading (a seek) closes the response; that ends the file read.
-    await pipeline(Readable.fromWeb(media.body as NodeReadableStream<Uint8Array>), response).catch(() => {});
+    const source = Readable.fromWeb(media.body as NodeReadableStream<Uint8Array>);
+    await pipeline(source, async function* (chunks) {
+      for await (const chunk of chunks) {
+        if (!stillAdmitted()) {
+          response.destroy();
+          return;
+        }
+        yield chunk;
+      }
+    }, response).catch(() => {});
   }
 
   private handleHealthRequest(request: IncomingMessage, response: ServerResponse): void {
@@ -1823,8 +1846,8 @@ export class PaneRemoteHttpApiServer {
       return Boolean(glasses && remoteClientId && remoteClientTokenHash && !this.funnelRefusesGlasses(glasses)
         && glasses.isCurrent(remoteClientId, remoteClientTokenHash) && glasses.allowsOrigin(client.glassesOrigin));
     }
-    if (client.access === 'read' && this.workspace) {
-      // A read-only device is admitted by its token alone, whichever Tailscale login carried it.
+    if (remoteClientId !== null && this.workspace) {
+      // A paired device is admitted by its token alone, whichever Tailscale login carried it.
       return this.hasClient(remoteClientId, remoteClientTokenHash);
     }
     if (this.workspace) {
@@ -1841,11 +1864,10 @@ export class PaneRemoteHttpApiServer {
       return false;
     }
 
-    if (pairingWaived(remoteConfig)) {
-      return true;
-    }
-
-    return this.hasClient(remoteClientId, remoteClientTokenHash);
+    // Only a caller admitted without a token can keep using the loopback waiver.
+    return remoteClientId === null
+      ? pairingWaived(remoteConfig)
+      : this.hasClient(remoteClientId, remoteClientTokenHash);
   }
 
   /** Whether the device is still paired with this computer, by the token it signed in with. */
@@ -2201,10 +2223,6 @@ const terminalOutputPanelIdSchema = boundary.object({
   panelId: boundary.nonEmptyString,
 });
 
-function extractTerminalOutputPanelId(arg: JsonValue | undefined): string | null {
-  return decodeOptionalBoundary(arg, terminalOutputPanelIdSchema)?.panelId ?? null;
-}
-
 const terminalStateCompactionSchema = boundary.object({
   isAlternateScreen: boundary.optional(boundary.boolean),
   serializedBuffer: boundary.optional(boundary.string),
@@ -2322,9 +2340,14 @@ interface FlushableSseStream extends Writable {
 
 function formatSseEvent(
   eventName: string,
-  payload: RemoteReadyEventPayload | RemoteDaemonEventEnvelope | RemoteDaemonHeartbeatPayload,
+  payload: RemoteReadyEventPayload | RemoteDaemonHeartbeatPayload,
 ): string {
   return `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+}
+
+/** The `daemon-event` SSE frame for a `RemoteDaemonEventEnvelope` whose args are already JSON. */
+function formatDaemonEvent(channel: string, argsJson: string, timestamp: string): string {
+  return `event: daemon-event\ndata: {"channel":${JSON.stringify(channel)},"args":${argsJson},"timestamp":"${timestamp}"}\n\n`;
 }
 
 function writeRawSseFrame(stream: FlushableSseStream, frame: string): void {
@@ -2335,7 +2358,7 @@ function writeRawSseFrame(stream: FlushableSseStream, frame: string): void {
 function writeSseEvent(
   stream: FlushableSseStream,
   eventName: string,
-  payload: RemoteReadyEventPayload | RemoteDaemonEventEnvelope | RemoteDaemonHeartbeatPayload,
+  payload: RemoteReadyEventPayload | RemoteDaemonHeartbeatPayload,
 ): void {
   writeRawSseFrame(stream, formatSseEvent(eventName, payload));
 }

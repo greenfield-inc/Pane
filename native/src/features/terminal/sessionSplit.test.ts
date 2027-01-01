@@ -2,28 +2,28 @@ import { describe, expect, it } from 'vitest';
 
 import type { SessionPanelLayout } from '@shared/types/panels';
 
-import { besideOwnTab, expandSide, followOpen, focusedTab, homeColumn, openBeside, pickLeft, selectTab, sidePanelFocus, sidePanelView, splitColumns, splitFits, splitFromLayout, type SplitState } from './sessionSplit';
+import { besideOwnTab, expandSide, followOpen, focusedTab, openBeside, pickLeft, selectTab, sidePanelFocus, sidePanelView, splitColumns, splitFits, splitFromLayout, type SplitState } from './sessionSplit';
 
 const shown = new Set(['chat', 'term', 'page', 'file']);
 
 describe('besideOwnTab', () => {
   const tabs = [
-    { id: 'page', view: 'browser' as const },
-    { id: 'term', view: 'terminal' as const },
-    { id: 'chat', view: 'chat' as const },
+    { id: 'page', type: 'browser' as const, title: 'Preview' },
+    { id: 'term', type: 'terminal' as const, title: 'Terminal' },
+    { id: 'chat', type: 'chat' as const, title: 'Claude' },
   ];
 
   it('keeps the Session\'s chat on the left while an approval shows on the right', () => {
-    expect(besideOwnTab(tabs, 'chat')).toBe('chat');
+    expect(besideOwnTab(tabs, 'chat')?.id).toBe('chat');
   });
 
   it('falls back to the Pane\'s first chat or terminal', () => {
-    expect(besideOwnTab(tabs)).toBe('term');
-    expect(besideOwnTab(tabs, 'gone')).toBe('term');
+    expect(besideOwnTab(tabs)?.id).toBe('term');
+    expect(besideOwnTab(tabs, 'gone')?.id).toBe('term');
   });
 
   it('is null when the Pane has only tabs that open on the right, so the approval shows alone', () => {
-    expect(besideOwnTab([{ id: 'page', view: 'browser' }, { id: 'diff', view: 'diff' }], 'chat')).toBeNull();
+    expect(besideOwnTab([{ id: 'page', type: 'browser', title: 'Preview' }, { id: 'diff', type: 'diff', title: 'Diff' }], 'chat')).toBeNull();
     expect(besideOwnTab([])).toBeNull();
   });
 });
@@ -124,12 +124,6 @@ describe('moving tabs', () => {
 describe('where a tab opens when Home is docked', () => {
   const alone: SplitState = { left: 'chat', right: null, focus: 'left' };
   const split: SplitState = { left: 'chat', right: 'page', focus: 'left' };
-
-  it('agents and terminals belong on the left, every other tab on the right', () => {
-    expect((['chat', 'terminal'] as const).map(homeColumn)).toEqual(['left', 'left']);
-    expect((['browser', 'explorer', 'diff', 'editor', 'file-diff', 'logs', 'device', 'placeholder'] as const).map(homeColumn))
-      .toEqual(['right', 'right', 'right', 'right', 'right', 'right', 'right', 'right']);
-  });
 
   it('a page picked while the chat has focus opens on the right, and the chat stays', () => {
     expect(selectTab(alone, 'page', 'right')).toEqual({ left: 'chat', right: 'page', focus: 'right' });

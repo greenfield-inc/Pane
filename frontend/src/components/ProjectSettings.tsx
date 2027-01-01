@@ -1,3 +1,4 @@
+import { PermissionOverride } from './settings/SettingsControls';
 import { useState, useEffect, useRef } from 'react';
 import { Save, Trash2, FolderIcon, GitBranch, Settings, Code2, BrainCircuit } from 'lucide-react';
 import { API } from '../utils/api';
@@ -22,33 +23,37 @@ import { projectEnvInputsFrom, projectEnvRowProblem, projectEnvRowsFrom, secretP
 interface SettingsForm {
   name: string;
   path: string;
+  permissionMode: NonNullable<Project['default_permission_mode']> | '';
   systemPrompt: string;
   runScript: string;
   buildScript: string;
   archiveScript: string;
   openIdeCommand: string;
   worktreeFolder: string;
+  extraDirectories: NonNullable<Project['extra_directories']>;
 }
 
 const EMPTY_FORM: SettingsForm = {
-  name: '', path: '', systemPrompt: '', runScript: '', buildScript: '', archiveScript: '', openIdeCommand: '', worktreeFolder: '',
+  name: '', path: '', permissionMode: '', systemPrompt: '', runScript: '', buildScript: '', archiveScript: '', openIdeCommand: '', worktreeFolder: '', extraDirectories: [],
 };
 
 function formFromProject(project: Project): SettingsForm {
   return {
     name: project.name,
     path: project.path,
+    permissionMode: project.default_permission_mode ?? '',
     systemPrompt: project.system_prompt || '',
     runScript: project.run_script || '',
     buildScript: project.build_script || '',
     archiveScript: project.archive_script || '',
     openIdeCommand: project.open_ide_command || '',
     worktreeFolder: project.worktree_folder || '',
+    extraDirectories: project.extra_directories ?? [],
   };
 }
 
 const FORM_FIELDS: readonly (keyof SettingsForm)[] = [
-  'name', 'path', 'systemPrompt', 'runScript', 'buildScript', 'archiveScript', 'openIdeCommand', 'worktreeFolder',
+  'name', 'path', 'permissionMode', 'systemPrompt', 'runScript', 'buildScript', 'archiveScript', 'openIdeCommand', 'worktreeFolder', 'extraDirectories',
 ];
 
 interface ProjectSettingsProps {
@@ -89,6 +94,9 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
   const setOpenIdeCommand = setField('openIdeCommand');
   const setWorktreeFolder = setField('worktreeFolder');
 
+  const folders = form.extraDirectories;
+  const setFolders = (extraDirectories: SettingsForm['extraDirectories']) => setForm(current => ({ ...current, extraDirectories }));
+
   // The branch and config file shown beside the scripts, read from the project's path.
   // Detection is best-effort: if a call fails the badges simply don't appear, which is
   // fine because the config-file fallback still happens at runtime in the main process.
@@ -124,7 +132,7 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
       setForm(current => {
         const next = { ...current };
         for (const field of FORM_FIELDS) {
-          if (current[field] === previous[field]) next[field] = saved[field];
+          if (current[field] === previous[field]) Object.assign(next, { [field]: saved[field] });
         }
         return next;
       });
@@ -182,11 +190,13 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
       const updates: Partial<Project> = {};
       if (edited('name')) updates.name = name;
       if (edited('path')) updates.path = path;
+      if (edited('permissionMode')) updates.default_permission_mode = form.permissionMode || null;
       if (edited('systemPrompt')) updates.system_prompt = systemPrompt || null;
       if (edited('runScript')) updates.run_script = runScript || null;
       if (edited('buildScript')) updates.build_script = buildScript || null;
       if (edited('archiveScript')) updates.archive_script = archiveScript || null;
       if (edited('openIdeCommand')) updates.open_ide_command = openIdeCommand || null;
+      if (edited('extraDirectories')) updates.extra_directories = folders;
       if (edited('worktreeFolder')) updates.worktree_folder = worktreeFolder || null;
 
       if (Object.keys(updates).length > 0) {
@@ -336,6 +346,34 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
                 </div>
               </div>
             </FieldWithTooltip>
+
+            <section aria-label="Extra folders" className="space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <h4 className="text-sm font-medium text-text-primary">Extra folders</h4>
+                <Button variant="secondary" size="sm" onClick={async () => {
+                  const result = await API.dialog.openDirectory({ title: 'Add an extra folder', buttonLabel: 'Add folder' });
+                  const path = result.success && result.data;
+                  if (path && !folders.some(folder => folder.path === path)) setFolders([...folders, { path, editable: false }]);
+                }}>Add folder</Button>
+              </div>
+              <p className="text-sm text-text-tertiary">
+                New agent tabs use these folders in place. Type @ in chat to find their files.
+                Pane requests write access only for editable folders. Shell commands and agents with full access can still change files.
+              </p>
+              {folders.map((folder, index) => (
+                <div key={folder.path} className="flex items-center gap-3">
+                  <span className="min-w-0 flex-1 break-all font-mono text-sm text-text-primary">{folder.path}</span>
+                  <select aria-label={`Access to ${folder.path}`} value={folder.editable ? 'edit' : 'read'}
+                    className="rounded-md border border-border-primary bg-surface-secondary px-2 py-1 text-sm text-text-primary"
+                    onChange={event => setFolders(folders.map((item, i) => i === index ? { ...item, editable: event.target.value === 'edit' } : item))}>
+                    <option value="read">Read-only</option>
+                    <option value="edit">Editable</option>
+                  </select>
+                  <Button variant="secondary" size="sm" aria-label={`Remove ${folder.path}`}
+                    onClick={() => setFolders(folders.filter((_, i) => i !== index))}>Remove</Button>
+                </div>
+              ))}
+            </section>
 
             <FieldWithTooltip
               label="Current Branch"
@@ -580,9 +618,14 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
             <div className="pane-glass-divider flex items-center gap-2 pb-3 border-b border-border-primary">
               <BrainCircuit className="w-5 h-5 text-interactive" />
               <div>
-                <h3 className="text-heading-3 font-semibold text-text-primary">AI Prompt Customization</h3>
-                <p className="text-sm text-text-tertiary">Project-specific instructions that enhance Claude's understanding</p>
+                <h3 className="text-heading-3 font-semibold text-text-primary">Claude Code</h3>
+                <p className="text-sm text-text-tertiary">Permissions and instructions for this repository</p>
               </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-sm font-medium text-text-primary">Claude permissions</div>
+              <PermissionOverride value={form.permissionMode} inherit="App default" onChange={setField('permissionMode')} />
             </div>
 
             <FieldWithTooltip

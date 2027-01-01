@@ -1,4 +1,4 @@
-import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
+import type { LegendListRef } from '@legendapp/list/react-native';
 import { router, Stack, useIsFocused } from 'expo-router';
 import { useRef, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
@@ -19,6 +19,7 @@ import { useBoard } from '@/features/home/useBoard';
 import { useHomeFeeds } from '@/features/home/useHomeData';
 import { useOpenedOnPhone } from '@/features/home/useOpenedOnPhone';
 import { ConnectionBar, Dimmed } from '@/features/hosts/ConnectionStatus';
+import { LegendList } from '@/features/layout/scrollBar';
 import { useTheme } from '@/theme';
 import { GroupedRow, Icon, SkeletonSwap, Text } from '@/ui';
 import type { IconProps } from '@/ui/Icon';

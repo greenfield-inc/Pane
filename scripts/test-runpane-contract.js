@@ -234,6 +234,7 @@ print(json.dumps([effective_watch_heartbeat_ms(180), effective_watch_heartbeat_m
       { source: 'agent', report: { state: 'blocked', question: `Which API\nversion? ${'x'.repeat(400)}`, reportedAt: 'T' } },
     ],
     ['agent.report', 'REPORT Issue 538 pane pane-1 panel panel-1 done', { source: 'agent', report: { state: 'done', reportedAt: 'T' } }],
+    ['agent.progress', 'PROGRESS Issue 538 pane pane-1 panel panel-1 Testing 9 of 21', { source: 'agent', progress: 'Testing 9 of 21' }],
     ['agent.report.missing', 'MISSING REPORT Issue 538 pane pane-1 panel panel-1 ready', { source: 'agent', reason: 'ready', lastOutput: 'Done.' }],
     ['agent.report.missing', 'MISSING REPORT Issue 538 pane pane-1 panel panel-1 exited', { source: 'agent', reason: 'exited' }],
   ];
@@ -1332,6 +1333,11 @@ async function checkReportDeliveryLine() {
         assert.strictEqual(run.code, 0, `${runtime} report exits 0. stderr=${run.stderr}`);
         assert.strictEqual(lf(run.stdout), expected, `${runtime} report line for ${JSON.stringify(result)}`);
       }
+      const working = await withFakeDaemon(paneDir, frame => {
+        assert.deepStrictEqual(frame.args[0], { panelId: 'panel-1', state: 'working', summary: 'Testing 9 of 21' });
+        return { result: { ...base, report: { state: 'working', summary: 'Testing 9 of 21', reportedAt: 'T' } } };
+      }, () => runCliOnce(runtime, ['report', '--state', 'working', '--summary', 'Testing 9 of 21', '--panel', 'panel-1'], paneDir));
+      assert.strictEqual(lf(working.stdout), 'Progress for panel panel-1: Testing 9 of 21\n', working.stderr);
       const json = await withFakeDaemon(paneDir, () => ({ result: { ...base, liveWatchers: 3 } }),
         () => runCliOnce(runtime, ['report', '--state', 'blocked', '--question', 'q', '--panel', 'panel-1', '--json'], paneDir));
       assert.strictEqual(JSON.parse(json.stdout).liveWatchers, 3, `${runtime} --json passes liveWatchers through`);
@@ -1864,7 +1870,7 @@ const PARSER_DEFAULT_DIFFERENCES = {
   asFilePointer: false, interrupt: false, noAssociate: false, removeWorktree: false, merged: false, closed: false,
   quiet: false, readOnly: false, launch: false, chat: false, fullAccess: false, launchArgs: {},
   all: false, inboxIds: [], waitForResult: false, paused: false, stackTabs: [], stackNext: false,
-  todoArgs: [], messageArgs: [], groupArgs: [], groupFlags: {}, awaitReply: false, forPerson: false, noStart: false, escalate: false, remindMe: false,
+  todoArgs: [], messageArgs: [], groupArgs: [], machineArgs: [], groupFlags: {}, awaitReply: false, forPerson: false, noStart: false, escalate: false, remindMe: false,
   answerApprove: false, answerDeny: false, hook: false, web: false, yaml: false, newConversation: false,
 };
 
@@ -3619,6 +3625,7 @@ async function checkChatTabCreateParity() {
     // #1828: the composer's settings, set before the first prompt.
     ['panels', 'create', '--pane', 'pane-1', '--chat', '--agent', 'goose', '--full-access', '--initial-input', 'Fix it', '--yes'],
     ['panels', 'create', '--pane', 'pane-1', '--chat', '--agent', 'claude', '--mode', 'plan', '--model', 'Opus 5.5', '--effort', 'high', '--yes'],
+    ['panels', 'create', '--pane', 'pane-1', '--chat', '--agent', 'codex', '--permission-mode', 'ask', '--yes'],
   ];
   const npm = [];
   for (const args of cases) npm.push(JSON.parse(JSON.stringify(await buildPanelCreateRequest(parseRunpaneArgs(args)))));
@@ -3629,6 +3636,7 @@ async function checkChatTabCreateParity() {
   assert.deepStrictEqual(npm[3], { paneId: 'pane-1', type: 'chat', chat: { profile: 'greenfield/planner', parent: 'greenfield/orchestrator:claude@af-1' } });
   assert.deepStrictEqual(npm[4], { paneId: 'pane-1', type: 'chat', chat: { agent: 'goose', initialInput: 'Fix it', fullAccess: true } });
   assert.deepStrictEqual(npm[5], { paneId: 'pane-1', type: 'chat', chat: { agent: 'claude', mode: 'plan', model: 'Opus 5.5', effort: 'high' } });
+  assert.deepStrictEqual(npm[6], { paneId: 'pane-1', type: 'chat', chat: { agent: 'codex', mode: 'ask' } });
   // A terminal tab would drop them, so they are refused without --chat.
   await assert.rejects(buildPanelCreateRequest(parseRunpaneArgs(['panels', 'create', '--pane', 'p', '--agent', 'claude', '--full-access', '--yes'])), (error) => error.code === 'ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT' && /--full-access sets a chat tab's composer setting, so it needs --chat/.test(error.message));
   await assert.rejects(buildPanelCreateRequest(parseRunpaneArgs(['panels', 'create', '--pane', 'p', '--agent', 'claude', '--mode', 'plan', '--model', 'opus', '--yes'])), /--mode, --model set a chat tab's composer settings, so they need --chat/);
@@ -3968,7 +3976,8 @@ print(json.dumps([
   // Argument errors match across wrappers.
   const parseErrors = [
     [['report'], /requires --state/],
-    [['report', '--state', 'waiting'], /--state must be one of: ready, blocked, failed, done/],
+    [['report', '--state', 'waiting'], /--state must be one of: working, ready, blocked, failed, done/],
+    [['report', '--state', 'working'], /--state working requires --summary/],
     [['report', '--state', 'blocked'], /--state blocked requires --question/],
     [['report', '--state', 'ready', '--pr', '0'], /--pr must be a positive integer/],
     [['report', '--state', 'ready', '--pr', '12a'], /--pr must be a positive integer/],
@@ -3977,6 +3986,7 @@ print(json.dumps([
     [['report', '--state', 'ready', '--summary', 'a', '--summary-file', '/tmp/x'], /either --summary or --summary-file/],
     [['report', '--state', 'ready', '--headline', 'Pick a key'], /runpane report takes --headline and --subhead only with --state blocked: they are the small text of its question card\.$/],
     [['report', '--state', 'ready', '--act-in', 'panel-2'], /runpane report takes --act-in only with --state blocked: it is the tab the person must act in to answer its question\.$/],
+    [['report', '--state', 'ready', '--keep', 'The preview is in review'], /runpane report takes --keep only with --state done: it is why what this tab still runs stays up after its work\.$/],
     [['report', '--state', 'done', '--subhead', 'Why'], /runpane report takes --headline and --subhead only with --state blocked: they are the small text of its question card\.$/],
   ];
   for (const [args, pattern] of parseErrors) {
@@ -4035,10 +4045,15 @@ print(json.dumps(errors))
     exitCodes.push(await localControl.runReport(parseRunpaneArgs([
       'report', '--state', 'blocked', '--question', 'Which API version?', '--panel', 'panel-1',
     ]), {}));
+    exitCodes.push(await localControl.runReport(parseRunpaneArgs([
+      'report', '--state', 'done', '--keep', 'The preview is in review', '--panel', 'panel-1',
+    ]), {}));
     exitCodes.push(await localControl.runPanelsLastMessage(parseRunpaneArgs(['panels', 'last-message', '--panel', 'panel-1', '--json'])));
     exitCodes.push(await localControl.runPanelsLastMessage(parseRunpaneArgs(['panels', 'last-message', '--panel', 'panel-1'])));
     exitCodes.push(await localControl.runPanelsLastMessage(parseRunpaneArgs(['panels', 'last-message', '--panel', 'panel-2', '--limit', '500'])));
+    panelList.panels[0].progress = 'Testing 9 of 21';
     exitCodes.push(await runAgentsStatus(parseRunpaneArgs(['agents', 'status', '--panel', 'panel-1', '--json'])));
+    delete panelList.panels[0].progress;
     exitCodes.push(await runAgentsStatus(parseRunpaneArgs(['agents', 'status', '--panel', 'panel-1'])));
     // A Pane whose agent has no tab: only its dock is there, which is never taken for the agent.
     const dock = { id: 'panel-3', panelId: 'panel-3', paneId: 'session-3', type: 'terminal', title: 'Terminal', active: true, dock: true };
@@ -4069,7 +4084,7 @@ print(json.dumps(errors))
     process.stdout.write = originalWrite;
   }
 
-  assert.deepStrictEqual(exitCodes, [0, 0, 0, 0, 1, 0, 0]);
+  assert.deepStrictEqual(exitCodes, [0, 0, 0, 0, 0, 1, 0, 0]);
   // Requests travel as JSON, which drops undefined fields.
   const reportRequests = calls.filter((call) => call.channel === 'runpane:report').map((call) => JSON.parse(JSON.stringify(call.request)));
   assert.strictEqual(reportRequests[0].paneId, 'session-1');
@@ -4080,6 +4095,8 @@ print(json.dumps(errors))
   assert.strictEqual(reportRequests[0].summary.length, 16_001, 'the CLI bounds the summary one past the daemon limit');
   assert.ok(!reportRequests[0].summary.startsWith('\uFEFF'));
   assert.deepStrictEqual(reportRequests[1], { panelId: 'panel-1', state: 'blocked', question: 'Which API version?' });
+  // Only a done report is checked for what its tab still runs, so only it names the reporting process.
+  assert.deepStrictEqual(reportRequests[2], { panelId: 'panel-1', state: 'done', keep: 'The preview is in review', callerPid: process.pid });
   assert.deepStrictEqual(calls.find((call) => call.channel === 'runpane:panels:last-message').request, { panelId: 'panel-1', limit: undefined });
   assert.strictEqual(calls.filter((call) => call.channel === 'runpane:panels:last-message')[2].request.limit, 500);
 
@@ -4089,6 +4106,19 @@ print(json.dumps(errors))
   assert.deepStrictEqual(printed[0].sessionIds, ['session-a']);
   assert.strictEqual(printed[0].extra, undefined);
   assert.deepStrictEqual(printed[1], lastMessage);
+  assert.strictEqual(printed[2].progress, 'Testing 9 of 21');
+  const pythonStatus = runPythonSnippet(`
+import json, sys
+from runpane import local_control
+from runpane.cli import parse_args
+replies = json.load(sys.stdin)
+local_control.invoke_daemon = lambda channel, args, **kwargs: replies[channel]
+local_control.run_agents_status(parse_args(["agents", "status", "--panel", "panel-1", "--json"]))
+`, JSON.stringify({
+    'runpane:panels:list': { ...panelList, panels: [{ ...panelList.panels[0], progress: 'Testing 9 of 21' }] },
+    'runpane:panels:screen': screenResult, 'runpane:workspace:state': stateResult,
+  }));
+  assert.deepStrictEqual(JSON.parse(pythonStatus), printed[2]);
   assert.deepStrictEqual(printed[2].report, report, 'agents status includes the panel report');
   assert.ok(stdout.includes('Reported ready pr#747 fc5dce9 for panel panel-1. Recorded on Session session-a.'), stdout.join('\n'));
   assert.ok(stdout.some((line) => line.includes('Report: ready pr#747 fc5dce9 (2026-09-27T18:00:00.000Z)')), stdout.join('\n'));
@@ -4122,13 +4152,14 @@ codes = []
 with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
     codes.append(local_control.run_report(parse_args(["report", "--state", "ready", "--pr", "747", "--head", "FC5DCE9", "--summary-file", ${JSON.stringify(summaryFile)}]), {"PANE_SESSION_ID": "session-1", "PANE_PANEL_ID": "panel-1"}))
     codes.append(local_control.run_report(parse_args(["report", "--state", "blocked", "--question", "Which API version?", "--panel", "panel-1"]), {}))
+    codes.append(local_control.run_report(parse_args(["report", "--state", "done", "--keep", "The preview is in review", "--panel", "panel-1"]), {}))
     codes.append(local_control.run_panels_last_message(parse_args(["panels", "last-message", "--panel", "panel-1"])))
     codes.append(local_control.run_panels_last_message(parse_args(["panels", "last-message", "--panel", "panel-2"])))
 print(json.dumps({"codes": codes, "calls": calls, "stdout": stdout.getvalue().splitlines(), "stderr": stderr.getvalue().splitlines()}))
 `);
   fs.rmSync(tempDir, { recursive: true, force: true });
   const python = JSON.parse(pythonOutput);
-  assert.deepStrictEqual(python.codes, [0, 0, 0, 1]);
+  assert.deepStrictEqual(python.codes, [0, 0, 0, 0, 1]);
   const pythonReports = python.calls.filter((call) => call.channel === 'runpane:report').map((call) => call.request);
   assert.deepStrictEqual(
     { ...pythonReports[0], summary: pythonReports[0].summary.length },
@@ -4136,6 +4167,8 @@ print(json.dumps({"codes": codes, "calls": calls, "stdout": stdout.getvalue().sp
     'Python sends the same report request as npm',
   );
   assert.deepStrictEqual(pythonReports[1], reportRequests[1]);
+  assert.ok(Number.isInteger(pythonReports[2].callerPid), 'Python names its own process on a done report');
+  assert.deepStrictEqual({ ...pythonReports[2], callerPid: process.pid }, reportRequests[2]);
   assert.ok(python.stdout.includes('Reported ready pr#747 fc5dce9 for panel panel-1. Recorded on Session session-a.'), python.stdout.join('\n'));
   assert.ok(python.stdout.includes('Opened PR #747.'), python.stdout.join('\n'));
   assert.ok(python.stderr.includes('transcript-unavailable: No claude transcript reply found.'), python.stderr.join('\n'));
@@ -5163,6 +5196,7 @@ async function checkRepoSettingsParity() {
     worktreeFolder: null,
     openIdeCommand: 'cursor .',
     systemPrompt: null,
+    extraDirectories: [{ path: '/shared lib', editable: false }],
     configFile: 'conductor.json',
     buildScript: { value: 'pnpm install', fallback: script('conductor setup', 'conductor.json'), effective: script('pnpm install', 'Project Settings') },
     runScript: { value: null, fallback: script('pnpm dev\npnpm worker', 'conductor.json'), effective: script('pnpm dev\npnpm worker', 'conductor.json') },
@@ -5191,6 +5225,8 @@ async function checkRepoSettingsParity() {
     // --env replaces --from-json's set and keeps its remove; repeated --env arrays join.
     ['repos', 'update', '--repo', 'Cura', '--from-json', settingsFile, '--env', JSON.stringify([stripeVar]), '--env', '[]', '--dry-run', '--json'],
     ['repos', 'update', '--repo', 'Cura', '--env-remove', 'OLD,STALE', '--yes', '--json'],
+    ['repos', 'update', '--repo', 'Cura', '--extra-directories', '[{"path":"/shared lib"}]', '--yes', '--json'],
+    ['repos', 'update', '--repo', 'Cura', '--clear', 'extra-directories', '--yes', '--json'],
   ];
   const failures = [
     [['repos', 'update', '--repo', 'Cura', '--run-script', 'pnpm dev'], /needs confirmation/],
@@ -5257,12 +5293,15 @@ async function checkRepoSettingsParity() {
       channel: 'runpane:repos:update',
       request: { repo: 'Cura', settings: { envVars: { remove: ['OLD', 'STALE'] } } },
     },
+    { channel: 'runpane:repos:update', request: { repo: 'Cura', settings: { extraDirectories: [{ path: '/shared lib' }] } } },
+    { channel: 'runpane:repos:update', request: { repo: 'Cura', settings: { extraDirectories: null } } },
   ]);
   failures.forEach(([argv, pattern], index) => assert.match(errors[index], pattern, argv.join(' ')));
   const human = stdout.slice(stdout.findIndex((line) => line.startsWith('7\tCura')));
   assertIncludes(human.join('\n'), 'Build script (Project Settings, overrides conductor.json): pnpm install');
   assertIncludes(human.join('\n'), 'Run script (from conductor.json):\n    pnpm dev\n    pnpm worker');
   assertIncludes(human.join('\n'), 'Archive script: not set');
+  assertIncludes(human.join('\n'), 'Extra folder (read-only): /shared lib');
   assertIncludes(human.join('\n'), 'Environment variables:\n  API_URL=https://api.test\n  GH_TOKEN from keychain item gh / me\n  STRIPE_KEY from Pane secret stripe/STRIPE_SECRET_KEY');
   assertIncludes(stdout.join('\n'), 'Would update Cura: runScript, worktreeFolder, systemPrompt, envVars, name');
 
@@ -6326,6 +6365,9 @@ async function checkOverviewReportsAndLocks() {
       missing: false,
       panels: [{ panelId: 'panel-a', title: 'Claude Code', agentType: 'claude', state: 'idle', initialized: true }],
       report,
+    }, {
+      paneId: 'pane-b', name: 'Build', archived: false, missing: false, panels: [],
+      machine: { id: 'vm', label: 'VM', state: 'unreachable', stale: true, reason: 'The overview request timed out.' },
     }],
     activity: [],
     refreshedAt: at,
@@ -6351,6 +6393,7 @@ async function checkOverviewReportsAndLocks() {
   }
   const text = printed.join('\n');
   assertIncludes(text, 'report ready pr#747 fc5dce9 (panel panel-a');
+  assertIncludes(text, 'Build (VM): unreachable (stale): The overview request timed out.');
   assertIncludes(text, 'lock testing-account');
 
   // An OpenCode Session reads like any other; older Pane versions send no opencode panel id.
@@ -6364,6 +6407,7 @@ async function checkOverviewReportsAndLocks() {
   try {
     assert.strictEqual(await runSessionsOverview(parseRunpaneArgs(['sessions', 'overview', '--session', 'Release QA', '--json'])), 0);
     assert.deepStrictEqual(JSON.parse(printed.join('\n')).session.panelIds.opencode, 'orch-opencode');
+    assert.strictEqual(JSON.parse(printed.join('\n')).panes[1].machine.reason, 'The overview request timed out.');
   } finally {
     daemonClient.invokeDaemon = originalInvokeDaemon;
     console.log = originalConsoleLog;
@@ -6380,6 +6424,7 @@ local_control.invoke_daemon = lambda channel, args, **kwargs: overview
 local_control.run_sessions_overview(parse_args(["sessions", "overview", "--session", "Release QA"]))
 `, JSON.stringify(overview));
   assertIncludes(pythonText, 'report ready pr#747 fc5dce9 (panel panel-a');
+  assertIncludes(pythonText, 'Build (VM): unreachable (stale): The overview request timed out.');
   assertIncludes(pythonText, 'lock testing-account');
 
   // Each panel carries its own report; a JSON object summary also comes back as `data`, as given.
@@ -6388,7 +6433,7 @@ local_control.run_sessions_overview(parse_args(["sessions", "overview", "--sessi
   const withPanelReports = structuredClone(overview);
   withPanelReports.panes[0].panels = [
     { ...overview.panes[0].panels[0], report: panelReport },
-    { panelId: 'panel-b', title: 'Reviewer', agentType: 'codex', state: 'working', initialized: true, lastActivityAt: at },
+    { panelId: 'panel-b', title: 'Reviewer', agentType: 'codex', state: 'working', progress: 'Reading the diff', initialized: true, lastActivityAt: at },
   ];
   assert.ok(matchesJsonSchema(panelReport, contract.jsonSchemas.panelReport), 'panel report fixture matches the contract schema');
   daemonClient.invokeDaemon = async () => withPanelReports;
@@ -6427,7 +6472,7 @@ local_control.run_sessions_overview(parse_args(["sessions", "overview", "--sessi
 `, JSON.stringify(withPanelReports));
   for (const output of [panelText, pythonPanelText]) {
     assertIncludes(output, `Claude Code (panel panel-a): idle, report ready pr#747 fc5dce9 at ${at}`);
-    assertIncludes(output, 'Reviewer (panel panel-b): working');
+    assertIncludes(output, 'Reviewer (panel panel-b): working, progress: Reading the diff');
     assert.ok(!output.includes('Reviewer (panel panel-b): working, report'), 'a panel without a report shows only its state');
   }
   assert.strictEqual(pythonPanelText.replace(/\r\n/g, '\n').trim(), panelText.trim());
@@ -6436,7 +6481,7 @@ local_control.run_sessions_overview(parse_args(["sessions", "overview", "--sessi
 async function checkMachineParity() {
   const daemonClient = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'daemonClient.js'));
   const { parseRunpaneArgs } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'commands.js'));
-  const { runMachineHealth, runMachineCleanup } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'machine.js'));
+  const { runMachineHealth, runMachineCleanup, runSavedMachine } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'machine.js'));
   const { decodeBoundary } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'boundaryDecoder.js'));
   const GB = 1024 ** 3;
   const replaced = { kind: 'update-snapshot', tier: 1, modifiedAt: 1, sessionId: null, reason: 'A replaced update snapshot.' };
@@ -6477,6 +6522,8 @@ async function checkMachineParity() {
   };
   // A newer Pane may send fields this CLI does not know; both CLIs leave them out of cleanup's JSON.
   const replies = {
+    'computers:save': { id: 'tailnet-lab.ts.net-build', label: 'build', token: 'hidden' },
+    'computers:forget': { id: 'tailnet-lab.ts.net-build', label: 'build', detached: 2 },
     'resource-monitor:machine-health': snapshot,
     'resource-monitor:machine-inventory': { ...inventory, items: inventory.items.map(item => ({ ...item, addedLater: true })) },
     'resource-monitor:machine-cleanup': { ...run, addedLater: true, removed: run.removed.map(entry => ({ ...entry, addedLater: true })) },
@@ -6492,6 +6539,10 @@ async function checkMachineParity() {
     ['machine', 'cleanup', '--kind', 'foreign-pane-data', '--yes', '--json'],
     ['machine', 'cleanup', '--kind', 'bogus', '--yes'],
     ['machine', 'cleanup', '--kind', 'update-snapshot', '--dry-run', '--yes'],
+    ['machines', 'save', 'build', '--json'],
+    ['machines', 'forget', 'build', '--json'],
+    ['machines', 'save'],
+    ['machines', 'forget', 'build', 'another'],
   ];
 
   const originalInvokeDaemon = daemonClient.invokeDaemon;
@@ -6508,7 +6559,7 @@ async function checkMachineParity() {
       console.log = (line) => result.stdout.push(...String(line).split('\n'));
       const parsed = parseRunpaneArgs(args);
       try {
-        await (parsed.command === 'machine health' ? runMachineHealth : runMachineCleanup)(parsed);
+        await (parsed.command.startsWith('machines ') ? runSavedMachine : parsed.command === 'machine health' ? runMachineHealth : runMachineCleanup)(parsed);
       } catch (error) {
         result.error = { code: error.code, message: error.message, next: error.next };
       }
@@ -6539,7 +6590,7 @@ for args in fixture["scenarios"]:
     stdout = io.StringIO()
     try:
         with contextlib.redirect_stdout(stdout):
-            (machine.run_machine_health if parsed.command == "machine health" else machine.run_machine_cleanup)(parsed)
+            (machine.run_saved_machine if parsed.command.startswith("machines ") else machine.run_machine_health if parsed.command == "machine health" else machine.run_machine_cleanup)(parsed)
     except machine.RunpaneError as error:
         result["error"] = {"code": error.code, "message": str(error), "next": error.next}
     result["stdout"] = stdout.getvalue().splitlines()
@@ -6553,7 +6604,15 @@ print(json.dumps(results))
     stdout: scenarios[index].includes('--json') && result.stdout.length > 0 ? JSON.parse(result.stdout.join('\n')) : result.stdout,
   }));
   assert.deepStrictEqual(comparable(python), comparable(node));
-  const [health, healthJson, dryRun, dryRunJson, cleanup, cleanupJson, refused, refusedYes, unknown, rehearsed] = comparable(node);
+  const [health, healthJson, dryRun, dryRunJson, cleanup, cleanupJson, refused, refusedYes, unknown, rehearsed, saved, forgotten, missing, extra] = comparable(node);
+  assert.deepStrictEqual(saved.calls, [{ channel: 'computers:save', args: [{ name: 'build' }] }]);
+  assert.deepStrictEqual(saved.stdout, { ok: true, id: 'tailnet-lab.ts.net-build', label: 'build' });
+  assert.deepStrictEqual(forgotten.calls, [{ channel: 'computers:forget', args: [{ name: 'build' }] }]);
+  assert.deepStrictEqual(forgotten.stdout, { ok: true, id: 'tailnet-lab.ts.net-build', label: 'build', detached: 2 });
+  for (const invalid of [missing, extra]) {
+    assert.strictEqual(invalid.error.code, 'ERR_MACHINE_ARGUMENT');
+    assert.deepStrictEqual(invalid.calls, []);
+  }
   // --dry-run wins over --yes: it lists, and never asks Pane to delete.
   assert.deepStrictEqual(rehearsed, dryRun);
 

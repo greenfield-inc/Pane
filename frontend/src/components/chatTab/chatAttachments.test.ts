@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PendingAttachment } from '@assistant-ui/react';
 import type { UploadProgress } from '../../../../shared/chunkedUpload';
+import { bytesToBase64 } from '../../../../shared/utils/base64';
 import { cancelChatCopies, ChatAttachmentAdapter, dragHasFiles, MAX_IMAGE_BYTES } from './chatAttachments';
 
 const file = (name: string, type: string, size = 10) => new File([new Uint8Array(size)], name, { type });
@@ -18,6 +19,46 @@ describe('chat attachments (D-139)', () => {
     const [image] = await attach(adapter, file('shot.png', 'image/png'));
     expect(image).toMatchObject({ type: 'image', name: 'shot.png', status: { type: 'requires-action' } });
     expect((await adapter.send(image)).content).toEqual([{ type: 'image', image: 'data:image/png;base64,AAAA' }]);
+  });
+
+  describe.each([
+    // Like V8 in Node 24 behind --js-base-64, which encodes from the start of the buffer whatever the view's offset.
+    ['with the engine\'s own base64 encoder', function (this: Uint8Array) { return Buffer.from(this.buffer, 0, this.byteLength).toString('base64'); }],
+    ['on an engine without one', undefined],
+  ])('image data URLs %s', (_name, toBase64) => {
+    const original = Object.getOwnPropertyDescriptor(Uint8Array.prototype, 'toBase64');
+    beforeEach(() => {
+      // oxlint-disable-next-line eslint/no-extend-native -- Stands in for the engine having the method or not; restored after each test.
+      Object.defineProperty(Uint8Array.prototype, 'toBase64', { value: toBase64, configurable: true, writable: true });
+    });
+    afterEach(() => {
+      // oxlint-disable-next-line eslint/no-extend-native -- Puts the engine's own method back.
+      if (original) Object.defineProperty(Uint8Array.prototype, 'toBase64', original);
+      else Reflect.deleteProperty(Uint8Array.prototype, 'toBase64');
+    });
+    const sent = async (bytes: Uint8Array<ArrayBuffer>) => {
+      const adapter = new ChatAttachmentAdapter({ images: true });
+      const [image] = await attach(adapter, new File([bytes], 'shot.png', { type: 'image/png' }));
+      return (await adapter.send(image)).content;
+    };
+
+    it.each([
+      ['no bytes', [], ''],
+      ['one byte', [0xff], '/w=='],
+      ['two bytes', [0xfb, 0xff], '+/8='],
+      ['three bytes', [0xfb, 0xff, 0xfe], '+//+'],
+    ])('encodes %s in the standard alphabet with padding', async (_size, bytes, base64) => {
+      expect(await sent(new Uint8Array(bytes))).toEqual([{ type: 'image', image: `data:image/png;base64,${base64}` }]);
+    });
+
+    it.each([0x7fff, 0x8000, 0x8001, 0x10001])('encodes an image of %i bytes whole', async size => {
+      const bytes = Uint8Array.from({ length: size }, (_, index) => index * 7);
+      expect(await sent(bytes)).toEqual([{ type: 'image', image: `data:image/png;base64,${Buffer.from(bytes).toString('base64')}` }]);
+    });
+
+    it('encodes only the bytes a view covers', () => {
+      expect(bytesToBase64(new Uint8Array([1, 2, 0xfb, 0xff, 3]).subarray(2, 4))).toBe('+/8=');
+    });
   });
 
   it('copies any other file to the chat\'s machine first, then sends its path', async () => {

@@ -46,6 +46,8 @@ export function TerminalWebView({ ref, onMessage, screenText, onProcessGone }: T
         allowsLinkPreview={false}
         textInteractionEnabled={false}
         setBuiltInZoomControls={false}
+        // Android would enlarge the letters by the phone's text size, but not the rows and columns xterm lays them out in.
+        textZoom={100}
         webviewDebuggingEnabled={__DEV__}
       />
     </View>

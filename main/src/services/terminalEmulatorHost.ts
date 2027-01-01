@@ -12,6 +12,7 @@ import type { ProgramStatus } from './agentStatus/programStatus';
 /** What the main process can read synchronously from its cached copy. */
 export interface ScreenState {
   screenText: string;
+  shellPromptRow?: number;
   /** screenText with ghost cells (dim or placeholder grey) blanked, so placeholder hints do not read as typed input. */
   inputScreenText: string;
   /** Only the ghost cells of screenText, row for row with inputScreenText. */
@@ -49,7 +50,7 @@ export type EmulatorRequest =
 
 export type EmulatorReply =
   | { op: 'reply'; req: number; state: ScreenState | RestoreSnapshot | null }
-  | { op: 'scrollbackReply'; req: number; text: string | null }
+  | { op: 'scrollbackReply'; req: number; id: number; text: string; state: ScreenState }
   /** Unsolicited: the screen changed. Throttled to STATE_PUSH_MS per terminal. */
   | { op: 'screen'; id: number; state: ScreenState }
   /** Unsolicited: a program asked whether the terminal reads OSC 7501. */
@@ -77,10 +78,12 @@ const STATE_PUSH_MS = 50;
 const HOST_MARKER = 'pane-terminal-emulators';
 
 function readState(emulator: TerminalStateEmulator): ScreenState {
+  const screen = emulator.getScreenTexts();
   return {
-    screenText: emulator.getScreenText(),
-    inputScreenText: emulator.getScreenText({ cells: 'typed' }),
-    ghostScreenText: emulator.getScreenText({ cells: 'ghost' }),
+    screenText: screen.all,
+    shellPromptRow: emulator.shellPromptRow,
+    inputScreenText: screen.typed,
+    ghostScreenText: screen.ghost,
     isAlternateScreen: emulator.isAlternateScreen,
     oscTitle: emulator.getOscTitle(),
     oscProgress: emulator.getOscProgress(),
@@ -92,6 +95,7 @@ function readState(emulator: TerminalStateEmulator): ScreenState {
 export function sameState(a: ScreenState | undefined, b: ScreenState): boolean {
   return a !== undefined
     && a.screenText === b.screenText
+    && a.shellPromptRow === b.shellPromptRow
     && a.inputScreenText === b.inputScreenText
     && a.ghostScreenText === b.ghostScreenText
     && a.isAlternateScreen === b.isAlternateScreen
@@ -158,12 +162,10 @@ export function serveTerminalEmulators(port: HostPort): void {
         return;
       case 'scrollback': {
         const { req, maxLines, joinWrapped } = message;
-        if (!emulator) {
-          port.postMessage({ op: 'scrollbackReply', req, text: null });
-          return;
-        }
+        if (!emulator) return reply(req, null);
         void emulator.waitForIdle().then(() => {
-          port.postMessage({ op: 'scrollbackReply', req, text: emulator.getScrollbackText(maxLines, joinWrapped) });
+          // A caller interpreting the last row needs the screen mode from the same frame.
+          port.postMessage({ op: 'scrollbackReply', req, id: message.id, text: emulator.getScrollbackText(maxLines, joinWrapped), state: readState(emulator) });
         });
         return;
       }

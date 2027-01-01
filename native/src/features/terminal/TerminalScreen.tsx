@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import * as Clipboard from 'expo-clipboard';
 import { router, Stack, useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
-import { use, useEffect, useEffectEvent, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
+import { use, useEffect, useEffectEvent, useRef, useState, type Dispatch, type ReactElement, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { Alert, BackHandler, Keyboard, Platform, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -24,7 +24,7 @@ import { usePageFull } from '@/features/browser/pageFull';
 import { DuoTabHead } from '@/features/duo/DuoTabHead';
 import { DUO_LEFT } from '@/features/duo/duoLayout';
 import { closeTabBeside, openTabBeside } from '@/features/duo/duoSteps';
-import { useDuo } from '@/features/duo/duoStore';
+import { useDuo, useRightTab } from '@/features/duo/duoStore';
 import { LandingWidth, useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { columnWidth, RAIL_WIDTH } from '@/features/layout/windowRule';
 
@@ -91,13 +91,13 @@ import { controllerLayout } from './controllerLayout';
 import { useControllerShown } from './controllerPreference';
 import { FloatingController } from './FloatingController';
 import { KEYS } from './keys';
-import { followsHost, isOwnTab, overviewSessionId, pickPanel, sessionApprovalsPanel, sessionFilesPanel, sessionFilesTabId, sessionWorkspacePanels, stripPanels, tabView } from './panels';
+import { followsHost, isOwnTab, overviewSessionId, phoneTab, pickPanel, sessionApprovalsPanel, sessionFilesPanel, sessionFilesTabId, sessionWorkspacePanels, stripPanels, tabView } from './panels';
 import { offerClose, PanelTabs, TAB_TYPES, type LeadingTab, type TabMenuAction } from './PanelTabs';
 import { PausedTerminal } from './PausedTerminal';
 import { RefitVeil } from './RefitVeil';
 import { tabSwitchRefused } from './tabSwitchFailure';
 import { ERR_TERMINAL_SIZE_UNANSWERED } from './terminalSession';
-import { besideOwnTab, closeBeside, expandSide, focusedTab, followOpen, homeColumn, openBeside, pickLeft, selectTab, sidePanelFocus, sidePanelView, splitColumns, splitFits, splitFromLayout, type Column, type SplitState } from './sessionSplit';
+import { besideOwnTab, closeBeside, expandSide, focusedTab, followOpen, openBeside, pickLeft, selectTab, sidePanelFocus, sidePanelView, splitColumns, splitFits, splitFromLayout, type Column, type SplitState } from './sessionSplit';
 import { useSidePanel } from './sidePanelPreference';
 import { comeBackOn } from './lastTabs';
 import { useLastTabs } from './useLastTabs';
@@ -274,9 +274,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const tabsView = sidePanelView({ fits: fitsTwo, beside: right !== undefined, expanded });
   const twoColumns = tabsView.split;
   // Beside the docked Home a screen's own tab (an approval) takes the right column, and the Pane's
-  // chat or terminal keeps the left one: the same rule as the Pane's own tabs (`homeColumn`).
-  const besideOwn = leadingTab && wide ? besideOwnTab(panels.map(candidate => ({ id: candidate.id, view: tabView(candidate) })), session?.panel.id) : null;
-  const ownBeside = panels.find(candidate => candidate.id === besideOwn) ?? null;
+  // chat or terminal keeps the left one: the same rule as the Pane's own tabs (`phoneTab`).
+  const ownBeside = leadingTab && wide ? besideOwnTab(panels, session?.panel.id) : null;
   const ownView = sidePanelView({ fits: fitsTwo, beside: ownBeside !== null, expanded });
   const ownSplit = ownView.split;
   const sidePanel = leadingTab ? ownView : tabsView;
@@ -291,7 +290,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const focusedPanel = right && !rightCovered && focusedTab(split) === right.id ? right : panel;
   // Beside the docked Home a tab opens in its own column: agents and terminals left, the rest right.
   // The Duo opens one of a Session's views beside its chat, and any other tab only when the person asks.
-  const columnOf = (tab: ToolPanel | undefined): Column | undefined => (besideView(tab) ? 'right' : wide && !duo && tab ? homeColumn(tabView(tab)) : undefined);
+  const columnOf = (tab: ToolPanel | undefined): Column | undefined => (besideView(tab) ? 'right' : wide && !duo && tab ? phoneTab(tab).column : undefined);
   // The left tab this screen last put in the route; any other `panelId` came from outside (a link, a new tab, View diff).
   const ownLeft = useRef(panelId);
   // The tab the route named when the screen opened (an alert or a link), else the one last in use here: it wins over the desktop's split.
@@ -504,7 +503,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   useEffect(() => {
     if (focused && settled && split.left && split.left !== standIn.current) recordTabs(profile.id, screenId, { left: split.left, right: split.right, focus: split.focus });
   }, [focused, settled, profile.id, screenId, split.left, split.right, split.focus]);
-  // The right side's head on the Duo: X shows the left tab alone, ⇄ swaps the sides, ⤢ fills the window with the right one.
+  // The right side's head on the Duo: X shows the left tab alone, ⇄ swaps the sides. ⤢, on the thumb rail, fills the window with the right one.
   const closeRight = () => {
     if (sidePanel.expanded) setExpanded(false);
     applySplit(closeBeside(split));
@@ -519,6 +518,13 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   // The left side's bar stops at its column, and the right side runs up beside it.
   const [barHeight, setBarHeight] = useState(0);
   const rightBesideBar = duoSplitOn && right !== undefined && (twoColumns || focusedPanel === right);
+  const rightHead = rightBesideBar && !rightIsView && !fullSide;
+  useEffect(() => {
+    if (!rightHead || !focused) return undefined;
+    const shown = { expanded: !twoColumns, toggleFull: toggleSidePanel };
+    useRightTab.setState({ shown });
+    return () => useRightTab.setState(state => (state.shown === shown ? { shown: null } : state));
+  });
 
 
   // A long press on a tab offers Close (and View live on a page tab an agent used); a tab whose agent is still at work asks once more.
@@ -753,17 +759,15 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
             onFocus={twoColumns && !fullSide ? () => { if (split.focus !== 'right') navigation.setParams({ focus: 'right' }); } : undefined}
             beside={twoColumns}
             style={fullSide === 'right' ? styles.full : fullSide ? styles.hidden : rightBesideBar ? { marginTop: -barHeight, backgroundColor: theme.colors.background } : undefined}
-            head={rightBesideBar && !rightIsView && !fullSide ? (
+            head={rightHead ? (
               <DuoTabHead
                 title={right.title}
                 icon={TAB_TYPES[right.type]}
-                expanded={!twoColumns}
                 // Filling the window, the right side leaves room for the sidebar button at the top left; a Session's is on the rail.
                 inset={twoColumns || phoneSession ? 0 : DUO_SIDEBAR_BUTTON}
                 top={insets.top}
                 onClose={closeRight}
                 onSwap={swapSides}
-                onToggleFull={toggleSidePanel}
               />
             ) : undefined}
             empty={null}
@@ -928,7 +932,7 @@ function TabBody({ panel, title, panels, uploads }: { panel: ToolPanel; title: s
   return <LinkPane value={{ paneId: panel.sessionId, follows: view !== 'approvals' && view !== 'files' }}><TabView panel={panel} title={title} panels={panels} uploads={uploads} /></LinkPane>;
 }
 
-function TabView({ panel, title, panels, uploads }: { panel: ToolPanel; title: string; panels: readonly ToolPanel[]; uploads: ReturnType<typeof useUploads> }) {
+function TabView({ panel, title, panels, uploads }: { panel: ToolPanel; title: string; panels: readonly ToolPanel[]; uploads: ReturnType<typeof useUploads> }): ReactElement | null {
   switch (tabView(panel)) {
     case 'chat':
       return <ChatTabBody panel={panel} panels={panels} title={title} uploads={uploads} />;
@@ -952,8 +956,10 @@ function TabView({ panel, title, panels, uploads }: { panel: ToolPanel; title: s
       return <SessionFilesTab key={panel.id} sessionId={panel.id.slice(panel.id.indexOf(':') + 1)} />;
     case 'device':
       return <DeviceTab key={panel.id} panel={panel} panels={panels} />;
-    default:
+    case 'placeholder':
       return <PlaceholderTab panel={panel} />;
+    case 'terminal':
+      return null;
   }
 }
 

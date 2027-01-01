@@ -30,6 +30,13 @@ describe('TodoStore', () => {
     expect([upgraded.hasTarget(todo.number, '/far.html'), upgraded.hasTarget(todo.number, '/far.html', true)]).toEqual([false, true]);
   });
 
+  it('lists open to-dos by number: every state but done and dropped', () => {
+    for (const state of ['stopped', 'done', 'accepted', 'dropped', 'in_review', 'todo', 'in_progress'] as const) {
+      store.update(store.create({ title: state, requester: person, createdBy: 'you', now: 1 }).number, { state }, 2);
+    }
+    expect(store.listOpen().map(todo => [todo.number, todo.state])).toEqual([[1, 'stopped'], [3, 'accepted'], [5, 'in_review'], [6, 'todo'], [7, 'in_progress']]);
+  });
+
   it('numbers to-dos T-1, T-2 … and never hands a number out twice, even after a closed one is deleted', () => {
     const first = store.create({ title: 'One', requester: person, createdBy: 'you', now: 1 });
     const second = store.create({ title: 'Two', requester: person, createdBy: 'you', now: 2 });

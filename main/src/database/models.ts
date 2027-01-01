@@ -1,3 +1,5 @@
+import type { ProjectDirectory } from '../../../shared/types/projectDirectory';
+import type { PermissionMode } from '../../../shared/types/config';
 export interface Project {
   id: number;
   name: string;
@@ -23,10 +25,11 @@ export interface Project {
   active: boolean;
   created_at: string;
   updated_at: string;
-  default_permission_mode?: "approve" | "ignore";
+  default_permission_mode?: PermissionMode | null;
   open_ide_command?: string | null;
   display_order?: number;
   worktree_folder?: string | null;
+  extra_directories?: ProjectDirectory[];
   lastUsedModel?: string;
   wsl_enabled?: boolean;
   wsl_distribution?: string | null;
@@ -69,7 +72,7 @@ export interface Session {
   project_id?: number | null;
   folder_id?: string;
   claude_session_id?: string;
-  permission_mode?: "approve" | "ignore";
+  permission_mode?: PermissionMode | null;
   run_started_at?: string;
   is_main_repo?: boolean;
   worktree_ownership?: WorktreeOwnership;
@@ -110,7 +113,7 @@ export interface CreateSessionData {
   worktree_path: string;
   project_id?: number | null;
   folder_id?: string;
-  permission_mode?: "approve" | "ignore";
+  permission_mode?: PermissionMode | null;
   is_main_repo?: boolean;
   worktree_ownership?: WorktreeOwnership;
   display_order?: number;

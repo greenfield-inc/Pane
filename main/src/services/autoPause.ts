@@ -90,7 +90,7 @@ export class AutoPauser {
     const hours = settings.hours !== undefined && isValidAutoPauseHours(settings.hours) ? settings.hours : DEFAULT_AUTO_PAUSE_HOURS;
     const now = this.deps.now();
     const paused = await this.pauseIdlePanes(hours, now);
-    await this.pauseIdleChats(settings.chatMinutes, now);
+    if (this.deps.settings().enabled !== false) await this.pauseIdleChats(settings.chatMinutes, now);
     return paused;
   }
 
@@ -122,6 +122,7 @@ export class AutoPauser {
   private async pauseIdlePanes(hours: number, now: number, only?: ReadonlySet<string>): Promise<string[]> {
     const paused: string[] = [];
     for (const pane of this.deps.panes()) {
+      if (!only && this.deps.settings().enabled === false) break;
       if (only && !only.has(pane.id)) continue;
       // Read per Pane: each pause takes seconds, and the person may focus a Pane meanwhile.
       if (!this.pausable(pane, this.deps.testThresholdMs ?? hours * HOUR_MS, now)) continue;

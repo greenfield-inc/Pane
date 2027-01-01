@@ -32,9 +32,8 @@ function rendererCsp(html: string, dev: boolean): string {
     'media-src': ["'self'", 'blob:', 'pane-media:'],
     'connect-src': ["'self'", 'pane-media:', ANALYTICS_HOST, ...(dev ? ['ws://localhost:*'] : [])],
     'worker-src': ["'self'", 'blob:'],
-    // PDF previews render through <object data="pane-media://...">, which Chromium's viewer frames.
-    'object-src': ['pane-media:'],
-    'frame-src': ["'self'", 'pane-media:'],
+    'object-src': ["'none'"],
+    'frame-src': ["'self'"],
     'base-uri': ["'none'"],
     'form-action': ["'none'"],
   };

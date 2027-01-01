@@ -1,10 +1,11 @@
 import { useRef } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
 import type { TerminalPausedMark } from '@shared/types/panels';
 import type { RunpanePanelScreenResult } from '@shared/types/runpaneOrchestration';
 
 import { useInvokeQuery } from '@/daemon';
+import { ScrollView } from '@/features/layout/scrollBar';
 import { useTheme, monoFontFamily } from '@/theme';
 import { Icon, SkeletonSwap, Text } from '@/ui';
 

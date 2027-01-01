@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { isPdfFile } from '../../../../../shared/utils/documentFile';
 import { FileEditorView } from './FileEditorView';
 import { DiffTabView } from '../diff/DiffTabView';
 import { EditorPanelState, ToolPanel } from '../../../../../shared/types/panels';
@@ -27,7 +28,7 @@ const FileEditorTabPanel: React.FC<FileEditorTabPanelProps> = ({ panel, isActive
   // Previews (markdown, notebook, tables, the single-file diff) use Pane's
   // find; Monaco keeps its own, and media tabs say there is nothing to search.
   const findRootRef = useRef<HTMLDivElement>(null);
-  useSurfaceFind(panel.id, findRootRef);
+  useSurfaceFind(panel.id, findRootRef, isActive);
 
   useEffect(() => {
     if (isActive && !panel.state?.hasBeenViewed) {
@@ -123,7 +124,7 @@ const FileEditorTabPanel: React.FC<FileEditorTabPanelProps> = ({ panel, isActive
 
   return (
     <div ref={findRootRef} tabIndex={-1} className="relative h-full w-full outline-none">
-      <FindBar panelId={panel.id} className="top-[5.25rem]" />
+      <FindBar panelId={panel.id} className={isPdfFile(filePath) ? 'top-[9rem]' : 'top-[5.25rem]'} />
       <FileEditorView
         sessionId={panel.sessionId}
         filePath={filePath}

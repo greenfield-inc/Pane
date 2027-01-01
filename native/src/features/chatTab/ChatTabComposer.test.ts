@@ -21,14 +21,14 @@ vi.mock('../composer/useHardwareKeyboard', () => ({ useHardwareKeyboard: () => (
 vi.mock('../voice/DictationKeys', () => ({ DictationKeys: 'DictationKeys' }));
 vi.mock('../voice/DictationMic', () => ({ DictationMic: 'DictationMic', RecordingTime: 'RecordingTime' }));
 vi.mock('../voice/dictationRules', () => ({ showsChatMic: () => true }));
-vi.mock('./chatThread', () => ({ attachmentPreview: () => null }));
+vi.mock('./chatThread', () => ({ attachmentPreview: () => null, attachedFile: () => undefined }));
 
 const { ChatTabComposer } = await import('./ChatTabComposer');
 
 it('sends and puts the keyboard away in the same tap', () => {
   const props = {
-    box: { current: null }, agent: 'Claude', disabled: false, pending: false, working: false, canStop: false, canAttach: false, riskyMode: null, canConfigure: false,
-    marks: [], onDraft: () => undefined, onCaret: () => undefined, onAttach: () => undefined, onRemoveImage: () => undefined, onSettings: () => undefined, onStop: () => undefined,
+    box: { current: null }, agent: 'Claude', disabled: false, pending: false, working: false, canStop: false, riskyMode: null, canConfigure: false,
+    marks: [], onDraft: () => undefined, onCaret: () => undefined, onAttach: () => undefined, onRemoveAttachment: () => undefined, onSettings: () => undefined, onStop: () => undefined,
     onSubmit: () => phone.steps.push('sent'), voice: { phase: 'idle', preview: '' }, onSetupVoice: () => undefined, onVoiceOptions: () => undefined,
   };
   // SAFETY: the test gives the props the composer reads; the rest are left out.

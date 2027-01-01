@@ -33,10 +33,11 @@
 
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { boundary, decodeBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 import { spawnOnBundledConpty } from './bundledConpty';
 import { shareConoutWorker } from './sharedConout';
 import { waitForSpawnedPid } from './spawnedPid';
+import { installWindowsPtyJobs } from './windowsPtyJobs';
 
 const loadHostModule = createRequire(__filename);
 
@@ -46,6 +47,7 @@ const loadHostModule = createRequire(__filename);
 // `import * as pty` would couple to main's module graph.
 // SAFETY: This package's CommonJS entry exports the same typed node-pty API.
 const pty = loadHostModule('@lydell/node-pty') as typeof import('@lydell/node-pty');
+installWindowsPtyJobs();
 // Without the thread every open terminal is silent. The supervisor starts this process and its terminals again after an exit.
 shareConoutWorker({ onLost: () => process.exit(1) });
 
@@ -102,7 +104,7 @@ const spawnOptsSchema = boundary.object({
   cwd: boundary.optional(boundary.string),
   cols: boundary.number,
   rows: boundary.number,
-  env: boundary.jsonObject,
+  env: boundary.record(boundary.optional(boundary.string)),
   name: boundary.optional(boundary.string),
   bundledConpty: boundary.optional(boundary.boolean),
 });
@@ -138,7 +140,7 @@ function bootstrap(): void {
   }
 
   parent.once('message', (event) => {
-    if (!decodeFrame(event.data, initSchema)) {
+    if (!decodeOptionalBoundary(event.data, initSchema)) {
       console.error('[ptyHost] first parentPort message was not { type: "init" }; exiting', event.data);
       process.exit(1);
       return;
@@ -170,17 +172,17 @@ function bootstrap(): void {
  * logged and dropped.
  */
 function handleInboundFrame(frame: JsonValue): void {
-  if (decodeFrame(frame, heartbeatSchema)) {
-    if (rpcPort) {
-      rpcPort.postMessage({ type: 'heartbeat-pong' });
-    }
-    return;
-  }
   const request = decodeRequest(frame);
   if (request) {
     handleRequest(request).catch((err) => {
       console.error('[ptyHost] unhandled error in request dispatch', err);
     });
+    return;
+  }
+  if (decodeOptionalBoundary(frame, heartbeatSchema)) {
+    if (rpcPort) {
+      rpcPort.postMessage({ type: 'heartbeat-pong' });
+    }
     return;
   }
   console.error('[ptyHost] received unknown frame, dropping', frame);
@@ -435,24 +437,15 @@ function respondErr(id: number, error: PtyHostSpawnError): void {
   rpcPort.postMessage(frame);
 }
 
-function decodeFrame<Value>(frame: JsonValue, schema: import('../../../shared/validation/boundaryDecoder').BoundarySchema<Value>): Value | undefined {
-  try {
-    return decodeBoundary(frame, schema);
-  } catch {
-    return undefined;
-  }
-}
-
 function decodeRequest(frame: JsonValue): PtyHostRequest | undefined {
-  const decoded = decodeFrame(frame, requestSchema);
+  const decoded = decodeOptionalBoundary(frame, requestSchema);
   if (!decoded) return undefined;
   if (decoded.method !== 'spawn') return decoded;
 
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(decoded.args.env)) {
-    const text = decodeFrame(value, boundary.string);
-    if (text === undefined) return undefined;
-    env[key] = text;
+    // An undefined value is an unset variable; node-pty would pass it on as the text "undefined".
+    if (value !== undefined) env[key] = value;
   }
   return { ...decoded, args: { ...decoded.args, env } };
 }
