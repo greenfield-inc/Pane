@@ -75,24 +75,6 @@
   border-radius: 0;
 }
 
-/* Mermaid diagram container */
-.mermaid-diagram {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  background-color: var(--color-surface-secondary);
-  padding: 1rem;
-  border-radius: 6px;
-  overflow-x: auto;
-  border: 1px solid var(--color-border-primary);
-}
-
-/* Ensure SVGs are responsive */
-.mermaid-diagram svg {
-  max-width: 100%;
-  height: auto;
-}
-
 /* Table styles */
 .markdown-preview table {
   border-spacing: 0;
