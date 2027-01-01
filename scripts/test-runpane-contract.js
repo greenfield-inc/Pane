@@ -1947,6 +1947,65 @@ print(json.dumps(errors))
       return true;
     });
   });
+  // A command's words stand before, between or after its options: each line parses like its first form.
+  const wordOrders = [
+    [['inbox', 'ack', 'in-1', 'in-2', '--decision', 'D-1', '--json'],
+      ['inbox', 'ack', '--decision', 'D-1', 'in-1', '--json', 'in-2'],
+      ['inbox', 'ack', '--json', '--decision', 'D-1', '--', 'in-1', 'in-2']],
+    [['inbox', 'ack', 'in-1', '--version', 'v2.4.0'], ['inbox', 'ack', '--version', 'v2.4.0', 'in-1']],
+    [['link', 'pane://link/abc', '--yes'], ['link', '--yes', 'pane://link/abc'], ['link', '--yes', '--', 'pane://link/abc']],
+  ];
+  const npmOnlyWordOrders = [
+    [['workspace', 'read', '/notes.md', '--json'], ['workspace', 'read', '--json', '/notes.md']],
+    [['workspace', 'devbox', 'write', '/notes.md', '--content', 'hi'], ['workspace', 'devbox', 'write', '--content', 'hi', '/notes.md']],
+    [['handoff', 'claude on devbox', '--note-file', '-', '--dry-run'], ['handoff', '--note-file', '-', 'claude', 'on', '--dry-run', 'devbox']],
+  ];
+  const pythonWordOrders = JSON.parse(runPythonSnippet(`
+from dataclasses import asdict
+import json
+import sys
+from runpane.cli import parse_args
+print(json.dumps([[asdict(parse_args(args)) for args in forms] for forms in json.loads(sys.stdin.read())]))
+`, JSON.stringify(wordOrders)));
+  [...wordOrders, ...npmOnlyWordOrders].forEach((forms, index) => {
+    const [first, ...others] = forms.map(args => parseRunpaneArgs(args));
+    others.forEach((parsed, form) => assert.deepStrictEqual(parsed, first, `npm: ${forms[form + 1].join(' ')}`));
+    const [pythonFirst, ...pythonOthers] = pythonWordOrders[index] ?? [];
+    pythonOthers.forEach((parsed, form) => assert.deepStrictEqual(parsed, pythonFirst, `pip: ${forms[form + 1].join(' ')}`));
+  });
+  assert.deepStrictEqual(parseRunpaneArgs(wordOrders[0][1]).inboxIds, ['in-1', 'in-2']);
+  assert.deepStrictEqual(pythonWordOrders[0][1].inbox_ids, ['in-1', 'in-2']);
+  assert.deepStrictEqual(parseRunpaneArgs(wordOrders[1][1]).inboxIds, ['in-1'], 'an option\'s value is not an item id');
+  assert.deepStrictEqual(pythonWordOrders[1][1].inbox_ids, ['in-1'], 'an option\'s value is not an item id');
+  assert.strictEqual(parseRunpaneArgs(npmOnlyWordOrders[2][1]).handoffDestination, 'claude on devbox');
+
+  const refusedLines = [
+    [['inbox', 'ack', '--decision', 'D-1'], /^runpane inbox ack needs the item ids to clear/],
+    [['inbox', 'ack', '--bogus', 'in-1'], /^Unknown option for inbox ack: --bogus$/],
+    [['link', '--yes', 'pane://link/abc', 'extra'], /^Unknown option for link: extra$/],
+    [['watch', '--kinds', 'foo,agent.ready,bar'], /^Unknown --kinds "foo", "bar"\. Valid kinds: agent\.ready, agent\.busy, .*, github\.recovered\. Nothing was watched\.$/],
+  ];
+  const pythonRefusals = JSON.parse(runPythonSnippet(`
+import json
+import sys
+from runpane.cli import parse_args
+errors = []
+for args in json.loads(sys.stdin.read()):
+    try:
+        parse_args(args)
+        errors.append(None)
+    except Exception as error:
+        errors.append({"message": str(error), "code": getattr(error, "code", None), "next": getattr(error, "next", None)})
+print(json.dumps(errors))
+`, JSON.stringify(refusedLines.map(([args]) => args))));
+  refusedLines.forEach(([args, message], index) => {
+    assert.throws(() => parseRunpaneArgs(args), error => {
+      assert.match(error.message, message);
+      assert.deepStrictEqual(pythonRefusals[index], { message: error.message, code: error.code ?? null, next: error.next ?? null }, `pip: ${args.join(' ')}`);
+      return true;
+    });
+  });
+
   const removedFlags = ['--settle', '--format', '--quiet', '--no-control-lines', '--agents-only', '--all-managed', '--idle-backoff', '--present', '--profile'];
   const pythonErrors = JSON.parse(runPythonSnippet(`
 import json

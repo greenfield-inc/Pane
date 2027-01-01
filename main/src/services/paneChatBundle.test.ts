@@ -76,9 +76,11 @@ describe('Pane Chat skill bundle', () => {
   const statusPage = path.join(bundleRoot, 'skills', 'orchestrate-sessions', 'assets', 'status-page');
   async function renderStatusPage(statusFile: string): Promise<string> {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'status-page-'));
+    // A new Session has no session/ folder yet: the first render creates it.
+    const page = path.join(dir, 'session', 'index.html');
     try {
-      execFileSync(process.execPath, [path.join(statusPage, 'render.mjs'), statusFile, path.join(dir, 'index.html')]);
-      return await fs.readFile(path.join(dir, 'index.html'), 'utf8');
+      execFileSync(process.execPath, [path.join(statusPage, 'render.mjs'), statusFile, page]);
+      return await fs.readFile(page, 'utf8');
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

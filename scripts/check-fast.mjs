@@ -78,14 +78,22 @@ if (spawnSync('lychee', ['--version'], { stdio: 'ignore', shell: process.platfor
   console.log('skip markdown links: lychee is not installed (brew install lychee, or cargo install lychee); CI still checks them.\n');
 }
 
+/** main's tests load SQLite in Node; a build for Electron fails every one that opens a database. */
+function sqliteBuiltForElectron() {
+  const probe = spawnSync(process.execPath, ['-e', "new (require('better-sqlite3-multiple-ciphers'))(':memory:').close()"], { cwd: 'main', encoding: 'utf8' });
+  return probe.status !== 0 && /NODE_MODULE_VERSION/.test(probe.stderr);
+}
+
 for (const workspace of workspaces) {
-  const result = report(await run(`${workspace} unit tests (changed since ${base.slice(0, 12)})`, 'pnpm', [
-    '--filter', workspace, 'exec', 'vitest', 'run', '--changed', base, '--passWithNoTests',
-  ], { quiet: true }));
-  if (!result.ok && /NODE_MODULE_VERSION/.test(result.output)) {
-    console.log('Run `pnpm node:rebuild` before main tests, then `pnpm electron:rebuild` before starting the app again.\n');
+  // Stop at the first failure then: the rest would repeat it. Changes that reach no database test still pass.
+  const electronSqlite = workspace === 'main' && sqliteBuiltForElectron();
+  const result = await run(`${workspace} unit tests (changed since ${base.slice(0, 12)})`, 'pnpm', [
+    '--filter', workspace, 'exec', 'vitest', 'run', '--changed', base, '--passWithNoTests', ...(electronSqlite ? ['--bail', '1'] : []),
+  ], { quiet: true });
+  if (electronSqlite && !result.ok && /NODE_MODULE_VERSION/.test(result.output)) {
+    result.output = 'SQLite is built for Electron, so main\'s database tests cannot run in Node, and the run stopped at the first one. Run `pnpm node:rebuild`, then `pnpm check:fast` again, then `pnpm electron:rebuild` before starting the app again.\n';
   }
-  results.push(result);
+  results.push(report(result));
 }
 
 const failed = results.filter((result) => !result.ok);
