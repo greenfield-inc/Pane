@@ -19,6 +19,9 @@ same command to the end of your own `PATH`, so it works in any terminal.
   (`ELECTRON_RUN_AS_NODE=1`) and defaults `PANE_DIR` to that Pane data
   directory. Files are rewritten only when their content changes. Pane never
   follows a symbolic link there or overwrites a file it did not write.
+- On macOS and Linux, Pane registers its MCP server with Claude Code, Codex
+  and Cursor as `<PANE_DIR>/bin/runpane mcp`, so the server runs through this
+  shim ([Pane MCP Server](PANE_MCP.md#automatic-registration)).
 - If that Electron binary is gone (a failed update, or the app was moved), the
   shim runs the CLI with `node` from `PATH` instead. Without `node`, it prints
   one line: reinstall Pane from https://runpane.com, or install Node.js and
