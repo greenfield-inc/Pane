@@ -11,7 +11,8 @@
     "prebuild": "expo prebuild --clean",
     "test": "vitest run",
     "typecheck": "node ../node_modules/@typescript/native/bin/tsc --noEmit && node ../node_modules/@typescript/native/bin/tsc --noEmit -p terminal-web",
-    "build:terminal-web": "node scripts/build-terminal-web.mjs"
+    "build:terminal-web": "node scripts/build-terminal-web.mjs",
+    "lint": "expo lint"
   },
   "dependencies": {
     "@assistant-ui/react-native": "0.1.50",
@@ -62,6 +63,8 @@
     "@xterm/addon-fit": "0.12.0-beta.299",
     "@xterm/xterm": "6.1.0-beta.302",
     "esbuild": "0.25.7",
+    "eslint": "^9.39.5",
+    "eslint-config-expo": "~57.0.2",
     "pdfjs-dist": "6.5.438",
     "typescript": "~6.0.3",
     "vitest": "5.1.2"

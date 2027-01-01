@@ -997,7 +997,8 @@ describe('PaneRemoteHttpApiServer', () => {
     activeServers.push(server);
     await server.start();
 
-    const largeArg = 'x'.repeat(1024 * 1024);
+    // Five photos a phone from before the 5 MiB total sends in one message.
+    const largeArg = 'x'.repeat(24 * 1024 * 1024);
     await expect(requestJson(server, 'POST', '/invoke', {
       channel: 'sessions:get-all',
       args: [largeArg],

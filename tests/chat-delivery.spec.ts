@@ -49,4 +49,10 @@ test('a send that could not be confirmed says so and offers to check or retry', 
   await expect.poll(() => page.evaluate(() => window.qaSent.length)).toBe(2);
   const [first, second] = await page.evaluate(() => window.qaSent);
   expect(second).toEqual(first);
+  // Or the message is given back, to change and send as a new one.
+  await page.getByRole('button', { name: 'Edit instead' }).click();
+  await expect(warning(page)).toHaveCount(0);
+  await expect(input).toBeEditable();
+  await expect(input).toHaveValue('hello');
+  await shoot(page, 'delivery-04-edit-instead');
 });

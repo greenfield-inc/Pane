@@ -9,7 +9,9 @@ const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif
 /**
  * The largest image sent as image content: the provider's own rule. Anthropic's API refuses an
  * image over 5 MB, and an image block goes to the model inline, so a larger image is copied to
- * the chat's machine as a file instead, and the agent reads it from there.
+ * the chat's machine as a file instead, and the agent reads it from there. It is also the most all
+ * images inside one message come to together: base64 adds a third, and the host refuses a message
+ * over 8 MiB with its images encoded.
  */
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
@@ -75,6 +77,8 @@ export function cancelChatCopies(panelId: string): void {
 export interface ChatAttachmentOptions {
   /** The agent takes images as image content. */
   images: boolean;
+  /** The sizes of the images in the message box, by attachment id; kept by the chat when it replaces its adapter. */
+  inside?: Map<string, number>;
   /** Copies other files to the chat's machine; without it only images can be attached. */
   saveFile?: SaveChatFile;
   /** The chat tab adding files; closing it stops their copies (`cancelChatCopies`). */
@@ -93,30 +97,40 @@ async function readDataUrl(file: File): Promise<string> {
 
 /**
  * What a chat does with a dropped, pasted or picked file (D-139): an image the agent takes
- * becomes an image attachment; anything else is copied to the chat's machine and its path is
+ * becomes an image attachment while the message has room for it; anything else is copied to the chat's machine and its path is
  * sent with the message, as the terminal does. Every refusal says why, and nothing is attached.
  */
 export class ChatAttachmentAdapter implements AttachmentAdapter {
   /** Every file reaches `add`, so a refusal always says why in Pane's own words. */
   readonly accept = '*';
 
-  constructor(private readonly options: ChatAttachmentOptions) {}
+  private readonly inside: Map<string, number>;
+
+  constructor(private readonly options: ChatAttachmentOptions) { this.inside = options.inside ?? new Map(); }
 
   /** Whether this chat can attach anything at all. */
   static available(options: ChatAttachmentOptions): boolean {
     return options.images || !!options.saveFile;
   }
 
+  /** The bytes of images the message can still carry. */
+  private room(): number {
+    return [...this.inside.values()].reduce((left, size) => left - size, MAX_IMAGE_BYTES);
+  }
+
   async *add({ file }: { file: File }): AsyncGenerator<PendingAttachment, void> {
     const id = crypto.randomUUID();
     const image = IMAGE_TYPES.has(file.type);
-    if (image && (this.options.images || restoredImages.has(file)) && file.size <= MAX_IMAGE_BYTES) {
+    if (image && (this.options.images || restoredImages.has(file)) && file.size <= this.room()) {
+      // Before the yield: files attached together are each checked before any shows in the box.
+      this.inside.set(id, file.size);
       yield { id, type: 'image', name: file.name, contentType: file.type, file, status: { type: 'requires-action', reason: 'composer-send' } };
       return;
     }
     const { saveFile } = this.options;
     if (!saveFile) {
       if (!this.options.images) throw new Error(`${file.name} was not attached: this chat can't take files or images here.`);
+      if (image && file.size <= MAX_IMAGE_BYTES) throw new Error(`${file.name} was not attached: a message carries up to ${megabytes(MAX_IMAGE_BYTES)} of images together here. Send it in another message.`);
       if (image) throw new Error(`${file.name} was not attached: it is larger than ${megabytes(MAX_IMAGE_BYTES)}, the most a chat sends as an image.`);
       throw new Error(`${file.name} was not attached: this chat takes PNG, JPEG, WebP or GIF images here, and can't copy other files.`);
     }
@@ -147,6 +161,7 @@ export class ChatAttachmentAdapter implements AttachmentAdapter {
   async send(attachment: PendingAttachment): Promise<CompleteAttachment> {
     if (attachment.type === 'image') {
       const image = await (this.options.readDataUrl ?? readDataUrl)(attachment.file);
+      this.inside.delete(attachment.id);
       return { ...attachment, status: { type: 'complete' }, content: [{ type: 'image', image }] };
     }
     // The file is already on the chat's machine; the message carries its path.
@@ -155,6 +170,7 @@ export class ChatAttachmentAdapter implements AttachmentAdapter {
 
   /** A chip removed while its file copies stops the copy (the host deletes what arrived), which frees Send. */
   async remove(attachment: PendingAttachment): Promise<void> {
+    this.inside.delete(attachment.id);
     const file = copyingFiles.get(attachment.id);
     if (file) fileCopies.get(file)?.controller.abort();
   }

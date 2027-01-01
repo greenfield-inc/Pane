@@ -19,7 +19,7 @@ import { ListSection, Skeleton, Text } from '@/ui';
 import { showToast } from '@/ui/toast';
 
 import { addToChatDraft } from '../chatTab/chatDraftAdditions';
-import { sortForChat } from '../chatTab/chatFiles';
+import { imageBytes, sortForChat } from '../chatTab/chatFiles';
 import { ChatTabSettings } from '../chatTab/ChatTabSettings';
 import { noteFirstMessage } from '../chatTab/firstMessage';
 import { Focusable } from '../controller/Focusable';
@@ -180,7 +180,7 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
     patch(current => ({ reading: [...current.reading, hold] }));
     setAttachProblem(undefined);
     try {
-      const { images, copies, problem } = await sortForChat(await read(), true);
+      const { images, copies, problem } = await sortForChat(await read(), true, imageBytes(draft.images.map(({ data }) => data)));
       // The demo has no computer to copy files to.
       const demo = copies.length > 0 && isDemoProfile(profile);
       patch(current => ({ images: [...current.images, ...images], files: demo ? current.files : [...current.files, ...copies] }));

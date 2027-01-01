@@ -14,6 +14,7 @@ import { applyPick, commandText, composerPlaceholder, fileReference, messageRefe
 import { chatTurns, waitingToolIds, type ChatWorkerLine } from '@shared/chatTabPresentation';
 import { rejectOption } from '@shared/chatTabPermissions';
 import { QueuedWordsError, takeOffQueue } from '@shared/chatTabQueue';
+import { RemoteRequestError } from '@shared/remoteClient';
 import type { ChatTabSend } from '@shared/types/chatTab';
 import type { NotifyItem } from '@shared/types/notify';
 import type { SessionFile } from '@shared/types/sessionFiles';
@@ -50,7 +51,7 @@ import { chatBody } from './chatBody';
 import { clearChat, clearQuestion, isWorking } from './chatClear';
 import { chatRows, whileLive, type ChatRowOptions } from './chatRows';
 import { awayFromLatest, openingAt, placeShown } from './chatScroll';
-import { chatAttachmentAdapter, chatFileAttachment, chatImageAttachment, chatSendFromComposer, composedText, restorableAttachments, sendingMessage, sentText } from './chatThread';
+import { attachmentPreview, chatAttachmentAdapter, chatFileAttachment, chatImageAttachment, chatSendFromComposer, composedText, restorableAttachments, sendingMessage, sentText } from './chatThread';
 import { firstMessageWaiting } from './firstMessage';
 import { EditMessageSheet, ResumeSheet } from './ChatHistorySheets';
 import { MessageTextSheet } from './MessageTextSheet';
@@ -73,6 +74,9 @@ import type { useUploads } from '../upload/useUploads';
 function newOperationId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
+
+/** The computer turned the request itself away, such as one that is too large, before any of it ran. */
+const refusedUnread = (error: unknown) => error instanceof RemoteRequestError && error.status >= 400 && error.status < 500;
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -135,6 +139,8 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
   const [leaving, setLeaving] = useState<ChatTabSend>();
   /** The queued message Send now was pressed on, until it leaves the queue or stays in it. */
   const [sendingNow, setSendingNow] = useState<string>();
+  /** The newest request that carried a message: an older one's failure says nothing about it. */
+  const lastSend = useRef<symbol>(undefined);
   /** The send that emptied the box, until the box changes again. */
   const emptiedBy = useRef<{ text: string; at: number }>(undefined);
   /** What the phone says about the last command itself, until the next typing or send: the viewer's error would read as a failed load. */
@@ -228,6 +234,7 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
    * `check` only asks. Otherwise the message leaves the box at once, or stays there for a retry.
    */
   const deliver = async (request: ChatTabSend, kind: 'send' | 'retry' | 'check') => {
+    const attempt = kind === 'check' ? lastSend.current : (lastSend.current = Symbol('send'));
     await viewer.confirmDelivery(request, async () => {
       if (kind !== 'check') chatDrafts.leaving(viewer, request);
       try {
@@ -254,7 +261,24 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
         if (delivered === false) failureHaptic();
         else if (delivered) rumbleOnConfirm();
       } catch (error) {
-        if (viewer.snapshot().pendingDelivery !== request) return;
+        // A retry tapped since has the message on its way again: what comes of it is the answer.
+        const over = () => viewer.snapshot().pendingDelivery !== request || lastSend.current !== attempt;
+        if (over()) return;
+        if (kind !== 'check') {
+          // The computer refused it (too large, the chat stopped) when it can be asked and has no record of it. Out of reach, it may have gone through.
+          const known = await chat.receipt(panelId, request.operationId).then(receipt => ({ receipt }), () => undefined);
+          if (over()) return;
+          if (known?.receipt) {
+            if (chatDrafts.settle(viewer, request, known.receipt)) rumbleOnConfirm();
+            else failureHaptic();
+            return;
+          }
+          if (known || refusedUnread(error)) {
+            failureHaptic();
+            chatDrafts.notSent(viewer, request, errorText(error));
+            return;
+          }
+        }
         failureHaptic();
         viewer.setError(`${errorText(error)} Not sent, or not confirmed: check delivery before sending again.`);
       }
@@ -262,6 +286,8 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
     // The conversation shows it within moments of the answer; if not, it waits in the queue.
     setTimeout(() => setLeaving(current => current === request ? undefined : current), SHOWS_WITHIN_MS);
   };
+  /** Gives an unconfirmed message back to edit, whatever the computer knows of it: no lost answer may hold the box. */
+  const editInstead = (request: ChatTabSend) => chatDrafts.notSent(viewer, request, 'Your message is back in the box. The first one may still have arrived: check the conversation before you send it again.');
   /** /clear, as on the desktop: a fresh conversation in this tab. It asks first while a turn or background tasks run. */
   const requestClear = async (text: string) => {
     viewer.setError(undefined);
@@ -324,7 +350,7 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
     await deliver(request, 'send');
   };
 
-  const attachments = useChatAttachments({ panelId, paneId, uploads, takesImages: !!view?.canAttachImages, demo: isDemoProfile(profile), addAttachment: attachment => runtime.thread.composer.addAttachment(attachment), viewer });
+  const attachments = useChatAttachments({ panelId, paneId, uploads, takesImages: !!view?.canAttachImages, demo: isDemoProfile(profile), attachedImages: () => runtime.thread.composer.getState().attachments.flatMap(attachment => attachmentPreview(attachment) ?? []), addAttachment: attachment => runtime.thread.composer.addAttachment(attachment), viewer });
   /** The next message can be written, not sent. */
   const holding = pending || attachments.waiting;
   const runtime = useExternalStoreRuntime({
@@ -648,6 +674,7 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
           <DockButton testID="chat-check-delivery" title="Check delivery" disabled={!live} onPress={() => void deliver(snapshot.pendingDelivery!, 'check')} />
           {/* Without its photos it would be another message. */}
           {!chatDrafts.lostPhotos(snapshot.pendingDelivery) && <DockButton testID="chat-retry-delivery" title="Retry same message" disabled={!live} onPress={() => void deliver(snapshot.pendingDelivery!, 'retry')} />}
+          <DockButton testID="chat-edit-delivery" title="Edit instead" onPress={() => editInstead(snapshot.pendingDelivery!)} />
         </View>}
         {view?.questions.map(question => <QuestionCard key={question.id} question={question} begun={chatPlaces.begun(viewer, question.id)} onBegun={begun => chatPlaces.begin(viewer, question.id, begun)} disabled={disabled || busy} onAnswer={answer => void act(() => chat.answer(panelId, question.id, answer))} />)}
         {view?.permissions.map(permission => <ApprovalCard key={permission.id} permission={permission} agent={agent} disabled={disabled || busy} onAnswer={optionId => void act(() => chat.permission(panelId, permission.id, optionId))} />)}

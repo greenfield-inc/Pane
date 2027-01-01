@@ -616,7 +616,9 @@ composer marks it in amber like a mode that never asks.
   paste them into the composer, or open **+** and choose Upload. Cmd+U or
   Ctrl+U opens the picker from the message box. An image the agent
   takes (PNG, JPEG, WebP or GIF up to 5 MB, the most Anthropic's API takes as
-  one image) is sent as an image. Any other file, of any size, is copied to the
+  one image) is sent as an image, while the message's images together stay within
+  5 MB too: the host takes a message of up to 8 MiB, its images base64-encoded. Any other
+  file, and an image past that total, of any size, is copied to the
   Pane's folder on the chat's machine under its own name (in a folder of its own,
   so two files with one name never collide), the same resumable chunked upload a
   terminal tab and the phone use (`terminal:upload-start`, so a remote host

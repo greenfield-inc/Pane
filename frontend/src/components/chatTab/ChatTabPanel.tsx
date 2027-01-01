@@ -452,6 +452,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const [copies, setCopies] = useState<ReadonlyMap<string, UploadProgress>>(new Map());
   const copying = copies.size;
   const canAttachImages = !!view?.canAttachImages;
+  const [imagesInside] = useState(() => new Map<string, number>());
   const attachments = useMemo(() => {
     const onProgress = (id: string, progress: UploadProgress | null) => setCopies(current => {
       const next = new Map(current);
@@ -459,9 +460,9 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       else next.delete(id);
       return next;
     });
-    const options = { images: canAttachImages, saveFile, onProgress, panelId };
+    const options = { images: canAttachImages, saveFile, onProgress, panelId, inside: imagesInside };
     return ChatAttachmentAdapter.available(options) ? new ChatAttachmentAdapter(options) : undefined;
-  }, [canAttachImages, saveFile, panelId]);
+  }, [canAttachImages, saveFile, panelId, imagesInside]);
   const stopped = view?.status === 'stopped';
   const hostReadOnly = useReadOnlyHost();
   const readOnly = hostReadOnly || watchOnly !== undefined;
@@ -539,6 +540,13 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
       return false;
     }
   });
+
+  /** Gives an unconfirmed message back to edit, whatever the host knows of it: no lost answer may hold the box. */
+  const editInstead = () => {
+    viewer.setPendingDelivery(undefined);
+    viewer.setError('Your message is back in the box. The first one may still have arrived: check the conversation before you send it again.');
+    void returnSentAttachments(viewer);
+  };
 
   // A restored file not back in the box yet would be left out of the message.
   const sendDisabled = disabled || !!snapshot.pendingDelivery || copying > 0 || (keptDraft.filesDue && !!attachments);
@@ -897,7 +905,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           <Paperclip className="chat-drop-icon" />
           <p className="chat-drop-title">Drop to attach</p>
           <p className="chat-drop-detail">{saveFile
-            ? `Images up to ${megabytes(MAX_IMAGE_BYTES)} go to the agent as images; other files, of any size, are copied to the chat's machine.`
+            ? `Images up to ${megabytes(MAX_IMAGE_BYTES)} in one message go to the agent as images; the rest, of any size, are copied to the chat's machine.`
             : `PNG, JPEG, WebP or GIF images up to ${megabytes(MAX_IMAGE_BYTES)}.`}</p>
         </div>
       </div>}
@@ -969,6 +977,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           <span>Delivery is unconfirmed.</span>
           <button type="button" className="chat-button chat-button-outline" disabled={!connected} onClick={() => void deliver(snapshot.pendingDelivery!, false)}>Check delivery</button>
           <button type="button" className="chat-button chat-button-outline" disabled={!connected} onClick={() => void deliver(snapshot.pendingDelivery!, true)}>Retry same message</button>
+          <button type="button" className="chat-button chat-button-outline" onClick={editInstead}>Edit instead</button>
         </div>}
         {view?.questions.map(question => <ChatQuestionCard key={question.id} question={question} disabled={disabled || busy} onAnswer={answer => void act(() => client.answer(panelId, question.id, answer))} />)}
         {view?.permissions.map(permission => <ChatPermissionCard key={permission.id} permission={permission} agent={agentName} machine={machine && !machine.local ? machine.name : undefined}

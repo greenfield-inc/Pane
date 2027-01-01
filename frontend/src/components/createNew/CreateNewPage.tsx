@@ -68,11 +68,13 @@ import {
   rememberedMode,
   rememberedTo,
   type CreateNewMode,
+  type ImageAttachment,
 } from './createNewMemory';
 import { ToField } from './ToField';
 import { imagesBlocked, type FirstMessageTarget } from '../../../../shared/newSession/firstMessageDelivery';
 import { keepUnshownDraft } from '../chatTab/useKeptDraft';
 import { MAX_IMAGE_BYTES } from '../chatTab/chatAttachments';
+import { uploadFileToHost } from '../../utils/hostUpload';
 import { addDraftAttachment } from '../chatTab/chatDrafts';
 import { chatTabViewer } from '../../../../shared/chatTabViewer';
 import { usePinnedProfiles } from '../profiles/profilePins';
@@ -463,7 +465,15 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
         const chat = window.electronAPI.chatTab;
         try {
           if (view.panel.type !== 'chat') throw new Error('the Session started in a terminal, which takes no images');
-          await chat.send(view.panel.id, { operationId: crypto.randomUUID(), text, images: images.map(image => ({ mimeType: image.mimeType, data: image.data })) });
+          // Images past what one message carries go as files, as the chat's own composer sends them.
+          let room = MAX_IMAGE_BYTES;
+          const inside: ImageAttachment[] = [];
+          const lines = text ? [text] : [];
+          for (const image of images) {
+            if (image.file.size <= room) { inside.push(image); room -= image.file.size; continue; }
+            lines.push(await uploadFileToHost({ invoke: (channel, args) => window.electronAPI.invoke(channel, ...args), file: image.file, sessionId: view.panel.sessionId, keepName: true }));
+          }
+          await chat.send(view.panel.id, { operationId: crypto.randomUUID(), text: lines.join('\n'), images: inside.map(image => ({ mimeType: image.mimeType, data: image.data })) });
         } catch (cause) {
           // The draft isn't lost: in a chat it waits, unsent, in the Session's composer.
           const kept = view.panel.type === 'chat';

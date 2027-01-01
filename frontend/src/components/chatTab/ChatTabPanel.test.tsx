@@ -281,6 +281,22 @@ it('announces a late suggestion politely when the empty composer already has foc
   expect(live().textContent).toBe('');
 });
 
+it('frees the box of an unconfirmed message with Edit instead, and sends it as a new one', async () => {
+  const { client, viewer, box, send } = await mount('ship it');
+  const submit = () => act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!.click());
+  send.mockRejectedValueOnce(new Error('connection lost'));
+  client.receipt = async () => { throw new Error('offline'); };
+  await submit();
+  expect(box.readOnly).toBe(true);
+  await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent === 'Edit instead')!.click());
+  expect(viewer.snapshot()).toMatchObject({ draft: 'ship it', pendingDelivery: undefined, error: expect.stringContaining('may still have arrived') });
+  expect(box.readOnly).toBe(false);
+  await submit();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1][1].operationId).not.toBe(send.mock.calls[0][1].operationId);
+  expect(box.value).toBe('');
+});
+
 it('takes a message whose answer was lost out of the box once it shows in the queue', async () => {
   const { client, view, viewer, box, send } = await mount('ship it');
   let late!: (error: Error) => void;
