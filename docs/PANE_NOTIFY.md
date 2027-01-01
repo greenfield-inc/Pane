@@ -270,7 +270,8 @@ or Enter would select a different option.
 An agent can answer any prompt in a terminal tab with `runpane panels input`.
 The card then closes as ended, with no approval recorded for the person.
 Only a person can answer the card itself. `panels submit` types no message
-over an open question or menu.
+over an open question or menu of an agent Pane recognizes. In a tab it can't
+identify, such as some wrappers, read `panels screen` before you submit.
 
 For a remote decision in Approvals, use a paired phone with a verified
 device ID or paired glasses. Other remote clients can open the prompt for
