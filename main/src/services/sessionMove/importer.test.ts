@@ -4,6 +4,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import Database from 'better-sqlite3-multiple-ciphers';
+import { ensureFileVersionsSchema, FileVersions } from '../../database/fileVersions';
 import type { ToolPanel } from '../../../../shared/types/panels';
 import type { AppServices } from '../../ipc/types';
 import { PaneCommandRegistry } from '../../daemon/commandRegistry';
@@ -179,21 +181,22 @@ async function stage(importer: MoveImporter, data: MoveManifest, files: Record<s
   await importer.write({ moveId: data.moveId, path: 'opened', offset: 0, content: '' });
 }
 
+/** A build starts several git processes, so on a busy machine a stage can take well over the usual few seconds. */
 async function waitStage(importer: MoveImporter, moveId: string, wanted: Array<TargetStatus['stage']>): Promise<TargetStatus> {
-  for (let attempt = 0; attempt < 500; attempt += 1) {
+  const end = Date.now() + 30_000;
+  for (;;) {
     const status = await importer.status(moveId);
-    if (wanted.includes(status.stage)) return status;
+    if (wanted.includes(status.stage) || Date.now() >= end) return status;
     await new Promise(resolve => setTimeout(resolve, 10));
   }
-  return importer.status(moveId);
 }
 
 /**
  * A source repository with uncommitted work packed as p1's bundle, and the target's clone, built once
  * per file: every test gets its own copy of the clone (tests change its refs and worktrees) and the same bundle.
  */
-let template: Promise<{ dir: string; bundle: Buffer }> | undefined;
-async function buildTemplate(): Promise<{ dir: string; bundle: Buffer }> {
+let template: Promise<{ dir: string; bundle: Buffer; hostileBundle: Buffer }> | undefined;
+async function buildTemplate(): Promise<{ dir: string; bundle: Buffer; hostileBundle: Buffer }> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-importer-template-'));
   const source = path.join(dir, 'source');
   fs.mkdirSync(source);
@@ -207,7 +210,11 @@ async function buildTemplate(): Promise<{ dir: string; bundle: Buffer }> {
   fs.writeFileSync(path.join(source, 'a.txt'), 'two\n');
   await createSnapshot(source, 'refs/pane/move/p1');
   await createBundle(source, ['refs/pane/move/p1'], path.join(dir, 'p1.bundle'));
-  return { dir, bundle: fs.readFileSync(path.join(dir, 'p1.bundle')) };
+  // The same work under names that belong to the target: a branch, and another Pane's saved work.
+  const hostile = ['refs/heads/theirs', 'refs/pane/move/p2'];
+  for (const ref of hostile) gitAt(dir, source, 'update-ref', ref, 'refs/pane/move/p1');
+  await createBundle(source, hostile, path.join(dir, 'hostile.bundle'));
+  return { dir, bundle: fs.readFileSync(path.join(dir, 'p1.bundle')), hostileBundle: fs.readFileSync(path.join(dir, 'hostile.bundle')) };
 }
 
 afterAll(async () => {
@@ -216,24 +223,25 @@ afterAll(async () => {
 });
 
 /** A scratch PANE_DIR, and this test's copy of the target's clone with p1's bundle. */
-async function gitFixture(prefix: string): Promise<{ target: string; bundle: Buffer }> {
+async function gitFixture(prefix: string): Promise<{ target: string; bundle: Buffer; hostileBundle: Buffer }> {
   template ??= buildTemplate();
-  const { dir, bundle } = await template;
+  const { dir, bundle, hostileBundle } = await template;
   root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   previousPaneDir = process.env.PANE_DIR;
   process.env.PANE_DIR = path.join(root, 'pane');
   const target = path.join(root, 'target');
   fs.cpSync(path.join(dir, 'target'), target, { recursive: true, preserveTimestamps: true });
-  return { target, bundle };
+  return { target, bundle, hostileBundle };
 }
 
 describe('MoveImporter', { timeout: BUILD_TIMEOUT_MS }, () => {
   let target: string;
   let bundle: Buffer;
+  let hostileBundle: Buffer;
   const registry = new PaneCommandRegistry();
 
   beforeEach(async () => {
-    ({ target, bundle } = await gitFixture('pane-importer-'));
+    ({ target, bundle, hostileBundle } = await gitFixture('pane-importer-'));
   });
   afterEach(() => {
     if (previousPaneDir === undefined) delete process.env.PANE_DIR;
@@ -263,6 +271,48 @@ describe('MoveImporter', { timeout: BUILD_TIMEOUT_MS }, () => {
     return { ...files, 'checksums.json': JSON.stringify(checksums) };
   };
   const snapshotPackage = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).map(([relative, content]) => [`session/.agent-farm/snapshots/d1/${relative}`, content]));
+
+  it.each<[string, (pane: MovePane) => MovePane]>([
+    ['a worktree outside the worktree folder', pane => ({ ...pane, worktreeName: '../outside' })],
+    ['a worktree at a path of its own', pane => ({ ...pane, worktreeName: '/tmp/outside' })],
+    ['a worktree whose folder name climbs out', pane => ({ ...pane, worktreeName: '', worktreePath: '/a/worktrees/..' })],
+    ['its saved work over a branch', pane => ({ ...pane, snapshot: { ref: 'refs/heads/theirs', commit: 'x' } })],
+    ['its saved work over another Pane\'s', pane => ({ ...pane, snapshot: { ref: 'refs/pane/move/p2', commit: 'x' } })],
+    ['a Pane id that is a path', pane => ({ ...pane, id: '../p1', snapshot: { ref: 'refs/pane/move/../p1', commit: 'x' } })],
+    ['a repository above home', pane => ({ ...pane, repo: { ...pane.repo!, relativeToHome: '../../etc' } })],
+    ['a repository named as a path', pane => ({ ...pane, repo: { ...pane.repo!, name: '../r' } })],
+  ])('refuses a move that asks for %s, before anything is built', async (_what, change) => {
+    const fake = fakeServices(target);
+    const importer = new MoveImporter(fake.services, registry, path.join(root, 'moves'));
+    const moveId = newMoveId();
+    const refs = () => execFileSync('git', ['for-each-ref'], { cwd: target, encoding: 'utf8' });
+    const before = refs();
+    const data = manifest(moveId, [change(member('p1'))]);
+    await stage(importer, data, { 'panes/p1.bundle': data.panes[0].snapshot?.ref === 'refs/pane/move/p1' ? bundle : hostileBundle });
+    importer.build(moveId);
+    expect((await waitStage(importer, moveId, ['built', 'failed'])).stage).toBe('failed');
+    expect(refs()).toBe(before);
+    expect(fs.existsSync(path.join(root, 'worktrees'))).toBe(false);
+    expect(fs.existsSync(path.join(root, 'outside'))).toBe(false);
+    expect(fake.rows.size).toBe(0);
+  });
+
+  it('runs a fix only where a fix was offered: a clone inside home, trust for a repository already in Pane', async () => {
+    const invoked: string[] = [];
+    const commands = new PaneCommandRegistry();
+    commands.register('git:clone-repo', async (_remote: string, parent: string) => { invoked.push(parent); return { success: false, error: 'stopped here' }; });
+    const importer = new MoveImporter(fakeServices(target).services, commands, path.join(root, 'moves'));
+    const clone = (folder: string) => importer.fix({ kind: 'clone', label: 'Clone', remote: 'https://example.invalid/o/r.git', path: folder });
+    for (const folder of [path.resolve(os.homedir(), '..', 'r'), path.join(os.homedir(), '..', '..', 'etc', 'r'), os.homedir(), path.resolve('/opt/r')]) {
+      await expect(clone(folder)).rejects.toMatchObject({ code: 'ERR_MOVE_FIX_PATH' });
+    }
+    expect(invoked).toEqual([]);
+    vi.spyOn(fs.promises, 'mkdir').mockResolvedValue(undefined);
+    await expect(clone(path.join(os.homedir(), 'repos', 'r'))).rejects.toMatchObject({ code: 'ERR_MOVE_CLONE_FAILED' });
+    expect(invoked).toEqual([path.join(os.homedir(), 'repos')]);
+    vi.restoreAllMocks();
+    await expect(importer.fix({ kind: 'trust', label: 'Trust', path: root })).rejects.toMatchObject({ code: 'ERR_MOVE_FIX_PATH' });
+  });
 
   it('carries a Session\'s snapshot byte for byte, paths in it unchanged, and checks it on arrival', async () => {
     const { services } = fakeServices(target);
@@ -338,6 +388,23 @@ describe('MoveImporter', { timeout: BUILD_TIMEOUT_MS }, () => {
     const moved = path.join(sessionWorkspacePath('sess-1'), '.agent-farm', 'snapshots', 'd1', 'plugins', 'team', 'bin', 'helper.sh');
     expect(execFileSync(moved).toString()).toBe('moved\n');
     expect(fs.statSync(path.join(path.dirname(moved), '..', 'agents', 'lead.md')).mode & 0o111).toBe(0);
+  });
+
+  it('brings the text Pane kept for the Session\'s files, once, however often it moves', async () => {
+    const db = new Database(':memory:');
+    ensureFileVersionsSchema(db);
+    const { services } = fakeServices(target);
+    Object.assign(services.databaseService, { getDb: () => db });
+    const versions = new FileVersions(() => db);
+    versions.keep('p1', 'a.txt', { kind: 'theirs', base: 'left from an earlier stay', content: 'x' });
+    const moved = [{ filePath: 'a.txt', kind: 'unsaved', base: 'one\n', content: 'typed\n', createdAt: 5, closedAt: null }];
+    const importer = new MoveImporter(services, registry, path.join(root, 'moves'), memoryTabs());
+    const moveId = newMoveId();
+    await stage(importer, manifest(moveId, [{ ...member('p1'), fileVersions: 'file-versions/p1.json' }]), { 'panes/p1.bundle': bundle, 'file-versions/p1.json': JSON.stringify(moved) });
+    importer.build(moveId);
+    expect((await waitStage(importer, moveId, ['built', 'failed'])).stage).toBe('built');
+    expect(versions.forMove('p1')).toEqual(moved);
+    db.close();
   });
 
   it('an arriving Session keeps no to-do number: T-n there names a different to-do here (T-51, W11)', async () => {
@@ -463,6 +530,59 @@ describe('MoveImporter', { timeout: BUILD_TIMEOUT_MS }, () => {
     expect(rows.get('p1')?.archived).toBe(false);
   });
 
+  describe('the ignored files a Pane left here when it moved away', () => {
+    const setup = (writeEnv: (file: string) => void) => {
+      const kept = path.join(target, '.git', 'pane-moved', 'p1');
+      fs.mkdirSync(path.join(kept, 'data'), { recursive: true });
+      fs.writeFileSync(path.join(kept, 'data', 'local.db'), 'rows');
+      fs.writeFileSync(path.join(kept, '.env'), 'KEY=edited here');
+      const { services } = fakeServices(target);
+      // SAFETY: the importer calls only this member of the task queue.
+      Object.assign(services, { taskQueue: { runWorktreeSetup: async (_pane: JsonObject, _project: JsonObject, worktree: string) => writeEnv(path.join(worktree, '.env')) } });
+      return { importer: new MoveImporter(services, registry, path.join(root, 'moves'), memoryTabs()), kept: path.join(kept, '.env'), back: path.join(root, 'worktrees', 'p1', '.env') };
+    };
+    // As Pane's own setup does: the project's `.env` only where the worktree has none.
+    const copyIfMissing = (file: string) => { if (!fs.existsSync(file)) fs.writeFileSync(file, 'KEY=main'); };
+
+    it('are back before setup runs, and their kept copy goes only once the move commits', async () => {
+      const { importer, kept, back } = setup(copyIfMissing);
+      const moveId = newMoveId();
+      await stage(importer, manifest(moveId, [member('p1')]), { 'panes/p1.bundle': bundle });
+      importer.build(moveId);
+      expect((await waitStage(importer, moveId, ['built', 'failed'])).stage).toBe('built');
+      expect(fs.readFileSync(back, 'utf8')).toBe('KEY=edited here');
+      expect(fs.readFileSync(kept, 'utf8')).toBe('KEY=edited here');
+      importer.start(moveId);
+      expect((await waitStage(importer, moveId, ['started', 'failed'])).stage).toBe('started');
+      expect(fs.existsSync(path.dirname(kept))).toBe(false);
+      expect(fs.readFileSync(back, 'utf8')).toBe('KEY=edited here');
+    });
+
+    it.each([
+      ['a file', (env: string) => fs.writeFileSync(env, 'KEY=main')],
+      ['a folder', (env: string) => fs.writeFileSync(path.join(path.dirname(env), 'data', 'local.db'), 'seed')],
+    ])('stay kept when the project\'s setup writes over %s, and the summary says where', async (_name, write) => {
+      const { importer, kept } = setup(write);
+      const moveId = newMoveId();
+      await stage(importer, manifest(moveId, [member('p1')]), { 'panes/p1.bundle': bundle });
+      importer.build(moveId);
+      await waitStage(importer, moveId, ['built', 'failed']);
+      importer.start(moveId);
+      const started = await waitStage(importer, moveId, ['started', 'failed']);
+      expect(started).toMatchObject({ stage: 'started', leftBehind: [expect.stringContaining(path.dirname(kept))] });
+      expect(fs.readFileSync(kept, 'utf8')).toBe('KEY=edited here');
+    });
+
+    it('stay kept when the move back fails', async () => {
+      const { importer, kept } = setup(copyIfMissing);
+      const moveId = newMoveId();
+      await stage(importer, manifest(moveId, [member('p1'), member('p2')]), { 'panes/p1.bundle': bundle, 'panes/p2.bundle': 'not a bundle' });
+      importer.build(moveId);
+      expect((await waitStage(importer, moveId, ['built', 'failed'])).stage).toBe('failed');
+      expect(fs.readFileSync(kept, 'utf8')).toBe('KEY=edited here');
+    });
+  });
+
   it('abort waits for a build in flight, and nothing it made survives (F-7)', async () => {
     let release!: () => void;
     const { services, rows, importArriving } = fakeServices(target, new Promise(resolve => { release = resolve; }));
@@ -471,7 +591,7 @@ describe('MoveImporter', { timeout: BUILD_TIMEOUT_MS }, () => {
     await stage(importer, manifest(moveId, [member('p1')]), { 'panes/p1.bundle': bundle });
     importer.build(moveId);
     // Setup is under way (the Pane exists) when the source cancels.
-    for (let attempt = 0; attempt < 300 && !rows.has('p1'); attempt += 1) await new Promise(resolve => setTimeout(resolve, 10));
+    await settle(() => rows.has('p1'));
     expect(rows.has('p1') ? 'set up' : JSON.stringify(await importer.status(moveId))).toBe('set up');
     let settled = false;
     const aborted = importer.abort(moveId).then(result => { settled = true; return result; });
@@ -658,7 +778,8 @@ async function builtOn(machine: ReturnType<typeof targetMachine>, panes: MovePan
 }
 
 const ledgerFile = (moveId: string) => path.join(root, 'move-ledger', `${moveId}.json`);
-const settle = async (until: () => boolean) => { for (let attempt = 0; attempt < 300 && !until(); attempt += 1) await new Promise(resolve => setTimeout(resolve, 10)); };
+/** Waits for a step of a build, which starts several git processes: slow on a busy machine. */
+const settle = async (until: () => boolean) => { const end = Date.now() + 30_000; while (!until() && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 10)); };
 
 describe('MoveImporter after a restart (F-10, J9)', () => {
   beforeEach(() => {
@@ -672,6 +793,19 @@ describe('MoveImporter after a restart (F-10, J9)', () => {
     else process.env.PANE_DIR = previousPaneDir;
     fs.chmodSync(root, 0o755);
     fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('warns once before moving a tab whose glob must keep the source path', async () => {
+    process.env.PANE_DIR = path.join(root, 'pane dir');
+    const owner = ownerWithAgent();
+    const move = manifest(newMoveId(), [owner]);
+    const command = `ls ${move.sessionFolder.root}/*.md`;
+    owner.tabs[0].state = { launchCommand: command, initialCommand: command };
+    const importer = targetMachine(path.join(root, 'target')).restart();
+    const { checks } = await importer.preflight(move);
+    expect(checks.filter(check => check.level === 'warning')).toMatchObject([
+      { title: 'A path in "Orchestrator" will still point to A' },
+    ]);
   });
 
   // T-110 review F-11: a restore replays the stored command with --resume, and its --snapshot wins over Agent Farm's record.

@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp } from 'lucide-react';
 import { CHAT_CONVERSATION_LIMIT, type ChatTabConversation } from '../../../../shared/types/chatTab';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../ui/Skeleton';
-import { canPick, conversationTime, conversationTitle, enterOpens, filterConversations, firstPickable, stepPickable } from './pickerRows';
+import { canPick, conversationTime, conversationTitle, enterOpens, filterConversations, firstPickable, olderDateFormat, stepPickable } from './pickerRows';
 import { isImeComposing } from '../../utils/ime';
 
 export interface ConversationPickerViewProps {
@@ -29,6 +29,7 @@ export interface ConversationPickerViewProps {
 export function ConversationPickerView({ rows, filter, selected, busy, error, now, onFilter, onSelect, onOpen, onCancel, onKey, dialogRef }: ConversationPickerViewProps) {
   const shown = rows ? filterConversations(rows, filter) : [];
   const chosen = shown[selected];
+  const formatOlder = olderDateFormat();
   return <dialog ref={dialogRef} aria-label="Continue a past conversation" className="chat-picker" onKeyDown={onKey}
     onMouseDown={event => { if (event.target === event.currentTarget) onCancel(); }}>
     <div className="chat-picker-head">
@@ -51,7 +52,7 @@ export function ConversationPickerView({ rows, filter, selected, busy, error, no
         ? <p className="chat-picker-empty">{filter.trim() ? `No conversation matches “${filter.trim()}”.` : 'No past conversations in this folder yet.'}</p>
         : <ul role="listbox" aria-label="Past conversations" className="chat-picker-list">
           {shown.map((row, index) => {
-            const time = conversationTime(row.updatedAt, now);
+            const time = conversationTime(row.updatedAt, now, formatOlder);
             return <li key={row.sessionId} role="option" aria-selected={index === selected} aria-disabled={!canPick(row) || undefined}
               className="chat-picker-row" data-open-elsewhere={row.openIn ? true : undefined}
               onMouseDown={event => { event.preventDefault(); if (canPick(row)) onSelect(index); }}

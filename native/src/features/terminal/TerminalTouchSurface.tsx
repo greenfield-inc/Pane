@@ -8,7 +8,9 @@ export interface TerminalTouchSurfaceProps {
   /** Terminal rows on screen; the row height turns drag distance into lines. */
   rows: number;
   onScrollLines: (lines: number) => void;
-  /** Watching a grid larger than the phone: drags move over it both ways, by pixels, instead. */
+  /** Where the tap landed, in points from the terminal's top left. */
+  onTap: (x: number, y: number) => void;
+  /** Another screen's grid, larger than the phone: drags move over it both ways, by pixels, instead. */
   onPan?: (dx: number, dy: number) => void;
   children: ReactNode;
 }
@@ -19,7 +21,7 @@ export interface TerminalTouchSurfaceProps {
  * Horizontal drags fail here, so the screen's swipe-back still works; with `onPan` they pan, except
  * from the left edge, and the screen keeps swipe-back to that edge.
  */
-export function TerminalTouchSurface({ rows, onScrollLines, onPan, children }: TerminalTouchSurfaceProps) {
+export function TerminalTouchSurface({ rows, onScrollLines, onTap, onPan, children }: TerminalTouchSurfaceProps) {
   const height = useSharedValue(0);
   const rowCount = useSharedValue(rows);
   useEffect(() => {
@@ -73,7 +75,10 @@ export function TerminalTouchSurface({ rows, onScrollLines, onPan, children }: T
 
   const tap = Gesture.Tap()
     .onStart(() => cancelAnimation(momentum))
-    .onEnd(() => scheduleOnRN(dismissKeyboard));
+    .onEnd(event => {
+      scheduleOnRN(dismissKeyboard);
+      scheduleOnRN(onTap, event.x, event.y);
+    });
 
   return (
     <GestureDetector gesture={Gesture.Exclusive(pan, tap)}>

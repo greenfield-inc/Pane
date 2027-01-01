@@ -11,6 +11,8 @@ export interface TooltipProps extends Omit<React.HTMLAttributes<HTMLElement>, 'c
   className?: string;
   /** When true, the tooltip stays open when hovered so rich text can be selected. */
   interactive?: boolean;
+  /** Briefly explain a touch control without delaying its action. */
+  showOnTap?: boolean;
   /** Delay in ms before showing the tooltip (default: 400) */
   delay?: number;
 }
@@ -24,10 +26,10 @@ const ARROW_BORDER = {
   right: 'border-t-transparent border-b-transparent border-l-transparent border-r-bg-tertiary',
 } satisfies Record<TooltipSide, string>;
 const ARROW_STYLE = {
-  top: { bottom: -8, left: '50%', transform: 'translateX(-50%)' },
-  bottom: { top: -8, left: '50%', transform: 'translateX(-50%)' },
-  left: { right: -8, top: '50%', transform: 'translateY(-50%)' },
-  right: { left: -8, top: '50%', transform: 'translateY(-50%)' },
+  top: { bottom: -8, transform: 'translateX(-50%)' },
+  bottom: { top: -8, transform: 'translateX(-50%)' },
+  left: { right: -8, transform: 'translateY(-50%)' },
+  right: { left: -8, transform: 'translateY(-50%)' },
 } satisfies Record<TooltipSide, React.CSSProperties>;
 // An interactive tooltip is usually far taller than its trigger, so reaching its
 // far edge means travelling diagonally across the gap. These invisible bridges
@@ -48,6 +50,7 @@ export const Tooltip = React.forwardRef<HTMLElement, TooltipProps>(({
   side = 'top',
   className,
   interactive = false,
+  showOnTap = false,
   delay = 400,
   onMouseEnter,
   onMouseLeave,
@@ -60,7 +63,7 @@ export const Tooltip = React.forwardRef<HTMLElement, TooltipProps>(({
   ...triggerProps
 }, forwardedRef) => {
   const [isOpen, setIsOpen] = useState(false);
-  const [style, setStyle] = useState<React.CSSProperties>({ visibility: 'hidden' });
+  const [position, setPosition] = useState<{ side: TooltipSide; top: number; left: number; arrow: React.CSSProperties }>();
   const tooltipId = useId();
   const portalContainer = usePortalContainer();
   const triggerRef = useRef<HTMLElement>(null);
@@ -78,7 +81,13 @@ export const Tooltip = React.forwardRef<HTMLElement, TooltipProps>(({
     let top = 0;
     let left = 0;
 
-    switch (side) {
+    // Keep the trigger visible, including the first row of a tall menu on a phone.
+    const margin = 8;
+    const spaceBelow = window.innerHeight - triggerRect.bottom;
+    let actualSide = side;
+    if (actualSide === 'right' && triggerRect.right + GAP + tipRect.width > window.innerWidth - margin) actualSide = 'top';
+    if (actualSide === 'top' && triggerRect.top < margin + GAP + tipRect.height && triggerRect.top < spaceBelow) actualSide = 'bottom';
+    switch (actualSide) {
       case 'top':
         top = triggerRect.top - tipRect.height - GAP;
         left = triggerRect.left + (triggerRect.width - tipRect.width) / 2;
@@ -98,11 +107,17 @@ export const Tooltip = React.forwardRef<HTMLElement, TooltipProps>(({
     }
 
     // Clamp to viewport bounds
-    const margin = 8;
     left = Math.max(margin, Math.min(left, window.innerWidth - tipRect.width - margin));
     top = Math.max(margin, Math.min(top, window.innerHeight - tipRect.height - margin));
 
-    setStyle({ top, left, visibility: 'visible', opacity: 1 });
+    // Clamping moves the bubble, but its arrow still belongs over the pressed key.
+    const vertical = actualSide === 'top' || actualSide === 'bottom';
+    const center = vertical
+      ? triggerRect.left + triggerRect.width / 2 - left
+      : triggerRect.top + triggerRect.height / 2 - top;
+    const offset = Math.max(10, Math.min(center, (vertical ? tipRect.width : tipRect.height) - 10));
+    const arrow = { ...ARROW_STYLE[actualSide], [vertical ? 'left' : 'top']: offset };
+    setPosition({ side: actualSide, top, left, arrow });
   }, [isOpen, side]);
 
   const cancelHide = useCallback(() => {
@@ -120,20 +135,21 @@ export const Tooltip = React.forwardRef<HTMLElement, TooltipProps>(({
   }, []);
 
   const show = useCallback(() => {
+    // A tap can be followed by a synthetic mouse enter. Keep its dismissal timer.
+    if (showOnTap && hideTimeout.current) return;
+    // A moving trigger can pass under the pointer as its menu updates.
+    // Leave the menu visible instead of covering it with its trigger's tip.
+    if (triggerRef.current?.matches('[aria-haspopup][aria-expanded="true"]')) return;
     cancelHide();
     cancelShow();
-    if (delay > 0) {
-      showTimeout.current = setTimeout(() => {
-        setStyle({ visibility: 'hidden' });
-        setIsOpen(true);
-      }, delay);
-    } else {
-      setStyle({ visibility: 'hidden' });
-      setIsOpen(true);
-    }
-  }, [cancelHide, cancelShow, delay]);
+    if (delay > 0) showTimeout.current = setTimeout(() => setIsOpen(true), delay);
+    else setIsOpen(true);
+  }, [cancelHide, cancelShow, delay, showOnTap]);
 
   const hide = useCallback(() => {
+    // The terminal can reclaim focus as soon as it receives a key. A tap's
+    // explanation lasts until its timer expires or the next press dismisses it.
+    if (showOnTap && hideTimeout.current) return;
     cancelShow();
     if (interactive) {
       // Small delay so user can move mouse from trigger to tooltip
@@ -141,13 +157,19 @@ export const Tooltip = React.forwardRef<HTMLElement, TooltipProps>(({
     } else {
       setIsOpen(false);
     }
-  }, [interactive, cancelShow]);
+  }, [interactive, cancelShow, showOnTap]);
 
   const dismiss = useCallback(() => {
     cancelHide();
     cancelShow();
     setIsOpen(false);
   }, [cancelHide, cancelShow]);
+
+  useEffect(() => {
+    if (!showOnTap || !isOpen) return;
+    document.addEventListener('pointerdown', dismiss, true);
+    return () => document.removeEventListener('pointerdown', dismiss, true);
+  }, [dismiss, isOpen, showOnTap]);
 
   useEffect(() => () => {
     cancelHide();
@@ -156,7 +178,8 @@ export const Tooltip = React.forwardRef<HTMLElement, TooltipProps>(({
 
   // SAFETY: The surrounding typed producer establishes the narrower value shape consumed here.
   const existingDescription = (children.props as { 'aria-describedby'?: string })['aria-describedby'];
-  const describedBy = [existingDescription, isOpen ? tooltipId : undefined]
+  // A description supplied on Tooltip itself already covers the tip, even before hover.
+  const describedBy = triggerProps['aria-describedby'] || [existingDescription, isOpen ? tooltipId : undefined]
     .filter(Boolean)
     .join(' ') || undefined;
 
@@ -196,7 +219,12 @@ export const Tooltip = React.forwardRef<HTMLElement, TooltipProps>(({
           // Clicking or right-clicking the trigger means the pointer is busy with
           // something else — a context menu, a navigation. An interactive tooltip
           // outranks those overlays, so leaving it up would swallow their clicks.
-          if (!event.defaultPrevented) dismiss();
+          if (event.defaultPrevented) return;
+          dismiss();
+          if (showOnTap && event.pointerType === 'touch') {
+            setIsOpen(true);
+            hideTimeout.current = setTimeout(dismiss, 1200);
+          }
         }}
         onFocus={(event) => {
           onFocus?.(event);
@@ -229,19 +257,18 @@ export const Tooltip = React.forwardRef<HTMLElement, TooltipProps>(({
             'fixed z-tooltip px-3 py-1.5 text-sm text-text-primary bg-bg-tertiary border border-border-primary rounded-lg shadow-lg transition-opacity duration-150',
             interactive ? 'whitespace-normal pointer-events-auto' : 'whitespace-nowrap pointer-events-none'
           )}
-          style={style}
+          style={position ? { top: position.top, left: position.left } : { visibility: 'hidden' }}
           role="tooltip"
           onMouseEnter={interactive ? cancelHide : undefined}
           onMouseLeave={interactive ? hide : undefined}
         >
           {content}
-          {interactive && (
-            <div aria-hidden="true" className="absolute" style={BRIDGE_STYLE[side]} />
+          {interactive && position && (
+            <div aria-hidden="true" className="absolute" style={BRIDGE_STYLE[position.side]} />
           )}
-          <div
-            className={cn('absolute w-0 h-0 border-4', ARROW_BORDER[side])}
-            style={ARROW_STYLE[side]}
-          />
+          {position && (
+            <div className={cn('absolute w-0 h-0 border-4', ARROW_BORDER[position.side])} style={position.arrow} />
+          )}
         </div>,
         portalContainer ?? document.body
       )}

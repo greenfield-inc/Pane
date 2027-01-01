@@ -26,6 +26,48 @@ async function waitFor(check: () => boolean, label: string): Promise<void> {
 }
 
 describe('relay agent', () => {
+  it('discards superseded control upgrades and data upgrades from a previous start', async () => {
+    const key = await loadComputerKey({ read: async () => fixture('computer.key').toString(), write: async () => undefined });
+    const sockets: tls.TLSSocket[] = [];
+    const connect = vi.spyOn(tls, 'connect').mockImplementation(() => {
+      const socket = new tls.TLSSocket(new net.Socket());
+      sockets.push(socket);
+      return socket;
+    });
+    cleanups.push(() => { connect.mockRestore(); });
+    const onClient = vi.fn();
+    const agent = new RelayAgent({
+      relayHost: RELAY_HOST, key, displayName: () => 'test', localAddresses: () => [], onClient,
+    });
+    cleanups.push(() => agent.stop());
+    const upgrade = async (socket: tls.TLSSocket) => {
+      socket.emit('data', Buffer.from('HTTP/1.1 101 Switching Protocols\r\n\r\n'));
+      await new Promise(resolve => setImmediate(resolve));
+    };
+
+    agent.start();
+    agent.reconnectNow();
+    agent.reconnectNow();
+    const [late, failed, current] = sockets;
+    await upgrade(current);
+    current.emit('data', '{"t":"welcome"}\n');
+    await upgrade(late);
+    expect(late.destroyed).toBe(true);
+    failed.emit('error', new Error('old connection failed'));
+    await new Promise(resolve => setImmediate(resolve));
+    expect(agent.getState().status).toBe('online');
+
+    current.emit('data', '{"t":"open","conn":"one"}\n{"t":"open","conn":"two"}\n');
+    agent.stop();
+    await upgrade(sockets[3]);
+    agent.start();
+    await upgrade(sockets[4]);
+    expect(sockets[3].destroyed).toBe(true);
+    expect(sockets[4].destroyed).toBe(true);
+    expect(onClient).not.toHaveBeenCalled();
+    await upgrade(sockets[5]);
+  });
+
   it('serves a dev server to a phone through the relay, ending TLS with the computer certificate', async () => {
     const relay = await startFakeRelay();
     cleanups.push(relay.close);
@@ -178,6 +220,73 @@ describe('relay agent', () => {
     // An ordinary drop retries within a second or two; a refusal must not.
     await new Promise((resolve) => setTimeout(resolve, 3_000));
     expect(relay.hellos).toHaveLength(1);
+    expect(agent.getState()).toMatchObject({ status: 'connecting' });
+  }, 10_000);
+
+  it('recovers and retries when the relay closes cleanly (EOF) before sending HTTP 101', async () => {
+    let connections = 0;
+    const server = tls.createServer({ key: fixture('relay.key'), cert: fixture('relay.pem') }, (socket) => {
+      connections += 1;
+      socket.once('data', () => {
+        socket.end(); // Clean FIN before HTTP 101 headers
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    // SAFETY: the server is bound to 127.0.0.1 so address() returns an AddressInfo.
+    const port = (server.address() as AddressInfo).port;
+    const key = await loadComputerKey({ read: async () => fixture('computer.key').toString(), write: async () => undefined });
+    const agent = new RelayAgent({
+      relayHost: RELAY_HOST,
+      connectHost: '127.0.0.1',
+      relayPort: port,
+      key,
+      displayName: () => 'Studio Mac',
+      localAddresses: () => [],
+      ca: fixture('ca.pem'),
+      onClient: (stream) => stream.destroy(),
+    });
+    cleanups.push(() => agent.stop());
+    agent.start();
+
+    await waitFor(() => connections >= 2, 'the agent to retry after clean EOF before 101');
+    expect(agent.getState()).toMatchObject({ status: 'connecting' });
+  }, 10_000);
+
+  it('times out and retries if the relay stalls after HTTP 101 without sending welcome', async () => {
+    let connections = 0;
+    const sockets: tls.TLSSocket[] = [];
+    const server = tls.createServer({ key: fixture('relay.key'), cert: fixture('relay.pem') }, (socket) => {
+      connections += 1;
+      sockets.push(socket);
+      socket.once('data', () => {
+        socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: pane-relay/1\r\nConnection: Upgrade\r\n\r\n');
+        // Never send challenge or welcome
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    cleanups.push(() => {
+      for (const s of sockets) s.destroy();
+      return new Promise<void>((resolve) => server.close(() => resolve()));
+    });
+    // SAFETY: the server is bound to 127.0.0.1 so address() returns an AddressInfo.
+    const port = (server.address() as AddressInfo).port;
+    const key = await loadComputerKey({ read: async () => fixture('computer.key').toString(), write: async () => undefined });
+    const agent = new RelayAgent({
+      relayHost: RELAY_HOST,
+      connectHost: '127.0.0.1',
+      relayPort: port,
+      key,
+      displayName: () => 'Studio Mac',
+      localAddresses: () => [],
+      ca: fixture('ca.pem'),
+      handshakeTimeoutMs: 120,
+      onClient: (stream) => stream.destroy(),
+    });
+    cleanups.push(() => agent.stop());
+    agent.start();
+
+    await waitFor(() => connections >= 2, 'the agent to time out and retry after stalled post-101 socket');
     expect(agent.getState()).toMatchObject({ status: 'connecting' });
   }, 10_000);
 });

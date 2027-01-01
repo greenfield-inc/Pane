@@ -29,7 +29,6 @@ import {
   reconcileSessionWorkspaceLayout,
   resizeSessionSplit,
   showSessionInLayout,
-  splitSessionTile,
   tiledSessionIds,
   toggleMaximizedTile,
 } from './sessionWorkspaceLayout';
@@ -212,15 +211,6 @@ describe('dropSessionOnTile — center', () => {
   });
 });
 
-describe('splitSessionTile', () => {
-  it('is the keyboard route to an edge drop', () => {
-    const layout = createSessionWorkspaceLayout('s1');
-    const next = splitSessionTile(layout, layout.root.id, 's2', 'column');
-    expect(requireSplit(next.root).direction).toBe('column');
-    expect(tiledSessionIds(next.root)).toEqual(['s1', 's2']);
-  });
-});
-
 // ---------------------------------------------------------------------------
 // Close and resize
 // ---------------------------------------------------------------------------
@@ -277,6 +267,7 @@ describe('findSessionTileInDirection', () => {
     expect(findSessionTileInDirection(layout, 'left')).toBe('t1');
     expect(findSessionTileInDirection(layout, 'down')).toBe('t3');
     expect(findSessionTileInDirection(layout, 'up')).toBeNull();
+    expect(findSessionTileInDirection(focusSessionTile(layout, 't1'), 'right')).toBe('t2');
   });
 });
 

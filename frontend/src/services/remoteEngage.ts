@@ -24,9 +24,12 @@ import { showActionError } from '../stores/errorStore';
 import { switchFailureReason } from '../utils/switchErrorText';
 import { useWindowLink } from '../stores/windowLink';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
-import { chatDraftTakerMounted, handOverChatDraft, onChatDraftDeclined, onChatDraftTaker, onChatTabShown } from '../utils/chatDraftHandover';
+import {
+  chatDraftTakerMounted, handOverChatDraft, onChatDraftDeclined, onChatDraftTaker, onChatTabShown,
+  handOverTerminalDraft, onTerminalDraftTaker, onTerminalPanelShown, terminalDraftTakerMounted,
+} from '../utils/chatDraftHandover';
 import { useAllMachinesStore, isMachineDimmed } from '../stores/allMachinesStore';
-import { cachedRemoteSession, heldRemoteChat, remoteSessionKey } from '../stores/remoteSessionView';
+import { activeRemoteTab, cachedRemoteSession, heldRemoteChat, readMirrorCopy, remoteSessionKey, shownRemoteChat } from '../stores/remoteSessionView';
 import { chatTabViewer, firstPaintWindow } from '../../../shared/chatTabViewer';
 import { switchMark } from '../../../shared/switchMarks';
 import type { ChatTabClient } from '../../../shared/types/chatTab';
@@ -41,9 +44,11 @@ export interface EngageTarget {
 
 interface Engaging extends EngageTarget {
   cause: EngageCause;
-  /** The Session's chat tab, as the mirror holds it: the live one there that takes the text. */
+  /** The Session's active chat or terminal tab, as the mirror holds it: the live one there that takes the text. */
   panelId?: string;
-  /** The window is on that machine now; the mirror's view waits for its chat to paint. */
+  /** Whether the target tab to wait for and hand off input to is a chat or terminal tab. */
+  panelKind?: 'chat' | 'terminal';
+  /** The window is on that machine now; the mirror's view waits for its active panel to paint. */
   switched: boolean;
   /** Switched, but the link there isn't up: the held view stays, marked not sent yet (QA 1781 F-1). */
   waiting?: boolean;
@@ -207,7 +212,11 @@ function listen(): void {
   window.addEventListener('focusin', onFocusIn, true);
   onChatDraftTaker(panelId => {
     const target = undelivered.get(panelId);
-    if (target) deliverHeld({ ...target, panelId }, { focused: false, sends: true });
+    if (target) deliverHeld({ ...target, panelId, panelKind: 'chat' }, { focused: false, sends: true });
+  });
+  onTerminalDraftTaker(panelId => {
+    const target = undelivered.get(panelId);
+    if (target) deliverHeld({ ...target, panelId, panelKind: 'terminal' }, { focused: false, sends: true });
   });
   onChatDraftDeclined((panelId, draft) => {
     const target = handedOver.get(panelId);
@@ -215,8 +224,14 @@ function listen(): void {
   });
   onChatTabShown(panelId => {
     const engaging = useRemoteEngage.getState().engaging;
-    if (!engaging || engagedChatPanel(engaging) !== panelId) return;
-    if (engaging.panelId !== panelId) useRemoteEngage.setState({ engaging: { ...engaging, panelId } });
+    if (!engaging || engaging.panelKind === 'terminal' || engagedChatPanel(engaging) !== panelId) return;
+    if (engaging.panelId !== panelId) useRemoteEngage.setState({ engaging: { ...engaging, panelId, panelKind: 'chat' } });
+    if (engaging.switched) land();
+    else shownMeanwhile.add(panelId);
+  });
+  onTerminalPanelShown(panelId => {
+    const engaging = useRemoteEngage.getState().engaging;
+    if (!engaging || engaging.panelKind !== 'terminal' || engaging.panelId !== panelId) return;
     if (engaging.switched) land();
     else shownMeanwhile.add(panelId);
   });
@@ -309,6 +324,16 @@ function mirroredChatPanel(target: EngageTarget): string | undefined {
   return heldRemoteChat(cachedRemoteSession(target.machineId, target.sessionId))?.panelId;
 }
 
+/** The Session's active target panel (chat or terminal) as the mirror holds it now. */
+function mirroredTargetPanel(target: EngageTarget): { panelId: string; panelKind: 'chat' | 'terminal' } | undefined {
+  const entry = cachedRemoteSession(target.machineId, target.sessionId);
+  const active = activeRemoteTab(entry);
+  if (active.isTerminalActive && active.activeTab) return { panelId: active.activeTab.id, panelKind: 'terminal' };
+  const chatId = heldRemoteChat(entry)?.panelId;
+  if (active.isChatActive && chatId) return { panelId: chatId, panelKind: 'chat' };
+  return undefined;
+}
+
 /**
  * The Session's chat tab as the window's own Session list names it, once the window is on that
  * machine: an engage of a row the cursor never showed has no mirror copy read to name it.
@@ -334,7 +359,7 @@ export function takesTyping(target: EngageTarget, windowMachineId?: string): boo
   // window is now: its row's keys go into the hold until it lands (a row the cursor never showed).
   if (sameTarget(useRemoteEngage.getState().engaging, target)) return true;
   // A row of the machine the window shows is the window's own: it keeps its keys.
-  return target.machineId !== windowMachineId && mirroredChatPanel(target) !== undefined;
+  return target.machineId !== windowMachineId && mirroredTargetPanel(target) !== undefined;
 }
 
 /** What `clickEngages` reads of a press in the read-only view. */
@@ -415,10 +440,14 @@ export function engageRemoteSession(target: EngageTarget, cause: EngageCause, op
   landed = undefined;
   keysToKept = false;
   shownMeanwhile.clear();
-  const panelId = mirroredChatPanel(target);
+  const resolvedTarget = mirroredTargetPanel(target);
+  const panelId = resolvedTarget?.panelId;
+  const panelKind = resolvedTarget?.panelKind;
   personMovedFocus = false;
   boxRestores = 0;
-  useRemoteEngage.setState({ engaging: { ...target, cause, panelId, switched: false }, failure: undefined, keptFocus: false });
+  // The view held while the window switches draws the mirror's copy, read now if the cursor never showed this row.
+  readMirrorCopy(target);
+  useRemoteEngage.setState({ engaging: { ...target, cause, panelId, panelKind, switched: false }, failure: undefined, keptFocus: false });
   switchMark('engage:start', { machineId: target.machineId, sessionId: target.sessionId, status: cause });
   // A dial that hangs (a dead link) says so: nothing is sent until the machine answers (QA 1781 F-1).
   liveWait = setTimeout(() => {
@@ -432,13 +461,15 @@ export function engageRemoteSession(target: EngageTarget, cause: EngageCause, op
     // The engage as it stands now: typing since it began made it a typed one (review 1781 enter R-A).
     const current = useRemoteEngage.getState().engaging?.cause ?? cause;
     if (outcome.kind === 'opened') {
-      switched(target, panelId);
+      if (restoredTicket !== ticket) switched(target, panelId, panelKind);
       return;
     }
+    // The window was already restoring that machine: the switch committed, and nothing is undone.
+    if (restoredTicket === ticket) return;
     useRemoteEngage.setState({ engaging: undefined });
     if (outcome.kind === 'here') {
-      // The window is on that machine already (Enter in the kept bar): the chat there takes it as it opens.
-      deliverHeld({ ...target, panelId }, { focused: true, sends: true });
+      // The window is on that machine already (Enter in the kept bar): the chat or terminal there takes it as it opens.
+      deliverHeld({ ...target, panelId, panelKind }, { focused: true, sends: true });
     } else if (outcome.kind === 'failed') {
       // It stays in the kept bar with why, and the chat there takes it, unsent, whenever it next opens live.
       keepUnsent(target);
@@ -453,20 +484,37 @@ export function engageRemoteSession(target: EngageTarget, cause: EngageCause, op
   });
 }
 
-/** The window is on the Session's machine: the chat there paints from what the mirror held, and takes over once it does. */
-function switched(target: EngageTarget, engagedPanelId: string | undefined): void {
-  // The mirror may have learned the chat during the switch (its peek landed meanwhile), or only
-  // the window's own list names it (a row the cursor never showed).
-  const panelId = engagedPanelId ?? mirroredChatPanel(target) ?? liveChatPanel(target);
-  const chat = heldRemoteChat(cachedRemoteSession(target.machineId, target.sessionId));
-  // SAFETY: the window's own chat client is what the live chat tab reads through (ChatTabRoute).
-  const liveClient = window.electronAPI?.chatTab as ChatTabClient | undefined;
-  // The newest few only: the chat mounts there with its whole Session's workspace under the held
-  // view, and drawing more is a long task while the switch finishes (D-6); its own read brings the rest.
-  if (chat && liveClient) chatTabViewer(liveClient, chat.panelId).prime(firstPaintWindow(chat, LIVE_FIRST_PAINT_MESSAGES), performance.now());
-  useRemoteEngage.setState(state => (state.engaging ? { engaging: { ...state.engaging, panelId, switched: true, waiting: false } } : {}));
+/** The engage whose machine the window began restoring before its switch call answered. */
+let restoredTicket = 0;
+
+/**
+ * The window began restoring `machineId` (main sends that only once a switch committed): an
+ * engage there has switched, and the chat there takes over as soon as it paints, without waiting
+ * for the switch call's own answer (D-658).
+ */
+export function windowRestoresMachine(machineId: string): void {
+  const engaging = useRemoteEngage.getState().engaging;
+  if (!engaging || engaging.switched || engaging.machineId !== machineId) return;
+  restoredTicket = engageTicket;
+  switched(engaging, engaging.panelId, engaging.panelKind);
+}
+
+/** The window is on the Session's machine: the active tab there paints and takes over once it does. */
+function switched(target: EngageTarget, engagedPanelId: string | undefined, engagedKind?: 'chat' | 'terminal'): void {
+  const mirrored = mirroredTargetPanel(target);
+  const panelKind = engagedKind ?? mirrored?.panelKind ?? 'chat';
+  const panelId = engagedPanelId ?? mirrored?.panelId ?? (panelKind === 'chat' ? liveChatPanel(target) : undefined);
+  if (panelKind === 'chat') {
+    const chat = shownRemoteChat(target.machineId, cachedRemoteSession(target.machineId, target.sessionId));
+    // SAFETY: the window's own chat client is what the live chat tab reads through (ChatTabRoute).
+    const liveClient = window.electronAPI?.chatTab as ChatTabClient | undefined;
+    // The newest few only: the chat mounts there with its whole Session's workspace under the held
+    // view, and drawing more is a long task while the switch finishes (D-6); its own read brings the rest.
+    if (chat && liveClient) chatTabViewer(liveClient, chat.panelId).prime(firstPaintWindow(chat, LIVE_FIRST_PAINT_MESSAGES), performance.now());
+  }
+  useRemoteEngage.setState(state => (state.engaging ? { engaging: { ...state.engaging, panelId, panelKind, switched: true, waiting: false } } : {}));
   switchMark('engage:switched', { machineId: target.machineId, sessionId: target.sessionId });
-  if (panelId && shownMeanwhile.has(panelId)) {
+  if (panelId && (shownMeanwhile.has(panelId) || (panelKind === 'terminal' && terminalDraftTakerMounted(panelId)))) {
     land();
     return;
   }
@@ -565,12 +613,14 @@ function land(): void {
  * the mirror holds no chat for) it stays held, unsent, and the person is told where it is: typed
  * text is never dropped (review 1781 SF-3).
  */
-function deliverHeld(engaging: EngageTarget & { panelId?: string }, { focused, sends }: { focused: boolean; sends: boolean }): void {
+function deliverHeld(engaging: EngageTarget & { panelId?: string; panelKind?: 'chat' | 'terminal' }, { focused, sends }: { focused: boolean; sends: boolean }): void {
   const target = { machineId: engaging.machineId, sessionId: engaging.sessionId };
   const key = engageKey(target);
   const text = useRemoteEngage.getState().held[key];
   if (!text) return;
-  const panelId = engaging.panelId ?? mirroredChatPanel(target) ?? liveChatPanel(target);
+  const mirrored = mirroredTargetPanel(target);
+  const panelKind = engaging.panelKind ?? mirrored?.panelKind ?? 'chat';
+  const panelId = engaging.panelId ?? mirrored?.panelId ?? (panelKind === 'chat' ? liveChatPanel(target) : undefined);
   if (!panelId) {
     keepUnsent(target);
     const message = `Not sent: ${sessionName(target)} on ${machineName(target.machineId)} has no chat to take what you typed. It is kept with this Session's row: "${text.text}".`;
@@ -579,6 +629,26 @@ function deliverHeld(engaging: EngageTarget & { panelId?: string }, { focused, s
     return;
   }
   if (!sends) keepUnsent(target);
+  if (panelKind === 'terminal') {
+    if (!terminalDraftTakerMounted(panelId)) {
+      undelivered.set(panelId, target);
+      useRemoteEngage.setState({ failure: { ...target, panelId, pending: true, message: `Not sent yet: it goes into ${sessionName(target)}'s terminal on ${machineName(target.machineId)} once it connects.` } });
+      return;
+    }
+    undelivered.delete(panelId);
+    const latest = useRemoteEngage.getState().held[key] ?? text;
+    useRemoteEngage.setState(state => {
+      const rest = { ...state.held };
+      delete rest[key];
+      return { held: rest, failure: state.failure && engageKey(state.failure) === key ? undefined : state.failure };
+    });
+    handOverTerminalDraft(panelId, {
+      text: latest.text,
+      send: sends && latest.send && !!latest.text.trim(),
+      sendBy: latest.sendBy ?? Date.now() + ENTER_WAITS_MS,
+    });
+    return;
+  }
   if (!chatDraftTakerMounted(panelId)) {
     // The chat there isn't open live (the link is down, or the person moved on): the text stays
     // visible in the kept bar, and that chat takes it once as it opens.

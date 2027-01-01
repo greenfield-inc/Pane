@@ -27,7 +27,7 @@ on mechanics where the two differ:
 - The Pane Chat Session is the planning session. Discussion, investigation,
   options, and the ticket happen there; start a separate planning session only
   when the user asks. The ticket from `create-ticket` is the plan.
-- Pane refreshes Session state and arms its watcher at startup.
+- From when you first send work, not at startup, wait the way `pane-orchestration` says ("Wait: the one wait primitive").
 - Workers end with `runpane report`. Its REPORT event (`agent.report`) is the
   completion and blocker signal; a READY without one is only a cue to look.
   `pane-orchestration` has the one wait primitive, the prompt line, and how to
@@ -52,7 +52,7 @@ on mechanics where the two differ:
   Pane, returning findings to the implementation authority. Use the `reviewer`
   and `qa-and-verify` subagents only when the user asks for a private review.
 - Durable records live where `runpane` says. Keep the Session status page
-  from the first dispatch: the live board in the Session's Overview tab reads its
+  from the first dispatch: the live board in the Session's Overview (right sidebar) reads its
   JSON, and opens the page.
 - A new feature's workspace on a named branch comes from
   `runpane panes create --base <ref> --branch <name> --prompt-file <file>`,

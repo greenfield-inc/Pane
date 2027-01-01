@@ -6,21 +6,27 @@ import { DEVICE_ATTRIBUTES_REPLY, DEVICE_STATUS_REPLY, SECONDARY_DEVICE_ATTRIBUT
 
 const HEADLESS_SCROLLBACK_LINES = 2500;
 
-// A pane switch reads the same idle terminal's restore serialization several
-// times (mount, activation refresh, its delayed backstop), and serializing 2500
-// rows is the costliest step of each read. Keep each serialization until its emulator next changes,
-// for the most recently read few emulators only, so memory stays bounded.
+// Activation and its delayed check both read the screen. Serializing 2500 rows is
+// the costliest step, so keep the last few serializations until their emulators change.
 const RESTORE_CACHE_LIMIT = 4;
 const restoreCache = new Map<TerminalStateEmulator, { includeScrollback: boolean; serialized: string }>();
 
 /** Which cells a screen read keeps: all of them, typed (non-ghost) cells, or only ghost cells. */
-type ScreenTextCells = 'all' | 'typed' | 'ghost';
+type ScreenTextCells = keyof ScreenTexts;
+
+/** One reading of the screen for each kind of cell. */
+interface ScreenTexts {
+  all: string;
+  typed: string;
+  ghost: string;
+}
 
 type BufferCell = ReturnType<Terminal['buffer']['active']['getNullCell']>;
+type BufferLine = NonNullable<ReturnType<Terminal['buffer']['active']['getLine']>>;
 
 // Frame and prompt glyphs agents draw in grey (Claude's composer rules, and
 // its `❯` while it works) are structure, not placeholder text.
-const STRUCTURAL_GLYPH = /^[─-╿❯›>▌]$/u;
+const STRUCTURAL_GLYPH = /^[─-╿❯›»>▌]$/u;
 
 /**
  * A cell agent TUIs draw as placeholder or suggestion text rather than input:
@@ -49,6 +55,29 @@ function isGreyForeground(cell: BufferCell): boolean {
 }
 
 /**
+ * Whether a row whose text is `textLength` long must be read cell by cell: it
+ * holds a ghost cell, or a zero-width cell that is not the second half of a
+ * wide one. Each cell gives at least one character, so the scan ends with the text.
+ */
+function needsCellRead(line: BufferLine, textLength: number, cell: BufferCell): boolean {
+  let column = 0;
+  for (let read = 0; read < textLength && column < line.length; read += 1) {
+    line.getCell(column, cell);
+    const width = cell.getWidth();
+    if (width === 0 || isGhostCell(cell)) return true;
+    column += width;
+  }
+  return false;
+}
+
+/** Join screen rows, without the blank ones at the end. */
+function joinRows(rows: string[]): string {
+  let end = rows.length;
+  while (end > 0 && rows[end - 1] === '') end -= 1;
+  return rows.slice(0, end).join('\n');
+}
+
+/**
  * Maintains an xterm-compatible terminal model for state restoration and
  * local-control screen reads. PTY output parsing is asynchronous, so callers
  * that need a coherent snapshot must await waitForIdle first. The app runs
@@ -70,6 +99,7 @@ export class TerminalStateEmulator {
   private win32InputMode = false;
   private mouseEncoding: 1006 | 1016 | undefined;
   private readonly programStatus = new ProgramStatusRecords();
+  private shellPrompt?: ReturnType<Terminal['registerMarker']>;
   // A program that reports over OSC 7501 has its OSC 9;4 progress ignored until a full reset, as the spec asks.
   private programStatusReported = false;
   /** Called when a program asks whether this terminal reads OSC 7501 (`OSC 7501 ; ? ST`). */
@@ -174,9 +204,20 @@ export class TerminalStateEmulator {
     });
     // OSC 133 A: a new shell prompt began, so running programs have ended.
     this.terminal.parser.registerOscHandler(133, (data) => {
-      if (data.startsWith('A')) this.programStatus.dropRunning();
+      if (data.startsWith('A')) {
+        this.programStatus.dropRunning();
+        this.shellPrompt?.dispose();
+        this.shellPrompt = this.terminal.registerMarker();
+      }
       return false;
     });
+  }
+
+  /** The latest OSC 133 A prompt moves with the normal buffer as the screen scrolls. */
+  get shellPromptRow(): number | undefined {
+    if (this.disposed || !this.shellPrompt || this.shellPrompt.isDisposed || this.isAlternateScreen) return undefined;
+    const row = this.shellPrompt.line - this.terminal.buffer.active.viewportY;
+    return row >= 0 ? row : undefined;
   }
 
   write(data: string): void {
@@ -243,33 +284,45 @@ export class TerminalStateEmulator {
    * `cells: 'ghost'` keeps only those cells, row for row.
    */
   getScreenText({ cells = 'all' }: { cells?: ScreenTextCells } = {}): string {
-    if (this.disposed) return cells === 'ghost' ? '' : this.finalScreenText;
+    return this.getScreenTexts()[cells];
+  }
+
+  /** Every `getScreenText` reading of the viewport, from one pass over its cells. */
+  getScreenTexts(): ScreenTexts {
+    if (this.disposed) return { all: this.finalScreenText, typed: this.finalScreenText, ghost: '' };
 
     const buffer = this.terminal.buffer.active;
-    const lines: string[] = [];
-    const end = buffer.viewportY + this.terminal.rows;
     const cell = buffer.getNullCell();
+    const all: string[] = [];
+    const typed: string[] = [];
+    const ghost: string[] = [];
 
-    for (let index = buffer.viewportY; index < end; index += 1) {
+    for (let index = buffer.viewportY; index < buffer.viewportY + this.terminal.rows; index += 1) {
       const line = buffer.getLine(index);
-      if (!line || cells === 'all') {
-        lines.push(line?.translateToString(true) ?? '');
+      const text = line?.translateToString(true) ?? '';
+      all.push(text);
+      if (!line || !needsCellRead(line, text.length, cell)) {
+        typed.push(text.trimEnd());
+        ghost.push('');
         continue;
       }
-      let text = '';
+      let typedText = '';
+      let ghostText = '';
       for (let column = 0; column < line.length; column += 1) {
         line.getCell(column, cell);
-        if (cell.getWidth() === 0) continue;
-        const keep = isGhostCell(cell) === (cells === 'ghost');
-        text += keep ? cell.getChars() || ' ' : ' '.repeat(cell.getWidth());
+        const width = cell.getWidth();
+        if (width === 0) continue;
+        const chars = cell.getChars() || ' ';
+        const blank = ' '.repeat(width);
+        const isGhost = isGhostCell(cell);
+        typedText += isGhost ? blank : chars;
+        ghostText += isGhost ? chars : blank;
       }
-      lines.push(text.trimEnd());
+      typed.push(typedText.trimEnd());
+      ghost.push(ghostText.trimEnd());
     }
 
-    while (lines.length > 0 && lines[lines.length - 1] === '') {
-      lines.pop();
-    }
-    return lines.join('\n');
+    return { all: joinRows(all), typed: joinRows(typed), ghost: joinRows(ghost) };
   }
 
   /**
@@ -286,28 +339,28 @@ export class TerminalStateEmulator {
       throw new RangeError('maxLines must be a non-negative safe integer');
     }
 
-    const lines = this.disposed ? this.finalScrollbackText.split('\n') : [];
-    if (!this.disposed) {
-      const buffer = this.terminal.buffer.active;
-      for (let index = 0; index < buffer.length; index += 1) {
-        const row = buffer.getLine(index);
-        const continued = joinWrapped && buffer.getLine(index + 1)?.isWrapped === true;
-        const text = row?.translateToString(!continued) ?? '';
-        if (joinWrapped && row?.isWrapped && lines.length > 0) lines[lines.length - 1] += text;
-        else lines.push(text);
+    if (this.disposed) {
+      const lines = this.finalScrollbackText.split('\n');
+      return lines.slice(Math.max(0, lines.length - (maxLines ?? lines.length))).join('\n');
+    }
+
+    // Read up from the last row, so a bounded read costs `maxLines` rows and not the whole history.
+    const buffer = this.terminal.buffer.active;
+    const newestFirst: string[] = [];
+    let wrappedText = '';
+    for (let index = buffer.length - 1; index >= 0 && newestFirst.length < (maxLines ?? Infinity); index -= 1) {
+      const row = buffer.getLine(index);
+      const continued = joinWrapped && buffer.getLine(index + 1)?.isWrapped === true;
+      const text = (row?.translateToString(!continued) ?? '') + wrappedText;
+      if (joinWrapped && row?.isWrapped && index > 0) {
+        wrappedText = text;
+        continue;
       }
+      wrappedText = '';
+      // Skip the blank rows below the cursor so `maxLines` counts real content.
+      if (text !== '' || newestFirst.length > 0) newestFirst.push(text);
     }
-
-    // Trim trailing blank rows first so `maxLines` counts real content, not the
-    // empty rows below the cursor.
-    while (lines.length > 0 && lines[lines.length - 1] === '') {
-      lines.pop();
-    }
-
-    const limited = maxLines !== undefined && maxLines >= 0 && maxLines < lines.length
-      ? lines.slice(lines.length - maxLines)
-      : lines;
-    return limited.join('\n');
+    return newestFirst.reverse().join('\n');
   }
 
   /** Latest OSC window/icon title, preserved after dispose. */

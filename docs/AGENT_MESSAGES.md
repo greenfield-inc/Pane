@@ -4,14 +4,12 @@ When one agent's tab sends another agent's tab a message through Pane, the
 receiver needs a way to answer that the sender will see. An answer typed only in
 the receiver's own chat never reaches the sender. So Pane gives each such
 message an id, `M-n`, and ends it with a reply line. The receiver answers with
-`runpane reply`, and Pane types that answer into the sender's tab. To-dos already
-work this way through `runpane todos comment`. Messages reuse the same delivery
-path.
+`runpane reply`, and Pane types that answer into the sender's tab.
 
 ## What counts as an agent's message
 
-`runpane panels submit` (which `agents send`, Session-to-Session messages and
-Autopilot's `[From Autopilot]` lines all go through) records a message when all
+`runpane panels submit` (which `agents send` and Session-to-Session messages
+go through) records a message when all
 of these hold:
 
 - the request comes from a Pane tab: the CLI or MCP server sends the caller's
@@ -20,14 +18,12 @@ of these hold:
 - that tab runs an agent: a chat tab, or a terminal tab Pane knows an agent in.
   Someone typing `runpane panels submit` in a plain shell tab is the person;
 - it isn't `--source user`, and it isn't a tab writing to itself;
-- it isn't one of Pane's own lines. Owed answers, to-do messages and replies set
+- it isn't one of Pane's own lines. Owed answers and replies set
   `fromPane` on the submit and go as typed;
-- it isn't the person's own words passed on by an agent. Autopilot relays the
-  person's question or instruction with `--for-person` (request field
-  `personWords`), and any text that starts with
-  `[From the person, via Autopilot]` counts the same, so the receiver answers
-  in its chat, where Autopilot reads it. Autopilot's own lines
-  (`[From Autopilot] …`) do get a reply line.
+- it isn't one key pressed in an open question. While the receiving terminal
+  agent's screen shows a question or menu, one character (`--text 2`) answers it
+  and goes as typed. At any other moment one character is a message like the
+  rest, so an agent's `y` never reads as the person's word.
 
 A replayed submit, one with the same `operationId` and the same request
 (text, `--as-file-pointer` and attachments) sent after a lost response, gets
@@ -62,6 +58,14 @@ contents.
 
 ## Replying
 
+As a worker, put the full result in `runpane report`. The `runpane watch`
+event tells your orchestrator when to read the report with
+`runpane agents status --panel <id> --json` or open your summary file.
+If the report answers a pending message from your orchestrator, reply in
+one line using the message id, for example
+`runpane reply M-12 "Done; see my report."`. The reply line on messages
+from your orchestrator includes this reminder.
+
 ```sh
 runpane reply M-12 "Yes: the API is frozen until Friday."
 runpane reply M-12 --input-file answer.md
@@ -76,18 +80,32 @@ into the original sender's tab:
 reply: M-12 → "Yes: the API is frozen until Friday." (from the "Billing" Session orchestrator) [M-13; answer it with runpane reply M-13 "…"] — if a waiting command already returned this reply, act on it once.
 ```
 
-Delivery reuses the path that to-do messages and owed answers take
+Delivery reuses the path that owed answers take
 (`typeIntoLocalTab`):
 
 - Pane types the reply only at a live agent's prompt. In Windows, WSL, and PTY-host
-  terminals, Pane cannot verify the foreground agent and marks the typed delivery
-  undelivered. Use a chat tab for automatic delivery or read the reply with
-  `messages wait` or `messages show`. `runpane reply` then says the reply is
-  recorded and prints the `runpane panels submit --panel <id>` command that
-  types it into that tab, since the tab is still there.
-  A tab that is mid-turn,
-  or that has unsent text in its composer, keeps the reply `queued`. Pane tries
-  again when any tab goes idle, and every 3 seconds.
+  terminals, Pane can't see which program has the terminal. There it types a
+  reply only to Claude and Codex, whose prompt it can read, once the agent's
+  input box is on screen and, where Pane can tell, the agent hasn't quit (in WSL
+  and Git Bash it can only check the input box). If no agent is ready, the reply
+  stays `queued` and Pane keeps trying for about 30 seconds, while replies to
+  other tabs go out. After that it is `undelivered`. If Pane typed it and
+  couldn't see the agent take it, the reply is `undelivered` too, and Pane
+  doesn't type it again.
+- Replies to other agents in those terminals (Cursor, Pi, OpenCode) are
+  `undelivered` at once. Pane can't read their prompt, so a reply could go out
+  together with your unsent text, or run in the shell after the agent quit.
+- Whoever sent an undelivered reply hears about it. `runpane reply` exits 1, says
+  why and what to do next. With `--json`, `ok` only means the reply was recorded:
+  read `delivery`; a warning also goes to stderr. When a `queued` reply fails
+  later, Pane types the reason into its sender's tab, as a reply from Pane.
+- Claude Code can still report that it is working at an empty prompt while
+  `runpane watch` runs in the background. Pane types the reply at once when
+  Claude's turn-end line shows the same shell count as the footer. Otherwise,
+  Pane types the reply on the first retry after the screen has been still for
+  15 seconds.
+- A tab that is mid-turn or has unsent text in its composer keeps the reply
+  `queued`. Pane tries again when any tab goes idle and every 3 seconds.
 - A tab that is down (after a restart, say) is resumed first. A resume that
   fails or throws counts as a try; after 3, the reply is `undelivered`
   (`it would not restart: <why>`) and Pane stops trying.
@@ -111,6 +129,9 @@ Delivery reuses the path that to-do messages and owed answers take
   the reply is `undelivered` (`its tab closed`). `runpane reply` exits 1 and
   says so. Pass the answer on some other way.
 - Queued replies are kept in the database, so they survive a restart of Pane.
+- A message Pane was still typing when it stopped is `undelivered` at the next
+  start (`Pane stopped while sending it, so it may or may not have arrived`).
+  Pane doesn't type it again: check the tab, then resend it if it isn't there.
 
 Messages work only between tabs on the same computer. A `panels submit` routed
 to another machine (`runpane workspace <machine> …`) goes as typed.
@@ -168,7 +189,7 @@ this computer, and `--limit` caps the count (default 50).
 | `text` | The sender's text, without the reply line Pane added |
 | `state` | `sending` (being typed), `delivered`, `answered` (a message with a reply), `queued` (a reply waiting for its tab), `undelivered` |
 | `deliveredVia` | `tab` for a reply typed into its tab; `null` until then. A waiting call only reads a reply, so it never sets this. |
-| `undeliveredReason` | Why it can't arrive: `its tab closed`, `it would not restart`, … |
+| `undeliveredReason` | Why it didn't arrive, or may not have: `its tab closed`, `it would not restart`, … |
 | `replies` | The ids of its replies, oldest first |
 | `createdAt`, `deliveredAt`, `answeredAt` | ISO 8601 times |
 

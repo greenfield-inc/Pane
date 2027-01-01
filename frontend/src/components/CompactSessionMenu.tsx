@@ -12,8 +12,6 @@ import { runPauseAction } from '../utils/pause';
 import { isArchivedOrchestrationSession, useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import type { Session } from '../types/session';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
-import { useTodoSessionIds } from '../stores/todosStore';
-import { isTodoSession } from './orchestrationSessionVisibility';
 import { PopoverButton, TerminalPopover } from './terminal/TerminalPopover';
 
 export interface CompactSessionMenuState {
@@ -25,8 +23,7 @@ export interface CompactSessionMenuState {
 interface CompactSessionMenuProps {
   menu: CompactSessionMenuState | null;
   onClose: () => void;
-  /** Absent for a loop's run Pane, which is never pinned: the menu has no Pin. */
-  onTogglePinned?: () => void;
+  onTogglePinned: () => void;
   onArchive: () => void;
 }
 
@@ -37,7 +34,6 @@ export function CompactSessionMenu({ menu, onClose, onTogglePinned, onArchive }:
   const showError = useErrorStore(state => state.showError);
   const orchestrationSessions = useOrchestrationSessionStore(state => state.sessions);
   const refreshOrchestrationSessions = useOrchestrationSessionStore(state => state.refresh);
-  const todoSessionIds = useTodoSessionIds();
   const readOnly = useReadOnlyHost();
   const paneId = menu?.session.id;
   const memberOf: OrchestrationSessionSummary[] = [];
@@ -45,9 +41,8 @@ export function CompactSessionMenu({ menu, onClose, onTogglePinned, onArchive }:
   for (const session of orchestrationSessions) {
     if (isArchivedOrchestrationSession(session)) continue;
     const member = session.associations.some(association => association.paneId === paneId);
-    // A to-do's own Session is not offered to join: the to-do runs it (D-409, T-7).
     if (member) memberOf.push(session);
-    else if (!isTodoSession(session, todoSessionIds)) addableTo.push(session);
+    else addableTo.push(session);
   }
   // "Add to Session" swaps the menu to a Session list in place, so the menu stays short however many Sessions exist.
   const [picking, setPicking] = useState(false);
@@ -94,14 +89,12 @@ export function CompactSessionMenu({ menu, onClose, onTogglePinned, onArchive }:
         </div>
       ) : (
       <div role="menu" aria-label={`Pane actions for ${menu?.session.name || 'Untitled'}`}>
-        {onTogglePinned && (
-          <PopoverButton role="menuitem" onClick={onTogglePinned}>
-            <span className="flex items-center gap-2">
-              <Pin className="h-4 w-4 rotate-45" />
-              {menu?.session.isFavorite ? 'Unpin' : 'Pin'}
-            </span>
-          </PopoverButton>
-        )}
+        <PopoverButton role="menuitem" onClick={onTogglePinned}>
+          <span className="flex items-center gap-2">
+            <Pin className="h-4 w-4 rotate-45" />
+            {menu?.session.isFavorite ? 'Unpin' : 'Pin'}
+          </span>
+        </PopoverButton>
         {/* Pause sits under Pin: it is safe to undo, so the reflex slot is fine. */}
         <PopoverButton role="menuitem" onClick={() => {
           if (menu) void runPauseAction({ kind: 'pane', id: menu.session.id }, !menu.session.paused);

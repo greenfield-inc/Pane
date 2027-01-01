@@ -130,14 +130,16 @@ export type DirectSendResult = { status: 'sent'; result: unknown } | Exclude<Not
  * in a header. It never retries: once the host may have the request, a lost reply is
  * `unconfirmed`, as with `RemoteUnconfirmedResultError` in the app's live connection. `options`
  * says what to check then, what to do when the host refuses without saying why, and how long to
- * wait for the reply (15 seconds unless `timeoutMs` says otherwise).
+ * wait for the reply (15 seconds unless `timeoutMs` says otherwise). A host runs a `requestId` once,
+ * so a command carrying one can be sent again; with one, any lost connection is `unconfirmed`, since
+ * the host may have the command already.
  */
 export async function sendDirect(
   sender: NotifySender,
   profile: RemotePaneConnectionProfile,
   channel: string,
   args: unknown[],
-  options: { unconfirmed: string; refused: string; timeoutMs?: number },
+  options: { unconfirmed: string; refused: string; timeoutMs?: number; requestId?: string },
 ): Promise<DirectSendResult> {
   const unconfirmed = { status: 'unconfirmed' as const, message: options.unconfirmed };
   const { headers, body } = createFetchEventStreamTransport(sender.fetch).invokeRequest({
@@ -146,6 +148,7 @@ export async function sendDirect(
     runtimeId: sender.runtimeId,
     clientLabel: sender.clientLabel,
     deviceLabel: sender.deviceLabel,
+    requestId: options.requestId,
   }, channel, args);
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), options.timeoutMs ?? SEND_TIMEOUT_MS);
@@ -154,7 +157,7 @@ export async function sendDirect(
       .catch(() => null);
     if (!response) {
       // A timeout may leave the request with a slow host; a failed connection is most often a host that is unreachable.
-      if (abort.signal.aborted) return unconfirmed;
+      if (abort.signal.aborted || options.requestId) return unconfirmed;
       return { status: 'retry', message: `Not sent: can't reach ${profile.label}. Try again when it reconnects.` };
     }
     if (response.status === 401 || response.status === 403) {

@@ -1,3 +1,4 @@
+import type { PermissionMode } from '../../../../shared/types/config';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Toggle } from '../ui/Toggle';
 import { cn } from '../../utils/cn';
@@ -103,7 +104,7 @@ export function SegmentedControl<T extends string | number>({
         'grid min-w-[220px] gap-1 rounded-md bg-surface-secondary p-1',
         columns === 2 && 'grid-cols-2',
         columns === 3 && 'grid-cols-3',
-        columns === 4 && 'grid-cols-4',
+        columns === 4 && 'grid-cols-2 sm:grid-cols-4',
       )}
     >
       {options.map((option) => (
@@ -126,5 +127,34 @@ export function SegmentedControl<T extends string | number>({
         </button>
       ))}
     </div>
+  );
+}
+
+const permissionOptions = [
+  { id: 'ignore', label: 'Bypass', description: 'Skip permission checks' },
+  { id: 'auto', label: 'Auto', description: 'Let Claude Code assess each action' },
+  { id: 'approve', label: 'Approve', description: 'Ask for approval' },
+] as const;
+
+export function DefaultPermissions({ value, onChange }: {
+  value: PermissionMode;
+  onChange: (mode: PermissionMode) => void;
+}) {
+  return <SegmentedControl label="Claude permissions" columns={3} value={value} options={permissionOptions} onChange={onChange} />;
+}
+
+export function PermissionOverride({ value, inherit, onChange }: {
+  value?: PermissionMode | '';
+  inherit: string;
+  onChange: (value: PermissionMode | '') => void;
+}) {
+  return (
+    <SegmentedControl<PermissionMode | ''>
+      label="Claude permissions"
+      columns={4}
+      value={value ?? ''}
+      options={[{ id: '', label: inherit }, ...permissionOptions]}
+      onChange={onChange}
+    />
   );
 }

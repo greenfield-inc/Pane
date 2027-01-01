@@ -1,4 +1,4 @@
-import { getPaneEventSink } from './core/runtime';
+import { getPaneDaemonEventSink, getPaneEventSink } from './core/runtime';
 import type { AppServices } from './ipc/types';
 import type { VersionInfo } from './services/versionChecker';
 import { addSessionLog } from './services/session-logs';
@@ -12,8 +12,8 @@ import {
 import type { GitCommit } from './services/gitDiffManager';
 import type { Project } from './database/models';
 import type { GitStatus } from '../../shared/types/session';
-import type { PaneEventArgument } from './core/eventSink';
-import type { AgentState } from '../../shared/types/agentStatus';
+import type { PaneEventArgument, PaneEventSink } from './core/eventSink';
+import type { AgentState, PanelAgentStatusEvent } from '../../shared/types/agentStatus';
 import type { SessionActivity } from '../../shared/types/orchestrationSession';
 
 function isArchivedSessionOutputValidation(validation: { error?: string; sessionId?: string }): boolean {
@@ -24,8 +24,12 @@ function isArchivedSessionOutputValidation(validation: { error?: string; session
 }
 
 function sendRendererEvent(channel: string, ...args: PaneEventArgument[]): void {
+  sendEvent(getPaneEventSink(), channel, ...args);
+}
+
+function sendEvent(sink: PaneEventSink, channel: string, ...args: PaneEventArgument[]): void {
   try {
-    getPaneEventSink().send(channel, ...args);
+    sink.send(channel, ...args);
   } catch (error) {
     console.error(`[Main] Failed to send ${channel} event:`, error);
   }
@@ -62,10 +66,20 @@ export function setupEventListeners(services: AppServices): void {
   orchestrationSessionManager?.on('overview-updated', (change: { sessionId: string; panelId?: string; state?: string }) => {
     sendRendererEvent('orchestration-sessions:overview-updated', change);
   });
-  // A chat tab's idle carries whether its turn ended with text; a terminal tab's transcript is read on the host.
-  terminalPanelManager.on('agent-status', (change: { panelId: string; state: AgentState; turnEndedWithText?: boolean }) => {
-    void orchestrationSessionManager?.notifyLiveActivity(change.panelId, change.state, { turnEndedWithText: change.turnEndedWithText }).catch(error => {
+  // A chat tab's idle carries whether its turn ended with text, and that text; a terminal tab's transcript is read on the host.
+  terminalPanelManager.on('agent-status', (change: { panelId: string; state: AgentState; turnEndedWithText?: boolean; turnText?: string; turnCutOff?: boolean }) => {
+    void orchestrationSessionManager?.notifyLiveActivity(change.panelId, change.state, change).catch(error => {
       console.error('[Sessions] Failed to persist live activity:', error);
+    });
+  });
+  // Only the Pane on screen has a file watcher. Another Pane whose git status is shown reads it again when an agent ends a turn there.
+  terminalPanelManager.on('agent-status', (event: PanelAgentStatusEvent) => {
+    if (event.state !== 'idle' || !event.workedVisibly || !gitStatusManager.getCachedStatus(event.sessionId)) return;
+    void gitStatusManager.refreshSessionGitStatus(event.sessionId);
+  });
+  terminalPanelManager.on('conversation-changed', (panelId: string) => {
+    void orchestrationSessionManager?.forgetLatestMessage(panelId).catch(error => {
+      console.error('[Sessions] Failed to drop the latest message of a conversation that was left:', error);
     });
   });
 
@@ -147,7 +161,6 @@ export function setupEventListeners(services: AppServices): void {
   // Wire up analytics manager to panel managers
   if (analyticsManager) {
     panelManager.setAnalyticsManager(analyticsManager);
-    terminalPanelManager.setAnalyticsManager(analyticsManager);
   }
 
 
@@ -187,8 +200,6 @@ export function setupEventListeners(services: AppServices): void {
   });
 
   sessionManager.on('session-updated', (session) => {
-    console.log(`[Main] session-updated event received for ${session.id} with status ${session.status}`);
-    console.log(`[Main] Sending session:updated to renderer for ${session.id}`);
     sendRendererEvent('session:updated', session);
   });
 
@@ -427,14 +438,25 @@ export function setupEventListeners(services: AppServices): void {
   });
 
   // Listen to gitStatusManager events and broadcast to renderer
-  // Only broadcast for active sessions or recent updates to reduce EventEmitter load
-  gitStatusManager.on('git-status-updated', (sessionId: string, gitStatus: GitStatus) => {
-    sendRendererEvent('git-status-updated', { sessionId, gitStatus });
+  // This window takes a batch as one message. Connected computers, older ones too, take one event per Pane.
+  gitStatusManager.on('git-status-updated-batch', (updates: Array<{ sessionId: string; status: GitStatus }>) => {
+    sendRendererEvent('git-status-updated-batch', updates);
+  });
+  gitStatusManager.on('git-status-loading-batch', (sessionIds: string[]) => {
+    sendRendererEvent('git-status-loading-batch', sessionIds);
+  });
+  gitStatusManager.on('git-status-updated', (sessionId: string, gitStatus: GitStatus, inBatch = false) => {
+    sendEvent(inBatch ? getPaneDaemonEventSink() : getPaneEventSink(), 'git-status-updated', { sessionId, gitStatus });
+  });
+
+  // A watched Pane's files changed on disk; `paths` is null when which ones isn't known. Open editors read theirs again.
+  gitStatusManager.on('files-changed', (sessionId: string, paths: string[] | null) => {
+    sendRendererEvent('session:files-changed', { sessionId, paths });
   });
 
   // Listen for git status loading events
-  gitStatusManager.on('git-status-loading', (sessionId: string) => {
-    sendRendererEvent('git-status-loading', { sessionId });
+  gitStatusManager.on('git-status-loading', (sessionId: string, inBatch = false) => {
+    sendEvent(inBatch ? getPaneDaemonEventSink() : getPaneEventSink(), 'git-status-loading', { sessionId });
   });
 
   // Listen for archive progress events

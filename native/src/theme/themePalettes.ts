@@ -5,7 +5,7 @@ import { themeBase, type Theme } from '@shared/types/appearance';
 import { syntaxColors } from './syntaxColors';
 
 /**
- * The phone's colours for each of the desktop's 27 themes, read from the desktop's own tokens
+ * The phone's colours for each of the desktop's 28 themes, read from the desktop's own tokens
  * (shared/theme/generatedThemePalettes.ts, generated from frontend/src/styles/tokens/colors.css).
  * One mapping per kind says which desktop token feeds each phone colour; nothing here is copied
  * by hand. Plain TypeScript, no React Native, so tokens.test.ts can check every theme.
@@ -50,6 +50,10 @@ const UI_TOKENS = {
   // cards, tiles and grouped rows too), white in light themes, raised in dark ones. Set by base below.
   grouped: '--color-bg-secondary',
   card: '--color-card-bg',
+  // The unfolded Duo's sidebar: the page's own colour, a step above it in Graphite (set below).
+  sidebar: '--color-bg-primary',
+  // A message you sent, tinted with the accent in Graphite (set below).
+  bubble: '--color-surface-tertiary',
   // Layers (muted): the faint wash behind the platforms, made only of the page's colour and the
   // theme's accent. It runs from this colour at the top to the page (`wash` over `background`,
   // `washGrouped` over `grouped`); black themes and High Legibility stay plain (set below).
@@ -63,11 +67,10 @@ const UI_TOKENS = {
   // under it (set below); `glassEdge` is its faint edge, made of the theme's text colour.
   glass: '--color-card-bg',
   glassEdge: '--color-text-primary',
+  // Glass buttons and the strips that hold them: `glass`, or a lighter gray in Graphite (set below).
+  glassControl: '--color-card-bg',
   // Reduce transparency: the scrim over a screen that steps back, at 92% of the page.
   scrimSolid: '--color-bg-primary',
-  // Autopilot's violet: its row, its own items, the walk's current Session.
-  autopilot: '--color-autopilot',
-  autopilotText: '--color-autopilot-on-tint',
   // A phone's bezel and dark screen in a device tab: black hardware in every theme.
   deviceBezel: '--color-device-bezel',
   deviceScreen: '--color-device-screen',
@@ -113,13 +116,17 @@ const CHAT_TOKENS = {
   foreground: '--color-text-primary',
   primary: '--color-button-primary-bg',
   onPrimary: '--color-button-primary-text',
-  muted: '--color-surface-secondary',
+  // What stands out from the page: loading bones, code, buttons. Five themes, Folio among them, paint
+  // surface-secondary as the page itself.
+  muted: '--color-surface-tertiary',
   mutedForeground: '--color-text-muted',
   border: '--color-border-primary',
   card: '--color-card-bg',
   danger: '--color-status-error',
   // The theme's error colour as a faint tint (set below).
   dangerSoft: '--color-status-error',
+  // Behind a file or skill named in a sent message: the text colour as a tint (set below).
+  mark: '--color-text-primary',
 } as const satisfies Record<string, Source>;
 
 type ChatColors = { -readonly [Key in keyof typeof CHAT_TOKENS]: string };
@@ -130,6 +137,12 @@ const MACHINE_TOKENS = [
   '--color-machine-4', '--color-machine-5', '--color-machine-6',
 ] as const satisfies readonly ThemeColorToken[];
 
+/** A profile's initials by tone (shared/profileAvatar.ts), the theme's --color-avatar-1 to 8. */
+const AVATAR_TOKENS = [
+  '--color-avatar-1', '--color-avatar-2', '--color-avatar-3', '--color-avatar-4',
+  '--color-avatar-5', '--color-avatar-6', '--color-avatar-7', '--color-avatar-8',
+] as const satisfies readonly ThemeColorToken[];
+
 /** Everything a screen draws a theme with. */
 export interface PhoneTheme {
   theme: Theme;
@@ -138,6 +151,8 @@ export interface PhoneTheme {
   terminal: TerminalColors;
   chat: ChatColors;
   machine: readonly string[];
+  /** The letters and circle of a profile without a picture, by tone. */
+  avatar: readonly { ink: string; fill: string }[];
   /** Code colours by highlight.js scope, readable on the page and on a code block. */
   syntax: Readonly<Record<string, string>>;
 }
@@ -145,10 +160,13 @@ export interface PhoneTheme {
 /** Secondary and muted text keep this contrast on every surface they sit on. */
 export const MIN_TEXT_CONTRAST = 4.5;
 /** The surfaces small text sits on: pages, cards, grouped pages (Settings) and a pressed row. */
-export const TEXT_SURFACES = ['background', 'surface', 'surfaceRaised', 'surfacePressed', 'grouped', 'card', 'wash', 'washGrouped', 'waitingCard'] as const;
+export const TEXT_SURFACES = ['background', 'surface', 'surfaceRaised', 'surfacePressed', 'grouped', 'card', 'sidebar', 'wash', 'washGrouped', 'waitingCard'] as const;
 
 /** How strongly a danger tint (an error banner) shows the theme's error colour. */
 const DANGER_SOFT_ALPHA = 0.12;
+
+/** How strongly a file or skill name's mark shows the text colour, as the desktop's `.chat-mark` does. */
+const MARK_ALPHA = 0.13;
 
 /** How much of the theme's amber tints a card of what waits on you. */
 const WAITING_TINT = 0.09;
@@ -156,6 +174,11 @@ const WAITING_TINT = 0.09;
 export const WASH_ACCENT = { light: 0.06, dark: 0.1 } as const;
 /** Themes whose page stays one plain colour: a theme for reading at the highest contrast. */
 const PLAIN_PAGE_THEMES: ReadonlySet<Theme> = new Set(['high-legibility']);
+
+/** Themes of plain grays: no accent in the page, and the sidebar is a step lighter than the page. */
+const NEUTRAL_THEMES: ReadonlySet<Theme> = new Set(['graphite']);
+/** How much of the accent tints a sent message's bubble in those themes. */
+const BUBBLE_TINT = 0.14;
 
 /** Glass starts this translucent and turns more opaque, a step at a time, until its text reads (glassAlpha). */
 export const GLASS_ALPHA = { light: 0.78, dark: 0.76 } as const;
@@ -196,7 +219,11 @@ function buildPhoneTheme(theme: Theme): PhoneTheme {
     colors.card = colors.surfaceRaised;
     colors.cardBorder = 'transparent';
   }
-  const washOver = (page: string) => (isBlack(page) || PLAIN_PAGE_THEMES.has(theme) ? page : flatten(withOpacity(colors.accent, WASH_ACCENT[scheme]), page));
+  if (NEUTRAL_THEMES.has(theme)) {
+    colors.sidebar = token(palette, theme, '--color-bg-secondary');
+    colors.bubble = flatten(withOpacity(colors.accent, BUBBLE_TINT), colors.background);
+  }
+  const washOver = (page: string) => (isBlack(page) || PLAIN_PAGE_THEMES.has(theme) || NEUTRAL_THEMES.has(theme) ? page : flatten(withOpacity(colors.accent, WASH_ACCENT[scheme]), page));
   colors.waitingCard = flatten(withOpacity(colors.warning, WAITING_TINT), flatten(colors.card, colors.background));
   colors.wash = washOver(colors.background);
   colors.washGrouped = washOver(colors.grouped);
@@ -218,6 +245,7 @@ function buildPhoneTheme(theme: Theme): PhoneTheme {
   const glassBase = flatten(colors.card, colors.background);
   const alpha = PLAIN_PAGE_THEMES.has(theme) ? 1 : glassAlpha(glassBase, [colors.text, colors.textSecondary, colors.textMuted], glassBackdrops(colors), GLASS_ALPHA[scheme]);
   colors.glass = withOpacity(glassBase, alpha);
+  colors.glassControl = NEUTRAL_THEMES.has(theme) ? withOpacity(token(palette, theme, '--color-bg-active'), alpha) : colors.glass;
   colors.glassEdge = PLAIN_PAGE_THEMES.has(theme) ? colors.border : withOpacity(colors.text, GLASS_EDGE[scheme]);
   colors.scrimSolid = withOpacity(colors.background, SOLID_SCRIM);
   const codeSurfaces = [colors.background, flatten(colors.surfaceRaised, colors.background)];
@@ -234,9 +262,17 @@ function buildPhoneTheme(theme: Theme): PhoneTheme {
   chat.mutedForeground = readableOn(chat.mutedForeground, chat.foreground, chatSurfaces);
   chat.danger = readableOn(chat.danger, chat.foreground, chatSurfaces);
   chat.dangerSoft = withOpacity(chat.danger, DANGER_SOFT_ALPHA);
+  chat.mark = withOpacity(chat.foreground, MARK_ALPHA);
   chat.primary = fillUnder(chat.primary, chat.onPrimary);
 
-  return { theme, scheme, colors, terminal, chat, machine, syntax };
+  // The desktop's mix (ProfileAvatar.tsx): letters lean toward the text colour, on a light tint.
+  const avatar = AVATAR_TOKENS.map(name => {
+    const tone = token(palette, theme, name);
+    const fill = flatten(withOpacity(tone, 0.18), flatten(colors.surface, colors.background));
+    return { ink: readableOn(flatten(withOpacity(tone, 0.55), colors.text), colors.text, [fill]), fill };
+  });
+
+  return { theme, scheme, colors, terminal, chat, machine, avatar, syntax };
 }
 
 /**

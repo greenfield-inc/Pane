@@ -35,10 +35,14 @@ It talks straight to each of your computers over Tailscale, or through each comp
    **Settings › Remote Access › Phones and glasses**, named after your phone, with when they were last used.
 
 Pair once; your other computers join on their own on launch and every 10 minutes. The glasses ask
-one paired computer to get pairing secrets from your other Pane computers on Tailscale (yours, with
+a paired computer to get pairing secrets from your other Pane computers on Tailscale (yours, with
 Workspaces on), then pair with them as with a pasted code. If that computer doesn't answer, or
 couldn't reach a computer or has no password saved for it, the glasses ask the next paired
-computer. Each computer is asked at most once every 5 minutes. A computer that still can't join
+computer. Only a computer the glasses were paired with from a phone paired with that computer
+itself, or over your own Tailscale login, answers: glasses added by another computer, paired by a
+linked computer or by a phone a linked computer passed on, or paired before Pane recorded what
+paired them, don't ask for others. Pair those on each computer from the Pane phone app. Each
+computer is asked at most once every 5 minutes. A computer that still can't join
 gets a dim row at the end of the home list with the reason; press it for what to do:
 
 | Row reads | Fix |
@@ -100,6 +104,12 @@ Esc and Tab. You can't dictate in keys mode; leave it first.
   that says so.
 - **A card** shows the asking Pane's last output lines (dimmed), the question, and the choices.
   A long question is cut at three lines; the **Read the whole question** row shows all of it.
+  Hold to answer by voice: your words are a reply the agent reads, as words typed on the phone are,
+  so on an approval they neither approve nor decline. They go to the question as it read when you
+  started to speak; if it changed or ended meanwhile, or its computer is away, nothing is sent and
+  the glasses say so. The card is off the list while an agent reads your reply, and comes back if
+  none can or it asks again. A question that takes only its own choices has no spoken answer, and a card
+  with several of those is answered on your phone or computer.
 - **A terminal** shows the Pane's live screen, refreshed about once a second. Opening it marks the
   Pane viewed on that computer, as opening it there does. A stopped Pane starts its saved agent or command. The terminal hides an
   agent's input box and the status rows under it, so you read its output. Each swipe moves half a
@@ -125,6 +135,25 @@ Esc and Tab. You can't dictate in keys mode; leave it first.
   the view holds at your line while the reply grows below it, and the top line counts the lines
   still below ("↓ 18 more"). Swipe down to read on; the last swipe follows live again. If your line
   leaves the screen (the agent cleared it) or a menu appears, the view goes back to live.
+- **Keys, answers and words you speak to a terminal or a card are sent now or not at all.** While a
+  computer is away none of them is kept to send later, since by then the terminal may ask something
+  else: the glasses say that nothing was sent. The words for a new Session answer nothing, so they
+  do wait: if the connection drops as you release, the Session starts once it is back, for up to
+  five minutes. Each goes out once. A key gives up after 10 s; words give up if they take more than 30 s to
+  become text, or if the computer takes more than 30 s to type them. When one went out and
+  no answer came back, the glasses say to check the terminal, or the card. A failure that comes back
+  while you speak or answer something else is shown right after, and a hold the computer was not ready
+  to hear says so. Enter, Esc and dictated
+  words read the screen again first, and send nothing if the question you were looking at changed:
+  the menu, or, while the agent needs you at a prompt Pane finds no menu in, any row on its screen. A
+  press on a list (a card's choices, a menu, Esc / Tab) counts only once its question has been on the
+  lenses for half a second: press again if nothing happens. Output that moves on above the list does
+  not start that wait again, and a picture the glasses did not take is sent again until it lands. An
+  open card that its agent changes says "This question was updated" and shows its new context. Enter
+  in keys mode is not held back like that, so if the question changes just before you press, it
+  answers the new one. A prompt whose own text keeps changing, such as a countdown, has to be answered on the computer. In
+  a plain shell, or while Pane doesn't know that the agent needs you, a prompt without a menu can't
+  be told from other output, so look before you press.
 - **Keys need Pane on the computer to be up to date.** A computer on an older Pane refuses the
   first key, and the glasses say so: "<computer>'s Pane can't take keys from the glasses yet."
   Update Pane there. Dictation still works.
@@ -150,7 +179,7 @@ sends nothing. On a banner, the touch acts on its card:
 | Gesture on a banner | What it does |
 |---|---|
 | Press | Opens the card: a question its choices, an update its message |
-| Hold, then release | Answers a question by voice; on an update it only wakes |
+| Hold, then release | Answers a question by voice, or says that it takes only its choices; on an update it only wakes |
 | Swipe or double press | Opens the list with the newest card selected |
 
 The glasses never go quiet while you hold to talk or while a menu choice is being sent. Coming back to the app from the glasses menu opens it awake.
@@ -177,6 +206,24 @@ other computers can't add the glasses back to it, and the glasses list it as a d
 **revoked here · pair from phone**. Pairing the glasses again from the phone lifts the revoke on
 each computer it pairs.
 
+Glasses also go when the phone or computer whose access paired them is removed: removing the
+phone, **Unlink from all your computers** on a linked computer that passed the phone its access,
+and **Forget Code** under Remote Access, which removes the phones and computers it lets in. Their
+connection closes and the revoke sticks, as above. Glasses paired over your own Tailscale login go
+with the phone that paired them when that phone is paired with the computer itself; otherwise they
+are yours and stay until you revoke them.
+
+Removing a phone from all your computers removes its glasses everywhere too, also where another of
+your computers added them. Removing a phone or unlinking a computer on one computer only, or
+**Forget Code**, revokes the glasses on that computer. Glasses another of your computers added stay
+there: revoke them on a computer that still lists them, with **Revoke on all my computers**, or use
+**Settings › Glasses › Revoke Glasses** on the phone. A computer that runs an older Pane keeps them
+until you revoke them there.
+
+Glasses paired before this update keep working on every computer they were paired with, and stay
+until you revoke them. They don't add themselves to a new computer until you pair them again once
+from the phone: **Settings › Glasses › Pair glasses**.
+
 Revoke on every computer, from the phone or from **Revoke on all my computers**, when the glasses
 are lost. Two gaps remain:
 
@@ -197,8 +244,10 @@ hold:
   Tailscale login. Other people on your tailnet are refused even with a valid glasses token.
   Funnel is never used: while Funnel is on for the computer's workspace port, glasses are refused
   there.
-- Through the computer's own address (QR pairing), only a phone paired with that computer can ask
-  it for a pairing secret, so a glasses token there was issued through a phone you paired.
+- Through the computer's own address (QR pairing), only a phone paired with that computer, or a
+  linked computer, can ask it for a pairing secret, so a glasses token there was issued through a
+  device you paired. The glasses go when that device is removed, and only glasses a phone paired
+  with that computer itself can ask it to add them to your other computers.
 - It carries this computer's **glasses token**: 256 random bits, one per pair of glasses, stored on
   the computer only as a hash. Tokens travel only in the `Authorization` header (and the voice
   WebSocket's subprotocol), never in a URL.
@@ -224,7 +273,8 @@ text: attachments and other submit options are dropped, and a request without te
 glasses can approve what an agent asks to do. Opening a stopped Pane restarts its saved agent or command,
 in its own folder.
 
-The token can also ask the computer to add these same glasses to your other computers. The
+The token can also ask the computer to add these same glasses to your other computers, when a
+phone paired with that computer itself, or your own Tailscale login, paired them there. The
 computer finds them with its own Tailscale discovery (your login only, never other people's or
 tagged machines), skips any that already have the glasses, revoked them or have Funnel on, and
 asks each of the others, as you, for a pairing secret for the glasses' own name and phone id (the id of

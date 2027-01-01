@@ -16,7 +16,7 @@ MAX_COMMAND_CANDIDATES = 5
 
 def run_agent_context(parsed: Any) -> int:
     pane_dir = getattr(parsed, "pane_dir", None)
-    todos = todos_on(pane_dir)
+    todos = todos_on()
     found = None if parsed.context_command is None else find_command_detail(parsed.context_command)
     if not todos and found is not None and is_todo_command(found["name"]):
         raise todos_disabled_error()

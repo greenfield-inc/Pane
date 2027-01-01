@@ -167,7 +167,7 @@ export function tileEdge(t: number): number {
   return clamp((growth(t) - 0.5) * 2.05);
 }
 
-/** Status colors an agent can arrive in: two working blues, ready, waiting, Autopilot violet. */
+/** Status colors an agent can arrive in: two working blues, ready, waiting, violet. */
 const SWARM_COLORS = ['blue', 'blue', 'green', 'amber', 'violet'] as const;
 type SwarmColor = (typeof SWARM_COLORS)[number];
 

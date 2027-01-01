@@ -1,6 +1,7 @@
 /// <reference types="electron" />
 import type { DeviceCapture, DeviceControls, DeviceInput, DeviceLogPage, DeviceRecording, DeviceSettings, DeviceSettingsView } from '../../../shared/types/devices';
 import type { PreferencesApi } from '../../../shared/types/preferences';
+import type { RemoteScreenNoticeAction, RemoteScreenNoticeState } from '../../../shared/types/remoteScreenNotice';
 import type { VoiceKeyCheck } from '../../../shared/voice/voiceKeys';
 import type { DictationStreamApi } from '../utils/dictationStreamSocket';
 // Type definitions for Electron preload API
@@ -67,6 +68,7 @@ import type {
   OrchestrationSessionOverview,
   OrchestrationSessionRecord,
   OrchestrationSessionSelector,
+  RemoteDetachTarget,
   SessionActivity,
   SessionRuntimes,
   OrchestrationSessionUpdateInput,
@@ -74,7 +76,9 @@ import type {
 } from '../../../shared/types/orchestrationSession';
 import type { UsageIndexStatus, UsageReport, UsageReportRequest } from '../../../shared/types/usage';
 import type { LeaderboardResponse, LeaderboardStatus, LeaderboardSubmitResult, LeaderboardWindow } from '../../../shared/types/leaderboard';
-import type { Loop, LoopInput, LoopSchedulePreview } from '../../../shared/types/loop';
+import type { LoopSchedulePreview } from '../../../shared/types/loop';
+import type { SessionTriggerInput } from '../../../shared/types/sessionTrigger';
+import type { SessionGroup, SessionGroupInput } from '../../../shared/types/sessionGroups';
 import type { SetupExportResult, SetupExportSummary, SetupFile, SetupImportPreview, SetupSectionId } from '../../../shared/types/setupTransfer';
 import type { MissionControlAgentPanel, MissionControlSnapshotRequest, MissionControlSnapshotResult } from '../../../shared/types/missionControl';
 import type { CreateSessionRequest } from '../../../shared/types/session';
@@ -215,6 +219,7 @@ interface ElectronAPI {
     (channel: 'notes:list', paneId: string, scope: import('../../../shared/types/notes').NoteScope): Promise<import('../../../shared/types/notes').Note[]>;
     (channel: 'notes:mutate', paneId: string, input: import('../../../shared/types/notes').NoteMutation): Promise<{ note?: import('../../../shared/types/notes').Note; exports: import('../../../shared/types/notes').NoteExportResult[] }>;
     (channel: 'panels:get-layout', sessionId: string): Promise<IPCResponse<SessionPanelLayout | null>>;
+    (channel: 'terminal:close-check', panelId: string): Promise<import('../../../shared/types/panels').TerminalCloseCheck>;
     (channel: 'panels:set-layout', sessionId: string, layout: SessionPanelLayout | null): Promise<IPCResponse<void>>;
     (channel: 'panels:emitEvent', panelId: string, eventType: PanelEventType, data: JsonValue): Promise<void>;
     (channel: 'panels:clearUnviewedContent', panelId: string): Promise<IPCResponse<void>>;
@@ -223,7 +228,6 @@ interface ElectronAPI {
   };
   
   // Basic app info
-  getAppVersion: () => Promise<string>;
   getPlatform: () => Promise<string>;
   isPackaged: () => Promise<boolean>;
 
@@ -278,23 +282,10 @@ interface ElectronAPI {
     rendererFatal: (payload: RendererDiagnosticPayload) => Promise<IPCResponse>;
   };
 
-  autopilot: {
-    snapshot(): Promise<import('../../../shared/types/autopilot').AutopilotSnapshot>;
-    setEnabled(enabled: boolean): Promise<import('../../../shared/types/autopilot').AutopilotSnapshot>;
-    start(): Promise<import('../../../shared/types/autopilot').AutopilotSnapshot>;
-    pause(): Promise<import('../../../shared/types/autopilot').AutopilotSnapshot>;
-    goOn(): Promise<import('../../../shared/types/autopilot').AutopilotSnapshot>;
-    setSentinel(on: boolean): Promise<import('../../../shared/types/autopilot').AutopilotSnapshot>;
-    newRun(): Promise<import('../../../shared/types/autopilot').AutopilotSnapshot>;
-    instructions(): Promise<import('../../../shared/types/autopilot').AutopilotInstructionsView>;
-    setInstructions(text: string): Promise<import('../../../shared/types/autopilot').AutopilotInstructionsView>;
-    /** Autopilot's view opened: with Sentinel on, the person may be back for the While you were away card. */
-    opened(): Promise<import('../../../shared/types/autopilot').AutopilotSnapshot>;
-    stack(command: import('../../../shared/types/autopilot').AutopilotStackCommand): Promise<import('../../../shared/types/autopilot').AutopilotSnapshot>;
-    push(request: import('../../../shared/types/autopilot').AutopilotStackPushRequest): Promise<import('../../../shared/types/autopilot').AutopilotSnapshot>;
-    readDoc(file: string): Promise<import('../../../shared/types/autopilot').AutopilotDocument>;
-    onChanged(callback: (snapshot: import('../../../shared/types/autopilot').AutopilotSnapshot) => void): () => void;
+  documents: {
+    readDoc(file: string): Promise<import('../../../shared/types/linkedDocument').LinkedDocument>;
   };
+
   chatTab: import('../../../shared/types/chatTab').ChatTabClient & {
     create(request: import('../../../shared/types/chatTab').ChatTabCreate): Promise<{ panelId: string }>;
     /** Switch to chat: moves a terminal agent tab into a chat tab, when the catalog says its agent can switch. */
@@ -344,14 +335,34 @@ interface ElectronAPI {
     /** Switch profile (T-63): runs `request.ref` from the agent's next start, after its current reply; refused when `request.expect` no longer holds. */
     switchProfile: (selector: OrchestrationSessionSelector, request: import('../../../shared/types/orchestrationSession').OrchestrationSessionProfileSwitchRequest) => Promise<IPCResponse<import('../../../shared/types/orchestrationSession').OrchestrationSessionProfileSwitch>>;
     /** Reload profile (T-63): takes the profile's saved files at the agent's next start, keeping the conversation. */
-    reloadProfile: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    reloadProfile: (selector: OrchestrationSessionSelector, request?: import('../../../shared/types/orchestrationSession').OrchestrationSessionProfileReloadRequest) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     associate: (selector: OrchestrationSessionSelector, association: OrchestrationAssociationInput) => Promise<IPCResponse<OrchestrationSessionRecord>>;
-    detach: (selector: OrchestrationSessionSelector, paneId?: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    detach: (selector: OrchestrationSessionSelector, paneId?: string | RemoteDetachTarget) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     overview: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionOverview>>;
     /** Every open Session's live activity; absent on an older host. */
     activityList?: () => Promise<IPCResponse<SessionActivity[]>>;
     archivePreview: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionArchivePreview>>;
     archive: (selector: OrchestrationSessionSelector, selection: OrchestrationSessionArchiveSelection) => Promise<IPCResponse<OrchestrationSessionArchiveResult>>;
+    /** Snooze until an instant (ms); absent on an older host. */
+    snooze?: (selector: OrchestrationSessionSelector, request: { until: number; message?: string }) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    wake?: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    /** Triggers: add (no id) or save one, delete it, run it now; absent on an older host. */
+    saveTrigger?: (selector: OrchestrationSessionSelector, input: SessionTriggerInput & { id?: string }) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    /** A repeating trigger's cron in words and its next runs, or why it is refused. */
+    previewSchedule: (cron: string) => Promise<IPCResponse<LoopSchedulePreview>>;
+    deleteTrigger?: (selector: OrchestrationSessionSelector, id: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    runTrigger?: (selector: OrchestrationSessionSelector, id: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    seeTrigger?: (selector: OrchestrationSessionSelector, id: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+  };
+
+  /** Session Groups; absent on an older host. */
+  sessionGroups?: {
+    list: () => Promise<IPCResponse<SessionGroup[]>>;
+    create: (input: SessionGroupInput) => Promise<IPCResponse<SessionGroup>>;
+    update: (group: string, input: SessionGroupInput) => Promise<IPCResponse<SessionGroup>>;
+    delete: (group: string) => Promise<IPCResponse<{ group: SessionGroup; sessionIds: string[] }>>;
+    reorder: (ids: string[]) => Promise<IPCResponse<SessionGroup[]>>;
+    assign: (sessionIds: string[], group: string | null) => Promise<IPCResponse<{ group: SessionGroup | null; sessionIds: string[] }>>;
   };
 
   // Token usage, cost and rate-limit reporting
@@ -394,15 +405,6 @@ interface ElectronAPI {
     preview: (file: SetupFile, fileName: string) => Promise<IPCResponse<SetupImportPreview>>;
   };
 
-  // Loops (scheduled tasks)
-  loops: {
-    list: () => Promise<IPCResponse<Loop[]>>;
-    save: (input: LoopInput) => Promise<IPCResponse<Loop>>;
-    delete: (id: string) => Promise<IPCResponse<void>>;
-    setEnabled: (id: string, enabled: boolean) => Promise<IPCResponse<Loop>>;
-    runNow: (id: string) => Promise<IPCResponse<Loop>>;
-    preview: (cron: string) => Promise<IPCResponse<LoopSchedulePreview>>;
-  };
   // To-dos (D-409)
   todos: {
     snapshot: () => Promise<IPCResponse<TodosSnapshot>>;
@@ -429,7 +431,7 @@ interface ElectronAPI {
     restore: (sessionId: string) => Promise<IPCResponse>;
     get: (sessionId: string) => Promise<IPCResponse>;
     create: (request: CreateSessionRequest) => Promise<IPCResponse>;
-    delete: (sessionId: string) => Promise<IPCResponse>;
+    delete: (sessionId: string, options?: { checked?: boolean }) => Promise<IPCResponse>;
     permanentDelete: (sessionId: string) => Promise<IPCResponse>;
     permanentDeleteArchived: () => Promise<IPCResponse<{ deletedCount: number }>>;
     sendInput: (sessionId: string, input: string) => Promise<IPCResponse>;
@@ -463,10 +465,6 @@ interface ElectronAPI {
     
     // Prompt operations
     getPrompts: (sessionId: string) => Promise<IPCResponse>;
-    
-    // Git merge operations
-    mergeMainToWorktree: (sessionId: string) => Promise<IPCResponse>;
-    mergeWorktreeToMain: (sessionId: string) => Promise<IPCResponse>;
     
     // Git rebase operations
     rebaseMainIntoWorktree: (sessionId: string) => Promise<IPCResponse>;
@@ -572,9 +570,9 @@ interface ElectronAPI {
   // Configuration
   config: {
     get: () => Promise<IPCResponse<AppConfig>>;
-    update: (updates: UpdateConfigRequest) => Promise<IPCResponse<AppConfig>>;
+    update: (updates: UpdateConfigRequest, hostId?: string | null) => Promise<IPCResponse<AppConfig>>;
     getSessionPreferences: () => Promise<IPCResponse>;
-    updateSessionPreferences: (preferences: SessionCreationPreferences) => Promise<IPCResponse>;
+    updateSessionPreferences: (preferences: SessionCreationPreferences, hostId?: string | null) => Promise<IPCResponse>;
     getMonospaceFonts: () => Promise<IPCResponse>;
     chooseApnsKey: () => Promise<IPCResponse<{ privateKey: string; keyId: string | null } | null>>;
     checkDeepgramKey: (key: string) => Promise<VoiceKeyCheck>;
@@ -610,6 +608,7 @@ interface ElectronAPI {
     setGlassesOrigin: (update: { origin: string; allowed: boolean }) => Promise<IPCResponse<GlassesAccessState>>;
     saveTailnetMachine: (input: { name: string; password?: string }) => Promise<IPCResponse<RemotePaneConnectionProfile>>;
     runCheckFix: (checkId: number, stage: RemoteConnectionCheckStage) => Promise<IPCResponse<RemotePaneConnectionState>>;
+    dismissCheck: (checkId: number) => Promise<IPCResponse<void>>;
     /** Stops a switch to `computerId` still checking that machine; the window stays where it is. */
     cancelSwitch: (computerId: string) => Promise<IPCResponse<{ cancelled: boolean; outcome?: 'cancelled' | 'committed' | 'nothing' }>>;
     onSetupProgress: (callback: (progress: RemoteHostSetupProgress) => void) => () => void;
@@ -617,15 +616,8 @@ interface ElectronAPI {
     onHostStateChanged: (callback: (state: RemoteDaemonHostRuntimeState) => void) => () => void;
   };
 
-  // Prompts
-  prompts: {
-    getAll: () => Promise<IPCResponse>;
-    getByPromptId: (promptId: string) => Promise<IPCResponse>;
-  };
-
   // File operations
   file: {
-    listProject: (projectId: number, path?: string) => Promise<IPCResponse>;
     readProject: (projectId: number, filePath: string) => Promise<IPCResponse>;
     writeProject: (projectId: number, filePath: string, content: string) => Promise<IPCResponse>;
   };
@@ -654,7 +646,6 @@ interface ElectronAPI {
   uiState: {
     getExpanded: () => Promise<IPCResponse<{
       expandedProjects: number[];
-      expandedFolders: string[];
       sessionSortAscending: boolean;
       pinnedSectionExpanded: boolean;
       repositoriesSectionExpanded: boolean;
@@ -664,10 +655,7 @@ interface ElectronAPI {
       archivedSectionExpanded: boolean;
       expandedArchivedProjects: number[];
     }>>;
-    saveExpanded: (projectIds: number[], folderIds: string[]) => Promise<IPCResponse>;
     saveExpandedProjects: (projectIds: number[]) => Promise<IPCResponse>;
-    saveExpandedFolders: (folderIds: string[]) => Promise<IPCResponse>;
-    saveSessionSortAscending: (ascending: boolean) => Promise<IPCResponse>;
     saveSidebarSectionExpanded: (section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'archived', expanded: boolean) => Promise<IPCResponse>;
     saveExpandedSessions: (sessionIds: string[]) => Promise<IPCResponse>;
     saveExpandedArchivedProjects: (projectIds: number[]) => Promise<IPCResponse>;
@@ -689,8 +677,7 @@ interface ElectronAPI {
     onSessionCreationFailed: (callback: (failure: { name: string; error: string }) => void) => () => void;
     onSessionCreated: (callback: (session: Session) => void) => () => void;
     onSessionUpdated: (callback: (session: Session) => void) => () => void;
-    /** Loops or their runs changed; read them again with `loops.list`. */
-    onLoopsChanged: (callback: () => void) => () => void;
+    onSessionGroupsChanged?: (callback: () => void) => () => void;
     onTodosChanged: (callback: () => void) => () => void;
     onAgentMessagesChanged: (callback: () => void) => () => void;
     onPaneFocusRequested: (callback: (data: RunpanePaneFocusRequestedEvent) => void) => () => void;
@@ -709,11 +696,14 @@ interface ElectronAPI {
     onSessionsLoaded: (callback: (sessions: Session[]) => void) => () => void;
     onSessionOutput: (callback: (output: SessionOutput) => void) => () => void;
     onSessionLog: (callback: (data: { sessionId: string; entry: LogEntry }) => void) => () => void;
+    /** `replace`: these entries are the whole history now, so drop the ones shown before. */
+    onSessionLogBatch?: (callback: (data: { sessionId: string; entries: LogEntry[]; replace?: boolean }) => void) => () => void;
     onSessionLogsCleared: (callback: (data: { sessionId: string }) => void) => () => void;
     onSessionOutputAvailable: (callback: (info: { sessionId: string; hasNewOutput: boolean }) => void) => () => void;
     onOrchestrationSessionsChanged?: (callback: (change: { sessionId: string; kind: string; selectionChanged?: boolean }) => void) => () => void;
     onOrchestrationSessionActivity?: (callback: (activity: SessionActivity) => void) => () => void;
     onOrchestrationSessionsOverviewUpdated?: (callback: (change: { sessionId?: string; panelId?: string; state?: string }) => void) => () => void;
+    onSessionFilesChanged?: (callback: (data: { sessionId: string; paths: string[] | null }) => void) => () => void;
     onGitStatusUpdated: (callback: (data: { sessionId: string; gitStatus: GitStatus }) => void) => () => void;
     onGitStatusLoading: (callback: (data: { sessionId: string }) => void) => () => void;
     onGitStatusLoadingBatch?: (callback: (sessionIds: string[]) => void) => () => void;
@@ -742,6 +732,8 @@ interface ElectronAPI {
     onTerminalCliReady: (callback: (data: { panelId: string }) => void) => () => void;
     /** The panel's terminal started a new process in place (a failed Switch to chat, Resume); its view should redraw. */
     onTerminalRelaunched: (callback: (data: { sessionId: string; panelId: string }) => void) => () => void;
+    /** The terminal's size changed, or the screen that sets it did. */
+    onTerminalSize: (callback: (size: import('../../../shared/types/terminalSize').TerminalSizeEvent) => void) => () => void;
     onTerminalExited: (callback: (data: { sessionId: string; panelId: string; exitCode: number; signal: number | null }) => void) => () => void;
     onTerminalAlternateScreen: (callback: (data: { panelId: string; active: boolean }) => void) => () => void;
     /**
@@ -769,7 +761,11 @@ interface ElectronAPI {
     // Window focus state from BrowserWindow (more reliable than document.hasFocus())
     onAppMenuAction: (callback: (action: 'open-about' | 'open-settings') => void) => () => void;
     onWindowFocusChanged: (callback: (focused: boolean) => void) => () => void;
-    onRemoteDaemonResyncRequested: (callback: (event: { hostChanged: boolean; restoreId?: number }) => void) => () => void;
+    /**
+     * `machineId`: the machine a host restore is for. `repeat`: a host restore again for the host
+     * the window was just reset to; what it holds is already that host's (D-658).
+     */
+    onRemoteDaemonResyncRequested: (callback: (event: { hostChanged: boolean; restoreId?: number; repeat?: boolean; machineId?: string }) => void) => () => void;
 
     // Spotlight events
     onSpotlightStatusChanged?: (callback: (data: { sessionId: string; projectId: number; active: boolean }) => void) => () => void;
@@ -780,14 +776,12 @@ interface ElectronAPI {
     onTerminalFontUpdated: (callback: (data: { terminalFontFamily: string; terminalFontSize: number }) => void) => () => void;
     onNativeAppearanceUpdated: (callback: (data: { prefersDark: boolean }) => void) => () => void;
     onCustomThemeUpdated?: (callback: (state: import('../../../shared/types/customTheme').CustomThemeState) => void) => () => void;
-
-    removeAllListeners: (channel: string) => void;
   };
 
   // Panel operations
   panels: {
     getSessionPanels: (sessionId: string) => Promise<IPCResponse<ToolPanel[]>>;
-    createPanel: (sessionId: string, type: string, name: string, config?: CreatePanelRequest['initialState']) => Promise<IPCResponse<ToolPanel>>;
+    createPanel: (sessionId: string, type: string, name: string, config?: CreatePanelRequest['initialState'], metadata?: CreatePanelRequest['metadata']) => Promise<IPCResponse<ToolPanel>>;
     deletePanel: (panelId: string) => Promise<IPCResponse>;
     renamePanel: (panelId: string, name: string) => Promise<IPCResponse>;
     setActivePanel: (sessionId: string, panelId: string) => Promise<IPCResponse>;
@@ -797,7 +791,6 @@ interface ElectronAPI {
     getJsonMessages: (panelId: string) => Promise<IPCResponse>;
     getPrompts: (panelId: string) => Promise<IPCResponse>;
     continue: (panelId: string, input: string, model?: string) => Promise<IPCResponse>;
-    stop: (panelId: string) => Promise<IPCResponse>;
     resizeTerminal: (panelId: string, cols: number, rows: number) => Promise<IPCResponse>;
     sendTerminalInput: (panelId: string, data: string) => Promise<IPCResponse>;
   };
@@ -806,36 +799,6 @@ interface ElectronAPI {
   logs: {
     runScript: (sessionId: string, command: string, cwd: string) => Promise<IPCResponse>;
     stopScript: (panelId: string) => Promise<IPCResponse>;
-    isRunning: (sessionId: string) => Promise<IPCResponse>;
-  };
-
-  // Debug utilities
-  debug: {
-    getTableStructure: (tableName: 'folders' | 'sessions') => Promise<IPCResponse<{
-      columns: Array<{
-        cid: number;
-        name: string;
-        type: string;
-        notnull: number;
-        dflt_value: string | number | boolean | null;
-        pk: number;
-      }>;
-      foreignKeys: Array<{
-        id: number;
-        seq: number;
-        table: string;
-        from: string;
-        to: string;
-        on_update: string;
-        on_delete: string;
-        match: string;
-      }>;
-      indexes: Array<{
-        name: string;
-        tbl_name: string;
-        sql: string;
-      }>;
-    }>>;
   };
 
   // Analytics tracking
@@ -849,26 +812,6 @@ interface ElectronAPI {
   // Onboarding
   onboarding: {
     detectEnvironment: () => Promise<IPCResponse<{ ghReady?: boolean }>>;
-    getGitHubAuthCommand: () => Promise<IPCResponse<{ command: string; reason: 'login' | 'refresh' | 'install-gh' | 'ready' }>>;
-    openGitHubAuthTerminal: () => Promise<IPCResponse<{
-      command: string;
-      reason: 'login' | 'refresh' | 'install-gh' | 'ready';
-      copied: boolean;
-      openedTerminal: boolean;
-      platform: NodeJS.Platform;
-    }>>;
-    startGitHubAuthTerminal: (cols?: number, rows?: number) => Promise<IPCResponse<{
-      terminalId: string;
-      command: string;
-      reason: 'login' | 'refresh' | 'install-gh' | 'ready';
-      cols: number;
-      rows: number;
-    }>>;
-    writeGitHubAuthTerminal: (terminalId: string, data: string) => Promise<IPCResponse>;
-    resizeGitHubAuthTerminal: (terminalId: string, cols: number, rows: number) => Promise<IPCResponse>;
-    killGitHubAuthTerminal: (terminalId: string) => Promise<IPCResponse>;
-    onGitHubAuthTerminalOutput: (callback: (data: { terminalId: string; data: string }) => void) => () => void;
-    onGitHubAuthTerminalExit: (callback: (data: { terminalId: string; exitCode: number; signal: number | null }) => void) => () => void;
     setupDefaultRepo: () => Promise<IPCResponse<import('../../../shared/types/onboarding').SampleRepoSetup>>;
     findRepos: () => Promise<IPCResponse<import('../../../shared/types/onboarding').HostRepos>>;
     findWslRepos: (distro: string) => Promise<IPCResponse<import('../../../shared/types/onboarding').WslRepos>>;
@@ -885,11 +828,6 @@ interface ElectronAPI {
     getStatus: (projectId: number) => Promise<IPCResponse>;
   };
 
-  // Resource monitor
-  resourceMonitor: {
-    getSnapshot: () => Promise<IPCResponse>;
-  };
-
   // Agent subscription usage
   agentUsage: {
     get: (force?: boolean) => Promise<IPCResponse<AgentUsageSnapshot>>;
@@ -904,6 +842,11 @@ interface ElectronAPI {
   };
 
   // Pane Notify: the queue's snapshot and the actions every surface sends back
+  /** An approval's page with scripts on, walled off (D-680): register its HTML, get its pane-page:// address. */
+  approvalPages?: {
+    register: (html: string) => Promise<string>;
+    release: (url: string) => Promise<void>;
+  };
   notify: {
     getSnapshot: () => Promise<NotifySnapshot>;
     run: (command: NotifyCommand) => Promise<void>;
@@ -912,10 +855,15 @@ interface ElectronAPI {
     onChime: (callback: () => void) => () => void;
     /** Main asks the main window to show the Notify inbox or Settings → Notify. */
     onNavigate: (callback: (target: NotifyNavigateTarget) => void) => () => void;
-    /** Floating windows only: fit the window to its card. */
+    /** The round only: fit the window to its card. */
     resizeWindow: (size: NotifyWindowSize) => void;
-    /** Floating strip only: take key focus so a text or note field can be typed in. */
-    focusWindow: () => Promise<void>;
+  };
+
+  /** The notice on this Mac while a phone shows its screen (screen.html only). */
+  remoteScreenNotice?: {
+    getState: () => Promise<RemoteScreenNoticeState | null>;
+    onState: (callback: (state: RemoteScreenNoticeState) => void) => () => void;
+    act: (action: RemoteScreenNoticeAction) => void;
   };
 
   // Every machine the desktop knows, addressed by id: LOCAL_MACHINE_ID for this computer, else a saved profile id
@@ -948,6 +896,7 @@ interface ElectronAPI {
   // Window state queries (invoke, not event subscriptions)
   window: {
     consumeUncleanShutdown: () => Promise<boolean>;
+    quitAndStopAgents: () => Promise<void>;
     isFocused: () => Promise<boolean>;
     /** Tells main whether the window is on screen, so Pane knows when nobody is looking. */
     reportVisibility: (visible: boolean) => void;

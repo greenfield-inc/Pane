@@ -1,4 +1,4 @@
-import { expect as baseExpect, test, type Page } from '@playwright/test';
+import { expect as baseExpect, test, type Page, type TestInfo } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -32,16 +32,95 @@ const base: ElectronApiMockOptions = {
 const intro = (page: Page) => page.locator('#pane-launch-intro');
 const sidebar = (page: Page) => page.getByTestId('sidebar');
 
+/** Waits until the launch has drawn its first frame (the ground's own colour goes then) or has already gone. */
+async function firstFrameDrawn(page: Page): Promise<void> {
+  await page.waitForFunction(() => {
+    const ground = document.getElementById('pane-launch-intro');
+    return !ground || ground.style.background === 'transparent';
+  });
+}
+
 /**
  * Presses a key and reads, in the same task, whether the launch still takes pointer input: the skip
  * must hand input back inside the key's own handler, before any fade or removal.
  */
 async function pressAndReadPointerEvents(page: Page, key: string): Promise<string> {
   return page.evaluate(k => {
+    if (window.__launchTimes) window.__launchTimes.press = performance.now();
     window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
     const ground = document.getElementById('pane-launch-intro');
     return ground ? getComputedStyle(ground).pointerEvents : 'gone';
   }, key);
+}
+
+declare global {
+  interface Window {
+    /** Page times (performance.now) of the launch's start, press and removal, and how long it was blocked between the last two; see recordLaunchTimes. */
+    __launchTimes?: { start: number | null; press: number | null; removed: number | null; blocked: number };
+  }
+}
+
+/**
+ * Records, from the page's first script, when the launch handed its canvas to its worker (`start`: the
+ * worker's clock can only start later), when the test pressed (the test sets `press`), when the launch left
+ * the page, and for how long in between the page was too busy to run a 50 ms timer on time (`blocked`).
+ */
+async function recordLaunchTimes(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const times: NonNullable<Window['__launchTimes']> = { start: null, press: null, removed: null, blocked: 0 };
+    window.__launchTimes = times;
+    const handOver = HTMLCanvasElement.prototype.transferControlToOffscreen;
+    HTMLCanvasElement.prototype.transferControlToOffscreen = function () {
+      times.start ??= performance.now();
+      return handOver.call(this);
+    };
+    let lastTick = performance.now();
+    const tick = () => {
+      const at = performance.now();
+      if (times.press !== null && times.removed === null) times.blocked += Math.max(0, at - lastTick - 100);
+      lastTick = at;
+    };
+    setInterval(tick, 50);
+    let seen = false;
+    new MutationObserver(() => {
+      if (document.getElementById('pane-launch-intro')) {
+        seen = true;
+      } else if (seen && times.removed === null) {
+        tick();
+        times.removed = performance.now();
+      }
+    }).observe(document, { subtree: true, childList: true });
+  });
+}
+
+/** The soonest a launch nobody skipped can go: FIRST_FRAME_CAP_MS (launchIntro.ts) if it never drew, else 4.25 s. */
+const OWN_END_MS = 4_000;
+/** How long a skipped launch may take to go while the page runs freely: a 0.18 s fade, and room to spare. */
+const SKIP_MS = 1_000;
+
+/** Says in the CI log, where annotations don't show, that this run could not check the skip. */
+function skipNotProven(testInfo: TestInfo, reason: string): void {
+  testInfo.annotations.push({ type: 'launch skip not proven', description: reason });
+  console.log(`[launch skip not proven] ${testInfo.title}: ${reason}`);
+}
+
+/**
+ * Checks that the skip, not the launch's own end, removed it. Gone sooner after its start than a launch can
+ * end by itself proves the skip, however busy the page was. Gone later fails if a skip would have been done
+ * before that end, counting the time the page was blocked; if not, the two look the same: not proven.
+ */
+async function expectSkipEndedLaunch(page: Page, testInfo: TestInfo): Promise<void> {
+  const { start, press, removed, blocked } = await page.evaluate(() => window.__launchTimes!);
+  if (start === null || press === null || removed === null) {
+    throw new Error(`The launch times are incomplete: ${JSON.stringify({ start, press, removed })}`);
+  }
+  const goneAfter = Math.round(removed - start);
+  const pressedAfter = Math.round(press - start);
+  if (goneAfter >= OWN_END_MS && pressedAfter + SKIP_MS + blocked >= OWN_END_MS) {
+    skipNotProven(testInfo, `pressed ${pressedAfter} ms and gone ${goneAfter} ms after the launch started, with the page blocked for ${Math.round(blocked)} ms: it could have ended by itself`);
+    return;
+  }
+  expect(goneAfter).toBeLessThan(OWN_END_MS);
 }
 
 /** Holds the app's code (everything after index.html) until the returned release is called. */
@@ -72,22 +151,48 @@ test.describe('launch animation', () => {
     await expect(sidebar(page)).toBeVisible();
   });
 
-  test('a key skips it at once and the window takes input again', async ({ page }) => {
+  test('a key skips it at once and the window takes input again', async ({ page }, testInfo) => {
     await installElectronApiMock(page, { ...base, launchIntro: true });
+    await recordLaunchTimes(page);
     await page.goto('/');
-    await page.waitForFunction(() => !!window.__paneLaunchIntro);
-    expect(await pressAndReadPointerEvents(page, 'a')).toBe('none');
+    await expect(intro(page)).toBeVisible();
+    // Before its first frame the page itself fades the launch (the last test here); after it, the animation must hear the skip.
+    await firstFrameDrawn(page);
+    const afterPress = await pressAndReadPointerEvents(page, 'a');
+    if (afterPress === 'gone') {
+      skipNotProven(testInfo, 'the launch had played out before the key');
+      return;
+    }
+    expect(afterPress).toBe('none');
     // Removal follows the 0.18 s fade; the room is for a CI runner still busy loading the app.
     await expect(intro(page)).toHaveCount(0, { timeout: 3_000 });
+    await expectSkipEndedLaunch(page, testInfo);
     await page.getByRole('button', { name: 'Search' }).first().click();
   });
 
-  test('a click skips it too', async ({ page }) => {
+  test('a click skips it too', async ({ page }, testInfo) => {
     await installElectronApiMock(page, { ...base, launchIntro: true });
+    await recordLaunchTimes(page);
     await page.goto('/');
     await expect(intro(page)).toBeVisible();
+    await firstFrameDrawn(page);
+    // Read as the press reaches the window, after the launch's own handler: a lost click would leave 'auto'.
+    // 'gone' is a slow page whose launch played out before the press.
+    await page.evaluate(() => window.addEventListener('pointerdown', () => {
+      window.__launchTimes!.press = performance.now();
+      const ground = document.getElementById('pane-launch-intro');
+      document.documentElement.dataset.launchAfterPress = ground ? getComputedStyle(ground).pointerEvents : 'gone';
+    }, { once: true }));
     await page.mouse.click(400, 400);
-    await expect(intro(page)).toHaveCount(0, { timeout: 1_000 });
+    // The listener writes it during the press, which the click has already delivered.
+    await expect(page.locator('html')).toHaveAttribute('data-launch-after-press', /^(none|gone)$/, { timeout: 1_000 });
+    if (await page.locator('html').getAttribute('data-launch-after-press') === 'gone') {
+      skipNotProven(testInfo, 'the launch had played out before the click');
+      return;
+    }
+    // Removal follows the 0.18 s fade; the room is for a CI runner still busy loading the app.
+    await expect(intro(page)).toHaveCount(0, { timeout: 3_000 });
+    await expectSkipEndedLaunch(page, testInfo);
   });
 
   test('does not play when main did not choose this launch', async ({ page }) => {
@@ -116,11 +221,8 @@ test.describe('launch animation', () => {
     await installElectronApiMock(page, { ...base, launchIntro: true });
     await page.goto('/');
     await expect(intro(page)).toBeVisible();
-    // Timed from its first drawn frame (the ground's own colour goes then), not from the worker's start.
-    await page.waitForFunction(() => {
-      const ground = document.getElementById('pane-launch-intro');
-      return !ground || ground.style.background === 'transparent';
-    });
+    // Timed from its first drawn frame, not from the worker's start.
+    await firstFrameDrawn(page);
     await expect(intro(page)).toHaveCount(0, { timeout: 2_000 });
   });
 

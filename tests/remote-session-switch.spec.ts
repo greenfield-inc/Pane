@@ -29,7 +29,11 @@ const OUT = path.resolve(process.env.REMOTE_SWITCH_OUT ?? 'test-results/remote-s
 const LATENCY_MS = Number(process.env.REMOTE_SWITCH_RTT_MS ?? 50);
 const OPENS = Number(process.env.REMOTE_SWITCH_OPENS ?? 8);
 const IDLE_MS = Number(process.env.REMOTE_SWITCH_IDLE_MS ?? 30_000);
+/** The host is the person's own computer (mirrored, as their own computers are); REMOTE_SWITCH_MINE=0 measures one only connected to. */
+const MINE = process.env.REMOTE_SWITCH_MINE !== '0';
 const ARROW_PRESSES = 40;
+/** After each chat is painted, how long the probe keeps watching for it to go blank and redraw. */
+const WATCH_MS = 3_000;
 const ARROW_INTERVAL_MS = 1000 / 30;
 
 test.skip(!process.env.PANE_REMOTE_SWITCH_BENCH, 'Runs under playwright.remote-switch.config.ts (production renderer).');
@@ -95,7 +99,8 @@ async function parkHost(rig: Rig): Promise<void> {
  *   Session; windowMs says how long that was.
  */
 interface OpenSample {
-  direction: 'there' | 'back';
+  /** there: a host Session not opened before; again: one opened before; back: this computer's. */
+  direction: 'there' | 'again' | 'back';
   session: string;
   hostSelection: string | null;
   shown: number | null;
@@ -104,6 +109,12 @@ interface OpenSample {
   rightSession: boolean;
   visible: number | null;
   painted: number | null;
+  /** When its last message was first on screen in any view, live or held from the mirror during the switch. */
+  seen: number | null;
+  /** Each stretch the chat went off screen after it was painted (a blank-and-redraw), ms from the keydown; to is null if it never came back. */
+  blanks: Array<[number, number | null]>;
+  /** The page's switch marks (shared/switchMarks), ms from the keydown. */
+  marks: Array<[string, number]>;
   bytesToHost: number;
   bytesToDesktop: number;
   windowMs: number | null;
@@ -137,14 +148,14 @@ const LANDED_ELSEWHERE_MS = 2_000;
 const ROW_GRACE_MS = 5_000;
 
 /** Enter on a Session's row; times its machine and chat on screen and counts the bytes over the link meanwhile. */
-async function openWithEnter(rig: Rig, session: SeededChat, direction: OpenSample['direction']): Promise<OpenSample> {
+async function openWithEnter(rig: Rig, session: SeededChat, direction: OpenSample['direction'], watchMs = WATCH_MS): Promise<OpenSample> {
   const { page } = rig.desktop;
   const row = sessionRow(page, session.name);
   await row.scrollIntoViewIfNeeded();
   const target = await row.getAttribute('aria-label') ?? '';
   const machine = target.slice(target.lastIndexOf(' on ') + 4);
   const selectedOnHost = await hostSelection(rig);
-  await armVisibleProbe(page, { panelId: session.panelId, mark: endMark(session.name), focuses: false, timeoutMs: OPEN_TIMEOUT_MS });
+  await armVisibleProbe(page, { panelId: session.panelId, mark: endMark(session.name), focuses: false, timeoutMs: OPEN_TIMEOUT_MS, watchMs });
   // The recorder stops itself once the chat probe is done and the row marked now is on the target's
   // machine (or a grace period passed), or once a landing on another Session of that machine has held.
   // A machine that flashed and went back is neither: the recorder waits out the grace period.
@@ -190,7 +201,7 @@ async function openWithEnter(rig: Rig, session: SeededChat, direction: OpenSampl
     clearInterval(sampler);
     sample();
   }
-  const { done } = await readVisibleProbe(page);
+  const { done, marks } = await readVisibleProbe(page);
   const recorded = await page.evaluate(() => globalThis.__paneShownRows ?? { rows: [] });
   const rows = recorded.rows;
   const since = (t: number | undefined) => (t === undefined || done.input === undefined ? null : +(t - done.input).toFixed(1));
@@ -212,6 +223,9 @@ async function openWithEnter(rig: Rig, session: SeededChat, direction: OpenSampl
     rightSession,
     visible: since(done.visible),
     painted: since(done.painted),
+    seen: since(done.seen),
+    marks: marks.map((mark): [string, number] => [mark.name, since(mark.t) ?? NaN]),
+    blanks: (done.blanks ?? []).map(([from, to]): [number, number | null] => [since(from) ?? NaN, since(to ?? undefined)]),
     bytesToHost: bytes.toTarget,
     bytesToDesktop: bytes.toClient,
     windowMs: since(end),
@@ -432,7 +446,7 @@ function percentile(values: number[], p: number): number | null {
 }
 
 interface Report {
-  meta?: { commit: string; platform: string; latencyMs: number; at: string };
+  meta?: { commit: string; platform: string; latencyMs: number; mine: boolean; at: string };
   opens: OpenSample[];
   idle?: { ms: number; toHost: number; toDesktop: number; perMinute: number };
   cursor: CursorResult[];
@@ -445,17 +459,18 @@ const ms = (value: number | null | undefined) => (value === null || value === un
 const kb = (bytes: number) => `${(bytes / 1024).toFixed(0)} KB`;
 
 function markdown(): string {
-  const lines = [`### Another machine's Sessions over a ${report.meta?.latencyMs ?? LATENCY_MS} ms link (reported only)`, ''];
-  lines.push('| Enter on a row | n | machine shown p50 / p95 (ms) | landed on that Session | its chat visible p50 / p95 (ms), n | bytes over the link, p50 (window p50) |', '|---|---|---|---|---|---|');
-  for (const direction of ['there', 'back'] as const) {
+  const lines = [`### Another machine's Sessions over a ${report.meta?.latencyMs ?? LATENCY_MS} ms link${(report.meta?.mine ?? MINE) ? ', the person\'s own computer (mirrored)' : ', a computer only connected to'} (reported only)`, ''];
+  lines.push('| Enter on a row | n | machine shown p50 / p95 (ms) | landed on that Session | its chat visible p50 / p95 (ms), n | blank-and-redraw after paint | bytes over the link, p50 (window p50) |', '|---|---|---|---|---|---|---|');
+  for (const direction of ['there', 'again', 'back'] as const) {
     const rows = report.opens.filter(sample => sample.direction === direction);
     const column = (pick: (sample: OpenSample) => number | null) => rows.map(pick).filter((value): value is number => value !== null);
     const bytes = rows.map(sample => sample.bytesToHost + sample.bytesToDesktop);
     // A press on the host's own selection would land there with no restore working: kept out of the landed count.
-    const fair = direction === 'there' ? rows.filter(sample => sample.hostSelection !== sample.session) : rows;
+    const fair = direction !== 'back' ? rows.filter(sample => sample.hostSelection !== sample.session) : rows;
     const onSelection = rows.length - fair.length;
-    const label = direction === 'there' ? 'the host\'s Session (the window switches to the host)' : 'this computer\'s Session (the window switches back)';
-    lines.push(`| ${label} | ${rows.length} | **${ms(percentile(column(s => s.shown), 50))} / ${ms(percentile(column(s => s.shown), 95))}** | ${fair.filter(s => s.rightSession).length}/${fair.length}${onSelection ? ` (${onSelection} pressed the host's own selection, not counted)` : ''} | **${ms(percentile(column(s => s.visible), 50))} / ${ms(percentile(column(s => s.visible), 95))}**, ${column(s => s.visible).length} | ${bytes.length ? kb(percentile(bytes, 50) ?? 0) : '–'} (${ms(percentile(column(s => s.windowMs), 50))} ms) |`);
+    if (rows.length === 0) continue;
+    const label = { there: 'the host\'s Session, first open (the window switches to the host)', again: 'the host\'s Session, opened before', back: 'this computer\'s Session (the window switches back)' }[direction];
+    lines.push(`| ${label} | ${rows.length} | **${ms(percentile(column(s => s.shown), 50))} / ${ms(percentile(column(s => s.shown), 95))}** | ${fair.filter(s => s.rightSession).length}/${fair.length}${onSelection ? ` (${onSelection} pressed the host's own selection, not counted)` : ''} | **${ms(percentile(column(s => s.visible), 50))} / ${ms(percentile(column(s => s.visible), 95))}**, ${column(s => s.visible).length} | ${rows.filter(s => s.blanks.length > 0).length}/${rows.length} | ${bytes.length ? kb(percentile(bytes, 50) ?? 0) : '–'} (${ms(percentile(column(s => s.windowMs), 50))} ms) |`);
   }
   const wrong = report.opens.filter(sample => !sample.rightSession);
   if (wrong.length) lines.push('', `Landed elsewhere: ${wrong.map(sample => `${sample.session} → ${sample.landedOn ?? 'no Session'}`).join('; ')}. The host's own selection was ${PARKED} before each open there.`);
@@ -485,21 +500,40 @@ test.afterAll(() => {
 
 // ---------------------------------------------------------------------------
 
-test('another machine\'s Sessions over a slow link: today\'s baseline (timing reported only)', async ({ baseURL }) => {
+interface LinkedRig {
+  rig: Rig;
+  page: Page;
+  /** The host's Sessions the rig presses: all but the parked one. */
+  pressed: SeededChat[];
+  /** Enter on one of this computer's Sessions: back from the host, checked and reported. */
+  goBack: (index: number) => Promise<void>;
+}
+
+/** Starts the rig, checks its link, opens one of this computer's Sessions, then runs `measure`. */
+async function withLinkedRig(baseURL: string | undefined, measure: (linked: LinkedRig) => Promise<void>): Promise<void> {
   test.setTimeout(20 * 60_000);
   if (!existsSync(path.resolve('frontend/dist/index.html'))) {
     throw new Error('The rig serves the production renderer, and frontend/dist has none, so nothing was launched. Run `pnpm build:frontend`, then run it again.');
   }
-  const rig = await startRig(baseURL, { latencyMs: LATENCY_MS, hostChats: HOST_CHATS, desktopChats: DESKTOP_CHATS });
+  const rig = await startRig(baseURL, { latencyMs: LATENCY_MS, mine: MINE, hostChats: HOST_CHATS, desktopChats: DESKTOP_CHATS });
   // Named through windowsProgram (AGENTS.md): on Windows a bare `git` could run a git.exe from the repository.
   const git = (args: string[]) => { try { return execFileSync(windowsProgramToStart('git'), args, { encoding: 'utf8' }).trim(); } catch { return ''; } };
-  report.meta = { commit: git(['rev-parse', 'HEAD']), platform: `${process.platform}-${process.arch}`, latencyMs: LATENCY_MS, at: new Date().toISOString() };
+  report.meta = { commit: git(['rev-parse', 'HEAD']), platform: `${process.platform}-${process.arch}`, latencyMs: LATENCY_MS, mine: MINE, at: new Date().toISOString() };
   const { page } = rig.desktop;
   const pressed = rig.host.sessions.filter(session => session.name !== PARKED);
+  const goBack = async (index: number) => {
+    const back = rig.desktop.sessions[index % rig.desktop.sessions.length];
+    const returned = await openWithEnter(rig, back, 'back');
+    report.opens.push(returned);
+    expect(returned.shown, `Enter on ${back.name} switches the window back to this computer (rows on screen: ${JSON.stringify(returned.timeline)})`).not.toBeNull();
+    expect(returned.settledOnMachine, `the window stays on this computer after Enter on ${back.name} (rows on screen: ${JSON.stringify(returned.timeline)})`).toBe(true);
+  };
   try {
     await openAllMachines(page);
     // The host's Sessions arrive over the proxy, or the rig is not linked.
     for (const session of rig.host.sessions) await expect(sessionRow(page, session.name), `${session.name} is listed from ${HOST_LABEL}`).toBeVisible({ timeout: 60_000 });
+    // The person's own computer is mirrored: its rows show as the cursor passes once the mirror lists it.
+    if (MINE) for (const session of rig.host.sessions) await expect(sessionRow(page, session.name), `${session.name} shows as the cursor passes`).toHaveAttribute('data-session-cursor', session.id, { timeout: 60_000 });
     expect(rig.proxy.bytes().toClient, 'the desktop heard from the host through the proxy').toBeGreaterThan(0);
     // And by no other way: the desktop's one saved computer has only the proxy's route, even after the host's ready report.
     const routes = await page.evaluate(async () => {
@@ -508,70 +542,97 @@ test('another machine\'s Sessions over a slow link: today\'s baseline (timing re
     });
     expect(routes, 'the desktop reaches the host only through the proxy').toEqual([[`http://127.0.0.1:${rig.proxy.port}`]]);
 
-    // Arrow keys first, before any open, so the cursor sees today's sidebar alone.
-    report.cursor.push(await measureCursor(rig.desktop, 'with nothing loading'));
-
     // Start from one of this computer's Sessions, as a desktop in use does, outside the samples.
     const start = await openWithEnter(rig, rig.desktop.sessions[1], 'back');
     expect(start.visible, `${start.session} shows its last message (rows on screen: ${JSON.stringify(start.timeline)})`).not.toBeNull();
 
-    for (let index = 0; index < OPENS; index++) {
-      const there = pressed[index % pressed.length];
+    await measure({ rig, page, pressed, goBack });
+  } finally {
+    writeReport();
+    await rig.close();
+  }
+}
+
+// Three tests, each with its own rig, so CI can run them side by side (Functional Smoke, Electron remote).
+// The opens split by the length of the host's chats; together the two halves press every host Session.
+// Each test has its own line, since scripts/playwright-shard.mjs splits a suite by file:line.
+const openChats = (half: 'short' | 'long') => async ({ baseURL }: { baseURL: string | undefined }) =>
+  withLinkedRig(baseURL, async ({ rig, pressed, goBack }) => {
+    const opens = Array.from({ length: OPENS }, (_, index) => ({ index, session: pressed[index % pressed.length] }))
+      .filter(({ session }) => session.name.startsWith(`host-${half}-`));
+
+    for (const { index, session: there } of opens) {
       await parkHost(rig);
       const sample = await openWithEnter(rig, there, 'there');
       report.opens.push(sample);
       expect(sample.shown, `Enter on ${there.name} switches the window to ${HOST_LABEL} (rows on screen: ${JSON.stringify(sample.timeline)})`).not.toBeNull();
       expect(sample.settledOnMachine, `the window stays on ${HOST_LABEL} after Enter on ${there.name} (rows on screen: ${JSON.stringify(sample.timeline)})`).toBe(true);
-      const back = rig.desktop.sessions[index % rig.desktop.sessions.length];
-      const returned = await openWithEnter(rig, back, 'back');
-      report.opens.push(returned);
-      expect(returned.shown, `Enter on ${back.name} switches the window back to this computer (rows on screen: ${JSON.stringify(returned.timeline)})`).not.toBeNull();
-      expect(returned.settledOnMachine, `the window stays on this computer after Enter on ${back.name} (rows on screen: ${JSON.stringify(returned.timeline)})`).toBe(true);
+      await goBack(index);
     }
 
-    // Arrow keys again, right after an Enter on a host Session, while that switch is in flight (D-6).
-    await parkHost(rig);
-    const inFlight = pressed[pressed.length - 1];
-    report.cursor.push(await measureCursor(rig.desktop, 'while a switch to the host is in flight', async () => {
-      await sessionRow(page, inFlight.name).press('Enter');
-    }));
-    await page.waitForTimeout(3_000);
-    await dismissWelcome(page);
-    const home = await openWithEnter(rig, rig.desktop.sessions[0], 'back');
-    // The idle bytes below are labeled as the window on this computer (#1767 review F-18).
-    expect(home.settledOnMachine, `the window is back on this computer before the idle sample (rows on screen: ${JSON.stringify(home.timeline)})`).toBe(true);
+    // The same host Sessions again, each opened before (D-658 target: back to a seen Session in under 100 ms).
+    for (const { index, session: again } of opens) {
+      await parkHost(rig);
+      const sample = await openWithEnter(rig, again, 'again');
+      report.opens.push(sample);
+      expect(sample.settledOnMachine, `the window stays on ${HOST_LABEL} after Enter on ${again.name} again (rows on screen: ${JSON.stringify(sample.timeline)})`).toBe(true);
+      await goBack(index);
+    }
+  });
 
-    // Idle: the window on this computer, the host's Sessions listed.
-    rig.proxy.resetBytes();
-    await page.waitForTimeout(IDLE_MS);
-    const idle = rig.proxy.bytes();
-    report.idle = { ms: IDLE_MS, toHost: idle.toTarget, toDesktop: idle.toClient, perMinute: Math.round(((idle.toTarget + idle.toClient) / IDLE_MS) * 60_000) };
+test('another machine\'s Sessions over a slow link: opening its short chats (timing reported only)', openChats('short'));
+test('another machine\'s Sessions over a slow link: opening its long chats (timing reported only)', openChats('long'));
 
-    // Offline: the link goes quiet, as a sleeping laptop's does. The sidebar's first sign is the host's rows
-    // marked reconnecting (#1812: the "went offline" banner waits 5 minutes), timed in the page, each frame.
-    const reconnecting = `[data-testid="all-machines-sidebar"] [aria-label$=" on ${HOST_LABEL}, reconnecting"]`;
-    await expect(page.locator(reconnecting), 'the host answers before the cut').toHaveCount(0);
-    await page.evaluate(selector => {
-      globalThis.__paneOfflineAt = undefined;
-      const tick = () => {
-        if (document.querySelector(selector)) return void (globalThis.__paneOfflineAt = performance.timeOrigin + performance.now());
-        requestAnimationFrame(tick);
-      };
-      requestAnimationFrame(tick);
-    }, reconnecting);
-    const cut = Date.now();
-    rig.proxy.forceDown();
-    const lastByte = rig.proxy.lastDelivered().toClient;
-    await expect(page.locator(reconnecting).first(), 'the sidebar notices the cut link').toBeVisible({ timeout: 120_000 });
-    await page.waitForFunction(() => globalThis.__paneOfflineAt !== undefined, undefined, { timeout: 5_000 });
-    const noticed = await page.evaluate(() => globalThis.__paneOfflineAt ?? null);
-    report.offline = {
-      sinceCutMs: noticed === null ? null : Math.round(noticed - cut),
-      sinceLastByteMs: noticed === null || lastByte === null ? null : Math.round(noticed - lastByte),
-    };
-    rig.proxy.forceUp({ resume: false });
-  } finally {
-    writeReport();
-    await rig.close();
+test('another machine\'s Sessions over a slow link: arrow keys, an idle link and a cut link (timing reported only)', async ({ baseURL }) => withLinkedRig(baseURL, async ({ rig, page, pressed }) => {
+  // Every host Session is opened once first, unreported, so the arrow keys below find nothing left to load.
+  // Never the other way round: the cursor reads each host row it passes, so a later open would be a seen one (D-658).
+  for (const session of pressed) {
+    const opened = await openWithEnter(rig, session, 'there', 0);
+    expect(opened.settledOnMachine, `the window stays on ${HOST_LABEL} after Enter on ${session.name} (rows on screen: ${JSON.stringify(opened.timeline)})`).toBe(true);
   }
-});
+  const back = await openWithEnter(rig, rig.desktop.sessions[0], 'back');
+  expect(back.settledOnMachine, `the window is back on this computer before the arrow keys (rows on screen: ${JSON.stringify(back.timeline)})`).toBe(true);
+  report.cursor.push(await measureCursor(rig.desktop, 'with nothing loading'));
+
+  // Arrow keys again, right after an Enter on a host Session, while that switch is in flight (D-6).
+  await parkHost(rig);
+  const inFlight = pressed[pressed.length - 1];
+  report.cursor.push(await measureCursor(rig.desktop, 'while a switch to the host is in flight', async () => {
+    await sessionRow(page, inFlight.name).press('Enter');
+  }));
+  await page.waitForTimeout(3_000);
+  await dismissWelcome(page);
+  const home = await openWithEnter(rig, rig.desktop.sessions[0], 'back');
+  // The idle bytes below are labeled as the window on this computer (#1767 review F-18).
+  expect(home.settledOnMachine, `the window is back on this computer before the idle sample (rows on screen: ${JSON.stringify(home.timeline)})`).toBe(true);
+
+  // Idle: the window on this computer, the host's Sessions listed.
+  rig.proxy.resetBytes();
+  await page.waitForTimeout(IDLE_MS);
+  const idle = rig.proxy.bytes();
+  report.idle = { ms: IDLE_MS, toHost: idle.toTarget, toDesktop: idle.toClient, perMinute: Math.round(((idle.toTarget + idle.toClient) / IDLE_MS) * 60_000) };
+
+  // Offline: the link goes quiet, as a sleeping laptop's does. The sidebar's first sign is the host's rows
+  // marked reconnecting (#1812: the "went offline" banner waits 5 minutes), timed in the page, each frame.
+  const reconnecting = `[data-testid="all-machines-sidebar"] [aria-label$=" on ${HOST_LABEL}, reconnecting"]`;
+  await expect(page.locator(reconnecting), 'the host answers before the cut').toHaveCount(0);
+  await page.evaluate(selector => {
+    globalThis.__paneOfflineAt = undefined;
+    const tick = () => {
+      if (document.querySelector(selector)) return void (globalThis.__paneOfflineAt = performance.timeOrigin + performance.now());
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }, reconnecting);
+  const cut = Date.now();
+  rig.proxy.forceDown();
+  const lastByte = rig.proxy.lastDelivered().toClient;
+  await expect(page.locator(reconnecting).first(), 'the sidebar notices the cut link').toBeVisible({ timeout: 120_000 });
+  await page.waitForFunction(() => globalThis.__paneOfflineAt !== undefined, undefined, { timeout: 5_000 });
+  const noticed = await page.evaluate(() => globalThis.__paneOfflineAt ?? null);
+  report.offline = {
+    sinceCutMs: noticed === null ? null : Math.round(noticed - cut),
+    sinceLastByteMs: noticed === null || lastByte === null ? null : Math.round(noticed - lastByte),
+  };
+  rig.proxy.forceUp({ resume: false });
+}));

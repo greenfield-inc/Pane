@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
 import type { TodoListRow, TodoRecord, TodosSnapshot } from '@shared/types/todos';
 
-import { approvalPager } from './approvals';
 import { qnSegments, sessionApprovalOrder, sessionApprovalToOpen, sessionApprovalsLabel, sessionOpenApprovals, sessionPillShowsLabel, sessionQnTargets, sessionTodoScope, sessionWaitingApprovals } from './sessionApprovals';
 
 const japlan = { id: 'sess-japlan', name: 'Japlan', paneId: 'ws-japlan' };
@@ -219,12 +218,5 @@ describe('the Session header pill', () => {
     expect(sessionPillShowsLabel({ barWidth: 800, textScale: 1.3 })).toBe(true);
     // Before the bar is measured the pill stays compact, so the title is never pushed off for a frame.
     expect(sessionPillShowsLabel({ barWidth: null, textScale: 1 })).toBe(false);
-  });
-});
-
-describe('approvalPager in a Session', () => {
-  it('names the Session\'s list under the count', () => {
-    expect(approvalPager(['merge', 'ryokan', 'kyoto'], 'ryokan', 'waiting', 'session')).toEqual({ count: '2 of 3', list: 'in this Session', spoken: 'Approvals, 2 of 3 in this Session. Back' });
-    expect(approvalPager(['merge'], 'merge', 'waiting')).toEqual({ count: '1 of 1', list: 'waiting', spoken: 'Approvals, 1 of 1 waiting. Back' });
   });
 });

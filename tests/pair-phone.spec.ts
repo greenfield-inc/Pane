@@ -256,6 +256,51 @@ for (const theme of ['light', 'dark'] as const) {
   });
 }
 
+/** Computers that came in through Travel Laptop: one it linked, and one that a computer it linked linked in turn. */
+const BROUGHT: RemoteDaemonClientRecord[] = [
+  { id: 'computer-3', label: 'Studio Mac', createdAt: '2026-11-03T10:00:00Z', tokenHash: 'h3', kind: 'computer', computerId: 'q7s3d1', linkedBy: 'Travel Laptop', proof: 'key', through: ['p4x8n2'] },
+  { id: 'computer-4', label: 'Build Box', createdAt: '2026-11-04T10:00:00Z', tokenHash: 'h4', kind: 'computer', computerId: 'r2k9v5', linkedBy: 'Studio Mac', proof: 'key', through: ['q7s3d1', 'p4x8n2'] },
+];
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`Unlink names the computers that came in through the one unlinked, ticked, and unlinks those still ticked (${theme})`, async ({ page }) => {
+    await openRemoteAccess(page, { hostClients: [PHONE, LAPTOP, ...BROUGHT] }, theme);
+    await page.getByRole('button', { name: 'Unlink Travel Laptop' }).click();
+    await page.getByRole('menuitem', { name: /Unlink from all your computers/ }).click();
+    const choices = page.getByTestId('unlink-brought');
+    await expect(choices).toContainText('Also linked through Travel Laptop. Unlink these too:');
+    await expect(choices.getByRole('checkbox', { name: 'Studio Mac' })).toBeChecked();
+    await expect(choices.getByRole('checkbox', { name: 'Build Box' })).toBeChecked();
+    // Nothing goes until the owner confirms.
+    expect(await calls(page, 'relay:unlink-computer-everywhere')).toEqual([]);
+    await choices.getByRole('checkbox', { name: 'Build Box' }).uncheck();
+    await choices.evaluate((list) => list.scrollIntoView({ block: 'center' }));
+    await shot(page, `settings-unlink-brought-${theme}`);
+    await page.getByTestId('linked-Travel Laptop').getByRole('button', { name: 'Unlink', exact: true }).click();
+    await expect.poll(() => calls(page, 'relay:unlink-computer-everywhere')).toEqual([[{ computerId: 'p4x8n2', also: ['q7s3d1'] }]]);
+    await expect(page.getByTestId('linked-Studio Mac')).toHaveCount(0);
+    await expect(page.getByTestId('linked-Build Box')).toBeVisible();
+  });
+
+  test(`Computers lists linked computers that have not updated yet (${theme})`, async ({ page }) => {
+    await openRemoteAccess(page, { relay: { notUpdated: [{ id: 'p4x8n2', name: 'Travel Laptop' }] } }, theme);
+    await expect(page.getByRole('heading', { name: 'Not updated yet' })).toBeVisible();
+    const list = page.getByTestId('remote-not-updated');
+    await expect(list).toContainText('Travel Laptop');
+    await list.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+    await shot(page, `settings-not-updated-${theme}`);
+  });
+}
+
+test('Unlink asks nothing more when no computer came in through the one unlinked', async ({ page }) => {
+  await openRemoteAccess(page);
+  await page.getByRole('button', { name: 'Unlink Travel Laptop' }).click();
+  await page.getByRole('menuitem', { name: /Unlink from all your computers/ }).click();
+  await expect.poll(() => calls(page, 'relay:unlink-computer-everywhere')).toEqual([[{ computerId: 'p4x8n2' }]]);
+  await expect(page.getByTestId('unlink-brought')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Not updated yet' })).toHaveCount(0);
+});
+
 test('Unlinking a computer that is off says to finish on that computer', async ({ page }) => {
   await openRemoteAccess(page, { relay: { everywhere: { removed: ['devbox'], notReached: ['Travel Laptop'] } } });
   await page.getByRole('button', { name: 'Unlink Travel Laptop' }).click();

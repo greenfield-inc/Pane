@@ -6,8 +6,9 @@ const reportChoiceSchema = boundary.object({
   recommended: boundary.optional(boundary.boolean),
   short: boundary.optional(boundary.string),
   needsText: boundary.optional(boundary.boolean),
+  image: boundary.optional(boundary.string),
 });
-/** A blocked report's buttons (`--choices`, `--questions`), wherever a report is kept. */
+/** What a report carries beyond its result, wherever a report is kept: a blocked one's buttons, a done one's `--keep`. */
 export const agentReportOptionFields = {
   choices: boundary.optional(boundary.array(reportChoiceSchema)),
   questions: boundary.optional(boundary.array(boundary.object({
@@ -19,6 +20,7 @@ export const agentReportOptionFields = {
   compact: boundary.optional(boundary.object({ headline: boundary.optional(boundary.string), subhead: boundary.optional(boundary.string) })),
   /** The tab the person must act in (--act-in): its panel id, and its title when the report was made. */
   actIn: boundary.optional(boundary.object({ panel: boundary.nonEmptyString, label: boundary.nonEmptyString })),
+  keep: boundary.optional(boundary.string),
 };
 /** A `runpane report` as the journal and overviews carry it. */
 export const agentReportFields = {
@@ -62,12 +64,8 @@ const workspaceEntryKindSchema = boundary.enumeration(
   'github.unavailable',
   'github.recovered',
   'agent.report',
+  'agent.progress',
   'agent.report.missing',
-  'item.created',
-  'item.answered',
-  'session.created',
-  'session.archived',
-  'orchestrator.turn_ended',
 );
 const agentStateSchema = boundary.enumeration('blocked', 'working', 'idle', 'unknown');
 const workspacePanelSummarySchema: BoundarySchema<RunpaneWorkspacePanelSummary> = boundary.object({
@@ -77,7 +75,10 @@ const workspacePanelSummarySchema: BoundarySchema<RunpaneWorkspacePanelSummary> 
   agentState: boundary.optional(agentStateSchema),
   running: boundary.optional(boundary.boolean),
 });
-export const workspaceEntrySchema: BoundarySchema<RunpaneWorkspaceEntry> = boundary.object({
+/** The journal keeps this bit across restarts and strips it from watch output. */
+export type JournalEntry = RunpaneWorkspaceEntry & { reportedTurn?: boolean };
+
+export const workspaceEntrySchema: BoundarySchema<JournalEntry> = boundary.object({
   gen: boundary.number,
   at: boundary.string,
   kind: workspaceEntryKindSchema,
@@ -98,8 +99,8 @@ export const workspaceEntrySchema: BoundarySchema<RunpaneWorkspaceEntry> = bound
   idleCount: boundary.optional(boundary.number),
   heldInput: boundary.optional(boundary.string),
   heldInputPresent: boundary.optional(boundary.boolean),
+  reportedTurn: boundary.optional(boundary.boolean),
   screenLines: boundary.optional(boundary.array(boundary.string)),
-  itemId: boundary.optional(boundary.string),
   lastOutput: boundary.optional(boundary.string),
   lastOutputSource: boundary.optional(boundary.enumeration('transcript', 'screen')),
   expectedSince: boundary.optional(boundary.string),
@@ -115,6 +116,7 @@ export const workspaceEntrySchema: BoundarySchema<RunpaneWorkspaceEntry> = bound
   base: boundary.optional(boundary.object({ from: boundary.string, to: boundary.string })),
   checks: boundary.optional(boundary.enumeration('passed', 'failed')),
   failingChecks: boundary.optional(boundary.array(boundary.string)),
+  progress: boundary.optional(boundary.string),
   report: boundary.optional(agentReportSchema),
   panels: boundary.optional(boundary.array(workspacePanelSummarySchema)),
 });

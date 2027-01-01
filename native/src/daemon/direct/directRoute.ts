@@ -35,6 +35,12 @@ interface Route {
 /** Routes by computer id, for every client of that computer (each screen builds its own). */
 const routes = new Map<string, Route>();
 
+/** `http://127.0.0.1:<port>` while a computer's requests take its direct connection, else null. */
+export function directBase(computerId: string): string | null {
+  const route = routes.get(computerId);
+  return route?.pick.path === 'direct' && route.directPort !== null ? `http://127.0.0.1:${route.directPort}` : null;
+}
+
 /**
  * Wraps `fetch` so a relay computer's requests go to its direct connection while that path is
  * picked. The URL changes to the loopback port; TLS to the computer's name and key happens behind it.

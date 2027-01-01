@@ -31,7 +31,7 @@ interface IpcMainHandleLike {
 interface WorkspaceAccessServices {
   configManager: {
     getConfig(): Pick<AppConfig, 'remoteDaemon'>;
-    updateConfig(updates: Pick<AppConfig, 'remoteDaemon'>): Promise<object>;
+    updateConfigWith(update: (current: Pick<AppConfig, 'remoteDaemon'>) => Pick<AppConfig, 'remoteDaemon'>): Promise<object>;
   };
 }
 
@@ -49,7 +49,7 @@ const saveMachineSchema = boundary.object({
 type ConfigManager = AppServices['configManager'];
 
 /** Your Tailscale network's machines, each marked with the saved computer it is, if any. */
-export async function listTailnetMachines(
+async function listTailnetMachines(
   configManager: Pick<ConfigManager, 'getConfig'>,
   dependencies: Pick<WorkspaceAccessDependencies, 'readStatus' | 'probe'> = { readStatus: readTailscaleStatus, probe: probeWorkspace },
 ): Promise<TailnetMachineList> {
@@ -75,7 +75,9 @@ function savedComputerFor(computers: readonly RemoteComputer[], domain: string, 
   const byRoute = computers.find((computer) => computer.routes.some((route) => route.tailnetMachine && route.tailnetDomain
     && savedSecretKey(route.tailnetDomain, route.tailnetMachine) === key)
     && (!machine.machineId || !computer.machineId || computer.machineId === machine.machineId));
-  return byRoute ?? findComputer(computers, { machineId: machine.machineId, tailnetName: machine.name });
+  // A short name belongs to one tailnet. A namesake elsewhere keeps its own workers and routes.
+  return byRoute ?? findComputer(computers.filter(computer => (computer.machineId && computer.machineId === machine.machineId)
+    || !computer.routes.some(route => route.kind === 'tailscale')), { machineId: machine.machineId, tailnetName: machine.name });
 }
 
 /**
@@ -130,35 +132,47 @@ export function registerWorkspaceAccessHandlers(
   // Saves the machine's Tailscale route on its computer; the caller then activates that computer.
   ipcMain.handle('remote-daemon:save-tailnet-machine', (_event, input) => respond('save the machine', async (): Promise<RemotePaneConnectionProfile> => {
     const { name, password } = decodeBoundary(input, saveMachineSchema);
-    const located = await locateTailnetMachine(name, dependencies.readStatus);
-    const current = normalizeRemoteDaemonConfig(configManager.getConfig().remoteDaemon);
+    return saveTailnetMachine(configManager, name, dependencies.readStatus, password);
+  }));
+}
+
+/** Desktop and the local daemon save the same route and retain credentials only for that route. */
+export async function saveTailnetMachine(
+  configManager: WorkspaceAccessServices['configManager'],
+  name: string,
+  readStatus: WorkspaceAccessDependencies['readStatus'],
+  password?: string,
+): Promise<RemotePaneConnectionProfile> {
+  const located = await locateTailnetMachine(name, readStatus);
+  const routeId = `tailscale:${located.url}`;
+  let computer: RemoteComputer | undefined;
+  await configManager.updateConfigWith((latest) => {
+    const current = normalizeRemoteDaemonConfig(latest.remoteDaemon);
     // Its install id arrives on the first connect; until then a computer of the same name is this one.
     const existing = savedComputerFor(current.client.computers, located.domain, { name });
     const existingRoute = existing?.routes.find((route) => route.kind === 'tailscale');
     const route: ComputerRoute = {
-      id: `tailscale:${located.url}`,
+      id: routeId,
       kind: 'tailscale',
       source: existingRoute?.source ?? 'found',
       baseUrl: located.url,
-      token: password ?? existingRoute?.token ?? '',
+      token: password ?? (existingRoute?.id === routeId ? existingRoute.token : undefined) ?? '',
       tailnetMachine: name,
       tailnetDomain: located.domain,
     };
     const saved = existing
       ? {
           id: existing.id,
-          computers: current.client.computers.map((computer) => (computer.id === existing.id
-            ? { ...computer, routes: withRoutes(computer.routes.filter((candidate) => candidate.kind !== 'tailscale' || candidate.id === route.id), [route]) }
-            : computer)),
+          computers: current.client.computers.map((candidate) => (candidate.id === existing.id
+            ? { ...candidate, routes: withRoutes(candidate.routes.filter((other) => other.kind !== 'tailscale' || other.id === route.id), [route]) }
+            : candidate)),
         }
-      : upsertComputer(current.client.computers, { id: tailnetComputerId(located.domain, name), tailnetName: name, label: name, routes: [route] });
-    await configManager.updateConfig({
-      remoteDaemon: normalizeRemoteDaemonConfig({ ...current, client: { ...current.client, computers: saved.computers } }),
-    });
-    const computer = saved.computers.find((candidate) => candidate.id === saved.id);
-    if (!computer) throw new PaneError('ERR_COMPUTER_NOT_SAVED', `${name} was not saved.`, 'Try again from Settings › Remote Access.');
-    return routeProfile(computer, computer.routes.find((candidate) => candidate.id === route.id) ?? route);
-  }));
+      : upsertComputer(current.client.computers, { id: tailnetComputerId(located.domain, name), label: name, routes: [route] });
+    computer = saved.computers.find((candidate) => candidate.id === saved.id);
+    return { remoteDaemon: normalizeRemoteDaemonConfig({ ...current, client: { ...current.client, computers: saved.computers } }) };
+  });
+  if (!computer) throw new PaneError('ERR_COMPUTER_NOT_SAVED', `${name} was not saved.`, 'Try again from Settings › Remote Access.');
+  return routeProfile(computer, computer.routes.find((candidate) => candidate.id === routeId) ?? computer.routes[0]);
 }
 
 /** The id of a computer first saved from Tailscale: the same as before computers, so per-computer state carries over. */

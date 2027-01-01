@@ -21,7 +21,7 @@ const execFileAsync = promisify(execFile);
 /** The npm package Pane ships (pinned in package.json and main/package.json). */
 const AGENT_FARM_PACKAGE = '@greenfieldco/agent-farm';
 /** Plugins Pane installs from the bundled package into its own config root. */
-export const BUNDLED_AGENT_FARM_PLUGINS = ['greenfield'] as const;
+export const BUNDLED_AGENT_FARM_PLUGINS = ['greenfield', 'greenfield-experimental'] as const;
 /**
  * Plugins older Pane builds installed into its config root (dcouple was bundled; bigbrain is
  * older still). Each start uninstalls whichever of them is still there.
@@ -80,7 +80,8 @@ type JsonFile = { state: 'read'; value: JsonObject } | { state: 'missing' } | { 
 /** A JSON object file: missing when there is no file, unreadable when it can't be read or parsed. */
 function readJsonFile(file: string): JsonFile {
   let text: string;
-  try { text = readFileSync(file, 'utf8'); }
+  // Windows PowerShell saves UTF-8 with a byte order mark, which JSON.parse refuses.
+  try { text = readFileSync(file, 'utf8').replace(/^\uFEFF/u, ''); }
   catch (error) { return { state: decodeOptionalBoundary(error, boundary.object({ code: boundary.string }))?.code === 'ENOENT' ? 'missing' : 'unreadable' }; }
   let value: JsonObject | undefined;
   try { value = decodeOptionalBoundary(JSON.parse(text), boundary.jsonObject); }
@@ -170,9 +171,23 @@ export async function paneAgentFarmHarness(paneDir: string, ref: string, env: No
 }
 
 /**
+ * Why an Agent Farm command failed, from its stderr: the last `error:` line (Agent Farm can print more
+ * after it), else the last line. A path inside a snapshot at its end is left out: nobody should edit one.
+ */
+export function agentFarmFailure(stderr: string | undefined): string | undefined {
+  const lines = (stderr ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const line = lines.filter(item => /^error:/i.test(item)).at(-1) ?? lines.at(-1);
+  return line?.replace(/^error:\s*/i, '').replace(/: (?:[a-z]:)?[^:]*[\\/]\.agent-farm[\\/]snapshots[\\/][^:]*$/i, '').replace(/:$/, '');
+}
+
+/** agentFarmFailure of a failed run, or why it couldn't be run at all. */
+function runFailure(error: Parameters<typeof reasonOf>[0]): string {
+  return agentFarmFailure(decodeOptionalBoundary(error, boundary.object({ stderr: boundary.string }))?.stderr) ?? reasonOf(error);
+}
+
+/**
  * `agent-farm run <ref> [--snapshot <folder>] --explain` in `cwd` with Pane's own Agent Farm: resolves the
- * launch and starts nothing (T-171, D4-A). Undefined when it would start; else Agent Farm's last `error:`
- * line, or why it couldn't be run at all.
+ * launch and starts nothing (T-171, D4-A). Undefined when it would start; else why not.
  */
 export async function explainPaneAgentFarmLaunch(paneDir: string, ref: string, snapshot: string | undefined, cwd: string, env: NodeJS.ProcessEnv = process.env, run: AgentFarmRunner = runAgentFarm): Promise<string | undefined> {
   const agentFarm = paneAgentFarmProcess(paneDir, ['run', ref, ...(snapshot ? ['--snapshot', snapshot] : []), '--explain'], { env, profiles: true });
@@ -181,10 +196,14 @@ export async function explainPaneAgentFarmLaunch(paneDir: string, ref: string, s
     await run({ ...agentFarm, cwd });
     return undefined;
   } catch (error) {
-    const stderr = decodeOptionalBoundary(error, boundary.object({ stderr: boundary.string }))?.stderr ?? '';
-    const lines = stderr.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-    return lines.filter(line => /^error:/i.test(line)).at(-1)?.replace(/^error:\s*/i, '') ?? lines.at(-1) ?? reasonOf(error);
+    return runFailure(error);
   }
+}
+
+/** Why Pane's own Agent Farm rejects an installed plugin as its files are now; undefined when it passes `plugin validate`. */
+export async function panePluginProblem(paneDir: string, plugin: string, run: AgentFarmRunner = runAgentFarm): Promise<string | undefined> {
+  const bundle = bundledAgentFarm();
+  return bundle ? rejectedBy(bundle, agentFarmConfigRoot(paneDir), plugin, run) : `this Pane build does not include ${AGENT_FARM_PACKAGE}`;
 }
 
 /** The bundled Agent Farm's state after a start's install. */
@@ -480,7 +499,7 @@ export async function withoutPackChecksums(manifestFile: string): Promise<void> 
 }
 
 /**
- * Why this Agent Farm rejects a bundled plugin kept because it was edited, or undefined when it
+ * Why this Agent Farm rejects an installed plugin, or undefined when it
  * passes `plugin validate` (review F-3: an edited greenfield from Agent Farm 0.2 can name variants
  * 0.3 refuses, and then `profiles list` fails for every plugin). It checks a copy without the pack's
  * checksums, as the Profiles editor does. A copy Pane can't make counts as passing: the edit stays.
@@ -496,7 +515,11 @@ async function rejectedBy(bundle: BundledAgentFarm, configRoot: string, name: st
       return undefined;
     }
     try { await run(bundledAgentFarmProcess(bundle, ['plugin', 'validate', staging], configRoot)); }
-    catch (error) { return decodeOptionalBoundary(error, boundary.object({ stderr: boundary.string }))?.stderr.trim().split('\n').at(-1) || reasonOf(error); }
+    catch (error) {
+      // The reason names the installed files, not this copy, which is about to go (macOS prints its /private path).
+      const installed = path.join(configRoot, 'plugins', name);
+      return runFailure(error).replaceAll(await fs.realpath(staging), installed).replaceAll(staging, installed);
+    }
     return undefined;
   } finally {
     await fs.rm(path.dirname(staging), { recursive: true, force: true });

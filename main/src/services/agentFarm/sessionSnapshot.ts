@@ -56,6 +56,14 @@ export function snapshotRefused(output: string | undefined): boolean {
   return !!output && /Snapshot .+ will not fall back to the installed plugins/is.test(output);
 }
 
+/** When a snapshot folder was taken, as `18 Dec 12:10` in this computer's time; undefined when it doesn't say. */
+export async function snapshotTakenAt(folder: string): Promise<string | undefined> {
+  try {
+    const { created_at } = decodeBoundary(JSON.parse(await fs.readFile(path.join(folder, 'snapshot.json'), 'utf8')), boundary.object({ created_at: boundary.string }));
+    return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(created_at)).replace(',', '');
+  } catch { return undefined; }
+}
+
 const checksumsSchema = boundary.record(boundary.string);
 
 /** Files a file browser drops into folders, which Agent Farm neither copies into a snapshot nor checks. */
@@ -111,20 +119,59 @@ export async function unreadableSnapshots(sessionFolder: string, only?: Readonly
 
 const receiptSchema = boundary.object({ checksums: boundary.record(boundary.string) });
 
+/** The plugin folders whose files a snapshot takes even when the receipt doesn't list them (Agent Farm 0.3.5). */
+const PLUGIN_SECTIONS = ['agents', 'profiles', 'skills', 'instructions', 'references'];
+/** The largest unlisted file a snapshot takes. */
+const UNLISTED_LIMIT = 5 * 1024 * 1024;
+
 /**
- * The content hash of an installed plugin as a snapshot holds it (review r2): only the files its
- * Agent Farm receipt (`.plugins/<plugin>.json`) lists, read as they are now, so an edit in place
- * counts and a cache, virtualenv or `.DS_Store` left beside them doesn't. A listed file that is gone
- * counts as a change. Undefined when the plugin has no readable receipt in `configRoot`.
+ * The files a snapshot takes from an installed plugin, as sorted `/` paths: those its receipt lists,
+ * and those added in place to its sections, by Agent Farm 0.3.5's rules (no dot names, `node_modules`,
+ * `__pycache__`, browser metadata or files over 5 MB; a linked folder is followed once).
+ * Undefined when the plugin has no readable receipt in `configRoot`.
+ */
+async function pluginFiles(configRoot: string, plugin: string): Promise<string[] | undefined> {
+  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(plugin)) return undefined;
+  let files: Set<string>;
+  try { files = new Set(Object.keys(decodeBoundary(JSON.parse(await fs.readFile(path.join(configRoot, '.plugins', `${plugin}.json`), 'utf8')), receiptSchema).checksums)); }
+  catch { return undefined; }
+  const root = path.join(configRoot, 'plugins', plugin);
+  for (const section of PLUGIN_SECTIONS) {
+    const seen = new Set([await fs.realpath(path.join(root, section)).catch(() => '')]);
+    const visit = async (relative: string): Promise<void> => {
+      const entries = await fs.readdir(path.join(root, ...relative.split('/')), { withFileTypes: true }).catch(() => []);
+      for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
+        if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === '__pycache__' || OS_METADATA.has(entry.name)) continue;
+        const name = `${relative}/${entry.name}`;
+        if (files.has(name)) continue;
+        const full = path.join(root, ...name.split('/'));
+        const stat = entry.isDirectory() ? entry : await fs.stat(full).catch(() => undefined);
+        if (stat?.isDirectory()) {
+          if (entry.isSymbolicLink()) {
+            const real = await fs.realpath(full).catch(() => '');
+            if (seen.has(real)) continue;
+            seen.add(real);
+          }
+          await visit(name);
+        } else if (stat?.isFile() && 'size' in stat && stat.size <= UNLISTED_LIMIT) files.add(name);
+      }
+    };
+    await visit(section);
+  }
+  return [...files].sort();
+}
+
+/**
+ * The content hash of an installed plugin as a snapshot holds it (review r2): its pluginFiles, read as
+ * they are now, so an edit or a file added in place counts and a cache, virtualenv or `.DS_Store` left
+ * beside them doesn't. A listed file that is gone counts as a change. Undefined without a receipt.
  */
 export async function receiptFilesHash(configRoot: string, plugin: string): Promise<string | undefined> {
-  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(plugin)) return undefined;
-  let listed: string[];
-  try { listed = Object.keys(decodeBoundary(JSON.parse(await fs.readFile(path.join(configRoot, '.plugins', `${plugin}.json`), 'utf8')), receiptSchema).checksums).sort(); }
-  catch { return undefined; }
+  const files = await pluginFiles(configRoot, plugin);
+  if (!files) return undefined;
   const hash = createHash('sha256');
   const folder = path.join(configRoot, 'plugins', plugin);
-  for (const relative of listed) {
+  for (const relative of files) {
     const content = await fs.readFile(path.join(folder, ...relative.split('/'))).catch(() => undefined);
     hash.update(`${relative}\0`).update(content === undefined ? '\0missing' : `${content.length}\0`);
     if (content) hash.update(content);
@@ -149,17 +196,19 @@ export async function snapshotPluginHashes(folder: string): Promise<Record<strin
 }
 
 /** What of a Session record finds the snapshot a tab in its Panes gets. */
-export type SnapshotHolder = Pick<OrchestrationSessionRecord, 'id' | 'internalSessionId' | 'associations' | 'agentFarmSnapshot' | 'archived'>;
+export type SnapshotHolder = Pick<OrchestrationSessionRecord, 'id' | 'internalSessionId' | 'associations' | 'agentFarmSnapshot' | 'firstAgentFarmSnapshot' | 'archived'>;
 
 /**
  * The snapshot folder a new tab in Pane `paneId` gets (T-110, D-4): its Session's, whether the tab is
  * the Session's own (its lead, or any tab in the Session's Pane) or in a Pane the Session holds.
- * Undefined outside a Session, or for a Session without a snapshot. `folderOf` is a Session's folder.
+ * A tab opened during creation waits for the same copy as the lead.
  */
-export function sessionSnapshotForTab(sessions: readonly SnapshotHolder[], tab: { paneId: string; orchestrationSessionId?: string }, folderOf: (sessionId: string) => string): string | undefined {
+export function sessionSnapshotForTab(sessions: readonly SnapshotHolder[], tab: { paneId: string; orchestrationSessionId?: string }, folderOf: (sessionId: string) => string): { agentFarmSnapshot: string } | { pendingSnapshotSessionId: string } | undefined {
   const session = sessions.find(item => item.archived !== true && (item.id === tab.orchestrationSessionId || item.internalSessionId === tab.paneId))
     ?? sessions.find(item => item.archived !== true && item.associations.some(association => association.paneId === tab.paneId && !association.machine));
-  return session?.agentFarmSnapshot ? snapshotLocation(folderOf(session.id), session.agentFarmSnapshot) : undefined;
+  if (session?.agentFarmSnapshot) return { agentFarmSnapshot: snapshotLocation(folderOf(session.id), session.agentFarmSnapshot) };
+  if (session?.firstAgentFarmSnapshot === null) return { pendingSnapshotSessionId: session.id };
+  return undefined;
 }
 
 /**
@@ -206,7 +255,7 @@ export function terminalSnapshot(state: { agentFarmSnapshot?: string; sshHost?: 
 
 /**
  * receiptFilesHash for the plugins installed in one config root, read again only when the receipt or
- * one of the files it lists changed size or mtime (review F-4): the 10 s check stats a few hundred
+ * one of its pluginFiles came, went or changed size or mtime (review F-4): the 10 s check stats a few hundred
  * files instead of reading a few MB. An edit in place moves its file's mtime, so it still counts.
  */
 export class ReceiptHashes {
@@ -215,15 +264,12 @@ export class ReceiptHashes {
   constructor(private readonly configRoot: string) {}
 
   async hash(plugin: string): Promise<string | undefined> {
-    if (!/^[a-z0-9][a-z0-9_-]*$/i.test(plugin)) return undefined;
-    const receipt = path.join(this.configRoot, '.plugins', `${plugin}.json`);
-    let listed: string[];
-    try { listed = Object.keys(decodeBoundary(JSON.parse(await fs.readFile(receipt, 'utf8')), receiptSchema).checksums).sort(); }
-    catch { this.cached.delete(plugin); return undefined; }
+    const files = await pluginFiles(this.configRoot, plugin);
+    if (!files) { this.cached.delete(plugin); return undefined; }
     const folder = path.join(this.configRoot, 'plugins', plugin);
     const stamp = async (file: string) => fs.stat(file).then(stat => `${stat.size}:${stat.mtimeMs}`, () => 'missing');
-    const parts = [await stamp(receipt)];
-    for (const relative of listed) parts.push(`${relative}=${await stamp(path.join(folder, ...relative.split('/')))}`);
+    const parts = [await stamp(path.join(this.configRoot, '.plugins', `${plugin}.json`))];
+    for (const relative of files) parts.push(`${relative}=${await stamp(path.join(folder, ...relative.split('/')))}`);
     const signature = parts.join('\n');
     const known = this.cached.get(plugin);
     if (known?.signature === signature) return known.hash;

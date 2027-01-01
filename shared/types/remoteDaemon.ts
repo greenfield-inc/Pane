@@ -95,10 +95,22 @@ export interface RemoteDaemonClientRecord {
   computerId?: string;
   /** Shown as "Linked by <name>": the phone whose scan linked this computer, or the computer that handed this phone its token. */
   linkedBy?: string;
-  /** A phone token handed out by a linked computer: that computer's relay id, so unlinking it revokes the token. */
+  /** A phone token handed out by a linked computer, and glasses paired with that token: that computer's relay id, so unlinking it revokes them. */
   grantedBy?: string;
-  /** Linked computers only: the client id of the phone whose scan minted this link, so removing that phone revokes it. */
+  /**
+   * The client id of the device that made this record, so removing that device revokes it: for a linked computer, the
+   * phone or computer that linked it; for glasses, the one whose code paired them, or `GLASSES_PAIRED_BY_OWNER`.
+   * Absent on glasses: added by another of your computers, or paired before Pane saved it.
+   */
   mintedBy?: string;
+  /** Linked computers only. "key": the computer asked for this token itself, signed with its key. Absent: the token may have passed through another device. */
+  proof?: 'key';
+  /**
+   * The computers this access came through, nearest first: for a phone, the computers that handed it its token
+   * here, each on the next one's word; for a computer, the device that brought it in and that device's own. A phone
+   * goes when any of them is unlinked, and Unlink offers to unlink the computers that came through it.
+   */
+  through?: string[];
 }
 
 export interface RemotePaneConnectionProfile {
@@ -118,6 +130,8 @@ export interface RemotePaneConnectionProfile {
   tailnetDomain?: string;
   /** A computer reached through a relay (QR pairing): its id and key fingerprint. */
   relay?: RemoteRelayProfile;
+  /** The phone's pairing choice. Existing profiles share keys by default. */
+  isPersonal?: boolean;
 }
 
 export interface RemoteRelayProfile {
@@ -381,6 +395,12 @@ export interface RemotePwaAffordances {
   os?: 'macOS' | 'Windows' | 'Linux';
   /** Opening a paused Pane or tab resumes it (Settings). Older hosts omit this: opening starts nothing. */
   resumePausedOnOpen?: boolean;
+  /** Profiles pinned in the Profiles tab (`plugin/profile`), first in New Session. Older hosts omit this, as does a host answering glasses or a read-only device. */
+  pinnedProfiles?: string[];
+  /** New Sessions start pinned unless the person says otherwise (Settings). Omitted as `pinnedProfiles` is. */
+  defaultSessionPinned?: boolean;
+  /** Present, and true, only when a phone may show this Mac's screen (Settings › Advanced, off by default). */
+  remoteScreen?: true;
 }
 
 export interface RemotePaneConnectionState {
@@ -494,7 +514,7 @@ export interface RemoteInvokeRequest {
   requestId?: string;
   /**
    * The Pane and tab whose agent sent it, as runpane reads them from its environment. Used only
-   * to refuse (Autopilot answering, D-66), never to grant; Pane's own clients leave it out.
+   * to refuse (closing another tab's approval), never to grant; Pane's own clients leave it out.
    */
   caller?: { paneId?: string; panelId?: string };
 }
@@ -636,6 +656,8 @@ const remoteClientRecordSchema: BoundarySchema<RemoteDaemonClientRecord> = bound
   linkedBy: boundary.optional(boundary.nonEmptyString),
   grantedBy: boundary.optional(boundary.nonEmptyString),
   mintedBy: boundary.optional(boundary.nonEmptyString),
+  proof: boundary.optional(boundary.literal('key')),
+  through: boundary.optional(boundary.array(boundary.nonEmptyString)),
 });
 const remoteTunnelSchema: BoundarySchema<NonNullable<PaneRemoteConnectionImportPayload['tunnel']>> = boundary.object({
   kind: boundary.enumeration('ssh', 'tailscale', 'manual'),
@@ -653,6 +675,7 @@ const remoteProfileFieldsSchema: BoundarySchema<RemotePaneConnectionProfile> = b
   tunnel: boundary.optional(remoteTunnelSchema),
   tailnetMachine: boundary.optional(boundary.nonEmptyString),
   tailnetDomain: boundary.optional(boundary.nonEmptyString),
+  isPersonal: boundary.optional(boundary.boolean),
   relay: boundary.optional(boundary.object({
     computerId: boundary.nonEmptyString,
     fingerprint: boundary.nonEmptyString,
@@ -757,10 +780,6 @@ export function normalizePaneRemoteConnectionImportPayload(
   return payload;
 }
 
-/**
- * Names the host whose runtime is active: a saved remote profile id, or null for
- * this computer. Per-host state keys off this on both sides of the IPC boundary.
- */
 const activeRemoteHostHintSchema = boundary.object({
   client: boundary.optional(boundary.object({
     mode: boundary.optional(boundary.string),
@@ -768,8 +787,27 @@ const activeRemoteHostHintSchema = boundary.object({
   })),
 });
 
+/**
+ * Each config's answer. The sidebar's rows ask for it on every render and store change, tens of
+ * thousands of times per Pane switch, and a config is replaced when it changes, never edited in place.
+ */
+const activeRemoteHostIds = new WeakMap<object, string | null>();
+
+/**
+ * Names the host whose runtime is active: a saved remote profile id, or null for
+ * this computer. Per-host state keys off this on both sides of the IPC boundary.
+ */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- This boundary normalizes external data with its named schema before use.
 export function getActiveRemoteHostId(value: unknown): string | null {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- Only an object can be a WeakMap key; the schemas below check what it holds.
+  if (typeof value !== 'object' || value === null) return null;
+  let id = activeRemoteHostIds.get(value);
+  if (id === undefined) activeRemoteHostIds.set(value, id = readActiveRemoteHostId(value));
+  return id;
+}
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- This boundary normalizes external data with its named schema before use.
+function readActiveRemoteHostId(value: unknown): string | null {
   // Fast path: local mode or missing activeProfileId always resolves to null without decoding host/push records.
   const hint = decodeOptionalBoundary(value, activeRemoteHostHintSchema);
   if (!hint?.client || hint.client.mode !== 'remote' || !hint.client.activeProfileId) {

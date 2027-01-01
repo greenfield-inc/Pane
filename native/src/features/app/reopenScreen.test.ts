@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { closedAny, forgetScreen, rememberScreen, screenCount, screenUnderSheet, takeScreensToReopen, topScreen } from './reopenScreen';
+import { closedAny, forgetScreen, nearestIs, openOverScreens, overlayOnTop, rememberScreen, screenCount, screenUnderSheet, takeScreensToReopen, topScreen } from './reopenScreen';
 
 // The root state the navigation container reports: Expo Router's root route holds the stack.
 const root = (...routes: { name: string; key?: string; params?: Record<string, string> }[]) => ({
@@ -32,12 +32,12 @@ describe('reopening the screens a restart closed', () => {
     ]);
   });
 
-  it('reopens an approval and an Autopilot screen by their own paths', () => {
+  it('reopens an approval and a folder screen by their own paths', () => {
     rememberScreen('host-a', root(home, { name: 'approval/[notifyId]', params: { notifyId: 'n1', paneId: 'p1' } }));
     expect(takeScreensToReopen('host-a', paneExists)).toEqual([{ pathname: '/approval/[notifyId]', params: { notifyId: 'n1', paneId: 'p1' } }]);
 
-    rememberScreen('host-a', root(home, { name: 'autopilot/index' }));
-    expect(takeScreensToReopen('host-a', paneExists)).toEqual([{ pathname: '/autopilot', params: {} }]);
+    rememberScreen('host-a', root(home, { name: 'panes/index' }));
+    expect(takeScreensToReopen('host-a', paneExists)).toEqual([{ pathname: '/panes', params: {} }]);
   });
 
   it('reopens the sheet that was open, over its screen', () => {
@@ -82,7 +82,7 @@ describe('reopening the screens a restart closed', () => {
   });
 
   it('stops at a Pane that is gone: the screens under it reopen, it and what was over it do not', () => {
-    rememberScreen('host-a', root(home, { name: 'panes/[section]', params: { section: 'sessions' } }, pane, { name: 'pane/[paneId]/notify', params: { paneId: 'p1', notifyId: 'n1' } }));
+    rememberScreen('host-a', root(home, { name: 'panes/[section]', params: { section: 'sessions' } }, pane, { name: 'pane/[paneId]/permission', params: { paneId: 'p1' } }));
 
     expect(takeScreensToReopen('host-a', paneId => paneId !== 'p1')).toEqual([{ pathname: '/panes/[section]', params: { section: 'sessions' } }]);
   });
@@ -114,7 +114,7 @@ describe('telling whether a screen closed', () => {
 
   it('is true when Back closes the top screen or a sheet over it', () => {
     expect(closedAny(root({ ...home, key: 'h' }, keyed('a')), root({ ...home, key: 'h' }))).toBe(true);
-    expect(closedAny(root({ ...home, key: 'h' }, keyed('a'), { name: 'pane/[paneId]/notify', key: 's' }), root({ ...home, key: 'h' }, keyed('a')))).toBe(true);
+    expect(closedAny(root({ ...home, key: 'h' }, keyed('a'), { name: 'pane/[paneId]/permission', key: 's' }), root({ ...home, key: 'h' }, keyed('a')))).toBe(true);
   });
 
   it('is true when Home replaces the open screen with another', () => {
@@ -128,7 +128,9 @@ describe('telling whether a screen closed', () => {
 
 describe('the screen a sheet is open over', () => {
   it('is the top screen under a sheet, which steps back behind it', () => {
-    expect(screenUnderSheet(root({ ...home, key: 'h' }, { name: 'new', key: 'n' }))).toBe('h');
+    expect(screenUnderSheet(root({ ...home, key: 'h' }, { name: 'menu', key: 'n' }))).toBe('h');
+    // New covers the screen: nothing shows behind it to step back.
+    expect(screenUnderSheet(root({ ...home, key: 'h' }, { name: 'new', key: 'n' }))).toBeNull();
     expect(screenUnderSheet(root({ ...home, key: 'h' }, { ...pane, key: 'p' }, { name: 'pane/[paneId]/new-panel', key: 's' }))).toBe('p');
   });
 
@@ -136,5 +138,49 @@ describe('the screen a sheet is open over', () => {
     expect(screenUnderSheet(root({ ...home, key: 'h' }, { ...pane, key: 'p' }))).toBeNull();
     expect(screenUnderSheet(root({ ...home, key: 'h' }, { name: 'scan', key: 's' }))).toBeNull();
     expect(screenUnderSheet(undefined)).toBeNull();
+  });
+});
+
+describe('a sheet or modal on top of the stack', () => {
+  it('is New Session or a menu over a screen, and nothing over a plain screen', () => {
+    expect(overlayOnTop(root(home, pane, { name: 'new' }))).toBe(true);
+    expect(overlayOnTop(root(home, pane, { name: 'menu' }))).toBe(true);
+    expect(overlayOnTop(root(home, pane))).toBe(false);
+    expect(overlayOnTop(undefined)).toBe(false);
+  });
+});
+
+describe('an alert tapped while screens are open', () => {
+  const link = { name: 'open' };
+  const session = { name: 'session/[sessionId]', params: { sessionId: 's1' } };
+  const alertFor = (sessionId: string) => ({ pathname: '/session/[sessionId]', params: { sessionId, panelId: 'chat' } });
+
+  it('opens over them, so Back returns to them', () => {
+    expect(openOverScreens(root(home, session, link), alertFor('s2'))).toBe('over');
+    expect(openOverScreens(root(home, link), alertFor('s2'))).toBe('over');
+  });
+
+  it('goes back to the one it is about when that is open, so a chat never shows twice', () => {
+    expect(openOverScreens(root(home, pane, session, link), alertFor('s1'))).toBe('there');
+    expect(openOverScreens(root(home, session, pane, link), alertFor('s1'))).toBe('there');
+    // Under another Session the router can't go back to it.
+    expect(openOverScreens(root(home, session, { ...session, params: { sessionId: 's2' } }, link), alertFor('s1'))).toBeNull();
+  });
+
+  it('starts from Home with a sheet or an alert still opening over them, with many screens, and in an app a link has just started', () => {
+    for (const sheet of ['new', 'share', 'snooze', 'open']) expect(openOverScreens(root(home, session, { name: sheet }, link), alertFor('s2')), sheet).toBeNull();
+    expect(openOverScreens(root(home, pane, session, pane, session, link), alertFor('s2'))).toBeNull();
+    expect(openOverScreens(root(link), alertFor('s2'))).toBeNull();
+  });
+});
+
+describe('going to a Session from a screen over others', () => {
+  const session = { name: 'session/[sessionId]', params: { sessionId: 's1' } };
+  const to = (sessionId: string) => ({ pathname: '/session/[sessionId]', params: { sessionId, panelId: 'chat' } });
+
+  it('tells whether the nearest one open is it, another, or none', () => {
+    expect(nearestIs(root(home, session, { name: 'viewer' }), to('s1'))).toBe(true);
+    expect(nearestIs(root(home, session, { name: 'viewer' }), to('s2'))).toBe(false);
+    expect(nearestIs(root(home, { name: 'viewer' }), to('s1'))).toBeUndefined();
   });
 });

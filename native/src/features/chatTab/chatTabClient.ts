@@ -32,6 +32,7 @@ export function chatTabClient(client: RemoteDaemonClient): ChatTabClient {
     restart: panelId => invokeChannel(client, 'chat-tab:restart', [panelId]),
     signIn: panelId => invokeChannel(client, 'chat-tab:sign-in', [panelId]),
     conversations: async panelId => decodeChatConversations(await invokeChannel(client, 'chat-tab:conversations', [panelId])),
+    editMessage: (panelId, generation, messageId, text) => invokeChannel(client, 'chat-tab:edit-message', [panelId, generation, messageId, text]),
     resume: (panelId, sessionId) => invokeChannel(client, 'chat-tab:resume', [panelId, sessionId]),
     dismissBanner: panelId => invokeChannel(client, 'chat-tab:dismiss-banner', [panelId]),
     files: async (panelId, query) => decodeChatFiles(await invokeChannel(client, 'chat-tab:files', [panelId, query])),
@@ -53,6 +54,14 @@ export function chatTabClient(client: RemoteDaemonClient): ChatTabClient {
       callback(view);
     }),
     // A reconnect (including a return from the background) reloads the newest window, then applies new events.
-    onReconnect: callback => client.onStatus(state => { if (state.status === 'connected') callback(); }),
+    // Only on the change to connected: each heartbeat reports it again.
+    onReconnect: callback => {
+      let previous = client.getState().status;
+      return client.onStatus(({ status }) => {
+        const returned = status === 'connected' && previous !== 'connected';
+        previous = status;
+        if (returned) callback();
+      });
+    },
   };
 }

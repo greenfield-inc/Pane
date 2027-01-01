@@ -1,8 +1,9 @@
 import { rollupAgentState, toAgentDisplayStatus } from '../../../shared/utils/agentStatus';
 import { moveWithinOwnPlaces } from '../../../shared/utils/sessionOrder';
+import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 import type { AgentDisplayStatus, AgentState, PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
 import type { NotifySharedState } from '../../../shared/types/notify';
-import type { OrchestrationSessionSummary, SessionActivity } from '../../../shared/types/orchestrationSession';
+import type { OrchestrationAssociation, OrchestrationSessionSummary, SessionActivity } from '../../../shared/types/orchestrationSession';
 import type { PanePermissionRequest } from '../../../shared/types/permissions';
 import type { Project } from '../types/project';
 import type { Session } from '../types/session';
@@ -11,6 +12,7 @@ import type { MachineOs } from './machineList';
 /** Who a row belongs to: a machine's id (`local` or a saved profile id), name, OS, colour slot and letters. */
 export interface MachineRef {
   id: string;
+  installId?: string;
   name: string;
   os: MachineOs | null;
   slot: number;
@@ -97,8 +99,8 @@ export interface AllMachinesSession {
   activity: SessionActivity['state'];
   /** Panes with a tab working, by the same machine's rule. */
   workingPanes: number;
-  /** Its Panes on the same machine. */
-  panes: AllMachinesPane[];
+  /** A remote member can be known only to its Session host, with no row on this computer. */
+  members: Array<{ association: OrchestrationAssociation; row?: AllMachinesPane }>;
 }
 
 interface AllMachinesProject {
@@ -149,8 +151,6 @@ export interface AllMachinesArrangement {
 }
 
 const EMPTY_ARRANGEMENT: AllMachinesArrangement = { sessions: null, panes: {} };
-const NO_HIDDEN_SESSIONS: ReadonlySet<string> = new Set();
-
 /**
  * Rows in the saved order, pinned first. With no saved order they keep the order given (each
  * machine's own). A row the saved order does not name is new: it goes first, newest first.
@@ -180,20 +180,19 @@ function statusesBySession(statuses: PanelAgentStatusEvent[]): Map<string, Agent
 /**
  * Today's Sessions and Projects tree, filled from every machine, in the order this computer
  * arranged it. Rows are keyed by machine and id; a repository open on several machines is one
- * project with each machine's Panes.
+ * project with each machine's Panes. A Session an older computer still marks with a to-do's number
+ * (`todoNumber`) is listed like any other, and so are its Panes.
  */
-/**
- * `hiddenSessions` names Sessions kept out of All machines as `<machine id>:<Session id>`: a to-do's
- * own Session (D-409). Its Panes stay out too, except one with a card waiting on you.
- */
-export function buildAllMachinesTree(views: readonly MachineView[], arrangement: AllMachinesArrangement = EMPTY_ARRANGEMENT, hiddenSessions: ReadonlySet<string> = NO_HIDDEN_SESSIONS): AllMachinesTree {
+export function buildAllMachinesTree(views: readonly MachineView[], arrangement: AllMachinesArrangement = EMPTY_ARRANGEMENT): AllMachinesTree {
   const sessions: AllMachinesSession[] = [];
   const projects = new Map<string, AllMachinesProject>();
-  const panes: AllMachinesPane[] = [];
+  const paneByKey = new Map<string, AllMachinesPane>();
+  const byInstall = new Map<string, string>();
   const repositoryKey = projectKeys(views);
 
   for (const { machine, snapshot, offline, outage: lasting } of views) {
     if (!snapshot) continue;
+    if (machine.installId) byInstall.set(machine.installId, machine.id);
     const outage = offline ? lasting?.phase ?? 'offline' : null;
     const states = statusesBySession(snapshot.statuses);
     const statusOf = (id: string) => toAgentDisplayStatus(rollupAgentState(states.get(id) ?? []), false);
@@ -205,10 +204,6 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
       if (item.source.session) waitingSessions.add(item.source.session.id);
     }
     const permissions = [...snapshot.permissions].sort((a, b) => a.timestamp - b.timestamp);
-    const paneById = new Map<string, AllMachinesPane>();
-    const hiddenPanes = new Set(snapshot.sessions
-      .filter(session => session.todoNumber != null || hiddenSessions.has(`${machine.id}:${session.id}`))
-      .flatMap(session => session.associations.map(association => association.paneId)));
 
     for (const project of snapshot.projects) {
       const key = repositoryKey(project);
@@ -233,30 +228,39 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
           waiting: waitingPanes.has(pane.id) || permission !== null,
           permission,
         };
-        paneById.set(pane.id, row);
-        if (hiddenPanes.has(pane.id) && !row.waiting) continue;
+        paneByKey.set(row.key, row);
         merged.panes.push(row);
-        panes.push(row);
       }
     }
 
     const activity = new Map(snapshot.activity.map(item => [item.sessionId, item]));
     for (const session of snapshot.sessions) {
-      // A to-do's own Session (its record says so, or its machine's to-dos list it) lives under To-dos (D-409, T-7).
-      if (session.archived || session.todoNumber != null || hiddenSessions.has(`${machine.id}:${session.id}`)) continue;
+      if (session.archived) continue;
       const live = offline ? undefined : activity.get(session.id);
-      const members = session.associations.flatMap(association => paneById.get(association.paneId) ?? []);
       sessions.push({
         key: `${machine.id}:${session.id}`,
         machine,
         offline,
         outage,
         session,
-        waiting: waitingSessions.has(session.id) || members.some(row => row.waiting),
+        waiting: waitingSessions.has(session.id),
         activity: live?.state ?? 'idle',
         workingPanes: live?.workingPanes ?? 0,
-        panes: members,
+        members: [],
       });
+    }
+  }
+
+  // A saved profile id only identifies a computer on the Session host.
+  for (const row of sessions) {
+    for (const association of row.session.associations) {
+      const { machine, paneId } = association;
+      const host = machine && row.machine.id !== LOCAL_MACHINE_ID
+        ? machine.installId && byInstall.get(machine.installId)
+        : machine?.id ?? row.machine.id;
+      const member = host ? paneByKey.get(`${host}:${paneId}`) : undefined;
+      if (member || machine) row.members.push({ association, row: member });
+      if (member?.waiting) row.waiting = true;
     }
   }
 
@@ -266,7 +270,7 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
   return {
     sessions: arrange(sessions, arrangement.sessions, row => row.key, row => row.session.createdAt, row => Boolean(row.session.isPinned)),
     projects: [...projects.values()],
-    panes,
+    panes: [...paneByKey.values()],
   };
 }
 

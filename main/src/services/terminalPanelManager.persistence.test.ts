@@ -18,11 +18,13 @@ import { PowerSaveManager } from './powerSaveManager';
 import { databaseService } from './database';
 import { panelManager as panelManagerMock } from '../test/setup';
 import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
-import { MAX_RESTORE_PAYLOAD_SIZE, TerminalPanelManager } from './terminalPanelManager';
+import { SessionManager } from './sessionManager';
+import { MAX_RESTORE_PAYLOAD_SIZE, TerminalPanelManager, terminalPanelManager } from './terminalPanelManager';
 import { OrchestrationSessionStore } from './orchestrationSessionStore';
 import { getAppDirectory } from '../utils/appDirectory';
 import { sessionWorkspacePath } from './sessionWorkspace';
-import { windowsPathToWSLMount } from '../utils/wslUtils';
+import * as wslUtils from '../utils/wslUtils';
+import { commandExecutor } from '../utils/commandExecutor';
 import * as shellPathUtils from '../utils/shellPath';
 import { ShellDetector } from '../utils/shellDetector';
 import * as openCodeLaunch from './agents/opencodeLaunch';
@@ -186,6 +188,8 @@ describe('terminal panel persistence', () => {
     vi.spyOn(processTree, 'isProcessAlive').mockReturnValue(false);
     // Launch resolution checks Claude transcripts on disk; keep the developer's ~/.claude out of it.
     vi.spyOn(claudeTranscripts, 'canReadClaudeTranscripts').mockReturnValue(false);
+    // One shell on every machine: Git Bash, a Windows default, gets its command lines with a space in front.
+    vi.spyOn(ShellDetector, 'getDefaultShell').mockReturnValue({ path: 'sh', name: 'sh', args: [] });
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-terminal-persistence-'));
     ptyHost = new FakePtyHost();
     events = [];
@@ -230,17 +234,102 @@ describe('terminal panel persistence', () => {
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
-  async function startTerminal(panel: ToolPanel, visible = true): Promise<{ manager: TerminalPanelManager; handle: FakePtyHandle }> {
+  async function startTerminal(panel: ToolPanel, visible = true, cwd = tempDir): Promise<{ manager: TerminalPanelManager; handle: FakePtyHandle }> {
     const manager = new TerminalPanelManager(inProcessEmulatorHost);
     managers.push(manager);
     panelManagerMock.getPanel.mockReturnValue(panel);
     if (!databaseService.getPanel(panel.id)) {
       databaseService.createPanel({ id: panel.id, sessionId: panel.sessionId, type: 'terminal', title: panel.title, state: panel.state });
     }
-    await manager.initializeTerminal(panel, tempDir);
+    await manager.initializeTerminal(panel, cwd);
     if (visible) manager.setVisibility(panel.id, true);
     return { manager, handle: ptyHost.latest() };
   }
+
+  function addProjectFolders(panel: ToolPanel, folders: Array<{ path: string; editable: boolean }>, managed = true) {
+    const worktree = path.join(tempDir, 'repo', 'feature');
+    fs.mkdirSync(worktree, { recursive: true });
+    const project = databaseService.createProject(panel.id, managed ? path.dirname(worktree) : worktree);
+    databaseService.updateProject(project.id, { extra_directories: folders });
+    panel.sessionId = panel.id + '-session';
+    databaseService.createSession({ id: panel.sessionId, name: panel.id, initial_prompt: '', worktree_name: 'feature',
+      worktree_path: worktree, is_main_repo: !managed, project_id: project.id, tool_type: 'none' });
+    return worktree;
+  }
+
+  function terminalOutput() {
+    return events.filter(event => event.channel === 'terminal:output')
+      .map(event => decodeBoundary(event.args[0], outputEventSchema).output).join('');
+  }
+
+  it('gives staged agents project folders, notices and flags without duplicating Session access', async () => {
+    const sessionFolder = path.join(tempDir, 'Session');
+    const library = path.join(tempDir, 'library');
+    const missing = path.join(tempDir, 'missing');
+    fs.mkdirSync(sessionFolder);
+    fs.mkdirSync(library);
+    const panel = makePanel('project-folders');
+    const cwd = addProjectFolders(panel, [
+      { path: sessionFolder, editable: true }, { path: library, editable: false }, { path: missing, editable: false },
+    ]);
+    panel.state.customState = { launchCommand: 'claude', agentType: 'claude', sessionFolder };
+    const { manager, handle } = await startTerminal(panel, true, cwd);
+    expect(JSON.parse(ptyHost.spawnOptions[0].env.PANE_EXTRA_DIRECTORIES)).toEqual([{ path: library, editable: false }]);
+    handle.emit('$ ');
+    await expect.poll(terminalOutput).toContain(missing);
+    await manager.stageInitialCommand(panel.id, 'claude');
+    expect(claudePrompts.withClaudePromptHooks).toHaveBeenCalledWith(panel.id, expect.stringContaining('--session-id'), expect.anything(), expect.anything(),
+      expect.objectContaining({ permissions: expect.objectContaining({ additionalDirectories: [library] }) }));
+  });
+
+  it.each([
+    { launcher: 'native OpenCode', notice: 'only share paths' },
+    { launcher: 'a wrapper', notice: 'launcher controls folder access' },
+  ])('exports project folders as JSON and warns about path-only access for $launcher', async ({ launcher, notice }) => {
+    const panel = launcher === 'native OpenCode'
+      ? makeOpenCodePanel('opencode-project-folders')
+      : makeOpenCodePanel('wrapped-project-folders', { initialCommand: 'custom-launcher', launchMode: 'wrapped' });
+    const library = path.join(tempDir, 'library');
+    fs.mkdirSync(library);
+    const cwd = addProjectFolders(panel, [{ path: library, editable: false }]);
+    const { handle } = await startTerminal(panel, true, cwd);
+    handle.emit('$ ');
+    await expect.poll(terminalOutput).toContain(notice);
+    expect(JSON.parse(ptyHost.spawnOptions[0].env.PANE_EXTRA_DIRECTORIES)).toEqual([{ path: library, editable: false }]);
+  });
+
+  it.each([true, false])('keeps read-only access across aliases and skips worktree overlaps (editable first = %s)', async editableFirst => {
+    const panel = makePanel('overlap-' + editableFirst);
+    panel.state.customState = { launchCommand: 'claude', agentType: 'claude' };
+    const parent = path.join(tempDir, 'repo');
+    const child = path.join(parent, 'feature', 'child');
+    const library = path.join(tempDir, 'library');
+    const alias = path.join(tempDir, 'alias');
+    fs.mkdirSync(child, { recursive: true });
+    fs.mkdirSync(library);
+    fs.symlinkSync(library, alias, 'junction');
+    const editable = { path: alias, editable: true };
+    const reference = { path: library, editable: false };
+    const cwd = addProjectFolders(panel, [
+      { path: parent, editable: false }, { path: child, editable: false },
+      ...(editableFirst ? [editable, reference] : [reference, editable]),
+    ], false);
+    const { handle } = await startTerminal(panel, true, cwd);
+    expect(JSON.parse(ptyHost.spawnOptions[0].env.PANE_EXTRA_DIRECTORIES)).toEqual([reference]);
+    handle.emit('$ ');
+    await expect.poll(terminalOutput).toContain(alias);
+    expect(terminalOutput()).toContain('"' + child + '"');
+    expect(terminalOutput()).toContain('"' + parent + '"');
+  });
+
+  it('starts a plain shell where the person had typed an agent before Pane restarted', async () => {
+    const panel = makePanel('typed-agent');
+    panel.state.customState = { cwd: tempDir, agentType: 'claude', agentDetection: 'screen', isCliPanel: true, launchMode: 'wrapped', agentSessionId: 'conversation-1' };
+    await startTerminal(panel);
+    expect(panel.state.customState).toMatchObject({ agentType: undefined, agentDetection: undefined, isCliPanel: undefined, agentSessionId: undefined });
+    // SAFETY: the test wrote this terminal panel's state above.
+    expect(databaseService.getPanel(panel.id)?.state.customState as TerminalPanelState).not.toHaveProperty('agentType');
+  });
 
   it('does not spawn a panel closed during PATH warmup', async () => {
     const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
@@ -467,6 +556,157 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
       expect(saved?.agentLaunch).toBe('my-launcher run');
       expect(await startedOnBundledConpty('wrapper-tab-restarted', { ...saved, agentDetection: 'process' })).toBe(true);
     });
+  });
+
+  describe('command lines Pane types at a prompt after a resize', () => {
+    const REAL_GIT_BASH = path.join(process.env.PROGRAMFILES ?? 'C:\\Program Files', 'Git', 'bin', 'bash.exe');
+
+    function useShell(platform: NodeJS.Platform, shellPath: string, name: string): void {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+      vi.spyOn(ShellDetector, 'getDefaultShell').mockReturnValue({ path: shellPath, name, args: [] });
+    }
+
+    /** Real Git Bash loses the first byte it reads after a resize, however long it waits. Returns what it read. */
+    function losesByteAfterResize(handle: FakePtyHandle): () => string {
+      let read = '';
+      let resized = false;
+      vi.spyOn(handle, 'resize').mockImplementation(async () => { resized = true; });
+      vi.spyOn(handle, 'write').mockImplementation(async data => {
+        read += resized ? data.slice(1) : data;
+        resized = false;
+      });
+      return () => read;
+    }
+
+    async function initialize(panel: ToolPanel, cwd: string, wslContext?: wslUtils.WSLContext): Promise<TerminalPanelManager> {
+      databaseService.createPanel({ id: panel.id, sessionId: panel.sessionId, type: 'terminal', title: panel.title, state: panel.state });
+      panelManagerMock.getPanel.mockReturnValue(panel);
+      const manager = new TerminalPanelManager(inProcessEmulatorHost);
+      managers.push(manager);
+      await manager.initializeTerminal(panel, cwd, wslContext);
+      return manager;
+    }
+
+    async function startAtPrompt(id: string, customState: TerminalPanelState) {
+      const panel = makePanel(id);
+      panel.state.customState = customState;
+      const { manager, handle } = await startTerminal(panel);
+      const read = losesByteAfterResize(handle);
+      handle.emit('$ ');
+      await manager.resizeTerminal(panel.id, 100, 40);
+      return { panel, manager, handle, read };
+    }
+
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => { vi.clearAllTimers(); });
+
+    it('launches and relaunches the whole command in Git Bash', async () => {
+      useShell('win32', 'bash.exe', 'gitbash');
+      const { panel, manager, handle, read } = await startAtPrompt('git-bash-launch', { initialCommand: 'npm run dev' });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(read().trimStart()).toBe('npm run dev\r');
+
+      handle.emit('$ ');
+      await manager.resizeTerminal(panel.id, 120, 30);
+      await manager.relaunchInShell(panel.id);
+      expect(read().split('\r').map(line => line.trimStart())).toEqual(['npm run dev', 'npm run dev', '']);
+    });
+
+    it('stages the whole command in Git Bash', async () => {
+      useShell('win32', 'bash.exe', 'gitbash');
+      const { panel, manager, read } = await startAtPrompt('git-bash-stage', {});
+      await vi.advanceTimersByTimeAsync(500);
+      await manager.stageInitialCommand(panel.id, 'npm run dev');
+      expect(read().trimStart()).toBe('npm run dev');
+    });
+
+    it('types a plain tab\'s whole starting command in Git Bash', async () => {
+      useShell('win32', 'bash.exe', 'gitbash');
+      const { read } = await startAtPrompt('git-bash-initial-input', { initialInput: 'git status' });
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(read().trimStart()).toBe('git status\r');
+    });
+
+    it('types the whole resume line for a program\'s saved record in Git Bash', async () => {
+      useShell('win32', 'bash.exe', 'gitbash');
+      const { read } = await startAtPrompt('git-bash-program-resume', {
+        programResume: { argv: ['claude', '--resume', 'abc'], pid: 7, time: 1, user: os.userInfo().username },
+      });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(read().trimStart()).toMatch(/^sh .*pane-resume\.sh.*\r$/);
+    });
+
+    it('leaves what a person types in Git Bash as it is', async () => {
+      useShell('win32', 'bash.exe', 'gitbash');
+      const panel = makePanel('git-bash-typed');
+      const { manager, handle } = await startTerminal(panel);
+      manager.writeToTerminal(panel.id, 'l');
+      handle.emit('$ ');
+      await vi.advanceTimersByTimeAsync(500);
+      manager.writeToTerminal(panel.id, 's\r');
+      expect(handle.written).toEqual(['l', 's\r']);
+    });
+
+    it.each<[string, NodeJS.Platform, string, string]>([
+      ['PowerShell', 'win32', 'powershell.exe', 'PS C:\\> '],
+      ['PowerShell 7', 'win32', 'pwsh.exe', 'PS C:\\> '],
+      ['cmd', 'win32', 'cmd.exe', 'C:\\>'],
+      ['bash on macOS', 'darwin', '/bin/bash', '$ '],
+      ['bash on Linux', 'linux', '/bin/bash', '$ '],
+    ])('sends %s the exact command', async (_name, platform, shellPath, prompt) => {
+      useShell(platform, shellPath, path.basename(shellPath, '.exe'));
+      const panel = makePanel(`exact-${platform}-${path.basename(shellPath)}`);
+      panel.state.customState = { initialCommand: 'npm run dev' };
+      const { manager, handle } = await startTerminal(panel);
+      handle.emit(prompt);
+      await vi.advanceTimersByTimeAsync(500);
+      await manager.relaunchInShell(panel.id);
+      await manager.stageInitialCommand(panel.id, 'npm run dev');
+      expect(handle.written).toEqual(['npm run dev\r', 'npm run dev\r', 'npm run dev']);
+    });
+
+    it('sends WSL the exact command', async () => {
+      useShell('win32', 'bash.exe', 'gitbash');
+      vi.spyOn(wslUtils, 'listWSLDistributions').mockResolvedValue(['Ubuntu']);
+      const panel = makePanel('exact-wsl');
+      panel.state.customState = { initialCommand: 'npm run dev' };
+      const manager = await initialize(panel, '/home/me', { enabled: true, distribution: 'Ubuntu', linuxPath: '/home/me' });
+      const handle = ptyHost.latest();
+      handle.emit('$ ');
+      await vi.advanceTimersByTimeAsync(500);
+      await manager.relaunchInShell(panel.id);
+      expect(handle.written).toEqual(['npm run dev\r', 'npm run dev\r']);
+    });
+
+    // A tab Pane starts an agent in runs on the bundled ConPTY, any other Git Bash tab on the one built into Windows.
+    it.runIf(process.platform === 'win32' && fs.existsSync(REAL_GIT_BASH)).each<[string, TerminalPanelState]>([
+      ['a plain tab', {}],
+      ['an agent tab', { agentType: 'agy', agentDetection: 'declared', launchMode: 'wrapped' }],
+    ])('runs every launch and relaunch whole in real Git Bash, in %s', async (name, tab) => {
+      vi.useRealTimers();
+      vi.spyOn(configManager, 'getUsePtyHost').mockReturnValue(false);
+      vi.spyOn(ShellDetector, 'getDefaultShell').mockReturnValue({ path: REAL_GIT_BASH, name: 'gitbash', args: ['--noprofile', '--norc', '-i'] });
+      const panel = makePanel(`real-git-bash-${name}`);
+      // The typed line shows `$((`, so only its output reads `ran-1.`.
+      panel.state.customState = { ...tab, initialCommand: 'echo ran-$((++pane_runs)).' };
+      // Not in tempDir: Windows can't delete a folder a shell is still leaving.
+      const manager = await initialize(panel, os.tmpdir());
+      // Windows may draw the space after the prompt's `$` as a cursor move.
+      const promptAfter = (text: string) => vi.waitFor(() => {
+        const output = manager.getTerminalSnapshot(panel.id)?.scrollbackBuffer ?? '';
+        expect(output).toContain(text);
+        expect(output.slice(output.indexOf(text) + text.length)).toMatch(/\$(?: |.\[1C)/);
+      }, { timeout: 15_000, interval: 10 });
+
+      await promptAfter('');
+      await manager.resizeTerminal(panel.id, 100, 40);
+      await promptAfter('ran-1.');
+      for (let run = 2; run <= 20; run += 1) {
+        await (run % 2 ? manager.resizeTerminal(panel.id, 94, 50) : manager.resizeTerminal(panel.id, 80, 30));
+        await manager.relaunchInShell(panel.id);
+        await promptAfter(`ran-${run}.`);
+      }
+    }, 45_000);
   });
 
   it.each([
@@ -1238,24 +1478,107 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
     }
   });
 
-  it('launches and respawns a saved WSL Session inside its distro with Linux cwd and role environment', async () => {
+  function saveWslSession(panel: ToolPanel, agent: 'codex' | 'claude') {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
-    const spawn = vi.spyOn(ptyHost, 'spawn');
-    const panel = makePanel('wsl-session-panel');
-    panel.state.customState = { orchestrationSessionId: 'wsl-session' };
+    vi.spyOn(wslUtils, 'listWSLDistributions').mockResolvedValue(['Ubuntu']);
     const store = new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json'));
     store.write({ version: 1, sessions: [{
-      id: 'wsl-session', name: 'WSL Session', runtime: 'wsl', wslDistribution: 'Ubuntu', agent: 'codex',
-      internalSessionId: panel.sessionId, panelIds: { codex: panel.id, claude: 'claude', cursor: 'cursor', opencode: 'opencode' },
+      id: agent === 'claude' ? reportedClaude.orchestrationSessionId : 'wsl-session', name: 'WSL Session', runtime: 'wsl', wslDistribution: 'Ubuntu', agent,
+      internalSessionId: panel.sessionId, panelIds: { codex: 'codex', claude: 'claude', cursor: 'cursor', opencode: 'opencode', [agent]: panel.id },
       goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
       associations: [], activity: [], revision: 1, createdAt: '2026-10-01', updatedAt: '2026-10-01',
     }] });
+    return store;
+  }
+
+  const reportedClaude = {
+    orchestrationSessionId: '__orchestration_session_745030ac-4d77-41b4-b454-cdc2a9bf9597__', agentType: 'claude',
+    customResume: { mode: 'reported', initialTemplate: '{command}', resumeTemplate: '{command} --resume {sessionId}' },
+  } as const;
+
+  it.each([
+    { initialCommand: 'claude', transcript: 'found' },
+    { initialCommand: 'claude --permission-mode auto', transcript: 'unknown' },
+    { initialCommand: 'claude', transcript: 'missing' },
+  ])('restarts a WSL Session on its saved ID with transcript $transcript', async ({ initialCommand, transcript }) => {
+    vi.useFakeTimers();
+    const panel = makePanel('wsl-session-claude');
+    panel.state.customState = { ...reportedClaude, initialCommand };
+    const store = saveWslSession(panel, 'claude');
+    const lookup = vi.spyOn(commandExecutor, 'execFileAsync').mockRejectedValue(new Error('WSL unavailable'));
+    try {
+      const { manager, handle } = await startTerminal(panel);
+      handle.emit('$ ');
+      await vi.advanceTimersByTimeAsync(500);
+      const saved = databaseService.getPanel(panel.id)!;
+      const id = saved.state.customState?.agentSessionId;
+      expect(id).toBe('745030ac-4d77-41b4-b454-cdc2a9bf9597');
+      expect(handle.written.join('')).toContain(`${initialCommand} --session-id ${id} --settings `);
+      expect(handle.written.join('')).toContain('panels conversation --hook');
+      expect(lookup).not.toHaveBeenCalled();
+      await manager.destroyTerminal(panel.id);
+      if (transcript !== 'unknown') {
+        const rows = transcript === 'found' ? `2.0 ${id}.jsonl\0` : '';
+        lookup.mockResolvedValue({ stdout: `Welcome\n\0pane\0${rows}`, stderr: '', exitCode: 0 });
+      }
+      const restarted = await startTerminal(saved);
+      restarted.handle.emit('$ ');
+      await vi.advanceTimersByTimeAsync(500);
+      const selector = transcript === 'missing' ? `--session-id ${id}` : `--resume "${id}"`;
+      expect(restarted.handle.written.join('')).toContain(`${initialCommand} ${selector} --settings `);
+    } finally {
+      store.write({ version: 1, sessions: [] });
+    }
+  });
+
+  it('recovers the newest available conversation for an older WSL Session and explains how to change it', async () => {
+    vi.useFakeTimers();
+    const panel = makePanel('legacy-wsl-claude');
+    panel.state.customState = { ...reportedClaude, initialCommand: 'claude', customResumeStarted: true };
+    const store = saveWslSession(panel, 'claude');
+    const busy = '11111111-1111-4111-8111-111111111111';
+    const free = '22222222-2222-4222-8222-222222222222';
+    databaseService.createPanel({
+      id: 'other-claude', sessionId: panel.sessionId, type: 'terminal', title: 'Claude',
+      state: { isActive: false, customState: { agentType: 'claude', agentSessionId: busy } },
+    });
+    const lookup = vi.spyOn(commandExecutor, 'execFileAsync').mockResolvedValue({
+      stdout: ['Welcome\n', 'pane', '4.0 invalid.jsonl', `3.0 ${busy}.jsonl`, `2.0 ${free}.jsonl`, '1.0 33333333-3333-4333-8333-333333333333.jsonl'].join('\0'),
+      stderr: '', exitCode: 0,
+    });
+    try {
+      const { manager, handle } = await startTerminal(panel);
+      handle.emit('$ ');
+      await vi.advanceTimersByTimeAsync(500);
+      expect(handle.written.join('')).toContain(`claude --resume "${free}" --settings `);
+      expect(databaseService.getPanel(panel.id)?.state.customState?.agentSessionId).toBe(free);
+      expect(events).toContainEqual(expect.objectContaining({
+        channel: 'terminal:output', args: [expect.objectContaining({ output: expect.stringContaining('Opened the most recent conversation here · Pick another with /resume') })],
+      }));
+      const picked = '33333333-3333-4333-8333-333333333333';
+      await manager.recordConversationReport(panel.id, picked, 'resume');
+      await manager.destroyTerminal(panel.id);
+      lookup.mockResolvedValue({ stdout: ['', 'pane', `1.0 ${picked}.jsonl`].join('\0'), stderr: '', exitCode: 0 });
+      const restarted = await startTerminal(databaseService.getPanel(panel.id)!);
+      restarted.handle.emit('$ ');
+      await vi.advanceTimersByTimeAsync(500);
+      expect(restarted.handle.written.join('')).toContain(`claude --resume "${picked}"`);
+    } finally {
+      store.write({ version: 1, sessions: [] });
+    }
+  });
+
+  it('launches and respawns a saved WSL Session inside its distro with Linux cwd and role environment', async () => {
+    const spawn = vi.spyOn(ptyHost, 'spawn');
+    const panel = makePanel('wsl-session-panel');
+    panel.state.customState = { orchestrationSessionId: 'wsl-session' };
+    const store = saveWslSession(panel, 'codex');
     try {
       const { manager } = await startTerminal(panel);
       const first = spawn.mock.calls[0][0];
-      expect(first.shell).toBe('wsl.exe');
+      expect(first.shell).toMatch(/^[a-z]:\\.*\\System32\\wsl\.exe$/i);
       expect(first.args.slice(0, 3)).toEqual(['-d', 'Ubuntu', '--exec']);
-      expect(first.args.at(-1)).toContain(windowsPathToWSLMount(sessionWorkspacePath('wsl-session')));
+      expect(first.args.at(-1)).toContain(wslUtils.windowsPathToWSLMount(sessionWorkspacePath('wsl-session')));
       expect(first.env.PANE_ORCHESTRATION_SESSION_ID).toBe('wsl-session');
       expect(first.env.WSLENV).toContain('GIT_CEILING_DIRECTORIES');
       expect(first.env.GIT_CEILING_DIRECTORIES).not.toMatch(/^[A-Z]:/i);
@@ -1340,11 +1663,32 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
       const { handle } = await startTerminal(panel);
       handle.emit('$ ');
       await vi.advanceTimersByTimeAsync(500);
-      const launch = handle.written.find(line => line.startsWith('codex --yolo'));
+      // The built-in Pane Chat is a Session, so its Codex reads the whole AGENTS.md.
+      const command = 'codex -c project_doc_max_bytes=2147483647 --yolo';
+      const launch = handle.written.find(line => line.startsWith(command));
       expect(launch).toBeDefined();
       if (delivered) expect(launch).toContain(PANE_CHAT_MIGRATE_OFFER_OPENING);
-      else expect(launch).toBe(['codex --yolo', ''].join(String.fromCharCode(13)));
+      else expect(launch).toBe([command, ''].join(String.fromCharCode(13)));
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('warns on the first launch of a Session tab whose custom Codex wrapper will cut the instructions', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      fs.writeFileSync(path.join(tempDir, 'AGENTS.md'), 'x'.repeat(40_000));
+      const panel = makePanel('session-codex-wrapper');
+      panel.state.customState = { agentType: 'codex', initialCommand: './my-codex-wrapper' };
+      databaseService.createPanel({ id: panel.id, sessionId: panel.sessionId, type: 'terminal', title: panel.title, state: panel.state });
+      panel.sessionId = '__orchestration_session_1___terminal__';
+      const { handle } = await startTerminal(panel);
+      handle.emit('$ ');
+      await vi.advanceTimersByTimeAsync(500);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/AGENTS\.md is 40000 bytes.*only the first 32768/));
+    } finally {
+      warn.mockRestore();
       vi.useRealTimers();
     }
   });
@@ -1369,6 +1713,26 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
       vi.clearAllTimers();
       vi.useRealTimers();
     }
+  });
+
+  it('Resume after a restart reopens a Claude tab on its own conversation', async () => {
+    vi.useFakeTimers();
+    databaseService.createSession({ id: 'interrupted', name: 'interrupted', initial_prompt: '', worktree_name: 'interrupted', worktree_path: tempDir, project_id: null, tool_type: 'none' });
+    databaseService.updateSession('interrupted', { status: 'interrupted' });
+    databaseService.createPanel({
+      id: 'interrupted-claude', sessionId: 'interrupted', type: 'terminal', title: 'Claude',
+      state: { isActive: false, customState: { agentType: 'claude', initialCommand: 'claude', agentSessionId: '22222222-2222-4222-8222-222222222222', hasClaudeSessionId: true, wasInterrupted: true } },
+    });
+    panelManagerMock.getPanel.mockImplementation((panelId: string) => databaseService.getPanel(panelId));
+    const manager = new TerminalPanelManager(inProcessEmulatorHost);
+    managers.push(manager);
+    vi.spyOn(terminalPanelManager, 'initializeTerminal').mockImplementation((panel, cwd) => manager.initializeTerminal(panel, cwd));
+
+    expect(await new SessionManager(databaseService).resumeInterruptedSessions(['interrupted'])).toEqual({ failedSessionIds: [] });
+    const shell = ptyHost.latest();
+    shell.emit('$ ');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(shell.written).toContain('claude --resume "22222222-2222-4222-8222-222222222222"\r');
   });
 
   describe('a panel held by an update', () => {

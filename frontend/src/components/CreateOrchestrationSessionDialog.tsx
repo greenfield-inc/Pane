@@ -3,10 +3,11 @@ import { Pin } from 'lucide-react';
 import type { CustomCommandResume } from '../../../shared/types/customCommandResume';
 import type { OrchestrationSessionCreateInput } from '../../../shared/types/orchestrationSession';
 import { DEFAULT_PANE_CHAT_AGENT, PANE_CHAT_AGENT_LABELS, PANE_ONE_TIME_PROMPT_OPENING, type PaneChatAgent } from '../../../shared/types/paneChat';
-import { DEFAULT_SESSION_PROFILE } from '../../../shared/types/sessionProfile';
+import { DEFAULT_SESSION_PROFILE, type SessionInstructionMode } from '../../../shared/types/sessionProfile';
 import { CONFIGURED_AGENT_IDS } from '../../../shared/agents';
 import type { ProjectEnvironment } from '../../../shared/types/panels';
 import type { AppConfig } from '../../../shared/types/config';
+import { defaultLaunch } from '../../../shared/newSession/sessionResume';
 import { useConfigStore } from '../stores/configStore';
 import { visibleAgentPresets } from '../utils/agentPresets';
 import { cn } from '../utils/cn';
@@ -36,19 +37,6 @@ function supportedSessionAgent(preferred?: PaneChatAgent, environment?: ProjectE
   return options[0]?.id ?? DEFAULT_PANE_CHAT_AGENT;
 }
 
-/** A command OpenCode Sessions accept: `opencode` itself, after optional `NAME=value` or `env` prefixes. */
-const DIRECT_OPENCODE_COMMAND = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:env\s+(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*)?(?:\S*[\\/])?opencode(?:\.exe)?(?:\s|$)/i;
-
-/**
- * The app's default launch settings as offered for `agent`. OpenCode Sessions refuse wrappers and
- * custom resume, so those defaults are left out for OpenCode rather than offered and then refused.
- */
-export function defaultLaunch(config: AppConfig | null, agent: PaneChatAgent): Pick<SessionCreationForm, 'launchCommand' | 'customResume'> {
-  const launchCommand = config?.defaultSessionCommand ?? '';
-  if (agent !== 'opencode') return { launchCommand, customResume: config?.defaultSessionResume ?? null };
-  return { launchCommand: !launchCommand.trim() || DIRECT_OPENCODE_COMMAND.test(launchCommand.trim()) ? launchCommand : '', customResume: null };
-}
-
 /** The name is left out when the person did not type one. */
 export type SessionCreateRequest = Omit<OrchestrationSessionCreateInput, 'name'> & { name?: string };
 
@@ -74,6 +62,7 @@ interface SessionCreationForm {
   launchCommand: string;
   customResume: CustomCommandResume | null;
   profile: string;
+  instructionMode: SessionInstructionMode;
   startPinned: boolean;
   error: string | null;
 }
@@ -90,6 +79,7 @@ function initialSessionCreationForm(config: AppConfig | null, environment?: Proj
     goal: '',
     ...defaultLaunch(config, agent),
     profile: config?.defaultSessionProfile ?? DEFAULT_SESSION_PROFILE,
+    instructionMode: config?.defaultSessionInstructionMode ?? 'standard',
     startPinned: config?.defaultSessionPinned ?? false,
     error: null,
   };
@@ -119,11 +109,12 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
     }).catch(() => undefined);
     return () => { cancelled = true; };
   }, [isOpen, readRuntimes]);
-  const [{ agent, name, goal, launchCommand, customResume, profile, startPinned, error }, dispatch] = useReducer(sessionCreationReducer, null, config => initialSessionCreationForm(config, environment));
+  const [{ agent, name, goal, launchCommand, customResume, profile, instructionMode, startPinned, error }, dispatch] = useReducer(sessionCreationReducer, null, config => initialSessionCreationForm(config, environment));
   const goalInput = useRef<HTMLTextAreaElement>(null);
   const setGoal = (text: string) => dispatch({ type: 'update', values: { goal: text } });
   const composer = useComposerMenu({ draft: goal, input: goalInput, setText: setGoal, sessions: isOpen, hostId: machineId });
-  const userEditedLaunch = useRef(false);
+  /** Launch fields the person edited, by agent: an agent's edit comes back when it is picked again (#2023). */
+  const editedLaunch = useRef(new Map<PaneChatAgent, Pick<SessionCreationForm, 'launchCommand' | 'customResume'>>());
   const [isSubmitting, setIsSubmitting] = useState(false);
   const config = useConfigStore(state => state.config);
   const fetchConfig = useConfigStore(state => state.fetchConfig);
@@ -141,7 +132,7 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
   useEffect(() => {
     if (!isOpen) return;
     userSelectedAgent.current = false;
-    userEditedLaunch.current = false;
+    editedLaunch.current.clear();
     userToggledPinned.current = false;
     const savedConfig = useConfigStore.getState().config;
     dispatch({ type: 'reset', config: savedConfig, environment });
@@ -149,21 +140,28 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
       void fetchConfig().then(nextConfig => {
         if (!userSelectedAgent.current) dispatch({ type: 'update', values: { agent: supportedSessionAgent(nextConfig.defaultOrchestratorAgent, environment) } });
         if (!userToggledPinned.current) dispatch({ type: 'update', values: { startPinned: nextConfig.defaultSessionPinned ?? false } });
-        if (!userEditedLaunch.current) {
+        if (editedLaunch.current.size === 0) {
           dispatch({ type: 'update', values: {
             ...defaultLaunch(nextConfig, supportedSessionAgent(nextConfig.defaultOrchestratorAgent, environment)),
             profile: nextConfig.defaultSessionProfile ?? DEFAULT_SESSION_PROFILE,
+            instructionMode: nextConfig.defaultSessionInstructionMode ?? 'standard',
           } });
         }
       }).catch(() => undefined);
     }
   }, [fetchConfig, isOpen, environment]);
 
-  // Until the person edits the launch fields, they show the app defaults that suit the chosen agent.
+  // Until the person edits the launch fields for the chosen agent, they show that agent's own defaults.
   useEffect(() => {
-    if (!isOpen || userEditedLaunch.current) return;
-    dispatch({ type: 'update', values: defaultLaunch(config, agent) });
+    if (!isOpen) return;
+    dispatch({ type: 'update', values: editedLaunch.current.get(agent) ?? defaultLaunch(config, agent) });
   }, [isOpen, agent, config]);
+
+  /** A launch-field edit belongs to the agent it was made for, and stays with that agent. */
+  const editLaunch = (values: Partial<Pick<SessionCreationForm, 'launchCommand' | 'customResume'>>) => {
+    editedLaunch.current.set(agent, { launchCommand, customResume, ...editedLaunch.current.get(agent), ...values });
+    dispatch({ type: 'update', values: values });
+  };
 
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -174,9 +172,8 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
     try {
       const defaults: Partial<AppConfig> = {};
       if (config?.defaultOrchestratorAgent !== agent) defaults.defaultOrchestratorAgent = agent;
-      // Launch fields the person left alone are the defaults (filtered for OpenCode), not new ones.
-      if (userEditedLaunch.current && (config?.defaultSessionCommand ?? '') !== launchCommand) defaults.defaultSessionCommand = launchCommand;
-      if (userEditedLaunch.current && JSON.stringify(config?.defaultSessionResume ?? null) !== JSON.stringify(customResume)) defaults.defaultSessionResume = customResume;
+      // A launch command or resume typed here is for this Session alone (#2023): saved defaults
+      // change only in Settings › AI & Agents › Session defaults.
       const prompt = composer.prompt(goal).trim();
       const hasMentions = prompt !== goal.trim();
       await onCreate({
@@ -186,6 +183,7 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
         ...(hasMentions && (customResume ? { context: prompt } : { openingPrompt: `${PANE_ONE_TIME_PROMPT_OPENING} when this Session was created. The user entered:\n\n${prompt}` })),
         launchCommand,
         profile,
+        instructionMode,
         customResume,
         runtime: wslDistribution ? 'wsl' : undefined,
         wslDistribution: wslDistribution || undefined,
@@ -289,12 +287,13 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
             <summary className="cursor-default text-sm font-medium text-text-secondary transition-colors hover:text-text-primary">Launch command and behavior</summary>
             <SessionLaunchFields
               resume={customResume}
-              onResumeChange={value => { userEditedLaunch.current = true; dispatch({ type: 'update', values: { customResume: value } }); }}
+              onResumeChange={value => editLaunch({ customResume: value })}
               command={launchCommand}
               profile={profile}
+              instructionMode={instructionMode}
               customCommands={config?.customCommands}
-              onCommandChange={value => { userEditedLaunch.current = true; dispatch({ type: 'update', values: { launchCommand: value } }); }}
-              onProfileChange={value => { userEditedLaunch.current = true; dispatch({ type: 'update', values: { profile: value } }); }}
+              onCommandChange={value => editLaunch({ launchCommand: value })}
+              onProfileChange={values => { editLaunch({}); dispatch({ type: 'update', values }); }}
             />
           </details>
           {error && <p role="alert" className="text-sm text-status-error">{error}</p>}

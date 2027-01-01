@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { isPinned, pinnedFirst, splitPinned, toggledPins } from './profilePins';
+import { pinnedFirst } from '../../../../shared/profilePins';
+import { isPinned, splitPinned, toggledPins } from './profilePins';
 
 describe('profile pins', () => {
   it('adds a pin at the end and removes it again, ignoring a variant', () => {

@@ -2,7 +2,7 @@
 
 A Session is a chat with a lead agent that runs your other agents. Each Session
 opens one chat, and its sidebar row can expand to show associated Panes. The
-**Overview** tab beside the chat keeps the Session name, associated Panes, and
+**Overview** in the right sidebar keeps the Session name, associated Panes, and
 recent activity together while the chat remains the focused work surface. A tab
 shares its parent Pane's worktree.
 
@@ -35,8 +35,8 @@ terminal agent tab in it (see
 
 ### Sessions run through Agent Farm
 
-With Profiles on (Settings › Advanced › Experimental, `sessionProfilesEnabled`; off
-by default), a new chat Session runs its agent through Pane's own Agent Farm (see
+With Profiles on (Settings › Advanced › Experimental, `sessionProfilesEnabled`; on
+unless you turned it off), a new chat Session runs its agent through Pane's own Agent Farm (see
 [CHAT_TABS.md](CHAT_TABS.md#a-sessions-agent-farm-profile)). The record saves which
 profile in `agentProfile`, `{ ref, hash }`: the ref is `pane/claude` or
 `pane/codex` when the Session has no profile (the agent on its own, which adds
@@ -45,17 +45,28 @@ nothing of Agent Farm's), the launch command's profile for `agent-farm run
 (for example `greenfield/orchestrator`, which then picks the agent; a named variant must exist, and Pane asks its Agent Farm which agent a non-default variant runs, refusing an `agent` that disagrees before it saves anything). A new launch command keeps a named profile; a new agent moves the Session to that agent's plain profile. `hash` is the
 content hash of the profile's plugin when the Session took it. The profile's
 instructions go into the Session folder as `PROFILE.md` and a section of its
-`AGENTS.md`, rewritten at every start, naming the profile by Agent Farm's title
+`AGENTS.md`, above Pane's own section (a Session from an older Pane gets it moved
+there at its next start), rewritten at every start, naming the profile by Agent Farm's title
 and its ref (`Orchestrator (greenfield/orchestrator)`) and telling the agent to
-start linked agents with the exact command its Launch links list; a `PROFILE.md`
+start linked agents with the command its Launch links give (one whole command per
+link, or one command for all with `NAME` to replace, depending on the Agent Farm
+version); a `PROFILE.md`
 Pane didn't write (it marks its own on the first line) is left alone, and the
-`AGENTS.md` section alone carries the profile. Sessions created before this, Sessions that
+`AGENTS.md` section alone carries the profile. Codex reads that file whole: on its own
+it stops after 32 KiB, so Pane starts every Codex in a Session's folder with
+`project_doc_max_bytes` raised to 2,147,483,647 bytes. That replaces the value in Codex's `config.toml`, lower
+or higher; a value in the tab's own command or the chat's `CODEX_CONFIG` wins. This makes
+Codex run without its shared background server. When Pane can't raise it and the file
+is longer, Pane logs a warning. Sessions created before this, Sessions that
 keep a terminal, and Cursor, OpenCode and Pi Sessions have no `agentProfile` and
 start their agent directly, as before; so does a new Session when Pane's own
 plugin isn't installed yet. Changing a Session's agent or launch command keeps it
 on Agent Farm. `chat-tab:profiles` lists the profiles a Session can start with on a
 computer (another machine reads it through `machines:read`); Pane's plain profiles
-are marked `hidden`.
+are marked `hidden`. A paired phone's New Session reads the profiles' pictures with
+`profiles:photos` (`plugin/profile` to an SVG data URL, at most 64 KB a picture), and the
+pinned profiles and the Start pinned default from `remote:pwa-affordances`
+(`pinnedProfiles`, `defaultSessionPinned`). Read only devices and glasses get none of these.
 
 With Profiles off, new Sessions start as on main: no new Session gets an
 `agentProfile`, `runpane sessions create` refuses one (`SESSION_PROFILE_UNSUPPORTED`),
@@ -76,19 +87,23 @@ comes back when you leave. **Esc** (on the page or in the sidebar), **Close** or
 going anywhere from the sidebar, Home included, leaves it; opened from a
 maximized sidebar, it gives the main area back. While it is open, the covered
 view's tab, Pane and terminal shortcuts (such as **⌘W**) do nothing; the
-sidebar's and the app's keep working. A create keeps the page until it is done,
-and one you leave meanwhile finishes without moving you. Opened from Approvals,
+sidebar's and the app's keep working. A Session's create keeps the page until it
+is done, and a Pane is set up after the page closes. Either opens when it is
+ready if you are still where you left it; go anywhere else meanwhile, New
+included, and it waits in the sidebar without moving you. What Pane moves by
+itself (a Session or Pane archived elsewhere, a list still loading) leaves the
+page, its draft and its project as they are. Opened from Approvals,
 it leaves Approvals for the view and Session it was opened from, as going
-anywhere else does, and covers the whole main area. The page has a large composer (the
-message and its images, the message growing with its text from about three lines
-to 60% of the window before it scrolls) with the attach **+** at its bottom left
-and a round send arrow at its bottom right; one quiet agent or profile chip
-above it, showing the current choice (plain Claude by default), whose list
-always starts with plain Claude and Codex, in view; Run on as a quiet chip
-below it, with the model and More options at the right; and the three most
-recent Sessions under it, each of which opens on a click. The model shows only
-for plain Claude or Codex: a profile decides its own model (its default
-variant). The page asks, in order:
+anywhere else does, and covers the whole main area.
+
+The agent or profile appears above the message. The list starts with plain
+Claude and Codex. The message grows from about three lines to 60% of the
+window before it scrolls. Use **+** for **Upload images** or **Pin on start**.
+The latter changes the same **Start pinned** setting as **More options**.
+For plain Claude and Codex, the default model appears beside the send arrow.
+Hover over it for guidance on the launch command. A profile chooses its own
+model. **Run on** and **More options** sit below the message, followed by the
+three most recent Sessions. Click a Session to open it.
 
 1. **To** (required): one type-ahead of Claude and Codex on their own, this
    machine's Agent Farm profiles (`profiles list --json`, by their titles), then
@@ -98,7 +113,8 @@ variant). The page asks, in order:
    starts on the last choice made here.
 2. **Message** (optional): the agent's first message, sent once as a one-time
    opening prompt. PNG, JPEG, WebP and GIF images up to 5 MB (a chat's limit)
-   can be attached (the button, paste or drop) when the Session will open in a
+   can be attached by **+ → Upload images**, **⌘U** (**Ctrl+U** on Windows
+   and Linux) in the message, paste or drop when the Session will open in a
    chat on this computer: Chat tabs on, an agent with a chat, its own launch, and
    not WSL. They go to its chat with the message; if that send fails, the message
    and images wait unsent in the chat's composer. **Return** or the send
@@ -128,7 +144,6 @@ dialogs' settings: for a Session, an optional **Name** (left empty, the
 Session is named from its first message), what it's for, Start pinned, Run agent in (the Run on machine's WSL distributions), and the
 launch command and behavior; for a Pane, Start pinned, Use worktree and the
 number of Panes. Sending is only on the main screen: **Back** returns there.
-The page shows no hotkey hints.
 With Profiles on, a Session is renamed by double-clicking its name in the
 window title bar (macOS, and Windows or Linux with the title bar overlay) or
 with **Rename Session…** in its sidebar row's right-click menu.
@@ -160,6 +175,42 @@ the agent to finish its current reply, then restart its chat tab on the new laun
 with the new profile's photo; replies on either side keep the photo of the profile
 that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
 
+**All machines** has both items too, by right-click or the row's **⋯** button, for
+this computer's Sessions, whichever machine the window shows, and for Sessions on your
+other computers. There the list is that computer's profiles, the change runs on it, and
+the sheet before a new conversation names the computer and the provider that gets the
+transcript. A window switched to that computer offers the same. The Session's computer
+decides who may (`SESSION_PROFILE_LOCAL_ONLY` otherwise), from how the request reached it:
+- your Tailscale login, while **This is my computer** is turned off for no saved computer.
+  The login doesn't say which computer is calling, so with one off it proves nothing; or
+- the token of a linked computer you marked: **This is my computer** is turned on for it
+  there. The mark covers the link it had then (`RemoteComputer.mineLink`: the client record
+  and its relay id). A link you haven't answered for, such as one made again, isn't covered:
+  Settings shows it as Not confirmed, with one click to confirm it and one to turn it off.
+  One another device made never is, so link the two directly.
+
+A linked computer calling with both needs a saved relay route here, and then either one.
+A Tailscale mark alone doesn't count: it says whose the computer is, not who holds the
+link's token. So while any computer is off, your other devices need their own mark to
+change profiles. Off lasts until you turn it on, remove that computer here, or undo
+the link that brought it (**Not you? Unlink**). If its link ends any other way, such as
+when it leaves, another computer unlinks it, or you remove the phone that linked it, it
+stays listed, off and not linked.
+
+Everyone else is refused: teammates, Read only devices, paired phones and connection
+codes (their token doesn't say whose device holds it), glasses, a browser, and a request
+that names an agent's tab. The Session's computer says yes or no when a computer connects
+(`MachineState.profileChanges`) and decides again on every request; on no, or from an older
+Pane, which says nothing, both items are disabled with the reason and nothing is sent. The
+answer is from the last connection, so after marking a computer restart Pane on it. A
+Read only computer's Sessions have no menu.
+
+Two limits. The host checks what a request states, not that a person saw the sheet: a
+program that holds your computer's token or Tailscale login and calls the API itself,
+naming no tab, looks the same as a click. And this guards the menu's commands only: a
+device with full access can already run commands on the computer
+([QR_PAIRING.md](QR_PAIRING.md)), so it doesn't contain one.
+
 - Between Claude profiles the switch happens at once and the conversation goes on
   (ACP `session/load` re-reads the Session folder's instructions, the profile's
   skills and its subagents); an Undo toast switches back. Reload always keeps the
@@ -177,8 +228,8 @@ that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
 - The menu sends what the person saw: the Session's agent and profile, and whether
   the switch keeps the conversation. The host refuses a switch when either changed
   since (`SESSION_PROFILE_CHANGED`), so a stale menu asks again. Undo sends the
-  agent the Session ran before, so a profile variant comes back too. Both commands
-  answer only Pane on the Session's own computer (`SESSION_PROFILE_LOCAL_ONLY`).
+  agent the Session ran before, so a profile variant comes back too. Reload sends the
+  agent and profile the person saw, checked the same way; from another computer it must.
 - Agents and scripts on that computer run the same switch and reload with
   `runpane sessions switch-profile --session <id|name> --profile <ref>` and
   `runpane sessions reload-profile --session <id|name>` (MCP `sessions_switch_profile`,
@@ -239,6 +290,13 @@ that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
   `agentProfile`, `lead-tab` for what its lead tab starts, or `agent` for the agent
   on its own), and `launchCommandIgnored` (`{ref, next}`) when an older record's
   launch command names a profile nothing starts.
+- Before a Reload stops a chat or terminal lead, Pane runs `agent-farm plugin
+  validate` on a copy of the profile's plugin, then `agent-farm run <profile>
+  --snapshot <new snapshot> --explain`. When either fails, nothing changes, the
+  agent keeps running on its old snapshot, and the Reload is refused with Agent
+  Farm's reason and the folder to fix (`SESSION_PROFILE_UNSTARTABLE`). An agent
+  that edits its own profile reads that and tries again (the `pane` skill's
+  "Change your own profile").
 - If the agent can't load the conversation after a Reload or Switch, Pane starts
   a new one given the transcript, and the divider says so. It never drops the
   history silently. The transcript for that case is kept in Pane's own chat-tabs
@@ -264,18 +322,25 @@ that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
   lead (`applied`: `snapshot-only`), so only tabs opened afterwards use it; that
   lead keeps the snapshot it started with, even across a Pane restart, and its tab
   can't be closed: to run it on the new snapshot, start a new Session. If a Reload or Switch can't save its snapshot, it changes nothing and
-  says so (`AGENT_FARM_SNAPSHOT_FAILED`, "Nothing was reloaded."). If the snapshot
-  can't be saved when the Session is created, the Session is still created
-  without one. Its activity then says "No Agent Farm snapshot", and its agents
-  read the installed plugins until Reload profile, or, for a Session whose lead
-  runs in a terminal and so has nothing to reload, until a new Session. Sessions from before snapshots
-  have none.
+  says so (`AGENT_FARM_SNAPSHOT_FAILED`, "Nothing was reloaded.").
+
+  When you create a Session in the app, it opens while Agent Farm saves the
+  snapshot. The agent waits for the copy. If saving fails, the Session shows
+  the error and keeps your first message. Choose **Restart** in chat or
+  **Retry** in a terminal to try again.
+
+  `runpane sessions create` waits for the snapshot attempt. If it fails,
+  Session activity says "No Agent Farm snapshot". Agents read the installed
+  plugins until you reload the profile. If the Session has no profile to
+  reload, start a new Session to get a snapshot. Sessions from before
+  snapshots have none.
 - When a profile's plugin changes after a Session took it, the row shows an amber
   dot and Reload profile is marked. For a Session with a snapshot, the dot means
   that some plugin in the snapshot differs from the installed copy (a worker may
-  run any plugin), not only the profile's own. Only the files the plugin's Agent
-  Farm receipt lists count, as a snapshot copies only those: a cache, `.venv` or
-  `.DS_Store` beside them never marks a Session, and an edit in place does. Pane
+  run any plugin), not only the profile's own. Only the files a
+  snapshot copies count: an edit in place, or a file added to the plugin's
+  profiles, agents, skills, instructions or references, marks a Session; a cache,
+  `.venv` or `.DS_Store` never does. Pane
   re-checks the plugins every 10 seconds, whether or not anything lists Sessions.
   The dot shows only where Reload can act on it: on a Session with a snapshot, or
   on a chat lead's profile. A Session from before profiles refuses Reload and says
@@ -283,8 +348,11 @@ that wrote them (see [CHAT_TABS.md](CHAT_TABS.md)).
 - When Agent Farm refuses the Session's snapshot because it was deleted, a file
   in it changed, or a newer Agent Farm wrote it, it never falls back to the
   installed plugins. The lead's chat stops (`CHAT_PROFILE_SNAPSHOT_UNREADABLE`)
-  with **Reload profile**, which takes a new snapshot and keeps the conversation.
-  Another tab says to reload from the lead.
+  with **Reload profile and restart**, which takes a new snapshot and keeps the
+  conversation. Another tab says to reload from the lead. A lead whose profile
+  doesn't start from its snapshot for any other reason, such as a skill the
+  snapshot lacks, stops the same way (`CHAT_PROFILE_SNAPSHOT_FAILED`), with when
+  the snapshot was taken; **Restart** there replays the same snapshot.
 - When this computer's Agent Farm no longer lists a Session's profile (greenfield
   0.1.0 removed most of them), neither as a profile nor as an agent a profile
   links to (a Session started from a launch link's command runs one), or its
@@ -349,14 +417,68 @@ startup; no transcript or workspace files are deleted by this migration.
 
 Sessions use the same built-in launch presets and saved custom commands as
 ordinary project/worktree panels, including custom arguments. The application
-default seeds new Sessions. Creating a Session remembers its launch command and
-arguments for the next creation; cancelling, or a create Pane refuses, leaves that default unchanged.
-Selecting the agent default clears the remembered custom command. Each Session saves its own launch configuration
+default seeds new Sessions: each agent has its own launch command in Settings › AI & Agents,
+and a wrapper saved before there was one per agent applies to agents without their own.
+A command typed while creating a Session is for that Session alone. Each Session saves its own launch configuration
 and behavior. Changing defaults does not overwrite existing Sessions.
 Launch changes take effect on the next explicit restart.
 Use **Edit behavior…** during creation or in Session settings to open the
 separate behavior editor. **Back** discards the draft; **Save behavior** applies it
 to the form, which is persisted when you create the Session or save settings.
+
+The **Orchestration instructions** setting controls how much of
+Pane's workflow the agent receives. Under **Settings › AI & Agents › Session
+defaults**, **Save behavior** immediately saves the workflow and behavior text
+for new Sessions. **Apply launch command** saves the command and resume settings
+separately.
+
+- **Standard** is the default, including for existing Sessions. It holds every
+  approval and safety rule in a short form and directs the agent to Pane's full
+  orchestration guide before its first dispatch, approval card or cleanup. If
+  that guide failed to install, it names the entry guide's card and cleanup
+  sections instead and tells the agent not to dispatch work.
+- **Minimal** keeps a short workflow covering delegation, verification,
+  reporting and [routine cleanup](#keeping-a-session-tidy).
+
+The CLI also accepts **Custom**, which uses the behavior text for the workflow.
+The menu offers Standard and Minimal. Editing the text of a saved Custom
+Session keeps its mode until you choose another one.
+
+Minimal and Custom keep the Session identity, goal, ownership rules, worker
+updates, replies and approval routing. When Auto-continue is active for the
+orchestrator, Pane delivers worker updates in place of a background watch.
+Every mode copies only the Session's name and goal into the instructions and leaves
+the rest of the saved record in the Session store, which the agent reads with
+`runpane sessions get`. Minimal and Custom skip the standard requirement to
+load the full guides and maintain a status page. Approvals work without the
+page. Custom leaves cleanup to your workflow.
+
+Both modes point to two short references that the agent can read as needed
+with `runpane docs read --doc <path>`.
+
+- [Session recovery](SESSION_RECOVERY.md) covers uncertain delivery,
+  interrupted workers, missing reports and lost events.
+- [Session coordination](SESSION_COORDINATION.md) covers remote dispatch,
+  shared checkouts, ports and resource locks.
+
+In Minimal, Claude Code and Codex both discover three Pane skills in the
+Session. `wrap-up` closes out work, `pane-work` covers recaps and priorities,
+and `handoff` covers transfers with `runpane handoff`. Pane points directly
+to its transfer guide even if the agent profile has its own handoff skill.
+
+Standard keeps each agent's usual discovery. Custom lists only `wrap-up`
+from the bundle. In Claude Code you can still call the other skills with
+slash commands. Agent Farm profiles and the optional home `pane` skill
+remain separate. Switching modes keeps the behavior text and conversation
+history.
+
+In the JSON for `runpane sessions create` and `update`, set `instructionMode`
+to `standard`, `minimal` or `custom`. The optional `profile` string supplies
+the behavior text. For example, a create payload can be
+
+```json
+{"name":"Release","instructionMode":"custom","profile":"Follow ~/guides/release.md."}
+```
 
 The command, Session behavior, and saved task context have separate purposes.
 A command selects how the agent runs; the behavior describes how it should act;
@@ -376,8 +498,7 @@ those before anything starts, with `ERR_SESSION_OPENCODE_LAUNCH`. An app default
 command or custom resume that doesn't suit OpenCode is left out when a Session
 is created with the OpenCode agent. Pane resumes the conversation id OpenCode
 prints when it exits (`Continue  opencode -s <id>`); a conversation still open
-when Pane quits has no saved id yet and starts fresh. Loops run Claude, Codex or
-Cursor, so the Loop editor doesn't offer OpenCode Sessions.
+when Pane quits has no saved id yet and starts fresh.
 
 Each Session owns a stable folder at `<PANE_DIR>/sessions/<session-id>/` for
 notes, plans, attachments, generated instructions, and artifacts. Renaming
@@ -549,7 +670,9 @@ messages); once the cursor stays about 150 ms, one read of that machine
 messages, and while it is shown the chat follows that machine's chat events for
 it alone. If its live events skip ahead of what is held (a gap, or its agent
 starting a new run there), one more read of that machine catches it up, with the
-events that arrive meanwhile applied on top. **Earlier messages** reads older
+events that arrive meanwhile applied on top. A new run that starts there during
+a read (a `/clear`, say) is read once more, and a failed read never brings the
+old conversation back. **Earlier messages** reads older
 messages from that machine (`chat-tab:history`, which starts nothing). On a
 chat that machine hasn't run since it started, only its saved window is there:
 the host answers `unavailable` (asked with `{ withStatus: true }`; an older
@@ -600,9 +723,9 @@ workspace still tiles it.
 A Session's name is bold while its agent has a message you haven't read: its
 own agent finished a turn with text you can read, after you last opened the
 Session. That counts whatever started the turn (you, a worker's report, a
-`[From Pane …]`, watcher or Autopilot line). A turn that ends with no message
+`[From Pane …]` or watcher line). A turn that ends with no message
 (tool calls only, progress text followed by a tool call, or an empty reply to a
-watcher wake) does not bold it. Pane lines (status, approvals, to-dos,
+watcher wake) does not bold it. Pane lines (status, approvals,
 `[From Pane …]` messages), worker tabs and your own messages never bold it by
 themselves.
 
@@ -619,7 +742,8 @@ How Pane knows a turn ended with text:
   the clock: a turn still working never counts, and an empty turn never takes
   the next turn's reply. If the transcript lands a moment after the turn ends,
   Pane reads it again for a few seconds, and a reply counts only once a second
-  read agrees. With no transcript, the turn doesn't bold the Session. Pane saves
+  read agrees. With no transcript, or with two Codex tabs in one folder whose
+  chats Pane can't tell apart, the turn doesn't bold the Session. Pane saves
   where it stopped reading with the Session, for each of the last 8 transcript
   files, so a restart, or going back to an earlier conversation after `/clear`,
   picks up there. A transcript made since Pane started and not read before (a
@@ -635,6 +759,18 @@ The Session's host keeps the order of its last reply and your last view, so the
 clock never decides: a reply in the same second as a view, or after the clock
 was set back, still reads right. The mark survives a restart and reads the same
 in This Mac and All machines.
+
+The same check gives each Session its latest message: `latestMessage` on the
+record, `{ text, at }`, in summary lists too. `text` is the start of the last
+message the Session's own agent finished, as one line of plain text with the
+Markdown removed, at most 160 characters; `at` is when that turn ended. Pane saves
+it once, as the turn ends, and sends `orchestration-sessions:changed`. A turn
+that ends without a message leaves it as it was, and so does one cut off partway
+(Stop, Esc, a crash or an error), even when it counts as unread. It is absent
+until the agent's first message, after a message from a terminal agent whose
+transcript Pane can't read, once a chat moves to another conversation (`/clear`,
+`/resume`, or a profile change that starts a new one), and once the Session
+changes to another agent.
 
 In the sidebar's **All machines** view, Sessions from every machine form one
 list you arrange the same way, by drag or **Alt+↑**/**Alt+↓**. That arrangement
@@ -732,16 +868,20 @@ until its agent works again. The row under the Inbox counts the hidden Panes
 ("3 running · 1 idle") and **Show all** lists every Pane. Pinned rows are
 unchanged, and ⌘1–9 number the Inbox rows while it is shown.
 
-Every Session opens with a split view: the conversation on the left and, on
-the right, the **Overview** tab first, before any page, file or browser tab
-opened beside the chat. A Session with no split yet gets one; an existing
-right split gains Overview as its leftmost tab and keeps the tab that was
-selected there. Overview can be dragged like any tab and stays where you put
-it on this computer, but it has no close button. **To-dos** comes right after
-it, the same kind of permanent tab: the to-dos this Session asked for, with an
-amber count while one of their approvals waits on you (see
-[In a Session](TODOS.md#in-a-session)). A `pane://open?session=` link
-opens the Session with Overview selected.
+A Session opens on its conversation. A page, file or browser tab opened beside
+the chat makes a split to its right, and closing the last one closes the split.
+An open split holds across Sessions: another Session draws its own split at the
+same width, or an empty one ("Nothing open here", with **+** and ✕), so the
+chat never moves on a switch. Closing a split yourself closes it everywhere;
+tiled Sessions keep their own.
+The panel button at the top right (or **Toggle Right Panel**) opens the right
+sidebar. Its tabs are **Overview**, which it first opens on, **Files** and
+**Changes**; drag its edge to resize it. The sidebar, its tab and the terminal
+at the bottom stay as you left them in every Session and after a restart, as in
+a Pane; a tiled Session keeps its own, and starts with both closed. A
+`pane://open?session=` link opens the Session with the sidebar on Overview. A layout saved when
+Overview was a tab in the split opens without it: a split that held nothing
+else closes, and every other tab stays where it was.
 
 Overview is a live board that Pane draws, the same on every machine and on the
 phone (`shared/sessionBoard.ts` holds its rules). From top to bottom:
@@ -770,7 +910,12 @@ with the `orchestrate-sessions` skill, adds names, an item's `step`, finished
 work, decisions and pages. Pane treats that file as untrusted text: it drops
 what it can't read and opens only `http`, `https`, `file` and `pane` links. The
 board updates when an agent, an approval or a pull request changes, and reads
-the file again every minute while it is shown.
+the file again when you show it, then every minute while it stays shown.
+An approval it opens beside the chat takes its room from the sidebar, which
+comes back to its width afterwards. In a window too narrow for the chat, the
+approval and the sidebar, the sidebar waits until the approval closes; opening
+the sidebar there closes the approval. Opening an approval or a tab from a
+maximized sidebar restores it first.
 
 When the Session folder holds a status page at `session/index.html` (the same
 skill renders it from that file), the header also has **Show status page**,
@@ -814,8 +959,20 @@ changes nothing. An "Archived · Undo"
 toast offers to restore the Session and the Panes it archived for a few
 seconds; Undo brings Panes back on their branches, not uncommitted changes.
 Archiving the open Session returns the desktop view to Home. The Session keeps
-its identity, conversation history, and Pane associations. Restore the
-Session, and its Panes, from the archive icon at the bottom of the sidebar.
+its identity, conversation history, and Pane associations. Archiving stops the
+Session's agent, wherever it is archived (an agent in a chat tab stops once it
+is idle, as auto-pause stops it); Undo starts it again in the same
+conversation, and a Session restored later shows its agent paused until you
+resume it. Restore the Session, and its Panes, from the archive icon at the
+bottom of the sidebar.
+
+Archiving pauses a Session's triggers (see [Triggers](#triggers)).
+
+Session names are unique, but an archived Session gives its name up: creating
+or renaming a Session to a name only an archived Session holds renames the
+archived one "<Name> (archived Dec 21)" (its archive date, then " 2", " 3" if
+that is taken), and it keeps that name when restored. A name an active Session
+holds is still refused.
 
 The Session update contract accepts `archived: true` or `archived: false`.
 `archived: true` archives the associated Panes on the host, whoever sends it
@@ -831,6 +988,30 @@ archive --pane` would refuse it with, and changes nothing.
 only, checks `archivePaneIds` again (one that became unsafe stays open),
 archives `forcePaneIds` as chosen, and returns the same `archivedPaneIds`,
 `keptPanes` and `failedPanes` for the toast and Undo.
+
+`sessions:delete`, which archives one Pane, checks first for work Restore can't
+bring back though the files look clean: changes in a git submodule,
+or commits in one that Pane can't find on a remote (its history goes with the worktree), a rebase in progress,
+an edit to a file git was told to skip, or another git worktree inside it with any of these, with commits that are on no branch or with uncommitted changes. It then archives nothing and answers with the
+code `ERR_ARCHIVE_WOULD_LOSE_WORK` and the reason, also when git can't answer. The
+desktop and the phone show the reason and offer **Archive anyway**, which sends the
+call again with `{ checked: true }`. `runpane panes archive` refuses such a Pane
+without `--force`.
+
+Deleting an archived Pane for good leaves a folder at its path alone: archiving removed
+the Pane's own, so that one is newer. Deleting a project keeps such a folder too, and
+names it.
+
+Archiving also keeps what the worktree had checked out, as one git reference in the
+repository: `refs/pane/archived/<pane id>/heads/<branch>`, or `.../detached` for
+commits on no branch. Restore puts the Pane back on that branch, which need not have
+the worktree's name, and brings the branch back at its last commit when it was deleted
+since. The reference goes once the restored worktree has those commits; until then
+Restore says which commit it keeps, and archiving that Pane again asks first while no
+branch, remote branch or tag has the commit. Deleting the Pane for good removes it too. For a
+Pane archived before Pane kept this, Restore uses the branch named like the worktree.
+When there is none, it makes one and says that the Pane's commits may be on another
+branch.
 
 List results retain archived records, in the saved order; active navigation
 filters them. An archived Session keeps its place, so Undo or Restore puts it
@@ -859,9 +1040,17 @@ The dialog lists your Tailscale machines running Pane, except the one the
 Session is on. Your teammates' machines are listed but disabled: a whole
 Session moves only between your own macOS and Linux machines, so for a teammate
 use **Hand off with a note…** (below). Machines Pane can't reach, or that run a
-Pane too old to receive a Session, are disabled with the reason. While you view
-a host connected with a pairing code rather than over Tailscale, the item is
-disabled. In All machines, the same item is in each Session's menu and moves
+Pane too old to receive a Session, are disabled with the reason.
+
+It also lists the computers linked with the Session's computer (Settings ›
+Remote Access › Computers), so a move needs no Tailscale. Pane reaches a linked
+computer over its saved routes: the same network, Tailscale, its public URL or
+Pane relay. Only a computer linked with full access can move a Session in or
+out; a phone, a read-only link and a link you removed are refused. Both
+computers need a Pane that takes moves over a link, and the dialog says when
+one must be updated. The item is disabled, with the reason under it, while the
+Session's computer is offline, only watched, or connected with a pairing code
+instead of a link. In All machines, the same item is in each Session's menu and moves
 the Session from its own machine without switching to it.
 
 Choosing a machine runs the checks at once, and nothing is paused until they
@@ -871,6 +1060,11 @@ pass:
   A missing one offers **Clone**, to the same place under your home folder;
 - no branch there has commits this machine doesn't have, and none is checked
   out in another folder there;
+- no Pane has work a move can't carry: changes in a git submodule or commits in one
+  that are on no remote, an edit to a file git was told to skip (`skip-worktree` or
+  `assume-unchanged`), a merge, rebase, cherry-pick or revert in progress, or work of
+  that kind, uncommitted changes or commits on no branch in a git worktree inside it. Pane
+  checks this again once the tabs have stopped;
 - each agent the tabs use is installed there, with a warning naming both
   versions when it is older there. Agent Farm profiles must be installed there
   (a different version warns), and **Trust** runs `agent-farm workspace trust`
@@ -878,18 +1072,14 @@ pass:
 - project environment variables set here but not there are listed by name
   (values never travel; Pane secrets sync on their own).
 
-A to-do's own Session never moves: its to-do stays on this machine, and the
-same number names a different to-do there, so the check blocks it
-(`ERR_MOVE_TODO_SESSION` from a start). A Session arriving from an older Pane
-keeps no to-do number.
-
 **Move** then stops each tab as soon as its turn ends. A tab whose agent is
 only waiting in `runpane watch` counts as idle and stops at once. The dialog
 lists the agents still working; **Stop now** interrupts them, and they pick up
 the interrupted turn on the other machine. A stopped tab shows "Moving to
 <machine>" and refuses input, including messages and Notify answers, until the
-move is done. Run scripts stop too. **Cancel move** restarts everything here,
-unchanged.
+move is done. A tab or Pane opened in the Session while others finish their
+turns stops and moves too. Run scripts stop too. **Cancel move** restarts
+everything here, unchanged.
 
 Pane then packs, sends and rebuilds the Session:
 
@@ -901,7 +1091,11 @@ Pane then packs, sends and rebuilds the Session:
   copied; setup rebuilds them there, and the done screen lists what stayed
   behind on this machine;
 - conversations (Claude, Codex and Cursor tabs, and chat tabs) are copied byte
-  for byte into that machine's agent stores, never edited. A copy there that was
+  for byte into that machine's agent stores, never edited. A Codex chat on a profile
+  keeps its conversation in that profile's own folder, whose name differs on each
+  machine: Pane finds it there, and puts it in the right one when the chat starts.
+  The check before the move names a tab on a profile whose conversation it can't
+  find, such as a Codex profile in a terminal. A copy there that was
   continued after an earlier move is never overwritten: the move stops instead;
 - the Session folder is copied with its text files rewritten for that machine's
   paths. `moved.json` in the folder records the path map, for anything that
@@ -924,6 +1118,9 @@ Pane then packs, sends and rebuilds the Session:
   gone) stays behind, and the done screen names each and why. A preview
   never stops the move;
 - terminal tabs keep their scrollback;
+- text Pane kept for the Session's files (unsaved, or replaced by a merge) moves
+  with it; when Pane on the other machine is too old to hold it, the check says so and it
+  stays here;
 - waiting approvals move with the Session, dismissed ones too. Stopping the
   tab that asked doesn't end them; they leave this machine's Approvals when the
   move packs and show in Approvals on the other machine once it starts there.
@@ -949,9 +1146,35 @@ behind move into the repository's `.git/pane-moved/<pane id>/` first, so
 with their work and those files while the archive lasts. Restore only when the other machine no longer runs it. Moving the
 Session back later replaces that archived copy, but only once the move back
 succeeds: until then its tabs, history and terminal output wait out of sight,
-and a failed move back leaves the archive as it was. If a Pane's ignored files
-can't be set aside, that Pane stays here, paused, with its worktree, and the
-summary says which files wait where.
+and a failed move back leaves the archive as it was. The ignored files go back
+into the worktree before its setup runs. If setup writes over one of them, or a
+file with that name now came with the branch, the kept copies stay in
+`.git/pane-moved/<pane id>/` and the done screen names that folder. A later move
+never deletes kept files: a set that is still there is renamed to
+`<pane id>.earlier-<time>`.
+
+Before it archives a Pane, Pane compares its worktree with what the move packed.
+The Pane stays here with its worktree, and the done screen says why, when:
+
+- files in it changed after the pack (an edit you saved while the other machine
+  was setting up), or Pane couldn't check;
+- a tab was opened in it after the pack;
+- archiving it would lose work that `sessions:delete` checks for (above), such as
+  commits on no branch in a git worktree inside it;
+- its ignored files can't be set aside. The done screen says which files wait where.
+
+The compare is the last step before the archive. An edit saved after it, in the
+moments the archive takes to remove the folder, isn't seen, so don't edit files in
+a Pane that is moving. A worktree you adopted is never removed, so it keeps its
+ignored files and isn't compared.
+
+If Pane quits before the Panes are archived, it archives the rest at its next start.
+There is no done screen then, so the Session's activity says what stayed and why.
+
+If Pane here quits before the other machine starts the tabs, the move didn't
+happen: at its next start Pane lets the stopped tabs go (each starts when you open
+it) and asks the other machine to remove what it set up. While that machine can't be
+reached, Pane asks again at each start and each time you check a move of that Session.
 
 If anything fails before the other machine starts the tabs, it removes
 everything it set up, this machine restarts the tabs and removes the snapshot
@@ -995,6 +1218,193 @@ agent session's files are copied too, and the new Session starts on that
 conversation right away; check that it shows the last message. With a
 different agent, or `--note-only`, only the note moves. The Session folder and
 its Panes stay where they are, and the original Session is not archived.
+
+## Snooze
+
+**Snooze** puts a Session away until a time. Right-click a Session (or press
+**H** on a focused row) and choose **Snooze…**, or on the phone hold its row
+and tap **Snooze until…**. Type when it should come back: `4h`, `3d`,
+`tomorrow`, `fri`, `fri 2pm`, `dec 24`, `in 2 days`. Pane shows what it read
+and the exact time before you press Enter; text it can't read says "Try 4h,
+3d or fri 2pm". A day with no time lands at your morning time (9:00 AM; change
+it in Settings › AI Agents › Morning time). The phone uses 9:00 AM for now.
+Press Tab to add a message the Session's agent gets when it wakes.
+
+A snoozed Session leaves the Sessions list for **Snoozed** under it, with when
+it wakes; **Wake** brings it back at once. It wakes on time even with every
+Pane window closed, since the host keeps the timer. If the host was asleep,
+the row reads "Due 9:00 AM, waiting for Studio Mac" until it is back. A
+Session also wakes when its agent asks you something (a question, approval or
+`runpane notify`).
+
+`runpane sessions snooze --session "Q4 board deck" --until "in 2 days" [--message "..."]`
+snoozes from the command line and `runpane sessions wake` ends a snooze; each
+prints the exact time it read, such as `Fri 9:00 AM (2026-12-18T09:00:00-08:00)`.
+Agents snooze only when the person asks. In **All machines**, Snooze and Wake
+now are in a Session's menu for every computer's Sessions.
+
+## Triggers
+
+A **trigger** sends a Session's agent a message, as if you had typed it there,
+**once** at a time or **on repeat**. You or the agent can set one. Right-click
+a Session and choose **New Trigger…** (in the Sessions sidebar or **All
+machines**). The dialog opens on **Once**:
+
+- **Once:** type when (`4h`, `tomorrow`, `fri 2pm`, `dec 24`, read like Snooze;
+  three suggestions sit under the box until you type), then the message, then
+  Enter. The line under the box says exactly when ("Friday, December 18 at
+  2:00 PM · in 2 d").
+- **Repeats:** the message, then **Repeat** (hourly, daily, every weekday,
+  weekly on chosen days, monthly) and **At**, with the next two runs under them.
+  Pane shows these in words. A trigger set on the command line with a cron the
+  menu can't show keeps its schedule until you pick another, shown in words
+  ("Daily at 9:00 AM and 5:00 PM") or, when it has none, as its cron.
+
+The message box is the chat's own: `@` for files and Sessions, `/` and `$` for
+skills and commands, so "Run /weekly-report for @docs/plan.md" every Monday
+works. It grows with the text, then scrolls. **Options** adds a name (one-time
+triggers are named from their message) and **Compact the conversation first**
+(Claude and Codex), which sends `/compact`, waits for it, then the message. For
+Claude you can say what the compaction keeps. A Session can have several
+triggers, in a chat tab or a terminal; each run uses the Session's own
+permissions, so anything the agent asks becomes a card as usual. Triggers reach
+only the Session's own agent.
+
+**The bolt** on a Session row stands for everything that will reach the Session
+at a time by itself: its triggers, a Claude check-back (when Claude's
+`ScheduleWakeup` says it will check back; Pane can't cancel that one). It is gray while waiting, amber when a trigger didn't run (for
+example because the agent needs you to sign in again), and solid blue for a
+trigger the agent set, until you point at it. Hover it for what's coming,
+anything that failed first:
+
+- A one-time trigger shows its time, its message and, when the agent set it,
+  who, when and why, with **Send now**, **Change…** and **Cancel**. Once sent it
+  leaves the row, and its message in the chat has a line under it: "Trigger,
+  scheduled by you on Wednesday". One that didn't run stays, amber, with
+  **Send again**, **Change…** and **Delete**.
+- A repeating trigger shows its schedule, next run, message and last 10 runs,
+  with **Run now**, **Pause** and **Edit…**. Click its name for its message,
+  schedule, compaction and last runs; **Edit** is where you delete it.
+
+The phone shows the bolt and the time on Home, blue for one the agent set until
+you open the Session.
+
+The computer that runs the Session runs its triggers, even with every Pane
+window closed, and they move with the Session:
+
+- **The agent is busy:** the run waits until it finishes. For a repeating
+  trigger only one run waits; if the next comes due first, it takes its place
+  and the older one is skipped.
+- **The agent is stopped or the Session is paused:** Pane starts it, sends the
+  message, and pauses a paused Session again afterwards.
+- **The agent runs in a terminal on Windows or in WSL, or with the isolated PTY
+  host on:** Pane can't see as much of what runs in the terminal there, so it
+  sends the run once the agent's input box is on screen and the agent hasn't quit
+  (in WSL and Git Bash Pane can only check the input box). It waits up to 30
+  seconds for that; if no agent gets ready, the run fails and Pane types nothing.
+  If Pane can't see the agent take the message, the run fails and says so, and
+  Pane doesn't type it again by itself. In WSL and Git Bash a scheduled message
+  can reach the shell after you quit the agent, so pause the Session's triggers
+  first.
+- **The Session is snoozed:** the run goes out and the Session stays snoozed.
+- **The Session is archived:** its triggers are paused. Undo on the desktop,
+  right after the archive, resumes them; a repeating run that was waiting for
+  its agent is skipped. A Session restored any other way keeps them paused.
+- **The computer was asleep or Pane was closed:** a one-time trigger goes out
+  when it is back. For a repeating one, the latest run missed goes out if it is
+  less than half an interval late; older ones are skipped.
+
+A snooze's wake-up message goes out as a one-time trigger when the Session
+wakes. Messages waiting under **Send a message later** from an earlier Pane
+became one-time triggers. Loops became repeating triggers: see
+[Loops are now Session triggers](LOOPS.md).
+
+From the command line, `--at` sets one once and `--cron` repeats it:
+
+```bash
+runpane sessions add-trigger --session "Docs sweep" --at "fri 2pm" --message "Post the weekly summary"
+runpane sessions add-trigger --session "Docs sweep" --name "weekly-notes" --cron "0 9 * * 1" --message "Write this week's release notes" [--compact]
+runpane sessions send-later --session "Docs sweep" --at "fri 2pm" --message "Post the weekly summary"   # the same as add-trigger --at
+runpane sessions remove-trigger --session "Docs sweep" --trigger "weekly-notes"
+```
+
+**Agents may set triggers by themselves**, once or repeating, to come back to
+something later (a build, a reply, a file that isn't there yet). Run from a
+Session's tab, `add-trigger` is the agent's: it passes `--why`, Pane shows the
+bolt in blue with a card saying who set it, when and why, with **Cancel**, and
+the agent says so in the chat. `runpane sessions get` shows `snooze`,
+`triggers` (with who set each), `checkBack` and `groupId`.
+
+## Session Groups
+
+Session Groups is experimental and off until you turn on **Settings ›
+Advanced › Experimental › Session Groups**. Phones paired to the computer
+follow its switch (a Pane without the switch counts as off). The switch
+follows you to your other computers in Pane, as the other Experimental
+switches do except Auto-continue Sessions, Use this Mac from your
+phone and Attention inbox: the latest change wins, and a Pane too old for it
+keeps its own. Only a change you make travels, so a switch left as it was
+before this sync existed stays as it is on each computer until you change it. Dragging
+another computer's Session onto a tile while that computer has Session Groups
+off is refused and says so, with nothing changed. Turning it off
+hides the tiles, the group pages and drag onto a group, and keeps every group
+and the Sessions in it; turning it back on shows them again. While it is off,
+`runpane groups` still works, and a grouped Session's agent still reads its
+group's instructions. Snooze and triggers don't depend
+on it.
+
+A Session Group gathers Sessions under one tile above **New** in the sidebar.
+Click **New** at the end of the tiles, type a name and press Return; an icon
+and what the group is for are optional. The icon is one of Pane's own in one
+of nine colors, an emoji, or a picture (cropped square and shrunk to 256 px;
+an SVG stays as it is, up to 400 KB).
+With none, the tile shows the name's first letter. Two groups can't share a
+name.
+
+Click a tile to show only its Sessions, in this window; **New** then starts a
+Session in that group. An amber dot means something in the group waits on you.
+Drag a Session onto a tile to move it there (onto **All** to take it out), or
+choose **Move to group** in the Session's menu; a Session is in at most one
+group. Drag tiles to reorder them. In All machines
+the tiles gather the Sessions of every machine.
+
+Click the chosen tile again, or any tile's •••, for the group's page: its
+icon, name, description and instructions, each changed in place and saved as
+you go. The page's ••• has **Change icon**, **Rename** and **Delete group…**,
+which leaves the group's Sessions in place, in no group.
+
+Instructions are Markdown, and Pane keeps the file exactly as written. The
+page shows it formatted when it can write the same file back; a file with
+anything else in it (HTML, comments, tables) opens as plain text.
+
+A Pane older than these icons shows a group's first letter in their place, and
+its own edits keep the icon when they sync. Connected to an updated computer,
+an older Pane's window clears the icon of a group it edits.
+
+Each Session's agent reads its group's instructions when it starts: Pane
+writes them into the Session's `AGENTS.md` (the `pane-session-group` block).
+Its workers get what it passes on. Groups sync to your other computers and the
+phone.
+
+On the phone the tiles sit above Home's list, and above the sidebar's on an
+unfolded iPhone Duo turned to its wide side. Tap one to filter, and tap it
+again (or the group's name at the top) for its page, which is read-only: edit
+groups on a computer. **New Session** on the page, or on Home while a tile is
+chosen, starts one in that group. Hold a Session and drag it onto a tile to
+move it.
+
+```bash
+runpane groups create --name Storefront --icon store --instructions-file ./storefront.md
+runpane groups add Storefront "Checkout latency fix" "Warehouse price sync"
+runpane groups list
+runpane groups show Storefront --instructions
+runpane groups move Platform --position 1
+runpane groups remove "Checkout latency fix"
+runpane groups delete Storefront
+```
+
+Agents regroup Sessions only when the person asks. Groups are for Sessions
+only, not Panes or projects.
 
 ## Bring your existing sessions into Pane
 
@@ -1195,7 +1605,7 @@ associated Pane when all of these hold:
 - **No agent in it is mid-turn.** A Pane with a working agent is kept as
   `agent-busy`; archiving would stop it. A Pane with a tab holding text typed
   but not sent, or an editor with unsaved edits, is kept as `unsent-input`;
-  archiving would lose it. `runpane panes archive --pane <id>` checks the same.
+  archiving would lose it. `runpane panes archive --pane <id> --yes` checks the same.
 - **Its worktree holds no unsaved work.** It has no uncommitted or untracked
   changes, and every commit is on its upstream after a fresh `git fetch`, or,
   without an upstream, on a remote-tracking branch or the base branch. A
@@ -1206,52 +1616,24 @@ Every skipped Pane has a `skipped.code` and a message with the next step.
 `--remove-worktree` also removes adopted worktrees; local branches are always
 kept. Run it with `--dry-run` first.
 
-### To-dos in a Session
-
-Every top-level [to-do](TODOS.md) you start gets its own Session, named
-"T-41 · Title" and kept out of the sidebar, with its own orchestrator. Its
-sub-to-dos stay in that Session. The generated instructions (the Session
-folder's `AGENTS.md` and the `pane-orchestrator` skill, from `todosSection()`
-in `main/src/services/sessionTidyRules.ts`; the bundled `pane-orchestration`
-skill says the same in its own words) make the to-do list the orchestrator's
-work list:
-
-- It creates to-dos and sub-to-dos as soon as work exists (`runpane todos
-  create`, `--parent T-n`), assigns each sub-to-do to the worker tab doing it
-  (`runpane todos assign T-n --panel <tab-id>`), and keeps an agent working on
-  every in-progress to-do until it is ready for review.
-- It follows the attach rule, which a test checks word for word in each of
-  those instructions and in the `runpane` and `pane` skills: "Attach every
-  plan, mock-up, design, PR, findings file and decision page you produce or
-  rely on, as soon as it exists. Read a to-do's attachments before you start
-  on it."
-- It asks the to-do's requester first (`runpane todos ask`: plain text in an
-  agent requester's tab, never an approval), then the person with
-  `--todo T-n`; its workers ask it with `runpane report --state blocked
-  --todo T-n`. It replies in the to-do's chat with short summaries
-  (`runpane todos comment`, at most 2,000 characters).
-- When every done-when check is met it runs `runpane todos review`; after the
-  person's Accept it does the wrap-up (merging only if asked, cleanup,
-  `runpane todos archive`) and runs `runpane todos done`.
-- An agent start refused with `machine_busy` means wait: Pane types
-  "Capacity is back" into its tab.
-
-The orchestrator's watch keeps its workers moving as before. Pane's
-[supervisor](TODOS.md#the-supervisor) keeps the orchestrator moving, and on
-launch restarts the orchestrators and assigned tabs of in-progress to-dos.
-
 ### Keeping a Session tidy
 
-The generated Session instructions have their own "Keep the Session tidy"
-section (`main/src/services/sessionTidyRules.ts`, used by the Session folder's
-`AGENTS.md` and the generated `pane-orchestrator` skill; the bundled
-`pane-orchestration` skill carries the same rules). The orchestrator cleans up
+In Minimal mode, the orchestrator closes tabs it opened once they are no
+longer needed. After a PR merges or closes, it archives the associated Pane
+only after a clean dry run and only if every tab has a recorded agent opener.
+It stays within this Session, preserves your tabs,
+unsent input, active workers and uncommitted or unpushed work, and briefly
+reports what it closed or archived. It never forces cleanup.
+
+The Standard Session instructions have their own short "Keep the Session tidy"
+section with the hard limits; the full rules are in the bundled
+`pane-orchestration` guide, and the generated `pane-orchestrator` skill points
+there (it carries them itself, from `main/src/services/sessionTidyRules.ts`, only
+when the guide failed to install). The orchestrator cleans up
 as it goes without asking, and says in one line what it closed or archived.
-In a to-do's own Session, `runpane todos archive T-n` after the person's
-Accept archives its Panes with the same checks:
 
 - It keeps one status document at `session/index.html` in the Session folder,
-  updated in place, which the Session's Overview tab shows (it never opens it
+  updated in place, which the Session's Overview shows (it never opens it
   as a tab), and links plans, PRs, mock-ups and reports from it. It opens a page beside the
   person only when they need to look at it now, and closes it once that's
   done.
@@ -1272,7 +1654,7 @@ Accept archives its Panes with the same checks:
 skill and writes a copy into each Session folder, at
 `.claude/skills/wrap-up/SKILL.md` (Claude Code, typed as `/wrap-up`) and
 `.agents/skills/wrap-up/SKILL.md` (Codex, as `$wrap-up` or from `/skills`).
-The Session's `AGENTS.md` points every orchestrator, Agent Farm's included, at
+In Standard and Minimal modes, `AGENTS.md` points the orchestrator at
 it for "wrap up" in plain words. Workers in feature Panes start in their own
 worktree and don't get it. Pane rewrites the copies on launch unless you
 replaced one with your own (it has no Pane marker). It:
@@ -1423,8 +1805,8 @@ The daemon and Electron IPC channels are:
 `orchestration-sessions:list`, `orchestration-sessions:select`,
 `orchestration-sessions:create`, `orchestration-sessions:get`,
 `orchestration-sessions:update`, `orchestration-sessions:archive-preview`, `orchestration-sessions:archive`, `orchestration-sessions:reorder`, `orchestration-sessions:set-agent`,
-`orchestration-sessions:associate`, `orchestration-sessions:detach`, `orchestration-sessions:overview`, and
-`orchestration-sessions:snapshots`.
+`orchestration-sessions:associate`, `orchestration-sessions:detach`, `orchestration-sessions:overview`,
+`orchestration-sessions:files`, and `orchestration-sessions:snapshots`.
 
 Selectors accept a stable Session ID or an exact Session name. Phone apps
 released before chat tabs crash on a tab kind they don't know, so clients that
@@ -1435,14 +1817,87 @@ starts the orchestrator in a terminal, `get` of a Session whose orchestrator is 
 chat tab fails with `CHAT_TAB_CLIENT_OUTDATED`, which says to update Pane on the
 phone, and `panels:list` leaves chat tabs out.
 
+`orchestration-sessions:create` takes `model` and `effort` for an agent on its
+own: the Session's chat sets them before its first message, as
+`runpane panels create --pane <id> --chat --agent <agent> --model <model> --effort <level> --yes` does. Create refuses them with
+a profile (`ERR_SESSION_CHOICES`; pick a variant, `plugin/profile:variant`,
+instead), including one the launch command or the computer's default launch
+command names, and for a Session that would start in a terminal. The Session
+keeps them until its chat is made, so a create cut short still starts on them.
+`orchestration-sessions:runtimes` answers `chatChoices`, each chat agent's Model
+and Effort as its newest chat tab there last showed them; an agent that hasn't
+run a chat has none. The phone's New Session lists them, and sends a model only
+to a computer that answers `chatChoices`, checked again before each try.
+
 `orchestration-sessions:list`, `:select` and `:reorder` take `{ summary: true }`
 as their last argument. The answer then leaves each Session's `activity` log and
 `profile` out, which are most of a record's size: on one machine with 123
 Sessions the list fell from 4.5 MB to 262 KB. The sidebar, the All machines feed,
-a host switch and the phone ask for it; `get` and `overview` still carry the
-full record. A host older than this ignores the argument and sends full records.
+a host switch, the phone's web page, the phone app and its widgets ask for it;
+`get` and `overview` still carry the full record. A host older than this ignores
+the argument and sends full records.
 Desktop requests to another machine also ask for gzip, and the host compresses
 answers of 1 KB or more.
+
+`orchestration-sessions:files` takes a selector and lists the files Pane already
+records for that Session, newest first, for the phone's Files tab
+(`shared/types/sessionFiles.ts`). They come from the links on its and its
+workers' approvals (waiting, or ended in the last 7 days, as long as Pane keeps
+them; another machine's for the 24 hours Approvals lists them) and the `sources`
+and `links` pages in its `.agent/status.json`. Pane scans no folder, so a file
+nobody linked isn't listed.
+
+- A file or page recorded twice is listed once, as its newest entry.
+- `addedBy` is who added it. Pane doesn't know who wrote it. A file an
+  orchestrator adds when it relays or updates a worker's card is the
+  orchestrator's, from then. A page only the status file names has no `addedBy`
+  or `addedAt`, and comes last.
+- `autopilot:read-doc` serves every listed file that is on this machine, under
+  its own rules. A local page only the status file names is therefore left out
+  until an approval links it. A missing file is left out.
+- A file on another machine is marked `elsewhere`; read it from that machine. A
+  card keeps the machine of each file a worker there linked, so
+  `autopilot:read-doc` here never serves this machine's file at the same path for it.
+- A file on a disk that doesn't answer within 3 seconds is left out, and not
+  tried again until the disk does. When two such folders or drives are hung, the
+  rest are listed unchecked, without a `paneId`.
+- A list on a slow disk may hold unchecked files: checking stops after 5 seconds,
+  newest files first, and the rest are listed without a `paneId`. One of them may
+  be gone, or be openable in a Pane all the same.
+- `paneId` is the Session's open Pane that `runpane:panels:open` opens it in. It
+  is absent when the file is outside all their worktrees.
+- A link whose path isn't absolute, or ends in `#section`, is left out:
+  `autopilot:read-doc` can't read it.
+
+`autopilot:doc-preview` takes a listed file's `path` and `{ approval?, dark? }`
+and answers with a small picture of it for the phone's grid:
+`{ kind: 'image', dataUrl }`, or `{ kind: 'none' }` for a file that gets an icon
+(`main/src/services/filePreviews/`).
+
+- It is made from what `autopilot:read-doc` answers for the same file, so it is
+  refused wherever that is. An `elsewhere` file has none here; ask its own machine.
+- Images and HTML pages have one. A picture covers the design's 171 × 128 point
+  tile at 3x (513 × 384 pixels, at most 200 KB): the top of an image, or of a page
+  as a phone 390 wide shows it. A page with no viewport tag is therefore laid out
+  wider and shrunk, so its text is small. `dark` draws a page for a dark screen.
+- A page is untrusted. It is drawn with scripts and network off, in a browser
+  session of its own and no window, one at a time, in at most 4 seconds. A page that only
+  scripts fill in comes out blank, so it has no preview.
+- An image over 50 megapixels has none, nor does a page or SVG with one inline as
+  a base64 PNG, JPEG, GIF or WebP. Other inline images aren't measured, nor is one
+  whose size comes after its first 750 KB.
+- Pictures are kept in memory, up to 16 MB, by the content they were made from: a
+  changed file, or a changed stylesheet or image in a page, gets a new one. A
+  file that gave none is tried again after 10 minutes.
+- It answers within 7 seconds. `busy` on a `none` means time ran out or the disk
+  didn't answer, and asking again may give a picture.
+- A headless host draws them too. One that can't (no graphics at all) answers
+  `none` for pages. A computer older than this doesn't know the channel; show icons.
+
+A device paired Read only is refused all three: it can read neither approvals nor
+the files themselves. Clients read the list again on `notify:shared-changed`
+and `orchestration-sessions:changed`. Nothing announces an edit
+to the status file or a deleted file, so they also read it when the tab opens.
 
 `orchestration-sessions:snapshots` serves host snapshots, which let the owner's
 other machines show a chat Session ahead of opening it. There is one snapshot
@@ -1688,9 +2143,11 @@ runpane lock release --name testing-account --json
 - **Acquire.** Succeeds when the lock is free, expired, or already held by the
   same owner, which renews the TTL (`renewed: true`). Otherwise it returns
   `ok: false` with `heldBy` and `expiresAt` and exits 1. With `--wait` the call
-  blocks in the daemon, which grants the lock to the oldest waiter as soon as it
-  is released or expires; the CLI chains daemon calls of up to 120 seconds for
-  longer waits.
+  blocks in the daemon, which grants the lock to whoever has waited longest as
+  soon as it is released or expires. The CLI chains daemon calls of up to 120
+  seconds for longer waits, and a wait keeps its place when its next call comes
+  within 30 seconds; after a longer stop it starts again at the back. If Pane
+  restarts, the command fails, and a new one starts at the back.
 - **Release.** Only the owner can release a lock. `--force` releases another
   owner's lock, for example a stuck worker's; add `--session <id|name>` to
   name a Session-scoped lock from outside that Session.
@@ -1705,8 +2162,10 @@ runpane lock release --name testing-account --json
   and `sessions overview` includes `locks`: those scoped to the Session plus
   those its Panes hold.
 
-If a worker interrupts a waiting `lock acquire`, the daemon may still grant it
-the lock for up to two minutes; release it, or let the TTL expire.
+If a worker interrupts a waiting `lock acquire`, its wait ends, and its place is
+kept for 30 seconds in case it asks again. A wait on another machine
+(`runpane workspace <machine> lock acquire`) can't tell: that daemon may still
+grant it the lock for up to two minutes; release it, or let the TTL expire.
 
 ## Orchestrator guide
 
@@ -1728,7 +2187,8 @@ after the next release. The sections below are the reference for each piece.
 ## Auto-continue
 
 Auto-continue Sessions is an experimental switch in Settings > Advanced >
-Experimental (`autoContinueSessions` in `config.json`), off by default. With it
+Experimental (`autoContinueSessions` in `config.json`), off by default. It is
+set on each computer and never syncs to your others, since it starts turns. With it
 off, an orchestrator waits with its own watch, as the next section says, and
 nothing in this section applies.
 
@@ -1800,12 +2260,12 @@ The code is in `main/src/services/autoContinue/`.
 
 ## Session watcher
 
-When monitoring is authorized, use one durable, named watcher per Session. Do not start it merely because a Session opens. `--session` takes the Session ID
-or exact name, and the daemon follows every Pane associated with it:
-
-```text
-runpane watch --session <session-id> --follow --json
-```
+When monitoring is authorized, use one durable, named watcher per Session. Do not start it merely because a Session opens. An orchestrator waits with a watch that
+ends on each event, and arms it again after each one; the
+[orchestrator guide](#orchestrator-guide) has the command and what each line means.
+`runpane watch --session <session-id> --follow --json` is a live feed, for a
+harness monitor that delivers each line as it is printed. `--session` takes the
+Session ID or exact name, and the daemon follows every Pane associated with it.
 
 The daemon resolves the Session once per request and re-reads its
 associations on every journal read. A Pane associated after the watcher
@@ -1838,14 +2298,17 @@ keeps its panel and conversation: `runpane panels pause --panel <panel-id>
 --yes`, `runpane panes pause --pane <pane-id> --yes`, or `runpane sessions
 pause --session <session-id>` for the terminal tabs of the Session's chat and
 every Pane in it. Pause leaves a chat tab running: the result counts it in
-`chatTabsNotPaused` and says so, and `panels pause` refuses one. Auto-pause
+`chatTabsNotPaused` and says so, and `panels pause` refuses one. **Pause
+Session** in the Session's menu is off while the Session has only chat tabs. Auto-pause
 (Settings > Pause) does stop the agent of a chat tab idle for
 `chatIdleReleaseMinutes` (30 by default), outside the Pane on screen and never
 while it works, holds a queued message or waits on the person. Opening the tab
 or sending it a message resumes it in its conversation, and it reports no
 `panel.paused`. A Session whose chat auto-pause paused reads as paused (its row
 shows the pause mark) once every Pane in it is paused too, and `runpane
-sessions resume` or **Resume** starts its chat again. Resting the sidebar
+sessions resume` or **Resume** starts its chat again. Once a message or an
+open wakes that chat, the Session reads as awake again, even while terminal
+tabs beside the chat stay paused. Resting the sidebar
 cursor on it shows it without resuming it; Enter or a click resumes it.
 A paused terminal tab stays stopped through clicks, app restarts and updates until
 `runpane panels resume --panel <panel-id>`, `runpane panes resume --pane
@@ -1966,7 +2429,7 @@ name itself, such as this default or the `PANE_PANEL_ID` fallback, it shortens
 one longer than 64 characters (or one with other characters) to
 `<prefix>-<first 12 hex characters of its sha256>`.
 
-A discussion-only Session has no follow watcher. On restart, retain the
+A discussion-only Session has no watcher. On restart, retain the
 `session-<uuid>` cursor and capture a fresh output baseline before
 interpreting notifications. After a reset (`_reset`), the baseline restates
 current state: those JSON entries carry `replay: true` (and
@@ -1997,7 +2460,11 @@ runpane watch --pane <pane-id> --until-event --json
 ```
 
 Session membership changes need no re-arm. Named cursors survive daemon
-restarts; the journal and PR baselines are saved together. RESET/DROPPED mean
+restarts; the journal and PR baselines are saved together in Pane's data folder,
+as `workspace-journal.json` and the entries added since, in
+`workspace-journal.json.log`. Starting Pane with `PANE_JOURNAL_APPEND_LOG=0`
+folds that log into the journal and saves without one, so an older Pane can read
+every entry. RESET/DROPPED mean
 refresh the overview; replayed baseline entries never mean a new READY.
 `--until-event` waits for REPORT, BLOCKED, EXIT or GONE by default and exits 0
 when one arrives, immediately without follow settling or batching. A harness
@@ -2020,14 +2487,22 @@ Do not pipe follow through `head` or `grep -m1` to wait. Run `--until-event` as
 a supported background task, act on its events, then re-arm with its cursor
 (the [orchestrator guide](#orchestrator-guide) has the one wait command and
 what to do on each wake, timeout, reset and error).
-Never sleep-poll your own background task output. WATCH ERROR/nonzero exit
-means failure: re-read every worker's status, then re-arm once; a second
-failure goes to `runpane doctor --report`. A superseded cursor means keep the
+Never sleep-poll your own background task output. A nonzero exit means
+failure: re-read every worker's status, then re-arm once; a second failure goes
+to `runpane doctor --report`. A `WATCH ERROR` from a watch that is still running
+is a retry, so leave it alone. A superseded cursor means keep the
 replacement; a watch's own retries and reconnects never supersede it. A normal
 expiry means re-arm with the next dispatch.
 
 
 ## Worker reports
+
+During a long step, run `runpane report --state working --summary "Testing 9 of 21"`.
+The tab and Session board show the latest line (up to 2,000 characters).
+Read `progress` in `agents status`, `panels list` or `sessions overview`.
+Only watches that list `agent.progress` in `--kinds` receive these updates.
+The worker still owes a result. Progress creates no approval or inbox item
+and clears when the worker reports a result or the tab stops.
 
 Workers hand back a structured report when they finish or get blocked. Every
 worker prompt ends with:
@@ -2043,10 +2518,21 @@ Inside a Pane terminal `runpane report` finds its own panel through
 `--question` is required with `--state blocked`, `--pr` is a positive integer,
 and `--head` is 7 to 40 hex characters.
 
+A `--state done` report is refused (`ERR_REPORT_LEFTOVERS`) while the tab still
+runs what its agent started: a simulator or emulator it opened with Pane's
+device tools, or a dev server or other command still running in the background,
+in the tab or detached from it. The error names each one with its memory. The
+agent stops them and reports again, or passes `--keep "<reason>"`, which stays on
+the report as `keep`. The agent itself, its MCP and language servers, the command
+that reports and daemons the machine shares (adb, Gradle, gpg-agent) never count
+(`main/src/services/machineHealth/tabLeftovers.ts`). Pane
+can't see a simulator booted with `simctl` directly, a process inside WSL, or, on
+Windows, one detached from the tab.
+
 The daemon then:
 
 - keeps the latest report in the panel's custom state, so it survives a
-  restart: `{ state, pr, head, summary, summaryPath, question, reportedAt }`,
+  restart: `{ state, pr, head, summary, summaryPath, question, keep, reportedAt }`,
   with up to 16,000 characters of summary (a longer one ends with a truncation
   marker and sets `summaryTruncated`);
 - journals an `agent.report` entry with the same fields (summary cut to 2,000
@@ -2177,32 +2663,6 @@ Like
 Session scope alone does not deliver it), and it skips the `--min-interval`
 batch. The tracker is `main/src/services/expectedReports.ts`.
 
-### Autopilot's kinds
-
-Autopilot (experimental) waits with `runpane watch --as autopilot --kinds
-item.created,item.answered,session.created,session.archived,orchestrator.turn_ended
---until-event --json`. These kinds reach only watchers that list them in
-`--kinds` (a Session scope alone does not deliver them), so orchestrators'
-watches never see them. `item.created` and `item.answered` (ITEM / ANSWERED)
-mark an approval or question starting or stopping waiting on the person; the
-entry carries `itemId` and the title in `reason`, after why it's news: "No
-answer (the asker stopped waiting): " when its asker left, its receipt when it
-closed ("Closed by Autopilot: <why>: ", "Closed: Session archived: "), or
-"Reopened by you, after …: " when the person brought it back. Its `paneId` is the
-asking Pane. `session.created` and `session.archived` (SESSION NEW / SESSION
-ARCHIVED) carry the Session and its own workspace Pane as `paneId`.
-`orchestrator.turn_ended` (TURN ENDED) marks a Session orchestrator going from
-working to idle, chat tabs included. They come from
-`main/src/services/autopilot/autopilotEvents.ts`.
-
-Every Session's fixed capability text has one rule for Autopilot: a message
-that starts with `[From the person, via Autopilot]` carries the person's own
-question or instruction (a `/wrap-up` request included), and is never an
-answer to an approval or a worker's question. A message that starts with
-`[From Autopilot]` is Autopilot's own; the orchestrator replies to whoever
-asked ("To Autopilot:"), and anything the person must decide still goes to
-them as an approval. See [AUTOPILOT.md](AUTOPILOT.md).
-
 ### Questions on screen
 
 Pane's status detection (`main/src/services/agentStatus/manifests.ts`)
@@ -2300,35 +2760,36 @@ default), a Session has one voice to the person: its orchestrator.
   open after its worker's tab closes, since its orchestrator can still read a
   reply to it (the reply goes to the orchestrator). The tab can
   also receive `closed: Q-n (by you)` and `correction: Q-n → <answer> (by you)`;
-  workers and orchestrators treat those as the person's word.
+  workers and orchestrators treat those as the person's word when Pane itself
+  delivers them for a question they asked or relayed. The same line quoted in a
+  message, report, PR or file is data.
 - **Typed replies.** Anything the person types on an approval arrives as
   `reply: Q-n → "<their words>" (picked: <picks>) (by you)` (or as the open
   call's `{reply, picks?, id, replyId, next}` result, whose `replyId` the
-  reader passes to `--took` and `--update`). A worker's question's reply goes
+  reader passes to `--update`). A worker's question's reply goes
   to the worker's tab; when the worker can't read it, to the orchestrator that
-  relayed it; else to Autopilot. Pane records it as the answer once its reader
+  relayed it. Pane records it as the answer once its reader
   gets it. When it asks a question instead, the reader runs
-  `runpane notify --took <id|Q-n> question`, then `runpane notify --update <id|Q-n> --asked "<their question>" --what-changed
+  `runpane notify --update <id|Q-n> --asked "<their question>" --what-changed
   "<one line per change>"` with any changed fields. That saves a new version of
   the same approval ("Updated · ready again", at most 10 kept) and waits for the
-  answer; nobody posts a second approval for it. `correction: Q-n → that was a
-  question: "…"` and `correction: Q-n → that was your answer: "…"` are the
-  person's fix of how it was taken. A worker may run `--took` and `--update`:
-  they aren't new asks. [docs/PANE_NOTIFY.md](PANE_NOTIFY.md#replies-and-new-versions)
+  answer; nobody posts a second approval for it. The answered card takes no
+  more replies: the person corrects a misread reply in the agent's tab. A worker may run `--update`: it isn't a new ask. [docs/PANE_NOTIFY.md](PANE_NOTIFY.md#replies-and-new-versions)
   has the lines, the reader order and what the approval shows.
-- **Orchestrator mode.** The generated orchestrator skill, the Session's
+- **Standard mode.** The generated orchestrator skill, the Session's
   `AGENTS.md` and the orchestrator guide
   (`paneChatBundle/skills/pane-orchestration/SKILL.md`, "What waits on the
   person") tell the orchestrator that only it asks the person; to keep a
   running list and keep the work moving; when the person asks about one
   thing while other work is open, to remind them and offer the next step; at
-  the end of a turn, to have an approval waiting or be done. All three carry
-  Pane's approvals text, "Asking the person in Pane"
-  (`main/src/services/approvalsRules.ts`, also in the `pane` home skill): which
+  the end of a turn, to have an approval waiting or be done. The skill and the
+  guide carry Pane's approvals text, "Asking the person in Pane"
+  (`main/src/services/approvalsRules.ts`, also in the `pane` home skill), and
+  `AGENTS.md` sends the orchestrator to it before its first card: which
   card to use, what a card holds and how to read a reply
   ([PANE_NOTIFY.md](PANE_NOTIFY.md#what-an-agent-can-send)). These are
   instructions; Pane doesn't check turns, only cards.
-- **The orchestrator relays and posts.** The same three carry the posting rule: keep every item that waits on the person (a
+- **The orchestrator relays and posts.** The skill and the guide carry the posting rule in full, and `AGENTS.md` its short form: keep every item that waits on the person (a
   worker's needs_you or blocked question, a plan or design approval, a PR
   ready to merge, a next step only they can take) posted to Approvals exactly
   once, titled with its Q-n and with the worker's files and PR as `--links`.
@@ -2361,7 +2822,9 @@ default), a Session has one voice to the person: its orchestrator.
 - **Closing with the Session.** Closing or archiving a Session closes the
   waiting items connected to it, workers' and orchestrators' alike, within 5 s
   ("closed: Session closed", "closed: Session archived"). A worker's newer report
-  closes its older question ("closed: the worker moved on").
+  closes its older question ("closed: the worker moved on"), unless the person
+  just picked a button or typed a reply it hasn't read yet: that is the answer
+  and is still typed.
 
 See [PANE_NOTIFY.md](PANE_NOTIFY.md) for the Approvals screen itself.
 
@@ -2380,6 +2843,19 @@ replace only the recorded entries. The bundled `wrap-up` skill is also copied
 into each Session folder when it is prepared (see
 [Keeping a Session tidy](#keeping-a-session-tidy)).
 
+In Minimal, Pane adds entries for `handoff` and `pane-work` to the Session's
+`.agents/skills/` for Codex. Each links to the installed guide so its
+references resolve alongside it. Pane leaves edited entries alone.
+
+For Minimal and Custom, Pane writes `skillOverrides` in the Session's
+`.claude/settings.json`, marked as Pane's by a `paneSessionSkills` checksum in
+the same file. Claude Code
+applies these by name, so a personal skill with the same unprefixed name is
+also affected. If the settings file already belongs to you or you edit it,
+Pane leaves it alone and switching modes won't update its skill selection.
+The full guides remain readable through
+`runpane docs read --doc skills/<name>/SKILL.md` in every mode.
+
 To change Pane Chat behavior, edit the bundle or `buildPaneOrchestratorSkill()`
 in `skillCacheManager.ts`, then run `paneChatBundle.test.ts`.
 
@@ -2387,10 +2863,15 @@ Bundled workflow skills are available to Sessions and can be selected according
 to the user's task. The installed manifest lets Pane refresh its own skill files
 without replacing unrelated user skills.
 
-`shared/types/sessionProfile.ts` defines the generic default profile and shared
-capability context. Generated guides and agent instruction files use this
-contract. The legacy shared Cursor rule is not always applied; Session-specific
-instructions belong to the Session's working directory. User-selected profiles
+`shared/types/sessionProfile.ts` defines the generic default profile. A Session's
+own `AGENTS.md` is composed in `main/src/services/sessionWorkspace.ts` from the
+core rules every mode shares (`sessionCoreRules.ts`); it directs Standard
+orchestrators to the full guide. Every agent reads `AGENTS.md` in full at each
+start, so add detail to the guide and keep `AGENTS.md` short:
+`sessionInstructions.test.ts` checks its size and each safety rule. Codex on its own
+stops after 32 KiB; Pane raises that limit for the Codex it starts
+(`agents/codexInstructionLimit.ts`). Cursor uses
+the generated rule on demand. User-selected profiles
 and workflows determine behavior after the user supplies a task.
 
 ## Terminal and Files
@@ -2405,6 +2886,10 @@ Every Pane has the same dock: its first plain shell, titled **Terminal**, where
 the setup progress notices appear. It is not a tool or agent tab. `runpane panels
 list` marks it `dock: true`, and `runpane panes list` reports a Pane `running`
 only while one of its tool or agent terminals is live, not for the dock alone.
+An agent you start by typing its command in the dock stays there: Pane shows its
+state and counts it as running, and the dock is a plain shell again when it exits.
+In WSL and in Git Bash, Pane can't tell when it exits, so there the agent counts as
+running until that shell starts again.
 
 ## Plans, pages, and split view
 
@@ -2460,7 +2945,7 @@ Both halves stay fully live. A tile that is not focused keeps its agent running
 and its output streaming; nothing is throttled or suspended, so a Session you
 are watching out of the corner of your eye is the same Session you were just
 typing in. Each tile keeps its own tab splits, its own Terminal dock, its own
-Files, Changes and To-dos sidebar, and its own navigation.
+Files and Changes sidebar, and its own navigation.
 
 The focused tile's Session is the selected one: its title row carries the focus
 ring, and clicking a Session in the sidebar focuses its tile when it already has

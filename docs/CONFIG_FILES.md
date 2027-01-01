@@ -17,14 +17,15 @@ If none of these exist, Pane falls back to checking for `scripts/pane-run-script
 
 ## pane.json
 
-This is Pane's native config format. It follows the same schema as [conductor.json](https://docs.conductor.build/core/conductor-json), so teams using Conductor can switch to Pane without changing their config.
+This is Pane's native config format. It follows the same lifecycle-script schema as [conductor.json](https://docs.conductor.build/core/conductor-json), so teams using Conductor can switch to Pane without changing their config. Pane additionally accepts `scripts.install` in either file to control automatic dependency installation.
 
 ### Schema
 
 ```json
 {
   "scripts": {
-    "setup": "pnpm install",
+    "install": "pnpm install --frozen-lockfile",
+    "setup": "pnpm db:migrate",
     "run": "pnpm dev",
     "archive": "pnpm cleanup"
   },
@@ -36,15 +37,35 @@ All fields are optional.
 
 ### Fields
 
+#### `scripts.install`
+
+Overrides the automatic dependency install when a new worktree/session is created. Set it to a command string, or to `false` to skip the automatic install completely:
+
+```json
+"install": "pnpm install --frozen-lockfile"
+"install": "npm ci"
+"install": false
+```
+
+An empty or whitespace-only string is treated as `false`. Other types, including `true`, are invalid and the config file is rejected. This setting overrides only dependency installation: `scripts.setup` still runs afterward, and worktree file sync keeps its normal behavior. Use `false` when your setup script owns dependency installation.
+
+Without `scripts.install`, Pane selects the install in this order:
+
+1. A recognized root `package.json` `packageManager` field selects `<manager> install`. Pane supports `pnpm`, `npm`, `yarn`, and `bun`, including versions with Corepack integrity metadata such as `yarn@4.5.0+sha256...`.
+2. Otherwise, Pane checks root lockfiles in this order: `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `bun.lockb`, `bun.lock`.
+3. If no manager is declared and no lockfile exists, no automatic dependency install runs.
+
+An unrecognized `packageManager` falls back to lockfile detection. When several root lockfiles exist, setup output names the one Pane selected and the others that were present.
+
 #### `scripts.setup`
 
-Runs automatically when a new worktree/session is created. Use for dependency installation, database setup, environment configuration, etc.
+Runs automatically after dependency installation when a new worktree/session is created. Use for database setup, environment configuration, builds, etc.
 
 **Examples:**
 ```json
-"setup": "npm install"
-"setup": "pnpm install && pnpm db:migrate"
-"setup": "bundle install && rails db:setup"
+"setup": "npm run build"
+"setup": "pnpm build && pnpm db:migrate"
+"setup": "bundle exec rails db:setup"
 ```
 
 #### `scripts.run`
@@ -85,10 +106,11 @@ Controls behavior when a new run script starts while one is already running.
 
 ## How Scripts Map to Pane
 
-Each config file format maps to Pane's three lifecycle hooks differently:
+Each config file format maps to Pane's lifecycle hooks differently:
 
 | Lifecycle | pane.json / conductor.json | .gitpod.yml | devcontainer.json |
 |-----------|---------------------------|-------------|-------------------|
+| **Install** (before setup) | `scripts.install` | — | — |
 | **Setup** (worktree creation) | `scripts.setup` | First task's `init` | `postCreateCommand` |
 | **Run** (Play button) | `scripts.run` | First task's `command` | `postStartCommand` |
 | **Archive** (session deletion) | `scripts.archive` | — | — |
@@ -142,13 +164,33 @@ runpane repos update --repo my-app --clear run-script --yes
 
 `repos get` reads the config file at the repository root. At run time Pane reads it from each Pane's worktree, as the next section explains.
 
+## Extra folders
+
+In **Project Settings > Extra folders**, choose **Add folder**. New agent tabs in this project can use the folder where it is. This includes worker tabs in a Session. Every Pane shares the same files, even for a Git repository. Removing a folder from the list or archiving a Pane leaves the external folder in place.
+
+Type `@` in chat to find files by name. Results from extra folders show the full path. If a folder is missing on this computer, Pane names it and starts the tab without it.
+
+Folders start **read-only**. Pane adds a file-edit deny rule for built-in Claude tabs and gives other agents the path without requesting write access. **Editable** allows edits in the original folder. These settings cannot restrict shell commands or take away access the agent already has, including full access.
+
+The built-in Claude terminal combines extra folder rules with Session permissions. Codex gets `--add-dir` for editable folders. Wrappers receive the available folders and access choices as JSON in `PANE_EXTRA_DIRECTORIES` and control their own access. Chat adapters can accept editable folders through ACP. The tab reports unsupported access.
+
+Use absolute paths outside Pane-managed worktrees. Overlapping folders must have the same access level. For WSL projects, use a Linux path, a Windows drive path, or a folder in the project's WSL distribution. The `--extra-directories` option replaces the entire list. Include every folder you want to keep.
+
+```bash
+runpane repos update --repo my-app --extra-directories '[{"path":"/work/shared library"},{"path":"/work/docs","editable":true}]' --yes
+runpane repos get --repo my-app --json
+runpane repos update --repo my-app --clear extra-directories --yes
+```
+
+The same array is available as `extraDirectories` in `--from-json` and in the response from `repos get`.
+
 ## Branch-Local Config
 
 Config files are read from the **session's worktree**, not the project root. This means:
 
 - If a branch modifies `pane.json`, that branch's sessions use the modified config
 - You can test config changes in a worktree before merging to main
-- Different branches can have different setup/run/archive scripts
+- Different branches can have different install/setup/run/archive scripts
 
 ## Quick Start
 
@@ -157,7 +199,7 @@ Config files are read from the **session's worktree**, not the project root. Thi
 ```json
 {
   "scripts": {
-    "setup": "pnpm install",
+    "install": "pnpm install",
     "run": "pnpm dev"
   }
 }
@@ -208,7 +250,8 @@ The Play button tooltip shows exactly what will run and where it came from:
 ```json
 {
   "scripts": {
-    "setup": "pnpm install",
+    "install": "pnpm install",
+    "setup": "pnpm build",
     "run": "pnpm dev",
     "archive": "rm -rf node_modules/.cache"
   }
@@ -232,7 +275,8 @@ The Play button tooltip shows exactly what will run and where it came from:
 ```json
 {
   "scripts": {
-    "setup": "pnpm install --frozen-lockfile",
+    "install": "pnpm install --frozen-lockfile",
+    "setup": "pnpm --filter api db:migrate",
     "run": "concurrently \"pnpm --filter api dev\" \"pnpm --filter web dev\"",
     "archive": "docker compose -f docker-compose.test.yml down -v"
   },
@@ -242,4 +286,4 @@ The Play button tooltip shows exactly what will run and where it came from:
 
 ### Migrating from Conductor
 
-If you already have a `conductor.json`, it works as-is — the schema is identical. You can optionally rename it to `pane.json`. If both files exist, `pane.json` wins.
+If you already have a `conductor.json`, its setup, run, and archive scripts work as-is. You can optionally rename it to `pane.json`. If both files exist, `pane.json` wins.

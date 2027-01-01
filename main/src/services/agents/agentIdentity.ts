@@ -1,7 +1,9 @@
 import { TerminalPanelState } from '../../../../shared/types/panels';
 import type { PaneCommandValue } from '../../daemon/commandRegistry';
 import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
-import { CONFIGURED_AGENT_IDS, configuredAgent } from '../../../../shared/agents';
+import { CONFIGURED_AGENT_IDS, configuredAgent, isConfiguredAgent } from '../../../../shared/agents';
+import { customResumeAgentType, type CustomCommandResume } from '../../../../shared/types/customCommandResume';
+import type { PaneChatAgent } from '../../../../shared/types/paneChat';
 
 export type CliAgentType = NonNullable<TerminalPanelState['agentType']>;
 
@@ -305,6 +307,16 @@ export function isCliAgentType(value: PaneCommandValue): value is CliAgentType {
 }
 
 /**
+ * The agent a saved Session launch command runs, as New Session's default scoping reads it
+ * (#2023): the command word's agent, or the one its resume template names for a wrapper. A
+ * wrapper nothing names (an Agent Farm profile) belongs to no one agent, so undefined.
+ */
+export function sessionCommandAgent(command: string, resume?: CustomCommandResume | null): PaneChatAgent | undefined {
+  const agent = customResumeAgentType(resume) ?? resolveAgentTypeFromCommand(command);
+  return isConfiguredAgent(agent) ? agent : undefined;
+}
+
+/**
  * Detect the CLI agent from a POSIX- or Windows-style executable command word,
  * including quoted paths, env options, and supported wrappers. Arguments and
  * directory names are ignored so incidental agent names cannot affect
@@ -427,6 +439,14 @@ export function codexResumeBase(command: string): string | undefined {
     return `${command.slice(0, spans[i].start).trimEnd()} ${command.slice(spans[i].end).trimStart()}`.trim();
   }
   return command;
+}
+
+/** Where `agent`'s executable ends in a command that plainly runs it, past any `VAR=value`, `env`, `&` or `exec`; undefined for any other wrapper. */
+export function agentExecutableEnd(command: string, agent: CliAgentType, platform: NodeJS.Platform): number | undefined {
+  const spans: Array<{ start: number; end: number }> = [];
+  const tokens = tokenizeShellCommand(command, platform, spans);
+  const at = tokens?.findIndex(token => !ENVIRONMENT_ASSIGNMENT.test(token) && token !== 'env' && !(token === '&' && platform === 'win32') && !OPTIONLESS_COMMAND_WRAPPERS.has(token)) ?? -1;
+  return tokens && at >= 0 && AGENT_EXECUTABLES[normalizeProcessName(tokens[at])] === agent ? spans[at].end : undefined;
 }
 
 /** Remove the positional launch prompt without rewriting shell arguments. */

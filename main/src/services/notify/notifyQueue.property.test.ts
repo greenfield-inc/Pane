@@ -51,7 +51,7 @@ const errorCode = (run: () => void | Promise<void>): string | undefined => {
 };
 
 async function play(steps: Step[]): Promise<void> {
-  const queue = new NotifyQueue({ settings: () => ({ ...DEFAULT_NOTIFY_SETTINGS, showOutsidePane: true }), showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [] });
+  const queue = new NotifyQueue({ settings: () => ({ ...DEFAULT_NOTIFY_SETTINGS }), showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [] });
   /** What each call returned, in the order the calls were made; a call still waiting has none. */
   const returned: NotifyResult[][] = [];
   const expected: NotifyResult[][] = [];
@@ -122,7 +122,7 @@ async function play(steps: Step[]): Promise<void> {
         if (card.state !== 'waiting') {
           assertSame(refused, undefined, `${label}: a second answer is dropped quietly`);
           unchanged = true;
-        } else if (seen !== undefined && seen !== card.version) {
+        } else if ((seen ?? 1) !== card.version) {
           assertSame(refused, 'ERR_NOTIFY_CHANGED', `${label}: an answer to version ${seen} of a card now on version ${card.version}`);
           unchanged = true;
         } else {

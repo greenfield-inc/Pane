@@ -15,6 +15,8 @@ import type { DeviceDriver } from './devices';
 export type ProjectEnvironment = 'wsl' | 'windows' | 'linux' | 'macos';
 
 export interface ToolPanel {
+  /** Current progress from the running worker. Never saved with the tab. */
+  progress?: string;
   id: string;                    // Unique panel instance ID (uuid)
   sessionId: string;             // Associated session/worktree
   type: ToolPanelType;          // 'terminal' for now
@@ -64,6 +66,8 @@ export interface TerminalAgentReport {
   questions?: NotifySubQuestion[];
   /** A blocked report's small text (`--headline`, `--subhead`, or needs_you.compact), as notify takes it. */
   compact?: NotifyCompact;
+  /** A done report's `--keep`: why what the tab still runs (a dev server, a simulator) was left running. */
+  keep?: string;
   /** A blocked report's `--act-in`: the tab of the worker's Pane the person must act in, and its title then. */
   actIn?: { panel: string; label: string };
   /** To-dos (D-408): `--todo T-14`, the to-do the report (and its question) is about. */
@@ -208,7 +212,12 @@ export function commandOf(panel: Pick<ToolPanel, 'type' | 'state'>): TerminalCom
   return (panel.state.customState as TerminalPanelState | undefined)?.command;
 }
 
+/** A running command may have no reliable executable name. */
+export type TerminalCloseCheck = { state: 'idle' | 'unknown' } | { state: 'running'; names: string[] };
+
 export interface TerminalPanelState {
+  /** Wait for this Session's first snapshot before starting the terminal. */
+  pendingSnapshotSessionId?: string;
   // Basic state (implemented in Phase 1-2)
   isInitialized?: boolean;       // Whether PTY process has been started
   cwd?: string;                  // Current working directory
@@ -229,6 +238,8 @@ export interface TerminalPanelState {
   alternateScreenBuffer?: string;         // Recent TUI/alternate-screen output, kept separate from shell scrollback
   isAlternateScreen?: boolean;            // Whether the live terminal is currently in alternate-screen/TUI mode
   serializedBuffer?: string;             // xterm.js serialized terminal state (includes full visual buffer)
+  /** `terminal:getState` only: the size the snapshot was drawn at. A host that sends it also announces every later size (`terminal:size`). */
+  grid?: { cols: number; rows: number };
   /**
    * The emulator's plain-text view of the screen at the last save.
    *
@@ -351,26 +362,6 @@ export interface DiffPanelState {
   commitSha?: string;               // Specific commit being viewed
 }
 
-// Panel status type - mirrors session status but at panel level
-export type PanelStatus = 'idle' | 'running' | 'waiting' | 'stopped' | 'completed_unviewed' | 'error' | 'interrupted';
-
-// Base interface for AI panel states (Claude, Codex, etc.)
-export interface BaseAIPanelState {
-  // Common state for all AI tools
-  isInitialized?: boolean;       // Whether AI process has been started
-  lastPrompt?: string;           // Last user prompt
-  model?: string;                // Model being used
-  lastActivityTime?: string;     // For "idle since" indicators
-  lastInput?: string;            // Last input sent to the AI
-
-  // Panel-level status tracking (independent per panel)
-  panelStatus?: PanelStatus;     // Current panel execution status
-  hasUnviewedContent?: boolean;  // Whether panel has content not yet viewed
-
-  // Generic agent session ID for resume functionality (used by all AI agents)
-  agentSessionId?: string;        // The AI agent's session ID for resuming conversations
-}
-
 export interface ExplorerPanelState {
   filePath?: string;              // Currently open file
   content?: string;               // File content (for unsaved changes)
@@ -489,6 +480,8 @@ export interface BrowserPageSize {
 }
 
 export interface ToolPanelMetadata {
+  /** A terminal title follows the conversation until someone names the tab. Older tabs have no marker. */
+  autoTitle?: boolean;
   createdAt: string;
   lastActiveAt: string;
   position: number;              // Tab order
@@ -546,11 +539,6 @@ export interface CreatePanelRequest {
   announceActivation?: boolean;  // Host-initiated: also ask clients on this Pane to show it (panel:activeChanged).
 }
 
-export interface UpdatePanelRequest {
-  panelId: string;
-  updates: Partial<ToolPanel>;
-}
-
 // Type for resumable sessions after graceful shutdown
 export interface ResumableSession {
   sessionId: string;
@@ -585,23 +573,13 @@ export type PanelEventType =
   | 'explorer:file_changed'      // When file content changes in explorer
   // Logs panel events
   | 'process:started'            // When a script process starts
-  | 'process:output'             // When process produces output
   | 'process:ended'              // When process exits
   // Git operation events
   | 'git:operation_started'      // When a git operation begins
   | 'git:operation_completed'    // When a git operation succeeds
   | 'git:operation_failed'        // When a git operation fails
 
-export interface PanelEventSubscription {
-  panelId: string;
-  eventTypes: PanelEventType[];
-  callback: (event: PanelEvent) => void;
-}
-
 export interface PanelCapabilities {
-  canEmit: PanelEventType[];      // Events this panel type can produce
-  canConsume: PanelEventType[];   // Events this panel type listens to
-  requiresProcess?: boolean;       // Whether panel needs a background process
   singleton?: boolean;             // Only one instance allowed per session
   permanent?: boolean;             // Cannot be closed (for diff panel)
   canAppearInProjects?: boolean;  // Whether panel can appear in project view
@@ -625,79 +603,52 @@ interface PanelCapabilityRegistry {
 // Panel Registry - Currently only terminal is implemented
 export const PANEL_CAPABILITIES: PanelCapabilityRegistry = {
   /** A phone simulator or emulator's live screen (docs/DEVICES.md); one per platform per Pane. */
-  device: { canEmit: [], canConsume: [], singleton: false, canAppearInProjects: true, canAppearInWorktrees: true },
-  notes: { canEmit: [], canConsume: [], singleton: true, canAppearInProjects: true, canAppearInWorktrees: true },
+  device: { singleton: false, canAppearInProjects: true, canAppearInWorktrees: true },
+  notes: { singleton: true, canAppearInProjects: true, canAppearInWorktrees: true },
   terminal: {
-    canEmit: ['terminal:exit'],
-    canConsume: [], // Terminal doesn't consume events in Phase 1-2
-    requiresProcess: true,
     singleton: false,
     canAppearInProjects: true,       // Terminal can appear in projects
     canAppearInWorktrees: true       // Terminal can appear in worktrees
   },
   chat: {
-    canEmit: [],
-    canConsume: [],
-    requiresProcess: true,           // The host runs the agent's ACP adapter
     singleton: false,
     canAppearInProjects: true,
     canAppearInWorktrees: true,
   },
   diff: {
-    canEmit: ['diff:refreshed'],
-    canConsume: ['git:operation_completed'],
-    requiresProcess: false,           // No background process
     singleton: true,                  // Only one diff panel
     permanent: true,                  // Cannot be closed
     canAppearInProjects: false,       // Diff not available in projects (no worktree)
     canAppearInWorktrees: true        // Diff only in worktrees
   },
   explorer: {
-    canEmit: ['explorer:file_saved', 'explorer:file_changed'],
-    canConsume: [],
-    requiresProcess: false,          // No background process needed
     singleton: false,                // Multiple explorers allowed
     canAppearInProjects: true,       // Explorer can appear in projects
     canAppearInWorktrees: true       // Explorer can appear in worktrees
   },
   editor: {
-    canEmit: ['explorer:file_saved', 'explorer:file_changed'],
-    canConsume: ['git:operation_completed', 'diff:refreshed'],
-    requiresProcess: false,
     singleton: false,                // One tab per open file
     canAppearInProjects: true,
     canAppearInWorktrees: true
   },
   logs: {
-    canEmit: ['process:started', 'process:output', 'process:ended'],
-    canConsume: [],                  // Logs doesn't listen to other panels
-    requiresProcess: true,           // Manages script processes
     singleton: true,                 // ONLY ONE logs panel per session
     canAppearInProjects: true,       // Logs can appear in projects
     canAppearInWorktrees: true       // Logs can appear in worktrees
   },
   dashboard: {
-    canEmit: [],                     // Dashboard doesn't emit events
-    canConsume: [],
-    requiresProcess: false,          // No background process
     singleton: true,                 // Only one dashboard panel
     permanent: true,                 // Cannot be closed (like diff panel)
     canAppearInProjects: true,       // Dashboard ONLY in projects
     canAppearInWorktrees: false      // Dashboard NOT in worktrees
   },
   'setup-tasks': {
-    canEmit: [],                     // Setup tasks doesn't emit events
-    canConsume: [],
-    requiresProcess: false,          // No background process
     singleton: true,                 // Only one setup tasks panel
     permanent: true,                 // Cannot be closed (like dashboard)
     canAppearInProjects: true,       // Setup tasks ONLY in projects
     canAppearInWorktrees: false      // Setup tasks NOT in worktrees
   },
   browser: {
-    canEmit: [],
-    canConsume: [],
-    requiresProcess: false,
     singleton: false,
     permanent: false,                // NOT permanent in capabilities — auto-created default gets permanent via metadata
     canAppearInProjects: false,      // Browser panels only make sense in worktree sessions

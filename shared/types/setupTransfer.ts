@@ -1,3 +1,5 @@
+import type { PermissionMode } from './config';
+import type { SessionInstructionMode } from './sessionProfile';
 import type { CustomCommandResume } from './customCommandResume';
 import type { PaneChatAgent } from './paneChat';
 import type { VoiceDictationLanguage, VoiceTranscriptionMode } from './voiceTranscription';
@@ -49,8 +51,9 @@ export interface SetupAgentPresets {
   defaultSessionCommand?: string;
   defaultSessionResume?: CustomCommandResume | null;
   defaultSessionProfile?: string;
+  defaultSessionInstructionMode?: SessionInstructionMode;
   defaultSessionPinned?: boolean;
-  defaultPermissionMode?: 'approve' | 'ignore';
+  defaultPermissionMode?: PermissionMode;
   defaultModel?: string;
 }
 
@@ -88,7 +91,7 @@ export interface SetupSessionCreationPreferences {
   selectedTools?: { claude?: boolean };
   claudeConfig?: {
     model?: 'auto' | 'sonnet' | 'opus' | 'haiku';
-    permissionMode?: 'ignore' | 'approve';
+    permissionMode?: PermissionMode;
     ultrathink?: boolean;
   };
   showAdvanced?: boolean;
@@ -130,7 +133,6 @@ export interface SetupPreferenceConfig {
   notesEnabled?: boolean;
   todosEnabled?: boolean;
   autoContinueSessions?: boolean;
-  sessionProfilesEnabled?: boolean;
   sessionCreationPreferences?: SetupSessionCreationPreferences;
 }
 

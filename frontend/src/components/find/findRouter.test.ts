@@ -60,6 +60,26 @@ describe('resolveFindPanelId', () => {
     expect(resolveFindPanelId(input({ active: 'tab-button', activeIsEditable: false, fallbackId: 'preview' }))).toBe('preview');
   });
 
+  // Approvals opened from the sidebar (or brought up from a notification): focus is on the
+  // Approvals button or the body, and no Session tab is on screen.
+  it('searches the biggest surface on screen when focus is outside every one and no tab is shown', () => {
+    const targets = [
+      { id: 'approval-column', root: node('column'), visible: true, area: 200 },
+      { id: 'approvals-screen', root: node('screen'), visible: true, area: 900 },
+      { id: 'hidden-chat', root: node('chat'), visible: false, area: 5000 },
+    ];
+    expect(resolveFindPanelId(input({ targets, active: 'approvals-nav-button', fallbackId: 'hidden-chat' }))).toBe('approvals-screen');
+    expect(resolveFindPanelId(input({ targets, active: null, lastInteractedId: null }))).toBe('approvals-screen');
+  });
+
+  it('still prefers the focused group active tab over the biggest surface', () => {
+    const targets = [
+      { id: 'terminal', root: terminalRoot, visible: true, area: 100 },
+      { id: 'preview', root: previewRoot, visible: true, area: 900 },
+    ];
+    expect(resolveFindPanelId(input({ targets, active: 'sidebar-row', fallbackId: 'terminal' }))).toBe('terminal');
+  });
+
   it('returns null when nothing is searchable', () => {
     expect(resolveFindPanelId(input({ targets: [], fallbackId: 'dashboard' }))).toBeNull();
   });

@@ -70,7 +70,8 @@ type ClientStateUpdate = { activeProfileId?: string | null; mode?: string };
 type TransportReply = { success: boolean; error?: string; data?: object | null };
 type ResyncEvent = { hostChanged: boolean; restoreId: number };
 let committed: ClientState = { mode: 'local', activeProfileId: null };
-let connectionListener: ((state: RemotePaneConnectionState) => void) | null = null;
+// As in preload, the machine menu and a pending open can listen at the same time.
+const connectionListeners = new Set<(state: RemotePaneConnectionState) => void>();
 const handlers = new Map<PropertyKey, Set<(event: ResyncEvent) => void>>();
 let pendingSwitch: { updates: ClientStateUpdate; resolve: (value: TransportReply) => void } | null = null;
 let restores = 0;
@@ -78,7 +79,10 @@ window.addEventListener('pane:host-restored', () => { restores += 1; });
 
 /** Main routes a daemon-owned channel by the connection's mode (remotePaneClient.invoke). */
 const routed = (): HostKey => connection.mode === 'remote' ? 'R' : 'local';
-const publish = (next: RemotePaneConnectionState) => { connection = next; connectionListener?.(next); };
+const publish = (next: RemotePaneConnectionState) => {
+  connection = next;
+  connectionListeners.forEach(listener => listener(next));
+};
 // SAFETY: The mounted views read only these config fields in this fixture.
 const config = (): AppConfig => ({ appearance: DEFAULT_APPEARANCE, theme: 'dark', analytics: { enabled: false }, customCommands: [], defaultOrchestratorAgent: 'claude', remoteDaemon: { ...createDefaultRemoteDaemonConfig(), client: { ...createDefaultRemoteDaemonConfig().client, profiles, computers: convertProfiles(profiles, null).computers, mode: committed.mode, activeProfileId: committed.activeProfileId } } } as AppConfig);
 const ok = <T extends object | null>(data: T): TransportReply => ({ success: true, data });
@@ -97,7 +101,10 @@ const api = {
   remoteDaemon: {
     getConnectionState: () => Promise.resolve(ok(connection)),
     getHostState: defaultMethod,
-    onConnectionStateChanged: (listener: (state: RemotePaneConnectionState) => void) => { connectionListener = listener; return () => { connectionListener = null; }; },
+    onConnectionStateChanged: (listener: (state: RemotePaneConnectionState) => void) => {
+      connectionListeners.add(listener);
+      return () => { connectionListeners.delete(listener); };
+    },
     onHostStateChanged: () => () => {},
     listTailnetMachines: () => Promise.resolve({ success: false, error: 'No Tailscale in this fixture' }),
     getWorkspaceAccess: () => Promise.resolve(ok({ machineName: 'laptop-L' })),

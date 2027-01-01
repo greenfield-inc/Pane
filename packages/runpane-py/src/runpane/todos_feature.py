@@ -1,19 +1,15 @@
-"""To-dos is experimental and off by default (T-39).
+"""To-dos is removed: it is off for everyone, whatever `todosEnabled` a Pane's config still says.
 
-Settings > Advanced > Experimental > To-dos saves `todosEnabled` in `<pane-dir>/config.json`. While it
-is off, `runpane todos ...` refuses, and help and agent-context carry no to-do text. `--todo` on notify,
-report and agents start is still accepted (an agent with an older prompt keeps its question) and
-dropped. Mirrors packages/runpane/src/todosFeature.ts.
+`runpane todos ...` refuses, and help and agent-context carry no to-do text. `--todo` on notify, report
+and agents start is still accepted (an agent with an older prompt keeps its question) and dropped.
+Mirrors packages/runpane/src/todosFeature.ts.
 """
 
 from __future__ import annotations
 
-import json
-import os
 import re
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Sequence
 
-from .daemon_client import resolve_pane_directory
 from .notify import RunpaneError
 
 TODOS_DISABLED_CODE = "TODOS_DISABLED"
@@ -21,26 +17,16 @@ TODO_TEXT = re.compile(r"to-do|todos|--todo", re.IGNORECASE)
 TODO_FLAG_USAGE = re.compile(r" \[--todo <T-n>\]")
 
 
-def todos_enabled(pane_dir: str) -> bool:
-    """Whether To-dos is on in this Pane directory; a missing or unreadable config counts as off."""
-    try:
-        with open(os.path.join(pane_dir, "config.json"), encoding="utf-8") as handle:
-            config = json.load(handle)
-    except (OSError, ValueError):
-        return False
-    return isinstance(config, dict) and config.get("todosEnabled") is True
-
-
-def todos_on(pane_dir: Optional[str] = None) -> bool:
-    """The same, for `--pane-dir` (else PANE_DIR, else ~/.pane)."""
-    return todos_enabled(resolve_pane_directory(pane_dir))
+def todos_on() -> bool:
+    """Whether To-dos is on: never, now that it is removed."""
+    return False
 
 
 def todos_disabled_error() -> RunpaneError:
     return RunpaneError(
         TODOS_DISABLED_CODE,
-        "To-dos is turned off in this Pane, so nothing was read or changed. Saved to-dos are kept.",
-        "Turn it on in Settings > Advanced > Experimental > To-dos, then run this again.",
+        "To-dos is turned off: this version of Pane no longer has it, so nothing was read or changed. Saved to-dos are kept in Pane's database.",
+        "Start work in its own Session with `runpane sessions create`, and ask the person with `runpane notify`.",
     )
 
 

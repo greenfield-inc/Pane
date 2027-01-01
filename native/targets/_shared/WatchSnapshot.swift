@@ -34,6 +34,7 @@ struct WatchQuestion: Equatable {
   var options: [WatchQuickAnswer] = []
   /// It takes a typed answer, which the watch app can dictate.
   var reply = false
+  var revision: Int?
 }
 
 /// A Pane under Working or Ready in the watch app's Recents.
@@ -130,7 +131,8 @@ struct WatchSnapshot: Equatable {
       at: time(fields["at"]),
       quick: quick(fields["quick"]),
       options: answers(fields["options"]),
-      reply: fields["reply"] as? Bool ?? false
+      reply: fields["reply"] as? Bool ?? false,
+      revision: wholeNumber(fields["revision"])
     )
   }
 

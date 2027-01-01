@@ -1,4 +1,4 @@
-import { leadingQn } from '@shared/autopilotDecision';
+import { leadingQn } from '@shared/leadingQn';
 import { EMPTY_TODO_SCOPE, inTodoScope, todoApprovalScope, type TodoApprovalScope } from '@shared/sessionTodos';
 import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
 import type { TodosSnapshot } from '@shared/types/todos';
@@ -31,7 +31,7 @@ export function sessionTodoScope(todos: TodosSnapshot | undefined, sessionId: st
  * own, and those of the to-dos it requested (`todos`), which name the to-do or its hidden Session
  * and not this one.
  */
-function countsFor(item: NotifyItem, sessionId: string, todos: TodoApprovalScope): boolean {
+export function countsFor(item: NotifyItem, sessionId: string, todos: TodoApprovalScope): boolean {
   return inSession(item, sessionId) || (summaryItemId(item) !== null && inTodoScope(item, todos));
 }
 

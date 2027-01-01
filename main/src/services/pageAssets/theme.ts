@@ -1,4 +1,4 @@
-import { attributeText, htmlParts, MAX_HTML_TAGS } from './html';
+import { attributeText, htmlParts, MAX_HTML_TAGS } from '../../../../shared/utils/html';
 
 const SCHEME_QUERY = /\(\s*prefers-color-scheme\s*:\s*(light|dark)\s*\)/giu;
 /** CSS comments and quoted strings, which hold a page's words (`content: "..."`), never its rules. */

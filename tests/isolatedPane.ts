@@ -1,8 +1,12 @@
 import { _electron as electron, expect, type ElectronApplication, type Page } from '@playwright/test';
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { appendFileSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
+
+/** What `app.evaluate` hands its code: the app's `require('electron')`. */
+type ElectronModule = typeof import('electron');
 
 /**
  * A fully isolated Pane for end-to-end journeys (D-288): its own PANE_DIR, Electron profile,
@@ -11,6 +15,8 @@ import path from 'node:path';
  * CLAUDE*, AGENT_FARM*). It refuses to start when any of it resolves to the real ~/.pane.
  */
 declare global {
+  /** In the app's main process: the answers `evaluateInMain` keeps. */
+  var __answers: Map<string, Promise<unknown>> | undefined;
   interface Window {
     /** The Session activity recorders the journeys install: each Session's icon changes, with times. */
     __activity?: Record<string, Array<{ state: string; at: number }>>;
@@ -67,6 +73,8 @@ export function isolatedPane(prefix: string, extra: Record<string, string> = {},
     PANE_DISABLE_LAUNCH_INTRO: '1',
     // No Tailscale discovery: a test Pane never probes the person's real machines (D-288).
     PANE_DISABLE_TAILSCALE: '1',
+    // Never takes focus from the app the person is in.
+    PANE_TEST_NO_ACTIVATE: '1',
     NODE_ENV: 'development',
     ...extra,
   });
@@ -90,6 +98,41 @@ export function isolatedPane(prefix: string, extra: Record<string, string> = {},
   return { root, paneDir, home, env };
 }
 
+/**
+ * `app.evaluate`, for code that must run once and whose answer must arrive. Electron's inspector loses
+ * an answer when V8 collects garbage just as the code finishes: the code has run, but the call fails with
+ * "Resulting promise was garbage collected". So the app keeps each answer, and a lost one is asked for
+ * again without running the code again.
+ */
+export async function evaluateInMain<Value, Arg = undefined>(app: ElectronApplication, run: (electron: ElectronModule, arg: Arg) => Value | Promise<Value>, arg?: Arg): Promise<Value> {
+  const key = randomUUID();
+  const isLost = (error: Error) => error.message.includes('Resulting promise was garbage collected');
+  let answer = app.evaluate((electron, [key, source, arg]) => {
+    // SAFETY: `source` is the text of `run`, which Playwright would send the same way.
+    const code = (0, eval)(`(${source})`) as typeof run;
+    // SAFETY: an `arg` left out is undefined here too, which is what `run` then takes.
+    const kept = (async () => code(electron, arg as Arg))();
+    kept.catch(() => undefined);
+    (globalThis.__answers ??= new Map()).set(key, kept);
+    return kept;
+  }, [key, run.toString(), arg] as const);
+  for (;;) {
+    try {
+      return await answer;
+    } catch (error) {
+      if (!(error instanceof Error) || !isLost(error)) throw error;
+      console.log('[isolated Pane] the inspector lost an answer; asking for it again');
+      // SAFETY: the app keeps, under this key, the promise made above.
+      answer = app.evaluate((_electron, kept) => globalThis.__answers?.get(kept) as Promise<Value>, key);
+    }
+  }
+}
+
+/** The preload's API is on the page. */
+async function bridgeReady(page: Page): Promise<void> {
+  await page.waitForFunction(() => !!window.electronAPI?.orchestrationSessions, undefined, { timeout: 30_000, polling: 250 });
+}
+
 export async function launchIsolated(pane: IsolatedPane, baseURL: string | undefined, extra: Record<string, string> = {}): Promise<{ app: ElectronApplication; page: Page }> {
   const env = { ...pane.env, VITE_PORT: new URL(baseURL ?? 'http://localhost:4521').port, ...extra };
   assertNotRealPane(env);
@@ -108,28 +151,42 @@ export async function launchIsolated(pane: IsolatedPane, baseURL: string | undef
   const isMain = (candidate: Page): boolean => /^https?:|^file:/.test(candidate.url()) && !candidate.url().includes('notify.html');
   await expect.poll(() => app.windows().some(isMain), { timeout: 30_000 }).toBe(true);
   const page = app.windows().find(isMain)!;
-  await page.waitForFunction(() => !!window.electronAPI?.orchestrationSessions, undefined, { timeout: 30_000, polling: 250 });
+  await bridgeReady(page);
   if (logFile) {
     page.on('console', message => { if (message.type() === 'error' || message.type() === 'warning') appendFileSync(logFile, `[renderer ${message.type()}] ${message.text()}\n`); });
     page.on('crash', () => appendFileSync(logFile, '[renderer] crashed\n'));
   }
-  await app.evaluate(({ BrowserWindow }) => {
+  // app.close() is an ordinary quit, which would otherwise ask about the agents a journey left open.
+  await page.evaluate(() => window.electronAPI.config.update({ quitBehavior: 'stop-agents' }));
+  await evaluateInMain(app, ({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows().find(candidate => !candidate.webContents.getURL().includes('notify.html'));
     window?.setContentSize(1500, 950);
   });
   return { app, page };
 }
 
-/** First-run dialogs (onboarding's agent picker, the welcome) can open a few seconds in. */
+/** What App.tsx reads before it opens onboarding, the welcome and the Support Pane dialog. */
+const FIRST_RUN_PREFERENCES = ['onboarding_repo_setup', 'hide_welcome', 'onboarding_gh_prompt_shown'];
+
+/**
+ * Past the first-run dialogs and the keyboard shortcuts notice, which can open seconds after a launch.
+ * Marks them seen and loads the window again, so none can open later; a Pane already marked (a
+ * relaunch) only waits for its sidebar.
+ */
 export async function dismissDialogs(page: Page): Promise<void> {
-  const deadline = Date.now() + 8_000;
-  while (Date.now() < deadline) {
-    for (const name of ['No thanks', 'Get Started', 'Skip', 'Skip for now']) {
-      const button = page.getByRole('button', { name, exact: true });
-      if (await button.isVisible().catch(() => false)) await button.click().catch(() => undefined);
-    }
-    await page.waitForTimeout(250);
+  const marked = await page.evaluate(async keys => {
+    const { config, preferences } = window.electronAPI;
+    const values = await Promise.all(keys.map(key => preferences.get(key)));
+    if (values.every(value => value === 'true')) return true;
+    for (const key of keys) await preferences.set(key, 'true');
+    await config.update({ keymapNotice: 'seen' });
+    return false;
+  }, FIRST_RUN_PREFERENCES);
+  if (!marked) {
+    await page.reload();
+    await bridgeReady(page);
   }
+  await expect(page.locator('.pane-sidebar-slot')).toBeVisible({ timeout: 30_000 });
 }
 
 /** The isolated Pane's bundled `runpane`, as an agent in the given tab would run it. */

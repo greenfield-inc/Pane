@@ -41,7 +41,6 @@ const ranSchema = boundary.object({
 let listener: TabListener;
 let endpoint: PaneMcpEndpoint | undefined;
 let enabled = true;
-const tabDirs: string[] = [];
 beforeEach(async () => {
   vi.stubEnv('PANE_DIR', appDir);
   enabled = true;
@@ -54,7 +53,6 @@ afterEach(async () => {
   endpoint?.detachAll();
   endpoint = undefined;
   await listener.stop();
-  for (const dir of tabDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
 function start() {
@@ -71,7 +69,6 @@ function start() {
 
 function tab(panelId: string, env: Record<string, string> = {}): PaneMcpTab {
   const cwd = mkdtempSync(path.join(os.tmpdir(), `pane-mcp-${panelId}-`));
-  tabDirs.push(cwd);
   return { panelId, cwd, agentLabel: 'Claude', env: { PATH: process.env.PATH ?? '', PANE_PANEL_ID: panelId, ...env } };
 }
 
@@ -246,7 +243,8 @@ describe('PaneMcpEndpoint', () => {
     abort.abort();
     await call;
     await until(() => !alive(pid), 'the runpane process to end');
-  });
+    // Counted: the body builds the endpoint's handler once and starts one Node process, which a plain kill ends.
+  }, HANDLER_BUILD_BUDGET_MS + PROCESS_START_BUDGET_MS);
 
   it("keeps new tabs on stdio once Pane's MCP tools fail to load", async () => {
     endpoint = new PaneMcpEndpoint({

@@ -2,7 +2,7 @@ import { execFileSync } from 'child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { gitSteps } from '../test/gitBudget';
 import { CommandRunner } from '../utils/commandRunner';
 import { PathResolver } from '../utils/pathResolver';
@@ -113,7 +113,7 @@ for (const savedResolution of [false, true]) {
 it('fast-forwards the literal target after rebasing the literal feature branch', async () => {
   commit(project, 'base.txt', 'base content\n', 'Base change');
   commit(worktree, 'feature.txt', 'feature content\n', 'Feature change');
-  await manager.mergeWorktreeToMain(project, worktree, base, runner);
+  await manager.mergeWorktreeToMain(project, worktree, base, undefined, runner);
   expect(git(project, 'branch', '--show-current')).toBe(base);
   expect(git(project, 'log', '-3', '--format=%s')).toBe('Feature change\nBase change\nInitial');
   expect(readFileSync(join(project, 'base.txt'), 'utf8')).toBe('base content\n');
@@ -124,7 +124,7 @@ it('squashes the literal feature branch with an unchanged literal message and at
   commit(worktree, 'feature.txt', 'first content\n', 'First feature change');
   commit(worktree, 'feature.txt', 'final content\n', 'Second feature change');
   const message = 'Literal "$PANE_OP_LITERAL" `%PATH%`\n\nBody with ; and &';
-  await manager.squashAndMergeWorktreeToMain(project, worktree, base, message, runner);
+  await manager.squashAndMergeWorktreeToMain(project, worktree, base, undefined, message, runner);
   expect(git(project, 'rev-list', '--count', 'HEAD')).toBe('2');
   expect(readFileSync(join(project, 'feature.txt'), 'utf8')).toBe('final content\n');
   expect(git(project, 'log', '-1', '--format=%B')).toBe(message + '\n\nCo-Authored-By: Pane <runpane@users.noreply.github.com>');
@@ -136,8 +136,8 @@ for (const squash of [false, true]) {
     commit(project, 'shared.txt', 'base edit\n', 'Base change');
     commit(worktree, 'shared.txt', 'feature edit\n', 'Feature change');
     const operation = squash
-      ? manager.squashAndMergeWorktreeToMain(project, worktree, base, 'Must not commit', runner)
-      : manager.mergeWorktreeToMain(project, worktree, base, runner);
+      ? manager.squashAndMergeWorktreeToMain(project, worktree, base, undefined, 'Must not commit', runner)
+      : manager.mergeWorktreeToMain(project, worktree, base, undefined, runner);
     await expect(operation).rejects.toThrow(squash ? 'Failed to squash and merge' : 'Failed to merge');
     expect(git(worktree, 'status', '--porcelain')).toBe('');
     expect(git(worktree, 'log', '-1', '--format=%s')).toBe('Feature change');
@@ -146,3 +146,141 @@ for (const squash of [false, true]) {
     expect(readFileSync(join(project, 'shared.txt'), 'utf8')).toBe('base edit\n');
   }, gitSteps(16));
 }
+
+describe('Merge to Main', () => {
+  const remote = `origin/${base}`;
+  let teammate: string;
+
+  beforeEach(() => {
+    const origin = join(root, 'origin.git');
+    teammate = join(root, 'teammate');
+    git(root, 'clone', '--bare', '--', project, origin);
+    git(project, 'remote', 'add', 'origin', origin);
+    git(project, 'fetch', 'origin');
+    git(root, 'clone', '--', origin, teammate);
+    for (const args of [['user.name', 'Teammate'], ['user.email', 'teammate@example.invalid'], ['commit.gpgsign', 'false']]) {
+      git(teammate, 'config', ...args);
+    }
+    git(worktree, 'reset', '--hard', remote);
+  });
+
+  /** A teammate's merged branch is on the remote and fetched; local main has not been pulled. */
+  function teammatePushes(): void {
+    git(teammate, 'checkout', '-b', 'topic');
+    commit(teammate, 'teammate.txt', 'teammate\n', 'Teammate change');
+    git(teammate, 'checkout', base);
+    git(teammate, 'merge', '--no-ff', '-m', 'Teammate merge', 'topic');
+    git(teammate, 'push', 'origin', base);
+    git(project, 'fetch', 'origin');
+  }
+  const merges = {
+    squash: (path: string, message: string) => manager.squashAndMergeWorktreeToMain(project, path, base, remote, message, runner),
+    regular: (path: string, _message: string) => manager.mergeWorktreeToMain(project, path, base, remote, runner),
+  };
+
+  for (const kind of ['squash', 'regular'] as const) {
+    it(`keeps a teammate's commit out of a ${kind} merge when local main is behind, so main can be pushed`, async () => {
+      teammatePushes();
+      git(worktree, 'reset', '--hard', remote);
+      commit(worktree, 'mine.txt', 'mine\n', 'My change');
+      await merges[kind](worktree, 'My change');
+      expect(git(project, 'log', '--first-parent', '--format=%an: %s', base)).toBe('Fixture: My change\nTeammate: Teammate merge\nFixture: Initial');
+      expect(git(project, 'show', '--format=', '--name-only', base)).toBe('mine.txt');
+      git(project, 'push', 'origin', base);
+      expect(git(project, 'rev-parse', remote)).toBe(git(project, 'rev-parse', base));
+    }, gitSteps(45));
+
+    it(`lands two Panes in a row with a ${kind} merge and no push between`, async () => {
+      const second = join(root, 'second');
+      git(project, 'worktree', 'add', '-b', 'second', second, remote);
+      commit(worktree, 'first.txt', 'first\n', 'First Pane');
+      commit(second, 'second.txt', 'second\n', 'Second Pane');
+      await merges[kind](worktree, 'First Pane');
+      await merges[kind](second, 'Second Pane');
+      expect(git(project, 'log', '--format=%s', base)).toBe('Second Pane\nFirst Pane\nInitial');
+      expect(git(project, 'show', '--format=', '--name-only', base)).toBe('second.txt');
+    }, gitSteps(55));
+  }
+
+  it('gives the branch its own commits back when main cannot take the squash', async () => {
+    commit(worktree, 'mine.txt', 'one\n', 'First of mine');
+    commit(worktree, 'mine.txt', 'two\n', 'Second of mine');
+    const head = git(worktree, 'rev-parse', 'HEAD');
+    // An untracked file in the project folder is in the way of the fast-forward.
+    writeFileSync(join(project, 'mine.txt'), 'not committed\n');
+    await expect(merges.squash(worktree, 'Mine')).rejects.toThrow('Failed to squash and merge');
+    expect(git(worktree, 'rev-parse', 'HEAD')).toBe(head);
+    expect(git(worktree, 'status', '--porcelain')).toBe('');
+    expect(readFileSync(join(project, 'mine.txt'), 'utf8')).toBe('not committed\n');
+    expect(git(project, 'log', '--format=%s', base)).toBe('Initial');
+  }, gitSteps(40));
+
+  it('changes nothing when local main and the remote have each moved on', async () => {
+    teammatePushes();
+    git(worktree, 'reset', '--hard', remote);
+    commit(worktree, 'mine.txt', 'mine\n', 'My change');
+    commit(project, 'unpushed.txt', 'unpushed\n', 'Unpushed on main');
+    const heads = () => [git(worktree, 'rev-parse', 'HEAD'), git(project, 'rev-parse', base)];
+    const before = heads();
+    await expect(merges.squash(worktree, 'My change')).rejects.toMatchObject({ gitOutput: expect.stringContaining('Nothing was changed') });
+    expect(heads()).toEqual(before);
+  }, gitSteps(35));
+
+  it('keeps commits taken from another remote out of a squash', async () => {
+    const original = join(root, 'original.git');
+    git(root, 'clone', '--bare', '--', project, original);
+    git(teammate, 'remote', 'add', 'original', original);
+    commit(teammate, 'teammate.txt', 'teammate\n', 'Teammate change');
+    git(teammate, 'push', 'original', base);
+    git(project, 'remote', 'add', 'original', original);
+    git(project, 'fetch', 'original');
+    git(worktree, 'reset', '--hard', `original/${base}`);
+    commit(worktree, 'mine.txt', 'mine\n', 'My change');
+    await merges.squash(worktree, 'My change');
+    expect(git(project, 'log', '--format=%an: %s', base)).toBe('Fixture: My change\nTeammate: Teammate change\nFixture: Initial');
+    expect(git(project, 'show', '--format=', '--name-only', base)).toBe('mine.txt');
+  }, gitSteps(45));
+
+  it('keeps a fix made inside a merge commit', async () => {
+    commit(project, 'shared.txt', 'main edit\n', 'Main change');
+    commit(worktree, 'mine.txt', 'mine\n', 'My change');
+    git(worktree, 'merge', '--no-ff', '--no-commit', base);
+    writeFileSync(join(worktree, 'mine.txt'), 'mine, fixed for the merge\n');
+    git(worktree, 'commit', '-am', 'Merge main');
+    await merges.squash(worktree, 'My change');
+    expect(git(project, 'show', `${base}:mine.txt`)).toBe('mine, fixed for the merge');
+    expect(git(project, 'log', '--format=%s', base)).toBe('My change\nMain change\nInitial');
+  }, gitSteps(35));
+
+  it('leaves an unfinished rebase alone', async () => {
+    commit(project, 'shared.txt', 'main edit\n', 'Main change');
+    commit(worktree, 'shared.txt', 'my edit\n', 'My change');
+    expect(() => git(worktree, 'rebase', base)).toThrow();
+    writeFileSync(join(worktree, 'shared.txt'), 'resolved by hand\n');
+    git(worktree, 'add', 'shared.txt');
+    await expect(merges.squash(worktree, 'My change')).rejects.toMatchObject({ gitOutput: expect.stringContaining('A rebase may be unfinished') });
+    expect(readFileSync(join(worktree, 'shared.txt'), 'utf8')).toBe('resolved by hand\n');
+    expect(git(worktree, 'status')).toContain('rebase in progress');
+  }, gitSteps(25));
+
+  it('counts a merge as done when Git is stopped after main has moved', async () => {
+    commit(worktree, 'mine.txt', 'mine\n', 'My change');
+    const execFile = runner.execFile.bind(runner);
+    vi.spyOn(runner, 'execFile').mockImplementation(async (file, args, cwd, options) => {
+      const result = await execFile(file, args, cwd, options);
+      if (args[0] === 'merge') throw new Error('Command timed out');
+      return result;
+    });
+    await merges.squash(worktree, 'My change');
+    expect(git(project, 'log', '--format=%s', base)).toBe('My change\nInitial');
+    expect(git(worktree, 'rev-parse', 'HEAD')).toBe(git(project, 'rev-parse', base));
+  }, gitSteps(35));
+
+  it('says main is behind when its remote already holds the branch', async () => {
+    commit(worktree, 'mine.txt', 'mine\n', 'My change');
+    git(worktree, 'push', 'origin', `HEAD:refs/heads/${base}`);
+    git(project, 'fetch', 'origin');
+    await expect(merges.regular(worktree, '')).rejects.toMatchObject({ gitOutput: expect.stringContaining(`git merge --ff-only ${remote}`) });
+    expect(git(project, 'log', '--format=%s', base)).toBe('Initial');
+  }, gitSteps(25));
+});

@@ -16,7 +16,7 @@ afterEach(async () => {
 
 describe('browser panel file reads', () => {
   it('uses the requested asset extension after resolving an allowed symlink', async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-browser-'));
+    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pane-browser-')));
     directories.push(root);
     await fs.writeFile(path.join(root, 'index.html'), 'Entry');
     const target = path.join(root, 'generated-content');

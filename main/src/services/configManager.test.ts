@@ -23,6 +23,15 @@ describe('ConfigManager appearance persistence', () => {
     await fs.rm(paneDir, { recursive: true, force: true });
   });
 
+  it('keeps usage limit preferences when Pane restarts', async () => {
+    const manager = new ConfigManager();
+    await manager.initialize();
+    await manager.updateConfig({ usageLimitMode: 'auto', usageLimitFallbacks: ['codex'], usageLimitReturn: 'off' });
+    const restarted = new ConfigManager();
+    await restarted.initialize();
+    expect(restarted.getConfig()).toMatchObject({ usageLimitMode: 'auto', usageLimitFallbacks: ['codex'], usageLimitReturn: 'off' });
+  });
+
   it('writes new-install defaults', async () => {
     const manager = new ConfigManager();
     await manager.initialize();
@@ -39,13 +48,6 @@ describe('ConfigManager appearance persistence', () => {
     const fresh = new ConfigManager();
     await fresh.initialize();
     expect(fresh.getConfig().keymapNotice).toBe('seen');
-
-    // The runpane CLI writes its install id before Pane's first launch: still a fresh install.
-    await fs.writeFile(configPath, JSON.stringify({ analytics: { installId: 'cli-made' } }));
-    const cliFirst = new ConfigManager();
-    await cliFirst.initialize();
-    expect(cliFirst.getConfig().keymapNotice).toBe('seen');
-    expect(JSON.parse(await fs.readFile(configPath, 'utf8')).analytics.installId).toBe('cli-made');
 
     await fs.writeFile(configPath, JSON.stringify({ theme: 'folio', sessionCreationPreferences: { sessionCount: 1 } }));
     const upgraded = new ConfigManager();
@@ -68,35 +70,36 @@ describe('ConfigManager appearance persistence', () => {
     warn.mockRestore();
   });
 
-  it('keeps To-dos off for a fresh install and for a config saved before the key existed (T-39)', async () => {
-    const fresh = new ConfigManager();
-    await fresh.initialize();
-    expect(fresh.getConfig().todosEnabled).toBe(false);
-    expect(todosEnabled(fresh.getConfig())).toBe(false);
-
-    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio' }));
+  it('reads To-dos as off whatever a saved config says, and leaves the saved value for an older Pane', async () => {
+    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio', todosEnabled: true }));
     const existing = new ConfigManager();
     await existing.initialize();
     expect(todosEnabled(existing.getConfig())).toBe(false);
-
-    await existing.updateConfig({ todosEnabled: true });
-    expect(todosEnabled(existing.getConfig())).toBe(true);
+    await existing.updateConfig({ theme: 'dark' });
+    expect(JSON.parse(await fs.readFile(configPath, 'utf8'))).toMatchObject({ theme: 'dark', todosEnabled: true });
   });
 
-  it('keeps Profiles off for a fresh install, an older config, and one the removed Profiles engine turned on (T-63)', async () => {
-    const fresh = new ConfigManager();
-    await fresh.initialize();
-    expect(fresh.getConfig().sessionProfilesEnabled).toBe(false);
-    expect(profilesEnabled(fresh.getConfig())).toBe(false);
+  it.each([
+    ['a fresh install', undefined],
+    ['a config without the key, where the removed Profiles engine was on', { theme: 'folio', profilesEnabled: true }],
+    ['a config with Profiles off', { theme: 'folio', sessionProfilesEnabled: false, chatTabsEnabled: false }],
+  ])('turns Profiles on once for %s, and a later off sticks (D-718)', async (_name, saved) => {
+    if (saved) await fs.writeFile(configPath, JSON.stringify(saved));
+    const first = new ConfigManager();
+    await first.initialize();
+    expect(profilesEnabled(first.getConfig())).toBe(true);
+    expect(first.getConfig().chatTabsEnabled).toBe(!saved);
+    expect(JSON.parse(await fs.readFile(configPath, 'utf8'))).toMatchObject({ sessionProfilesEnabled: true, profilesTurnedOnOnce: true });
 
-    // #1687 left the old engine's switch saved; it must not turn the new Profiles on.
-    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio', profilesEnabled: true }));
-    const existing = new ConfigManager();
-    await existing.initialize();
-    expect(profilesEnabled(existing.getConfig())).toBe(false);
+    await first.updateConfig({ sessionProfilesEnabled: false });
+    const restarted = new ConfigManager();
+    await restarted.initialize();
+    expect(profilesEnabled(restarted.getConfig())).toBe(false);
 
-    await existing.updateConfig({ sessionProfilesEnabled: true });
-    expect(profilesEnabled(existing.getConfig())).toBe(true);
+    // An old copy of the file put back while Pane runs doesn't turn it on again.
+    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio', sessionProfilesEnabled: false }));
+    await restarted.reloadFromDisk();
+    expect(profilesEnabled(restarted.getConfig())).toBe(false);
   });
 
   it('keeps Profiles off when config.json says on but cannot be read at launch (T-63 flag-off audit)', async () => {
@@ -136,6 +139,51 @@ describe('ConfigManager appearance persistence', () => {
     expect(optedIn.getConfig().chatTabsEnabled).toBe(true);
   });
 
+  // Both CLIs write their install id before Pane's first start, and these are the bytes each writes.
+  const cliInstallId = 'install_11111111-1111-4111-8111-111111111111';
+  it.each([
+    ['npm', `${JSON.stringify({ analytics: { installId: cliInstallId } }, null, 2)}\n`],
+    ['Python', `{\n  "analytics": {\n    "installId": "${cliInstallId}"\n  }\n}\n`],
+  ])('gives an install made with the %s runpane CLI every fresh-install default, and keeps them', async (_cli, written) => {
+    const direct = new ConfigManager();
+    await direct.initialize();
+    const { machineId: _direct, analytics, ...freshDefaults } = JSON.parse(await fs.readFile(configPath, 'utf8'));
+
+    await fs.writeFile(configPath, written);
+    const first = new ConfigManager();
+    await first.initialize();
+    const { machineId, ...saved } = JSON.parse(await fs.readFile(configPath, 'utf8'));
+    expect(saved).toEqual({ ...freshDefaults, analytics: { ...analytics, installId: cliInstallId } });
+    expect(saved.chatTabsEnabled).toBe(true);
+
+    const second = new ConfigManager();
+    await second.initialize();
+    expect(second.getConfig()).toMatchObject({ ...saved, machineId });
+    await second.updateConfig({ chatTabsEnabled: false });
+    const third = new ConfigManager();
+    await third.initialize();
+    expect(third.getConfig()).toMatchObject({ chatTabsEnabled: false, analytics: { installId: cliInstallId } });
+  });
+
+  it.each([
+    ['an older config with an install id', { theme: 'folio', analytics: { installId: cliInstallId } }],
+    ['a config whose analytics Pane saved', { analytics: { enabled: true, installId: cliInstallId } }],
+  ])('leaves chat tabs off for %s', async (_name, saved) => {
+    await fs.writeFile(configPath, JSON.stringify(saved));
+    const manager = new ConfigManager();
+    await manager.initialize();
+    expect(manager.getConfig()).toMatchObject({ chatTabsEnabled: false, analytics: { installId: cliInstallId } });
+  });
+
+  it("leaves a damaged copy of the CLI's config for the person to recover", async () => {
+    const damaged = `{ "analytics": { "installId": "${cliInstallId}"`;
+    await fs.writeFile(configPath, damaged);
+    const manager = new ConfigManager();
+    await manager.initialize();
+    expect(manager.getConfig().sessionProfilesEnabled).toBe(false);
+    expect(await fs.readFile(configPath, 'utf8')).toBe(damaged);
+  });
+
   it('keeps keyboard overrides, drops an empty map, and keeps unknown ids for a downgrade', async () => {
     const manager = new ConfigManager();
     await manager.initialize();
@@ -144,6 +192,16 @@ describe('ConfigManager appearance persistence', () => {
       .toEqual({ 'focus-sidebar': 'mod+shift+e', 'from-a-newer-pane': 'mod+x' });
     await manager.updateConfig({ keyboardShortcutOverrides: {} });
     expect(JSON.parse(await fs.readFile(configPath, 'utf8')).keyboardShortcutOverrides).toBeUndefined();
+  });
+
+  it('ignores unknown Session instruction defaults and keeps a valid choice across reload', async () => {
+    await fs.writeFile(configPath, JSON.stringify({ defaultSessionInstructionMode: 'unknown' }));
+    const manager = new ConfigManager();
+    await manager.initialize();
+    expect(manager.getConfig().defaultSessionInstructionMode).toBeUndefined();
+    await manager.updateConfig({ defaultSessionInstructionMode: 'minimal' });
+    await manager.reloadFromDisk();
+    expect(manager.getConfig().defaultSessionInstructionMode).toBe('minimal');
   });
 
   it('preserves the OpenCode default orchestrator agent across reload', async () => {
@@ -454,6 +512,8 @@ describe('ConfigManager analytics gate', () => {
   beforeEach(async () => {
     paneDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-analytics-gate-'));
     vi.stubEnv('PANE_DIR', paneDir);
+    // Pane sends nothing in CI, where these tests also run.
+    vi.stubEnv('CI', '');
     configPath = path.join(paneDir, 'config.json');
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
@@ -477,7 +537,13 @@ describe('ConfigManager analytics gate', () => {
     await fs.writeFile(configPath, text);
     const manager = await load();
     expect(manager.isAnalyticsEnabled()).toBe(false);
+    // Nor are the defaults an answer to which computers are saved.
+    expect(() => manager.assertConfigRead()).toThrow(configPath);
     expect(await fs.readFile(configPath, 'utf8')).toBe(text);
+
+    await fs.writeFile(configPath, '{}');
+    await manager.reloadFromDisk();
+    expect(() => manager.assertConfigRead()).not.toThrow();
   });
 
   it('keeps the known GitHub name and email hash when a launch cannot look them up', async () => {
@@ -510,6 +576,94 @@ describe('ConfigManager analytics gate', () => {
     expect(manager.isAnalyticsEnabled()).toBe(enabled);
   });
 
+  it('says why config.json cannot be read, refuses remote access changes meanwhile, and keeps its phones once it is fixed', async () => {
+    const remoteDaemon = { host: { clients: [{ id: 'phone-1', label: 'My phone', tokenHash: 'hash', createdAt: '2026-01-01T00:00:00.000Z' }] } };
+    const agentContext = { managedAgentsMd: true, homeSkill: false, registerMcp: false, defaultsVersion: 2 };
+    const text = JSON.stringify({ theme: 'folio', remoteDaemon, agentContext }, null, 2);
+    // A comma left over from a hand edit.
+    await fs.writeFile(configPath, text.replace(/\n\}$/, ',\n}'));
+    const manager = await load();
+    const told: Array<ReturnType<ConfigManager['getFileProblem']>> = [];
+    manager.on('config-updated', () => told.push(manager.getFileProblem()));
+    expect(manager.getFileProblem()).toEqual({ path: configPath, reason: expect.stringMatching(/JSON/), neverRead: true });
+
+    const turnedOn = manager.updateConfigWith(current => ({ remoteDaemon: { ...current.remoteDaemon!, relay: { enabled: true } } }));
+    await expect(turnedOn).rejects.toMatchObject({ code: 'CONFIG_INVALID' });
+    // So is any other list: the one in the file is not known, and this one would replace it.
+    await expect(manager.updateConfig({ customCommands: [{ name: 'Mine', command: 'mine' }] })).rejects.toMatchObject({ code: 'CONFIG_INVALID' });
+    // And the agent settings: Pane's defaults for the others would go into the file with the changed one.
+    await expect(manager.updateConfig({ agentContext: { mcpToolsets: [] } })).rejects.toMatchObject({ code: 'CONFIG_INVALID' });
+    // Any other change is held as before.
+    await manager.updateConfig({ theme: 'light', notify: { enabled: false } });
+
+    await fs.writeFile(configPath, text);
+    await manager.updateConfig({});
+    expect(manager.getFileProblem()).toBeUndefined();
+    expect(told.at(-1)).toBeUndefined();
+    const file = JSON.parse(await fs.readFile(configPath, 'utf8'));
+    expect(file.theme).toBe('light');
+    expect(file.remoteDaemon.host.clients).toMatchObject([{ id: 'phone-1' }]);
+    expect(file.agentContext).toMatchObject(agentContext);
+    expect(file).not.toHaveProperty('settingsFileProblem');
+  });
+
+  it('tells the window when a file it had read breaks, and again when the same text is back', async () => {
+    const text = JSON.stringify({ theme: 'folio' });
+    await fs.writeFile(configPath, text);
+    const manager = await load();
+    const good = await fs.readFile(configPath, 'utf8');
+    const told: Array<ReturnType<ConfigManager['getFileProblem']>> = [];
+    manager.on('config-updated', () => told.push(manager.getFileProblem()));
+    await fs.writeFile(configPath, `${good},`);
+    await manager.reloadFromDisk();
+    await manager.reloadFromDisk();
+    await fs.writeFile(configPath, good);
+    await manager.reloadFromDisk();
+    expect(told).toEqual([{ path: configPath, reason: expect.any(String), neverRead: false }, undefined]);
+  });
+
+  it('keeps a held change when the window reads the fixed file before Pane looks at it again', async () => {
+    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio' }));
+    const manager = await load();
+    const good = await fs.readFile(configPath, 'utf8');
+    await fs.writeFile(configPath, `${good},`);
+    await manager.updateConfig({ theme: 'light' });
+
+    await fs.writeFile(configPath, JSON.stringify({ ...JSON.parse(good), verbose: true }));
+    expect(await manager.reloadFromDisk()).toMatchObject({ theme: 'light', verbose: true });
+    expect(JSON.parse(await fs.readFile(configPath, 'utf8'))).toMatchObject({ theme: 'light', verbose: true });
+  });
+
+  it('names the line of the mistake, never the text around it, which may be an API key', async () => {
+    await fs.writeFile(configPath, '{\n  "theme": "folio",\n  "openaiKey": sk-made-up-key-1234\n}');
+    const { reason } = (await load()).getFileProblem()!;
+    expect(reason).toBe("Unexpected token 's' in JSON near line 3");
+  });
+
+  it('looks again by itself after a short read error, which no edit follows', async () => {
+    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio' }));
+    const manager = await load();
+    await fs.appendFile(configPath, ' ');
+    manager.startWatching();
+    try {
+      const locked = vi.spyOn(fs, 'readFile').mockRejectedValueOnce(Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }));
+      await manager.reloadFromDisk();
+      locked.mockRestore();
+      expect(manager.getFileProblem()).toMatchObject({ reason: 'EBUSY: resource busy or locked' });
+      await vi.waitFor(() => expect(manager.getFileProblem()).toBeUndefined(), 10_000);
+    } finally {
+      manager.stopWatching();
+    }
+  });
+
+  it('reads a file that Windows PowerShell saved with a byte order mark', async () => {
+    await fs.writeFile(configPath, `\uFEFF${JSON.stringify({ theme: 'folio', analytics: { enabled: false } })}`);
+    const manager = await load();
+    expect(manager.getFileProblem()).toBeUndefined();
+    expect(manager.getConfig().theme).toBe('folio');
+    expect(manager.isAnalyticsEnabled()).toBe(false);
+  });
+
   it('turns analytics on for a new install and a readable config that does not mention it', async () => {
     expect((await load()).isAnalyticsEnabled()).toBe(true);
     await fs.writeFile(configPath, JSON.stringify({ theme: 'folio' }));
@@ -519,7 +673,11 @@ describe('ConfigManager analytics gate', () => {
   it.each([
     ['DO_NOT_TRACK', '1', false],
     ['RUNPANE_TELEMETRY_DISABLED', 'yes', false],
+    ['DO_NOT_TRACK', 'true', false],
     ['DO_NOT_TRACK', '0', true],
+    ['DO_NOT_TRACK', 'false', true],
+    // Not set for Pane itself, and the login shell has not been asked.
+    ['DO_NOT_TRACK', '', false],
   ])('with analytics on in config, %s=%s leaves analytics on: %s', async (name, value, expected) => {
     vi.stubEnv(name, value);
     await fs.writeFile(configPath, JSON.stringify({ analytics: { enabled: true } }));

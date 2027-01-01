@@ -33,7 +33,7 @@ export function modifiersOf(event: { altKey: boolean; ctrlKey: boolean; metaKey:
 /**
  * Sends a screen's input to the host in order, one batch on the way at a time. Input made while a
  * batch travels waits and goes in the next one, so a click's release never overtakes its press on
- * a slow link; while waiting, pointer moves merge into the latest and wheel turns add up, so input
+ * a slow link; while waiting, pointer moves merge into the latest and wheel turns and pinches add up, so input
  * never queues behind the link. `onResult` hears each batch's answer (the focused field, copied text).
  */
 export function browserInputQueue(send: (batch: BrowserInput[]) => Promise<BrowserInputResult>, onResult?: (result: BrowserInputResult) => void): (input: BrowserInput | null) => void {
@@ -61,6 +61,7 @@ export function browserInputQueue(send: (batch: BrowserInput[]) => Promise<Brows
       if (last?.kind === 'mouse' && last.action === 'move' && input.kind === 'mouse' && input.action === 'move') waiting[waiting.length - 1] = input;
       else if (last?.kind === 'touch' && last.action === 'move' && input.kind === 'touch' && input.action === 'move') waiting[waiting.length - 1] = input;
       else if (last?.kind === 'wheel' && input.kind === 'wheel') waiting[waiting.length - 1] = { ...input, dx: last.dx + input.dx, dy: last.dy + input.dy };
+      else if (last?.kind === 'pinch' && input.kind === 'pinch') waiting[waiting.length - 1] = { ...input, factor: last.factor * input.factor };
       else waiting.push(input);
     }
     void pump();

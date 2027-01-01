@@ -10,7 +10,7 @@ import { ReferencedText } from './ReferencedText';
 
 /**
  * Agent-sent messages and their replies in a chat (T-105, D-1 "cards, reply inside the card"):
- * a message another agent, Pane's To-dos or Autopilot typed into this tab is a card with its
+ * a message another agent, Pane's To-dos or (before it was removed) Autopilot typed into this tab is a card with its
  * sender, and its reply sits in the card's lower half, in the receiver's chat and the sender's.
  */
 

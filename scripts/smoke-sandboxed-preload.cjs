@@ -50,7 +50,7 @@ async function run() {
 
   await window.loadURL('data:text/html,<html><body>preload-smoke</body></html>');
   const apiAvailable = await window.webContents.executeJavaScript(
-    'typeof window.electronAPI === "object" && typeof window.electronAPI.getAppVersion === "function"',
+    'typeof window.electronAPI === "object" && typeof window.electronAPI.getPlatform === "function"',
   );
   const appearanceSnapshotAvailable = await window.webContents.executeJavaScript(
     'typeof window.electronAPI.appearanceSnapshot === "object"',
@@ -80,6 +80,9 @@ async function run() {
   console.log(`Sandboxed preload smoke test passed (${cases.length} routing cases)`);
   window.destroy();
 }
+
+// Never takes focus from the app the person is in.
+if (process.platform === 'darwin') app.setActivationPolicy('accessory');
 
 app.whenReady()
   .then(run)

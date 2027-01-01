@@ -7,7 +7,7 @@ import type { ConfigManager } from '../../services/configManager';
 import type { RelayService } from './relayService';
 import type { ComputerLinking } from './computerLinking';
 import type { RelayPreviews } from './relayPreviews';
-import { readDeviceSchema, RELAY_COMPUTER_COMMANDS, relayComputerSchema, type RelayLinks } from './relayLinks';
+import { phonesSchema, readDeviceSchema, RELAY_COMPUTER_COMMANDS, relayComputerSchema, type RelayLinks } from './relayLinks';
 import { RELAY_CLIENT_COMMANDS, RELAY_DEVICE_COMMANDS } from '../../../../shared/types/relay';
 
 const RELAY_COMMANDS = {
@@ -35,6 +35,8 @@ const linkRequestSchema = boundary.object({ link: boundary.nonEmptyString });
 /** `access`: the level the person agreed to on the preview. A runpane from before levels sends none, after showing a full link. */
 const redeemRequestSchema = boundary.object({ link: boundary.nonEmptyString, access: boundary.optional(boundary.enumeration('read', 'full')) });
 const unlinkRequestSchema = boundary.object({ computerId: boundary.nonEmptyString });
+/** `also`: computers that came in through it, which the owner ticked to unlink with it. */
+const unlinkEverywhereSchema = boundary.object({ computerId: boundary.nonEmptyString, also: boundary.optional(boundary.array(boundary.nonEmptyString)) });
 const forgetRequestSchema = boundary.object({ computerId: boundary.nonEmptyString, keep: boundary.optional(boundary.array(boundary.string)) });
 const pairingCodeSchema = boundary.optional(boundary.object({ expiresIn: boundary.optional(boundary.enumeration('10m', '1h', '24h')), access: boundary.optional(boundary.enumeration('read', 'full')) }));
 
@@ -156,7 +158,7 @@ export function registerRelayCommands(
     return null;
   });
   registry.register(RELAY_COMPUTER_COMMANDS.grantPhone, (request: PaneCommandValue, from: PaneCommandValue) => {
-    const phone = decodeBoundary(request, boundary.object({ label: boundary.string, phoneId: boundary.optional(boundary.string) }));
+    const phone = decodeBoundary(request, boundary.object({ label: boundary.string, phoneId: boundary.optional(boundary.string), through: boundary.optional(boundary.array(boundary.nonEmptyString)) }));
     return links.grantPhone(phone, caller(from));
   });
   registry.register(RELAY_COMPUTER_COMMANDS.grantComputer, (request: PaneCommandValue, from: PaneCommandValue) => (
@@ -176,6 +178,15 @@ export function registerRelayCommands(
   });
   registry.register(RELAY_COMPUTER_COMMANDS.removePhone, async (request: PaneCommandValue, from: PaneCommandValue) => {
     await links.removePhone(decodeBoundary(request, boundary.object({ phoneId: boundary.nonEmptyString })).phoneId, caller(from));
+    return null;
+  });
+  registry.register(RELAY_COMPUTER_COMMANDS.phones, (_request: PaneCommandValue, from: PaneCommandValue) => links.phonesFor(caller(from)));
+  registry.register(RELAY_COMPUTER_COMMANDS.phonesChanged, async (request: PaneCommandValue, from: PaneCommandValue) => {
+    await links.phonesChanged(decodeBoundary(request, boundary.object({ phones: phonesSchema })).phones, caller(from));
+    return null;
+  });
+  registry.register(RELAY_COMPUTER_COMMANDS.renewNow, async (_request: PaneCommandValue, from: PaneCommandValue) => {
+    await links.renewNowFor(caller(from));
     return null;
   });
   registry.register(RELAY_COMPUTER_COMMANDS.forgetComputer, async (request: PaneCommandValue, from: PaneCommandValue) => {
@@ -210,7 +221,12 @@ export function registerRelayCommands(
   });
   registry.register(RELAY_DEVICE_COMMANDS.unlinkComputerEverywhere, (request: PaneCommandValue) => {
     onThisComputerOnly();
-    return links.unlinkComputerEverywhere(decodeBoundary(request, unlinkRequestSchema).computerId);
+    const { computerId, also } = decodeBoundary(request, unlinkEverywhereSchema);
+    return links.unlinkComputerEverywhere(computerId, also);
+  });
+  registry.register(RELAY_DEVICE_COMMANDS.linkStatus, () => {
+    onThisComputerOnly();
+    return { notUpdated: links.notUpdated() };
   });
   registry.register(RELAY_DEVICE_COMMANDS.undoJoin, (request: PaneCommandValue) => {
     onThisComputerOnly();

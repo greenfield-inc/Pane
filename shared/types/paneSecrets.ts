@@ -129,9 +129,6 @@ export function teammateSecretRefusal(teammate: string, action: string): PaneErr
   );
 }
 
-/** Where a secret's value comes from: typed into Pane, or read from 1Password into a lease. */
-export type PaneSecretSource = 'typed' | '1password';
-
 /** A secret whose value lives in 1Password, as lists show it. The reference is an address, not a value. */
 export interface PaneSecretReferenceSummary {
   project: string;

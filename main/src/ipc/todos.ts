@@ -35,7 +35,7 @@ async function respond<T>(work: () => T | Promise<T>): Promise<TodoResponse<T>> 
 }
 
 function requireTodoService(services: Pick<TodoHandlerServices, 'todoService' | 'configManager'>): TodoService {
-  // T-39: To-dos is off unless the person turned it on; the refusal names the switch, and the data stays.
+  // To-dos is removed: every to-do channel refuses here before it reads or writes anything.
   requireTodosOn(services.configManager.getConfig());
   if (!services.todoService) {
     throw new PaneError('ERR_TODOS_UNAVAILABLE', 'To-dos are unavailable: this Pane has not started its to-do service. Nothing was changed.', 'Restart Pane, then run the command again.');

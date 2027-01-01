@@ -1,9 +1,3 @@
-// Use console logging for mutex operations since logger might not be available
-const logger = {
-  debug: (msg: string) => console.log(`[Mutex] ${msg}`),
-  warn: (msg: string) => console.warn(`[Mutex] ${msg}`)
-};
-
 /**
  * A simple async mutex implementation for preventing race conditions
  * in critical sections of code. Supports named locks and timeouts.
@@ -59,26 +53,6 @@ class Mutex {
     } finally {
       release();
     }
-  }
-
-  isLocked(resourceName: string): boolean {
-    return this.locks.has(resourceName);
-  }
-
-  getActiveLockCount(): number {
-    return this.locks.size;
-  }
-
-  getLockedResources(): string[] {
-    return Array.from(this.locks.keys());
-  }
-
-  /**
-   * Force release all locks (use with caution)
-   */
-  releaseAll(): void {
-    logger.warn(`[Mutex] Force releasing all locks (${this.locks.size} active locks)`);
-    this.locks.clear();
   }
 }
 

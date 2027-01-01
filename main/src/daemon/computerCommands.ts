@@ -3,10 +3,13 @@ import type { PaneCommandRegistry, PaneCommandValue } from './commandRegistry';
 import { isRemotePaneCommand } from './commandRegistry';
 import { PaneError } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
-import { normalizeRemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
-import { isWatchedComputer, type ComputerOs, type ComputerRoutesReport, type RemoteComputer } from '../../../shared/types/remoteComputers';
+import { normalizeRemoteDaemonConfig, type RemoteDaemonClientRecord } from '../../../shared/types/remoteDaemon';
+import { isWatchedComputer, linkToMark, savedMachineProfiles, usableRoutes, type ComputerOs, type ComputerRoutesReport, type RemoteComputer } from '../../../shared/types/remoteComputers';
 import type { RelayComputer } from '../../../shared/types/relay';
 import type { AppConfig } from '../types/config';
+import { saveTailnetMachine } from '../ipc/workspaceAccess';
+import { readTailscaleStatus } from '../services/tailnetMachines';
+import { secretLeaseService } from '../services/secretLeaseRuntime';
 import { stopSshRoute } from './sshRoute';
 
 /** Where this computer's routes come from: the relay while phone access is on, the Tailscale listener while it serves. */
@@ -18,10 +21,14 @@ export interface RoutesReportSources {
 interface ComputerCommandsConfig {
   getConfig(): Pick<AppConfig, 'machineId' | 'remoteDaemon'>;
   updateConfigWith(update: (current: AppConfig) => Partial<AppConfig>): Promise<object>;
+  /** Throws while config.json may hold computers Pane has never read. */
+  assertConfigRead(): void;
 }
 
 const COMPUTER_COMMANDS = {
   list: 'computers:list',
+  save: 'computers:save',
+  forget: 'computers:forget',
   reorderRoutes: 'computers:reorder-routes',
   removeRoute: 'computers:remove-route',
   routesReport: 'computers:routes-report',
@@ -84,13 +91,19 @@ function checkPublicUrl(value: string): string {
 }
 
 /** `computers:*`: the saved computers and this computer's own routes. */
-export function registerComputerCommands(registry: PaneCommandRegistry, config: ComputerCommandsConfig, sources: RoutesReportSources): void {
+export function registerComputerCommands(
+  registry: PaneCommandRegistry,
+  config: ComputerCommandsConfig,
+  sources: RoutesReportSources,
+  sessions?: { forgetMachine(id: string): Promise<number> },
+  readStatus = readTailscaleStatus,
+): void {
   currentSources = { config, sources };
   const computers = () => normalizeRemoteDaemonConfig(config.getConfig().remoteDaemon).client.computers;
-  const updateComputers = async (change: (list: RemoteComputer[]) => RemoteComputer[]): Promise<void> => {
+  const updateComputers = async (change: (list: RemoteComputer[], clients: readonly RemoteDaemonClientRecord[]) => RemoteComputer[]): Promise<void> => {
     await config.updateConfigWith((current) => {
       const remote = normalizeRemoteDaemonConfig(current.remoteDaemon);
-      const next = change(remote.client.computers);
+      const next = change(remote.client.computers, remote.host.clients);
       const forgetsActive = remote.client.activeProfileId !== null && !next.some((computer) => computer.id === remote.client.activeProfileId);
       return {
         remoteDaemon: {
@@ -113,7 +126,50 @@ export function registerComputerCommands(registry: PaneCommandRegistry, config: 
 
   registry.register(COMPUTER_COMMANDS.list, () => {
     onThisComputerOnly();
-    return computers();
+    // An empty list would let runpane take a saved computer's name for another computer's.
+    config.assertConfigRead();
+    // runpane calls computers on these, so a route that only keeps a turned-off computer listed is left out.
+    return computers().map((computer) => ({ ...computer, routes: usableRoutes(computer) }));
+  });
+
+  registry.register(COMPUTER_COMMANDS.save, async (request: PaneCommandValue) => {
+    onThisComputerOnly();
+    config.assertConfigRead();
+    const { name } = decodeBoundary(request, boundary.object({ name: boundary.string }));
+    if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/u.test(name)) {
+      throw new PaneError('ERR_MACHINE_NAME', 'Use a single Tailscale machine name.', 'Copy its short name from the Tailscale machine list.');
+    }
+    try {
+      const { id, label } = await saveTailnetMachine(config, name.toLowerCase(), readStatus);
+      return { id, label };
+    } catch {
+      throw new PaneError('ERR_MACHINE_SAVE', 'Pane could not save the machine.', 'Check the name, your Tailscale connection and write access to the Pane configuration.');
+    }
+  });
+
+  const detachMembers = async (id: string) => {
+    if (!sessions) throw new PaneError('ERR_MACHINE_SESSIONS', 'Pane cannot check the Sessions on this computer.', 'Restart Pane and try again.');
+    await secretLeaseService()?.releaseMachine(id);
+    return sessions.forgetMachine(id);
+  };
+
+  registry.register(COMPUTER_COMMANDS.forget, async (request: PaneCommandValue) => {
+    onThisComputerOnly();
+    config.assertConfigRead();
+    const { name } = decodeBoundary(request, boundary.object({ name: boundary.nonEmptyString }));
+    const [computer, other] = savedMachineProfiles(computers(), name);
+    if (!computer || other) {
+      throw new PaneError('ERR_MACHINE_SELECTOR', other ? 'Several saved machines match.' : 'No saved machine matches.', 'Use the saved machine id from runpane workspace list --json.');
+    }
+    const { id, label } = computer;
+    try {
+      const detached = await detachMembers(id);
+      await updateComputers(list => list.filter(candidate => candidate.id !== id));
+      for (const route of computer.routes) if (route.kind === 'ssh') stopSshRoute(route);
+      return { id, label, detached };
+    } catch {
+      throw new PaneError('ERR_MACHINE_FORGET', 'Pane could not finish forgetting the machine. Some members may already be detached.', 'Check the Sessions and saved machines on this computer before retrying.');
+    }
   });
 
   registry.register(COMPUTER_COMMANDS.reorderRoutes, async (request: PaneCommandValue) => {
@@ -134,9 +190,10 @@ export function registerComputerCommands(registry: PaneCommandRegistry, config: 
     const { computerId, routeId } = decodeBoundary(request, boundary.object({ computerId: boundary.nonEmptyString, routeId: boundary.nonEmptyString }));
     const computer = find(computerId);
     const removed = computer.routes.find((route) => route.id === routeId);
-    if (removed?.kind === 'ssh') stopSshRoute(removed);
     const routes = computer.routes.filter((route) => route.id !== routeId);
     const updated = routes.length ? { ...computer, routes } : null;
+    if (!updated && removed) await detachMembers(computerId);
+    if (removed?.kind === 'ssh') stopSshRoute(removed);
     await updateComputers((list) => (updated
       ? list.map((candidate) => (candidate.id === computerId ? updated : candidate))
       : list.filter((candidate) => candidate.id !== computerId)));
@@ -151,11 +208,15 @@ export function registerComputerCommands(registry: PaneCommandRegistry, config: 
     if (isWatchedComputer(computer)) {
       throw new PaneError('ERR_COMPUTER_READ_ONLY', `This computer only watches ${computer.label}, so it can't be marked as yours and nothing changed.`, `Ask ${computer.label}'s owner for full access first.`);
     }
-    const updated: RemoteComputer = { ...computer };
-    if (mine === null) delete updated.mineOverride;
-    else updated.mineOverride = mine;
-    await updateComputers((list) => list.map((candidate) => (candidate.id === computerId ? updated : candidate)));
-    return updated;
+    await updateComputers((list, clients) => list.map((candidate) => {
+      if (candidate.id !== computerId) return candidate;
+      const { mineLink: _mineLink, mineOverride: _mineOverride, ...updated }: RemoteComputer = candidate;
+      if (mine === null) return updated;
+      // On covers only the link the computer has now.
+      const mineLink = mine ? linkToMark(candidate, clients) : undefined;
+      return mineLink ? { ...updated, mineOverride: mine, mineLink } : { ...updated, mineOverride: mine };
+    }));
+    return find(computerId);
   });
 
   registry.register(COMPUTER_COMMANDS.routesReport, () => buildRoutesReport() ?? null);

@@ -1,8 +1,21 @@
 import type { TerminalPanelState } from '../../../shared/types/panels';
+import { isCodexMenuRow, isRule } from '../services/agents/agentScreenSignature';
+import { CODEX_LOADING_HEADER } from '../services/agentStatus/manifests';
 
 export type ComposerEvidenceVerdict = 'staged' | 'cleared' | 'unknown';
 
-const COMPOSER_PROMPT_PATTERN = /^[>›❯▌]/u;
+const COMPOSER_PROMPT_PATTERN = /^[>›»❯▌]/u;
+const CODEX_COMPOSER_PROMPT_PATTERN = /^[›»]/u;
+
+function isComposerPromptLine(lines: readonly string[], index: number): boolean {
+  const line = lines[index];
+  if (!COMPOSER_PROMPT_PATTERN.test(line)) return false;
+  return !CODEX_COMPOSER_PROMPT_PATTERN.test(line) || !isCodexMenuRow(lines, index);
+}
+
+function isCodexPromptLine(lines: readonly string[], index: number): boolean {
+  return CODEX_COMPOSER_PROMPT_PATTERN.test(lines[index]) && !isCodexMenuRow(lines, index);
+}
 const COMPOSER_AUXILIARY_PATTERN = /^(?:\/\S|\[Pasted Content|(?:press\s+)?(?:ctrl|control)\+enter\s+to\s+submit)/iu;
 const MAX_MARKER_LENGTH = 80;
 
@@ -13,22 +26,31 @@ const COMPOSER_TAIL_LINES = 3;
 /**
  * Codex 0.160 reserves a status row between its composer gap and shortcut row.
  * StartupDraft leaves it empty during daemon/trust checks; ChatWidget fills it.
+ * Codex 0.177 frames its composer: the frame's lower rule stands where the gap
+ * was, and a status too long for the terminal wraps between it and the shortcuts.
  * Require that exact bottom surface, not model names inside a multiline draft.
  * Custom/hidden footers without these markers remain unverified.
  */
 function configuredCodexFooterStart(lines: readonly string[]): number | undefined {
   const last = lines.map(line => line.length > 0).lastIndexOf(true);
-  if (last < 2 || !/^(?:← for agents · )?\? for shortcuts\b/iu.test(lines[last]) || lines[last - 2] !== '') return undefined;
-  const status = lines[last - 1];
+  if (last < 2 || !/^(?:← for agents · )?\? for shortcuts\b/iu.test(lines[last])) return undefined;
+  let start = last - 1;
+  if (lines[start - 1] !== '') {
+    // Only the frame's rule shows where a wrapped status begins.
+    while (start > 0 && lines[start] !== '' && !isRule(lines[start - 1])) start -= 1;
+    if (!isRule(lines[start - 1])) return undefined;
+  }
+  const status = lines[start];
   const configured = /^(?:gpt[-\s]\d[\w.-]*|o\d(?:[-.][\w.-]+)?)(?:\s|$)/iu.test(status)
     || /^\d+% context left\b/iu.test(status);
-  return configured ? last - 1 : undefined;
+  return configured ? start : undefined;
 }
 
 export function hasConfiguredCodexScreen(text: string): boolean {
+  if (CODEX_LOADING_HEADER.test(text)) return false;
   const lines = text.split(/\r?\n/u).map(line => line.trim());
   const footer = configuredCodexFooterStart(lines);
-  return footer !== undefined && lines.slice(0, footer).some(line => /^[›❯]/u.test(line));
+  return footer !== undefined && lines.some((line, index) => index < footer && isCodexPromptLine(lines, index));
 }
 
 /**
@@ -41,7 +63,7 @@ export function looksLikePendingComposer(text: string): boolean {
   const lines = text.split(/\r?\n/u).map(line => line.trim());
   let promptLine = -1;
   for (let index = lines.length - 1; index >= 0 && promptLine < 0; index -= 1) {
-    if (COMPOSER_PROMPT_PATTERN.test(lines[index])) promptLine = index;
+    if (isComposerPromptLine(lines, index)) promptLine = index;
   }
   const composer = promptLine >= 0
     ? lines.slice(promptLine)
@@ -161,7 +183,7 @@ function agyComposer(text: string): string | undefined {
  * three rows ending in pi's stats row (`0.0%/128k`) follows the closing rule.
  * The opening rule may carry the working spinner (`── ⠋ Working ───`).
  */
-function piComposer(text: string): string | undefined {
+export function piComposer(text: string): string | undefined {
   const lines = text.split(/\r?\n/u);
   const bottom = lines.map(line => /^\s*─{3,}\s*$/u.test(line)).lastIndexOf(true);
   if (bottom < 1) return undefined;
@@ -200,12 +222,12 @@ function lastComposerLine(text: string, marker: string): string | undefined {
     }
 
     const followingLines = lines.slice(index + 1, composerEnd).filter(candidate => candidate.length > 0);
-    const couldBeTranscript = followingLines.some(candidate => !COMPOSER_AUXILIARY_PATTERN.test(candidate));
+    const couldBeTranscript = followingLines.some(candidate => !isRule(candidate) && !COMPOSER_AUXILIARY_PATTERN.test(candidate));
     if (couldBeTranscript) {
       return undefined;
     }
 
-    if (COMPOSER_PROMPT_PATTERN.test(line) || (line === marker && followingLines.length === 0)) {
+    if (isComposerPromptLine(lines, index) || (line === marker && followingLines.length === 0)) {
       return line;
     }
   }

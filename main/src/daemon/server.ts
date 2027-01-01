@@ -11,7 +11,7 @@ import type {
   PaneDaemonSuccessResponseFrame,
 } from '../../../shared/types/daemon';
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
-import { serializeJsonTransport } from './jsonTransport';
+import { stringifyJsonTransport } from './jsonTransport';
 import { toPaneDaemonError } from '../../../shared/paneError';
 
 const DAEMON_EVENT_PREFIXES = [
@@ -19,7 +19,6 @@ const DAEMON_EVENT_PREFIXES = [
   'chat-tab:',
   'archive:',
   'folder:',
-  'loops:',
   'todos:',
   'panel:',
   'ports:',
@@ -32,8 +31,6 @@ const DAEMON_EVENT_PREFIXES = [
 ] as const;
 
 const DAEMON_EVENT_EXACT_CHANNELS = new Set<string>([
-  // Autopilot's snapshot, so the phone's Autopilot row and walk bar follow the desktop.
-  'autopilot:changed',
   'git-status-loading',
   // A member Pane's reports and exits, for a Session on another computer (`RemoteMemberEvents`).
   'workspace:entry',
@@ -54,6 +51,8 @@ const DAEMON_EVENT_EXACT_CHANNELS = new Set<string>([
   'remote:update-intent',
   'session-log',
   'session-logs-cleared',
+  // Session Groups changed on this computer, so a desktop syncing with it copies them on.
+  'session-groups:changed',
   'script-closing',
   'script-session-changed',
   // A chat Session's host snapshot changed (T-116): the owner's other machines read it again.
@@ -111,11 +110,7 @@ export class PaneDaemonServer {
         .filter(([, client]) => client.eventFilter === null || client.eventFilter.some(prefix => channel.startsWith(prefix)));
       if (interestedClients.length === 0) return;
 
-      const encodedFrame = encodePaneDaemonFrame({
-        type: 'event',
-        channel,
-        args: serializeJsonTransport(args, boundary.array(boundary.json)),
-      });
+      const encodedFrame = `{"type":"event","channel":${JSON.stringify(channel)},"args":${stringifyJsonTransport(args)}}\n`;
 
       for (const [clientId] of interestedClients) {
         this.writeFrame(clientId, encodedFrame);
@@ -355,8 +350,8 @@ export class PaneDaemonServer {
   }
 
   private async handleRequest(clientId: string, frame: PaneDaemonRequestFrame): Promise<void> {
-    const response = frame.channel === 'daemon:events'
-      ? this.buildEventFilterResponse(clientId, frame)
+    const encodedFrame = frame.channel === 'daemon:events'
+      ? encodePaneDaemonFrame(this.buildEventFilterResponse(clientId, frame))
       : await this.buildResponseFrame(frame, this.clients.get(clientId)?.lifetime.signal);
     const client = this.clients.get(clientId);
 
@@ -364,7 +359,7 @@ export class PaneDaemonServer {
       return;
     }
 
-    this.writeFrame(clientId, encodePaneDaemonFrame(response));
+    this.writeFrame(clientId, encodedFrame);
   }
 
   private buildEventFilterResponse(
@@ -456,22 +451,16 @@ export class PaneDaemonServer {
     }
   }
 
-  private async buildResponseFrame(
-    frame: PaneDaemonRequestFrame,
-    signal?: AbortSignal,
-  ): Promise<PaneDaemonSuccessResponseFrame | PaneDaemonErrorResponseFrame> {
+  /** The encoded response; a result with no JSON form answers with an error. */
+  private async buildResponseFrame(frame: PaneDaemonRequestFrame, signal?: AbortSignal): Promise<string> {
     try {
       const result = signal
         ? await this.commandRegistry.invokeConnected(frame.channel, frame.args, signal, frame.caller)
         : await this.commandRegistry.invoke(frame.channel, frame.args);
-      return {
-        type: 'response',
-        id: frame.id,
-        ok: true,
-        result: result === undefined ? undefined : serializeJsonTransport(result, boundary.json),
-      };
+      const resultField = result === undefined ? '' : `,"result":${stringifyJsonTransport(result)}`;
+      return `{"type":"response","id":${JSON.stringify(frame.id)},"ok":true${resultField}}\n`;
     } catch (error) {
-      return { type: 'response', id: frame.id, ok: false, error: toPaneDaemonError(error, 'ERR_DAEMON_REQUEST_FAILED') };
+      return encodePaneDaemonFrame({ type: 'response', id: frame.id, ok: false, error: toPaneDaemonError(error, 'ERR_DAEMON_REQUEST_FAILED') });
     }
   }
 }
@@ -484,18 +473,41 @@ function daemonError(
   return { type: 'response', id, ok: false, error: { message, code } };
 }
 
-async function probeUnixSocketPath(socketPath: string): Promise<'active' | 'stale'> {
+const DAEMON_PROBE_TIMEOUT_MS = 1_000;
+
+async function probeUnixSocketPath(
+  socketPath: string,
+  timeoutMs: number = DAEMON_PROBE_TIMEOUT_MS,
+): Promise<'active' | 'stale'> {
   return new Promise((resolve, reject) => {
     const socket = net.createConnection(socketPath);
+    let settled = false;
 
-    const settle = (result: 'active' | 'stale') => {
+    const cleanup = () => {
+      socket.setTimeout(0);
       socket.removeAllListeners();
+      socket.on('error', () => undefined);
       if (!socket.destroyed) {
         socket.destroy();
       }
+    };
+
+    const settle = (result: 'active' | 'stale') => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       resolve(result);
     };
 
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+
+    socket.setTimeout(timeoutMs);
+    socket.once('timeout', () => settle('active'));
     socket.once('connect', () => settle('active'));
     socket.once('error', (error: NodeJS.ErrnoException) => {
       if (error.code === 'ECONNREFUSED' || error.code === 'ENOENT' || error.code === 'ENOTSOCK') {
@@ -503,12 +515,10 @@ async function probeUnixSocketPath(socketPath: string): Promise<'active' | 'stal
         return;
       }
 
-      reject(error);
+      fail(error);
     });
   });
 }
-
-const DAEMON_PROBE_TIMEOUT_MS = 1_000;
 
 /**
  * Whether another Pane already serves this data directory's daemon endpoint.
@@ -517,15 +527,9 @@ const DAEMON_PROBE_TIMEOUT_MS = 1_000;
  */
 export async function isPaneDaemonListening(appDirectory: string): Promise<boolean> {
   const endpointPath = getPaneDaemonEndpoint(appDirectory).path;
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<'active'>((resolve) => {
-    timer = setTimeout(() => resolve('active'), DAEMON_PROBE_TIMEOUT_MS);
-  });
   try {
-    return await Promise.race([probeUnixSocketPath(endpointPath), timeout]) === 'active';
+    return await probeUnixSocketPath(endpointPath, DAEMON_PROBE_TIMEOUT_MS) === 'active';
   } catch {
     return true;
-  } finally {
-    clearTimeout(timer);
   }
 }

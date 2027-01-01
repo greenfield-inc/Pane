@@ -2,8 +2,8 @@ import { create } from 'zustand';
 import { isEmptyDraft, parseStoredDraft, sameDraft, storedDraft, withBoxText, withBoxWords, type ApprovalDraft, type ReplyBoxName } from '../../../shared/approvalReply';
 
 /**
- * Every approval's unsent reply, by the approval's id: what's picked, what's typed in a picked
- * option's own box, and the reply box. Kept until its Send is accepted, through a reload, a new
+ * Every approval's unsent reply, by the approval's id: what's picked and what's typed in
+ * the reply box. Kept until its Send is accepted, through a reload, a new
  * version of the card and any window of Pane (each is a localStorage entry of its own). A secret
  * or password field never uses this.
  */
@@ -80,12 +80,26 @@ export function addBoxWords(id: string, box: ReplyBoxName, words: string): void 
   setApprovalDraft(id, withBoxWords(approvalDraft(id), box, words));
 }
 
+/** The last answer sent from each approval, while the app runs: Undo brings it back. */
+const sentDrafts = new Map<string, ApprovalDraft>();
+
 /**
  * After an accepted Send: clears the draft only if it is still what was sent, and says whether it
- * did. Words or picks changed while Send was pending stay (F-15).
+ * did. Words or picks changed while Send was pending stay (F-15). `text` is the reply as it went,
+ * with the paths of its files, which Undo brings back too.
  */
-export function clearSentDraft(id: string, sent: ApprovalDraft): boolean {
+export function clearSentDraft(id: string, sent: ApprovalDraft, text = sent.text): boolean {
   const same = sameDraft(approvalDraft(id), sent);
-  if (same) setApprovalDraft(id, null);
+  if (same) {
+    setApprovalDraft(id, null);
+    sentDrafts.set(id, { ...sent, text });
+  }
   return same;
+}
+
+/** After an accepted Undo: the approval gets back what was picked and typed, unless another answer was begun since. */
+export function restoreSentDraft(id: string): void {
+  const sent = sentDrafts.get(id);
+  sentDrafts.delete(id);
+  if (sent && isEmptyDraft(approvalDraft(id))) setApprovalDraft(id, sent);
 }

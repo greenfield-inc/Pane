@@ -32,9 +32,8 @@ function rendererCsp(html: string, dev: boolean): string {
     'media-src': ["'self'", 'blob:', 'pane-media:'],
     'connect-src': ["'self'", 'pane-media:', ANALYTICS_HOST, ...(dev ? ['ws://localhost:*'] : [])],
     'worker-src': ["'self'", 'blob:'],
-    // PDF previews render through <object data="pane-media://...">, which Chromium's viewer frames.
-    'object-src': ['pane-media:'],
-    'frame-src': ["'self'", 'pane-media:'],
+    'object-src': ["'none'"],
+    'frame-src': ["'self'"],
     'base-uri': ["'none'"],
     'form-action': ["'none'"],
   };
@@ -49,7 +48,7 @@ export default defineConfig(({ command }) => ({
       order: 'post',
       handler(html, ctx) {
         // The main window and the floating Notify windows share the preload and its IPC.
-        if (!ctx.filename.endsWith('index.html') && !ctx.filename.endsWith('notify.html')) return html;
+        if (!ctx.filename.endsWith('index.html') && !ctx.filename.endsWith('notify.html') && !ctx.filename.endsWith('screen.html')) return html;
         const policy = rendererCsp(html, command === 'serve');
         return html.replace('<head>', `<head>\n    <meta http-equiv="Content-Security-Policy" content="${policy}" />`);
       },
@@ -91,6 +90,7 @@ export default defineConfig(({ command }) => ({
         main: resolve(import.meta.dirname, 'index.html'),
         remote: resolve(import.meta.dirname, 'remote.html'),
         notify: resolve(import.meta.dirname, 'notify.html'),
+        screen: resolve(import.meta.dirname, 'screen.html'),
       },
     },
   }

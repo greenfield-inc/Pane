@@ -4,7 +4,6 @@ import path from 'node:path';
 // D-222, D-253, D-267, D-32: the row under the composer holds the Pane's PR and background tasks, each only when there are
 // any and opening what it names. The mode, the context ring and the model menu sit in the box's own row.
 const fixture = path.resolve('tests/fixtures/chat-tab-composer.tsx');
-const shots = process.env.PANE_VERIFY_DIR;
 
 async function open(page: Page, query: string, ready = '.chat-composer') {
   await page.route('**/chat-tab-composer.html*', route => route.fulfill({ contentType: 'text/html', body: `<html><head><meta charset="UTF-8"></head><body><div id="root"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script><script type="module" src="/@vite/client"></script><script type="module" src="/@fs/${fixture}"></script></body></html>` }));
@@ -13,7 +12,6 @@ async function open(page: Page, query: string, ready = '.chat-composer') {
 }
 const calls = (page: Page) => page.evaluate(() => window.qaCalls);
 const width = () => test.info().project.name === 'phone' ? 360 : 640;
-const shotWidth = () => test.info().project.name === 'phone' ? 360 : 960;
 const bar = (page: Page) => page.getByRole('toolbar', { name: 'Chat status' });
 const row = (page: Page) => page.locator('.chat-composer-actions');
 const ring = (page: Page) => row(page).getByTestId('chat-context-ring');
@@ -29,10 +27,10 @@ test('the box\'s row holds the mode, the ring and the model; PR and tasks sit un
   await open(page, `status=1&labels=opus&mode=acceptEdits&dictation=key&width=${phone ? 390 : 640}`);
   const composer = await boxOf(page.locator('.chat-composer'));
   const inRow = await Promise.all([
-    row(page).getByRole('button', { name: 'Attach image' }),
+    row(page).getByRole('button', { name: 'Composer actions' }),
     row(page).getByRole('button', { name: 'Mode: Accept edits' }),
     ring(page),
-    row(page).getByRole('button', { name: /^Model and options: Opus 5\.5/ }),
+    row(page).getByRole('button', { name: 'Conversation configuration' }),
     row(page).getByRole('button', { name: 'Dictate' }),
     row(page).getByRole('button', { name: 'Send message' }),
   ].map(boxOf));
@@ -86,20 +84,28 @@ test('tasks list what runs in the background, with Stop where the adapter allows
   await expect.poll(() => calls(page)).toEqual(['stopTask:t1']);
 });
 
-test('the PR opens on GitHub, and the mode menu changes the mode between turns', async ({ page }) => {
+test('the PR opens on GitHub, and the shield jumps to Mode in conversation configuration between turns', async ({ page }) => {
   await open(page, `status=1&working=1&mode=acceptEdits&width=${width()}`);
   await expect(bar(page).getByRole('link', { name: /#1272/ })).toHaveAttribute('href', 'https://github.com/greenfield-inc/Pane/pull/1272');
   // Settings are locked while a turn runs.
   await expect(row(page).getByRole('button', { name: 'Mode: Accept edits' })).toBeDisabled();
-  await expect(row(page).getByRole('button', { name: /Model and options/ })).toBeDisabled();
+  await expect(row(page).getByRole('button', { name: /Conversation configuration/ })).toBeDisabled();
   await open(page, `status=1&mode=acceptEdits&width=${width()}`);
   await row(page).getByRole('button', { name: 'Mode: Accept edits' }).click();
-  await page.getByRole('menuitemradio', { name: 'Plan mode' }).click();
+  const settings = page.getByRole('dialog', { name: 'Conversation configuration' });
+  const mode = settings.getByRole('radiogroup', { name: 'Mode', exact: true });
+  await expect(mode.getByRole('radio', { name: 'Accept edits' })).toBeFocused();
+  await mode.getByRole('radio', { name: 'Plan mode' }).click();
   await expect.poll(() => calls(page)).toEqual(['configure:mode:plan']);
+  await page.keyboard.press('Escape');
+  await row(page).getByRole('button', { name: 'Conversation configuration' }).click();
+  await expect(settings.getByRole('radiogroup', { name: 'Model' }).getByRole('radio', { checked: true })).toBeFocused();
+  await settings.getByRole('radiogroup', { name: 'Fast mode' }).getByRole('radio', { name: 'On' }).click();
+  await expect.poll(() => calls(page)).toEqual(['configure:mode:plan', 'configure:fast_mode:on']);
 });
 
 for (const labels of ['claude', 'codex']) for (const width of [320, 390, 900]) {
-  test(`the model menu is one row per setting, all on screen, at ${width}px (${labels})`, async ({ page }) => {
+  test(`all settings stay reachable in the configuration dialog, at ${width}px (${labels})`, async ({ page }) => {
     const phone = width < 480;
     await page.setViewportSize({ width, height: 640 });
     await open(page, `status=1&labels=${labels}&width=${width}`);
@@ -109,47 +115,58 @@ for (const labels of ['claude', 'codex']) for (const width of [320, 390, 900]) {
       expect(target?.width, 'the mode is easy to tap').toBeGreaterThanOrEqual(44);
       expect(target?.height).toBeGreaterThanOrEqual(44);
     }
-    await row(page).getByRole('button', { name: /Model and options/ }).click();
-    const menu = page.getByRole('dialog', { name: 'Model and options' });
-    await expect(menu.getByRole('combobox')).toHaveCount(labels === 'claude' ? 5 : 4);
-    await expect(menu.getByRole('combobox', { name: 'Mode', exact: true })).toHaveCount(0);
-    const layout = await menu.evaluate(element => ({
-      left: element.getBoundingClientRect().left, right: element.getBoundingClientRect().right, top: element.getBoundingClientRect().top,
-      scrolls: [element, ...element.querySelectorAll('div')].some(box => box.scrollHeight > box.clientHeight + 1 || box.scrollWidth > box.clientWidth + 1),
-      fields: [...element.querySelectorAll('.chat-field')].map(field => {
-        const label = field.querySelector('span');
-        const select = field.querySelector('select');
-        if (!label || !select) throw new Error('A row without its label or field');
-        const text = document.createRange();
-        text.selectNodeContents(label);
-        const box = select.getBoundingClientRect();
-        return { labelRight: text.getBoundingClientRect().right, left: box.left, right: box.right, height: box.height, font: parseFloat(getComputedStyle(select).fontSize) };
-      }),
-    }));
-    expect(layout.left).toBeGreaterThanOrEqual(0);
-    expect(layout.right).toBeLessThanOrEqual(width);
-    expect(layout.top).toBeGreaterThanOrEqual(0);
-    expect(layout.scrolls, 'nothing scrolls inside').toBe(false);
-    for (const field of layout.fields) {
-      expect(field.left, 'fields line up').toBeCloseTo(layout.fields[0].left, 0);
-      expect(field.labelRight, 'a label ends before its field').toBeLessThanOrEqual(field.left);
-      expect(field.right, 'a field ends inside').toBeLessThanOrEqual(layout.right);
-      if (phone) {
-        expect(field.height).toBeGreaterThanOrEqual(44);
-        expect(field.font, 'iOS does not zoom').toBeGreaterThanOrEqual(16);
-      }
+    await row(page).getByRole('button', { name: /Conversation configuration/ }).click();
+    const menu = page.getByRole('dialog', { name: 'Conversation configuration' });
+    const names = labels === 'claude'
+      ? ['Model', 'Effort', 'Fast mode', 'Ultracode', 'Agent', 'Mode']
+      : ['Model', 'Reasoning effort', 'Fast mode', 'Collaboration mode', 'Mode'];
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    for (const name of names) {
+      const field = menu.getByRole('radiogroup', { name, exact: true });
+      await expect(field.getByRole('radio', { checked: true })).toBeVisible();
     }
-    await menu.getByRole('combobox', { name: 'Model', exact: true }).selectOption('sonnet');
+    expect(await menu.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    if (phone) {
+      const targets = await menu.getByRole('radio').evaluateAll(choices => choices.map(choice => choice.getBoundingClientRect().height));
+      expect(Math.min(...targets), 'the choices are easy to tap').toBeGreaterThanOrEqual(44);
+    }
+    const last = menu.getByRole('radio', { name: 'Full access', exact: true });
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await menu.getByRole('radio', { name: 'Sonnet 5.5' }).click();
     await expect.poll(() => calls(page)).toEqual(['configure:model:sonnet']);
   });
 }
+
+test('a short window keeps the active model and the upload row with its tooltip in view', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 240 });
+  await open(page, 'labels=long&width=320');
+  await row(page).getByRole('button', { name: 'Conversation configuration' }).click();
+  const current = page.getByRole('radiogroup', { name: 'Model' }).getByRole('radio', { checked: true });
+  await expect(current).toBeFocused();
+  await expect(current).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Escape');
+  await row(page).getByRole('button', { name: 'Composer actions' }).click();
+  const actions = page.getByRole('menu', { name: 'Composer actions' });
+  const upload = actions.getByRole('menuitem', { name: 'Upload image' });
+  await expect(actions.getByRole('menuitem', { name: 'Refresh conversation' })).toBeVisible();
+  await expect(actions.locator('button')).toHaveCount(2);
+  await upload.hover();
+  const help = page.getByRole('tooltip').filter({ hasText: 'PNG' });
+  await expect(help).toBeInViewport({ ratio: 1 });
+  const item = await boxOf(upload);
+  const tip = await boxOf(help);
+  const overlaps = tip.x < item.x + item.width && item.x < tip.x + tip.width
+    && tip.y < item.y + item.height && item.y < tip.y + tip.height;
+  expect(overlaps, 'help leaves Upload readable').toBe(false);
+});
 
 for (const [name, query, ready] of [['a read-only connection', 'host=read', '.chat-composer-footer'], ['a chat you only watch', 'watch=note', '[data-testid=chat-watch-note]']] as const) {
   test(`${name} keeps the row under the box, ending with the ring, without the model and mode`, async ({ page }) => {
     await open(page, `${query}&status=1&width=${width()}`, ready);
     await expect(bar(page).getByRole('button', { name: '2 tasks' })).toBeVisible();
     await expect(bar(page).getByTestId('chat-context-ring')).toHaveAccessibleName('Context: 41% left');
-    await expect(page.getByRole('button', { name: /Model and options|^Mode/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Conversation configuration|^Mode/ })).toHaveCount(0);
   });
 }
 
@@ -163,26 +180,11 @@ for (const width of [200, 240, 300, 340, 390, 440, 640]) for (const mode of ['by
         const rect = item.getBoundingClientRect();
         return rect.width ? [{ name: item.getAttribute('aria-label') ?? item.textContent ?? '', x: rect.x, right: rect.right, width: rect.width }] : [];
       }), items);
-      for (const [index, box] of boxes.entries()) {
+        for (const [index, box] of boxes.entries()) {
         expect(box.right, `${box.name} ends inside`).toBeLessThanOrEqual(outer.x + outer.width + 0.5);
         expect(box.width, `${box.name} is not squeezed`).toBeGreaterThanOrEqual(20);
         if (index > 0) expect(box.x, `${box.name} follows`).toBeGreaterThanOrEqual(boxes[index - 1].right - 0.5);
       }
     }
-  });
-}
-
-if (shots) for (const theme of ['light', 'dark']) {
-  test(`screenshots: the status bar and its menus (${theme})`, async ({ page }) => {
-    const project = test.info().project.name;
-    await open(page, `status=1&working=1&queue=2&mode=acceptEdits&conversation=1&width=${shotWidth()}&theme=${theme}`);
-    await page.screenshot({ path: `${shots}/bar-${theme}-${project}.png` });
-    await ring(page).click();
-    await page.screenshot({ path: `${shots}/context-${theme}-${project}.png` });
-    await page.keyboard.press('Escape');
-    await bar(page).getByRole('button', { name: '2 tasks' }).click();
-    await page.screenshot({ path: `${shots}/tasks-${theme}-${project}.png` });
-    await open(page, `status=1&ctx=low&width=${shotWidth()}&theme=${theme}`);
-    await page.screenshot({ path: `${shots}/context-low-${theme}-${project}.png` });
   });
 }

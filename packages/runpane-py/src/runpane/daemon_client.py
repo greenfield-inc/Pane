@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import math
@@ -64,6 +65,24 @@ class PaneDaemonClientError(RuntimeError):
         # True when no connection was made, so nothing reached Pane.
         self.connection_failure = connection_failure
 
+    @property
+    def access_blocked(self) -> bool:
+        return self.connection_failure and self.code in ("EPERM", "EACCES")
+
+
+def blocked_connection_error(path: str, error: OSError, *, pipe: bool = False) -> PaneDaemonClientError:
+    code = errno.errorcode[error.errno]
+    step = (
+        "Check that the agent runs under the same Windows account as Pane and can access the named pipe."
+        if pipe else "In Claude Code on macOS, add the socket path to sandbox.network.allowUnixSockets."
+    )
+    return PaneDaemonClientError(
+        f"Access to Pane's {'named pipe' if pipe else 'socket'} at {path} was blocked ({code}), likely by the agent's sandbox.",
+        code,
+        f"{step} Allow access only if you trust the agent. It can then use Pane commands, including opening terminals outside the sandbox.",
+        connection_failure=True,
+    )
+
 
 def resolve_pane_directory(pane_dir: Optional[str] = None) -> str:
     return pane_dir or os.environ.get("PANE_DIR") or os.environ.get("FOOZOL_DIR") or os.path.join(os.path.expanduser("~"), ".pane")
@@ -84,7 +103,7 @@ def get_pane_daemon_endpoint(app_directory: str, platform: str = sys.platform) -
 
 
 def daemon_caller(env=None):
-    """The Pane and tab this runpane runs in; Pane uses it only to refuse (Autopilot answering), never to grant."""
+    """The Pane and tab this runpane runs in; Pane uses it to know which tab called (a message's sender, say), never to grant."""
     env = os.environ if env is None else env
     caller = {}
     pane_id = (env.get("PANE_SESSION_ID") or "").strip()
@@ -146,6 +165,8 @@ def invoke_unix_socket(
             except socket.timeout:
                 raise
             except OSError as error:
+                if error.errno in (errno.EPERM, errno.EACCES):
+                    raise blocked_connection_error(socket_path, error) from error
                 # Pane creates its data folder on first launch; with one, the missing socket is the thing to explain.
                 if isinstance(error, FileNotFoundError) and app_directory is not None and os.path.exists(app_directory):
                     raise missing_unix_socket_error(socket_path, app_directory, pane_dir) from error
@@ -219,6 +240,8 @@ def invoke_windows_pipe(pipe_path: str, encoded_request: bytes, timeout_ms: floa
                 "ERR_RUNPANE_DAEMON_CONNECT_FAILED",
                 "Check whether the command took effect before running it again; " + next_step[0].lower() + next_step[1:],
             ) from error
+        if error.errno in (errno.EPERM, errno.EACCES):
+            raise blocked_connection_error(pipe_path, error, pipe=True) from error
         raise PaneDaemonClientError(
             f"Could not connect to Pane daemon at {pipe_path}: {error}. Pane is not running, or it was started with a different PANE_DIR. Nothing was changed.",
             "ERR_RUNPANE_DAEMON_CONNECT_FAILED",

@@ -53,7 +53,7 @@ interface AgentContextUnknownCommandError {
 const MAX_COMMAND_CANDIDATES = 5;
 
 export async function runAgentContext(parsed: Pick<ParsedArgs, 'contextCommand' | 'json' | 'paneDir'>): Promise<number> {
-  const todos = todosOn(parsed.paneDir);
+  const todos = todosOn();
   const found = parsed.contextCommand === undefined ? undefined : findCommandDetail(parsed.contextCommand);
   if (!todos && found && isTodoCommand(found.name)) throw todosDisabledError();
   if (parsed.contextCommand !== undefined && !found) {

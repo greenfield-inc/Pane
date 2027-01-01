@@ -1,11 +1,11 @@
 import * as Haptics from 'expo-haptics';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet } from 'react-native';
 
 import { useTheme } from '@/theme';
 
 import { pressedOpacity } from './feedback';
+import { useGlass } from './glass';
 import { Icon } from './Icon';
-import { Text } from './Text';
 
 export interface LatestButtonProps {
   onPress: () => void;
@@ -14,14 +14,13 @@ export interface LatestButtonProps {
 }
 
 /**
- * "Latest", floating over the bottom of a terminal, a log or a chat that is scrolled up: a tap
- * jumps to the newest line. Draw it only while there is somewhere to jump to.
+ * A small round down arrow on glass, floating over the bottom of a terminal, a log or a chat that is
+ * scrolled up: a tap jumps to the newest line. Draw it only while there is somewhere to jump to.
  */
 export function LatestButton({ onPress, testID, accessibilityLabel }: LatestButtonProps) {
-  const { colors, radius } = useTheme();
+  const { colors } = useTheme();
+  const glass = useGlass();
   return (
-    // The wrapper clips Android's ripple to the rounded corners; a Pressable's own radius doesn't.
-    <View style={[styles.frame, { borderRadius: radius.md }]}>
     <Pressable
       testID={testID}
       accessibilityRole="button"
@@ -30,17 +29,17 @@ export function LatestButton({ onPress, testID, accessibilityLabel }: LatestButt
         void Haptics.selectionAsync();
         onPress();
       }}
-      android_ripple={{ color: colors.surfacePressed }}
-      style={({ pressed }) => [styles.button, { borderRadius: radius.md, backgroundColor: colors.surface, borderColor: colors.border, opacity: pressedOpacity(pressed) }]}
+      android_ripple={{ color: colors.surfacePressed, borderless: true, radius: SIZE / 2 }}
+      hitSlop={(44 - SIZE) / 2}
+      style={({ pressed }) => [styles.button, glass.style, { opacity: pressedOpacity(pressed) }]}
     >
-      <Icon ios="arrow.down" android="arrow_downward" size={14} color={colors.textSecondary} />
-      <Text variant="callout" tone="secondary">Latest</Text>
+      <Icon ios="arrow.down" android="arrow_downward" size={16} color={colors.textSecondary} />
     </Pressable>
-    </View>
   );
 }
 
+const SIZE = 36;
+
 const styles = StyleSheet.create({
-  frame: { position: 'absolute', bottom: 12, alignSelf: 'center', overflow: 'hidden' },
-  button: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, height: 36, borderWidth: 1 },
+  button: { position: 'absolute', bottom: 12, alignSelf: 'center', width: SIZE, height: SIZE, borderRadius: SIZE / 2, alignItems: 'center', justifyContent: 'center' },
 });

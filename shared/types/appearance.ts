@@ -1,5 +1,5 @@
 export type Theme =
-  | 'light' | 'light-rounded' | 'dark' | 'oled' | 'dusk' | 'dusk-oled'
+  | 'light' | 'light-rounded' | 'dark' | 'oled' | 'dusk' | 'dusk-oled' | 'graphite'
   | 'forge' | 'ember' | 'aurora' | 'night-owl' | 'night-owl-oled'
   | 'terracotta' | 'synthwave' | 'acid' | 'tokyo-rain' | 'folio'
   | 'newsprint' | 'walnut' | 'amber-crt' | 'teletype' | 'dot-matrix'
@@ -14,6 +14,7 @@ export const THEME_CLASSES = {
   oled: ['dark', 'oled'],
   dusk: ['dark', 'dusk'],
   'dusk-oled': ['dark', 'dusk', 'dusk-oled'],
+  graphite: ['dark', 'graphite'],
   forge: ['dark', 'forge'],
   ember: ['dark', 'ember'],
   aurora: ['dark', 'aurora'],

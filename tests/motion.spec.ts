@@ -5,8 +5,8 @@ import { installElectronApiMock, gotoApp } from './electronApiMock';
 // palette, menus, dialogs) fades in and out with its blur: it already shows on
 // the frame after the input, and closing is shorter than opening. The sidebar
 // docks: it and the content slide together and it never covers content. With
-// Reduce Motion both are a 120 ms crossfade and nothing slides. Buttons still
-// do not scale or ease under the pointer.
+// Reduce Motion both are a 120 ms crossfade and nothing slides. Buttons
+// outside the composers still do not scale or ease under the pointer.
 
 const project = {
   id: 1,
@@ -255,7 +255,7 @@ test.describe('motion', () => {
     expect(bottom).toBeLessThanOrEqual(triggerBox.y);
   });
 
-  test('buttons do not scale or ease under the pointer', async ({ page }) => {
+  test('dialog buttons do not scale or ease under the pointer', async ({ page }) => {
     await openDesktop(page);
 
     await page.getByRole('button', { name: `New pane in ${project.name}` }).click();
@@ -314,8 +314,9 @@ test.describe('motion', () => {
     expect(dock.crossfade).toBe(true);
     expect(dock.overlaps).toEqual([]);
     await expect(page.locator('.pane-sidebar-slot')).toHaveCSS('width', '48px');
+    // The production build writes 120ms as .12s.
     const crossfade = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--duration-crossfade').trim());
-    expect(crossfade).toBe('120ms');
+    expect(['120ms', '.12s']).toContain(crossfade);
 
   });
 });

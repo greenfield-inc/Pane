@@ -9,7 +9,7 @@ there is no move back into a terminal. A terminal agent tab can move the other
 way with **Switch to chat** (below). The *In a terminal* entries of the + menu
 open terminal agent tabs, as before.
 
-A fresh install starts with chat tabs on. An existing install keeps the setting
+A fresh install, including one made with `runpane install`, starts with chat tabs on. An existing install keeps the setting
 it had, so one that never turned them on stays off until you switch
 **Settings → AI & Agents → Chat tabs**. While they are off, the + menu has no chat
 entries and new Sessions open their orchestrator in a terminal. Open chat tabs keep working.
@@ -29,16 +29,23 @@ entries and new Sessions open their orchestrator in a terminal. Open chat tabs k
   `--agent-farm <profile> --arg key=value` does. The name is typed, not picked:
   `agent-farm profiles list` prints no machine-readable list. An unknown profile
   shows Agent Farm's error in the dialog and opens nothing.
-- **runpane**: `runpane panels create --pane <id> --chat --agent <id>`, or
-  `--agent-farm <profile> [--arg key=value …]` for an Agent Farm profile.
+- **runpane**: `runpane panels create --pane <id> --chat --agent <id> --yes`, or
+  `--agent-farm <profile> [--arg key=value …] --yes` for an Agent Farm profile.
   With `--chat`, `--agent` takes any agent id; the host refuses one it cannot
   run. `--initial-input` is the first prompt, sent once.
   `--full-access` turns on the composer's Full access for the new tab, and
   `--mode`, `--model` and `--effort` pick the composer's permission mode, model
   and effort (a choice's value or its shown name), all before the first prompt is
-  sent. The JSON says what happened: `fullAccess: {requested, applied}` and
+  sent. `--permission-mode` is an alias for `--mode`. Use
+  `--chat --agent codex --permission-mode ask` to let Codex edit the workspace
+  and send approval requests, including MCP tools configured to prompt, to you.
+  Both `ask` and `default` select `workspace-write`. Pane checks the mode
+  before sending the first prompt. The JSON says what happened: `fullAccess: {requested, applied}` and
   `chat` with the settings the composer now shows. A setting the agent can't
-  take stops the tab with the prompt unsent (`ok: false`, `chat.reason`), and
+  take stops the tab with the prompt unsent (`ok: false`, `chat.reason`). Full
+  access that the agent doesn't allow on this computer doesn't stop it: the chat
+  runs without it and the prompt is sent (`ok: true`, `applied: false`, and
+  `chat.reason` says so), and
   an Agent Farm profile, which sets its own, is refused before a tab exists.
   So is a Pane older than the flags (the CLI checks its `chat-settings`
   feature first, so nothing is created or sent), and so are the flags on a
@@ -159,7 +166,7 @@ Pane never asks the running Claude.
   banner. If it has no messages yet, the chat starts new with a "Started a new
   conversation" note instead.
 - **Not sure**: no report from this launch (a terminal started before the update
-  or by an older Agent Farm, WSL and SSH tabs) and every terminal of another
+  or by an older Agent Farm, or a tab without the hook) and every terminal of another
   agent (Codex, OpenCode, Antigravity). The chat
   lists the folder's conversations (ACP `session/list`), leaves out any open in
   another Pane tab on this machine, and opens the newest, with the banner
@@ -200,6 +207,23 @@ A terminal Codex that runs through Codex's shared background service
 (`codex app-server daemon`) stays that thread's writer after the terminal stops,
 so loading it in chat fails with "in use by another Codex client".
 
+**Restarting a terminal in WSL or over SSH.** A WSL Session that runs
+`claude` directly saves the conversation ID for restart. With the default
+**CLI reports its ID** template, Pane also adds the SessionStart hook so
+it can follow a later `/resume`, unless the command supplies its own
+`--settings`. A tab closed before the first message can start again with
+the same ID. Explicit conversation flags and Agent Farm launches keep
+their own restart rules.
+
+If an older WSL Session used that template and has no saved ID, Pane
+opens the newest conversation in the Session folder in that distribution
+that another tab isn't using. The terminal says “Opened the most recent
+conversation here · Pick another with /resume.” If none is available,
+Pane says it started a new conversation.
+
+An SSH tab reconnects to its host. To continue a conversation there,
+start Claude and type `/resume`.
+
 ## Files and skills in a message
 
 Type `@`, `$` or `/` at the start of a word. One menu opens above the message box,
@@ -224,7 +248,7 @@ on desktop, the web app and the phone, and a pick goes into the text.
   the client, and only lists one inside the tab's Pane. In a git worktree git says what is
   there, so gitignored files stay out. Nested repositories, links that leave the folder and
   names a reference could not hold (a double quote, a line break) stay out too. A Session's
-  chat lists its Session folder without hidden names. Autopilot's chat lists no files.
+  chat lists its Session folder without hidden names.
   Files come from the computer that runs the tab. Read-only and glasses devices cannot call it.
 - **Which skills**: Claude and Codex say which of their entries are skills
   (`chat.skills` in the agents config). For other agents `$` opens nothing and `/` lists
@@ -236,22 +260,34 @@ on desktop, the web app and the phone, and a pick goes into the text.
   the message as typed, also after a restart: Pane keeps its text beside the conversation, for any tab that opens it, since
   Claude's own history holds only the skill's part.
 
+## Edit and continue
+
+Hover over your message and choose **Edit and continue**. On the phone,
+press and hold the message. When you choose **Send edit**, Pane starts a
+new conversation with the history before that message and sends your edit
+with its attached images. Type `/resume` and choose **Original before edit**
+to reopen the full conversation, including the later turns.
+
+Files stay as they are. The agent can change them as it responds. The action
+appears when the agent is idle, the queue is empty and the agent offers a
+fork at that message. Claude and Codex both offer these fork points.
+
 ## Continuing a past conversation (/resume)
 
 Any chat tab can continue another conversation from its folder. Type `/resume`
 (the composer menu lists it as Pane's own, since Claude Code hides its `/resume`
 from chat and Codex has none) or press **Pick another** on the banner. The
-picker lists the folder's conversations newest first, with a filter. The tab's
-own is marked "open here"; one open in another Pane tab shows "Open in tab …"
+picker puts the original before your edit first, then lists the other
+conversations in this folder from newest to oldest. Desktop and web also
+offer a filter. The current conversation is marked "open here"; one open in another Pane tab shows "Open in tab …"
 and can't be picked, so two processes never write one conversation. Picking one
 reloads the tab on it with its history; the tab keeps its Session. Picking is
 refused while the agent is in the middle of a turn, and while messages wait in
 the queue, since they were written for the current conversation (remove them or
 let them send first). Pane lists up to the newest 2,000 conversations of a
-folder; past that the picker says older ones aren't shown. A conversation running
+folder. A conversation running
 outside Pane (a plain shell `claude`) can't be detected and is listed like any
-other. The picker works in the desktop chat tab, the Autopilot view and the
-remote web app.
+other. The picker works on desktop, in the web app and on the phone.
 
 ## Where the agent runs, and sign-in
 
@@ -292,26 +328,37 @@ Chat tabs don't run in WSL projects or on SSH hosts.
 ## Adapters and versions
 
 The adapters ship inside Pane as exact dependencies in `package.json`:
-`claude-agent-acp` 0.100.0 and `codex-acp` 2.5.0. Nothing is downloaded.
+`claude-agent-acp` 0.119.2 and `codex-acp` 2.17.0. Nothing is downloaded.
 `scripts/verify-chat-adapters.js` fails a packaged build unless each bundled
 adapter starts and answers ACP `initialize`. A build missing its
 adapter says to reinstall Pane.
 
+Both bundled adapters send predictions in
+`session_info_update._meta.promptSuggestions.suggestions`. Pane takes the
+first entry's text. It also accepts complete text-only prompts from ACP's
+draft `prompt_suggestions_update`. An empty list clears the suggestion.
+Predictions are live only. Reopening a conversation never replays one.
+
 Before a chat tab starts, `checkAgentCli`
 (`main/src/services/agentChat/adapterSetup.ts`) checks that the installed CLI
 it will run, in the tab's folder and environment, is at least the agent's
-`chat.minimumVersion`: Claude Code 2.1.316, Codex 0.165.0, Cursor 2026.10.22,
+`chat.minimumVersion`: Claude Code 2.1.355, Codex 0.179.0, Cursor 2026.10.22,
 OpenCode 1.18.14. An older one stops the tab with the command that updates it.
 Change an adapter pin only with its agent's `chat.minimumVersion`, and after
 running the chat tab suites against it.
 
 ## Full access
 
+A new Claude chat starts in the `permissions.defaultMode` of your Claude settings.
+With none set, it starts in **Auto** when the model supports it, as `claude` does in a
+terminal.
+
 Full access lets the agent act without asking (D-16). The agents config says
 how each agent gets it:
 
 - **A session mode** (`chat.fullAccess.mode`: Claude `bypassPermissions`,
-  Codex `agent-full-access`): the agent's own permission mode menu sets it.
+  Codex `agent-full-access`): choose the agent's permission mode in
+  **Conversation configuration**.
 - **A launch flag** (`chat.fullAccess.args`: Cursor, whose terminal
   `fullAccessArgs` are `--force`, and Antigravity, whose are
   `--dangerously-skip-permissions`): Pane adds a **Full access** On/Off setting
@@ -322,6 +369,11 @@ how each agent gets it:
   allow-always, and marks the step "Approved by Pane" (the mark lasts while
   the tab runs; a reopened conversation's history comes from the agent and has
   none). Switching it takes effect at once.
+
+Claude's settings can forbid its mode (`permissions.disableBypassPermissionsMode`).
+A chat saved with full access then starts in the mode Claude's own settings give
+it, and the tab says which. `runpane panels create --full-access` reports
+`fullAccess.applied: false` with the reason.
 
 Full access can't change during a turn. While Pane's Full access is on, the
 composer marks it in amber like a mode that never asks.
@@ -339,15 +391,16 @@ composer marks it in amber like a mode that never asks.
   sender, not the person's 'You' bubble: another agent's message
   ([AGENT_MESSAGES.md](AGENT_MESSAGES.md)) with its avatar, name, kind
   ("Session orchestrator"), `M-n` and time; Pane's `[From Pane, To-dos]` lines
-  and Autopilot's `[From Autopilot]` lines with their own icon. The `[From …]`
+  with their own icon, as are `[From Autopilot]` lines left from before
+  Autopilot was removed. The `[From …]`
   prefix and the reply line are left off; Copy message copies the text as it
   was typed. A message waiting for an answer says *Waiting for reply*; once
   answered, the reply fills the card's lower half with *Answered*. The sending
   tab shows what its agent sent as the same card, at the end of the turn that
   sent it ("Sent to Billing"), and the reply fills in there too; the `reply:
   M-n →` line that brought it shows as one line that jumps up to the card.
-  The person's words passed on by Autopilot or To-dos (`[From the person, via
-  Autopilot]`) stay the 'You' bubble, captioned *You, via Autopilot*. A
+  The person's words passed on by To-dos (`[From the person, via To-dos
+  T-n]`) stay the 'You' bubble, captioned *You, via To-dos T-n*. A
   message sent as a file pointer is a card whose text is its
   `Read and follow <file>` line. A reply shows its own delivery (*Reply
   queued*, *Not delivered: its tab closed*), and a reply to a reply sits under
@@ -381,7 +434,7 @@ composer marks it in amber like a mode that never asks.
   collapses it again and returns focus to the row, and the tab remembers each card's choice
   across reloads. A jump up to a collapsed card opens it. The Session comes
   from the message's record (each end's Session and whether it was the
-  orchestrator), never from the text. Messages from other Sessions, Autopilot,
+  orchestrator), never from the text. Messages from other Sessions,
   To-dos and the person's relayed words start open, and so does everything in
   a worker's own chat. A send that failed and was sent again with the same
   text to the same tab shows no card of its own: the retry's card notes
@@ -428,33 +481,36 @@ composer marks it in amber like a mode that never asks.
   AskUserQuestion off. Agents use it only for a quick question in this chat;
   anything else goes to an approval card
   ([PANE_NOTIFY.md](PANE_NOTIFY.md#what-an-agent-can-send), "Which card").
-- The composer is the text, two lines tall, over one row of buttons inside the
-  box: the **paperclip** (attach) and the permission mode on the left; the
-  context ring, the model menu, the mic and the one button on the right. It
-  stays that size until a third line of text, then grows upward, with
-  attachments on top. The row never moves. The last button is the one thing to do next, always in the same
-  place: **Send**; **Stop** while a turn runs and the box is empty; **Queue**
-  (a list with a plus, what Enter does then) once there is a draft or an
-  attachment, its tooltip naming the send-now keys.
-- The model menu shows model and effort together
-  ("Opus 5.5 Medium"; a trailing "(recommended)" and an effort of "Default"
-  are left off the button, never from the menu) with a chevron. The mode is a
-  shield and its name. A mode that never asks (Bypass, Codex's Full access) shows in
-  amber with an open shield, as does any mode while Pane's own Full access
-  setting is on; an agent with no mode shows a small amber shield only then. The row
-  never wraps: the model's name is cut short first; at phone width the effort
-  goes and the mode keeps only its shield; in a window dragged very narrow the
-  model menu shows an icon instead of its names and a recording's time goes, then
-  the ring, then the paperclip and a mode that asks, then an amber mode. The model
-  menu, the mic and the one button stay. That menu also holds every other setting the agent
-  offers (such as Claude's Fast mode, Ultracode and Agent), each under its own
-  name, and Pane's **Full access** for an agent without a full-access mode. Pane places a setting by its ACP category (`mode`, `model`,
-  `thought_level`), or by its id when the agent sends none. At phone width
-  (the PWA, and any chat whose composer is under 480px) it is the same menu with
-  44px fields, and the mode button and its choices are 44px too. The phone app has the same
-  shape: the paperclip, an amber shield while a mode never asks, the model with its effort muted, the mic, then the same one
-  button, with the mode in the model button's sheet. **Stop** (or Esc in the composer) cancels the turn.
-  On desktop the **mic** sits left of the one button: it dictates into the message box with this computer's
+- The composer starts with two lines of text and grows upward from the third.
+  Attachments sit above the text. The **+** button opens **Composer actions**
+  for uploads (⌘U or Ctrl+U) and refreshing the conversation.
+  A non-default permission mode has a shield beside **+** that opens
+  **Conversation configuration** at the current mode. A mode that never asks (Bypass, Codex's Full
+  access) shows an amber open shield. Pane's own **Full access** setting
+  also shows an amber shield when on, even for an agent without a mode.
+- **Suggest next prompt** is on by default in Settings › AI & Agents. After a
+  reply, an agent can suggest a follow-up in the empty message box on desktop
+  and the remote web app. Press **Tab** or **→**, or tap the **⇥ Tab** button,
+  to fill in the draft. Edit it or send it when ready. **Esc** dismisses the
+  suggestion for this turn. Typing, attaching a file or dictating hides it.
+  Pane saves a suggestion as a draft only after you accept it, and adds it to
+  the conversation only when you send it.
+- The context ring, the model and effort, dictation and the send button sit
+  on the right. **Send** becomes **Stop** during a turn, then **Queue** as
+  soon as you type or attach something. The Queue tooltip shows the keys to
+  send immediately. Esc in the composer also stops the turn.
+- **Conversation configuration** shows the model and effort on one button.
+  The button leaves off a trailing "(recommended)" and a Default effort.
+  Open it to see the full names and every setting the agent offers, including
+  Fast mode and permissions. A check marks the current model. Up to five effort options
+  fit in a segmented control. Use the arrow keys to move, Tab to go between
+  settings, Enter to choose and Escape to close. The host sets the choices
+  and their names. Pane groups them by ACP category (`mode`, `model`,
+  `thought_level`) or by id when the agent sends no category.
+  Narrow panels shorten the labels, then show just the icons. The model
+  button still opens all settings. The phone app keeps its photo picker,
+  permission warning, model and effort sheet, mic and send button.
+- On desktop the **mic** beside Send dictates into the box with this computer's
   voice keys (Settings › Integrations), as the phone app's mic does. While it listens the words heard
   so far show dimmed after the draft, a red dot with the elapsed time stands where the ring and the model were, and **✕** and
   **✓** stand where the mic was. ✕ throws the words away. ✓, the Dictate key (⌥⌘V on macOS, Ctrl+K Ctrl+V on
@@ -487,9 +543,8 @@ composer marks it in amber like a mode that never asks.
 - **Status row** (D-222, D-253, D-276, D-32): the row under the composer. It
   says what is going on, each item there only when there is something to say and
   opening what it names; with none of them there is no row:
-  - **Agents working** ("3 working"), in a Session orchestrator's chat and in
-    Autopilot's: how many of the Session's agents are working right now (for
-    Autopilot, across every Session it walks), counted from the Session
+  - **Agents working** ("3 working"), in a Session orchestrator's chat: how
+    many of the Session's agents are working right now, counted from the Session
     overview: one per tab whose agent is working, so a Pane with an implementer
     and a reviewer both working counts two. Tabs waiting, idle or finished
     don't count, and the item is hidden when none is working. A change re-reads
@@ -518,7 +573,9 @@ composer marks it in amber like a mode that never asks.
   or dialog keeps its own meaning.
 - **Queue and Send now** (D-211): a message sent while the agent works (Enter)
   waits in the queue, listed in the order it will be sent. Each queued message
-  can be edited (its images are kept), removed, or sent now. **Send now**, or
+  can be edited, removed, or sent now. Edit takes it off the queue and puts its
+  words in the message box; one with images has no Edit, since the box can't get
+  those back. **Send now**, or
   Cmd/Ctrl+Enter in the composer, puts the message first and gives it to the
   agent at once. Claude and Codex take it inside the running turn (ACP's
   `_session/steering`), where it shows as part of that turn; the turn, its
@@ -528,14 +585,17 @@ composer marks it in amber like a mode that never asks.
   steer the agent refuses leaves the message queued with a notice. An agent
   without steering, and a turn Claude started on its own, are stopped first and
   the message is sent next. The view's `sendNowSteers` says which applies, and
-  Send now's tooltip says it (`chat-tab:send` with `now`, `chat-tab:send-now`,
-  `chat-tab:edit-queued`). Only Stop stops a steered turn.
-- **/clear** (or **Clear** above the thread) ends the agent and starts a fresh
+  Send now's tooltip says it (`chat-tab:send` with `now`, `chat-tab:send-now`).
+  `chat-tab:edit-queued` stays for apps from before Edit used the message box.
+  Only Stop stops a steered turn. The phone app offers Send now, edit and remove
+  on each queued message, and a line above the queue says when Send now would
+  stop the turn.
+- **/clear** (or, on desktop and in the web app, **Clear** above the thread) ends the agent and starts a fresh
   conversation in the same tab, with the same agent, launch and settings
   (`chat-tab:clear`). It asks first while a turn runs; a turn cut off this way is
-  marked failed. Queued messages are kept and go to the new conversation, which
-  starts with a "Cleared · 2:04 PM" divider. A stopped tab refuses it, and
-  Autopilot's chat does not offer it (its conversation holds what Start told it).
+  marked failed. The phone also asks while background tasks run, because it doesn't
+  list them (the desktop does, in its status bar). Queued messages are kept and go to the new conversation, which
+  starts with a "Cleared · 2:04 PM" divider. A stopped tab refuses it.
 - **Context and background work**: the view carries the adapter's last
   `usage_update` (`context: { used, size }`, from any agent that sends it) and the
   background tasks it runs (`tasks`, Claude's background shells and subagents;
@@ -547,10 +607,14 @@ composer marks it in amber like a mode that never asks.
   agent's activity. **Copy conversation** above the thread copies the whole
   conversation, including messages scrolled out of the window, under **You:**
   and the agent's name, with each tool step as one short line and no raw output. Code blocks have their own copy button. On the
-  phone app, each message has a copy action, and a long press on a message
-  selects its text.
+  phone app, a long press on a message offers **Copy** and **Select text**,
+  and only code blocks show a button. On the iPhone a code block, a step's
+  output and the plan's text select in part with the system's handles and its
+  Copy menu (drawn in a `UITextView`, `native/src/ui/SelectableText.tsx`,
+  because React Native's own selectable text only copies a whole block).
 - **Attachments** (desktop and PWA): drop photos and files anywhere on the chat,
-  paste them into the composer, or pick them with the paperclip. An image the agent
+  paste them into the composer, or open **+** and choose Upload. Cmd+U or
+  Ctrl+U opens the picker from the message box. An image the agent
   takes (PNG, JPEG, WebP or GIF up to 5 MB, the most Anthropic's API takes as
   one image) is sent as an image. Any other file, of any size, is copied to the
   Pane's folder on the chat's machine under its own name (in a folder of its own,
@@ -564,6 +628,15 @@ composer marks it in amber like a mode that never asks.
   that finished meanwhile). Closing the chat tab stops its copies. The host refuses a file only when it would leave less free space than
   Machine health's critical level. Every refusal says why, and nothing is attached for it.
   The phone app's paperclip opens its photo picker.
+- **Pictures in a sent message**, on the desktop and the phone: one is shown whole,
+  several as equal square thumbnails in rows that wrap (`shared/chatPictures.ts`). Pressing
+  one opens the approvals' picture viewer, over the chat on the desktop and over the whole
+  screen on the phone, with the message's others an arrow key or a swipe away. A file that
+  isn't sent as an image is only its path in the text.
+- **Unsent text on the phone**: the phone app keeps each chat's unsent text through a
+  quit, a kill or an update and puts it back in that chat's box, without its photos.
+  It never sends it. A send the app quit in the middle of is settled by its receipt
+  (`chat-tab:receipt`): see [The composer](../native/README.md#the-composer).
 - The composer does not show the machine: the window's machine picker does, and
   an approval from a remote machine names it.
 
@@ -614,13 +687,46 @@ mode, or an Agent Farm profile and its args), its working folder and the ACP
 session ID. It saves no env and no secret: env is rebuilt at every start, and an
 Agent Farm profile is printed again.
 
-After Pane restarts, a chat tab starts again when you open it (or on
-`runpane panels resume` / `resume-many`), loads its conversation (the adapter
-replays the history) and shows it. A turn that was running when Pane closed is
+After Pane restarts, a chat tab starts again when you open it (or with
+`runpane panels resume --panel <id>`; `--session <id|name>` or `--all-stopped`
+resumes many), loads its conversation (the adapter replays the history) and
+shows it. A turn that was running when Pane closed is
 marked *Stopped when Pane closed*; a message sent then continues the same
 conversation. If the agent exits, the tab shows why with **Restart**, which
 loads the same conversation. An agent saves a conversation with its first
 message, so a tab that never had one starts a new conversation instead.
+
+**An unsent message is kept** (desktop and web app): its text, picked @Sessions and
+attachments come back in the same chat after Pane quits, updates, reloads or
+crashes. Nothing is sent for you.
+
+- It is saved as you type on the computer you type on, in this app's own
+  browser storage (`frontend/src/components/chatTab/keptDrafts.ts`), never on the
+  chat's machine, in a log or in telemetry. A crash can lose about the last
+  quarter second of typing. One not touched for 90 days is dropped.
+- The saved copy goes when the host takes the message, you empty the box, you
+  close the chat tab or you delete its archived Pane. Archiving keeps it. If
+  Pane closes during a send, it asks the host whether the message arrived; when
+  it can't find out, the text comes back with a note to check the conversation.
+- The web app keeps it in the browser you typed it in. Removing the computer
+  there, or **Disconnect**, deletes every unsent message to it, since the browser
+  may be shared. That covers its other tabs of the web app: one still open keeps
+  what it shows, and saves nothing more until it is loaded again. Text in a
+  terminal's box is kept and deleted the same way, and so is unsaved text in the
+  Files tab when you disconnect or remove the computer. After **Disconnect**, the
+  page you pressed it on still has the files open in it, so connecting again there
+  goes on with them. A tab closed while the web app isn't open leaves its text
+  until the 90 days are over.
+- Each chat on each machine has its own. A Session moved to another machine
+  leaves its unsent message behind.
+- Messages are saved as one ordered list: the one in the box, then those
+  waiting. Text already in the box when a saved message is read (typed as Pane
+  opened, say) stays; the saved one waits, the chat says so, and it comes back
+  once that text is sent. Anything added after a send left is a message of its
+  own, so it stays when the host confirms that send.
+- An attachment that can't be brought back is named in the chat, and the rest
+  comes back without it. A file already copied to the chat's machine is used
+  from there if it still exists.
 
 Auto-pause (Settings > Pause) stops the agent of a chat tab idle for
 `chatIdleReleaseMinutes` (30 by default), which frees its memory. It skips the
@@ -633,6 +739,13 @@ sessions resume`, `runpane panes resume`) starts the chat again.
 
 ## Cost
 
+- A prediction can cost an extra request on the agent's account. Pane uses
+  the agent's own predictions, when available. Turning off **Suggest next
+  prompt** on the host hides suggestions in open tabs immediately. The next
+  time an agent starts, Pane omits the ACP `session.promptSuggestions`
+  capability and sets `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false` and
+  `CODEX_ACP_PROMPT_SUGGESTIONS=false` for that process. An already running
+  agent keeps its launch settings until it restarts.
 - No process polling: Pane learns about the adapter's exit from its own events,
   and stops the adapter's whole process group when the tab closes.
 - No cap stops a conversation: the newest messages stay in memory (up to 1,000
@@ -641,6 +754,9 @@ sessions resume`, `runpane panes resume`) starts the chat again.
   about 700 messages: **Earlier messages** pages older ones in
   (`chat-tab:history`) and drops the newest, **Newer messages** pages back
   down, and the jump-to-latest arrow returns to the live end.
+- When the agent starts again (a pause, a restart), an open chat with earlier
+  messages loaded reads the same number again from the new run. The newest
+  messages wait at most two seconds for them, then show without them.
 - Only the chat tab on screen renders. A hidden tab is unmounted; the five
   hidden most recently keep their newest 200 messages, and the rest hold no
   transcript. Showing a tab paints the messages it kept, then reads the newest
@@ -660,7 +776,9 @@ sessions resume`, `runpane panes resume`) starts the chat again.
 ## runpane on chat tabs
 
 `panels submit` sends an ACP prompt and returns an `acp-receipt` (queued while
-the agent works). `panels wait` is ready when a turn ended and nothing is queued,
+the agent works). If a permission prompt is open, Pane refuses the submission,
+including `--interrupt`. Answer in Approvals or the chat tab and submit again.
+`panels wait` is ready when a turn ended and nothing is queued,
 and returns at once as blocked while an approval or question waits. A text
 wait (`--for text`) searches only what the agent writes after the wait starts,
 plus a reply still streaming then, never the person's prompts. `screen`
@@ -685,7 +803,7 @@ A profile's harness must be an agent Pane runs through a bundled adapter
 (Claude or Codex).
 
 A linked agent (an entry in a profile's *Launch links*) starts the same way, by
-its name, with `panels create --agent-farm <name> --parent <token>`, the parent
+its name, with `panels create --pane <id> --agent-farm <name> --parent <token> --yes`, the parent
 token its parent's links print; Agent Farm checks the link and records the
 parent, and refuses a name the parent doesn't list. With Profiles on, a terminal
 launch command copied from those links (`<PANE_DIR>/bin/agent-farm run <name>
@@ -706,8 +824,10 @@ CONFIGURATION.md, *ACP sessions*.
 ### Profiles switch
 
 Settings › Advanced › Experimental › *Profiles* (`sessionProfilesEnabled` in
-`<PANE_DIR>/config.json`, off by default, T-63) decides which `agent-farm` runs
-and who decides telemetry. Main reads it only through
+`<PANE_DIR>/config.json`, T-63) decides which `agent-farm` runs and who decides
+telemetry. The first start turns it on once for every install, new or existing
+(D-718), and saves `profilesTurnedOnOnce` in the same write, so turning it off
+after that sticks. Setup files don't carry it. Main reads it only through
 `main/src/services/agentFarm/profilesFeature.ts` (`profilesEnabled`,
 `profilesOn`), and the renderer through `isProfilesEnabled` in
 `frontend/src/stores/configStore.ts`; later Profiles work gates itself with the
@@ -809,7 +929,7 @@ and to check that Pane before trying again. If you leave Profiles, or open it
 again from elsewhere, before the host makes the tab, the tab is added but Pane
 doesn't move you to it. The tab resumes like any
 Agent Farm tab (`--resume <id>`). An orchestrator opens its own linked agents
-with `runpane panels create --tool-command "<its link's command>"`, which
+with `runpane panels create --pane <id> --tool-command "<its link's command>" --yes`, which
 carries `--parent` and, from Agent Farm 0.3.1, `--snapshot` (the Session's frozen plugins;
 see [SESSIONS.md](SESSIONS.md#switch-and-reload-profile-profiles-on)). Files preview first (Markdown with its
 front-matter as a metadata header, YAML as key/value) and **Edit** opens the
@@ -927,8 +1047,8 @@ When Pane resolves a Session's printed launch it:
 
 - moves the profile's instructions (Claude's `_meta.systemPrompt.append`, Codex's
   `CODEX_CONFIG` `developer_instructions`, both with LAUNCH CONTEXT) into the
-  Session folder as `PROFILE.md` and a marked section of its `AGENTS.md`, which
-  `CLAUDE.md` imports. A resumed conversation reads instruction files again but not
+  Session folder as `PROFILE.md` and a marked section of its `AGENTS.md` (above
+  Pane's own section), which `CLAUDE.md` imports. A resumed conversation reads instruction files again but not
   a launch's system prompt, so a later reload or switch of profile reaches it.
   Pane marks its `PROFILE.md` on the first line and replaces or removes only a
   marked one: a `PROFILE.md` a person or agent wrote stays as it is;

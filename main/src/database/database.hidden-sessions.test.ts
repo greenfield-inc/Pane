@@ -26,6 +26,26 @@ afterEach(() => {
 });
 
 describe('hidden sessions', () => {
+  it('links only open, visible main sessions and leaves them out of Pane lists', () => {
+    const { db, tempDir } = createTestDatabase();
+    try {
+      const repo = db.createProject('Repo', path.join(tempDir, 'repo'));
+      const other = db.createProject('Other', path.join(tempDir, 'other'));
+      const main = {
+        id: 'main', name: 'Repo (Main)', initial_prompt: '', worktree_name: 'main',
+        worktree_path: repo.path, project_id: repo.id, is_main_repo: true,
+      };
+      db.createSession(main);
+      db.createSession({ ...main, id: 'hidden', project_id: other.id, worktree_path: other.path, is_hidden: true });
+      expect([...db.getVisibleMainSessionIds()]).toEqual([[repo.id, 'main']]);
+      expect(db.getAllSessions()).toEqual([]);
+      db.archiveSession('main');
+      expect([...db.getVisibleMainSessionIds()]).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
   it('allows detached hidden sessions and filters them from normal session lists', () => {
     const { db, tempDir } = createTestDatabase();
     const project = db.createProject('Repo', path.join(tempDir, 'repo'));
@@ -169,6 +189,26 @@ describe('archived session ids', () => {
     expect(db.getArchivedSessionIds(10, [sample.id]).sort()).toEqual(['own-a', 'own-b', 'own-c']);
     expect(db.getArchivedSessionIds(2, [sample.id])).toHaveLength(2);
     expect(db.getArchivedSessionIds(10).sort()).toEqual(['own-a', 'own-b', 'own-c', 'sample-a']);
+
+    db.close();
+  });
+});
+
+describe('Panes that share a folder', () => {
+  it('lists open and archived ones, with a closing time never before the archiving', () => {
+    const { db, tempDir } = createTestDatabase();
+    for (const [id, folder] of [['open', 'shared'], ['archived', 'shared'], ['elsewhere', 'other']]) {
+      db.createSession({ id, name: id, initial_prompt: '', worktree_name: id, worktree_path: path.join(tempDir, folder), project_id: null, tool_type: 'none' });
+    }
+    const before = Date.now();
+    db.archiveSession('archived');
+
+    const panes = db.getPanesInWorktree(path.join(tempDir, 'shared'));
+    expect(panes.map(pane => pane.id).sort()).toEqual(['archived', 'open']);
+    expect(panes.find(pane => pane.id === 'open')?.closedMs).toBeNull();
+    const closedMs = panes.find(pane => pane.id === 'archived')?.closedMs ?? 0;
+    expect(closedMs).toBeGreaterThanOrEqual(before);
+    expect(closedMs).toBeLessThan(before + 60_000);
 
     db.close();
   });

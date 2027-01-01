@@ -164,4 +164,7 @@ test('a streamed tab\'s sign-in line opens its page once, and returns after the 
   await expect.poll(() => host.browserStream?.servedVersion).toBe(host.browserStream?.version);
   setRemoteBrowserSignIn(page, signIn);
   await expect(line).toBeVisible();
+
+  setRemoteBrowserSignIn(page, { site: 'app.gusto.com', url: 'https://app.gusto.com/login', passkey: true });
+  await expect(line).toContainText('This site asked for a passkey.');
 });

@@ -46,3 +46,16 @@ export function trimAnsiSafe(buffer: string, maxSize: number): string {
 
   return buffer.slice(start);
 }
+
+/** How far a live log may run past its cap before `appendAnsiSafe` cuts it back. */
+const APPEND_SLACK = 1.1;
+
+/**
+ * Append output to a capped terminal byte log, letting it run up to 10% past
+ * `maxSize` before cutting it back to `maxSize`. Cutting copies the whole log, so
+ * a full log must not be cut for every chunk: a build can print thousands a second.
+ */
+export function appendAnsiSafe(buffer: string, data: string, maxSize: number): string {
+  const next = buffer + data;
+  return next.length <= maxSize * APPEND_SLACK ? next : trimAnsiSafe(next, maxSize);
+}

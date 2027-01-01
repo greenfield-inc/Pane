@@ -36,6 +36,8 @@ interface VoiceStub {
   settings: 'opens' | 'refused' | 'fails';
   /** What becomes of a recorded clip from now on. */
   transcribe: 'works' | 'fails';
+  /** Hands over a `held` recording's words; there once the window has asked for them. */
+  finish?: () => void;
   /** What was asked of this computer's microphone, in order: "access:<ask>" for a read of what the OS allows, "open" for getUserMedia. */
   asked: string[];
 }
@@ -72,8 +74,8 @@ const CLEANED = 'Run the tests again and show me only the failures.';
  * This machine's voice setup: which modes it has keys for, a microphone that opens (or refuses),
  * and a live voice service the test speaks through.
  */
-async function installVoice(page: Page, { modes, microphone = 'open', text = CLEANED, platform = 'win32' }: { modes: string[]; microphone?: Microphone; text?: string; platform?: 'win32' | 'darwin' }): Promise<void> {
-  await page.addInitScript(({ availableModes, mic, cleaned, os }: { availableModes: string[]; mic: Microphone; cleaned: string; os: 'win32' | 'darwin' }) => {
+async function installVoice(page: Page, { modes, microphone = 'open', text = CLEANED, platform = 'win32', held = false }: { modes: string[]; microphone?: Microphone; text?: string; platform?: 'win32' | 'darwin'; held?: boolean }): Promise<void> {
+  await page.addInitScript(({ availableModes, mic, cleaned, os, hold }: { availableModes: string[]; mic: Microphone; cleaned: string; os: 'win32' | 'darwin'; hold: boolean }) => {
     // The renderer reads the OS from navigator.platform (frontend/src/utils/platformUtils.ts).
     Object.defineProperty(navigator, 'platform', { configurable: true, get: () => (os === 'darwin' ? 'MacIntel' : 'Win32') });
     // SAFETY: installElectronApiMock defined window.electronAPI just before, with an invoke function.
@@ -87,7 +89,10 @@ async function installVoice(page: Page, { modes, microphone = 'open', text = CLE
         return Promise.resolve({ accessToken: 'test-token', expiresIn: 30, expiresAt: Date.now() + 30_000 });
       }
       // The host's cleanup pass: capitals and a full stop.
-      if (channel === 'voice:finalize-streaming') return Promise.resolve({ mode: 'streaming', provider: 'deepgram/nova-3', text: cleaned, rawText: 'run the tests again and show me only the failures' });
+      if (channel === 'voice:finalize-streaming') {
+        const words = { mode: 'streaming', provider: 'deepgram/nova-3', text: cleaned, rawText: 'run the tests again and show me only the failures' };
+        return hold ? new Promise(resolve => { window.__voice.finish = () => resolve(words); }) : Promise.resolve(words);
+      }
       if (channel === 'voice:transcribe') return window.__voice.transcribe === 'fails'
         ? Promise.reject(new Error("Error invoking remote method 'voice:transcribe': Error: The voice service is unavailable."))
         : Promise.resolve({ mode: 'recorded', provider: 'fal', text: cleaned, rawText: cleaned });
@@ -165,7 +170,7 @@ async function installVoice(page: Page, { modes, microphone = 'open', text = CLE
       transcribe: 'works',
       asked: [],
     };
-  }, { availableModes: modes, mic: microphone, cleaned: text, os: platform });
+  }, { availableModes: modes, mic: microphone, cleaned: text, os: platform, hold: held });
 }
 
 async function openTerminal(page: Page, voice: Parameters<typeof installVoice>[1], preferences: Record<string, string> = {}): Promise<void> {
@@ -236,6 +241,22 @@ test.describe('the terminal\'s mic', () => {
     await screen.hover();
     await expect(mic).toHaveAccessibleName('Dictate');
     await page.screenshot({ path: testInfo.outputPath('terminal-4-text-at-the-prompt.png') });
+  });
+
+  test('words for an agent whose Pane has left the screen still reach its input line, as one line with no Enter', async ({ page }) => {
+    await openTerminal(page, { modes: ['streaming'], text: 'Run the tests again.\nShow me only the failures.\n', held: true });
+    const { screen, mic, line } = agentTab(page);
+    await screen.hover();
+    await mic.click();
+    await expect(line).toContainText('Listening…');
+    await page.evaluate(() => window.__voice.say('run the tests again show me only the failures', true));
+    await mic.click();
+    await page.waitForFunction(() => Boolean(window.__voice.finish));
+    await page.getByRole('button', { name: 'Home', exact: true }).click();
+    await expect(page.locator('.xterm-screen')).toHaveCount(0);
+
+    await page.evaluate(() => window.__voice.finish?.());
+    await expect.poll(() => terminalInputs(page)).toEqual(['Run the tests again. Show me only the failures.']);
   });
 
   test('with no voice key shows an amber dot, and a press says which key to add and where', async ({ page }, testInfo) => {
@@ -1056,7 +1077,7 @@ test.describe('Send while dictating', () => {
 test.describe('An approval that is being dictated', () => {
   async function openCard(page: Page) {
     const snapshot = notifyFixture();
-    const choices = [{ label: 'Keep Redis', recommended: true }, { label: 'Change the store', needsText: true }, { label: 'Change the date', needsText: true }];
+    const choices = [{ label: 'Keep Redis', recommended: true }, { label: 'Change the store' }];
     await installElectronApiMock(page, {
       initialProjects: [project], initialSessions: [session], initialPanels: panels,
       initialPreferences: { controller_cheat_sheet_seen: 'true', dictation_mode: '', dictation_send_on_stop: 'false' },
@@ -1081,37 +1102,18 @@ test.describe('An approval that is being dictated', () => {
   // SAFETY: finishWords is set by openCard above once the words are being read.
   const finishWords = (page: Page) => page.evaluate(() => (window as typeof window & { finishWords?: () => void }).finishWords?.());
 
-  test('Enter on the picked option waits for the words in the reply box, and sends once with them', async ({ page }) => {
+  test('⌘↩ on the picked option waits for the words in the reply box, and sends once with them', async ({ page }) => {
     const column = await openCard(page);
     await column.getByRole('radio', { name: /Keep Redis/ }).click();
     await column.getByTestId('approval-composer').getByRole('button', { name: /^Dictate/ }).click();
     await expect(column.getByTestId('dictation-recording')).toBeVisible();
     await page.evaluate(() => window.__voice.say('run the tests again', true));
     await column.getByRole('radio', { name: /Keep Redis/ }).focus();
-    await page.keyboard.press('Enter');
-    await page.keyboard.press('Enter');
+    // installVoice makes the renderer read Windows, so the send key is Ctrl+↩.
+    await page.keyboard.press('Control+Enter');
     await page.waitForFunction(() => 'finishWords' in window);
     expect(await commands(page)).toEqual([]);
     await finishWords(page);
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'], text: CLEANED }, version: 1 }]);
-  });
-
-  test('words still being read when another option is picked stay with the option they were spoken for', async ({ page }) => {
-    const column = await openCard(page);
-    const words = column.getByTestId('approval-option-words-text');
-    await column.getByRole('radio', { name: /Change the store/ }).click();
-    await column.getByTestId('approval-option-words').getByRole('button', { name: /^Dictate/ }).click();
-    await expect(column.getByTestId('dictation-recording')).toBeVisible();
-    await page.evaluate(() => window.__voice.say('run the tests again', true));
-    await column.getByTestId('approval-option-send').click();
-    await page.waitForFunction(() => 'finishWords' in window);
-    await column.getByRole('radio', { name: /Change the date/ }).click();
-    await finishWords(page);
-    await page.waitForTimeout(600);
-    await expect(words).toHaveValue('');
-    await expect(column.getByTestId('approval-option-send')).toBeDisabled();
-    expect(await commands(page)).toEqual([]);
-    await column.getByRole('radio', { name: /Change the store/ }).click();
-    await expect(words).toHaveValue(CLEANED);
   });
 });

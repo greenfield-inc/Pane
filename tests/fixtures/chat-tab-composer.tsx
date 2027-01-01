@@ -16,7 +16,7 @@ import type { ChatTabAnswer, ChatTabClient, ChatTabConversation, ChatTabEvent, C
 import '../../frontend/src/index.css';
 
 // A chat tab's composer in a column of a chosen width (?width=360), with Claude's settings.
-// ?labels=default uses the "Default (recommended)" model, as Autopilot showed (D-120); ?labels=long a very long one.
+// ?labels=default uses the "Default (recommended)" model (D-120); ?labels=long a very long one.
 // ?labels=codex names the settings as Codex does; ?labels=claude has Claude's five.
 const params = new URLSearchParams(location.search);
 const theme = params.get('theme') === 'dark' ? ['dark', 'dusk', 'dusk-oled'] : ['light', 'folio'];
@@ -71,6 +71,24 @@ if (turnCount) {
   view.transcript = { panelId: 'composer', generation: 1, revision: 0, start: everyMessage.length - windowSize, messages: everyMessage.slice(-windowSize) };
   view.messageCount = everyMessage.length;
 }
+// ?pictures=N: your latest message carries N pictures, wide, tall and square in turn, each numbered; ?text=0 sends them with no words.
+const pictureCount = Number(params.get('pictures') ?? 0);
+if (pictureCount) {
+  const pictures = Array.from({ length: pictureCount }, (_, index) => {
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = [[1600, 900], [900, 1950], [1000, 1000]][index % 3];
+    const draw = canvas.getContext('2d')!;
+    draw.fillStyle = `hsl(${index * 67 % 360} 45% 55%)`;
+    draw.fillRect(0, 0, canvas.width, canvas.height);
+    draw.fillStyle = 'white';
+    draw.font = '600 400px "Geist Mono", monospace';
+    draw.textAlign = 'center';
+    draw.textBaseline = 'middle';
+    draw.fillText(String(index + 1), canvas.width / 2, canvas.height / 2);
+    return { type: 'content' as const, content: { type: 'image', mimeType: 'image/png', data: canvas.toDataURL('image/png').split(',')[1] } };
+  });
+  view.transcript!.messages.push({ id: 'user:pictures', role: 'user', parts: [...(params.get('text') === '0' ? [] : [{ type: 'text' as const, text: 'Here is how the settings screen looks today on each size. Can you line up the spacing?' }]), ...pictures] });
+}
 // ?times=1: each agent turn ends with Pane's turn marker, a few minutes apart, so turns show their finish time (T-138).
 if (params.has('times')) {
   const assistants = view.transcript!.messages.filter(message => message.role === 'assistant');
@@ -105,6 +123,13 @@ window.qaResumed = [];
 window.qaDismissed = 0;
 const stateListeners = new Set<(next: ChatTabView) => void>();
 const eventListeners = new Set<(event: ChatTabEvent) => void>();
+// A live prediction can arrive separately from the end of a turn.
+declare global { interface Window { qaPrediction: (status: ChatTabView['status'], text?: string) => void } }
+window.qaPrediction = (status, text) => {
+  view.status = status;
+  view.promptSuggestion = text;
+  stateListeners.forEach(listener => listener(structuredClone(view)));
+};
 // window.qaStream(text): the agent writes `text` at the end of the conversation, as a new reply or onto the one it is writing.
 declare global { interface Window { qaStream: (text: string, fresh?: boolean) => void } }
 let revision = 0;
@@ -197,18 +222,37 @@ declare global { interface Window { qaQueries: string[] } }
 window.qaQueries = [];
 // ?sent=<text>: a message already sent.
 // ?send=slow: the host's answer waits for window.qaReleaseSend(). ?send=lost: the connection drops, so the send and its receipt check both fail.
+// Taking a message off the queue waits, or fails, in the same way.
 const sendParam = params.get('send');
 const sentText = params.get('sent');
 if (sentText) view.transcript!.messages.push({ id: 'user:sent', role: 'user', parts: [{ type: 'text', text: sentText }] });
+declare global { interface Window { qaHoldGet: () => void; qaReleaseGet: () => void } }
+let getGate: Promise<void> | undefined;
+let releaseGet: (() => void) | undefined;
+window.qaHoldGet = () => { getGate = new Promise<void>(resolve => { releaseGet = resolve; }); };
+window.qaReleaseGet = () => {
+  const release = releaseGet;
+  releaseGet = undefined;
+  getGate = undefined;
+  release?.();
+};
 const client: ChatTabClient = {
-  get: async () => structuredClone(view), history: async (_panel, before, limit) => structuredClone(everyMessage.slice(Math.max(0, before - limit), before)), send: async (_panel, request) => {
+  get: async () => {
+    const gate = getGate;
+    if (gate) await gate;
+    return structuredClone(view);
+  }, history: async (_panel, before, limit) => structuredClone(everyMessage.slice(Math.max(0, before - limit), before)), send: async (_panel, request) => {
     window.qaSent.push(request);
     if (sendParam === 'slow') await new Promise<void>(resolve => { window.qaReleaseSend = resolve; });
     if (sendParam === 'lost') throw new Error('The connection to the host dropped.');
     return { operationId: request.operationId, state: 'accepted' };
   },
   receipt: async () => { if (sendParam === 'lost') throw new Error('The connection to the host dropped.'); return undefined; },
-  unqueue: async (_panel, id) => { window.qaCalls.push(`unqueue:${id}`); }, sendNow: async (_panel, id) => { window.qaCalls.push(`sendNow:${id}`); },
+  unqueue: async (_panel, id) => {
+    window.qaCalls.push(`unqueue:${id}`);
+    if (sendParam === 'slow') await new Promise<void>(resolve => { window.qaReleaseSend = resolve; });
+    if (sendParam === 'lost') throw new Error('The connection to the host dropped.');
+  }, sendNow: async (_panel, id) => { window.qaCalls.push(`sendNow:${id}`); },
   editQueued: async (_panel, id, text) => { window.qaCalls.push(`edit:${id}:${text}`); }, clear: async () => { window.qaCalls.push('clear'); }, stopTask: async (_panel, id) => { window.qaCalls.push(`stopTask:${id}`); }, cancel: async () => {}, permission: async () => {}, answer: async (_panel, _id, response) => { window.qaAnswers.push(response); }, restart: async () => {}, signIn: async () => ({ panelId: 'composer' }),
   configure: async (_panel, id, value) => { window.qaCalls.push(`configure:${id}:${value}`); }, onEvent: callback => { eventListeners.add(callback); return () => eventListeners.delete(callback); },
   onState: callback => { stateListeners.add(callback); return () => stateListeners.delete(callback); },
@@ -325,7 +369,7 @@ const root = createRoot(document.getElementById('root')!);
 const render = (mounted: boolean) => root.render(<StrictMode>
   <div className="bg-bg-secondary" style={{ height: '100vh', display: 'flex' }}>
     <div data-testid="column" className="bg-bg-primary" style={{ width, height: '100%', borderRight: '1px solid var(--color-border-primary)' }}>
-      {mounted && <ChatTabPanel rendering={rendering} panelId="composer" client={client} saveFile={saveFile} placeholder={mentions ? undefined : params.get('placeholder') ?? 'Message Autopilot…'} session={params.get('placeholder') === 'session'} pr={pr} workers={workers} actions={actions} dock={dock} watchOnly={watchOnly} />}
+      {mounted && <ChatTabPanel rendering={rendering} panelId="composer" client={client} saveFile={saveFile} placeholder={mentions ? undefined : params.get('placeholder') ?? 'Message the agent…'} session={params.get('placeholder') === 'session'} pr={pr} workers={workers} actions={actions} dock={dock} watchOnly={watchOnly} />}
     </div>
   </div>
   <LinkPopoverHost />

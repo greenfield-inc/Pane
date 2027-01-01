@@ -1,3 +1,5 @@
+import { SESSION_LIST_SUMMARY } from '@shared/types/orchestrationSession';
+
 import { unwrap } from '@/daemon/invoke';
 import { refusedWhenReadOnly } from '@/daemon/readOnlyAnswers';
 import type { SavedStateFiles } from '@/daemon/machineFiles';
@@ -66,14 +68,15 @@ interface InvokeEnvelope {
   error?: { message?: unknown } | null;
 }
 
-/** The reads one refresh sends a computer: the five behind its lists, and its status history. */
+/** The reads one refresh sends a computer: the six behind its lists (which Sessions work among them, for Working), and its status history. */
 export function widgetReads(readOnly: boolean): ExtensionRead[] {
   const reads: ExtensionRead[] = [
     { channel: 'sessions:get-all-with-projects', args: [] },
     { channel: 'runpane:workspace:state', args: [{}] },
     { channel: 'permission:getPending', args: [] },
     { channel: 'notify:remote-snapshot', args: [] },
-    { channel: 'orchestration-sessions:list', args: [] },
+    { channel: 'orchestration-sessions:list', args: [SESSION_LIST_SUMMARY] },
+    { channel: 'orchestration-sessions:activity-list', args: [] },
     { channel: HISTORY, args: [] },
   ];
   return reads.filter(read => !(readOnly && refusedWhenReadOnly(read.channel)));

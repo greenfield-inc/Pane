@@ -51,7 +51,7 @@ export function createSessionWakerHost(services: AppServices, commandRegistry: P
     typeIntoTab: async (panelId, text, wanted) => await terminalPanelManager.typeUndisturbed(panelId, async () =>
       panelManager.getPanel(panelId)?.type !== 'chat' && composerFor(panelId, text) === 'other'
         ? undefined
-        : typeIntoLocalTab(commandRegistry, panelId, text, { withBackgroundWork: true, wanted })) ?? 'typing',
+        : typeIntoLocalTab(commandRegistry, panelId, text, { wanted })) ?? 'typing',
 
     needsLook(entry) {
       // A worker on another machine: its tab can't be read from here, so its exit counts.

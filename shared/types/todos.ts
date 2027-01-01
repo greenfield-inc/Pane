@@ -83,6 +83,8 @@ export interface TodoAttachment {
   target: string;
   /** The machine the file is on; absent for a URL. */
   machine?: string;
+  /** The file is on another machine than the to-do: the same path here is another file. Absent on ones attached before Pane recorded it. */
+  elsewhere?: true;
   label: string;
   note?: string;
   /** "you", an agent's name, or "Pane". */

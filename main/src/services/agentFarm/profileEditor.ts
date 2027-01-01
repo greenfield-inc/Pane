@@ -756,18 +756,23 @@ export class ProfileEditor {
     await this.setDisplay(ref, ['--photo', '']);
   }
 
-  /**
-   * Every profile's photo here, as an SVG data URL, and whether it is yours or the plugin's, and its
-   * title (Agent Farm's listing). A photo file that is gone or larger than Agent Farm allows is left out.
-   */
   /** Photo files read, by path, with the mtime and size they were read at. */
   private readonly photoCache = new Map<string, { stamp: string; url: string }>();
 
-  async photos(): Promise<ProfilePhotos> {
+  /**
+   * Every profile's photo here, as an SVG data URL, and whether it is yours or the plugin's, and its
+   * title (Agent Farm's listing). A photo file that is gone or larger than Agent Farm allows is left out.
+   * A listing that fails is no photos to the tab, which asks again in seconds. A caller that asks once
+   * passes `orThrow`; its error leaves out Agent Farm's reason, which can name files on this computer.
+   */
+  async photos(orThrow = false): Promise<ProfilePhotos> {
     const result: ProfilePhotos = { profiles: {}, sources: {}, titles: {} };
     let listed: AgentFarmListedProfile[];
     try { listed = await this.listing(await this.pluginNames()); }
-    catch { return result; }
+    catch {
+      if (orThrow) throw new PaneError('PROFILE_PHOTOS_UNREAD', "Pane couldn't read the profile pictures on this computer.", 'Try again; if it keeps failing, restart Pane there.');
+      return result;
+    }
     for (const entry of listed) {
       if (entry.title && !entry.error) result.titles[entry.ref] = entry.title;
       if (!entry.photo || entry.error) continue;

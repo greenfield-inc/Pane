@@ -1,8 +1,8 @@
 import type { WebSocket } from 'ws';
 import { MACHINE_HEALTH_ARCHIVE_FINISHED_CHANNEL, MACHINE_HEALTH_CLEANUP_CHANNEL, MACHINE_HEALTH_IGNORE_LEAK_CHANNEL, MACHINE_HEALTH_PAUSE_IDLE_CHANNEL, MACHINE_HEALTH_RESTART_PROCESS_CHANNEL, MACHINE_HEALTH_STOP_APP_CHANNEL, MACHINE_HEALTH_STOP_PROCESSES_CHANNEL } from '../../../shared/types/machineHealth';
 import os from 'os';
-import { RemotePaneClient, type RemoteRouteCandidate } from '../daemon/client/remotePaneClient';
-import { decodeComputerRoutesReport, isOwnComputer, isWatchedComputer, primaryProfile, routeProfile, routesReachableHere, type ComputerRoutesReport, type RemoteComputer } from '../../../shared/types/remoteComputers';
+import { RemotePaneClient, type RemotePaneClientController } from '../daemon/client/remotePaneClient';
+import { decodeComputerRoutesReport, isOwnComputer, isWatchedComputer, routeProfile, routesReachableHere, usableRoutes, type RemoteComputer } from '../../../shared/types/remoteComputers';
 import type { ConfigManager } from './configManager';
 import type { PaneCommandValue } from '../daemon/commandRegistry';
 import { READ_ONLY_ACCESS_CODE } from '../../../shared/types/accessLevel';
@@ -13,16 +13,22 @@ import type { PaneEventArgument } from '../core/eventSink';
 import type { RemotePaneConnectionProfile, RemotePaneConnectionStatus } from '../../../shared/types/remoteDaemon';
 import type { OrchestrationPanelOverview } from '../../../shared/types/orchestrationSession';
 import { configuredAgentSchema } from '../../../shared/agents';
+import { SESSION_GROUP_CHANNELS } from '../../../shared/types/sessionGroups';
 import { SESSION_MOVE_CHANNELS } from '../../../shared/types/sessionMove';
 import { agentReportFields } from './workspaceJournalSchema';
 import type { RemoteMachineAccess } from './orchestrationSessionManager';
+import type { DaemonHostServices } from '../ipc/types';
+import { RemoteMemberEvents } from './remoteMemberEvents';
 import { readingMachines } from '../daemon/readingMachines';
+import { withTimeoutFallback } from '../utils/withTimeout';
 import { STALE_STREAM_TIMEOUT_MS } from '../../../shared/remoteClient/recoveryCycle';
 import {
   LOCAL_MACHINE_ID,
   MACHINE_EVENT_CHANNELS,
   MACHINE_HEALTH_ACTIONS,
   MACHINE_READ_CHANNELS,
+  MACHINE_UPLOAD_CHANNELS,
+  SESSION_TIMER_ACTIONS,
   OWNER_ONLY_MACHINE_READS,
   type MachineHealthAction,
   type MachineConnectionsEvent,
@@ -52,6 +58,9 @@ const SIDE_CHECK_BACKOFF_MAX_MS = 60 * 60 * 1000;
  */
 const LAST_HEARD_COUNTS_WITHIN_MS = STALE_STREAM_TIMEOUT_MS + 18_000;
 
+/** How long `stop` waits for commands still on their way to other computers. */
+const FINISH_SENDING_MS = 2_000;
+
 type RemoteClientOptions = NonNullable<ConstructorParameters<typeof RemotePaneClient>[1]>;
 export type MachineClient = Pick<RemotePaneClient, 'connect' | 'disconnect' | 'retryNow' | 'invoke' | 'suspend' | 'resume' | 'openPortStream' | 'measureLatency' | 'lastHeardAt' | 'profile'>;
 export type CreateMachineClient = (profile: RemotePaneConnectionProfile, options: RemoteClientOptions) => MachineClient;
@@ -62,10 +71,7 @@ export interface MachineConnectionsDeps {
   invokeLocal: (channel: string, args: PaneCommandValue[]) => Promise<PaneCommandValue>;
   createClient?: CreateMachineClient;
   /** Readies a route before it is dialed, and saves what a computer reports about itself; the remote client controller's. */
-  routes?: {
-    prepare(route: RemoteRouteCandidate): Promise<RemotePaneConnectionProfile>;
-    saveReport(computerId: string, routeId: string | undefined, report: ComputerRoutesReport): Promise<void>;
-  };
+  routes?: Pick<RemotePaneClientController, 'prepareRoute' | 'saveRoutesReport'>;
   /**
    * Marks a saved computer as the person's own when its Tailscale owner is this computer's login (D-500).
    * Checked on each connect over a Tailscale route, where Tailscale itself names the peer.
@@ -87,12 +93,16 @@ export interface MachineConnectionsDeps {
 /** A relay key: the id and fingerprint a Same network or relay route is pinned to. */
 type RelayKey = { computerId: string; fingerprint: string };
 
+/** What a machine said about itself when it connected. */
+type HostFacts = Pick<NonNullable<Parameters<NonNullable<RemoteClientOptions['onConnectionStateChange']>>[2]>, 'hostMachineId' | 'hostWorkspaceEntries' | 'hostProfileChanges' | 'hostProfileChangesLoginOff'>;
+
 interface RemoteMachine {
   key: string;
   profile: RemotePaneConnectionProfile;
   client: MachineClient;
   state: MachineState;
   retryTimer: NodeJS.Timeout | null;
+  lastArrivalRetry?: number;
 }
 
 /** A host channel and its arguments, for one allowed command. */
@@ -122,13 +132,15 @@ export type FollowedChatListener = (channel: FollowedChatChannel, payload: JsonV
 const isMachineEventChannel = (channel: string): channel is MachineEventChannel => eventChannels.has(channel);
 const itemSchema = boundary.object({ kind: boundary.enumeration('pane', 'session'), id: boundary.nonEmptyString });
 const commandTypeSchema = boundary.object({
-  type: boundary.enumeration('notify', 'answer-permission', 'pin', 'pause', 'resume', 'archive', 'rename', 'create-pane', 'create-session', 'preview-switch-to-chat', 'switch-to-chat', 'submit-to-agent', 'machine-health', 'todo-act', 'todo-create', 'move-session'),
+  type: boundary.enumeration('notify', 'answer-permission', 'pin', 'pause', 'resume', 'archive', 'rename', 'create-pane', 'create-session', 'preview-switch-to-chat', 'switch-to-chat', 'switch-profile', 'reload-profile', 'submit-to-agent', 'machine-health', 'todo-act', 'todo-create', 'move-session', 'upload', 'group-session', 'session-timer'),
 });
+const groupsEnabledSchema = boundary.object({ success: boundary.literal(true), data: boundary.boolean });
+
 const commandSchemas = {
   notify: boundary.object({ command: boundary.jsonObject }),
   'answer-permission': boundary.object({ requestId: boundary.nonEmptyString, response: boundary.jsonObject }),
   pin: boundary.object({ target: itemSchema, pinned: boundary.boolean }),
-  archive: boundary.object({ target: itemSchema }),
+  archive: boundary.object({ target: itemSchema, checked: boundary.optional(boundary.boolean) }),
   pause: boundary.object({ target: itemSchema }),
   resume: boundary.object({ target: itemSchema }),
   rename: boundary.object({ target: itemSchema, name: boundary.nonEmptyString }),
@@ -136,12 +148,20 @@ const commandSchemas = {
   'create-session': boundary.object({ input: boundary.jsonObject }),
   'preview-switch-to-chat': boundary.object({ sessionId: boundary.nonEmptyString }),
   'switch-to-chat': boundary.object({ sessionId: boundary.nonEmptyString, panelIds: boundary.array(boundary.nonEmptyString) }),
+  'switch-profile': boundary.object({ sessionId: boundary.nonEmptyString, request: boundary.jsonObject }),
+  'reload-profile': boundary.object({ sessionId: boundary.nonEmptyString, request: boundary.jsonObject }),
   'machine-health': boundary.object({ action: boundary.enumeration(...MACHINE_HEALTH_ACTIONS), request: boundary.jsonObject }),
   'submit-to-agent': boundary.object({ panelId: boundary.nonEmptyString, input: boundary.nonEmptyString }),
   'todo-act': boundary.object({ action: boundary.jsonObject }),
   'todo-create': boundary.object({ input: boundary.jsonObject }),
   'move-session': boundary.object({ channel: boundary.enumeration(...Object.values(SESSION_MOVE_CHANNELS)), request: boundary.jsonObject }),
+  'group-session': boundary.object({ sessionId: boundary.nonEmptyString, groupId: boundary.nullable(boundary.nonEmptyString) }),
+  'session-timer': boundary.object({ action: boundary.enumeration(...SESSION_TIMER_ACTIONS), sessionId: boundary.nonEmptyString, request: boundary.jsonObject }),
+  upload: boundary.object({ channel: boundary.enumeration(...MACHINE_UPLOAD_CHANNELS), args: boundary.array(boundary.json) }),
 };
+
+/** Sent to another machine only when it said it takes them from this computer (`MachineState.profileChanges`); an older Pane refuses them. */
+const PROFILE_CHANGE_CHANNELS: ReadonlySet<string> = new Set(['orchestration-sessions:switch-profile', 'orchestration-sessions:reload-profile']);
 
 /**
  * The desktop's one connection to each saved machine, shared by key sharing and All machines.
@@ -157,26 +177,58 @@ export class MachineConnections {
   private readonly listeners = new Set<(event: MachineConnectionsEvent) => void>();
   /** The chats a window shows from another machine (T-116 PR 6), keyed `machine\0panel`: only these chats' events are passed on. */
   private readonly followedChats = new Map<string, Set<FollowedChatListener>>();
+  private readonly sending = new Set<Promise<unknown>>();
   private readonly createClient: CreateMachineClient;
   private readonly onConfigUpdated = () => this.refresh();
   private stopRetryOnArrival: (() => void) | null = null;
+  private stopMembers?: () => void;
+  private memberStateChanged?: (machineId: string) => void;
 
   constructor(private readonly deps: MachineConnectionsDeps) {
     this.createClient = deps.createClient ?? ((profile, options) => new RemotePaneClient(profile, options));
   }
 
+  /** Subscribe before opening streams so the first connection catches up on missed reports. */
+  followSessionMembers({ orchestrationSessionManager: sessions, workspaceJournal: journal }: DaemonHostServices): void {
+    if (!sessions || !journal) return;
+    const events = new RemoteMemberEvents({
+      machines: { subscribe: listener => this.subscribe(listener), invoke: (id, channel, args) => this.invokeOn(id, channel, args) },
+      journal,
+      members: sessions,
+    });
+    const unsubscribe = events.start();
+    sessions.setRemoteMachines(remoteMachineAccess(this));
+    this.memberStateChanged = id => sessions.remoteConnectionChanged(id);
+    this.stopMembers = () => {
+      unsubscribe();
+      this.memberStateChanged = undefined;
+      sessions.setRemoteMachines(undefined);
+    };
+  }
+
   start(): void {
     this.deps.configManager.on('config-updated', this.onConfigUpdated);
-    // A machine back from sleep reopens its streams to the machines it reads, this one among them,
-    // before this one's next retry would reach it: try every offline machine now.
-    this.stopRetryOnArrival = readingMachines.onArrive(() => this.retryOffline());
+    // Only the returning install can wake its own connection early. Repeated streams
+    // from that install share one retry budget while the machine stays offline.
+    this.stopRetryOnArrival = readingMachines.onArrive(installId => {
+      for (const [id, machine] of this.machines) {
+        if (machine.state.status !== 'offline' || (machine.state.installId ?? this.savedComputer(id)?.machineId) !== installId) continue;
+        if (machine.lastArrivalRetry !== undefined && Date.now() - machine.lastArrivalRetry < RETRY_AFTER_GIVE_UP_MS) continue;
+        machine.lastArrivalRetry = Date.now();
+        this.retryIfOffline(id);
+      }
+    });
     this.refresh();
   }
 
   async stop(): Promise<void> {
+    this.stopMembers?.();
+    this.stopMembers = undefined;
     this.deps.configManager.off('config-updated', this.onConfigUpdated);
     this.stopRetryOnArrival?.();
     this.stopRetryOnArrival = null;
+    // Closing a connection cuts off what is on its way, such as an approval closed as Pane quits.
+    if (this.sending.size > 0) await withTimeoutFallback(Promise.allSettled(this.sending), FINISH_SENDING_MS, undefined);
     const machines = [...this.machines.values()];
     this.machines.clear();
     await Promise.all(machines.map(machine => this.close(machine)));
@@ -338,13 +390,24 @@ export class MachineConnections {
 
   /** Runs one allowed command on the named machine. Anything outside the list is refused before it is sent. */
   async run(machineId: string, command: PaneCommandValue): Promise<MachineResult> {
-    return { machineId, data: await this.invoke(machineId, toInvocation(command), { write: true }) };
+    const invocation = toInvocation(command);
+    if (machineId !== LOCAL_MACHINE_ID && PROFILE_CHANGE_CHANNELS.has(invocation.channel) && this.machineState(machineId)?.profileChanges !== true) {
+      throw new PaneError('SESSION_PROFILE_LOCAL_ONLY',
+        'That computer takes no profile change from this one. Nothing was sent.',
+        'Right-click the Session in Pane on that computer.');
+    }
+    if (machineId !== LOCAL_MACHINE_ID && invocation.channel === SESSION_GROUP_CHANNELS.assign) await this.refuseGroupsOff(machineId);
+    return { machineId, data: await this.invoke(machineId, invocation, { write: true }) };
   }
 
-  private retryOffline(): void {
-    for (const [id, machine] of this.machines) {
-      if (machine.state.status === 'offline') void this.retry(id).catch(() => undefined);
-    }
+  /** A computer with Session Groups off hides its groups: say so rather than file the Session in one it does not show. */
+  private async refuseGroupsOff(machineId: string): Promise<void> {
+    const answer = await this.invoke(machineId, { channel: SESSION_GROUP_CHANNELS.enabled, args: [] }, { write: true });
+    if (decodeOptionalBoundary(answer, groupsEnabledSchema)?.data !== false) return;
+    const label = this.machines.get(machineId)?.profile.label ?? machineId;
+    throw new PaneError('ERR_SESSION_GROUPS_OFF_THERE',
+      `Session Groups is off on ${label}. Nothing was changed.`,
+      `Turn on Session Groups on ${label} in Settings › Advanced › Experimental, then try again.`);
   }
 
   /**
@@ -377,7 +440,13 @@ export class MachineConnections {
         `${machine.profile.label} is not connected, so the action was not sent. Nothing was changed.`,
         `Use Retry on ${machine.profile.label}, then try again once it is back.`);
     }
-    return machine.client.invoke(channel, args);
+    const answer = machine.client.invoke(channel, args);
+    if (options.write) {
+      const done = () => { this.sending.delete(answer); };
+      this.sending.add(answer);
+      void answer.then(done, done);
+    }
+    return answer;
   }
 
   /** One connection per saved computer; a changed route or credential reconnects. */
@@ -393,22 +462,26 @@ export class MachineConnections {
         continue;
       }
       this.machines.delete(id);
+      this.memberStateChanged?.(id);
       void this.close(machine);
       changed = true;
     }
     for (const [id, computer] of wanted) {
-      if (this.machines.has(id) || !computer.routes.length) continue;
-      this.open(computer);
+      if (this.machines.has(id)) continue;
+      // One malformed saved address must not prevent the host or its other routes from starting.
+      const routes = usableRoutes(computer).filter(route => URL.canParse(route.baseUrl));
+      if (!routes.length) continue;
+      this.open(computer, routes);
       changed = true;
     }
     if (changed) this.emitMachines();
   }
 
-  private open(computer: RemoteComputer): void {
-    const profile = primaryProfile(computer);
+  private open(computer: RemoteComputer, usable: RemoteComputer['routes']): void {
+    const profile = routeProfile(computer, usable[0]);
     const id = profile.id;
     const isCurrent = (): boolean => this.machines.get(id) === machine;
-    const routes = routesReachableHere(computer.routes, Object.values(os.networkInterfaces()).flatMap((entries) => entries ?? []))
+    const routes = routesReachableHere(usable, Object.values(os.networkInterfaces()).flatMap((entries) => entries ?? []))
       .map((route) => ({ routeId: route.id, kind: route.kind, profile: routeProfile(computer, route) }));
     const machine: RemoteMachine = {
       key: connectionKey(computer),
@@ -419,7 +492,7 @@ export class MachineConnections {
         machineId: this.deps.configManager.getConfig().machineId,
         routes,
         unansweredSlowAfterMs: UNANSWERED_SLOW_AFTER_MS,
-        prepareRoute: (route) => this.deps.routes?.prepare(route) ?? Promise.resolve(route.profile),
+        prepareRoute: (route) => this.deps.routes?.prepareRoute(route) ?? Promise.resolve(route.profile),
         eventSink: {
           send: (channel, ...args) => {
             if (!isCurrent()) return;
@@ -429,11 +502,11 @@ export class MachineConnections {
         },
         onConnectionStateChange: (status, _error, metadata) => {
           if (!isCurrent()) return;
-          if (metadata?.hostRoutes) void this.deps.routes?.saveReport(id, metadata.routeId, metadata.hostRoutes);
+          if (metadata?.hostRoutes) void this.deps.routes?.saveRoutesReport(id, metadata.routeId, metadata.hostRoutes);
           const moved = metadata?.routeId !== undefined && machine.state.routeId !== metadata.routeId;
           if (metadata?.routeId && moved) { machine.state.routeId = metadata.routeId; this.emitMachines(); }
           const arrived = status === 'connected' && (machine.state.status !== 'online' || moved);
-          this.updateStatus(machine, status, metadata?.hostMachineId, metadata?.hostWorkspaceEntries);
+          this.updateStatus(machine, status, metadata);
           // Whether the mark counts depends on the route the connection is on now.
           const saved = this.savedComputer(id);
           if (saved && this.updateMine(machine, saved)) this.emitMachines();
@@ -562,15 +635,22 @@ export class MachineConnections {
     await machine.client.disconnect();
   }
 
-  private updateStatus(machine: RemoteMachine, status: RemotePaneConnectionStatus, hostMachineId?: string, workspaceEntries?: boolean): void {
+  private updateStatus(machine: RemoteMachine, status: RemotePaneConnectionStatus, host: HostFacts = {}): void {
     const { state } = machine;
-    const before = `${state.status}|${state.offlineSince}|${state.lastHeardAt}|${state.installId}|${state.workspaceEntries}`;
-    if (hostMachineId) state.installId = hostMachineId;
-    if (workspaceEntries !== undefined) state.workspaceEntries = workspaceEntries;
+    const facts = () => `${state.status}|${state.offlineSince}|${state.lastHeardAt}|${state.installId}|${state.workspaceEntries}|${state.profileChanges}|${state.profileChangesLoginOff}`;
+    const before = facts();
+    if (host.hostMachineId) state.installId = host.hostMachineId;
+    if (host.hostWorkspaceEntries !== undefined) {
+      state.workspaceEntries = host.hostWorkspaceEntries;
+      // Read from the same `ready` event, so a Pane that went back to an older version loses it.
+      state.profileChanges = host.hostProfileChanges;
+      state.profileChangesLoginOff = host.hostProfileChangesLoginOff;
+    }
     if (status === 'connected') {
       if (state.status !== 'online') state.onlineSince = new Date().toISOString();
       state.status = 'online';
       state.offlineSince = null;
+      machine.lastArrivalRetry = undefined;
       delete state.lastHeardAt;
     } else if (status === 'reconnecting' || status === 'error') {
       // The time it first stopped answering, kept through every retry.
@@ -586,7 +666,10 @@ export class MachineConnections {
       state.status = 'offline';
       delete state.onlineSince;
     }
-    if (`${state.status}|${state.offlineSince}|${state.lastHeardAt}|${state.installId}|${state.workspaceEntries}` !== before) this.emitMachines();
+    if (facts() !== before) {
+      this.emitMachines();
+      this.memberStateChanged?.(state.id);
+    }
   }
 
   private emitMachines(): void {
@@ -610,7 +693,7 @@ function toInvocation(command: PaneCommandValue): Invocation {
   if (!type) {
     const named = decodeOptionalBoundary(command, boundary.object({ type: boundary.string }))?.type;
     throw new PaneError('ERR_MACHINE_COMMAND_REFUSED',
-      `Pane can't run ${named ? `"${named}"` : 'that command'} on another machine: only answering Notify and permissions, pin, pause, resume, archive, rename, create, switching a Session to chat, asking a Session's agent to hand it off, machine health actions and moving a Session are allowed. Nothing was sent.`,
+      `Pane can't run ${named ? `"${named}"` : 'that command'} on another machine: only answering Notify and permissions, pin, pause, resume, archive, rename, create, switching a Session to chat, asking a Session's agent to hand it off, machine health actions, moving a Session, putting one in a group, snoozing it, setting its triggers and copying a file for a reply are allowed. Nothing was sent.`,
       'Switch to that machine to do this there.');
   }
   try {
@@ -636,9 +719,9 @@ function toInvocation(command: PaneCommandValue): Invocation {
           : { channel: `runpane:sessions:${type}`, args: [{ sessionId: target.id }] };
       }
       case 'archive': {
-        const { target } = decodeBoundary(command, commandSchemas.archive);
+        const { target, checked } = decodeBoundary(command, commandSchemas.archive);
         return target.kind === 'pane'
-          ? { channel: 'sessions:delete', args: [target.id] }
+          ? { channel: 'sessions:delete', args: checked ? [target.id, { checked }] : [target.id] }
           : { channel: 'orchestration-sessions:update', args: [{ sessionId: target.id }, { archived: true }] };
       }
       case 'rename': {
@@ -651,12 +734,21 @@ function toInvocation(command: PaneCommandValue): Invocation {
         return { channel: 'sessions:create', args: [decodeBoundary(command, commandSchemas['create-pane']).request] };
       case 'create-session':
         // This desktop shows chat tabs, so the Session may start as one (D-203).
-        return { channel: 'orchestration-sessions:create', args: [decodeBoundary(command, commandSchemas['create-session']).input, { chatTabs: true, chatAgents: true }] };
+        return { channel: 'orchestration-sessions:create', args: [decodeBoundary(command, commandSchemas['create-session']).input, { chatTabs: true, chatAgents: true, select: false }] };
       case 'preview-switch-to-chat':
         return { channel: 'chat-tab:preview-session-switch', args: [decodeBoundary(command, commandSchemas['preview-switch-to-chat']).sessionId] };
       case 'switch-to-chat': {
         const { sessionId, panelIds } = decodeBoundary(command, commandSchemas['switch-to-chat']);
         return { channel: 'chat-tab:switch-session', args: [sessionId, panelIds] };
+      }
+      case 'switch-profile': {
+        // The host decodes the request and checks it against what the person saw.
+        const { sessionId, request } = decodeBoundary(command, commandSchemas['switch-profile']);
+        return { channel: 'orchestration-sessions:switch-profile', args: [{ sessionId }, request] };
+      }
+      case 'reload-profile': {
+        const { sessionId, request } = decodeBoundary(command, commandSchemas['reload-profile']);
+        return { channel: 'orchestration-sessions:reload-profile', args: [{ sessionId }, request] };
       }
       case 'move-session': {
         // The Move dialog in All machines drives a move that machine runs; only the dialog's own calls pass.
@@ -678,6 +770,20 @@ function toInvocation(command: PaneCommandValue): Invocation {
         return { channel: 'todos:act', args: [decodeBoundary(command, commandSchemas['todo-act']).action] };
       case 'todo-create':
         return { channel: 'todos:create', args: [decodeBoundary(command, commandSchemas['todo-create']).input] };
+      case 'group-session': {
+        const { sessionId, groupId } = decodeBoundary(command, commandSchemas['group-session']);
+        return { channel: SESSION_GROUP_CHANNELS.assign, args: [{ sessionIds: [sessionId], group: groupId }] };
+      }
+      case 'session-timer': {
+        // The host decodes the request and applies its own checks, as for its own menu.
+        const { action, sessionId, request } = decodeBoundary(command, commandSchemas['session-timer']);
+        return { channel: `orchestration-sessions:${action}`, args: [{ sessionId }, request] };
+      }
+      case 'upload': {
+        // A file for a reply to one of that machine's approvals, copied as a chat's paste is; the host checks each call.
+        const { channel, args } = decodeBoundary(command, commandSchemas.upload);
+        return { channel, args };
+      }
     }
   } catch (error) {
     throw new PaneError('ERR_MACHINE_COMMAND_INVALID',
@@ -721,6 +827,7 @@ const panelOverviewSchema: BoundarySchema<OrchestrationPanelOverview> = boundary
   initialized: boundary.boolean,
   lastActivityAt: boundary.optional(boundary.string),
   missing: boundary.optional(boundary.boolean),
+  progress: boundary.optional(boundary.string),
   report: boundary.optional(boundary.object({ ...agentReportFields, data: boundary.optional(boundary.jsonObject) })),
 });
 /** A member's row as its machine's `runpane:panes:overview` returns it. */
@@ -754,19 +861,18 @@ const paneOverviewResultSchema = boundary.object({
 });
 
 /** The Session manager's view of the saved machines: remote members' rows and whether each machine sends their reports. */
-export function remoteMachineAccess(machines: MachineConnections): RemoteMachineAccess {
+function remoteMachineAccess(machines: MachineConnections): RemoteMachineAccess {
   return {
+    connection: machineId => machines.machineState(machineId),
+    installId: machineId => machines.machineState(machineId)?.installId,
     forwardsReports: machineId => machines.machineState(machineId)?.workspaceEntries,
     readPane: async (machineId, paneId) => {
       const state = machines.machineState(machineId);
-      if (!state || state.status === 'offline') return 'unreachable';
+      if (!state) return 'no-route';
+      if (state.status === 'offline') return 'offline';
       if (state.workspaceEntries === false) return 'older-pane';
-      try {
-        const result = decodeBoundary(await machines.invokeOn(machineId, 'runpane:panes:overview', [{ paneId }], MEMBER_READ_TIMEOUT_MS), paneOverviewResultSchema);
-        return result.pane;
-      } catch {
-        return 'unreachable';
-      }
+      const result = decodeBoundary(await machines.invokeOn(machineId, 'runpane:panes:overview', [{ paneId }], MEMBER_READ_TIMEOUT_MS), paneOverviewResultSchema);
+      return result.pane;
     },
   };
 }

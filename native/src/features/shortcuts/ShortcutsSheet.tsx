@@ -83,6 +83,7 @@ export function ShortcutsSheet({ visible, onClose, shortcuts, loading, onPick }:
             keyExtractor={shortcut => shortcut.id}
             estimatedItemSize={60}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
             // A list in a sheet needs a set height; rows are about 80 pt.
             style={[styles.list, { height: Math.min(shown.length * 80 + 8, 360) }]}
             renderItem={({ item }) => (

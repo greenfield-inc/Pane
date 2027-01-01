@@ -65,7 +65,7 @@ export interface BoundarySchema<T> {
 
 type ObjectValue = { [key: string]: unknown };
 type ObjectFields = { [key: string]: BoundarySchema<unknown> };
-type InferSchema<Schema> = Schema extends BoundarySchema<infer Value> ? Value : never;
+export type InferSchema<Schema> = Schema extends BoundarySchema<infer Value> ? Value : never;
 type InferObject<Fields extends ObjectFields> = {
   [Key in keyof Fields]: InferSchema<Fields[Key]>;
 };

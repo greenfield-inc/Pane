@@ -21,15 +21,20 @@ import { agentConfig, agentLabel, type AgentConfig, type AgentChatConfig } from 
 import { panePortFor } from '../panePort';
 import type { ChatTabLauncher, ResolvedLaunch } from './manager';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
+import { raiseSessionInstructionLimit } from '../agents/codexInstructionLimit';
+import { isOrchestrationInternalSessionId } from '../../../../shared/types/orchestrationSession';
 import { claudeSessionFolderSettings, isSessionFolderSettings } from '../agents/sessionFolderAccess';
 import type { ResolvedProjectEnv } from '../projectEnvVars';
-import { clearSessionProfile, sessionGitCeiling } from '../sessionWorkspace';
+import { clearSessionProfile, prepareSessionWorkspace, sessionGitCeiling } from '../sessionWorkspace';
+import { readSessionForLaunch } from '../orchestrationSessionStore';
+import { withLock } from '../../utils/mutex';
 import { windowsLookupGuardEnv } from '../../utils/windowsProgram';
 import { plainProfileAgent } from '../../../../shared/agentProfiles';
 import { profilesOn } from '../agentFarm/profilesFeature';
 import { agentFarmConfigRoot } from '../agentFarm/bundledAgentFarm';
 import { isAgentFarmShimPath } from '../runpaneShim';
 import { withSnapshotEnv } from '../agentFarm/sessionSnapshot';
+import { bringConversation } from '../sessionMove/conversations';
 
 /** API keys a person may set for chat tabs on this machine, kept in the OS secure store. */
 export interface ChatTabSecrets { apiKey(agent: ChatAgent): string | undefined }
@@ -61,8 +66,6 @@ export function chatTabEnv(panel: ToolPanel, state: ChatPanelState, projectEnv: 
   delete inherited[PANE_MCP_URL_ENV];
   delete inherited[PANE_MCP_TOKEN_ENV];
   delete inherited.PANE_SCRATCH_DIR;
-  delete inherited.PANE_AUTOPILOT_RUN_ID;
-  delete inherited.PANE_AUTOPILOT_DIR;
   const config = getRuntimeConfigManager().getConfig();
   const env = {
     ...inherited,
@@ -86,8 +89,6 @@ export function chatTabEnv(panel: ToolPanel, state: ChatPanelState, projectEnv: 
     session.GIT_CEILING_DIRECTORIES = sessionGitCeiling();
   }
   if (state.sessionFolder) session.PANE_SESSION_DIR = state.sessionFolder;
-  // Autopilot's tab: its run folder, for its documents (D-67). Never a Session (D-69).
-  if (state.autopilotRunId) { session.PANE_AUTOPILOT_RUN_ID = state.autopilotRunId; session.PANE_AUTOPILOT_DIR = state.cwd; }
   // T-110 (D-4): the snapshot the tab resolves from, so an agent-farm command its agent runs reads the same files.
   const snapshot = state.launch.kind === 'profile' && state.launch.snapshot ? state.launch.snapshot : state.agentFarmSnapshot;
   return withRunpaneBinOnPath(withSnapshotEnv({ ...env, ...session }, snapshot, profilesOn()));
@@ -115,6 +116,14 @@ export class AgentChatLauncher implements ChatTabLauncher {
   async resolve(panel: ToolPanel, saved: ChatPanelState): Promise<ResolvedLaunch> {
     const on = this.options.profilesOn ?? profilesOn;
     const state = withoutPaneProfile(saved, on);
+    const sessionId = state.orchestrationSessionId;
+    if (sessionId && state.sessionFolder) {
+      // A Session update can start this chat before it saves the new behavior.
+      await withLock('orchestration-sessions', () => {
+        const record = readSessionForLaunch(sessionId);
+        if (record && record.internalSessionId === panel.sessionId) prepareSessionWorkspace(record.id, record.profile, record);
+      });
+    }
     // A Session's agent that starts without Agent Farm writing its profile (Profiles off, a direct
     // agent such as OpenCode) starts without the profile an earlier start left in its folder (review F-2).
     if (state.orchestrationSessionId && state.sessionFolder && !(state.launch.kind === 'profile' && (on() || state.launch.keepsAgentFarm))) {
@@ -143,8 +152,14 @@ export class AgentChatLauncher implements ChatTabLauncher {
     if (key) for (const name of chat.apiKeyEnv ?? []) env[name] = key;
     if (state.launch.kind === 'profile') {
       if (!this.options.profiles) throw new PaneError('CHAT_PROFILE_UNSUPPORTED', 'This Pane cannot start Agent Farm profiles in chat tabs yet.', 'Start the profile in a terminal tab.');
-      return this.options.profiles.resolve(panel, state, env);
+      const launch = await this.options.profiles.resolve(panel, state, env);
+      wholeSessionInstructions(panel, state, launch);
+      // Only here is it known where this profile keeps its conversations.
+      if (state.acpSessionId) await bringConversation(state.agent, state.acpSessionId, state.cwd, launch.command.env).catch(error => console.warn(`[ChatTabs] ${panel.id}'s conversation wasn't brought to its profile's store:`, error));
+      return launch;
     }
+    const ask = chat.askMode;
+    if (ask && (state.initialChoices?.mode ?? state.settings?.mode) === ask.mode) env[ask.env] = ask.mode;
     // The CLI is checked in the folder and environment it will run in (#1236).
     await checkAgentCli(state.agent, executable, { cwd: state.cwd, env });
     const launch: ResolvedLaunch = { command: chatCommand(agent, chat, executable, state, env) };
@@ -159,6 +174,7 @@ export class AgentChatLauncher implements ChatTabLauncher {
     Object.assign(launch, fullAccessLaunch(chat, state.launch));
     const meta = withPaneMcpPluginDenied(sessionFolderMeta(state), paneMcp ? chat.adapter?.sessionFolderSettingsMeta : undefined);
     if (meta) launch.meta = meta;
+    wholeSessionInstructions(panel, state, launch);
     return launch;
   }
 
@@ -171,6 +187,11 @@ export class AgentChatLauncher implements ChatTabLauncher {
     Object.assign(launch, fullAccessLaunch(undefined, state.launch));
     return launch;
   }
+}
+
+/** Has a Codex chat in a Session's folder read its whole AGENTS.md, on a new conversation and a reopened one. */
+function wholeSessionInstructions(panel: ToolPanel, state: ChatPanelState, launch: ResolvedLaunch): void {
+  if (state.orchestrationSessionId || isOrchestrationInternalSessionId(panel.sessionId)) raiseSessionInstructionLimit(state.agent, launch.command.env, launch.command.cwd);
 }
 
 /** The agent process: Pane's bundled adapter run by Electron as Node, or the agent's own CLI in ACP mode. */
@@ -252,7 +273,7 @@ export function agentFarmRunProfile(command: string | undefined): string | undef
   return named ? tokens[2] : undefined;
 }
 
-const launchRecordSchema = boundary.object({ profile: boundary.optional(boundary.nonEmptyString) });
+const launchRecordSchema = boundary.object({ profile: boundary.optional(boundary.nonEmptyString), harness: boundary.optional(boundary.nonEmptyString) });
 
 /**
  * The profile Agent Farm recorded for a launch (`~/.local/state/agent-farm/launches/<id>.json`): what a
@@ -260,10 +281,19 @@ const launchRecordSchema = boundary.object({ profile: boundary.optional(boundary
  * there is no readable record.
  */
 export function agentFarmLaunchProfile(launchId: string | undefined): string | undefined {
+  return agentFarmLaunchRecord(launchId)?.profile;
+}
+
+/** The agent Agent Farm recorded for a launch, which a resume runs again; undefined when there is no readable record. */
+export function agentFarmLaunchHarness(launchId: string | undefined): string | undefined {
+  return agentFarmLaunchRecord(launchId)?.harness;
+}
+
+function agentFarmLaunchRecord(launchId: string | undefined) {
   if (!launchId || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(launchId)) return undefined;
   try {
     const record: unknown = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.local', 'state', 'agent-farm', 'launches', `${launchId}.json`), 'utf8'));
-    return decodeBoundary(record, launchRecordSchema).profile;
+    return decodeBoundary(record, launchRecordSchema);
   } catch {
     return undefined;
   }
@@ -303,6 +333,8 @@ export interface SessionChatInput {
   resume?: string;
   /** The Session continues a conversation promoted from a terminal. */
   promoted?: boolean;
+  /** Its lead already runs in a chat tab (Switch to chat), so the terminal conversation lives there now. */
+  inChat?: boolean;
 }
 
 /**
@@ -314,10 +346,13 @@ export function sessionChatLaunch(input: SessionChatInput): { launch: ChatTabLau
   const { agent } = input;
   if (!agentConfig(agent)?.chat) return { terminalReason: `Chat tabs don't run ${agentLabel(agent)} yet.` };
   if (input.runtime === 'wsl') return { terminalReason: 'Chat tabs don\'t run in WSL.' };
-  if (input.resume || input.promoted) return { terminalReason: 'This Session continues a terminal conversation.' };
+  const continued = !!input.resume || !!input.promoted;
+  if (continued && !input.inChat) return { terminalReason: 'This Session continues a terminal conversation.' };
   if (input.customResume && !isStandardCustomResume(input.customResume)) return { terminalReason: 'Its launch settings use a custom resume command, which only a terminal can run.' };
   const command = input.launchCommand?.trim();
-  const launch = chatLaunchFromCommand(command, agent);
+  // The terminal it continues became this chat through Switch to chat, which took the command's --model as the chat's own setting.
+  const converted = continued ? chatLaunchForTerminal(command, agent) : undefined;
+  const launch = converted ? 'launch' in converted && converted.launch : chatLaunchFromCommand(command, agent);
   return launch ? { launch } : { terminalReason: `A chat can't run its launch command the same way: ${command}.` };
 }
 

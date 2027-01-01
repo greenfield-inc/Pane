@@ -13,7 +13,6 @@ import { settingDomId } from '../catalog';
 import { formatDistanceToNow } from '../../../../../shared/utils/timestampUtils';
 import { useNow } from '../../notify/useNow';
 import { leaseEndLabel } from '../../notify/notifyFormat';
-import { formatDuration } from '../../loops/loopRunView';
 import { LOCAL_MACHINE_ID } from '../../../../../shared/types/machineConnections';
 import {
   leaseReferenceText,
@@ -68,6 +67,17 @@ function ConfirmBar({ label, text, action, onConfirm, onCancel }: { label: strin
 interface ReadSites {
   sites: string[];
   problem: string | null;
+}
+
+/** "12m", "1h 5m", "3d 2h"; under a minute reads "<1m". */
+function formatDuration(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return '<1m';
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return minutes % 60 ? `${hours}h ${minutes % 60}m` : `${hours}h`;
+  const days = Math.floor(hours / 24);
+  return hours % 24 ? `${days}d ${hours % 24}h` : `${days}d`;
 }
 
 /** Typed websites, separated by spaces, commas or lines, as exact origins. */

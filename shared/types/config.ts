@@ -1,3 +1,4 @@
+import type { SessionInstructionMode } from './sessionProfile';
 import type { DeviceSettings } from './devices';
 import type { TerminalOptionAsMeta } from '../terminal/terminalKeyPolicy';
 import type { BrowserSettings } from './browser';
@@ -17,6 +18,9 @@ import type { AnalyticsEnvironment } from './analyticsEnvironment';
 import type { KeyboardShortcutOverrides } from '../utils/keyboardBindings';
 import type { SessionRetention } from './orchestrationSession';
 
+export const PERMISSION_MODES = ['ignore', 'auto', 'approve'] as const;
+export type PermissionMode = typeof PERMISSION_MODES[number];
+
 export interface TerminalShortcut {
   id: string;
   label: string;
@@ -32,6 +36,13 @@ export interface CustomCommand {
 }
 
 type TerminalPowerMode = 'performance' | 'batterySaver';
+
+/**
+ * What Pane's environment says about analytics. 'opted-out': DO_NOT_TRACK or RUNPANE_TELEMETRY_DISABLED is set.
+ * 'development': Pane runs from source or with CI set, so it is a test launch.
+ * 'asking': the login shell, which may set them, hasn't answered yet; 'unanswered': it never did. Only 'allowed' sends.
+ */
+export type EnvironmentOptOut = 'opted-out' | 'development' | 'allowed' | 'asking' | 'unanswered';
 
 export interface AnalyticsIdentity {
   distinctId: string;
@@ -57,6 +68,20 @@ export interface AnalyticsIdentity {
 
 export type HtmlFileOpenMode = 'preview' | 'source';
 
+/** Settings > General > When I quit Pane. */
+export type QuitBehavior = 'ask' | 'keep-running' | 'stop-agents';
+
+/** Why config.json can't be read now. */
+export interface SettingsFileProblem {
+  path: string;
+  /** The error text, such as where the JSON stops making sense. */
+  reason: string;
+  /** Pane has not read the file since it started, so it runs with default settings. */
+  neverRead: boolean;
+}
+
+export type UsageLimitMode = 'ask' | 'auto' | 'off';
+
 /**
  * The settings both processes read: the renderer's whole view of the config.
  * Main adds the fields only it reads in main/src/types/config.ts.
@@ -64,12 +89,12 @@ export type HtmlFileOpenMode = 'preview' | 'source';
 export interface AppConfig {
   // Chat tabs (Claude and Codex over ACP, no terminal). On for a fresh install; see ConfigManager.
   chatTabsEnabled?: boolean;
+  /** Offer the agent's predicted follow-up in an empty chat box. On by default. */
+  chatPromptSuggestions?: boolean;
   /** Settings > Devices (docs/DEVICES.md). */
   devices?: Partial<DeviceSettings>;
   /** Settings > Browser. */
   browser?: Partial<BrowserSettings>;
-  /** Experimental: Autopilot, one always-running agent above every Session (needs chat tabs). */
-  autopilotEnabled?: boolean;
   verbose?: boolean;
   anthropicApiKey?: string;
   openaiApiKey?: string;
@@ -88,21 +113,28 @@ export interface AppConfig {
   // Custom claude executable path (for when it's not in PATH)
   claudeExecutablePath?: string;
   // Permission mode for all sessions
-  defaultPermissionMode?: 'approve' | 'ignore';
+  defaultPermissionMode?: PermissionMode;
   // Default model for new sessions
   defaultModel?: string;
   // Default agent used by the global Pane Chat orchestrator terminal
   defaultOrchestratorAgent?: PaneChatAgent;
   // Open IDE command for every project without its own, e.g. `idea .`
   defaultIdeCommand?: string;
+  // Legacy: the Session launch command saved before per-agent commands. ConfigManager moves it to the agent
+  // the command runs. A wrapper no agent can be named for stays, for agents without their own in `defaultSessionCommands`.
   defaultSessionCommand?: string;
+  /** Each agent's own launch command for new Sessions (#2023); a missing agent uses its built-in command. */
+  defaultSessionCommands?: Partial<Record<PaneChatAgent, string>>;
   defaultSessionResume?: CustomCommandResume | null;
   defaultSessionProfile?: string;
+  defaultSessionInstructionMode?: SessionInstructionMode;
   defaultSessionPinned?: boolean;
   // Auto-check for updates
   autoCheckUpdates?: boolean;
   // Start Pane automatically when the user logs in
   autoStartOnBoot?: boolean;
+  /** What quitting does, and closing the last window on Windows and Linux (default ask). */
+  quitBehavior?: QuitBehavior;
   // Master toggle: prevent idle sleep while Pane sessions are active
   keepAwakeWhileSessionsActive?: boolean;
   // Under the master toggle: hold keep-awake on AC power (default on) and on battery (default off)
@@ -125,6 +157,8 @@ export interface AppConfig {
   archiveRetentionDays?: number;
   // Under the same switch: stop a chat tab's agent after this many idle minutes (default 30; whole minutes 5 to 1440)
   chatIdleReleaseMinutes?: number;
+  // Snooze and one-time triggers: the time a day lands on ("tomorrow", "fri"), in minutes after midnight (default 540, 9:00 AM)
+  snoozeMorningMinutes?: number;
   // Theme preference
   appearanceMode?: AppearanceMode;
   theme?: ThemeChoice;
@@ -156,7 +190,7 @@ export interface AppConfig {
     };
     claudeConfig?: {
       model?: 'auto' | 'sonnet' | 'opus' | 'haiku';
-      permissionMode?: 'ignore' | 'approve';
+      permissionMode?: PermissionMode;
       ultrathink?: boolean;
     };
     showAdvanced?: boolean;
@@ -193,25 +227,36 @@ export interface AppConfig {
   missionControlEnabled?: boolean;
   // Experimental: show Notes tabs and give agents their scoped notes (off by default).
   notesEnabled?: boolean;
-  // Experimental: To-dos (docs/TODOS.md), every screen, `runpane todos`, the supervisor and the agents' To-dos instructions (off by default).
+  // Experimental: Session Groups' tiles, pages and drag (off by default, D-673). Stored groups stay when it is off.
+  sessionGroupsEnabled?: boolean;
+  // Experimental, Mac only: a phone linked with Full access may show and use this Mac's screen (off by default, D-758).
+  remoteScreenEnabled?: boolean;
+  // To-dos is removed (docs/TODOS.md), so this turns nothing on. Kept as saved, so an older Pane opens as it was left.
   todosEnabled?: boolean;
   // Experimental: Auto-continue Sessions (docs/SESSIONS.md#auto-continue): Pane starts an orchestrator's next turn. Absent follows AUTO_CONTINUE_DEFAULT.
   autoContinueSessions?: boolean;
-  // Experimental: Profiles (T-63, docs/CHAT_TABS.md#profiles-switch): Pane's own Agent Farm everywhere and its telemetry switch (off by default). Not the removed engine's profilesEnabled.
+  // Experimental: Profiles (T-63, docs/CHAT_TABS.md#profiles-switch): Pane's own Agent Farm everywhere and its telemetry switch. Turned on once for every install; see ConfigManager. Not the removed engine's profilesEnabled.
   sessionProfilesEnabled?: boolean;
   // Claude tabs Pane starts ask their permission and plan prompts in Notify and on the phone too (on when absent).
   answerPromptsFromPane?: boolean;
+  usageLimitMode?: UsageLimitMode;
+  usageLimitFallbacks?: PaneChatAgent[];
+  usageLimitReturn?: UsageLimitMode;
   // Settings › AI & Agents: Pane's Agent Farm saves launch telemetry under <PANE_DIR>/agent-farm/telemetry on this computer (off when absent).
   agentFarmTelemetry?: boolean;
   // Profiles pinned in the Profiles tab (`plugin/profile`), shown first there and in New Session (T-63).
   pinnedProfiles?: string[];
   // What a click on an .html file in Explorer opens: the browser preview (default when absent) or its source
   htmlFileOpenMode?: HtmlFileOpenMode;
+  // Set only on config sent to the renderer: config.json can't be read. Never saved.
+  settingsFileProblem?: SettingsFileProblem;
+  /** Renderer only. The connected computer could not provide its settings. */
+  hostSettingsError?: string;
   // PostHog analytics settings
   analytics?: {
     enabled: boolean;
-    // Set only on config sent to the renderer: DO_NOT_TRACK or RUNPANE_TELEMETRY_DISABLED turned analytics off. Never saved.
-    disabledByEnvironment?: boolean;
+    // Set only on config sent to the renderer: the environment holds analytics off. Never saved.
+    disabledByEnvironment?: Exclude<EnvironmentOptOut, 'allowed'>;
     posthogApiKey?: string;
     posthogHost?: string;
     installId?: string;
@@ -248,6 +293,8 @@ export interface AppConfig {
   terminalCtrlCCopiesSelection?: boolean;
   // Whether selecting terminal text copies it at once instead of offering the selection popover (off when absent)
   terminalCopyOnSelect?: boolean;
+  // Ask before closing a terminal tab with running programs (on when absent).
+  terminalConfirmClose?: boolean;
   // Whether typing @ in a terminal opens the picker for another terminal's scrollback (on when absent)
   terminalReferencesEnabled?: boolean;
   // Worktree file sync — files/dirs to copy from main repo into new worktrees
@@ -282,13 +329,14 @@ export interface UpdateConfigRequest {
   voiceDictationLanguage?: VoiceDictationLanguage;
   claudeExecutablePath?: string;
   systemPromptAppend?: string;
-  defaultPermissionMode?: 'approve' | 'ignore';
+  defaultPermissionMode?: PermissionMode;
   defaultModel?: string;
   defaultOrchestratorAgent?: PaneChatAgent;
   chatTabsEnabled?: boolean;
-  autopilotEnabled?: boolean;
+  chatPromptSuggestions?: boolean;
   autoCheckUpdates?: boolean;
   autoStartOnBoot?: boolean;
+  quitBehavior?: QuitBehavior;
   keepAwakeWhileSessionsActive?: boolean;
   keepAwakeWhilePluggedIn?: boolean;
   keepAwakeOnBattery?: boolean;
@@ -301,6 +349,7 @@ export interface UpdateConfigRequest {
   autoPauseAfterHours?: number;
   archiveRetentionDays?: number;
   chatIdleReleaseMinutes?: number;
+  snoozeMorningMinutes?: number;
   theme?: AppConfig['theme'];
   appearanceMode?: AppearanceMode;
   systemLightTheme?: ThemeChoice;
@@ -321,14 +370,21 @@ export interface UpdateConfigRequest {
   missionControlEnabled?: boolean;
   // Experimental: show Notes tabs and give agents their scoped notes (off by default).
   notesEnabled?: boolean;
-  // Experimental: To-dos (docs/TODOS.md), every screen, `runpane todos`, the supervisor and the agents' To-dos instructions (off by default).
+  // Experimental: Session Groups' tiles, pages and drag (off by default, D-673). Stored groups stay when it is off.
+  sessionGroupsEnabled?: boolean;
+  // Experimental, Mac only: a phone linked with Full access may show and use this Mac's screen (off by default, D-758).
+  remoteScreenEnabled?: boolean;
+  // To-dos is removed (docs/TODOS.md), so this turns nothing on. Kept as saved, so an older Pane opens as it was left.
   todosEnabled?: boolean;
   // Experimental: Auto-continue Sessions (docs/SESSIONS.md#auto-continue): Pane starts an orchestrator's next turn. Absent follows AUTO_CONTINUE_DEFAULT.
   autoContinueSessions?: boolean;
-  // Experimental: Profiles (T-63, docs/CHAT_TABS.md#profiles-switch): Pane's own Agent Farm everywhere and its telemetry switch (off by default). Not the removed engine's profilesEnabled.
+  // Experimental: Profiles (T-63, docs/CHAT_TABS.md#profiles-switch): Pane's own Agent Farm everywhere and its telemetry switch. Turned on once for every install; see ConfigManager. Not the removed engine's profilesEnabled.
   sessionProfilesEnabled?: boolean;
   // Claude tabs Pane starts ask their permission and plan prompts in Notify and on the phone too (on when absent).
   answerPromptsFromPane?: boolean;
+  usageLimitMode?: UsageLimitMode;
+  usageLimitFallbacks?: PaneChatAgent[];
+  usageLimitReturn?: UsageLimitMode;
   // Settings › AI & Agents: Pane's Agent Farm saves launch telemetry under <PANE_DIR>/agent-farm/telemetry on this computer (off when absent).
   agentFarmTelemetry?: boolean;
   // Profiles pinned in the Profiles tab (`plugin/profile`), shown first there and in New Session (T-63).
@@ -340,8 +396,11 @@ export interface UpdateConfigRequest {
   customLinks?: CustomLink[];
   defaultIdeCommand?: string;
   defaultSessionCommand?: string;
+  /** Replaces the per-agent launch commands Settings saved (#2023). */
+  defaultSessionCommands?: Partial<Record<PaneChatAgent, string>>;
   defaultSessionResume?: CustomCommandResume | null;
   defaultSessionProfile?: string;
+  defaultSessionInstructionMode?: SessionInstructionMode;
   defaultSessionPinned?: boolean;
   terminalShortcuts?: TerminalShortcut[];
   keyboardShortcutsEnabled?: boolean;
@@ -357,6 +416,7 @@ export interface UpdateConfigRequest {
   terminalOptionAsMeta?: TerminalOptionAsMeta;
   terminalCtrlCCopiesSelection?: boolean;
   terminalCopyOnSelect?: boolean;
+  terminalConfirmClose?: boolean;
   terminalReferencesEnabled?: boolean;
   worktreeFileSync?: WorktreeFileSyncEntry[];
   preferredShell?: PreferredShell;

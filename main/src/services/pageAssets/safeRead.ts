@@ -35,8 +35,9 @@ export interface Probe {
 export type ReadRefusal = 'outside' | 'missing' | 'not-file' | 'too-large' | 'changed';
 export type ReadResult = { bytes: Buffer } | { refused: ReadRefusal };
 
-/** Points between the checks and the read, for tests that change the disk at exactly that moment. */
+/** A scan can cancel a read. Tests can change the disk between checks. */
 export interface ReadHooks {
+  signal?: AbortSignal;
   /** After the path was checked, before it is opened. */
   beforeOpen?: (canonical: string) => void | Promise<void>;
   /** After the file was opened and checked, before its bytes are read. */
@@ -54,9 +55,10 @@ export function inside(root: string, target: string): boolean {
 }
 
 /** A missing file's path through its nearest existing folder's real path. */
-async function realParent(file: string): Promise<string> {
+async function realParent(file: string, signal?: AbortSignal): Promise<string> {
   const resolved = path.resolve(file);
   for (let dir = path.dirname(resolved); ; dir = path.dirname(dir)) {
+    signal?.throwIfAborted();
     try {
       return path.join(await fsp.realpath(dir), path.relative(dir, resolved));
     } catch {
@@ -66,13 +68,14 @@ async function realParent(file: string): Promise<string> {
 }
 
 /** Where `logical` leads now, and whether the root allows it. Reads nothing. */
-export async function probe(logical: string, root: string): Promise<Probe> {
+export async function probe(logical: string, root: string, signal?: AbortSignal): Promise<Probe> {
   let canonical: string;
   try {
     canonical = await fsp.realpath(logical);
   } catch {
-    return { logical, state: inside(root, await realParent(logical)) ? 'missing' : 'outside' };
+    return { logical, state: inside(root, await realParent(logical, signal)) ? 'missing' : 'outside' };
   }
+  signal?.throwIfAborted();
   if (!inside(root, canonical)) return { logical, state: 'outside', canonical };
   let stat: fs.BigIntStats;
   try {
@@ -87,11 +90,12 @@ export async function probe(logical: string, root: string): Promise<Probe> {
 interface ChainLink { dir: string; dev: bigint; ino: bigint }
 
 /** The folders from the root down to the file's own: each must be a real folder, not a link. */
-async function folderChain(root: string, canonical: string): Promise<ChainLink[] | undefined> {
+async function folderChain(root: string, canonical: string, signal?: AbortSignal): Promise<ChainLink[] | undefined> {
   const chain: ChainLink[] = [];
   const parts = path.relative(root, path.dirname(canonical)).split(path.sep).filter(Boolean);
   let dir = root;
   for (let index = 0; index <= parts.length; index++) {
+    signal?.throwIfAborted();
     if (index > 0) dir = path.join(dir, parts[index - 1]);
     const stat = await fsp.lstat(dir, { bigint: true }).catch(() => undefined);
     if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) return undefined;
@@ -100,8 +104,9 @@ async function folderChain(root: string, canonical: string): Promise<ChainLink[]
   return chain;
 }
 
-async function sameChain(chain: ChainLink[]): Promise<boolean> {
+async function sameChain(chain: ChainLink[], signal?: AbortSignal): Promise<boolean> {
   for (const link of chain) {
+    signal?.throwIfAborted();
     const stat = await fsp.lstat(link.dir, { bigint: true }).catch(() => undefined);
     if (!stat || stat.isSymbolicLink() || stat.dev !== link.dev || stat.ino !== link.ino) return false;
   }
@@ -126,9 +131,11 @@ export async function readInside(found: Probe, root: string, cap: number, hooks?
   const canonical = found.canonical;
   // Planned past the cap: refused before anything is opened.
   if ((found.size ?? 0) > cap) return { refused: 'too-large' };
-  const chain = await folderChain(root, canonical);
+  const signal = hooks?.signal;
+  const chain = await folderChain(root, canonical, signal);
   if (!chain) return { refused: 'changed' };
   await hooks?.beforeOpen?.(canonical);
+  signal?.throwIfAborted();
   let handle: fsp.FileHandle;
   try {
     handle = await fsp.open(canonical, fs.constants.O_RDONLY | NO_FOLLOW | NON_BLOCK);
@@ -137,13 +144,17 @@ export async function readInside(found: Probe, root: string, cap: number, hooks?
     const code = error instanceof Error && 'code' in error ? String(error.code) : '';
     return { refused: code === 'ELOOP' || code === 'EMLINK' ? 'changed' : 'missing' };
   }
+  const close = () => { void handle.close().catch(() => undefined); };
+  signal?.addEventListener('abort', close, { once: true });
   try {
+    signal?.throwIfAborted();
     return await readOpen(handle, found, chain, cap, hooks);
   } catch {
     // The open file couldn't be stat'ed or read (removed under a network share, an I/O error): a
     // transient refusal, shown as the file having changed, never an exception out of serving.
     return { refused: 'changed' };
   } finally {
+    signal?.removeEventListener('abort', close);
     await handle.close().catch(() => undefined);
   }
 }
@@ -159,6 +170,7 @@ async function readOpen(handle: fsp.FileHandle, found: Probe, chain: ChainLink[]
   const buffer = Buffer.alloc(Math.min(cap, found.size ?? 0) + 1);
   let read = 0;
   while (read < buffer.length) {
+    hooks?.signal?.throwIfAborted();
     const { bytesRead } = await handle.read(buffer, read, buffer.length - read, read);
     if (bytesRead === 0) break;
     read += bytesRead;
@@ -166,11 +178,14 @@ async function readOpen(handle: fsp.FileHandle, found: Probe, chain: ChainLink[]
   if (read > cap) return { refused: 'too-large' };
   if (read !== found.size) return { refused: 'changed' };
   // The open file unchanged by the end of the read, and still the file at its real path, under the same folders.
+  hooks?.signal?.throwIfAborted();
   if (!isProbed(await descriptorStat.of(handle), found)) return { refused: 'changed' };
+  hooks?.signal?.throwIfAborted();
   const now = await fsp.lstat(canonical, { bigint: true }).catch(() => undefined);
   if (!now || String(now.dev) !== found.dev || String(now.ino) !== found.ino) return { refused: 'changed' };
+  hooks?.signal?.throwIfAborted();
   if (await fsp.realpath(canonical).catch(() => '') !== canonical) return { refused: 'changed' };
-  if (!await sameChain(chain)) return { refused: 'changed' };
+  if (!await sameChain(chain, hooks?.signal)) return { refused: 'changed' };
   return { bytes: buffer.subarray(0, read) };
 }
 

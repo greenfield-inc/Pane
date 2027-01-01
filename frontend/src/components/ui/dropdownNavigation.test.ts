@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
   firstEnabledIndex,
-  nextEnabledIndex,
   initialActiveIndex,
   type NavigableItem,
 } from './dropdownNavigation';
@@ -23,43 +22,6 @@ describe('firstEnabledIndex', () => {
     const list = items([{ id: 'a', disabled: true }, { id: 'b', disabled: true }]);
     expect(firstEnabledIndex(list)).toBe(-1);
     expect(firstEnabledIndex([])).toBe(-1);
-  });
-});
-
-describe('nextEnabledIndex', () => {
-  it('moves down and up by one', () => {
-    const list = items(['a', 'b', 'c']);
-    expect(nextEnabledIndex(list, 0, 1)).toBe(1);
-    expect(nextEnabledIndex(list, 1, -1)).toBe(0);
-  });
-
-  it('wraps around both ends', () => {
-    const list = items(['a', 'b', 'c']);
-    expect(nextEnabledIndex(list, 2, 1)).toBe(0);
-    expect(nextEnabledIndex(list, 0, -1)).toBe(2);
-  });
-
-  it('skips disabled items while moving', () => {
-    const list = items(['a', { id: 'b', disabled: true }, 'c']);
-    expect(nextEnabledIndex(list, 0, 1)).toBe(2);
-    expect(nextEnabledIndex(list, 2, -1)).toBe(0);
-  });
-
-  it('skips a disabled item across the wrap boundary', () => {
-    const list = items(['a', 'b', { id: 'c', disabled: true }]);
-    expect(nextEnabledIndex(list, 1, 1)).toBe(0);
-  });
-
-  it('stays put when it is the only enabled item', () => {
-    const list = items([{ id: 'a', disabled: true }, 'b', { id: 'c', disabled: true }]);
-    expect(nextEnabledIndex(list, 1, 1)).toBe(1);
-    expect(nextEnabledIndex(list, 1, -1)).toBe(1);
-  });
-
-  it('returns -1 when nothing is enabled', () => {
-    const list = items([{ id: 'a', disabled: true }]);
-    expect(nextEnabledIndex(list, 0, 1)).toBe(-1);
-    expect(nextEnabledIndex([], 0, 1)).toBe(-1);
   });
 });
 

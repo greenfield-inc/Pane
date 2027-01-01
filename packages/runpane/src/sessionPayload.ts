@@ -39,6 +39,8 @@ const reportSchema = boundary.object({
 });
 const agentSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.agents);
 
+export const instructionModeSchema = boundary.optional(boundary.enumeration('standard', 'minimal', 'custom'));
+
 const sessionCreatePayloadSchema = boundary.object({
   runtime: boundary.optional(boundary.enumeration('windows', 'wsl')),
   wslDistribution: boundary.optional(boundary.nonEmptyString),
@@ -52,6 +54,7 @@ const sessionCreatePayloadSchema = boundary.object({
     'expected an Agent Farm profile such as greenfield/orchestrator',
   )),
   profile: boundary.optional(textSchema),
+  instructionMode: instructionModeSchema,
   goal: boundary.optional(textSchema),
   context: boundary.optional(textSchema),
   decisions: boundary.optional(textArraySchema),
@@ -68,6 +71,7 @@ const sessionUpdatePayloadSchema = boundary.object({
   agent: boundary.optional(agentSchema),
   launchCommand: boundary.optional(textSchema),
   profile: boundary.optional(textSchema),
+  instructionMode: instructionModeSchema,
   goal: boundary.optional(textSchema),
   context: boundary.optional(textSchema),
   decisions: boundary.optional(textArraySchema),

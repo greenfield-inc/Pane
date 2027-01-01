@@ -9,10 +9,11 @@ import { boundary } from './boundaryDecoder';
 import {
   getPaneDaemonEndpoint,
   invokeDaemon,
+  PaneDaemonClientError,
   resolvePaneDirectory,
   type PaneDaemonEndpoint
 } from './daemonClient';
-import { resolveExistingPanePath } from './installers';
+import { hasManagedRemoteLauncher, linuxSystemPanePaths, REMOTE_DAEMON_UNIT, resolveExistingPanePath } from './installers';
 import { detectPlatform, type PanePlatform } from './platform';
 import { RUNPANE_CONTRACT } from './generated/contract';
 import { githubToken, resolveRelease } from './releases';
@@ -24,7 +25,6 @@ import { paneIntro, renderPaneIntro, type PaneIntro } from './paneIntro';
 const DOCTOR_DAEMON_TIMEOUT_MS = 5_000;
 const DOCTOR_RELEASE_TIMEOUT_MS = 5_000;
 const REMOTE_LAUNCHER_MARKER = 'pane-remote-daemon-launcher-v2';
-const REMOTE_DAEMON_UNIT = 'pane-remote-daemon.service';
 const PANE_REPO = 'greenfield-inc/Pane';
 const LEGACY_PANE_REPOS = ['dcouple/Pane', 'Dcouple-Inc/Pane'] as const;
 const ISSUE_URL_PATTERN = new RegExp(
@@ -353,11 +353,39 @@ export function prepareDoctorFailureReport(parsed: ParsedArgs, doctor: DoctorRep
   };
 }
 
+/**
+ * A home folder of any account, as Windows, Git Bash, WSL, macOS or Linux writes it: the folder is the account's name.
+ * A name with spaces ends at the next slash or at the quote that ends the text.
+ */
+const ACCOUNT_HOME = /(?<![a-z0-9_.~-])(?:(?:[a-z]:|\/mnt\/[a-z]|\/[a-z])?[\\/]+Users|(?:[\\/]{2,}wsl(?:\$|\.localhost)[\\/]+[^\\/\s"]+)?[\\/]+home)[\\/]+(?:[^\\/\r\n"`<>|:*?,;=+[\]]+(?=[\\/"])|[^\\/\s"'`<>|:*?,;)]+)/giu;
+
+/**
+ * The home folder with either slash, and with the doubled backslashes JSON writes; not another folder whose name starts
+ * the same. A Windows one also as WSL and Git Bash write it. Claude names a transcript's folder after its project's path
+ * with a dash for every other character, so the home folder can be there too.
+ */
+function homeFolder(home: string): RegExp | undefined {
+  const parts = home.split(/[\\/]+/u).filter(Boolean);
+  const drive = /^([a-z]):$/iu.exec(parts[0] ?? '')?.[1];
+  const names = drive ? parts.slice(1) : parts;
+  if (names.length === 0) return undefined;
+  const lead = drive ? `(?:${drive}:|(?<![a-z0-9_.~-])[\\\\/]+(?:mnt[\\\\/]+)?${drive})[\\\\/]+` : /^[\\/]/u.test(home) ? '[\\\\/]+' : '';
+  const folder = `${lead}${names.map(escapeRegExp).join('[\\\\/]+')}(?![^\\\\/\\s"'\`<>|:*?,;)])`;
+  // `/root` alone would also be the flag `--root`.
+  const dashed = parts.length > 1 ? `|(?<![a-z0-9])${drive ? `(?:${drive}-|-(?:mnt-)?${drive})` : ''}-${names.join('-').replace(/[^a-z0-9]/giu, '-')}(?![a-z0-9])` : '';
+  return new RegExp(`${folder}${dashed}`, 'giu');
+}
+
+/**
+ * Takes the account's name and secrets out of a report. It works on text, and leaves the JSON in it
+ * readable: a value it replaces keeps its closing quote and comma. Keep `redact_doctor_report` the same.
+ */
 export function redactDoctorReport(value: string, home = os.homedir()): RedactedDoctorReport {
   let text = value;
   let count = 0;
-  if (home) {
-    text = text.replace(new RegExp(escapeRegExp(home), 'g'), () => {
+  for (const folder of [homeFolder(home), ACCOUNT_HOME]) {
+    if (!folder) continue;
+    text = text.replace(folder, () => {
       count += 1;
       return '~';
     });
@@ -374,14 +402,22 @@ export function redactDoctorReport(value: string, home = os.homedir()): Redacted
     (match, quote: string, key: string, separator: string, value: string) => {
       if (/^(["']?)\[REDACTED\]\1$/iu.test(value.trim())) return match;
       count += 1;
-      const redactedValue = quote ? `${quote}[REDACTED]${quote}` : '[REDACTED]';
+      // A secret inside a longer JSON text: the quote that ends the text is not part of it.
+      const textEnd = (value.match(/(?<!\\)"/gu)?.length ?? 0) % 2 === 1 ? /"[\]},\s]*$/u.exec(value)?.[0] ?? '' : '';
+      const redactedValue = quote ? `${quote}[REDACTED]${quote}${value.trimEnd().endsWith(',') ? ',' : ''}` : `[REDACTED]${textEnd}`;
       return `${quote}${key}${quote}${separator}${redactedValue}`;
     },
   );
-  text = text.replace(/([?&][^=\s&]+)=([^&#\s]*)/gu, (_match, prefix: string) => {
+  const hideValue = (_match: string, prefix: string) => {
     count += 1;
     return `${prefix}=[REDACTED]`;
-  });
+  };
+  // Pane's own download address keeps the names that say which build it is for; every other link loses all its values.
+  text = text.replace(/(https:\/\/runpane\.com\/api\/download\?(?:[^?\s"\\]|\\(?!"))*)|([?&][^=\s&]+)=(?:[^&#\s"\\]|\\(?!"))*/giu, (match, download: string | undefined, prefix: string) => (
+    download
+      ? download.replace(/([?&](?!(?:platform|arch|format|version|channel|source)=)[^=\s&]+)=(?:[^&#\s"\\]|\\(?!"))*/giu, hideValue)
+      : hideValue(match, prefix)
+  ));
   return { text, count };
 }
 
@@ -516,10 +552,6 @@ async function collectRemoteDaemonServiceCheck(
       ? { executableHealth: selfReportedHealth }
       : managed ? { executableHealth: inspectLegacyRemoteDaemonHealth(paneDir, daemon.reachable) } : {}),
   };
-}
-
-function hasManagedRemoteLauncher(paneDir: string): boolean {
-  return fs.existsSync(path.join(paneDir, 'remote-daemon', process.platform === 'win32' ? 'start.cmd' : 'start.sh'));
 }
 
 interface LegacyHealthOverrides {
@@ -719,7 +751,7 @@ function getRemoteExecutableCandidates(platform: NodeJS.Platform): string[] {
       process.env.ProgramFiles ? path.join(process.env.ProgramFiles, 'Pane', 'Pane.exe') : '',
     ].filter(Boolean);
   }
-  return [path.join(os.homedir(), '.local', 'bin', 'pane'), '/usr/bin/pane', '/opt/Pane/pane', '/opt/Pane/Pane'];
+  return [path.join(os.homedir(), '.local', 'bin', 'pane'), ...linuxSystemPanePaths];
 }
 
 function resolveRemoteExecutableFromPath(platform: NodeJS.Platform): string | null {
@@ -954,7 +986,9 @@ async function collectDaemonHealth(paneDir: string | undefined, endpoint: PaneDa
       reachable: false,
       endpoint,
       error: message,
-      nextCommand: resolveDaemonRecoveryCommand(endpoint, message),
+      nextCommand: error instanceof PaneDaemonClientError && error.accessBlocked
+        ? error.next
+        : resolveDaemonRecoveryCommand(endpoint, message),
     };
   }
 }
@@ -1023,6 +1057,7 @@ function renderDoctorText(report: DoctorReport): void {
     }
   } else {
     console.log(`Pane daemon: unreachable - ${report.daemon.error ?? 'unknown error'}`);
+    if (report.daemon.nextCommand) console.log(`  Next: ${report.daemon.nextCommand}`);
   }
 
   console.log(`Remote setup preflight: ${report.remoteSetup.ready ? 'ready' : 'action required'}`);

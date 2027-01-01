@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { use, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -14,13 +14,13 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
+import { ScreenFocus } from '@/daemon';
 import { fade } from '@/features/launch/fade';
 import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
 import { useTheme } from '@/theme';
 import { Icon, Text } from '@/ui';
 
-import { arrivalOpacity, assignSlots, DECK, DECK_SLOTS, deckStep, dragPoses, enterPose, exitPose, PARKED_X, pressStepsFromJs, SETTLE_SHIELD_MS, settlesOnFinalize, stackOrder, TAP_SHIELD_MS } from './approvalDeckMotion';
-import { flickAllowed, flickOutcome } from './approvals';
+import { arrivalOpacity, assignSlots, DECK, DECK_SLOTS, deckStep, DRAG_LOCK, dragPoses, enterPose, exitPose, flickAllowed, flickOutcome, PARKED_X, pressStepsFromJs, SETTLE_SHIELD_MS, settlesOnFinalize, stackOrder, stepTarget, TAP_SHIELD_MS } from './approvalDeckMotion';
 import { raiseShield } from './tapShield';
 import { createApprovalDeckStore, useShownApproval, type ApprovalDeckStore } from './approvalDeckStore';
 
@@ -69,6 +69,8 @@ interface DeckState {
   shieldX: SharedValue<number>;
   /** A pan began moving the cards (its onStart ran) and hasn't finished. */
   panning: SharedValue<boolean>;
+  /** The pan's sideways translation when it took the drag: the card follows the finger from there. */
+  panFrom: SharedValue<number>;
   slots: readonly Slot[];
 }
 
@@ -102,7 +104,7 @@ export function useApprovalDeck(order: readonly string[], routeId: string | unde
     }));
     return {
       pos: makeMutable(at), front: makeMutable(at >= 0 ? 0 : -1), count: makeMutable(order.length), width: makeMutable(0),
-      reduced: makeMutable(false), seq: makeMutable(0), lastDir: makeMutable(1), pressPlayed: makeMutable(false), shieldX: makeMutable(PARKED_X), panning: makeMutable(false), slots,
+      reduced: makeMutable(false), seq: makeMutable(0), lastDir: makeMutable(1), pressPlayed: makeMutable(false), shieldX: makeMutable(PARKED_X), panning: makeMutable(false), panFrom: makeMutable(0), slots,
     };
   });
   const latest = useRef<{ order: readonly string[]; seen: number; timer: ReturnType<typeof setTimeout> | null; onSettle: (id: string) => void }>({ order, seen: 0, timer: null, onSettle });
@@ -118,6 +120,7 @@ export function useApprovalDeck(order: readonly string[], routeId: string | unde
   const onStepped = (to: number, seq: number) => {
     // The id now, from the list the step was played on: one arriving meanwhile shifts the indexes.
     const id = latest.current.order[to];
+    if (id) store.pend(id);
     if (latest.current.timer) clearTimeout(latest.current.timer);
     latest.current.timer = setTimeout(() => {
       latest.current.timer = null;
@@ -183,7 +186,7 @@ function playMove(deck: DeckState, target: number, dir: 1 | -1, velocity: number
     if (card.o.value < 0.98 || card.s.value < 0.995) interrupted = true;
     const out = exitPose(dir, w, flicked, reduced);
     if (out) {
-      card.x.value = withSpring(out.x, { ...DECK.exit, velocity: flicked && dir === 1 ? velocity : 0 });
+      card.x.value = withSpring(out.x, { ...DECK.exit, velocity: flicked ? velocity : 0 });
       card.y.value = withSpring(out.y, DECK.exit);
       card.s.value = withSpring(out.s, DECK.exit);
     }
@@ -191,7 +194,7 @@ function playMove(deck: DeckState, target: number, dir: 1 | -1, velocity: number
     // fade(): with Reduce Motion on, Reanimated's default would cut a fade; a crossfade is what it keeps.
     if (reduced) fadeOutAndPark(card, DECK.reduced, Easing.linear);
     else if (card.done.value) fadeOutAndPark(card, DECK.doneFade, Easing.in(Easing.quad));
-    else if (flicked && dir === 1) fadeOutAndPark(card, DECK.flickFade, Easing.linear);
+    else if (flicked) fadeOutAndPark(card, DECK.flickFade, Easing.linear);
     else fadeOutAndPark(card, DECK.fadeOut, Easing.out(Easing.quad));
   }
   deck.front.value = target;
@@ -227,21 +230,27 @@ function playMove(deck: DeckState, target: number, dir: 1 | -1, velocity: number
 /**
  * Moves the deck one card on the UI thread: the card on top leaves, its neighbour arrives, and
  * React hears about it after. A step that lands mid-flight starts every card from where it is
- * this frame; past either end nothing happens. Returns false when it didn't step.
+ * this frame; past either end nothing happens. A neighbour not mounted yet is asked of React,
+ * which mounts it and plays the move (ApprovalDeck's layout effect). Returns what happened.
  */
-function stepDeck(deck: DeckState, onStepped: (to: number, seq: number) => void, dir: 1 | -1, velocity: number, flicked: boolean): boolean {
+function stepDeck(deck: DeckState, onStepped: (to: number, seq: number) => void, dir: 1 | -1, velocity: number, flicked: boolean): 'moved' | 'asked' | 'none' {
   'worklet';
   const mounted: number[] = [];
   for (let slot = 0; slot < deck.slots.length; slot += 1) mounted.push(deck.slots[slot].idx.value);
   const next = deckStep(deck.pos.value, dir, deck.count.value, mounted);
-  if (next === null) return false;
+  if (next === null) {
+    const to = stepTarget(deck.pos.value, dir, deck.count.value);
+    if (to === null) return 'none';
+    scheduleOnRN(onStepped, to, deck.seq.value);
+    return 'asked';
+  }
   const to = next.to;
   playMove(deck, next.slot, dir, velocity, flicked);
   deck.pos.value = to;
   deck.seq.value += 1;
   deck.lastDir.value = dir;
   scheduleOnRN(onStepped, to, deck.seq.value);
-  return true;
+  return 'moved';
 }
 
 /** Puts `target` on top at rest with no motion: the first card, or a jump of more than one. */
@@ -335,11 +344,12 @@ export function ApprovalDeck({ deck, routeId, order, renderCard, isDone }: {
 
   const pan = Gesture.Pan()
     .enabled(flickAllowed({ keyboardVisible }))
-    .activeOffsetX([-16, 16])
-    .failOffsetY([-12, 12])
+    .activeOffsetX([-DRAG_LOCK.activeX, DRAG_LOCK.activeX])
+    .failOffsetY([-DRAG_LOCK.failY, DRAG_LOCK.failY])
     .hitSlop({ left: -BACK_EDGE })
-    .onStart(() => {
+    .onStart(event => {
       state.panning.value = true;
+      state.panFrom.value = event.translationX;
       const front = state.front.value;
       if (front >= 0) {
         cancelAnimation(state.slots[front].x);
@@ -347,10 +357,11 @@ export function ApprovalDeck({ deck, routeId, order, renderCard, isDone }: {
     })
     .onUpdate(event => {
       const front = state.front.value;
+      // Under Reduce Motion the card still follows the finger (dragPoses); a step plays as a crossfade.
       if (front < 0) return;
       const next = slotAt(state, state.pos.value + 1);
       const previous = slotAt(state, state.pos.value - 1);
-      const poses = dragPoses(event.translationX, state.width.value, next >= 0, previous >= 0);
+      const poses = dragPoses(event.translationX - state.panFrom.value, state.width.value, next >= 0, previous >= 0, state.reduced.value);
       setPose(state.slots[front], poses.front);
       if (next >= 0) {
         if (poses.next) setPose(state.slots[next], poses.next);
@@ -362,13 +373,12 @@ export function ApprovalDeck({ deck, routeId, order, renderCard, isDone }: {
       }
     })
     .onEnd(event => {
-      const next = slotAt(state, state.pos.value + 1);
-      const previous = slotAt(state, state.pos.value - 1);
-      const outcome = flickOutcome({ dx: event.translationX, vx: event.velocityX, width: state.width.value }, { previous: previous >= 0 ? 'previous' : null, next: next >= 0 ? 'next' : null });
-      if ((outcome === 'next' || outcome === 'previous') && stepDeck(state, onStepped, outcome === 'next' ? 1 : -1, event.velocityX, true)) {
-        scheduleOnRN(landed);
-        return;
-      }
+      const has = (dir: 1 | -1) => stepTarget(state.pos.value, dir, state.count.value) !== null;
+      const drag = { dx: event.translationX - state.panFrom.value, dy: event.translationY, vx: event.velocityX, vy: event.velocityY, width: state.width.value };
+      const outcome = flickOutcome(drag, { previous: has(-1), next: has(1) });
+      const stepped = outcome === 'next' || outcome === 'previous' ? stepDeck(state, onStepped, outcome === 'next' ? 1 : -1, event.velocityX, true) : 'none';
+      if (stepped !== 'none') scheduleOnRN(landed);
+      if (stepped === 'moved') return;
       if (outcome === 'refused') scheduleOnRN(refused);
       settleBack(state, event.velocityX);
     })
@@ -451,13 +461,15 @@ function DeckCard({ slot, front, z, id, renderCard }: { slot: Slot; front: boole
   const { x, y, s, o, mark } = slot;
   const style = useAnimatedStyle(() => ({ opacity: o.value, transform: [{ translateX: x.value }, { translateY: y.value }, { scale: s.value }] }));
   const markStyle = useAnimatedStyle(() => ({ opacity: mark.value }));
+  // A parked card's controls take no controller focus: only the one on screen can be pressed.
+  const focused = use(ScreenFocus) && front;
   return (
     <Animated.View
       importantForAccessibility={front ? 'auto' : 'no-hide-descendants'}
       accessibilityElementsHidden={!front}
       style={[StyleSheet.absoluteFill, { zIndex: z, backgroundColor: theme.colors.background }, style]}
     >
-      {id === null ? null : renderCard(id)}
+      <ScreenFocus value={focused}>{id === null ? null : renderCard(id)}</ScreenFocus>
       <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[StyleSheet.absoluteFill, styles.done, { borderColor: theme.colors.success }, markStyle]}>
         <View style={[styles.donePill, { backgroundColor: theme.colors.success, borderRadius: theme.radius.md }]}>
           <Icon ios="checkmark" android="check" size={14} color={theme.colors.onAccent} />
@@ -487,8 +499,8 @@ export function DeckStepTouch({ deck, dir, enabled, children }: { deck: Approval
   const touch = Gesture.Manual()
     .enabled(enabled)
     .onTouchesDown((_event, manager) => {
-      state.pressPlayed.value = true;
-      stepDeck(state, onStepped, dir, 0, false);
+      // Only a press that stepped: one that didn't leaves the button's own press to step from JavaScript.
+      state.pressPlayed.value = stepDeck(state, onStepped, dir, 0, false) !== 'none';
       // Never claims the touch: the button keeps its own press.
       manager.fail();
     });

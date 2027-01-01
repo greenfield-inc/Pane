@@ -15,6 +15,13 @@ import {
   type SharedCredentials,
   type SharedNotifySwitch,
 } from '../../../shared/types/sharedCredentials';
+import {
+  mergeExperimentalSwitches,
+  SYNCED_EXPERIMENTAL_SWITCHES,
+  type ExperimentalSwitches,
+  type ExperimentalSwitchState,
+  type SyncedExperimentalSwitch,
+} from '../../../shared/types/experimentalSwitches';
 
 const apnsSchema = boundary.object({
   teamId: boundary.nonEmptyString,
@@ -195,4 +202,44 @@ export async function applyNotifySwitch(configManager: ConfigManager, incoming: 
     return patch;
   });
   return { notifySwitch: readNotifySwitch(configManager.getConfig()), changed };
+}
+
+/** A newer Pane may send switches this one doesn't know; they are ignored. */
+export const experimentalSwitchesSchema: BoundarySchema<ExperimentalSwitches> = boundary.record(boundary.object({ on: boundary.boolean, changedAt: boundary.number }));
+
+/** This host's synced Experimental switches; one saved before sharing has time 0. */
+export function readExperimentalSwitches(config: AppConfig): Record<SyncedExperimentalSwitch, ExperimentalSwitchState> {
+  const entries = SYNCED_EXPERIMENTAL_SWITCHES.map(id => [id, { on: config[id] === true, changedAt: config.experimentalSwitchesChangedAt?.[id] ?? 0 }]);
+  // SAFETY: built from every id of SYNCED_EXPERIMENTAL_SWITCHES.
+  return Object.fromEntries(entries) as Record<SyncedExperimentalSwitch, ExperimentalSwitchState>;
+}
+
+/** New times for the switches the person changed between `previous` and `next`, or null when none changed. */
+export function restampExperimentalSwitches(previous: AppConfig, next: AppConfig): AppConfig['experimentalSwitchesChangedAt'] | null {
+  const before = readExperimentalSwitches(previous);
+  const after = readExperimentalSwitches(next);
+  const changed = SYNCED_EXPERIMENTAL_SWITCHES.filter(id => before[id].on !== after[id].on && before[id].changedAt === after[id].changedAt);
+  if (changed.length === 0) return null;
+  return { ...next.experimentalSwitchesChangedAt, ...Object.fromEntries(changed.map(id => [id, restampAfter(after[id].changedAt)])) };
+}
+
+/** Saves each switch of `incoming` that beats this host's, keeping its time. */
+export async function applyExperimentalSwitches(configManager: ConfigManager, incoming: ExperimentalSwitches): Promise<{ switches: ExperimentalSwitches; changed: boolean }> {
+  let changed = false;
+  await configManager.updateConfigWith((config) => {
+    const current = readExperimentalSwitches(config);
+    const merged = mergeExperimentalSwitches(current, incoming);
+    const patch: Partial<AppConfig> = {};
+    const times = { ...config.experimentalSwitchesChangedAt };
+    for (const id of SYNCED_EXPERIMENTAL_SWITCHES) {
+      const state = merged[id];
+      if (!state || (state.on === current[id].on && state.changedAt === current[id].changedAt)) continue;
+      patch[id] = state.on;
+      times[id] = state.changedAt;
+    }
+    changed = Object.keys(patch).length > 0;
+    if (changed) patch.experimentalSwitchesChangedAt = times;
+    return patch;
+  });
+  return { switches: readExperimentalSwitches(configManager.getConfig()), changed };
 }

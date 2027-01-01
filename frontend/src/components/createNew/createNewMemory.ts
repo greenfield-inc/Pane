@@ -1,6 +1,7 @@
 /** What Create New remembers on this computer between opens (T-63). */
 const MODE_KEY = 'pane.new.mode';
 const TO_KEY = 'pane.new.to';
+const MESSAGE_KEY = 'pane.new.message';
 
 export type CreateNewMode = 'session' | 'pane';
 
@@ -36,6 +37,19 @@ export function rememberedTo(): string | null {
 
 export function rememberTo(key: string): void {
   write(TO_KEY, key);
+}
+
+/** The images of the message below. They are too large for localStorage, so they last while Pane runs. */
+let keptImages: ImageAttachment[] = [];
+
+/** The first message as you left it: typed on New Session and not sent. */
+export function rememberedDraft() {
+  return { message: read(MESSAGE_KEY) ?? '', images: keptImages };
+}
+
+export function rememberDraft(message: string, images: ImageAttachment[]): void {
+  write(MESSAGE_KEY, message);
+  keptImages = images;
 }
 
 /** The images a chat can take with a message, as the chat composer sends them. */

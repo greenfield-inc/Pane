@@ -1,6 +1,8 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import path from 'path';
+import { reasonOf } from '../../../shared/paneError';
+import { windowsSystemProgram } from './windowsProgram';
 
 const execFileAsync = promisify(execFile);
 
@@ -47,12 +49,10 @@ export async function getWSLHome(distro: string): Promise<string | null> {
 /**
  * Escape a value for bash single quotes — always uses Unix-style escaping.
  *
- * This is intentionally NOT using escapeShellArg() from shellEscape.ts because
- * that function is platform-aware (uses double quotes on win32). When building
- * commands for WSL, the target shell is always Linux bash regardless of the host
- * OS, so we must always use single-quote escaping to prevent $VAR / backtick
- * expansion. Safe on Windows because the escaped string goes inside a bash -c
- * argument passed to wsl.exe — it never touches cmd.exe or PowerShell.
+ * When building commands for WSL, the target shell is always Linux bash
+ * regardless of the host OS. Safe on Windows because the escaped string goes
+ * inside a bash -c argument passed to `wsl.exe --exec` — it never touches
+ * cmd.exe, PowerShell or the distribution's default shell.
  */
 export function escapeForBash(value: string): string {
   if (!value) return "''";
@@ -82,10 +82,6 @@ export function parseWSLPath(windowsPath: string): WSLPathInfo | null {
     distro: match[2],
     linuxPath: match[3] || '/',
   };
-}
-
-export function isWSLUNCPath(pathStr: string): boolean {
-  return parseWSLPath(pathStr) !== null;
 }
 
 /**
@@ -132,6 +128,8 @@ export function posixJoin(...segments: string[]): string {
  * Build args array for invoking wsl.exe directly via execFileSync/execFile.
  * Bypasses cmd.exe entirely, avoiding all cmd.exe escaping issues (%, ^, &, etc.).
  * If cwd provided, cd to it first inside the bash -c command.
+ * --exec runs bash directly; `--` would pass the command line through the
+ * user's default shell first, which re-parses the quoting.
  */
 export function getWSLExecArgs(command: string, distro: string, cwd?: string): WSLCommand {
   let bashCommand = command;
@@ -140,7 +138,7 @@ export function getWSLExecArgs(command: string, distro: string, cwd?: string): W
   }
   return {
     file: 'wsl.exe',
-    args: ['-d', distro, '--', 'bash', '-c', bashCommand],
+    args: ['-d', distro, '--exec', 'bash', '-c', bashCommand],
   };
 }
 
@@ -158,10 +156,15 @@ export function getWSLExecArgs(command: string, distro: string, cwd?: string): W
  * We append to any pre-existing WSLENV on the user's Windows environment so we
  * don't clobber their own tooling.
  */
-export function buildWSLENV(varNames: readonly string[]): string {
-  const ours = varNames.join(':');
-  const existing = process.env.WSLENV;
-  return existing ? `${existing}:${ours}` : ours;
+export function buildWSLENV(varNames: readonly string[], env: NodeJS.ProcessEnv): string {
+  // WSL sets a listed but missing variable to ''. Git treats that as an
+  // explicit committer identity and ignores the user's Git configuration.
+  const inherited = (process.env.WSLENV || '').split(':').filter(Boolean);
+  const names = new Set(varNames);
+  return [...inherited, ...names].filter(entry => {
+    const name = entry.split('/')[0];
+    return !names.has(name) || env[name];
+  }).join(':');
 }
 
 /** WSL creates this link on WSL1 and WSL2; an absolute path ignores the user's PATH. */
@@ -212,7 +215,8 @@ export function getWSLShellSpawn(distro: string, cwd?: string, windowsRcFile?: s
   } else {
     args.push('--login');
   }
-  return { path: 'wsl.exe', name: 'wsl', args };
+  // ConPTY resolves a bare name against the PTY host's PATH before it sees the child's environment.
+  return { path: windowsSystemProgram('wsl.exe'), name: 'wsl', args };
 }
 
 /**
@@ -240,10 +244,6 @@ export function getWSLContextFromProject(project: {
 export async function bumpWSLInotifyLimits(distros: string[]): Promise<void> {
   if (process.platform !== 'win32' || distros.length === 0) return;
 
-  const { execFile } = await import('child_process');
-  const { promisify } = await import('util');
-  const execFileAsync = promisify(execFile);
-
   const unique = [...new Set(distros)];
   await Promise.allSettled(
     unique.map(distro =>
@@ -260,7 +260,7 @@ export async function bumpWSLInotifyLimits(distros: string[]): Promise<void> {
 type RunWSL = (args: string[]) => Promise<Buffer>;
 
 const runWSL: RunWSL = async args =>
-  (await execFileAsync('wsl.exe', args, { encoding: 'buffer', timeout: 5000, windowsHide: true })).stdout;
+  (await execFileAsync(windowsSystemProgram('wsl.exe'), args, { encoding: 'buffer', timeout: 5000, windowsHide: true })).stdout;
 
 export async function listWSLDistributions(run: RunWSL = runWSL): Promise<string[]> {
   const output = await run(['-l', '-q']);
@@ -284,22 +284,17 @@ export async function getDefaultWSLDistribution(run: RunWSL = runWSL): Promise<s
  * Returns error message if invalid, null if OK.
  */
 export async function validateWSLAvailable(distro: string, run: RunWSL = runWSL): Promise<string | null> {
-  try {
-    await run(['--version']);
-  } catch {
-    return 'WSL is not installed or not available on this system.';
-  }
-
+  if (!distro.trim()) return 'The repository has no WSL distribution configured.';
   let distros: string[];
   try {
     distros = await listWSLDistributions(run);
-  } catch {
-    return 'Failed to list WSL distributions.';
+  } catch (error) {
+    return `Could not list distributions with wsl.exe (${reasonOf(error)}).`;
   }
 
   const found = distros.some(d => d.toLowerCase() === distro.toLowerCase());
   if (!found) {
-    return `WSL distribution '${distro}' is not installed. Available: ${distros.join(', ')}`;
+    return `WSL distribution '${distro}' is not installed. Available: ${distros.join(', ') || 'none'}`;
   }
   return null;
 }

@@ -69,7 +69,7 @@ export interface ExpandedArea {
 
 /**
  * The main content an expanded tab fills: a view's splits area (a Pane's panels, a Session's splits
- * and its approval column, Approvals, a to-do page, Autopilot). The left sidebar is outside it, and
+ * and its approval column, Approvals, a to-do page). The left sidebar is outside it, and
  * so is the title bar.
  */
 const EXPAND_STAGE = '[data-expand-stage]';

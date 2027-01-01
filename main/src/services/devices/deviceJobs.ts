@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'child_process';
 import { randomUUID } from 'crypto';
 import { windowsShellCommand } from '../../utils/windowsProgram';
+import { withTimeoutFallback } from '../../utils/withTimeout';
 
 /** What device_run reports about a command. */
 export interface DeviceJobResult {
@@ -82,7 +83,7 @@ export class DeviceJobs {
   async wait(owner: string, jobId: string, waitMs: number): Promise<DeviceJobResult> {
     const job = this.jobs.get(jobId);
     if (!job || job.owner !== owner) throw new Error(`No device job ${jobId} for this Pane`);
-    if (waitMs > 0) await Promise.race([job.exited, new Promise((resolve) => setTimeout(resolve, waitMs).unref())]);
+    if (waitMs > 0) await withTimeoutFallback(job.exited, waitMs, undefined);
     return this.describe(job);
   }
 
@@ -113,7 +114,7 @@ export class DeviceJobs {
     } catch {
       job.child.kill('SIGTERM');
     }
-    await Promise.race([job.exited, new Promise((resolve) => setTimeout(resolve, 5_000).unref())]);
+    await withTimeoutFallback(job.exited, 5_000, undefined);
     if (job.exitCode === undefined && process.platform !== 'win32') {
       try { process.kill(-job.child.pid, 'SIGKILL'); } catch { /* gone */ }
     }

@@ -8,6 +8,10 @@ export interface ProtectionReaders {
   hasOpenNotify: (panelIds: string[]) => boolean;
   /** Modified, staged, conflicted or untracked files in its worktree. Rejects when git cannot tell. */
   hasUncommittedChanges: (paneId: string) => Promise<boolean>;
+  /** Text typed to an agent and not sent, or unsaved edits in an editor tab. */
+  hasUnsentInput: (paneId: string) => Promise<boolean>;
+  /** Work Restore can't bring back though the files look clean, as a sentence. Rejects when git cannot tell. */
+  workOnlyHere: (paneId: string) => Promise<string | undefined>;
 }
 
 export async function protectionOf(paneId: string, readers: ProtectionReaders): Promise<string | null> {
@@ -19,9 +23,10 @@ export async function protectionOf(paneId: string, readers: ProtectionReaders): 
   if (states.includes('blocked')) return 'An agent is waiting on you in it.';
   if (readers.hasOpenNotify(panelIds)) return 'It has an open Notify card.';
   try {
+    if (await readers.hasUnsentInput(paneId)) return 'It has text you typed and did not send, or unsaved edits.';
     if (await readers.hasUncommittedChanges(paneId)) return 'It has uncommitted changes.';
+    return await readers.workOnlyHere(paneId) ?? null;
   } catch {
-    return 'Pane could not check it for uncommitted changes.';
+    return 'Pane could not check it for work that archiving would lose.';
   }
-  return null;
 }

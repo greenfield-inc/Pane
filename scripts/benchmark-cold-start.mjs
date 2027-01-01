@@ -111,7 +111,7 @@ async function launch(variant) {
     `--pane-dir=${path.join(benchDir, 'pane')}`,
     `--user-data-dir=${variant.userData}`,
     `--remote-debugging-port=${port}`,
-  ], { env: { ...process.env, NODE_ENV: 'production', HOME: home, NODE_OPTIONS: `--require ${probe}` }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  ], { env: { ...process.env, NODE_ENV: 'production', HOME: home, PANE_TEST_NO_ACTIVATE: '1', NODE_OPTIONS: `--require ${probe}` }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   const exited = new Promise((resolve) => child.on('exit', resolve));
   const marks = {};
   const onLine = (line) => {

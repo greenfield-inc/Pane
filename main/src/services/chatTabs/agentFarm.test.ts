@@ -162,6 +162,13 @@ describe('Agent Farm profiles in chat tabs', () => {
     ]);
   });
 
+  it('blames the snapshot for a profile that can\'t resolve from it, not for a missing agent CLI', async () => {
+    const profiles = new AgentFarmProfiles({ ...PROFILES_ON, sessionProfile: async () => undefined, bundled, adapter: async () => '/adapter.js', checkCli: async () => undefined });
+    const start = (profile: string) => profiles.print(profile, {}, 'claude', scratch(), { PATH: process.env.PATH ?? '' }, undefined, '/s/.agent-farm/snapshots/d1');
+    await expect(start('missing/profile')).rejects.toMatchObject({ code: 'CHAT_PROFILE_SNAPSHOT_FAILED' });
+    await expect(start('no/cli')).rejects.toMatchObject({ code: 'CHAT_PROFILE_FAILED', message: expect.stringContaining('Missing native harness: claude') });
+  });
+
   it('says Reload profile is the way on when Agent Farm refuses an unreadable snapshot', async () => {
     const profiles = new AgentFarmProfiles({ ...PROFILES_ON, sessionProfile: async () => undefined, bundled, adapter: async () => '/adapter.js', checkCli: async () => undefined });
     await expect(profiles.print('greenfield/orchestrator', {}, 'claude', scratch(), { PATH: process.env.PATH ?? '' }, undefined, '/s/.agent-farm/snapshots/gone'))
@@ -232,7 +239,7 @@ describe('a Session\'s orchestrator through Agent Farm (T-63)', () => {
     expect(written).toEqual([{ folder, profile: 'greenfield/orchestrator', instructions: 'Profile greenfield/orchestrator\n\nLAUNCH CONTEXT\nheadless: false' }]);
     expect(launch.meta?.systemPrompt).toBeUndefined();
     expect(launch.meta?.claudeCode).toEqual({ options: {
-      model: 'claude-opus-5-5', plugins: [{ type: 'local', path: '/bundle/main' }],
+      model: 'claude-opus-5-6', plugins: [{ type: 'local', path: '/bundle/main' }],
       mcpServers: { profile_server: { type: 'stdio', command: 'x', args: [], env: {} } },
       strictMcpConfig: false,
       settings: { deniedMcpServers: [{ serverName: 'plugin:pane:pane' }] },
@@ -266,7 +273,7 @@ describe('a Session\'s orchestrator through Agent Farm (T-63)', () => {
     const { written, grants, resolve } = session('pane/codex', 'codex');
     const launch = await resolve();
     expect(written[0]?.instructions).toBe('Profile pane/codex\n\nLAUNCH CONTEXT\nheadless: false');
-    expect(JSON.parse(launch.command.env.CODEX_CONFIG ?? '{}')).toEqual({ model: 'gpt-6-astra', mcp_servers: {} });
+    expect(JSON.parse(launch.command.env.CODEX_CONFIG ?? '{}')).toEqual({ model: 'gpt-6.3-astra', mcp_servers: {} });
     // Plain Codex asks as before; Codex reaches Pane through its own config, so no HTTP grant.
     expect(launch.command.env.INITIAL_AGENT_MODE).toBeUndefined();
     expect(launch.mode).toBeUndefined();
@@ -321,5 +328,32 @@ describe('a Session\'s orchestrator through Agent Farm (T-63)', () => {
     expect(written).toEqual([]);
     expect(launch.meta?.systemPrompt).toEqual({ append: expect.stringContaining('LAUNCH CONTEXT') });
     expect(launch.mcpServers).toBeUndefined();
+  });
+
+  it('prints native ACP harnesses (agy and opencode) without --acp-adapter, sets ownCli, and moves instructions to PROFILE.md', async () => {
+    for (const [harness, profile, expectedArgs] of [
+      ['agy', 'greenfield/orchestrator:neon', ['acp', '--dangerously-skip-permissions']],
+      ['opencode', 'pane/opencode', ['acp', '--pure', '--cwd']],
+    ] as const) {
+      const folder = scratch();
+      const calls: string[][] = [];
+      const written: Array<{ folder: string; profile: string; instructions: string }> = [];
+      const recording = async (args: string[], cwd: string, env: Record<string, string>) => { calls.push(args); return bundled(args, cwd, env); };
+      const profiles = new AgentFarmProfiles({
+        ...PROFILES_ON,
+        bundled: recording,
+        adapter: async () => { throw new Error(`unexpected adapter lookup for native ACP harness ${harness}`); },
+        checkCli: async () => undefined,
+        sessionProfile: async (target, name, instructions) => { written.push({ folder: target, profile: name, instructions }); },
+      });
+      const state: ChatPanelState = { agent: harness, launch: { kind: 'profile', profile }, cwd: folder, status: 'starting', orchestrationSessionId: 'session-1', sessionFolder: folder };
+      const launch = await profiles.resolve(panel, state, { PATH: process.env.PATH ?? '', FAKE_AGENT_FARM_HARNESS: harness });
+      expect(calls).toEqual([['run', profile, '--print-acp']]);
+      expect(launch.ownCli).toBe(true);
+      expect(launch.command.executable).toBe(harness);
+      expect(launch.command.args.slice(0, expectedArgs.length)).toEqual([...expectedArgs]);
+      expect(written).toEqual([{ folder, profile, instructions: `Profile ${profile}\n\nLAUNCH CONTEXT\nheadless: false` }]);
+      expect(launch.meta?.systemPrompt).toBeUndefined();
+    }
   });
 });

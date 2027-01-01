@@ -1,10 +1,8 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { dropRemoteConnection, openConnectedRemotePwa, restoreRemoteConnection } from './remotePwaMock';
 
-// Guards the no-motion decision in the Remote Pane PWA. Sheets, drawers, scrims,
-// popovers, key presses and the joystick all land on the frame the input fires,
-// with or without reduced motion. The only animation that survives is the one
-// that carries information — the status ring while a host is being reached.
+// Navigation and the joystick are instant. The terminal composer shares its
+// press and menu feedback with chat unless the user requests reduced motion.
 
 const PHONE = { width: 390, height: 844 };
 const BROWSER_WINDOW = { width: 1100, height: 800 };
@@ -19,7 +17,7 @@ const readMotion = (element: Locator) => element.evaluate((node) => {
 });
 
 test.describe('remote pwa motion', () => {
-  test.use({ viewport: PHONE, hasTouch: true });
+  test.use({ viewport: PHONE, hasTouch: true, reducedMotion: 'no-preference' });
 
   test('the create sheet and its scrim appear without animating', async ({ page }) => {
     await openConnectedRemotePwa(page);
@@ -44,7 +42,7 @@ test.describe('remote pwa motion', () => {
     expect((await readMotion(drawer)).animation).toBe('none');
   });
 
-  test('popovers appear without animating', async ({ page }) => {
+  test('Add tool stays instant while shortcuts open from their trigger', async ({ page }) => {
     await openConnectedRemotePwa(page);
 
     await page.getByRole('button', { name: 'Add tool' }).tap();
@@ -54,29 +52,34 @@ test.describe('remote pwa motion', () => {
 
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Shortcuts' }).tap();
-    const sheet = page.locator('.animate-dropdown-enter-up');
-    await expect(sheet).toBeVisible();
-    expect((await readMotion(sheet)).animation).toBe('none');
+    const shortcuts = page.getByRole('dialog', { name: 'Terminal Shortcuts' });
+    await expect(shortcuts).toBeVisible();
+    await expect(shortcuts).toHaveCSS('animation-duration', '0.14s');
+    await expect(shortcuts).toHaveCSS('animation-timing-function', 'cubic-bezier(0.22, 1, 0.36, 1)');
+    // This menu opens above a left-aligned button at the bottom of the phone.
+    const origin = await shortcuts.evaluate(node => getComputedStyle(node).transformOrigin);
+    expect(origin).toBe(`0px ${await shortcuts.evaluate(node => node.offsetHeight)}px`);
   });
 
-  test('the terminal control keys do not scale or ease under a press', async ({ page }) => {
+  test('terminal keys yield to a press and return to full size on release', async ({ page }) => {
     await openConnectedRemotePwa(page);
 
     const enter = page.getByRole('button', { name: 'Enter', exact: true });
-    await expect(enter).toBeVisible();
-    const box = await enter.boundingBox();
-    if (!box) throw new Error('Enter key has no box');
-
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await enter.hover();
     await page.mouse.down();
     try {
-      await page.waitForTimeout(150);
-      const pressed = await readMotion(enter);
-      expect(pressed.transition).toBe('0s');
-      expect(pressed.transform).toBe('none');
+      const duration = await enter.evaluate(node => {
+        const style = getComputedStyle(node);
+        return style.transitionDuration.split(', ')[style.transitionProperty.split(', ').indexOf('transform')];
+      });
+      expect(duration).toBe('0.09s');
+      await expect.poll(() => enter.evaluate(node => new DOMMatrixReadOnly(getComputedStyle(node).transform).a)).toBeLessThan(1);
     } finally {
       await page.mouse.up();
     }
+    await expect(enter).toHaveCSS('transform', 'none');
+    await enter.tap();
+    await expect(page.getByRole('tooltip')).toHaveCSS('animation-duration', '0.11s');
   });
 
   test('the panel tab does not cross-fade the switch', async ({ page }) => {
@@ -137,9 +140,23 @@ test.describe('remote pwa motion', () => {
     await expect(ring).toHaveCount(0);
   });
 
-  test('reduced motion changes nothing because nothing moves', async ({ page }) => {
+  test('reduced motion keeps keys, shortcuts, tips and the pane drawer instant', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await openConnectedRemotePwa(page);
+
+    const enter = page.getByRole('button', { name: 'Enter', exact: true });
+    await enter.hover();
+    await page.mouse.down();
+    try {
+      expect(await readMotion(enter)).toMatchObject({ transition: '0s', transform: 'none' });
+    } finally {
+      await page.mouse.up();
+    }
+    await enter.tap();
+    await expect(page.getByRole('tooltip')).toHaveCSS('animation-name', 'none');
+    await page.getByRole('button', { name: 'Shortcuts' }).tap();
+    await expect(page.getByRole('dialog', { name: 'Terminal Shortcuts' })).toHaveCSS('animation-name', 'none');
+    await page.keyboard.press('Escape');
 
     await page.getByRole('button', { name: 'Open remote panes' }).tap();
     const drawer = page.locator('.pane-drawer');

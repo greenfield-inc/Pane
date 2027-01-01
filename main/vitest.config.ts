@@ -1,5 +1,7 @@
 import { defineConfig } from 'vitest/config';
 import path from 'path';
+import TimedSequencer from './src/test/timedSequencer';
+import { DEFAULT_WAIT_TIMEOUT_MS } from './src/test/waitTimeout';
 
 export default defineConfig({
   plugins: [{
@@ -30,12 +32,16 @@ export default defineConfig({
     },
     include: ['src/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}'],
     setupFiles: ['./src/test/setup.ts'],
+    expect: { poll: { timeout: DEFAULT_WAIT_TIMEOUT_MS } },
     // One worker runs many files in turn; src/test/setup.ts resets modules and
     // fails any file that leaves process state behind. File order is shuffled
     // so a file that depends on another's leftovers fails too; the run prints
-    // its seed.
+    // its seed. The sequencer does the shuffling, and splits `--shard` by time.
     isolate: false,
-    sequence: { shuffle: { files: true, tests: false } },
+    sequence: { shuffle: { files: true, tests: false }, sequencer: TimedSequencer },
+    // Vitest 2 starts a worker for every core before the first file, even for one file.
+    // From one, it adds a worker for each file that waits, up to the same limit.
+    poolOptions: { forks: { minForks: 1 } },
   },
   resolve: {
     alias: {

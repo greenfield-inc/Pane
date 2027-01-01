@@ -12,7 +12,7 @@ import { LaunchMark } from './LaunchMark';
 import { replayPlan, SKIP_FADE_MS } from './replayPlan';
 
 /**
- * Launch D again, over whatever is on screen, when Home's logo is tapped. It never navigates and
+ * Launch D again, over whatever is on screen, when the machine menu's logo is tapped. It never navigates and
  * never touches the launch's startup state; a tap anywhere or Back skips it, and every way out hands
  * the status bar back to the theme.
  */

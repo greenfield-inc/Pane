@@ -17,20 +17,18 @@ import type {
   SessionPanelLayout,
   ToolPanel,
 } from '../../../shared/types/panels';
+import type { TabActivationRequest } from '../types/panelStore';
 import {
   allLeaves,
   containsLeaf,
   findLeaf,
-  findLeafInDirection,
   firstLeaf,
   insertLeafBeside,
-  leafRects,
   newLayoutId,
   normalizeTree,
   splitForEdge,
   updateSplitSizes,
 } from './layoutTree';
-import type { LayoutRect } from './layoutTree';
 
 export { dropZoneFor } from './layoutTree';
 export type { DropZone } from './layoutTree';
@@ -87,6 +85,24 @@ export function findGroupContainingPanel(root: PanelLayoutNode, panelId: string)
     if (found) return found;
   }
   return null;
+}
+
+/** A popup follows its opener even if its creation event placed it in a different split. */
+export function activateRequestedPanel(layout: SessionPanelLayout, request: TabActivationRequest): SessionPanelLayout {
+  const { panelId, openerPanelId, placement } = request;
+  let root = layout.root;
+  const opener = openerPanelId && findGroupContainingPanel(root, openerPanelId);
+  if (opener) {
+    if (!opener.panelIds.includes(panelId)) {
+      root = movePanel(root, panelId, { groupId: opener.id, index: opener.panelIds.length });
+    }
+  } else if (placement === 'split') {
+    root = showPanelInSplit(root, panelId);
+  } else {
+    const group = findGroup(root, layout.focusedGroupId ?? '') ?? primaryGroup(root);
+    root = addPanelToGroup(root, group.id, panelId);
+  }
+  return activatePanelInLayout({ ...layout, root }, panelId);
 }
 
 /** Activate a panel and focus its containing group without changing the tree structure. */
@@ -226,7 +242,10 @@ export function placePanelInSplit(root: PanelLayoutNode, panelId: string, activa
     : splitGroup(root, primary.id, panelId, 'row', true);
 }
 
-/** The id of a Session's Overview tab, which has no panel record: Pane draws it, so it never closes. */
+/**
+ * The id that asks a Session to show its Overview, which has no panel record: it opens the Session's sidebar there.
+ * Layouts saved when the Overview was a tab in the split still hold it; `reconcile` drops it.
+ */
 export function sessionOverviewTabId(sessionId: string): string {
   return `session-overview:${sessionId}`;
 }
@@ -252,26 +271,9 @@ export function placeLeadingSideTab(root: PanelLayoutNode, panelId: string, besi
   return insert(root);
 }
 
-/** A Session's To-dos tab (T-23): a permanent tab after its Overview, with no panel record either. */
+/** A Session's To-dos tab (T-23): a permanent tab in its right split, with no panel record. */
 export function sessionTodosTabId(sessionId: string): string {
   return `session-todos:${sessionId}`;
-}
-
-/**
- * Put a tab right after `afterId`, in that tab's group, keeping the tab selected there. A tab already in
- * the layout stays where the person put it; without `afterId` in the layout, nothing changes.
- */
-export function placeTabAfter(root: PanelLayoutNode, panelId: string, afterId: string): PanelLayoutNode {
-  if (allPanelIds(root).includes(panelId)) return root;
-  const host = findGroupContainingPanel(root, afterId);
-  if (!host) return root;
-  const insert = (node: PanelLayoutNode): PanelLayoutNode => {
-    if (node.type !== 'group') return { ...node, children: node.children.map(insert) };
-    if (node.id !== host.id) return node;
-    const at = node.panelIds.indexOf(afterId) + 1;
-    return { ...node, panelIds: [...node.panelIds.slice(0, at), panelId, ...node.panelIds.slice(at)] };
-  };
-  return insert(root);
 }
 
 /**
@@ -654,27 +656,4 @@ export function updateSizes(
   newSizes: number[],
 ): PanelLayoutNode {
   return updateSplitSizes<PanelGroupNode>(root, splitNodeId, newSizes);
-}
-
-// ---------------------------------------------------------------------------
-// Geometry (for directional focus)
-// ---------------------------------------------------------------------------
-
-export type GroupRect = LayoutRect;
-
-/** Assign each group a rect in unit space [0,1]x[0,1]. */
-export function groupRects(root: PanelLayoutNode): Map<string, GroupRect> {
-  return leafRects<PanelGroupNode>(root);
-}
-
-/**
- * Find the nearest group in a direction from the focused group.
- * Uses geometric overlap: pick the group across the focused edge with max perpendicular overlap.
- */
-export function findGroupInDirection(
-  root: PanelLayoutNode,
-  fromGroupId: string,
-  dir: 'left' | 'right' | 'up' | 'down',
-): string | null {
-  return findLeafInDirection<PanelGroupNode>(root, fromGroupId, dir);
 }

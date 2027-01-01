@@ -125,6 +125,8 @@ export class API {
       'overview',
       'archivePreview',
       'archive',
+      // A repeating trigger's cron in words and its next runs, or why it is refused.
+      'previewSchedule',
     ),
     /** Read-only (T-87). A preload without it reads the view the way `open` does. */
     async peek(selector: OrchestrationSessionSelector): Promise<IPCResponse<OrchestrationSessionOpenResult<Session>>> {
@@ -161,22 +163,6 @@ export class API {
   // Leaderboard
   static leaderboard = bridged('leaderboard', 'getStatus', 'join', 'leave', 'sendNow', 'fetch');
 
-  // Loops (scheduled tasks)
-  static loops = {
-    ...bridged('loops',
-      'list',
-      'save',
-      'setEnabled',
-      // Start one run now; the schedule is unchanged.
-      'runNow',
-      // The cron as a sentence and its next run, or why it is rejected.
-      'preview',
-    ),
-    async remove(id: string) {
-      if (!isElectron()) throw new Error('Electron API not available');
-      return window.electronAPI.loops.delete(id);
-    },
-  };
   // Mission Control
   static missionControl = bridged('missionControl',
     // Every agent pane across all sessions and projects.
@@ -258,7 +244,7 @@ export class API {
 
     async create(request: CreateSessionRequest) {
       if (!isElectron()) throw new Error('Electron API not available');
-      return window.electronAPI.sessions.create({ ...request, clientRequestId: startOwnPaneCreation() });
+      return window.electronAPI.sessions.create({ ...request, clientRequestId: request.clientRequestId ?? startOwnPaneCreation() });
     },
 
     async getGitStatus(sessionId: string) {
@@ -312,6 +298,7 @@ export class API {
       'setGlassesOrigin',
       'saveTailnetMachine',
       'runCheckFix',
+      'dismissCheck',
       'cancelSwitch',
     ),
 
@@ -330,9 +317,6 @@ export class API {
       return window.electronAPI.remoteDaemon.onHostStateChanged(callback);
     },
   };
-
-  // Prompts
-  static prompts = bridged('prompts', 'getAll', 'getByPromptId');
 
   // Dialog
   static dialog = bridged('dialog', 'openFile', 'openDirectory');
@@ -379,5 +363,3 @@ export class API {
   static spotlight = bridged('spotlight', 'enable', 'disable', 'getStatus');
 }
 
-// Legacy support - removed as migration is complete
-// All HTTP API calls have been migrated to IPC via the API class

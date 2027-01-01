@@ -78,6 +78,8 @@ const READS_FOR_EVENT = {
   'resource-monitor:machine-inventory-changed': [],
   // A host snapshot changed; the mirror in the main process reads it, and the sidebar lists need nothing.
   'session-snapshot:changed': [],
+  // Session Groups are the same on every computer; this computer's own list already has them.
+  'session-groups:changed': [],
 } satisfies Record<MachineEventChannel, ReadKey[]>;
 
 /** A machine as the pill menu knows it, plus whether the app is on it. */
@@ -95,7 +97,8 @@ interface OfflineNotice {
 /**
  * This computer's All machines arrangement and what is open in it. `open` holds
  * `section:sessions`, `section:projects`, `project:<project key>` and `session:<row key>`;
- * a project or Session it does not name is closed. `seeded` names the machines whose first look
+ * a project or Session it does not name is closed. The Pinned section is the other way round: open
+ * unless `open` holds `section:pinned:closed`. `seeded` names the machines whose first look
  * is in the order (see `seedArrangement`).
  */
 export interface AllMachinesLayout extends SeededArrangement {
@@ -342,9 +345,9 @@ function connectAllMachinesFeed(): () => void {
     const ids = new Set(machines.map((machine) => machine.id));
     const kept = Object.fromEntries(Object.entries(snapshots).filter(([id]) => ids.has(id)));
     const notice = useAllMachinesStore.getState().offlineNotice;
-    // The machine answers again, so its row can be opened.
+    // A recovered or forgotten machine no longer needs its offline notice.
     useAllMachinesStore.setState({ machines, snapshots: kept });
-    if (notice && machines.find((machine) => machine.id === notice.machineId)?.status === 'online') {
+    if (notice && (!ids.has(notice.machineId) || machines.find((machine) => machine.id === notice.machineId)?.status === 'online')) {
       useAllMachinesStore.setState({ offlineNotice: null });
     }
     scheduleGraceTick(machines);
@@ -412,6 +415,7 @@ export function machineViews(state: Pick<AllMachinesState, 'machines' | 'snapsho
     return {
       machine: {
         ...(entries.get(machine.id) ?? { id: machine.id, name: machine.label, os: null, slot: 0, letters: machineLetter(machine.label) }),
+        ...(machine.installId && { installId: machine.installId }),
         ...(machine.access === 'read' && { readOnly: true }),
       },
       snapshot: state.snapshots[machine.id] ?? null,

@@ -3,6 +3,7 @@ import type { ChatTabContextUsage, ChatTabTask } from '../../../../shared/types/
 import type { WorkingAgent } from '../../../../shared/chatTabPresentation';
 import { contextLeft, prStateName, taskAge } from '../../../../shared/chatStatusBar';
 import { Dropdown } from '../ui/Dropdown';
+import { ComposerTooltip } from '../agentChat/ComposerTooltip';
 
 /** The pull request of the chat's Pane, when it has one. */
 export interface ChatStatusPullRequest { number: number; url?: string; state?: string; draft?: boolean }
@@ -32,13 +33,15 @@ export function ChatContextRing({ context, onClear }: { context?: ChatTabContext
   const left = usedContext(context);
   if (!left) return null;
   const name = `Context: ${left.percent}% left`;
-  return <Dropdown className="chat-status-anchor chat-context-anchor" position="top-right" width="lg" items={[]} formLabel="Context left"
-    trigger={<button type="button" className="chat-context-ring" data-testid="chat-context-ring" data-tone={left?.low ? 'warning' : undefined} aria-label={name} title={`${left.percent}% of context left · ${left.detail}`}>
-      <svg width="18" height="18" viewBox="0 0 18 18" fill="none" strokeWidth="2.2" aria-hidden>
-        <circle cx="9" cy="9" r={RING_RADIUS} className="chat-context-track" />
-        <circle cx="9" cy="9" r={RING_RADIUS} className="chat-context-used" strokeDasharray={`${RING_LENGTH * (100 - left.percent) / 100} ${RING_LENGTH}`} />
-      </svg>
-    </button>}
+  return <Dropdown className="chat-status-anchor chat-context-anchor" menuClassName="composer-menu" position="top-right" width="lg" items={[]} formLabel="Context left"
+    trigger={<ComposerTooltip content={`${left.percent}% of context left · ${left.detail}`}>
+      <button type="button" className="chat-context-ring" data-testid="chat-context-ring" data-tone={left.low ? 'warning' : undefined} aria-label={name}>
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" strokeWidth="2.2" aria-hidden>
+          <circle cx="9" cy="9" r={RING_RADIUS} className="chat-context-track" />
+          <circle cx="9" cy="9" r={RING_RADIUS} className="chat-context-used" strokeDasharray={`${RING_LENGTH * (100 - left.percent) / 100} ${RING_LENGTH}`} />
+        </svg>
+      </button>
+    </ComposerTooltip>}
     footer={({ close }) => <div className="chat-status-panel">
       <p className="chat-status-panel-title">{left.percent}% of context left</p>
       <div className="chat-status-meter" aria-hidden><span style={{ width: `${left.percent}%` }} data-tone={left.low ? 'warning' : undefined} /></div>
@@ -52,7 +55,7 @@ export interface ChatStatusBarProps {
   context?: ChatTabContextUsage;
   tasks?: readonly ChatTabTask[];
   pr?: ChatStatusPullRequest;
-  /** The Session's agents actively working, one per tab (D-276): in a Session orchestrator's or Autopilot's chat. */
+  /** The Session's agents actively working, one per tab (D-276): in a Session orchestrator's chat. */
   agents?: readonly WorkingAgent[];
   /** Opens an agent's tab, or its Pane when the tab is unknown. */
   onOpenAgent?: (paneId: string, panelId?: string) => void;

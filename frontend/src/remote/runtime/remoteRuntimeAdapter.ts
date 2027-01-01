@@ -1,3 +1,7 @@
+import type { TextReadResult, TextWriteResult } from '../../../../shared/types/textFile';
+import { toolPanelRequest } from '../../services/panelApi';
+import type { RemoteTerminalCreateOptions } from '../components/RemotePanelTabs';
+import type { TextFileHost } from '../../services/openTextFile';
 import type { MissionControlSnapshotRequest, MissionControlSnapshotResult } from '../../../../shared/types/missionControl';
 import { READ_ONLY_HOST_ANSWERS } from '../../../../shared/remoteClient/readOnlyHost';
 import { tokenAccess, type ReadOnlyMark } from '../../../../shared/types/accessLevel';
@@ -15,6 +19,7 @@ import type {
 } from '../../../../shared/types/orchestrationSession';
 import { SESSION_LIST_SUMMARY } from '../../../../shared/types/orchestrationSession';
 import type { ToolPanel } from '../../../../shared/types/panels';
+import { terminalSizeAnswerSchema, type TerminalResizeOptions, type TerminalSizeAnswer } from '../../../../shared/types/terminalSize';
 import type { FileDiffRequest } from '../../../../shared/types/gitDiff';
 import { BRANCH_SCOPE, decodeFileDiff, decodeManifest, type ChangeList } from '../../../../shared/gitDiffClient';
 import type { ListeningPortsSnapshot } from '../../../../shared/types/listeningPorts';
@@ -168,6 +173,7 @@ export class RemoteRuntimeAdapter {
     answer: (panelId, questionId, response) => this.invoke('chat-tab:answer', [panelId, questionId, response]),
     restart: panelId => this.invoke('chat-tab:restart', [panelId]),
     conversations: async panelId => decodeChatConversations(await this.invoke('chat-tab:conversations', [panelId])),
+    editMessage: (panelId, generation, messageId, text) => this.invoke('chat-tab:edit-message', [panelId, generation, messageId, text]),
     resume: (panelId, sessionId) => this.invoke('chat-tab:resume', [panelId, sessionId]),
     dismissBanner: panelId => this.invoke('chat-tab:dismiss-banner', [panelId]),
     files: async (panelId, query) => decodeChatFiles(await this.invoke('chat-tab:files', [panelId, query])),
@@ -219,6 +225,11 @@ export class RemoteRuntimeAdapter {
 
   setActivePanel(sessionId: string, panelId: string): Promise<void> {
     return this.invoke<void>('panels:set-active', [sessionId, panelId]);
+  }
+
+  /** Says the person opened or read a Pane here, or a Session by its own Pane. */
+  markViewed(sessionId: string): Promise<void> {
+    return this.invoke<void>('sessions:mark-viewed', [sessionId]);
   }
 
   getPwaAffordances(): Promise<RemotePwaAffordances> {
@@ -313,21 +324,8 @@ export class RemoteRuntimeAdapter {
     return this.invoke<RemoteCreateSessionResult>('sessions:create', [request]);
   }
 
-  createTerminalPanel(sessionId: string, options: { title?: string; initialCommand?: string } = {}): Promise<ToolPanel> {
-    const initialState = options.initialCommand
-      ? {
-          customState: {
-            initialCommand: options.initialCommand,
-          },
-        }
-      : undefined;
-
-    return this.invoke<ToolPanel>('panels:create', [{
-      sessionId,
-      type: 'terminal',
-      title: options.title ?? 'Terminal',
-      initialState,
-    }]);
+  createTerminalPanel(sessionId: string, options: RemoteTerminalCreateOptions = {}): Promise<ToolPanel> {
+    return this.invoke<ToolPanel>('panels:create', [toolPanelRequest(sessionId, 'terminal', { title: 'Terminal', ...options })]);
   }
 
   createBrowserPanel(sessionId: string): Promise<ToolPanel> {
@@ -343,8 +341,9 @@ export class RemoteRuntimeAdapter {
     return this.invoke<void>('ports:phone-address', [port]);
   }
 
-  getListeningPorts(): Promise<ListeningPortsSnapshot> {
-    return this.invoke<ListeningPortsSnapshot>('ports:list');
+  /** `all`: a Ports list is on screen, so the host also finds out which ports outside Pane are web pages. */
+  getListeningPorts(ask?: 'all'): Promise<ListeningPortsSnapshot> {
+    return this.invoke<ListeningPortsSnapshot>('ports:list', ask ? [ask] : []);
   }
 
   /** A folder of the pane's worktree, folders first; '' is the worktree itself. */
@@ -363,16 +362,13 @@ export class RemoteRuntimeAdapter {
     file: async (sessionId: string, request: FileDiffRequest) => decodeFileDiff(await this.client.invoke('sessions:get-file-diff', [sessionId, BRANCH_SCOPE, request])),
   };
 
-  /** A worktree file's text, or null when the host finds it binary. */
-  async readTextFile(sessionId: string, filePath: string): Promise<string | null> {
-    const result = await this.client.invoke<FileCommandResult<{ content?: string; binary?: boolean }>>('file:read', [{ sessionId, filePath }]);
-    if (result.binary) return null;
-    if (!result.success) throw new Error(result.error ?? 'Could not read the file');
-    return result.content ?? '';
-  }
-
-  async writeTextFile(sessionId: string, filePath: string, content: string): Promise<void> {
-    await this.invokeFileCommand('file:write', [{ sessionId, filePath, content }]);
+  /** A worktree text file on the host, as the phone's text box opens and saves it. */
+  textFile(sessionId: string, filePath: string): TextFileHost {
+    return {
+      read: writer => this.client.invoke<TextReadResult>('file:read', [{ sessionId, filePath, writer }]),
+      write: request => this.client.invoke<TextWriteResult>('file:write', [{ sessionId, filePath, ...request }]),
+      closeKept: async id => { await this.client.invoke('file:close-kept', [{ sessionId, id }]); },
+    };
   }
 
   private async invokeFileCommand<T extends object = object>(channel: string, args: unknown[]): Promise<T> {
@@ -402,8 +398,10 @@ export class RemoteRuntimeAdapter {
     return this.invoke<void>('terminal:clearScrollback', [panelId]);
   }
 
-  resizeTerminal(panelId: string, cols: number, rows: number, options?: { force?: boolean }): Promise<void> {
-    return this.invoke<void>('terminal:resize', options ? [panelId, cols, rows, options] : [panelId, cols, rows]);
+  /** Null from a host older than `terminal:size`, which applies every size it is sent. */
+  async resizeTerminal(panelId: string, cols: number, rows: number, options: TerminalResizeOptions): Promise<TerminalSizeAnswer | null> {
+    const answer = await this.invoke<JsonValue>('terminal:resize', [panelId, cols, rows, { ...options }]);
+    return decodeOptionalBoundary(answer, terminalSizeAnswerSchema) ?? null;
   }
 
   setTerminalVisibility(panelId: string, visible: boolean, viewerId: string): Promise<void> {

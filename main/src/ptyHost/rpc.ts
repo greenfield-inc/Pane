@@ -21,7 +21,7 @@ import type {
   PtyHostSpawnError,
   PtyHostSuccessResult,
 } from './types';
-import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { boundary, decodeOptionalBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 
 /**
  * Minimal poster contract; anything with a `postMessage(msg)` method fits.
@@ -133,15 +133,23 @@ export class RpcDispatcher {
     }
     this.pending.clear();
   }
-
-  /**
-   * Inspect-only view of how many RPCs are in flight. Useful for telemetry
-   * and tests; not part of the hot path.
-   */
-  pendingCount(): number {
-    return this.pending.size;
-  }
 }
+
+const responseSchema = boundary.union(
+  boundary.object({
+    id: boundary.number,
+    ok: boundary.literal(true),
+    result: boundary.optional(boundary.object({ ptyId: boundary.string, pid: boundary.number, bundledConpty: boundary.optional(boundary.boolean) })),
+  }),
+  boundary.object({
+    id: boundary.number,
+    ok: boundary.literal(false),
+    error: boundary.object({
+      code: boundary.enumeration('ENOENT', 'E193', 'SHEBANG', 'OTHER'),
+      message: boundary.string,
+    }),
+  }),
+);
 
 /**
  * Shape-guard: narrow an arbitrary inbound frame into a `PtyHostResponse`.
@@ -151,27 +159,8 @@ export class RpcDispatcher {
  * the frame has a numeric `id` and an `ok` boolean; the minimum shape a
  * response must satisfy.
  */
-export function isPtyHostResponse(frame: Parameters<typeof decodeBoundary>[0]): frame is PtyHostResponse {
-  try {
-    decodeBoundary(frame, boundary.union(
-      boundary.object({
-        id: boundary.number,
-        ok: boundary.literal(true),
-        result: boundary.optional(boundary.object({ ptyId: boundary.string, pid: boundary.number, bundledConpty: boundary.optional(boundary.boolean) })),
-      }),
-      boundary.object({
-        id: boundary.number,
-        ok: boundary.literal(false),
-        error: boundary.object({
-          code: boundary.enumeration('ENOENT', 'E193', 'SHEBANG', 'OTHER'),
-          message: boundary.string,
-        }),
-      }),
-    ));
-    return true;
-  } catch {
-    return false;
-  }
+export function isPtyHostResponse(frame: JsonValue): frame is PtyHostResponse {
+  return decodeOptionalBoundary(frame, responseSchema) !== undefined;
 }
 
 /**

@@ -21,8 +21,8 @@ const MAX_DESCRIPTION = 3;
 const MAX_QUESTION = 4;
 
 /** An optional cursor mark, then a number ("1." or "1)"), then the label. */
-const CHOICE = /^(\s*)(?:([❯>›])\s*)?(\d[.)])\s+(\S.*?)\s*$/u;
-const CURSOR_START = /^\s*[❯>›]/u;
+const CHOICE = /^(\s*)(?:([❯>›»])\s*)?(\d[.)])\s+(\S.*?)\s*$/u;
+const CURSOR_START = /^\s*[❯>›»]/u;
 /** Dashed separators some menus draw, which `isRule` leaves to the output. */
 const DASHED = /^[╌╍┄┅┈┉]{3,}$/u;
 
@@ -109,6 +109,6 @@ export function findMenu(rows: readonly string[]): Menu | null {
   // Without a question there is nothing to tell this menu from another with the same choices.
   if (!asked.length) return null;
   const question = asked.slice(-MAX_QUESTION);
-  const shown = rows.slice(first, end + 1).map((row) => (choiceRow(row, 0) ? row.replace(/^(\s*)[❯>›]/u, '$1 ') : row).trimEnd());
+  const shown = rows.slice(first, end + 1).map((row) => (choiceRow(row, 0) ? row.replace(/^(\s*)[❯>›»]/u, '$1 ') : row).trimEnd());
   return { choices: block.map((choice) => choice.label), question, identity: [...asked, ...shown].join('\n') };
 }

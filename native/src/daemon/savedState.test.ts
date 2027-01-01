@@ -39,7 +39,7 @@ it('paints a machine’s lists after a relaunch, marked stale so screens still r
   const after = phone();
   after.saved.restore(MAC);
   expect(after.queryClient.getQueryData([MAC, 'sessions:get-all-with-projects'])).toEqual([{ id: 1, name: 'pane' }]);
-  expect(after.queryClient.getQueryData([MAC, 'runpane:workspace:state'])).toEqual({ unseen: { 'pane-1': true } });
+  expect(after.queryClient.getQueryData([MAC, 'runpane:workspace:state'])).toEqual({ unseen: { 'pane-1': true }, saved: true });
   expect(after.queryClient.getQueryData([MAC, 'panels:list', 'pane-1', { chatTabs: true }])).toEqual([{ id: 'tab' }]);
   expect(after.queryClient.getQueryData([MAC, 'git:diff', 'pane-1'])).toBeUndefined();
   // An approval opens inside its Session's tabs, named from the saved Session.
@@ -49,6 +49,17 @@ it('paints a machine’s lists after a relaunch, marked stale so screens still r
   expect(after.queryClient.getQueryState([MAC, 'sessions:get-all-with-projects'])?.isInvalidated).toBe(true);
   after.saved.restore(DEVBOX);
   expect(after.queryClient.getQueryData([DEVBOX, 'all-machines:snapshot', 'https://devbox.example'])).toEqual({ projects: [] });
+});
+
+it('doesn’t keep who was at work: a saved status is marked, and saved activity left out', () => {
+  const statuses = { agentStatus: { t: 'working' }, agentStatusSession: { t: 'p' }, agentType: {}, unseen: {} };
+  const before = phone();
+  before.queryClient.setQueryData([DEVBOX, 'all-machines:snapshot', 'url'], { projects: [], statuses, activity: [{ sessionId: 's', state: 'working' }] });
+  vi.advanceTimersByTime(2_000);
+
+  const after = phone();
+  after.saved.restore(DEVBOX);
+  expect(after.queryClient.getQueryData([DEVBOX, 'all-machines:snapshot', 'url'])).toEqual({ projects: [], statuses: { ...statuses, saved: true } });
 });
 
 it('keeps no piece of a machine’s token in its file’s name or contents', () => {

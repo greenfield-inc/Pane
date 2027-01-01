@@ -1,7 +1,12 @@
+import { SessionGroupPage } from './components/sessionGroups/SessionGroupPage';
+import { SnoozeBox } from './components/sessionSnooze/SnoozeBox';
+import { TriggerSheet } from './components/triggers/TriggerSheet';
+import { chatTabCreated, chatTabDeleted } from './components/chatTab/useKeptDraft';
 import { HealthCardPopups } from './components/machineHealth/HealthCardPopups';
 import { BrowserLayer } from './components/panels/browser/BrowserLayer';
 import { askAgentAbout, isHealthCard } from './components/machineHealth/healthCardActions';
 import { RemoteConnectionBanner } from './components/RemoteConnectionBanner';
+import { SettingsFileBanner } from './components/SettingsFileBanner';
 import { AddDeviceHost } from './components/addDevice/AddDeviceDialog';
 import { StartLinkHost } from './components/startLink/StartLinkDialog';
 import { ConnectionChecklist } from './components/ConnectionChecklist';
@@ -14,9 +19,11 @@ import { endEngageSettling, engageSettled, setEngageLinkUp, useRemoteEngage } fr
 import { TailnetHttpsBanner } from './components/TailnetHttpsBanner';
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { followHostAccess } from './stores/readOnlyHostStore';
+import { installPageFocusGuard } from './services/pageFocusGuard';
 import { useIPCEvents } from './hooks/useIPCEvents';
 import { useNotifications } from './hooks/useNotifications';
 import { useResizable } from './hooks/useResizable';
+import { SidebarResizeHandle } from './components/SidebarResizeHandle';
 import { useHotkey } from './hooks/useHotkey';
 import { useTerminalShortcuts } from './hooks/useTerminalShortcuts';
 import { useShortcutHintsOverlay } from './hooks/useShortcutHintsOverlay';
@@ -53,10 +60,9 @@ import { subscribePanelStatus } from './services/panelStatusSync';
 import { subscribeSessionActivity } from './services/sessionActivitySync';
 import { subscribeAttentionInbox, useAttentionInboxStore } from './stores/attentionInboxStore';
 import { subscribeNotify, useNotifyStore } from './stores/notifyStore';
-import { subscribeAutopilot } from './stores/autopilotStore';
 import { acceleratorFromKeys } from './components/notify/notifyFormat';
 import { openApprovals, toggleApprovals } from './components/approvals/approvalsNavigation';
-import { useConfigStore } from './stores/configStore';
+import { isSessionGroupsEnabled, useConfigStore } from './stores/configStore';
 import { usePanelStore } from './stores/panelStore';
 import { forgetRevealedTerminal, forgetRevealedTerminalsInSession } from './utils/revealedTerminals';
 import { API } from './utils/api';
@@ -78,6 +84,8 @@ import { ContextMenuProvider } from './contexts/ContextMenuContext';
 import { CommandPalette } from './components/CommandPalette';
 import { SessionArchiveConfirmDialog } from './components/SessionArchiveConfirmDialog';
 import { ArchiveConfirmDialog } from './components/ArchiveConfirmDialog';
+import { PauseConfirmDialog } from './components/PauseConfirmDialog';
+import { TerminalCloseDialog } from './components/TerminalCloseDialog';
 import { Settings } from './components/Settings';
 import { CreateSessionDialog } from './components/CreateSessionDialog';
 import { AddProjectDialog } from './components/AddProjectDialog';
@@ -99,14 +107,12 @@ import {
 import type { VersionInfo, VersionUpdateInfo } from './types/session';
 import type { AnalyticsIdentity, TerminalShortcut } from '../../shared/types/config';
 import type { ResumableSession } from '../../shared/types/panels';
-import { useLoopsRefresh } from './stores/loopsStore';
-import { LoopDrawer } from './components/loops/LoopDrawer';
 import { useFindHotkeys } from './components/find/findRouter';
 import { useExpandHotkeys } from './components/expand/useExpandHotkeys';
 import { useApprovalHotkeys } from './hooks/useApprovalHotkeys';
 import { useSidebarDock } from './hooks/useSidebarDock';
 import { SIDEBAR_RAIL_WIDTH } from './utils/sidebarDock';
-import type { Project } from './types/project';
+import { EMPTY_PROJECTS, useProjects } from './hooks/useProjects';
 import type { SettingsCategoryId, SettingsOpenRequest, SettingsTarget } from './types/settings';
 import type {
   PanePermissionRequest,
@@ -159,7 +165,7 @@ function App() {
   const [isDocsOpen, setIsDocsOpen] = useState(false);
   const [showCreateSessionDialog, setShowCreateSessionDialog] = useState(false);
   const [showAddProjectDialog, setShowAddProjectDialog] = useState(false);
-  const [projects, setProjects] = useState<Project[]>([]);
+  const projects = useProjects() ?? EMPTY_PROJECTS;
   const activeProjectId = useNavigationStore(s => s.activeProjectId);
   const navigateToProject = useNavigationStore(s => s.navigateToProject);
   const sidebarCollapsed = useNavigationStore(s => s.sidebarCollapsed);
@@ -175,7 +181,7 @@ function App() {
     }
   }, [sidebarCollapsed, setSidebarCollapsed]);
   const { currentError, clearError } = useErrorStore();
-  const sessions = useSessionStore(state => state.sessions);
+  const permissionSession = useSessionStore(state => currentPermissionRequest ? state.sessions.find(session => session.id === currentPermissionRequest.sessionId) : undefined);
   const isLoaded = useSessionStore(state => state.isLoaded);
   const activeSessionId = useSessionStore(state => state.activeSessionId);
   const fetchConfig = useConfigStore((state) => state.fetchConfig);
@@ -220,7 +226,8 @@ function App() {
 
   useIPCEvents();
   useEffect(() => followHostAccess(), []);
-  useLoopsRefresh();
+  // An agent's click in a browser tab never takes the person's typing (pageFocusGuard).
+  useEffect(() => installPageFocusGuard(), []);
   const { showNotification } = useNotifications();
 
   // Subscribe to live statuses and reconcile the daemon baseline on attach/reconnect.
@@ -233,8 +240,6 @@ function App() {
 
   // Pane Notify: keep the queue's snapshot, and open the inbox or its settings when main asks.
   useEffect(() => subscribeNotify(), []);
-  // Autopilot (experimental): its snapshot drives the sidebar row and its view.
-  useEffect(() => subscribeAutopilot(), []);
   // Native Wayland may never deliver the answer-all shortcut to Pane, even while it is in front
   // (GNOME 46 has no global-shortcut portal), so the window answers it itself there.
   useEffect(() => {
@@ -303,14 +308,16 @@ function App() {
     const events = window.electronAPI?.events;
     const unsubscribePanel = events?.onPanelDeleted?.((data) => {
       usePanelStore.getState().forgetPanel(data.panelId);
+      chatTabDeleted(data.panelId);
       forgetRevealedTerminal(data.panelId);
     });
+    const unsubscribeCreated = events?.onPanelCreated?.((panel) => chatTabCreated(panel.id, panel.sessionId));
     const unsubscribeSession = events?.onSessionDeleted?.((session) => {
-      usePanelStore.getState().forgetSession(session.id);
       forgetRevealedTerminalsInSession(session.id);
     });
     return () => {
       unsubscribePanel?.();
+      unsubscribeCreated?.();
       unsubscribeSession?.();
     };
   }, []);
@@ -447,22 +454,6 @@ function App() {
     }).catch(error => console.error('Failed to read startup notice:', error));
   }, [showNotification]);
 
-  // Fetch projects for global shortcuts
-  useEffect(() => {
-    const fetchProjects = async () => {
-      const res = await API.projects.getAll();
-      if (res.success && res.data) setProjects(res.data);
-    };
-    fetchProjects();
-    const handle = () => fetchProjects();
-    window.addEventListener('project-changed', handle);
-    window.addEventListener('project-sessions-refresh', handle);
-    return () => {
-      window.removeEventListener('project-changed', handle);
-      window.removeEventListener('project-sessions-refresh', handle);
-    };
-  }, []);
-
   const handleNewPaneInProject = useCallback((projectId: number) => {
     navigateToProject(projectId);
     setShowCreateSessionDialog(true);
@@ -476,13 +467,17 @@ function App() {
   const resolveAnalyticsIdentity = useCallback(async (): Promise<AnalyticsIdentity | undefined> => {
     if (!analyticsIdentityPromise.current) {
       analyticsIdentityPromise.current = (async () => {
-        try {
-          const identityResult = await window.electronAPI?.analytics?.getIdentity?.();
-          if (identityResult?.success && identityResult.data) {
-            return identityResult.data;
+        // Main fails when it can't save config.json, for example while Windows holds the file open. Without an
+        // identity the launch counts as someone new, so ask again.
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          try {
+            const identityResult = await window.electronAPI?.analytics?.getIdentity?.();
+            if (!identityResult) return undefined;
+            if (identityResult.success && identityResult.data) return identityResult.data;
+          } catch (error) {
+            console.error('[App] Error resolving analytics identity:', error);
           }
-        } catch (error) {
-          console.error('[App] Error resolving analytics identity:', error);
+          if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 1_000));
         }
         return undefined;
       })();
@@ -501,11 +496,20 @@ function App() {
     await captureAppFirstOpened(identity);
   }, []);
 
+  // The analytics effects depend on these values, never on the config object: every read of the settings makes a
+  // new object (a tab bar mounting, a phone connecting), and each run of the effects sends identity events.
+  const configLoaded = Boolean(appConfig);
+  const analyticsSetting = appConfig?.analytics?.enabled;
+  const analyticsOffByEnvironment = appConfig?.analytics?.disabledByEnvironment;
+  const posthogApiKey = appConfig?.analytics?.posthogApiKey;
+  const posthogHost = appConfig?.analytics?.posthogHost;
+
   // Apply the default-on experiment only to an undecided install whose config
   // doesn't store analytics off. A stored false stays off: a fresh install's
   // default is true, and builds before 2026-08-31 stored false by default.
   useEffect(() => {
-    if (!appConfig || hasCheckedAnalyticsDefault || analyticsCheckStarted.current) return;
+    // Main sends the config again once the environment has said whether anything may be sent.
+    if (!configLoaded || analyticsOffByEnvironment === 'asking' || hasCheckedAnalyticsDefault || analyticsCheckStarted.current) return;
     analyticsCheckStarted.current = true;
     let cancelled = false;
 
@@ -524,8 +528,8 @@ function App() {
         const hasAppliedDefault = defaultAppliedResult === 'true';
 
         // The environment's off is not a choice to record: once it is gone, the default applies.
-        if (hasLegacyChoice || hasAppliedDefault || appConfig.analytics?.disabledByEnvironment) return;
-        if (appConfig.analytics?.enabled === false) {
+        if (hasLegacyChoice || hasAppliedDefault || analyticsOffByEnvironment) return;
+        if (analyticsSetting === false) {
           await API.preferences.set('analytics_default_applied', 'true');
           return;
         }
@@ -536,8 +540,8 @@ function App() {
 
         initPostHog({
           enabled: true,
-          posthogApiKey: appConfig.analytics?.posthogApiKey,
-          posthogHost: appConfig.analytics?.posthogHost,
+          posthogApiKey,
+          posthogHost,
           identity,
         }, { flushPendingEvents: false });
 
@@ -563,18 +567,18 @@ function App() {
       cancelled = true;
       analyticsCheckStarted.current = false;
     };
-  }, [appConfig, captureFirstOpenOnce, hasCheckedAnalyticsDefault, resolveAnalyticsIdentity]);
+  }, [configLoaded, analyticsSetting, analyticsOffByEnvironment, posthogApiKey, posthogHost, captureFirstOpenOnce, hasCheckedAnalyticsDefault, resolveAnalyticsIdentity]);
 
   // Initialize PostHog after config loads, then start forwarding main-process events.
   // Both must live in the same effect so buffered events aren't replayed before init.
   useEffect(() => {
-    if (!appConfig || !hasCheckedAnalyticsDefault) return;
+    if (!configLoaded || !hasCheckedAnalyticsDefault) return;
 
     let cleanup: (() => void) | undefined;
     let cancelled = false;
 
     const initializeAnalytics = async () => {
-      const analyticsEnabled = appConfig.analytics?.enabled ?? false;
+      const analyticsEnabled = analyticsSetting ?? false;
       let consentDecided = false;
 
       try {
@@ -595,8 +599,8 @@ function App() {
 
       initPostHog({
         enabled: analyticsEnabled,
-        posthogApiKey: appConfig.analytics?.posthogApiKey,
-        posthogHost: appConfig.analytics?.posthogHost,
+        posthogApiKey,
+        posthogHost,
         identity,
       }, { flushPendingEvents: false });
 
@@ -637,7 +641,7 @@ function App() {
       cancelled = true;
       cleanup?.();
     };
-  }, [appConfig, captureFirstOpenOnce, hasCheckedAnalyticsDefault, resolveAnalyticsIdentity]);
+  }, [configLoaded, analyticsSetting, posthogApiKey, posthogHost, captureFirstOpenOnce, hasCheckedAnalyticsDefault, resolveAnalyticsIdentity]);
 
   // CRITICAL PERFORMANCE FIX: Cleanup to prevent V8 array iteration issues
   // Uses visibility-aware interval: 60s when active, 600s when hidden
@@ -680,9 +684,11 @@ function App() {
     window.electronAPI.window?.reportVisibility?.(windowVisible);
   }, [windowVisible]);
 
-  // Check if onboarding should be shown after analytics defaults are resolved.
+  // Check if onboarding should be shown after analytics defaults are resolved. A slow login shell holds
+  // only analytics back: what onboarding captures stays queued until the shell has answered.
+  const environmentAsking = analyticsOffByEnvironment === 'asking';
   useEffect(() => {
-    if (hasCheckedOnboarding || onboardingCheckStarted.current || !hasCheckedAnalyticsDefault) return;
+    if (hasCheckedOnboarding || onboardingCheckStarted.current || (!hasCheckedAnalyticsDefault && !environmentAsking)) return;
     onboardingCheckStarted.current = true;
     let cancelled = false;
 
@@ -715,7 +721,7 @@ function App() {
       cancelled = true;
       onboardingCheckStarted.current = false;
     };
-  }, [hasCheckedOnboarding, hasCheckedAnalyticsDefault]);
+  }, [hasCheckedOnboarding, hasCheckedAnalyticsDefault, environmentAsking]);
 
   useEffect(() => {
     // Show the welcome screen intelligently based on user state, once, on this window's own first
@@ -1061,6 +1067,7 @@ function App() {
           {/* Settings draws its own title-bar spacer, which the window controls overlap. */}
           <TailnetHttpsBanner />
         </div>
+        <SettingsFileBanner />
         <RemoteConnectionBanner onSettings={() => openSettings({ category: 'remote-access' })} />
         <AddDeviceHost />
         <StartLinkHost />
@@ -1091,7 +1098,7 @@ function App() {
           data-sidebar-dock=""
           className={sidebarMaximized
             ? 'pane-sidebar-slot absolute inset-y-0 left-0 right-0 z-30 overflow-hidden'
-            : 'pane-sidebar-slot flex-shrink-0 overflow-hidden'}
+            : 'pane-sidebar-slot max-w-full flex-shrink-0 overflow-hidden'}
           style={sidebarMaximized ? undefined : { width: sidebarDock.shownCollapsed ? `${SIDEBAR_RAIL_WIDTH}px` : `${sidebarWidth}px` }}
         >
           <Sidebar
@@ -1101,7 +1108,6 @@ function App() {
             onMachinePasswordRequest={(machine) => openSettings({ category: 'remote-access', setting: 'remote-machines', machine })}
             width={sidebarWidth}
             maximized={sidebarMaximized}
-            onResize={startResize}
             collapsed={sidebarDock.shownCollapsed}
             onToggleCollapse={handleToggleSidebar}
             titleBarControlsSlot={titleBarControlsSlot}
@@ -1116,10 +1122,11 @@ function App() {
             onUpdateAvailableClick={() => void openAvailableUpdate()}
           />
         </div>
-        {/* The checklist carries its own fix buttons, so it never dims. */}
-        <RemoteWorkspace dimmed={connectionPresence !== 'connected' && !shownConnectionCheck && !engaging} covered={sidebarMaximized} dockOverhang={sidebarDock.contentOverhang}>
+        {!sidebarDock.shownCollapsed && !sidebarMaximized && <SidebarResizeHandle onResize={startResize} />}
+        {/* Connection notices have their own controls even when the current host is offline. */}
+        <RemoteWorkspace dimmed={connectionPresence !== 'connected' && !shownConnectionCheck && !offlineMachineShown && !engaging} covered={sidebarMaximized} dockOverhang={sidebarDock.contentOverhang}>
           {shownConnectionCheck
-            ? <ConnectionChecklist check={shownConnectionCheck} onOpenSettings={openSettings} />
+            ? <ConnectionChecklist key={shownConnectionCheck.id} check={shownConnectionCheck} onOpenSettings={openSettings} />
             : offlineMachineShown
               ? <MachineOfflineView onMachineDetails={() => openSettings({ category: 'remote-access', setting: 'remote-machines' })} />
               : <SessionView />}
@@ -1149,7 +1156,9 @@ function App() {
         <Welcome isOpen={isWelcomeOpen} onClose={() => setIsWelcomeOpen(false)} />
         <AboutDialog isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} onUpdate={handleUpdateRequest} />
         <FeedbackDialog isOpen={isFeedbackOpen} onClose={() => setIsFeedbackOpen(false)} />
-        <LoopDrawer />
+        {isSessionGroupsEnabled(appConfig) && <SessionGroupPage />}
+        <SnoozeBox />
+        <TriggerSheet />
         <RestartToUpdateToast />
         <ApprovalSentToast />
         <HealthCardPopups suppressed={isSettingsOpen || isOnboardingOpen || isWelcomeOpen} />
@@ -1178,7 +1187,7 @@ function App() {
         <PermissionDialog
           request={currentPermissionRequest}
           onRespond={handlePermissionResponse}
-          session={currentPermissionRequest ? sessions.find(s => s.id === currentPermissionRequest.sessionId) : undefined}
+          session={permissionSession}
         />
         {isResumeDialogOpen && (
           <ResumeSessionsDialog
@@ -1199,6 +1208,8 @@ function App() {
         <SessionArchiveConfirmDialog />
         <ControllerLayer />
         <ArchiveConfirmDialog />
+        <PauseConfirmDialog />
+        <TerminalCloseDialog />
         {showCreateSessionDialog && activeProject && (
           <CreateSessionDialog
             isOpen={showCreateSessionDialog}

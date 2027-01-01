@@ -1,97 +1,14 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 
-/**
- * Runs the real hook without a renderer: `react` is replaced by just enough of its hooks to hold one
- * box's state, run its effects after each render and render again when state changes.
- */
-const react = vi.hoisted(() => {
-  interface Box {
-    id: string;
-    slots: unknown[];
-    at: number;
-    dirty: boolean;
-    effects: { run: () => void | (() => void); deps: readonly unknown[] | undefined; slot: number }[];
-  }
-  let current: Box | null = null;
-  let boxes = 0;
-  const box = (): Box => {
-    if (!current) throw new Error('a hook ran outside a render');
-    return current;
-  };
-  const slot = <T>(create: () => T): { value: T; index: number; owner: Box } => {
-    const owner = box();
-    const index = owner.at++;
-    if (index >= owner.slots.length) owner.slots.push(create());
-    // SAFETY: a slot always holds what the same hook call put there.
-    return { value: owner.slots[index] as T, index, owner };
-  };
-  const changed = (before: readonly unknown[] | undefined, after: readonly unknown[] | undefined) =>
-    !before || !after || before.length !== after.length || before.some((value, index) => !Object.is(value, after[index]));
-  return {
-    create: (): Box => ({ id: `box-${++boxes}`, slots: [], at: 0, dirty: true, effects: [] }),
-    render<T>(target: Box, hook: () => T): T {
-      current = target;
-      target.at = 0;
-      target.dirty = false;
-      target.effects = [];
-      try {
-        const result = hook();
-        const pending = target.effects;
-        for (const effect of pending) {
-          // SAFETY: an effect's slot holds its own record.
-          const kept = target.slots[effect.slot] as { deps: readonly unknown[] | undefined; cleanup?: void | (() => void); ran: boolean };
-          if (kept.ran && !changed(kept.deps, effect.deps)) continue;
-          kept.cleanup?.();
-          kept.deps = effect.deps;
-          kept.ran = true;
-          kept.cleanup = effect.run();
-        }
-        return result;
-      } finally {
-        current = null;
-      }
-    },
-    unmount(target: Box) {
-      for (const kept of target.slots) {
-        if (kept && typeof kept === 'object' && 'cleanup' in kept && typeof kept.cleanup === 'function') kept.cleanup();
-      }
-    },
-    hooks: {
-      useState<T>(initial: T | (() => T)) {
-        // SAFETY: the initial value is a function only in its lazy form.
-        const { value, index, owner } = slot<T>(() => (typeof initial === 'function' ? (initial as () => T)() : initial));
-        const set = (next: T | ((before: T) => T)) => {
-          // SAFETY: the same slot, read back as its own type.
-          const before = owner.slots[index] as T;
-          // SAFETY: an updater is a function of the value before.
-          const after = typeof next === 'function' ? (next as (before: T) => T)(before) : next;
-          if (Object.is(before, after)) return;
-          owner.slots[index] = after;
-          owner.dirty = true;
-        };
-        return [value, set] as const;
-      },
-      useRef: <T>(initial: T) => slot(() => ({ current: initial })).value,
-      useId: () => slot(() => box().id).value,
-      useEffect(run: () => void | (() => void), deps?: readonly unknown[]) {
-        const { index, owner } = slot(() => ({ deps: undefined, ran: false }));
-        owner.effects.push({ run, deps, slot: index });
-      },
-      useEffectEvent<A extends unknown[], R>(handler: (...args: A) => R) {
-        const kept = slot(() => ({ handler })).value;
-        kept.handler = handler;
-        return (...args: A) => kept.handler(...args);
-      },
-    },
-  };
-});
+import { miniReact as react } from '@/testing/miniReact';
 
 const world = vi.hoisted(() => ({
   permission: true,
   transcribe: (): Promise<{ text: string }> => Promise.resolve({ text: 'hello there' }),
+  calls: [] as [string, unknown[]][],
 }));
 
-vi.mock('react', () => react.hooks);
+vi.mock('react', async () => (await import('@/testing/miniReact')).miniReact.hooks);
 vi.mock('expo-audio', () => ({
   requestRecordingPermissionsAsync: () => Promise.resolve({ granted: world.permission }),
   setAudioModeAsync: () => Promise.resolve(),
@@ -111,21 +28,44 @@ vi.mock('./dictationPreferences', async () => {
 });
 vi.mock('@/daemon', () => ({
   useDaemon: () => ({ client: { whenConnected: () => Promise.resolve() }, profile: { baseUrl: 'http://host', token: 't' } }),
-  invokeChannel: () => world.transcribe(),
+  invokeChannel: (_client: unknown, channel: string, args: unknown[]) => { world.calls.push([channel, args]); return world.transcribe(); },
 }));
 vi.mock('../hosts/hostSettings', () => ({
   useAffordances: () => ({ data: { voiceTranscription: { availableModes: ['recorded'], defaultMode: 'recorded' } } }),
 }));
+
+/** The host's voice socket: it opens at once, and `hear` sends it a Deepgram result. */
+const { FakeSocket } = vi.hoisted(() => ({ FakeSocket: class FakeSocket {
+  static OPEN = 1;
+  static last: FakeSocket | null = null;
+  readyState = 1;
+  binaryType = '';
+  onopen: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  onclose: (() => void) | null = null;
+  onmessage: ((event: { data: string }) => void) | null = null;
+  constructor() {
+    FakeSocket.last = this;
+    queueMicrotask(() => this.onopen?.());
+  }
+  send() { return undefined; }
+  close() { this.readyState = 3; }
+  hear(transcript: string, isFinal: boolean) {
+    this.onmessage?.({ data: JSON.stringify({ type: 'Results', is_final: isFinal, channel: { alternatives: [{ transcript }] } }) });
+  }
+} }));
+// The hook keeps the WebSocket it finds when it loads.
+vi.stubGlobal('WebSocket', FakeSocket);
 
 const { useVoiceDictation } = await import('./useVoiceDictation');
 const { useDictationOwner, useDictationPreferences } = await import('./dictationPreferences');
 const { MIC_PERMISSION_MESSAGE } = await import('./dictationRules');
 
 /** One box with a mic: the hook, the text it was given, and a recorder that always has a clip. */
-function mountBox() {
+function mountBox(options: Parameters<typeof useVoiceDictation>[1] = {}) {
   const target = react.create();
   const texts: { text: string; send: boolean }[] = [];
-  const hook = () => useVoiceDictation((text, send) => { texts.push({ text, send }); });
+  const hook = () => useVoiceDictation((text, send) => { texts.push({ text, send }); }, options);
   let latest = react.render(target, hook);
   const recorder = {
     uri: 'file:///clip.m4a',
@@ -154,8 +94,8 @@ function mountBox() {
       await vi.waitFor(() => expect(sync().phase).toBe(phase));
     },
     /** Starts a recording and keeps rendering while it opens; resolves to why it could not start, or null. */
-    async start() {
-      const result = sync().start();
+    async start(mode?: 'streaming' | 'recorded') {
+      const result = sync().start(mode);
       const rendering = setInterval(sync, 5);
       try {
         return await result;
@@ -170,6 +110,7 @@ function mountBox() {
 beforeEach(() => {
   world.permission = true;
   world.transcribe = () => Promise.resolve({ text: 'hello there' });
+  world.calls = [];
   useDictationOwner.setState({ owner: null });
   useDictationPreferences.setState({ sendOnStop: false });
   vi.stubGlobal('fetch', () => Promise.resolve({ blob: () => Promise.resolve({}) }));
@@ -261,4 +202,48 @@ it('frees the microphone when the screen that was recording goes away', async ()
   expect(useDictationOwner.getState().owner).toBeNull();
   expect(await other.start()).toBeNull();
   other.unmount();
+});
+
+it('reads a recording once when it is ended twice in one tap, and keeps a Send asked for by either', async () => {
+  for (const ends of [[false, false], [true, false], [false, true]]) {
+    const box = mountBox();
+    box.now.toggle();
+    await box.until('listening');
+    // Both calls see the same render, as a button that ends the recording and closes its box does.
+    const tap = box.now;
+    for (const send of ends) tap.finish(send);
+    await box.until('idle');
+    expect(box.texts).toEqual([{ text: 'hello there', send: ends.includes(true) }]);
+    box.unmount();
+  }
+});
+
+it('does not send a later recording because an earlier one was sent', async () => {
+  const box = mountBox();
+  for (const send of [true, false]) {
+    box.now.toggle();
+    await box.until('listening');
+    box.now.finish(send);
+    await box.until('idle');
+  }
+  expect(box.texts.map(text => text.send)).toEqual([true, false]);
+  box.unmount();
+});
+
+it('keeps every word shown when a live recording is thrown away, so Undo can read them back', async () => {
+  const discarded: (() => Promise<string>)[] = [];
+  const box = mountBox({ onDiscarded: again => void discarded.push(again) });
+  expect(await box.start('streaming')).toBeNull();
+  await box.until('listening');
+  // Only interim words so far: Deepgram has finalized none of them.
+  FakeSocket.last?.hear('ship it once the migration', false);
+  expect(box.now.preview).toBe('ship it once the migration');
+  box.now.cancel();
+  await box.until('idle');
+  expect(box.texts).toEqual([]);
+  expect(discarded).toHaveLength(1);
+  world.transcribe = () => Promise.resolve({ text: 'Ship it once the migration.' });
+  expect(await discarded[0]?.()).toBe('Ship it once the migration.');
+  expect(world.calls.at(-1)?.[0]).toBe('voice:finalize-streaming');
+  expect(world.calls.at(-1)?.[1]).toEqual([expect.objectContaining({ rawText: 'ship it once the migration' })]);
 });

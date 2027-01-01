@@ -5,34 +5,12 @@ import type { Logger } from '../utils/logger';
  * Groups related logs and reduces verbosity
  */
 export class GitStatusLogger {
-  private pollCycle = 0;
   private sessionErrors: Map<string, number> = new Map();
   private readonly ERROR_THRESHOLD = 3; // Log individual errors only after this many failures
 
   constructor(private logger?: Logger) {}
 
-  // 1. Polling Cycle Logs
-  logPollStart(sessionCount: number): void {
-    this.pollCycle++;
-    this.logger?.verbose(`[GitStatus#${this.pollCycle}] Starting poll for ${sessionCount} sessions`);
-  }
-
-  logPollComplete(successCount: number, errorCount: number): void {
-    if (errorCount > 0) {
-      this.logger?.warn(`[GitStatus#${this.pollCycle}] Poll complete: ${successCount} OK, ${errorCount} failed`);
-    } else {
-      this.logger?.verbose(`[GitStatus#${this.pollCycle}] Poll complete: ${successCount} sessions updated`);
-    }
-  }
-
   // 2. Session-level Operations
-  logSessionFetch(sessionId: string, cached: boolean): void {
-    // Only log cache hits in verbose mode
-    if (cached && this.logger) {
-      // Removed debug cache logging for production
-    }
-  }
-
   logSessionError(sessionId: string, error: Error): void {
     const errorCount = (this.sessionErrors.get(sessionId) || 0) + 1;
     this.sessionErrors.set(sessionId, errorCount);
@@ -50,15 +28,6 @@ export class GitStatusLogger {
     if (this.sessionErrors.has(sessionId)) {
       this.sessionErrors.delete(sessionId);
       this.logger?.info(`[GitStatus] Session ${sessionId} recovered from previous errors`);
-    }
-  }
-
-  // 3. Git Operations
-  logGitOperation(operation: string, sessionId: string, projectId?: number): void {
-    if (projectId !== undefined) {
-      this.logger?.info(`[GitStatus] ${operation} triggered for project ${projectId}`);
-    } else {
-      this.logger?.verbose(`[GitStatus] ${operation} triggered for session ${sessionId}`);
     }
   }
 

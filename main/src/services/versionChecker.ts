@@ -45,9 +45,12 @@ export class VersionChecker {
       const currentVersion = app.getVersion();
 
       // Fetch latest release from GitHub API
-      const response = await fetch('https://api.github.com/repos/greenfield-inc/Pane/releases/latest');
-      
+      const response = await fetch('https://api.github.com/repos/greenfield-inc/Pane/releases/latest', {
+        signal: AbortSignal.timeout(15_000),
+      });
+
       if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
         throw new Error(`GitHub API returned ${response.status}: ${response.statusText}`);
       }
 

@@ -21,6 +21,7 @@ const schema: BoundarySchema<ChatPanelState> = boundary.object({
   launch: launchSchema,
   cwd: boundary.string,
   acpSessionId: boundary.optional(boundary.string),
+  editSource: boundary.optional(boundary.string),
   status: boundary.enumeration('starting', 'idle', 'working', 'blocked', 'stopped'),
   problem: boundary.optional(boundary.object({
     code: boundary.enumeration('signed-out', 'not-installed', 'adapter-setup', 'exited', 'failed', 'unsupported-host'),
@@ -40,6 +41,7 @@ const schema: BoundarySchema<ChatPanelState> = boundary.object({
   orchestrationSessionId: boundary.optional(boundary.string),
   sessionFolder: boundary.optional(boundary.string),
   agentFarmSnapshot: boundary.optional(boundary.nonEmptyString),
+  pendingSnapshotSessionId: boundary.optional(boundary.nonEmptyString),
   autopilotRunId: boundary.optional(boundary.string),
   agentReport: boundary.optional(report),
   clearedAt: boundary.optional(boundary.string),
@@ -50,6 +52,7 @@ const schema: BoundarySchema<ChatPanelState> = boundary.object({
     boundary.object({ kind: boundary.literal('list-failed'), reason: boundary.string }),
   )),
   paused: boundary.optional(pausedMarkSchema),
+  resumedAt: boundary.optional(boundary.string),
   turnTimes: boundary.optional(boundary.object({
     sessionId: boundary.string,
     turns: boundary.array(boundary.object({ after: boundary.string, stopReason: boundary.string, startedAt: boundary.string, endedAt: boundary.string })),

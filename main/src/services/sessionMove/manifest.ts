@@ -1,6 +1,8 @@
+import { PERMISSION_MODES, type PermissionMode } from '../../../../shared/types/config';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
 import { SESSION_MOVE_MANIFEST_VERSION } from '../../../../shared/types/sessionMove';
 import { FILE_STORE_AGENTS, type FileStoreAgent } from '../../../../packages/runpane/src/nativeSession';
+import type { PaneCommandValue } from '../../daemon/commandRegistry';
 import type { MovedApproval } from '../notify/notifyService';
 
 /**
@@ -82,10 +84,12 @@ export interface MovePane {
   /** The saved split layout (JSON text), or null. */
   layout: string | null;
   /** The Pane's own record fields that carry over. */
-  record: { prompt: string; permissionMode: 'approve' | 'ignore'; noTool: boolean };
+  record: { prompt: string; permissionMode: PermissionMode | null; noTool: boolean };
   tabs: MoveTab[];
   /** Ignored entries that stay behind (rebuilt by setup on the target). */
   ignored: string[];
+  /** Package path of the text Pane kept for this Pane's files, as JSON MovedFileVersion[]. An older Pane ignores it. */
+  fileVersions?: string;
 }
 
 export interface MoveManifest {
@@ -121,7 +125,7 @@ export interface MoveManifest {
 /** A Pane's own record fields that travel. */
 const paneRecordSchema = boundary.object({
   prompt: boundary.string,
-  permissionMode: boundary.enumeration('approve', 'ignore'),
+  permissionMode: boundary.nullable(boundary.enumeration(...PERMISSION_MODES)),
   /** True when the Pane runs no tool of its own (a plain worktree). */
   noTool: boundary.boolean,
 });
@@ -132,6 +136,15 @@ export const panelBuffersSchema = boundary.object({
   serialized: boundary.nullable(boundary.string),
   alternate: boundary.nullable(boundary.string),
 });
+
+export const movedFileVersionsSchema = boundary.array(boundary.object({
+  filePath: boundary.nonEmptyString,
+  kind: boundary.enumeration('theirs', 'mine', 'unsaved'),
+  base: boundary.string,
+  content: boundary.string,
+  createdAt: boundary.number,
+  closedAt: boundary.nullable(boundary.number),
+}));
 
 const packageFileSchema = boundary.object({ path: boundary.nonEmptyString, bytes: boundary.number, sha256: boundary.string, executable: boundary.optional(boundary.literal(true)) });
 const tabSchema = boundary.object({
@@ -150,20 +163,28 @@ const tabSchema = boundary.object({
   })),
   buffers: boundary.optional(boundary.nonEmptyString),
 });
+/** A path the target joins onto one of its own folders: the other machine may not climb out of it. */
+const pathInsideSchema = boundary.refine(boundary.string, isSafePackagePath, 'expected a relative path that stays inside its folder');
 const repoSchema = boundary.object({
   remote: boundary.nullable(boundary.string),
   identity: boundary.nullable(boundary.string),
   root: boundary.nonEmptyString,
-  relativeToHome: boundary.nullable(boundary.string),
-  name: boundary.string,
+  relativeToHome: boundary.nullable(pathInsideSchema),
+  name: pathInsideSchema,
 });
-const paneSchema = boundary.object({
-  id: boundary.nonEmptyString,
+/** Where a move keeps a Pane's uncommitted work, in the source's repository and then in the target's. */
+export function moveSnapshotRef(paneId: string): string {
+  return `refs/pane/move/${paneId}`;
+}
+const paneSchema = boundary.refine(boundary.object({
+  // It names refs and folders on the target.
+  id: boundary.refine(boundary.string, value => /^[\w-]{1,128}$/.test(value), 'expected a Pane id'),
   name: boundary.string,
   role: boundary.enumeration('owner', 'member'),
   repo: boundary.nullable(repoSchema),
   worktreePath: boundary.nonEmptyString,
-  worktreeName: boundary.string,
+  // Empty when the Pane has none; the folder's own name is used then.
+  worktreeName: boundary.union(boundary.literal(''), pathInsideSchema),
   branch: boundary.nullable(boundary.string),
   head: boundary.nullable(boundary.string),
   baseBranch: boundary.nullable(boundary.string),
@@ -174,7 +195,8 @@ const paneSchema = boundary.object({
   record: paneRecordSchema,
   tabs: boundary.array(tabSchema),
   ignored: boundary.array(boundary.string),
-});
+  fileVersions: boundary.optional(boundary.nonEmptyString),
+}), pane => pane.snapshot === null || pane.snapshot.ref === moveSnapshotRef(pane.id), "expected the snapshot under the Pane's own move ref");
 const nullableStringRecord = boundary.record(boundary.nullable(boundary.string));
 
 export const moveManifestSchema = boundary.object({
@@ -240,6 +262,12 @@ export function readTabFields(state: JsonObject): TabInfo {
  */
 export function toJsonObject<Value extends object>(value: Value): JsonObject {
   return decodeBoundary(JSON.parse(JSON.stringify(value)), boundary.jsonObject);
+}
+
+/** Throws why `panels:submit` didn't deliver a line: it answers `ok: false`, for example while the agent asks a question. */
+export function assertTyped(sent: PaneCommandValue): void {
+  const result = decodeOptionalBoundary(sent, boundary.object({ ok: boundary.boolean, blocked: boundary.optional(boundary.object({ message: boundary.string })) }));
+  if (result?.ok === false) throw new Error(result.blocked?.message ?? 'Pane could not confirm that the agent took it.');
 }
 
 /** A fix the target offers for a blocking check, as `SessionMoveFix`. */

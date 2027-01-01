@@ -84,7 +84,7 @@ function shows(target: SeenTarget, thing: WaitingThing): boolean {
 }
 
 export interface FreshCounts {
-  /** New on the Needs you tile. */
+  /** New in Approvals. */
   total: number;
   /** New in each Session row, by `sessionKey`. */
   bySession: ReadonlyMap<string, number>;

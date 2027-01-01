@@ -19,6 +19,8 @@ interface CommitMessageDialogProps {
   onMergeAndArchive?: (message: string) => void;
   isMerging: boolean;
   isMergingAndArchiving?: boolean;
+  /** Why the commit with this message failed. */
+  error?: string;
 }
 
 export const CommitMessageDialog: React.FC<CommitMessageDialogProps> = ({
@@ -33,6 +35,7 @@ export const CommitMessageDialog: React.FC<CommitMessageDialogProps> = ({
   onMergeAndArchive,
   isMerging,
   isMergingAndArchiving,
+  error,
 }) => {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -59,7 +62,8 @@ export const CommitMessageDialog: React.FC<CommitMessageDialogProps> = ({
   }, [commitMessage, isOpen]);
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} size="xl">
+    // A click beside the dialog leaves the message in it.
+    <Modal isOpen={isOpen} onClose={onClose} size="xl" closeOnOverlayClick={false}>
       <ModalHeader
         title={dialogType === 'commit'
           ? 'Commit Changes'
@@ -70,6 +74,12 @@ export const CommitMessageDialog: React.FC<CommitMessageDialogProps> = ({
       
       <ModalBody>
           <div className="space-y-4" onKeyDown={handleKeyDown}>
+            {error && (
+              <div role="alert" className="max-h-40 overflow-auto select-text whitespace-pre-wrap rounded-md border border-status-error/30 bg-status-error/10 p-3 text-sm text-text-primary">
+                {error}
+              </div>
+            )}
+
             {dialogType === 'squash' && (
               <Card variant="bordered" padding="md" className="bg-surface-secondary">
                 <div className="flex items-center space-x-3">

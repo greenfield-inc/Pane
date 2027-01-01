@@ -80,9 +80,6 @@ interface NavigationState {
   resourcesMachineId: string | null;
   navigateToMissionControl: () => void;
   navigateToSsh: () => void;
-  navigateToLoops: () => void;
-  /** Autopilot spans every Session, so it clears the project scope. */
-  navigateToAutopilot: () => void;
   /**
    * Opens Approvals (the `notify` view), on `itemId` when given. The first entry remembers the
    * view and Pane you left (`returnPaneId`), which `leaveApprovals` hands back.
@@ -280,17 +277,6 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
     activeProjectId: null
   }),
 
-  // Loops span every project, so the page clears the project scope.
-  navigateToLoops: () => set({
-    activeView: 'loops',
-    activeProjectId: null
-  }),
-
-  navigateToAutopilot: () => set({
-    activeView: 'autopilot',
-    activeProjectId: null
-  }),
-
   // Approvals lists what waits on you from every project.
   navigateToNotify: (options) => {
     const state = get();
@@ -315,10 +301,8 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
 
   // To-dos lists every to-do on every machine, so it clears the project scope.
   navigateToTodos: (options) => {
-    // To-dos off (T-39): no link, search result or remembered view opens it. Before the settings
-    // load it opens, and SessionView leaves it once they say To-dos is off.
-    const config = useConfigStore.getState().config;
-    if (config && !isTodosEnabled(config)) return;
+    // To-dos is removed: no link, search result or remembered view opens it.
+    if (!isTodosEnabled(useConfigStore.getState().config)) return;
     const state = get();
     const todosReturn = state.activeView === 'todos'
       ? state.todosReturn

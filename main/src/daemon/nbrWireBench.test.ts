@@ -190,6 +190,21 @@ function buildRealisticProjects(projectCount: number, panesPerProject: number) {
 
 function buildRealisticOrchestrationSessions(count: number) {
   const iso = '2026-12-09T18:00:00.000Z';
+  // Distinct prose near the preview's 160 characters, so gzip can't fold the Sessions together.
+  const messages = [
+    'QA passed on both machines. Before I merge #2012 I need three decisions from you: the empty state, the drop target and whether pasted folders count as files at ',
+    'Merging the approvals stack bottom-up; #2016 is green on CI result. Next is #2018, which still waits for one review thread about how Undo behaves after a restar',
+    'Round 1 is ready: three directions side by side, with my pick pinned first. Contrast holds at 4.5:1 in light and dark, and every label fits on the smallest phon',
+    'Dry run copied 41 of 44 tables. Three column types need a mapping from you: interval, numeric arrays and the old enum that billing writes but nobody ever reads.',
+    'Gemini CLI starts with the farm profile now; testing resume after a restart. One odd thing: it drops its model choice when the worktree path contains a space.',
+    "Drafted the weekly update and moved three to-dos to Done. Friday's customer call clashes with the release window, so I proposed Monday morning to both of them.",
+    'Plan attached. The build starts once you pick a picker style. Keyboard works in all four options, but only the second keeps your place when the list reorders.',
+    'The flaky relay test was a real bug: a reconnect could replay the last chunk twice. Fixed with a sequence check, and 400 runs in a loop came back without failur',
+    'Startup is 310 ms faster after deferring the skill scan. Memory is flat. I left the icon cache alone because the gain was under 5 ms and it made hover look wors',
+    'Nothing new since your last visit: both workers are idle, the preview is still up, and the security review found no issues beyond the two notes you already acce',
+    'I can reproduce the Windows crash now. It needs a junction inside node_modules and a trailing dot in the folder name; the patch resolves the path before compari',
+    'Docs are rewritten around what people ask first: install, pair a phone, start an agent. Old anchors redirect, and the search index went from 900 to 340 entries.',
+  ];
   return {
     sessions: Array.from({ length: count }, (_, idx) => ({
       id: `orch-session-${idx}`,
@@ -201,6 +216,7 @@ function buildRealisticOrchestrationSessions(count: number) {
       createdAt: iso,
       updatedAt: iso,
       paneIds: [`pane-${idx % 8}-0`, `pane-${idx % 8}-1`],
+      latestMessage: { text: messages[idx % messages.length], at: iso },
     })),
   };
 }
@@ -246,12 +262,13 @@ function resolveRemotePwaEntryPaths(distRoot: string): string[] {
 // PWA's files. #1999 brought pane switch down from 32,922 and active streaming
 // from 6,436. Session load and pane switch are the same every run; active
 // streaming moves by about 2% with how gzip flushes land (3,655 to 3,720 over
-// 16 runs), so its baseline is the largest seen.
+// 16 runs), so its baseline is the largest seen. Session load was 7,263 before each
+// Session carried its latest message.
 const WIRE_BASELINE_BYTES = {
-  sessionLoad: 7_263,
+  sessionLoad: 8_427,
   paneSwitch: 23_347,
   activeStreaming: 3_720,
-  total: 34_330,
+  total: 35_494,
 };
 // A bucket may grow this far past its baseline before the test fails: room for
 // a few new fields, not for undoing #1999 (pane switch +41%, streaming +73%)
@@ -323,6 +340,7 @@ describe('NBR Wire-Byte Benchmark (locked loopback TCP measurement)', () => {
     interface BenchTerminalRecord {
       panelId: string;
       sessionId: string;
+      pty: { cols: number; rows: number };
       isVisible: boolean;
       isAlternateScreen: boolean;
       scrollbackBuffer: string;
@@ -349,6 +367,7 @@ describe('NBR Wire-Byte Benchmark (locked loopback TCP measurement)', () => {
       terminalStore.set(panelId, {
         panelId,
         sessionId: `pane-0-${i}`,
+        pty: { cols: 120, rows: 40 },
         isVisible: true,
         isAlternateScreen: isAlt,
         scrollbackBuffer: bufs.scrollback,

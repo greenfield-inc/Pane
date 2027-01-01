@@ -5,7 +5,7 @@ export const HOLD_MAX_MS = 1_000;
 
 /**
  * Terminal output waiting to be drawn. In view, it is drawn on the next frame and the page acks
- * what it drew (`drawn`). While covered (Home over the Pane, a sheet, another screen), it is held
+ * what it drew (`drawn`). While covered (a sheet, another screen), it is held
  * and drawn at most once a second, but each chunk is acked to the host as it arrives: the host
  * pauses a PTY whose viewers fall 100k behind (main/src/ptyHost/flowControl.ts), and a covered
  * Pane must never slow its agent. The page's later acks for that held output are not sent again.

@@ -12,6 +12,10 @@ const SETTLE_MS = 900;
 export interface ApprovalDeckStore {
   /** The stepped-to approval, or null when the route already names the one on screen. */
   getShown(): string | null;
+  /** A step played on the UI thread that React hasn't been told of yet (ApprovalDeck holds it back while the motion plays); null once shown. */
+  getPending(): string | null;
+  /** Records that step at once without re-rendering, so a list that changes meanwhile keeps its approval. */
+  pend(id: string): void;
   show(id: string): void;
   /** The route now names `routeId`: stop overriding it if that is the approval shown. */
   caughtUp(routeId: string): void;
@@ -22,6 +26,7 @@ export interface ApprovalDeckStore {
 
 export function createApprovalDeckStore(onSettle: (id: string) => void): ApprovalDeckStore {
   let shown: string | null = null;
+  let pending: string | null = null;
   /** What the route names: a settle back onto it moves nothing and lets go (a peek and return). */
   let route: string | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -32,7 +37,12 @@ export function createApprovalDeckStore(onSettle: (id: string) => void): Approva
   };
   return {
     getShown: () => shown,
+    getPending: () => pending,
+    pend(id) {
+      if (!disposed) pending = id;
+    },
     show(id) {
+      if (pending === id) pending = null;
       if (disposed || shown === id) return;
       shown = id;
       notify();
@@ -61,9 +71,15 @@ export function createApprovalDeckStore(onSettle: (id: string) => void): Approva
       if (timer) clearTimeout(timer);
       timer = null;
       shown = null;
+      pending = null;
       listeners.clear();
     },
   };
+}
+
+/** The step React hasn't been told of yet, read again on every render (`pend` doesn't re-render). */
+export function usePendingApproval(store: ApprovalDeckStore): string | null {
+  return useSyncExternalStore(store.subscribe, store.getPending);
 }
 
 /** The approval on screen: the stepped-to one, else the route's. */

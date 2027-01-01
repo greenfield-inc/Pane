@@ -440,6 +440,21 @@ describe('hotkeyStore keyboard shortcut preference', () => {
     expect(action).toHaveBeenCalledOnce();
   });
 
+  it('leaves Cmd/Ctrl+Up and Down to a text field that holds text, and switches Panes from an empty one', () => {
+    const action = vi.fn();
+    useConfigStore.setState({ config: {} });
+    useHotkeyStore.getState().register({ id: 'cycle-sidebar-session-prev', label: 'Previous Pane', category: 'navigation', action });
+    const preventDefault = vi.fn();
+    const upIn = (field: { tagName: string; type?: string; value: string }) => press(keyboardEvent({ key: 'ArrowUp', code: 'ArrowUp', ctrlKey: true }, { ...textarea, ...field }, preventDefault));
+    upIn({ tagName: 'TEXTAREA', value: 'A long message' });
+    expect(action).not.toHaveBeenCalled();
+    expect(preventDefault).not.toHaveBeenCalled();
+    upIn({ tagName: 'TEXTAREA', value: '' });
+    expect(action).toHaveBeenCalledOnce();
+    upIn({ tagName: 'INPUT', type: 'checkbox', value: 'on' });
+    expect(action).toHaveBeenCalledTimes(2);
+  });
+
   it('lets F6 reach Pane from a text field but keeps plain arrows in it', () => {
     const action = vi.fn();
     useConfigStore.setState({ config: {} });
@@ -458,5 +473,60 @@ describe('hotkeyStore keyboard shortcut preference', () => {
     expect(isBoundChordForEvent(keyboardEvent({ key: 'b', code: 'KeyB', ctrlKey: true }, div, vi.fn()))).toBe(false);
     press(keyboardEvent({ key: 'b', code: 'KeyB', metaKey: true }, div, vi.fn()));
     expect(action).toHaveBeenCalledOnce();
+  });
+});
+
+describe('registering a command again', () => {
+  const run = vi.fn();
+  const definition = { id: 'switch-session-1' as const, label: 'Switch to pane 1', category: 'session' as const, action: run };
+  let keydown: ((event: HotkeyTestEvent) => void) | undefined;
+  beforeEach(() => {
+    run.mockReset();
+    vi.stubGlobal('window', {
+      addEventListener: (type: string, listener: (event: HotkeyTestEvent) => void, capture?: boolean) => {
+        if (type === 'keydown' && !capture) keydown = listener;
+      },
+      removeEventListener: vi.fn(),
+    });
+    platform.mac = false;
+    useConfigStore.setState({ config: {} });
+    useHotkeyStore.getState().register(definition);
+  });
+  afterEach(() => {
+    useHotkeyStore.getState().unregister(definition.id);
+    useConfigStore.setState({ config: null });
+    vi.unstubAllGlobals();
+  });
+
+  it('changes nothing for views of keys when only the label is new, and the list shows the new label', () => {
+    const keys = vi.fn();
+    const before = useHotkeyStore.getState();
+    const unsubscribe = useHotkeyStore.subscribe((state, previous) => { if (state.hotkeys !== previous.hotkeys) keys(); });
+    before.register({ ...definition, label: 'Switch to checkout-fix' });
+    unsubscribe();
+    expect(keys).not.toHaveBeenCalled();
+    expect(useHotkeyStore.getState().labelRevision).toBe(before.labelRevision + 1);
+    const listed = useHotkeyStore.getState().getAll().find(item => item.id === definition.id);
+    expect(listed?.label).toBe('Switch to checkout-fix');
+    expect(listed?.keys).toBe(before.hotkeys.get(definition.id)?.keys);
+    expect(listed?.keys).toBeTruthy();
+  });
+
+  it('runs the action registered last', () => {
+    const later = vi.fn();
+    useHotkeyStore.getState().register({ ...definition, label: 'New', action: later });
+    const target = { tagName: 'BODY', isContentEditable: false, closest: () => null };
+    const chord = useHotkeyStore.getState().hotkeys.get(definition.id)?.keys ?? '';
+    keydown?.(keyboardEvent({
+      key: '1', code: 'Digit1', ctrlKey: chord.includes('mod'), altKey: chord.includes('alt'), shiftKey: chord.includes('shift'),
+    }, target, () => {}));
+    expect(later).toHaveBeenCalledOnce();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('gives a new map when the command moves to another category', () => {
+    const before = useHotkeyStore.getState().hotkeys;
+    useHotkeyStore.getState().register({ ...definition, category: 'navigation' });
+    expect(useHotkeyStore.getState().hotkeys).not.toBe(before);
   });
 });

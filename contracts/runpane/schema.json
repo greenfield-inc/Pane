@@ -150,7 +150,8 @@
                 "kinds": {
                   "type": "array",
                   "items": {
-                    "type": "string"
+                    "type": "string",
+                    "not": { "const": "agent.progress" }
                   }
                 },
                 "readySettle": {
@@ -201,7 +202,8 @@
                 "kinds": {
                   "type": "array",
                   "items": {
-                    "type": "string"
+                    "type": "string",
+                    "not": { "const": "agent.progress" }
                   }
                 }
               },
@@ -622,6 +624,9 @@
             }
           }
         },
+        "naming": {
+          "$ref": "#/$defs/agentNaming"
+        },
         "ask": {
           "description": "One read-only headless turn for runpane ask: the executable, these args, the model flag, then the prompt as the last argument. An agent without it is not offered by ask.",
           "type": "object",
@@ -655,6 +660,13 @@
               ]
             }
           }
+        },
+        "compact": {
+          "description": "The agent has a /compact that summarizes the conversation, which a Session's trigger can send first. message: it takes words after it that say what to keep; plain: it takes none. Absent when it has no /compact.",
+          "enum": [
+            "message",
+            "plain"
+          ]
         },
         "tempDirs": {
           "description": "Folders that hold the CLI's per-session temp files, named after each session's working directory. {tmp} is /tmp on macOS and Linux and the OS temp folder on Windows; {uid} is the user id. Machine health attributes these folders to Panes and offers to clear those of finished work.",
@@ -708,6 +720,10 @@
               "description": "The environment variable that adds config for one launch, whose `pane` MCP server reads the tab's own Pane endpoint from {env:PANE_MCP_URL} and {env:PANE_MCP_TOKEN}. Terminal tabs Pane starts then reach Pane's tools over its loopback HTTP endpoint.",
               "type": "string",
               "pattern": "^[A-Z][A-Z0-9_]*$"
+            },
+            "editableDirectoryFlag": {
+              "type": "string",
+              "description": "Repeatable flag granting access to one editable project folder."
             },
             "paneMcpConfigFlag": {
               "description": "The flag that takes an MCP config file for one launch (written as <flag>=<file>), whose `pane` server replaces the user-level one. Terminal tabs Pane starts then reach Pane's tools over its loopback HTTP endpoint.",
@@ -852,7 +868,8 @@
           }
         },
         "onboarding": {
-          "description": "Offered on the first-run screen.",
+          "description": "Offer this agent on the first-run screen on supported platforms.",
+          "default": true,
           "type": "boolean"
         },
         "onboardingPanelId": {
@@ -863,6 +880,19 @@
         "chat": {
           "$ref": "#/$defs/agentChat"
         }
+      }
+    },
+    "agentNaming": {
+      "description": "One headless turn that names a new worktree from its prompt, on stdin. The model flag comes from models.flag; if the model is unavailable, the turn runs again on the CLI's default.",
+      "type": "object",
+      "required": ["model", "args", "output"],
+      "additionalProperties": false,
+      "properties": {
+        "model": { "description": "A small model. Prefer an alias that follows the newest one.", "type": "string" },
+        "args": { "description": "Flags that run one turn headless with no tools or writes.", "type": "array", "items": { "type": "string" } },
+        "output": { "description": "result-json: JSON on stdout with the reply in result. last-message-file: the reply is written to the file named after --output-last-message.", "enum": ["result-json", "last-message-file"] },
+        "settings": { "description": "Settings written to a file and passed with the flag.", "type": "object", "required": ["flag", "value"], "additionalProperties": false, "properties": { "flag": { "type": "string" }, "value": { "type": "object" } } },
+        "mcpList": { "description": "Args that list MCP servers as JSON, so each enabled one can be turned off.", "type": "array", "items": { "type": "string" } }
       }
     },
     "agentChat": {
@@ -923,6 +953,16 @@
             "minLength": 1
           }
         },
+        "askMode": {
+          "description": "The session mode that sends permission requests to the person and the adapter variable that selects it at launch.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "env"],
+          "properties": {
+            "mode": { "type": "string", "minLength": 1 },
+            "env": { "type": "string", "minLength": 1 }
+          }
+        },
         "fullAccess": {
           "description": "How the agent acts without asking: a session mode, or the terminal fullAccessArgs passed to the chat CLI. Absent: Pane answers each request with allow once.",
           "type": "object",
@@ -963,6 +1003,11 @@
         },
         "profileModel": {
           "description": "The model of Pane's plain Agent Farm profile for this agent (pane/<agent>), which a Session started without a profile runs. Only agents Agent Farm runs (claude, codex) have one.",
+          "type": "string",
+          "minLength": 1
+        },
+        "provider": {
+          "description": "The company whose service reads this agent's conversations. A Session's switch on another computer names it before handing the agent a transcript (T-220).",
           "type": "string",
           "minLength": 1
         },
@@ -1041,6 +1086,7 @@
         "devices free",
         "browser",
         "browser open",
+        "browser signed-in",
         "browser tabs",
         "browser close",
         "browser snapshot",
@@ -1136,14 +1182,6 @@
         "notify",
         "inbox",
         "inbox ack",
-        "autopilot",
-        "autopilot status",
-        "autopilot waiting",
-        "autopilot stack",
-        "autopilot stack push",
-        "autopilot answer",
-        "autopilot close",
-        "autopilot rewrite",
         "sessions",
         "sessions list",
         "sessions create",
@@ -1163,17 +1201,12 @@
         "lock acquire",
         "lock release",
         "lock list",
+        "machines",
+        "machines save",
+        "machines forget",
         "machine",
         "machine health",
         "machine cleanup",
-        "loops",
-        "loops list",
-        "loops create",
-        "loops update",
-        "loops run",
-        "loops pause",
-        "loops resume",
-        "loops delete",
         "todos",
         "todos create",
         "todos update",
@@ -1191,7 +1224,21 @@
         "todos start",
         "todos stop",
         "todos snooze",
-        "todos wake"
+        "todos wake",
+        "sessions snooze",
+        "sessions wake",
+        "sessions send-later",
+        "sessions add-trigger",
+        "sessions remove-trigger",
+        "groups",
+        "groups list",
+        "groups show",
+        "groups create",
+        "groups edit",
+        "groups delete",
+        "groups move",
+        "groups add",
+        "groups remove"
       ],
       "properties": {
         "default": {
@@ -1288,6 +1335,9 @@
           "$ref": "#/$defs/helpLines"
         },
         "browser open": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "browser signed-in": {
           "$ref": "#/$defs/helpLines"
         },
         "browser tabs": {
@@ -1572,30 +1622,6 @@
         "inbox ack": {
           "$ref": "#/$defs/helpLines"
         },
-        "autopilot": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot status": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot waiting": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot stack": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot stack push": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot answer": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot close": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot rewrite": {
-          "$ref": "#/$defs/helpLines"
-        },
         "sessions": {
           "$ref": "#/$defs/helpLines"
         },
@@ -1641,6 +1667,15 @@
         "lock list": {
           "$ref": "#/$defs/helpLines"
         },
+        "machines": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "machines save": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "machines forget": {
+          "$ref": "#/$defs/helpLines"
+        },
         "machine": {
           "$ref": "#/$defs/helpLines"
         },
@@ -1648,30 +1683,6 @@
           "$ref": "#/$defs/helpLines"
         },
         "machine cleanup": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops list": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops create": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops update": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops run": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops pause": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops resume": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops delete": {
           "$ref": "#/$defs/helpLines"
         },
         "todos": {
@@ -1747,6 +1758,48 @@
           "$ref": "#/$defs/helpLines"
         },
         "pr list": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions snooze": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions wake": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions send-later": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions add-trigger": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions remove-trigger": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups list": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups show": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups create": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups edit": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups delete": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups move": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups add": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups remove": {
           "$ref": "#/$defs/helpLines"
         }
       },

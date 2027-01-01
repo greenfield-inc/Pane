@@ -204,7 +204,7 @@ describe('creating a worktree Pane on a remote-tracking base', () => {
 });
 
 describe('the reserve worktree pool', () => {
-  it('discards a reserve made before the remote moved', async () => {
+  it('brings a reserve made before the remote moved to the remote tip', async () => {
     const fixture = remoteFixture();
     await worktreePoolManager.createReserve(fixture.project, 'origin/main', undefined, fixture.resolver, fixture.runner);
     expect(worktreePoolManager.hasReserve(fixture.project, 'origin/main')).toBe(true);
@@ -216,7 +216,7 @@ describe('the reserve worktree pool', () => {
     );
 
     expect(git(result.worktreePath, 'rev-parse', 'HEAD')).toBe(tipB);
-    expect(claimedFromReserve(fixture.project, 'moved')).toBe(false);
+    expect(claimedFromReserve(fixture.project, 'moved')).toBe(true);
   }, gitSteps(67));
 
   it('hands out a reserve that is still on the remote tip', async () => {
@@ -280,5 +280,5 @@ describe('the reserve worktree pool', () => {
     }
     await worktreePoolManager.idle();
     expect(worktreePoolManager.hasReserve(fixture.project, 'origin/main')).toBe(true);
-  });
+  }, gitSteps(60));
 });

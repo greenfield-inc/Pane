@@ -19,7 +19,7 @@ const repo = path.join(root, 'project');
 for (const directory of [home, data, repo]) fs.mkdirSync(directory, { recursive: true });
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/TOKEN|SECRET|API_KEY|PASSWORD|ELECTRON_RUN_AS_NODE/i.test(key)));
 Object.assign(env, {
-  AGENT_FARM_ARTIFACT_BUNDLE: bundle, NODE_ENV: 'production', PANE_DIR: data,
+  AGENT_FARM_ARTIFACT_BUNDLE: bundle, NODE_ENV: 'production', PANE_DIR: data, PANE_TEST_NO_ACTIVATE: '1',
   HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, '.codex'),
   CLAUDE_CONFIG_DIR: path.join(home, '.claude'), CURSOR_CONFIG_DIR: path.join(home, '.cursor'),
   APPDATA: path.join(home, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
@@ -205,6 +205,13 @@ async function addCanvasText(text, x, y) {
   assert.deepEqual(drafts, [], 'Successful saves clear renderer recovery drafts before quit');
   await stop();
   await launch();
+  // First-run setup can leave the Onboarding Session interrupted. Continue without starting its agent.
+  const resume = page.getByRole('dialog', { name: 'Resume Previous Panes', exact: true });
+  await page.addLocatorHandler(resume, async () => {
+    await expect(resume.getByRole('checkbox', { name: /Session: Onboarding/ })).toBeChecked();
+    await shot('04b-resume-onboarding');
+    await resume.getByRole('button', { name: 'Skip', exact: true }).click();
+  });
   await page.getByText('notes-qa', { exact: true }).click();
   await selectScope('Global Notes');
   await choose('Native checkout');

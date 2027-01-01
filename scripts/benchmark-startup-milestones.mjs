@@ -221,7 +221,7 @@ async function runOnce(appDir) {
     }
   }
   const runDir = args.fresh ? freshCopy(appDir) : appDir;
-  const env = { ...process.env, NODE_ENV: 'production', PANE_DIR: paneDir, NODE_OPTIONS: `--require ${probe}` };
+  const env = { ...process.env, NODE_ENV: 'production', PANE_DIR: paneDir, PANE_TEST_NO_ACTIVATE: '1', NODE_OPTIONS: `--require ${probe}` };
   if (args.home) env.HOME = args.home;
   // A log file, not a pipe: Pane writing to a pipe that closed hangs on quit, and the next launch then offers to resume.
   const logPath = path.join(paneDir, 'bench-startup.log');

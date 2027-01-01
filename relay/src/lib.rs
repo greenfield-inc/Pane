@@ -37,6 +37,7 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_HELLO: usize = 32 * 1024;
 const BLOCKLIST_POLL: Duration = Duration::from_secs(5);
+const USAGE_LOG_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// A running relay.
 pub struct Relay {
@@ -339,13 +340,29 @@ async fn log_usage(state: &State, usage_log: &usage::UsageLog, reason: &str) {
 
 async fn hourly_usage(state: Arc<State>, usage_log: Arc<usage::UsageLog>) {
     // A deploy kills the container without a shutdown line; this one marks the restart.
-    log_usage(&state, &usage_log, "start").await;
+    tokio::select! {
+        _ = state.shutdown.cancelled() => return,
+        r = tokio::time::timeout(USAGE_LOG_TIMEOUT, log_usage(&state, &usage_log, "start")) => {
+            if r.is_err() {
+                tracing::warn!("relay usage start log timed out");
+            }
+        }
+    }
     let period = Duration::from_secs(state.cfg.usage_period_secs.max(1));
     let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
     loop {
         tokio::select! {
             _ = state.shutdown.cancelled() => return,
-            _ = tick.tick() => log_usage(&state, &usage_log, "hourly").await,
+            _ = tick.tick() => {
+                tokio::select! {
+                    _ = state.shutdown.cancelled() => return,
+                    r = tokio::time::timeout(USAGE_LOG_TIMEOUT, log_usage(&state, &usage_log, "hourly")) => {
+                        if r.is_err() {
+                            tracing::warn!("relay usage hourly log timed out");
+                        }
+                    }
+                }
+            }
         }
     }
 }

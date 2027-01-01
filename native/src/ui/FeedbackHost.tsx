@@ -13,9 +13,9 @@ import { SHEET_MAX_WIDTH } from './Sheet';
 import { Text } from './Text';
 
 /** A failed action, as a toast with the failure buzz: what failed and why. */
-export function toastFailure(what: string, error?: unknown): void {
+export function toastFailure(what: string, error?: unknown, duration?: number): void {
   failureHaptic();
-  showToast({ message: failureMessage(what, error), tone: 'danger' });
+  showToast({ message: failureMessage(what, error), tone: 'danger', duration });
 }
 
 /** A toast's widest, so it stays a readable line on a tablet or an unfolded phone. */

@@ -32,6 +32,8 @@ export interface StoredRelayProfile extends RemoteRelayProfile {
 export type RelayConnectionProfile = RemotePaneConnectionProfile & { relay: StoredRelayProfile };
 
 const COMPUTER_ID = /^[a-z0-9-]{1,63}$/u;
+/** A relay address accepts a hostname and an optional port. */
+const RELAY_DOMAIN = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*(?::\d{1,5})?$/u;
 // https://<domain>/pair#… (any https host: dev domains vary; the scheme may be left off) or pane://pair#… from the landing's "Open in Pane app".
 const PAIRING_LINK = /^(?:(?:https:\/\/)?([^/?#]+)\/pair\/?|pane:\/\/pair\/?)(?:\?[^#]*)?#(.+)$/u;
 // A link pasted from a chat or a wrapped line can carry line breaks, spaces or zero-width characters; a link holds none.
@@ -48,7 +50,7 @@ export function parseRelayPairingLink(text: string): RelayPairingLink | null {
   const secret = fragment.get('s') ?? '';
   const computerId = (fragment.get('c') ?? '').toLowerCase();
   const domain = (match[1] ?? fragment.get('d') ?? DEFAULT_RELAY_DOMAIN).toLowerCase();
-  if (!secret || !COMPUTER_ID.test(computerId)) return null;
+  if (!secret || !COMPUTER_ID.test(computerId) || !RELAY_DOMAIN.test(domain)) return null;
   const name = (fragment.get('n') ?? '').trim().slice(0, 60) || 'your computer';
   return { secret, computerId, name, domain };
 }
@@ -128,14 +130,21 @@ function pairingFailure(code: string, name: string): RelayPairingError {
 const RELAY_PAIRING_TIMEOUT_MS = 10_000;
 
 /** A pairing request's answer: its status and JSON body, read within RELAY_PAIRING_TIMEOUT_MS or thrown. */
-export async function fetchWithin(fetch: RemoteFetch, url: string, init: Parameters<RemoteFetch>[1]): Promise<{ ok: boolean; status: number; body: unknown }> {
+export async function fetchWithin(fetch: RemoteFetch, url: string, init?: Parameters<RemoteFetch>[1]): Promise<{ ok: boolean; status: number; body: unknown }> {
   const abort = new AbortController();
+  const outer = init?.signal;
+  const onOuterAbort = () => abort.abort();
+  if (outer) {
+    if (outer.aborted) abort.abort();
+    else outer.addEventListener('abort', onOuterAbort, { once: true });
+  }
   const timer = setTimeout(() => abort.abort(), RELAY_PAIRING_TIMEOUT_MS);
   try {
     const response = await fetch(url, { ...init, signal: abort.signal });
     return { ok: response.ok, status: response.status, body: await response.json() };
   } finally {
     clearTimeout(timer);
+    outer?.removeEventListener('abort', onOuterAbort);
   }
 }
 
@@ -225,6 +234,7 @@ export function withNewProfiles<T extends RemotePaneConnectionProfile>(saved: re
   for (const profile of added) {
     const at = profiles.findIndex(known => known.id === profile.id || known.baseUrl === profile.baseUrl);
     if (at < 0) profiles.push(profile);
+    else if (profile.isPersonal === false) profiles[at] = { ...profiles[at], isPersonal: false };
     else if (tokenAccess(profiles[at]?.token ?? '') === 'read' && (tokenAccess(profile.token) !== 'read' || profiles[at]?.relay?.sharedBy === profile.relay?.sharedBy)) profiles[at] = profile;
   }
   return profiles;
@@ -309,13 +319,18 @@ const statusSchema = boundary.object({
   since: boundary.nullable(boundary.string),
 });
 
-/** When the relay says the computer told it it went to sleep, that time; otherwise null. */
-export async function relayAsleepSince(fetch: RemoteFetch, profile: RelayConnectionProfile): Promise<string | null> {
+/** Whether the relay last heard from the computer, heard it go to sleep, or lost it, and since when; null when the relay can't say. */
+export async function relayStatus(fetch: RemoteFetch, profile: RelayConnectionProfile, signal?: AbortSignal): Promise<{ state: 'online' | 'asleep' | 'offline'; since: string | null } | null> {
   try {
-    const response = await fetch(`https://${profile.relay.domain}/v1/status/${profile.relay.computerId}`, { cache: 'no-store' });
-    const status = decodeOptionalBoundary(await response.json(), statusSchema);
-    return status?.state === 'asleep' ? status.since : null;
+    const response = await fetchWithin(fetch, `https://${profile.relay.domain}/v1/status/${profile.relay.computerId}`, { cache: 'no-store', signal });
+    return decodeOptionalBoundary(response.body, statusSchema) ?? null;
   } catch {
     return null;
   }
+}
+
+/** When the relay says the computer told it it went to sleep, that time; otherwise null. */
+export async function relayAsleepSince(fetch: RemoteFetch, profile: RelayConnectionProfile, signal?: AbortSignal): Promise<string | null> {
+  const status = await relayStatus(fetch, profile, signal);
+  return status?.state === 'asleep' ? status.since : null;
 }

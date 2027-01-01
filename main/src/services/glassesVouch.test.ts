@@ -102,7 +102,7 @@ async function setup(options: {
 
 /** What the phone does: mint a secret on the computer as the owner, then the glasses trade it. */
 async function pairFromPhone(target: Computer, phoneId = PHONE) {
-  const { secret } = target.host.glasses.createPairingSecret(GLASSES, phoneId);
+  const { secret } = target.host.glasses.createPairingSecret(GLASSES, phoneId, { by: 'owner' });
   const paired = await target.host.glasses.pair(secret);
   if (!paired) throw new Error('pairing failed');
   return paired;

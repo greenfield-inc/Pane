@@ -10,8 +10,6 @@ manage panes, read and send input to panels, manage sessions, and follow events
 with `runpane watch`. See the
 [runpane CLI contract](https://github.com/greenfield-inc/Pane/blob/main/docs/RUNPANE_CLI_CONTRACT.md) for every command.
 
-`runpane panes adopt` is not in the Python CLI yet; use the npm package for it.
-
 ## Quick Start
 
 Run the guided setup:
@@ -92,6 +90,13 @@ continues to select the requested release. A managed CLI update stays pinned
 when an older Pane starts again. Global npm and supported pip environments are
 updated through their owning package manager; changing the bundled shim does
 not count as updating either package.
+
+When Pane already is the latest release (or newer), `runpane update` leaves it
+running and updates only an older `runpane` that pip or Pane itself installed.
+Update an older npm one with `runpane doctor --fix`. An update restarts Pane, so
+while agents work or wait for an answer it says how many, changes nothing and
+exits 1. Ask the person, then add `--yes`. A pinned `--version` installs that
+release even when Pane already runs it, and asks the same way.
 
 Run `runpane update --dry-run --json` to inspect the machine, executable, CLI
 owner, and supervisor capability. App updates require a running host supporting
@@ -242,6 +247,13 @@ not enable cadence for a numeric generation/epoch cursor.
 Override `--kinds` for PR events. Its `--timeout-ms` is a
 total deadline (exit 124); under follow it bounds each daemon request.
 
+During a long step, run `runpane report --state working --summary "Testing 9 of 21"`.
+The tab and Session board show the latest line (up to 2,000 characters).
+Read `progress` in `agents status`, `panels list` or `sessions overview`.
+Only watches that list `agent.progress` in `--kinds` receive these updates.
+The worker still owes a result. Progress creates no approval or inbox item
+and clears when the worker reports a result or the tab stops.
+
 REPORT remains the completion signal: workers use `runpane report --state
 ready|blocked|failed|done --summary-file <path>`, adding a PR/head and a question
 when blocked. READY alone is activity evidence. Read the full report with
@@ -278,8 +290,7 @@ orchestrator relays a worker's question into its card with `runpane notify
 When the person types a reply on an approval, `runpane notify` returns
 `{reply, picks?, id, next}` (or, with no open call, Pane types a `reply:` line
 into the asking tab), and Pane records the reply as the answer. When it asks a
-question instead, `runpane notify --took <id|Q-n> question [--status <text>]`
-reopens the approval and shows that you are getting more context. Then
+question instead, find out, then
 `runpane notify --update <id|Q-n> --asked <text> --what-changed <text>` with
 any changed `--title`, `--context`, `--choices` (a reworded choice adds
 `"was"`, its old label), `--questions` or `--links` saves a new version and
@@ -295,18 +306,6 @@ A question asked from a Pane tab stays open if the call waiting on it ends
 first (killed, timed out, the agent restarted): Pane types the answer into the
 tab as `answer: Q-n → <answer> (by you)`. To withdraw a card you no longer
 need, run `runpane notify --close <id|Q-n>`; it prints `{closed: true, id}`.
-
-Autopilot (experimental) reads `runpane autopilot status|waiting|stack` and adds
-to its stack with `runpane autopilot stack push (--item <id>|--file <path>|--url
-<url>|--session <id|name>) [--tab <path-or-url>]... [--next]`. It acts on waiting
-items with `runpane autopilot answer <id> (--choice <label>|--approve|--deny|--text
-<text>) --because <why>`, `runpane autopilot close <id> --reason <why>` and
-`runpane autopilot rewrite <id> --ui <options|approve|ask> --title <text> ...`,
-recorded "by Autopilot"; permission prompts stay the person's. It waits with
-`runpane watch --as autopilot --kinds
-item.created,item.answered,session.created,session.archived,orchestrator.turn_ended
---until-event --json`; like `agent.report.missing`, these kinds reach only
-watchers that list them.
 
 To dispatch and get the result in one call, add `--wait`. It blocks on that
 panel and prints one line of JSON when the worker reports (exit 0), ends
@@ -416,8 +415,8 @@ failures outside `install` and `update` emit nothing. A failure loop sends each 
 failures an hour.
 Distinct `install_id` counts on `runpane_wrapper_*` events measure installs that
 report failures or download activity, not all CLI users. Telemetry is disabled in
-CI, when local analytics is explicitly opted out, or with `DO_NOT_TRACK=1` or
-`RUNPANE_TELEMETRY_DISABLED=1`.
+CI, when local analytics is explicitly opted out, or with `DO_NOT_TRACK` set to
+anything but `0` or `false`, or `RUNPANE_TELEMETRY_DISABLED=1`.
 
 ## Maintenance Notes
 

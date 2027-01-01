@@ -12,7 +12,7 @@ Object.assign(window, {
     invoke: async (channel: string, request: IpcRequest) => {
       calls.push({ channel, request });
       log.textContent = JSON.stringify(calls.filter(call => call.channel !== 'git:file-status'));
-      if (channel === 'file:read') return { success: true, content: html };
+      if (channel === 'file:read') return { success: true, content: html, savesSafely: true };
       if (channel === 'file:write') return { success: true };
       if (channel === 'git:file-status') return { success: true, data: { status: 'clean' } };
       if (channel === 'panels:open-html-file') return { success: true, data: { id: 'browser-1', sessionId: 'test-session', type: 'browser', title: 'page.html', state: { isActive: true, customState: {} }, metadata: {} } };

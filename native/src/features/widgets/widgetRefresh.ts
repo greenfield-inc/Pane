@@ -34,7 +34,7 @@ export interface WidgetRefreshDeps<Profile extends WidgetProfile> {
   /** One file per computer. */
   files: SavedStateFiles;
   onPhone?: Readonly<Record<string, Readonly<Record<string, number>>>>;
-  /** The computer New last created on: the hold menu's New Pane creates there. */
+  /** The computer New last created on: the hold menu's New Session creates there. */
   lastNew?: string | null;
   now(): number;
   clock(at: number): string;

@@ -8,7 +8,10 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { useActiveHost, useHostsStore } from '@/auth/hostsStore';
 import { DaemonProvider, queryClient } from '@/daemon';
+import { RemoteScreenLayer } from '@/features/remoteScreen/RemoteScreenLayer';
+import { ReplyUploadsProvider } from '@/features/approvals/ReplyUploads';
 import { ReplyVoiceProvider } from '@/features/approvals/ReplyVoice';
+import { FloatingRecording } from '@/features/approvals/FloatingRecording';
 import { AndroidChrome } from '@/features/app/AndroidChrome';
 import { ReopenLastScreen } from '@/features/app/ReopenLastScreen';
 import { CheatSheet } from '@/features/controller/CheatSheet';
@@ -16,6 +19,7 @@ import { ControllerInput } from '@/features/controller/ControllerInput';
 import { FocusRing, hideRingOnTouch } from '@/features/controller/FocusRing';
 import { AfterLaunch } from '@/features/launch/AfterLaunch';
 import { LaunchCover } from '@/features/launch/LaunchCover';
+import { useDuo } from '@/features/duo/duoStore';
 import { LaunchReplay } from '@/features/launch/LaunchReplay';
 import { useLaunchDark } from '@/features/launch/launchStore';
 import { EdgeBack } from '@/features/layout/EdgeBack';
@@ -33,6 +37,7 @@ import { HoldMenuRouter } from '@/features/widgets/HoldMenuRouter';
 import { WidgetSnapshotSync } from '@/features/widgets/widgetSync';
 import { useTheme } from '@/theme';
 import { ActionMenuHost, ToastHost, useGlass } from '@/ui';
+import { tapOutsideDismisses } from '@/ui/tapOutside';
 import { ColumnActive } from '@/features/controller/focusContext';
 
 void SplashScreen.preventAutoHideAsync();
@@ -82,7 +87,7 @@ export default function RootLayout() {
   };
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }} onStartShouldSetResponderCapture={hideRingOnTouch}>
+    <GestureHandlerRootView style={{ flex: 1 }} onStartShouldSetResponderCapture={hideRingOnTouch} {...tapOutsideDismisses}>
       {/* Light icons over the launch's dark (the cover, Launch D) in any theme; then the theme's own
           base decides, not the system's: Folio stays light with the phone in dark. */}
       <StatusBar style={launchDark || theme.scheme === 'dark' ? 'light' : 'dark'} />
@@ -94,11 +99,15 @@ export default function RootLayout() {
             {activeHost ? (
               <>
                 <DaemonProvider key={activeHost.id} profile={activeHost}>
-                  {/* Above the screens, so leaving an approval keeps the words being dictated to it. */}
+                  {/* Above the screens, so leaving an approval keeps the words being dictated and the files being copied to it. */}
                   <ReplyVoiceProvider>
-                    <WideFrame>
-                      <RootStack signedIn />
-                    </WideFrame>
+                    <ReplyUploadsProvider>
+                      <WideFrame>
+                        <RootStack signedIn />
+                      </WideFrame>
+                      <FloatingRecording />
+                      <RemoteScreenLayer />
+                    </ReplyUploadsProvider>
                   </ReplyVoiceProvider>
                   <TerminalPrewarm />
                   <NotifyAlertCleanup />
@@ -128,7 +137,7 @@ export default function RootLayout() {
             <ActionMenuHost />
             <ShareIntake signedIn={!!activeHost} />
             <AndroidChrome />
-            {/* Home's logo replays Launch D over everything, toasts and menus included. */}
+            {/* The machine menu's logo replays Launch D over everything, toasts and menus included. */}
             <LaunchReplay />
           </ThemeProvider>
         </QueryClientProvider>
@@ -150,6 +159,8 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
   const sheet = { presentation: 'formSheet', sheetGrabberVisible: true, sheetCornerRadius: theme.radius.hero, headerShown: false, contentStyle: { backgroundColor: glass.style.backgroundColor } } as const;
   // Beside the docked Home, a screen that replaces another fades the old one out while the new one slides in (ScreenMotion).
   const wide = useWideLayout(state => state.wide);
+  // On the unfolded Duo a Session takes the last one's place at once.
+  const duo = useDuo(state => state.active);
   return (
     // Swipe back from anywhere on the screen, not only the left edge.
     <Stack screenOptions={{ fullScreenGestureEnabled: true, headerBackButtonDisplayMode: 'minimal', headerBackVisible, ...(wide ? { animation: 'fade' } : null) }} screenLayout={({ children, route }) => <OnScreen routeKey={route.key} name={route.name}>{children}</OnScreen>}>
@@ -157,7 +168,7 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
         <Stack.Screen name="connect" options={{ headerShown: false }} />
       </Stack.Protected>
       <Stack.Protected guard={signedIn}>
-        {/* The pane list is home, like the PWA's pane drawer; it draws its own header. */}
+        {/* The Sessions list is home; it draws its own header. */}
         <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Screen name="settings" options={{ title: 'Settings', headerLargeTitle: true, ...grouped }} />
         <Stack.Screen name="settings/theme" options={{ title: 'Theme', ...grouped }} />
@@ -179,28 +190,25 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
           options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
         />
         <Stack.Screen
-          name="pane/[paneId]/notify"
-          options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
-        />
-        <Stack.Screen
-          name="notify/[notifyId]"
-          options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
-        />
-        <Stack.Screen
           name="pane/[paneId]/new-panel"
           options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
         />
-        <Stack.Screen name="session/[sessionId]" options={{ headerShown: false }} />
+        <Stack.Screen name="session/[sessionId]" options={{ headerShown: false, ...(duo ? { animation: 'none' } : null) }} />
         {/* An approval as the first tab of its Session's tabs; draws its own bar. */}
         <Stack.Screen name="approval/[notifyId]" options={{ headerShown: false }} />
-        {/* Autopilot: its chat, an approval full screen, and a document full screen; each draws its own bar. */}
-        <Stack.Screen name="autopilot/index" options={{ headerShown: false }} />
-        <Stack.Screen name="autopilot/item/[notifyId]" options={{ headerShown: false }} />
-        <Stack.Screen name="autopilot/doc" options={{ headerShown: false }} />
+        {/* A Session's or an approval's files, full screen and dark. A sideways drag moves between files, so only the left edge swipes back. */}
+        <Stack.Screen name="viewer" options={{ headerShown: false, fullScreenGestureEnabled: false }} />
+        {/* New, full screen; draws its own bar. It rises like a sheet and closes the same way. */}
+        <Stack.Screen name="new" options={{ headerShown: false, animation: wide ? 'fade' : 'slide_from_bottom' }} />
+        {/* Home's machine menu: which machines it lists, and the way to everything that isn't a Session. */}
         <Stack.Screen
-          name="new"
-          options={{ ...sheet, sheetAllowedDetents: [0.8, 1] }}
+          name="menu"
+          options={{ ...sheet, sheetAllowedDetents: [0.7, 1] }}
         />
+        {/* A Session Group's page, from its tile or its name on Home. */}
+        <Stack.Screen name="group/[groupId]" options={{ title: '', headerBackTitle: 'Sessions', headerBackButtonDisplayMode: 'default', headerShadowVisible: false, headerStyle: { backgroundColor: theme.colors.background } }} />
+        {/* What waits on you, from Home's Approvals button; draws its own bar. */}
+        <Stack.Screen name="approvals" options={{ headerShown: false }} />
         <Stack.Screen
           name="sort-approvals"
           options={{ ...sheet, sheetAllowedDetents: 'fitToContents' }}
@@ -210,14 +218,20 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
           name="recent"
           options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }}
         />
+        {/* Hold › Snooze until… on a Session row: type when it comes back. */}
+        <Stack.Screen
+          name="snooze"
+          options={{ ...sheet, sheetAllowedDetents: [0.75, 1] }}
+        />
         {/* What another app shared into Pane: pick the Pane or Session it goes to. */}
         <Stack.Screen
           name="share"
           options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }}
         />
-        {/* Home's Stale and Done today. */}
-        <Stack.Screen name="history" options={{ title: 'History', headerLargeTitle: true, headerBackTitle: 'Home', headerBackButtonDisplayMode: 'default' }} />
-        {/* Home's Sessions, Repositories and Archived, from the All panes tile. Rows leave the left edge to swipe-back. */}
+        {/* Stale and Done today, from Approvals and Home's machine menu. */}
+        <Stack.Screen name="history" options={{ title: 'History', headerLargeTitle: true }} />
+        {/* Panes and repositories, from Home's machine menu, and its Sessions, Repositories and Archived. Rows leave the left edge to swipe-back. */}
+        <Stack.Screen name="panes/index" options={{ title: 'Panes and repositories', ...grouped }} />
         <Stack.Screen name="panes/[section]" options={{ title: '' }} />
         <Stack.Screen name="hosts/new" options={{ title: 'Add a computer', ...grouped }} />
         <Stack.Screen name="hosts/add" options={{ presentation: 'modal', title: 'Add with a code' }} />
@@ -225,8 +239,8 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
       </Stack.Protected>
       <Stack.Screen name="scan" options={{ presentation: 'fullScreenModal', headerShown: false }} />
       <Stack.Screen name="pair" options={{ presentation: 'modal', title: 'Connect to host' }} />
-      {/* Notification taps and pane links; works signed in or out. */}
-      <Stack.Screen name="open" options={{ presentation: 'transparentModal', animation: 'fade', headerShown: false }} />
+      {/* Notification taps, pane links and another computer's rows; works signed in or out. No animation: iOS would dim Home and hold the next screen back until it ended. */}
+      <Stack.Screen name="open" options={{ presentation: 'transparentModal', animation: 'none', headerShown: false }} />
     </Stack>
   );
 }

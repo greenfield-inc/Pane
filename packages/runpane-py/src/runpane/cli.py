@@ -7,18 +7,9 @@ import os
 import re
 import socket
 import sys
-from typing import Callable, Dict, List, Optional, Set, Tuple, TypeVar
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple, TypeVar
 
 from .agent_context import run_agent_context
-from .autopilot import (
-    run_autopilot_answer,
-    run_autopilot_close,
-    run_autopilot_rewrite,
-    run_autopilot_stack,
-    run_autopilot_stack_push,
-    run_autopilot_status,
-    run_autopilot_waiting,
-)
 from .daemon_actions import contract_command, run_daemon_action, run_links_create
 from .doctor import run_doctor
 from .download import download_artifact
@@ -39,14 +30,10 @@ from .pane_intro import pane_intro, render_pane_intro
 from .local_control import (
     has_cadence_value_flag,
     run_agents_doctor,
+    run_agents_status,
     run_lock_acquire,
     run_lock_list,
     run_lock_release,
-    run_loops_delete,
-    run_loops_list,
-    run_loops_run,
-    run_loops_save,
-    run_loops_set_enabled,
     run_panels_create,
     run_panels_input,
     run_panels_last_message,
@@ -96,11 +83,12 @@ from .local_control import (
     run_pr_watch_command,
     run_workspace_state,
 )
-from .machine import run_machine_cleanup, run_machine_health
+from .machine import run_machine_cleanup, run_machine_health, run_saved_machine
 from .notify import RunpaneError, run_notify
 from .todos_feature import is_todo_command, todos_disabled_error, todos_on, without_todo_lines
 from .pairing_link import run_link
 from .todos import run_todos
+from .session_groups import run_groups, run_session_timer
 from .messages import run_messages
 from .run import EXIT_NOT_RUN, run_command_in_tab
 from .secrets import (
@@ -137,13 +125,13 @@ COMMAND_GROUP_HELP_TOPICS = {"panes", "panels", "workspace"}
 COMMAND_GROUP_HELP_TOPICS.add("sessions")
 COMMAND_GROUP_HELP_TOPICS.add("lock")
 COMMAND_GROUP_HELP_TOPICS.add("machine")
-COMMAND_GROUP_HELP_TOPICS.add("loops")
+COMMAND_GROUP_HELP_TOPICS.add("machines")
 COMMAND_GROUP_HELP_TOPICS.add("todos")
 COMMAND_GROUP_HELP_TOPICS.add("messages")
 COMMAND_GROUP_HELP_TOPICS.add("secrets")
-COMMAND_GROUP_HELP_TOPICS.add("autopilot")
 COMMAND_GROUP_HELP_TOPICS.add("devices")
 COMMAND_GROUP_HELP_TOPICS.add("browser")
+COMMAND_GROUP_HELP_TOPICS.add("groups")
 LOCK_DURATION_PATTERN = re.compile(r"^(\d+)(ms|s|m|h)?$")
 LOCK_DURATION_UNIT_MS = {"ms": 1, "s": 1_000, "m": 60_000, "h": 3_600_000}
 MAX_LOCK_DURATION_MS = 86_400_000
@@ -166,13 +154,14 @@ INLINE_VALUE_FLAGS = {
     "--command",
 }
 DEFAULTS = RUNPANE_CONTRACT["defaults"]
-REPORT_STATES = ["ready", "blocked", "failed", "done"]
+REPORT_STATES = ["working", "ready", "blocked", "failed", "done"]
 NOTIFY_VALUE_FLAGS = {
     "--ui": "notify_ui",
     "--context": "notify_context",
     "--headline": "notify_headline",
     "--subhead": "notify_subhead",
     "--act-in": "report_act_in",
+    "--keep": "report_keep",
     "--choices": "notify_choices",
     "--detail": "notify_detail",
     "--detail-label": "notify_detail_label",
@@ -180,7 +169,6 @@ NOTIFY_VALUE_FLAGS = {
     "--action": "notify_action",
     "--links": "notify_links",
     "--relays": "notify_relays",
-    "--about-session": "notify_about_session",
     "--questions": "notify_questions",
     "--status": "notify_status",
     "--update": "notify_update",
@@ -188,8 +176,6 @@ NOTIFY_VALUE_FLAGS = {
     "--what-changed": "notify_what_changed",
     "--close": "notify_close",
 }
-# Autopilot's commands that take a waiting item's id as their first word.
-AUTOPILOT_ITEM_COMMANDS = {"autopilot answer", "autopilot close", "autopilot rewrite"}
 # Flags one command owns; on any other they are refused rather than ignored.
 # Flags only some commands own; on any other they are refused rather than ignored.
 FLAG_OWNERS = {
@@ -198,7 +184,6 @@ FLAG_OWNERS = {
     "--new-conversation": ("sessions switch-profile",),
     "--expect-revision": ("sessions switch-profile",),
     "--relays": ("notify",),
-    "--about-session": ("notify",),
     "--questions": ("notify", "report", "todos ask", "todos comment"),
     "--took": ("notify",),
     "--took-as": ("notify",),
@@ -208,11 +193,7 @@ FLAG_OWNERS = {
     "--asked": ("notify",),
     "--what-changed": ("notify",),
     "--decision": ("inbox ack",),
-    "--choice": ("autopilot answer",),
-    "--approve": ("autopilot answer",),
-    "--deny": ("autopilot answer",),
-    "--because": ("autopilot answer",),
-    "--reason": ("secrets request", "secrets lease", "autopilot close", "todos drop"),
+    "--reason": ("secrets request", "secrets lease", "todos drop"),
     "--id": ("secrets lease end",),
     "--site": ("secrets set",),
     "--kind": ("machine cleanup", "todos attach"),
@@ -224,17 +205,44 @@ FLAG_OWNERS = {
     "--no-start": ("todos create",),
     "--escalate": ("todos comment",),
     "--await-reply": ("panels submit",),
-    "--for-person": ("panels submit",),
     "--no-attachments": ("todos review",),
     "--person-said": ("todos done",),
-    "--until": ("todos snooze",),
+    "--until": ("todos snooze", "sessions snooze"),
+    "--at": ("sessions send-later", "sessions add-trigger"),
+    "--why": ("sessions send-later", "sessions add-trigger"),
+    "--compact": ("sessions add-trigger",),
+    "--compact-message": ("sessions add-trigger",),
+    "--trigger": ("sessions remove-trigger",),
+    "--description": ("groups create", "groups edit"),
+    "--icon": ("groups create", "groups edit"),
+    "--color": ("groups create", "groups edit"),
+    "--instructions-file": ("groups create", "groups edit"),
+    "--before": ("groups move",),
+    "--position": ("groups move",),
+    "--instructions": ("groups show",),
     "--remind-me": ("todos snooze",),
     "--todo": ("notify", "report", "agents start"),
+    "--keep": ("report",),
     "--conversation": ("panels conversation",),
     "--hook": ("panels conversation",),
     "--web": ("links create",),
 }
+# Commands that can rehearse. Any other refuses --dry-run: ignored, it would let the real thing run.
+DRY_RUN_COMMANDS = {
+    "install", "update", "repos add", "repos update", "panes create", "panes adopt", "panes archive",
+    "panes pin", "panes unpin", "panes rename", "panels close", "machine cleanup",
+    # The npm CLI runs this one, and Python says so.
+    "handoff",
+}
+# Commands that pick their computer with --machine. Any other refuses it: ignored, it would let the command run on this one.
+MACHINE_COMMANDS = {"handoff", "ask", "models"}
 HEAD_PATTERN = re.compile(r"[0-9a-fA-F]{7,40}")
+# sessions add-trigger's (and send-later's) and groups' value options, and where each is kept.
+GROUP_VALUE_FLAGS = {
+    "--at": "at", "--why": "why", "--description": "description", "--icon": "icon", "--color": "color",
+    "--instructions-file": "instructionsFile", "--before": "before", "--position": "position",
+    "--compact-message": "compactMessage", "--trigger": "trigger",
+}
 
 
 @dataclass
@@ -298,6 +306,7 @@ class ParsedArgs:
     worktree_folder: Optional[str] = None
     open_ide_command: Optional[str] = None
     system_prompt: Optional[str] = None
+    extra_directories: Optional[str] = None
     clear: Optional[List[str]] = None
     # `--env`, repeatable: VAR=NAME for secrets exec, a JSON array of variables for repos update.
     env_args: Optional[List[str]] = None
@@ -396,17 +405,6 @@ class ParsedArgs:
     pairing_link: Optional[str] = None
     # inbox ack --decision: the D-n to record on each item.
     inbox_decision: Optional[str] = None
-    # autopilot stack push: --item, the repeatable --tab <path-or-url>, and --next.
-    # --item is also the <id> of autopilot answer, close and rewrite.
-    item: Optional[str] = None
-    # autopilot answer: exactly one way of answering, checked when it runs.
-    answer_choice: Optional[str] = None
-    answer_approve: bool = False
-    answer_deny: bool = False
-    # autopilot answer --because, autopilot close --reason: why, recorded on the item.
-    because: Optional[str] = None
-    stack_tabs: List[str] = field(default_factory=list)
-    stack_next: bool = False
     lock_ttl_ms: Optional[int] = None
     lock_wait_ms: Optional[int] = None
     note: Optional[str] = None
@@ -418,6 +416,8 @@ class ParsedArgs:
     notify_subhead: Optional[str] = None
     # `report --state blocked --act-in <panel-id>`: the tab the person must act in.
     report_act_in: Optional[str] = None
+    # `report --state done --keep <reason>`: why what the tab still runs stays up.
+    report_keep: Optional[str] = None
     notify_choices: Optional[str] = None
     notify_detail: Optional[str] = None
     notify_detail_label: Optional[str] = None
@@ -427,7 +427,6 @@ class ParsedArgs:
     # `notify --check`: check the card and print it as Pane would post it, posting nothing.
     notify_check: Optional[bool] = None
     notify_relays: Optional[str] = None
-    notify_about_session: Optional[str] = None
     notify_questions: Optional[str] = None
     # `notify --took <id|Q-n> answer|question`: the approval, and the word after it (or `--took-as`).
     notify_took: Optional[str] = None
@@ -444,7 +443,6 @@ class ParsedArgs:
     # `runpane reply` and `runpane messages <verb>`: the message id, then reply's text.
     message_args: List[str] = field(default_factory=list)
     await_reply: bool = False
-    for_person: bool = False
     # todos create|update --done-when, repeatable; a JSON array of lines also works (the MCP tool's input).
     done_when: Optional[List[str]] = None
     todo_parent: Optional[str] = None
@@ -458,15 +456,18 @@ class ParsedArgs:
     person_said: Optional[str] = None
     # todos snooze --until <time>, as typed; the CLI reads it in its own zone.
     snooze_until: Optional[str] = None
+    # runpane groups <verb>: the words after the verb (the group, then Sessions).
+    group_args: List[str] = field(default_factory=list)
+    machine_args: List[str] = field(default_factory=list)
+    # sessions add-trigger's (and send-later's) and groups' own options, as typed.
+    group_flags: Dict[str, Any] = field(default_factory=dict)
     # todos snooze --remind-me: a reminder card for the person instead of waking the agents.
     remind_me: bool = False
     # todos list --status <status>.
     todo_status: Optional[str] = None
     # notify, report and agents start --todo <T-n>: the to-do it belongs to.
     todo: Optional[str] = None
-    loop_id: Optional[str] = None
     cron: Optional[str] = None
-    paused: bool = False
     help_topic: Optional[str] = None
     remote_setup_args: List[str] = field(default_factory=list)
 
@@ -566,8 +567,8 @@ def dispatch_parsed_command(parsed: ParsedArgs, telemetry_context: WrapperTeleme
     handler = COMMAND_HANDLERS.get(parsed.command)
     if handler is None:
         raise ValueError(f"Unsupported command: {parsed.command}")
-    # To-dos off (T-39): `todos ...` refuses here.
-    if not todos_on(parsed.pane_dir):
+    # To-dos is removed: `todos ...` refuses here.
+    if not todos_on():
         if is_todo_command(parsed.command):
             raise todos_disabled_error()
         # An older prompt's `--todo` still lets the report, card or agent through, unlinked.
@@ -721,6 +722,15 @@ def invalid_agent_error(value: str) -> ValueError:
     return ValueError(f"Invalid --agent {value}. Expected one of: {', '.join(sorted(AGENTS))}. With --chat, --agent takes any agent the host can run.")
 
 
+
+def loops_removed_error() -> RunpaneError:
+    """Loops became Session triggers (Pane moved each loop to a Session): `runpane loops ...` says where they went."""
+    return RunpaneError(
+        "ERR_RUNPANE_LOOPS_REMOVED",
+        "Loops are now Session triggers: Pane moved each loop to a Session when it updated. Nothing was changed.",
+        'Add a repeating trigger with `runpane sessions add-trigger --session <id|name> --name <name> --cron "<expr>" --message <text>`; `runpane sessions get --session <id|name>` shows a Session\'s triggers.',
+    )
+
 def parse_args(argv: List[str]) -> ParsedArgs:
     args = list(argv)
     leading_pane_dir_args = take_leading_pane_dir(args)
@@ -731,14 +741,28 @@ def parse_args(argv: List[str]) -> ParsedArgs:
         return ParsedArgs(command="version")
     if first == "help":
         args.pop(0)
+        if args and args[0] == "autopilot":
+            raise autopilot_removed_error()
         return ParsedArgs(command="help", help_topic=" ".join(args) or None)
+
+    if first == "loops":
+        raise loops_removed_error()
 
     group_help_topic = match_command_group_help(args)
     if group_help_topic:
         return ParsedArgs(command="help", help_topic=group_help_topic)
 
+    if first == "autopilot":
+        raise autopilot_removed_error()
     matched = match_command(args)
     if not matched:
+        group = [command["name"] for command in RUNPANE_CONTRACT["commands"] if command["name"].startswith(f"{first} ")]
+        if group:
+            # After `workspace <computer>`, the word that follows is the wrong one.
+            words = args[2:3] if first == "workspace" and args[2:3] and not args[2].startswith("-") else args[1:2]
+            problem = f"Unknown {first} command: {words[0]}" if words and not words[0].startswith("-") else f"runpane {first} needs a command."
+            commands = help_text(first, todos_on()) if first in RUNPANE_CONTRACT["help"]["pip"] else "\n".join(["Commands:", *(f"  runpane {name}" for name in group)])
+            raise ValueError(f"{problem}\n\n{commands}")
         raise ValueError(f"Unknown command: {first}\n\n{help_text(None, todos_on())}")
 
     command, tokens = matched
@@ -756,13 +780,15 @@ def parse_args(argv: List[str]) -> ParsedArgs:
         parsed.pairing_link = args.pop(0)
     if parsed.command.startswith("todos "):
         parsed.todo_args = take_todo_words(args)
+    if parsed.command.startswith("machines "):
+        parsed.machine_args = take_todo_words(args)
+    if parsed.command.startswith("groups "):
+        parsed.group_args = take_todo_words(args)
     if parsed.command == "reply" or parsed.command.startswith("messages "):
         parsed.message_args = take_todo_words(args)
     if parsed.command == "inbox ack":
         while args and not args[0].startswith("-"):
             parsed.inbox_ids.append(args.pop(0))
-    if parsed.command in AUTOPILOT_ITEM_COMMANDS and args and not args[0].startswith("-"):
-        parsed.item = args.pop(0)
     if parsed.command == "install" and args and not args[0].startswith("-"):
         target = args.pop(0)
         if target not in TARGETS:
@@ -813,8 +839,6 @@ def parse_args(argv: List[str]) -> ParsedArgs:
         raise ValueError("runpane inbox ack needs the item ids to clear, or --all --session <id|name>.")
     if parsed.command == "inbox ack" and parsed.all and parsed.inbox_ids:
         raise ValueError("runpane inbox ack accepts either item ids or --all, not both.")
-    if parsed.command == "autopilot stack push":
-        validate_stack_push_args(parsed)
     return parsed
 
 
@@ -875,12 +899,6 @@ def take_exec_command(args: List[str], command_name: str) -> Optional[List[str]]
     command = args[start:]
     del args[start:]
     return command
-
-
-def validate_stack_push_args(parsed: ParsedArgs) -> None:
-    given = [value for value in (parsed.item, parsed.file, parsed.url, parsed.session_id) if value is not None]
-    if len(given) != 1:
-        raise ValueError("runpane autopilot stack push needs exactly one of --item <id>, --file <path>, --url <url>, or --session <id|name>.")
 
 
 # The commands whose `--wait` is a switch: wait for the worker's report or, on `run`, for the command to end.
@@ -956,6 +974,8 @@ def validate_report_args(parsed: ParsedArgs) -> None:
         raise ValueError(f"runpane report requires --state <{'|'.join(REPORT_STATES)}>.")
     if parsed.summary is not None and parsed.summary_file is not None:
         raise ValueError("runpane report accepts either --summary or --summary-file, not both.")
+    if parsed.report_state == "working" and not (parsed.summary or "").strip() and not parsed.summary_file:
+        raise ValueError('runpane report --state working requires --summary "<progress line>".')
     if parsed.report_state == "blocked" and not (parsed.question or "").strip():
         raise ValueError('runpane report --state blocked requires --question "<what you need answered>".')
     if parsed.report_state != "blocked" and (parsed.notify_choices is not None or parsed.notify_questions is not None):
@@ -964,6 +984,17 @@ def validate_report_args(parsed: ParsedArgs) -> None:
         raise ValueError("runpane report takes --headline and --subhead only with --state blocked: they are the small text of its question card.")
     if parsed.report_state != "blocked" and parsed.report_act_in is not None:
         raise ValueError("runpane report takes --act-in only with --state blocked: it is the tab the person must act in to answer its question.")
+    if parsed.report_state != "done" and parsed.report_keep is not None:
+        raise ValueError("runpane report takes --keep only with --state done: it is why what this tab still runs stays up after its work.")
+
+
+def autopilot_removed_error() -> RunpaneError:
+    """`runpane autopilot ...`: Autopilot was removed from Pane; its commands say so instead of "Unknown command"."""
+    return RunpaneError(
+        "ERR_AUTOPILOT_REMOVED",
+        "Autopilot was removed from Pane, so runpane autopilot no longer exists. Nothing was run.",
+        "Answer approvals in Pane's Approvals, or ask a Session's orchestrator.",
+    )
 
 
 def validate_conversation_args(parsed: ParsedArgs) -> None:
@@ -1085,7 +1116,28 @@ def parse_flags(raw_args: List[str], parsed: ParsedArgs) -> None:
             parsed.help_topic = parsed.command
             parsed.command = "help"
         elif arg == "--dry-run":
+            if parsed.command != "help" and parsed.command not in DRY_RUN_COMMANDS:
+                raise RunpaneError(
+                    "ERR_RUNPANE_NO_DRY_RUN",
+                    f"runpane {parsed.command} has no dry run, so it does not take --dry-run. Nothing was changed.",
+                    f"Read `runpane help {parsed.command}`, and run it without --dry-run only when you mean to do it.",
+                )
             parsed.dry_run = True
+        elif arg.startswith("--dry-run="):
+            # Setup on a new host passes on flags it doesn't know, so a misread one would let the real thing run.
+            raise ValueError("--dry-run takes no value: write it on its own. Nothing was changed.")
+        elif arg == "--machine" and parsed.command not in MACHINE_COMMANDS:
+            own_form = parsed.command in {"workspace read", "workspace write", "workspace exec"}
+            form = parsed.command[len("workspace "):] if own_form else parsed.command
+            through_exec = "" if own_form else (
+                " A command that runs only on its own computer goes through exec: "
+                f"runpane workspace <machine> exec -- runpane {parsed.command}."
+            )
+            raise RunpaneError(
+                "ERR_RUNPANE_INVALID_ARGUMENT",
+                f"runpane {parsed.command} does not take --machine. Nothing was changed.",
+                f"To use another computer, name it after workspace: runpane workspace <machine> {form}.{through_exec}",
+            )
         elif arg in {"--yes", "-y"}:
             parsed.yes = True
         elif arg == "--verbose":
@@ -1099,16 +1151,6 @@ def parse_flags(raw_args: List[str], parsed: ParsedArgs) -> None:
             # Offline commands accept --pane-dir and ignore it, so one --pane-dir works for every command.
             index += 1
             parsed.pane_dir = read_value(args, index, arg, literal_values)
-        elif parsed.command == "autopilot stack push" and (arg == "--tab" or arg.startswith("--tab=")):
-            # `--tab` places a new panel elsewhere; on `autopilot stack push` it takes a file or URL.
-            if arg == "--tab":
-                index += 1
-                value = read_value(args, index, arg, literal_values)
-            else:
-                value = arg[len("--tab="):]
-            if not value.strip():
-                raise ValueError("--tab requires a value.")
-            parsed.stack_tabs.append(value)
         elif is_local_command and arg == "--wait" and parsed.command in WAIT_FOR_RESULT_COMMANDS:
             # `lock acquire --wait <ms>` takes a value; on these commands `--wait` is a switch.
             parsed.wait_for_result = True
@@ -1160,7 +1202,7 @@ def parse_flags(raw_args: List[str], parsed: ParsedArgs) -> None:
                 index += 1
                 parsed.remote_setup_args.append(args[index])
         else:
-            raise ValueError(f"Unknown option for {parsed.command}: {arg}")
+            raise ValueError(f"Unknown option for {parsed.command}: {arg.partition('=')[0]}")
         index += 1
 
 
@@ -1290,8 +1332,8 @@ def parse_local_boolean_flag(parsed: ParsedArgs, flag: str) -> None:
     if flag == "--all":
         parsed.all = True
         return
-    if flag == "--paused":
-        parsed.paused = True
+    if flag == "--compact":
+        parsed.group_flags["compact"] = True
         return
     if flag == "--no-start":
         parsed.no_start = True
@@ -1302,22 +1344,11 @@ def parse_local_boolean_flag(parsed: ParsedArgs, flag: str) -> None:
     if flag == "--await-reply":
         parsed.await_reply = True
         return
-    if flag == "--for-person":
-        parsed.for_person = True
-        return
     if flag == "--remind-me":
         parsed.remind_me = True
         return
-    if flag == "--next":
-        if parsed.command != "autopilot stack push":
-            raise ValueError("--next is only valid with runpane autopilot stack push.")
-        parsed.stack_next = True
-        return
-    if flag == "--approve":
-        parsed.answer_approve = True
-        return
-    if flag == "--deny":
-        parsed.answer_deny = True
+    if flag == "--instructions":
+        parsed.group_flags["instructions"] = True
         return
     raise ValueError(f"Unknown option for {parsed.command}: {flag}")
 
@@ -1368,6 +1399,9 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
         return
     if flag == "--until":
         parsed.snooze_until = value
+        return
+    if flag in GROUP_VALUE_FLAGS:
+        parsed.group_flags[GROUP_VALUE_FLAGS[flag]] = value
         return
     if flag == "--status" and parsed.command == "todos list":
         parsed.todo_status = value
@@ -1432,7 +1466,9 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
     if flag == "--agent-farm":
         parsed.agent_farm = value
         return
-    if flag == "--mode":
+    if flag in ("--mode", "--permission-mode"):
+        if parsed.chat_mode is not None:
+            raise ValueError("Choose one permission mode with --mode or --permission-mode.")
         parsed.chat_mode = value
         return
     if flag == "--model":
@@ -1479,6 +1515,9 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
         return
     if flag == "--open-ide-command":
         parsed.open_ide_command = value
+        return
+    if flag == "--extra-directories":
+        parsed.extra_directories = value
         return
     if flag == "--system-prompt":
         parsed.system_prompt = value
@@ -1707,9 +1746,6 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
     if flag == "--note":
         parsed.note = value
         return
-    if flag == "--loop":
-        parsed.loop_id = value
-        return
     if flag == "--took-as":
         set_notify_took_as(parsed, value)
         return
@@ -1719,17 +1755,8 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
     if flag == "--cron":
         parsed.cron = value
         return
-    if flag == "--item":
-        parsed.item = value
-        return
     if flag == "--decision":
         parsed.inbox_decision = value
-        return
-    if flag == "--choice":
-        parsed.answer_choice = value
-        return
-    if flag == "--because":
-        parsed.because = value
         return
     raise ValueError(f"Unknown option for {parsed.command}: {flag}")
 
@@ -1770,7 +1797,7 @@ def append_remote_arg(parsed: ParsedArgs, flag: str, value: Optional[str] = None
     raise ValueError(f'{flag} is only valid with "runpane install daemon".')
 
 
-REPO_SETTING_FLAGS = {"--build-script", "--run-script", "--archive-script", "--worktree-folder", "--open-ide-command", "--system-prompt"}
+REPO_SETTING_FLAGS = {"--build-script", "--run-script", "--archive-script", "--worktree-folder", "--open-ide-command", "--system-prompt", "--extra-directories"}
 
 
 def set_notify_took_as(parsed: ParsedArgs, value: str) -> None:
@@ -1791,7 +1818,7 @@ def read_value(args: List[str], index: int, flag: str, literal_values: Set[int])
     if clearable and index < len(args) and args[index] == "":
         return ""
     bare_flag = index < len(args) and re.fullmatch(r"--[a-z][a-z-]*", args[index]) is not None
-    free_text = (clearable and not bare_flag) or flag in {"--text", "--prompt", "--initial-input", "--title", "--name", "--name-contains", "--because", "--reason", "--choice", "--asked", "--what-changed", "--done-when", "--no-attachments", "--person-said"}
+    free_text = (clearable and not bare_flag) or flag in {"--text", "--prompt", "--initial-input", "--title", "--name", "--name-contains", "--reason", "--asked", "--what-changed", "--done-when", "--no-attachments", "--person-said"}
     if index >= len(args) or not args[index] or (not free_text and args[index].startswith("-") and args[index] != "-"):
         raise ValueError(f"{flag} requires a value.")
     return args[index]
@@ -1990,6 +2017,12 @@ def help_text(topic: Optional[str], todos: bool = True) -> str:
         raise todos_disabled_error()
     help_topics = RUNPANE_CONTRACT["help"]["pip"]
     lines = [*help_topics.get(topic or "default", help_topics["default"]), *help_notes(topic)]
+    if topic in ("report", "reply"):
+        lines.extend([
+            "",
+            "If your runpane report answers a pending message from your orchestrator, reply with one line.",
+            'Use its message id, for example `runpane reply M-12 "Done; see my report."`',
+        ])
     return "\n".join(lines if todos else without_todo_lines(lines))
 
 
@@ -2008,14 +2041,14 @@ def print_help(parsed: ParsedArgs) -> int:
         reconfigure(encoding="utf-8")
     if not parsed.help_topic:
         print(render_pane_intro(pane_intro(resolve_pane_directory(parsed.pane_dir))) + "\n")
-    print(help_text(parsed.help_topic, todos_on(parsed.pane_dir)))
+    print(help_text(parsed.help_topic, todos_on()))
     if not parsed.help_topic or parsed.help_topic == "workspace":
         print("\n".join(["", *read_workspace_summary(parsed.pane_dir)["lines"]]))
     return 0
 
 
 def run_unsupported_contract(parsed: ParsedArgs, context: WrapperTelemetryContext) -> int:
-    print(help_text(parsed.command, todos_on(parsed.pane_dir)), file=sys.stderr)
+    print(help_text(parsed.command, todos_on()), file=sys.stderr)
     return 2
 
 COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]] = {
@@ -2054,15 +2087,10 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "lock acquire": lambda parsed, context: run_lock_acquire(parsed),
     "lock release": lambda parsed, context: run_lock_release(parsed),
     "lock list": lambda parsed, context: run_lock_list(parsed),
+    "machines save": lambda parsed, context: run_saved_machine(parsed),
+    "machines forget": lambda parsed, context: run_saved_machine(parsed),
     "machine health": lambda parsed, context: run_machine_health(parsed),
     "machine cleanup": lambda parsed, context: run_machine_cleanup(parsed),
-    "loops list": lambda parsed, context: run_loops_list(parsed),
-    "loops create": lambda parsed, context: run_loops_save(parsed),
-    "loops update": lambda parsed, context: run_loops_save(parsed),
-    "loops run": lambda parsed, context: run_loops_run(parsed),
-    "loops pause": lambda parsed, context: run_loops_set_enabled(parsed, False),
-    "loops resume": lambda parsed, context: run_loops_set_enabled(parsed, True),
-    "loops delete": lambda parsed, context: run_loops_delete(parsed),
     "todos create": lambda parsed, context: run_todos(parsed),
     "todos update": lambda parsed, context: run_todos(parsed),
     "todos attach": lambda parsed, context: run_todos(parsed),
@@ -2079,6 +2107,19 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "todos start": lambda parsed, context: run_todos(parsed),
     "todos stop": lambda parsed, context: run_todos(parsed),
     "todos snooze": lambda parsed, context: run_todos(parsed),
+    "sessions snooze": lambda parsed, context: run_session_timer(parsed),
+    "sessions wake": lambda parsed, context: run_session_timer(parsed),
+    "sessions send-later": lambda parsed, context: run_session_timer(parsed),
+    "sessions add-trigger": lambda parsed, context: run_session_timer(parsed),
+    "sessions remove-trigger": lambda parsed, context: run_session_timer(parsed),
+    "groups list": lambda parsed, context: run_groups(parsed),
+    "groups show": lambda parsed, context: run_groups(parsed),
+    "groups create": lambda parsed, context: run_groups(parsed),
+    "groups edit": lambda parsed, context: run_groups(parsed),
+    "groups delete": lambda parsed, context: run_groups(parsed),
+    "groups move": lambda parsed, context: run_groups(parsed),
+    "groups add": lambda parsed, context: run_groups(parsed),
+    "groups remove": lambda parsed, context: run_groups(parsed),
     "todos wake": lambda parsed, context: run_todos(parsed),
     "panes list": lambda parsed, context: run_panes_list(parsed),
     "panes cost": lambda parsed, context: run_panes_cost(parsed),
@@ -2105,6 +2146,7 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "devices usage": lambda parsed, context: run_unsupported_contract(parsed, context),
     "devices free": lambda parsed, context: run_unsupported_contract(parsed, context),
     "browser open": lambda parsed, context: run_unsupported_contract(parsed, context),
+    "browser signed-in": lambda parsed, context: run_unsupported_contract(parsed, context),
     "browser tabs": lambda parsed, context: run_unsupported_contract(parsed, context),
     "browser close": lambda parsed, context: run_unsupported_contract(parsed, context),
     "browser snapshot": lambda parsed, context: run_unsupported_contract(parsed, context),
@@ -2154,13 +2196,6 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "notify": lambda parsed, context: run_notify(parsed),
     "inbox": lambda parsed, context: run_inbox(parsed),
     "inbox ack": lambda parsed, context: run_inbox_ack(parsed),
-    "autopilot status": lambda parsed, context: run_autopilot_status(parsed),
-    "autopilot waiting": lambda parsed, context: run_autopilot_waiting(parsed),
-    "autopilot stack": lambda parsed, context: run_autopilot_stack(parsed),
-    "autopilot stack push": lambda parsed, context: run_autopilot_stack_push(parsed),
-    "autopilot answer": lambda parsed, context: run_autopilot_answer(parsed),
-    "autopilot close": lambda parsed, context: run_autopilot_close(parsed),
-    "autopilot rewrite": lambda parsed, context: run_autopilot_rewrite(parsed),
     "agents doctor": lambda parsed, context: run_agents_doctor(parsed),
     "panes adopt": lambda parsed, context: run_panes_adopt(parsed),
     "help": lambda parsed, context: print_help(parsed),
@@ -2189,7 +2224,7 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "docs search": lambda parsed, context: run_unsupported_contract(parsed, context),
     "docs read": lambda parsed, context: run_unsupported_contract(parsed, context),
     "agents start": lambda parsed, context: run_unsupported_contract(parsed, context),
-    "agents status": lambda parsed, context: run_unsupported_contract(parsed, context),
+    "agents status": lambda parsed, context: run_agents_status(parsed),
     "agents send": lambda parsed, context: run_unsupported_contract(parsed, context),
 }
 _contract_commands = {command["name"] for command in RUNPANE_CONTRACT["commands"]}

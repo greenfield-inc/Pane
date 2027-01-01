@@ -10,17 +10,19 @@ import { agentLabel } from '../../../../shared/agents';
 /** What the bridge needs from Notify (NotifyQueue), as #1215's Claude prompt bridge uses it. */
 export interface ChatPromptQueue {
   ask(request: { id: string; question: NotifyQuestion; source: NotifySource }, signal: AbortSignal): Promise<NotifyResult>;
-  settle(id: string, summary: string): void;
+  settle(id: string, summary: string, by?: 'you' | 'pane'): void;
 }
 
 export interface ChatTabNotifyOptions {
-  queue: ChatPromptQueue;
+  queue: ChatPromptQueue & { withdraw(id: string, reason: string): void };
   /** Who asked, as Notify names it; undefined when the tab or its Pane is gone. */
   source(panelId: string): NotifySource | undefined;
   /** Settings → AI agents → Answer prompts from Pane. */
   enabled(): boolean;
   answerPermission(panelId: string, requestId: string, optionId: string): void;
   answerQuestion(panelId: string, questionId: string, answer: ChatTabAnswer): void;
+  /** Sends the person's words to the chat as their own message. */
+  sendMessage(panelId: string, text: string): void;
 }
 
 const ANSWERED_IN_CHAT = 'Answered in the chat';
@@ -31,7 +33,7 @@ const SKIP = 'Skip question';
 const MAX_CHOICES = 8;
 
 /** One open Notify item; a form's series reuses its key while it moves from field to field. */
-interface Asked { abort: AbortController; queueId: string }
+interface Asked { panelId: string; abort: AbortController; queueId: string; permission?: boolean }
 
 /** One Notify item of a form: a field, and the free-text field a typed answer fills, if any. */
 interface Step { field: QuestionField; companion?: string }
@@ -47,9 +49,10 @@ export class ChatTabNotifyBridge {
   constructor(private readonly options: ChatTabNotifyOptions) {}
 
   /** Call with every view the host publishes. */
-  observe(view: ChatTabView): void {
+  observe(view: ChatTabView, answeredPrompt?: string): void {
     const open = new Set<string>();
-    if (this.options.enabled()) {
+    const enabled = this.options.enabled();
+    if (enabled) {
       for (const permission of view.permissions) {
         const id = `chat:${view.panelId}:${permission.id}`;
         open.add(id);
@@ -66,15 +69,30 @@ export class ChatTabNotifyBridge {
     }
     // Answered in the chat, withdrawn by a cancel, or the tab stopped: close the card.
     for (const [id, entry] of this.asked) {
-      if (!id.startsWith(`chat:${view.panelId}:`) || open.has(id)) continue;
+      if (entry.panelId !== view.panelId || open.has(id)) continue;
       this.asked.delete(id);
-      this.options.queue.settle(entry.queueId, ANSWERED_IN_CHAT);
+      const answered = enabled && answeredPrompt !== undefined && id === 'chat:' + view.panelId + ':' + answeredPrompt;
+      const ended = entry.permission ? 'The permission request ended' : 'The question ended';
+      this.options.queue.settle(entry.queueId, answered ? ANSWERED_IN_CHAT : ended, answered ? 'you' : 'pane');
       entry.abort.abort();
     }
   }
 
   forget(panelId: string): void {
-    for (const [id, entry] of this.asked) if (id.startsWith(`chat:${panelId}:`)) { this.asked.delete(id); this.options.queue.settle(entry.queueId, 'The chat tab closed'); entry.abort.abort(); }
+    for (const [id, entry] of this.asked) {
+      if (entry.panelId !== panelId) continue;
+      this.asked.delete(id);
+      this.options.queue.settle(entry.queueId, 'The chat tab closed', 'pane');
+      entry.abort.abort();
+    }
+  }
+
+  releaseAll(): void {
+    for (const [id, entry] of this.asked) {
+      this.asked.delete(id);
+      this.options.queue.withdraw(entry.queueId, 'Chat prompts are off');
+      entry.abort.abort();
+    }
   }
 
   private askPermission(id: string, view: ChatTabView, permission: AgentChatPermission): void {
@@ -94,7 +112,7 @@ export class ChatTabNotifyBridge {
     // An options card shows its context, as for a terminal agent's prompt; `detail` is for approve cards only.
     if (detail) question.context = detail;
     if (yes && no) question.agentPrompt = { yes, no };
-    this.ask(id, id, question, source, answer => {
+    this.ask(view.panelId, id, id, question, source, answer => {
       const option = permission.options.find(entry => entry.name === answer);
       if (option) this.options.answerPermission(view.panelId, permission.id, option.optionId);
     });
@@ -111,29 +129,41 @@ export class ChatTabNotifyBridge {
     const step = steps[index];
     const queueId = index === 0 && attempt === 0 ? id : `${id}#${index + 1}.${attempt}`;
     const prompt = stepQuestion(question.message, step, index, steps.length);
-    // The paused turn resumes with the person's typed words: a reply is the answer (J12). A field
-    // that takes only its choices can't take words, and nobody could read them, so it has no box.
-    if (takesText(step)) prompt.replyIsAnswer = true;
-    else prompt.optionsOnly = true;
+    // The paused turn resumes with the person's typed words: a reply is the answer (J12). A field that
+    // takes only its choices takes words too (D-643): they skip the question and go to the chat as the
+    // person's own message, after the pick when there is one.
+    prompt.replyIsAnswer = true;
     if (retry) prompt.context = [retry, prompt.context].filter(Boolean).join('\n');
-    this.ask(id, queueId, prompt, source, answer => {
-      if (spoken(answer) === spoken(SKIP)) { this.options.answerQuestion(view.panelId, question.id, { action: 'decline' }); return; }
-      const value = fieldValue(step, answer);
-      if (!value) { this.askStep(id, form, index, content, attempt + 1, `"${answer}" doesn't fit: ${step.field.kind === 'number' ? 'answer with a number' : 'name one of the choices'}.`); return; }
+    this.ask(view.panelId, id, queueId, prompt, source, (picked, note) => {
+      const words = takesText(step) ? note ?? picked : picked;
+      const aside = takesText(step) ? undefined : note?.trim();
+      if (spoken(words) === spoken(SKIP)) {
+        this.options.answerQuestion(view.panelId, question.id, { action: 'decline' });
+        if (aside) this.options.sendMessage(view.panelId, aside);
+        return;
+      }
+      const value = fieldValue(step, words);
+      if (!value && !takesText(step)) {
+        this.options.answerQuestion(view.panelId, question.id, { action: 'decline' });
+        this.options.sendMessage(view.panelId, words);
+        return;
+      }
+      if (aside) this.options.sendMessage(view.panelId, aside);
+      if (!value) { this.askStep(id, form, index, content, attempt + 1, `"${words}" doesn't fit: ${step.field.kind === 'number' ? 'answer with a number' : 'name one of the choices'}.`); return; }
       const next = { ...content, ...value };
       if (index + 1 < steps.length) this.askStep(id, form, index + 1, next, 0);
       else this.options.answerQuestion(view.panelId, question.id, { action: 'accept', content: next });
     });
   }
 
-  private ask(id: string, queueId: string, question: NotifyQuestion, source: NotifySource, apply: (answer: string) => void): void {
-    const entry: Asked = { abort: new AbortController(), queueId };
+  private ask(panelId: string, id: string, queueId: string, question: NotifyQuestion, source: NotifySource, apply: (answer: string, note?: string) => void): void {
+    const entry: Asked = { panelId, abort: new AbortController(), queueId, permission: !!question.agentPrompt };
     this.asked.set(id, entry);
     void this.options.queue.ask({ id: queueId, question, source }, entry.abort.signal).then(result => {
       if (entry.abort.signal.aborted || this.asked.get(id) !== entry) return;
       this.asked.delete(id);
-      if ('answer' in result) {
-        try { apply(result.answer); }
+      if ('answer' in result && this.options.enabled()) {
+        try { apply(result.answer, result.note); }
         // Answered in the chat a moment earlier: the chat's answer stands.
         catch (error) { console.warn(`[ChatTabs] A Notify answer for ${id} was not applied: ${reasonOf(error)}`); }
       }

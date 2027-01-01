@@ -1,5 +1,5 @@
 import { isOpenForSession } from '../../../../shared/approvalOpen';
-import type { NotifyItem } from '../../../../shared/types/notify';
+import { isTodosOwnCard, type NotifyItem } from '../../../../shared/types/notify';
 import type { SessionMoveCheck } from '../../../../shared/types/sessionMove';
 import { boundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
 import { readTabFields } from './manifest';
@@ -82,12 +82,14 @@ export interface ApprovalOwnership {
  * A Session's approvals: waiting ones it carries (asked by one of its tabs; dismissed ones too), and
  * those that hold it back: an answer still in its Undo hold, which has to reach its tab first, and an
  * open card of the Session that can't move (a secret, lease or prompt, or asked from outside its tabs).
- * A dismissed card that can't move doesn't count (T-3).
+ * A dismissed card that can't move doesn't count (T-3), nor does a card To-dos raised: it is hidden, so
+ * nobody could answer it, and it stays saved on this machine.
  */
 export function sessionApprovals(items: readonly NotifyItem[], owner: ApprovalOwnership): SessionApprovals {
   const found: SessionApprovals = { carried: [], held: [] };
   for (const item of items) {
     if (item.state !== 'waiting' && item.state !== 'sent') continue;
+    if (isTodosOwnCard(item)) continue;
     const askedHere = owner.askedHere(item);
     if (!askedHere && !owner.filedHere(item)) continue;
     if (item.state === 'sent') found.held.push(item);

@@ -1,4 +1,4 @@
-export { brandColors, launchColors, monoFontFamily } from './tokens';
+export { brandColors, launchColors, monoFontFamily, viewerColors } from './tokens';
 export type { TypographyVariant } from './tokens';
 export type { ThemeColors } from './themePalettes';
 export { scaleBox, scaleType } from './display';

@@ -75,7 +75,7 @@ function snapshot(list: NotifyItem[]): NotifySnapshot {
 
 type Step = { at: number; key: string };
 
-/** The moment, in virtual ms: step on, back, three quick presses (interrupting), back, then ⇧↩ picks the recommended answers and ↩ sends them. */
+/** The moment, in virtual ms: step on, back, three quick presses (interrupting), back, then 1 picks and ⌘↩ sends (D-653). */
 interface Moment { steps: Step[]; end: number; reduced?: boolean }
 
 const MOMENTS = {
@@ -84,8 +84,8 @@ const MOMENTS = {
       { at: 400, key: 'ArrowRight' }, { at: 1000, key: 'ArrowLeft' },
       { at: 1600, key: 'ArrowRight' }, { at: 1660, key: 'ArrowRight' }, { at: 1720, key: 'ArrowRight' },
       { at: 2400, key: 'ArrowLeft' },
-      { at: 2900, key: 'Shift+Enter' },
-      { at: 3000, key: 'Enter' },
+      { at: 2900, key: '1' },
+      { at: 3000, key: 'ControlOrMeta+Enter' },
     ],
     end: 3800,
   },

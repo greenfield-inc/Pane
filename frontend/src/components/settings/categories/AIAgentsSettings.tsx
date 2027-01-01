@@ -1,3 +1,4 @@
+import { DEFAULT_MORNING_MINUTES } from '../../../../../shared/utils/sessionWhen';
 import type { CustomCommandResume } from '../../../../../shared/types/customCommandResume';
 import { useEffect, useState } from 'react';
 import { FolderOpen } from 'lucide-react';
@@ -5,12 +6,14 @@ import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
 import { SettingsSection } from '../../ui/SettingsSection';
 import { SettingRow, SettingsPage } from '../SettingRow';
-import { ImmediateToggle, SegmentedControl } from '../SettingsControls';
+import { DefaultPermissions, ImmediateToggle, SegmentedControl } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
 import { API } from '../../../utils/api';
 import { isChatTabsEnabled, isProfilesEnabled } from '../../../stores/configStore';
+import { UsageLimitSettings } from '../UsageLimitSettings';
 import { ChatTabKeys } from '../ChatTabKeys';
 import { DEFAULT_PANE_CHAT_AGENT, PANE_CHAT_AGENT_LABELS, type PaneChatAgent } from '../../../../../shared/types/paneChat';
+import { sessionDefaultCommand } from '../../../../../shared/newSession/sessionResume';
 import { SessionLaunchFields } from '../../SessionLaunchFields';
 import { DEFAULT_SESSION_PROFILE } from '../../../../../shared/types/sessionProfile';
 import { visibleAgentPresets } from '../../../utils/agentPresets';
@@ -30,17 +33,23 @@ interface AIAgentsSettingsProps {
 }
 export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSettingsProps) {
   const config = persistence.config!;
+  const remote = config.remoteDaemon?.client.mode === 'remote';
+  const telemetryLabel = remote ? 'Save Agent Farm telemetry' : 'Save Agent Farm telemetry on this computer';
   const [claudePath, setClaudePath] = useState(config.claudeExecutablePath ?? '');
-  const [sessionResume, setSessionResume] = useState<CustomCommandResume | null>(config.defaultSessionResume ?? null);
-  const [sessionCommand, setSessionCommand] = useState(config.defaultSessionCommand ?? '');
-  const [sessionProfile, setSessionProfile] = useState(config.defaultSessionProfile ?? DEFAULT_SESSION_PROFILE);
-  const claudeDirty = claudePath !== (config.claudeExecutablePath ?? '');
-  const sessionDirty = JSON.stringify(sessionResume) !== JSON.stringify(config.defaultSessionResume ?? null) || sessionCommand !== (config.defaultSessionCommand ?? '') || sessionProfile !== (config.defaultSessionProfile ?? DEFAULT_SESSION_PROFILE);
-  const dirty = claudeDirty || sessionDirty;
+  const [resumeDraft, setResumeDraft] = useState<CustomCommandResume | null>();
+  // The agent whose launch command the Session defaults fields edit (#2023), starting on the default agent.
+  const [sessionAgent, setSessionAgent] = useState<PaneChatAgent>(config.defaultOrchestratorAgent ?? DEFAULT_PANE_CHAT_AGENT);
+  const [sessionCommand, setSessionCommand] = useState(sessionDefaultCommand(config, sessionAgent));
+  const savedSessionCommand = sessionDefaultCommand(config, sessionAgent);
+  const sessionResume = resumeDraft === undefined ? config.defaultSessionResume ?? null : resumeDraft;
+  const savedResumeKey = JSON.stringify(config.defaultSessionResume ?? null);
+  const claudeDirty = claudePath.trim() !== (config.claudeExecutablePath ?? '');
+  const commandDirty = JSON.stringify(sessionResume) !== savedResumeKey || sessionCommand !== savedSessionCommand;
+  const dirty = claudeDirty || commandDirty;
 
-  useEffect(() => setSessionResume(config.defaultSessionResume ?? null), [config.defaultSessionResume]);
-  useEffect(() => setSessionCommand(config.defaultSessionCommand ?? ''), [config.defaultSessionCommand]);
-  useEffect(() => setSessionProfile(config.defaultSessionProfile ?? DEFAULT_SESSION_PROFILE), [config.defaultSessionProfile]);
+  // Saving behavior returns a fresh config object even when the resume settings are unchanged.
+  useEffect(() => setResumeDraft(undefined), [savedResumeKey]);
+  useEffect(() => setSessionCommand(savedSessionCommand), [savedSessionCommand, sessionAgent]);
 
   useEffect(() => setClaudePath(config.claudeExecutablePath ?? ''), [config.claudeExecutablePath]);
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
@@ -57,13 +66,8 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
     void keys().then((status) => setKeySavedWhileOff(Object.values(status).some(Boolean)), () => undefined);
   }, [chatTabsOn]);
 
-  const applyClaudePath = async () => {
-    const saved = await persistence.saveConfig('claude-executable', { claudeExecutablePath: claudePath.trim() });
-    if (saved) onDirtyChange(sessionDirty);
-  };
-
   return (
-    <SettingsPage title="AI & Agents" description="Application-wide defaults for Sessions and coding-agent integrations.">
+    <SettingsPage title="AI & Agents" description="Defaults for Sessions and coding-agent integrations.">
       <SettingsSection title="Agent defaults">
         <SettingRow
           settingId="chat-tabs"
@@ -75,6 +79,18 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
             label="Chat tabs"
             value={chatTabsOn}
             onSave={(value) => persistence.saveConfig('chat-tabs', { chatTabsEnabled: value })}
+          />
+        </SettingRow>
+        <SettingRow
+          settingId="chat-prompt-suggestions"
+          label="Suggest next prompt"
+          description="After a reply, show a follow-up in the empty chat box; Tab fills it in without sending. Predictions may use an extra request. Turning this off hides hints immediately and stops generation on the next agent launch."
+          saveState={persistence.saveStates['chat-prompt-suggestions']}
+        >
+          <ImmediateToggle
+            label="Suggest next prompt"
+            value={config.chatPromptSuggestions !== false}
+            onSave={(value) => persistence.saveConfig('chat-prompt-suggestions', { chatPromptSuggestions: value })}
           />
         </SettingRow>
         {(chatTabsOn || keySavedWhileOff) && <SettingRow settingId="chat-tab-keys" label="Chat tab sign-in" description={chatTabsOn ? 'Chat tabs use each agent\'s own sign-in on this machine; Pane never sees or copies it. Sign in by running the agent in a terminal tab, or save an API key here.' : 'Chat tabs are off, and a key saved for them is still on this machine. Remove it here, or turn Chat tabs back on to change it.'} saveState={persistence.saveStates['chat-tab-keys']} details={<ChatTabKeys removeOnly={!chatTabsOn} onRemovedAll={() => setKeySavedWhileOff(false)} />}>
@@ -132,15 +148,16 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
             onSave={(value) => persistence.saveConfig('answer-prompts-from-pane', { answerPromptsFromPane: value })}
           />
         </SettingRow>
+        {isProfilesEnabled(config) && chatTabsOn && <UsageLimitSettings persistence={persistence} />}
         {/* Profiles off (T-63): Agent Farm's own telemetry setting decides, as before, so there is no switch. */}
         {isProfilesEnabled(config) && <SettingRow
           settingId="agent-farm-telemetry"
-          label="Save Agent Farm telemetry on this computer"
+          label={telemetryLabel}
           description="Agent Farm, which runs agent profiles for Pane, can record each agent it starts: the agent's own traces, logs and metrics, with its profile, model, folder, branch, username and hostname. They stay as local files, in Pane's agent-farm/telemetry folder unless a repository's own Agent Farm settings name another folder, and are never sent anywhere. Conversation text is recorded only if Agent Farm's capture_content setting is on. Off by default, and off means off even in a repository whose settings turn it on. Each computer keeps its own setting; agents started after a change follow it. An AGENT_FARM_TELEMETRY variable in your shell or a project's environment overrides this switch: remove it there to let this switch decide."
           saveState={persistence.saveStates['agent-farm-telemetry']}
         >
           <ImmediateToggle
-            label="Save Agent Farm telemetry on this computer"
+            label={telemetryLabel}
             value={config.agentFarmTelemetry === true}
             onSave={(value) => persistence.saveConfig('agent-farm-telemetry', { agentFarmTelemetry: value })}
           />
@@ -179,24 +196,79 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
         <SettingRow
           settingId="session-defaults"
           label="Launch command and behavior"
-          description="Used for new Sessions. Existing Sessions keep their saved settings. Pane runs the agent with its permission prompts off."
+          description="Used for new Sessions, per agent: pick the agent to view and change its own launch command. Existing Sessions keep their saved settings. Pane runs the agent with its permission prompts off."
           saveState={persistence.saveStates['session-defaults']}
           align="start"
         >
           <div className="w-full space-y-3 sm:max-w-xl">
-            <SessionLaunchFields resume={sessionResume} onResumeChange={setSessionResume} command={sessionCommand} profile={sessionProfile} customCommands={config.customCommands} onCommandChange={setSessionCommand} onProfileChange={setSessionProfile} />
+            <SegmentedControl<PaneChatAgent>
+              label="Agent whose launch command this is"
+              value={sessionAgent}
+              options={paneChatAgentOptions}
+              onChange={setSessionAgent}
+            />
+            <SessionLaunchFields
+              resume={sessionResume}
+              onResumeChange={setResumeDraft}
+              command={sessionCommand}
+              customCommands={config.customCommands}
+              onCommandChange={setSessionCommand}
+              profile={config.defaultSessionProfile ?? DEFAULT_SESSION_PROFILE}
+              instructionMode={config.defaultSessionInstructionMode ?? 'standard'}
+              onProfileChange={({ profile, instructionMode }) => persistence.saveConfig('session-defaults', {
+                defaultSessionProfile: profile,
+                defaultSessionInstructionMode: instructionMode,
+              })}
+            />
             <div className="flex justify-end">
-              <Button type="button" size="sm" disabled={!sessionDirty} onClick={() => void persistence.saveConfig('session-defaults', { defaultSessionCommand: sessionCommand, defaultSessionResume: sessionResume, defaultSessionProfile: sessionProfile })}>Apply Session defaults</Button>
+              <Button type="button" size="sm" disabled={!commandDirty} onClick={() => {
+                // An emptied command clears the default the field showed: that agent's own, or a wrapper
+                // saved for every agent. The other agents' own defaults stay (#2023).
+                const commands = { ...config.defaultSessionCommands };
+                const clearsWrapper = !sessionCommand && commands[sessionAgent] === undefined && !!config.defaultSessionCommand;
+                if (!sessionCommand) delete commands[sessionAgent];
+                else if (sessionCommand !== savedSessionCommand) commands[sessionAgent] = sessionCommand;
+                void persistence.saveConfig('session-defaults', {
+                  ...(clearsWrapper && { defaultSessionCommand: '' }), defaultSessionCommands: commands, defaultSessionResume: sessionResume,
+                });
+              }}>Apply launch command</Button>
             </div>
           </div>
+        </SettingRow>
+        <SettingRow
+          settingId="snooze-morning"
+          label="Morning time"
+          description="When a snoozed Session or a one-time trigger lands if you type a day without a time (tomorrow, fri, in 2 days)."
+          saveState={persistence.saveStates['snooze-morning']}
+        >
+          <Input
+            type="time"
+            aria-label="Morning time"
+            value={minutesToTime(config.snoozeMorningMinutes ?? DEFAULT_MORNING_MINUTES)}
+            onChange={event => {
+              const minutes = timeToMinutes(event.target.value);
+              if (minutes !== null) void persistence.saveConfig('snooze-morning', { snoozeMorningMinutes: minutes });
+            }}
+          />
         </SettingRow>
       </SettingsSection>
 
       <SettingsSection title="Claude CLI">
         <SettingRow
+          settingId="claude-permissions"
+          label="Claude permissions"
+          description="For built-in Claude terminal tabs. Bypass skips permission checks. Auto lets Claude Code assess each action. Approve asks for permission."
+          saveState={persistence.saveStates['claude-permissions']}
+        >
+          <DefaultPermissions
+            value={config.defaultPermissionMode ?? 'ignore'}
+            onChange={defaultPermissionMode => void persistence.saveConfig('claude-permissions', { defaultPermissionMode })}
+          />
+        </SettingRow>
+        <SettingRow
           settingId="claude-executable"
           label="Custom Claude executable"
-          description="Application-wide executable override. Leave empty to use the claude command from PATH."
+          description={remote ? 'Enter the path on the host. Leave empty to use claude from its PATH.' : 'Leave empty to use the claude command from PATH.'}
           saveState={persistence.saveStates['claude-executable']}
           align="start"
         >
@@ -209,7 +281,7 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
                 placeholder="/usr/local/bin/claude"
                 fullWidth
               />
-              <Button
+              {!remote && <Button
                 type="button"
                 variant="secondary"
                 size="sm"
@@ -225,14 +297,24 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
                 }}
               >
                 Browse
-              </Button>
+              </Button>}
             </div>
             <div className="flex justify-end">
-              <Button type="button" size="sm" disabled={!claudeDirty} onClick={applyClaudePath}>Apply</Button>
+              <Button type="button" size="sm" disabled={!claudeDirty} onClick={() => void persistence.saveConfig('claude-executable', { claudeExecutablePath: claudePath.trim() })}>Apply Claude path</Button>
             </div>
           </div>
         </SettingRow>
       </SettingsSection>
     </SettingsPage>
   );
+}
+
+/** "09:00" for 540: the time input's value. */
+function minutesToTime(minutes: number): string {
+  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+}
+
+function timeToMinutes(value: string): number | null {
+  const match = /^(\d{2}):(\d{2})$/.exec(value);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
 }

@@ -198,19 +198,6 @@ export function dropSessionOnTile(
 }
 
 /**
- * Split a tile in a direction and show `sessionId` in the new half. The
- * keyboard route to what an edge drop does with the mouse.
- */
-export function splitSessionTile(
-  layout: SessionWorkspaceLayout,
-  tileId: string,
-  sessionId: string,
-  direction: 'row' | 'column',
-): SessionWorkspaceLayout {
-  return dropSessionOnTile(layout, tileId, sessionId, direction === 'row' ? 'right' : 'bottom');
-}
-
-/**
  * Close a tile. The Session itself is untouched — it simply stops being tiled.
  * The last tile never closes; a window with no Session in it has nothing to show.
  */

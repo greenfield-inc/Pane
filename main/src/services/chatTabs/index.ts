@@ -10,8 +10,9 @@ import { ChatTabManager, type ChatTabLauncher, type ChatTabStore } from './manag
 import { AgentChatLauncher, chatTabEnv, fullAccessLaunch, type ChatLaunchContext, type ChatProfileResolver } from './launch';
 import { chatTabSecrets } from './secrets';
 import { decodeChatPanelState } from './state';
+import { availableDirectories, paneProject } from '../projectDirectories';
 import { databaseService } from '../database';
-import type { TerminalPanelState, ToolPanel } from '../../../../shared/types/panels';
+import { openConversations } from './openConversations';
 import type { ChatTabNotifyBridge } from './notifyBridge';
 import { agentConfig } from '../../../../shared/agents';
 import { ChatAgentCatalog } from './agentCatalog';
@@ -27,31 +28,6 @@ const store: ChatTabStore = {
   },
   commit: (panelId, state) => panelManager.commitChatTab(panelId, state),
 };
-
-/**
- * Conversations open in Pane tabs on this machine other than `panelId` and the terminal it replaced
- * (D-282): every chat tab's saved conversation, and every terminal tab's whose conversation a chat can load, running or
- * not, since a terminal resumes its conversation when it starts again.
- */
-function openConversations(panelId: string): Map<string, { panelId: string; title: string }> {
-  const replaced = panelManager.getPanel(panelId)?.metadata.replacesPanelId;
-  const open = new Map<string, { panelId: string; title: string }>();
-  for (const row of databaseService.getActivePanels()) {
-    if (row.id === panelId || row.id === replaced) continue;
-    const panel = panelManager.getPanel(row.id) ?? row;
-    const id = conversationOf(panel);
-    if (id && !open.has(id)) open.set(id, { panelId: panel.id, title: panel.title });
-  }
-  return open;
-}
-
-function conversationOf(panel: ToolPanel): string | undefined {
-  if (panel.type === 'chat') return decodeChatPanelState(panel.state.customState)?.acpSessionId;
-  if (panel.type !== 'terminal') return undefined;
-  // SAFETY: terminal panels persist TerminalPanelState as their custom state.
-  const state = (panel.state.customState ?? {}) as TerminalPanelState;
-  return state.agentType && agentConfig(state.agentType)?.chat?.terminalConversationsLoad ? state.agentSessionId : undefined;
-}
 
 let manager: ChatTabManager | undefined;
 let catalog: ChatAgentCatalog | undefined;
@@ -97,6 +73,7 @@ function scriptedAgentLauncher(): ChatTabLauncher | undefined {
 export function getChatTabManager(): ChatTabManager {
   manager ??= new ChatTabManager({
     store,
+    initialSnapshot: id => panelManager.initialSnapshot(id),
     launcher: scriptedAgentLauncher() ?? new AgentChatLauncher({
       secrets: chatTabSecrets,
       registry: { resolve: agent => getAgentRegistry().resolve(agent) },
@@ -111,7 +88,13 @@ export function getChatTabManager(): ChatTabManager {
     // The same agent-status stream terminal agent tabs feed: Session live activity,
     // update holds and keep-awake follow chat tabs too.
     onStatus: event => terminalPanelManager.emit('agent-status', event),
-    onView: view => notifyBridge?.observe(view),
+    projectFolders: (paneId, state) => availableDirectories(databaseService, paneProject(databaseService, paneId), state.cwd, state.sessionFolder),
+    paneArchived: paneId => !!databaseService.getSession(paneId)?.archived,
+    onConversationChanged: panelId => {
+      // The profile switch already cleared the preview and owns the new conversation.
+      if (!manager?.relaunchPending(panelId)) terminalPanelManager.emit('conversation-changed', panelId);
+    },
+    onView: (view, answered) => notifyBridge?.observe(view, answered),
     onClosed: panelId => { notifyBridge?.forget(panelId); forgetTab(panelId); },
     // A chat pausing or resuming can change whether its Pane and Session read as paused (T-134 QA F-1).
     // No tab ids: Notify withdraws cards only for terminal pauses, as before.

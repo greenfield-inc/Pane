@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isClearCommand, isResumeCommand, menuCommands, RESUME_COMMAND } from './chatCommands';
+import { isClearCommand, isResumeCommand, menuCommands, RESUME_COMMAND } from '../../../../shared/chatCommands';
 
 describe('composer commands', () => {
   it('offers Pane\'s own commands beside the agent\'s, once each', () => {
@@ -20,5 +20,8 @@ describe('composer commands', () => {
     expect(isResumeCommand('/resumes')).toBe(false);
     expect(isClearCommand(' /clear ')).toBe(true);
     expect(isClearCommand('/clear the cache')).toBe(false);
+    // A phone's keyboard capitalizes the first letter of a message.
+    expect(isClearCommand('/Clear')).toBe(true);
+    expect(isResumeCommand('/Resume')).toBe(true);
   });
 });

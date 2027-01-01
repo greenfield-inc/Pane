@@ -30,15 +30,12 @@ import {
   removePanelFromLayout,
   reconcile,
   updateSizes,
-  groupRects,
-  findGroupInDirection,
   dropZoneFor,
   subsetInsertIndex,
   mergeAllGroups,
   placePanelInSplit,
   showPanelInSplit,
   placeLeadingSideTab,
-  placeTabAfter,
 } from './panelLayout';
 
 // ---------------------------------------------------------------------------
@@ -455,25 +452,6 @@ describe('placeLeadingSideTab', () => {
   });
 });
 
-describe('placeTabAfter', () => {
-  it('goes right after the tab it follows, keeping the tab already selected there (T-23)', () => {
-    const root = placeTabAfter(split('s1', 'row', [group('g1', ['agent']), group('g2', ['overview', 'plan'], 'plan')]), 'todos', 'overview');
-    expect(findGroup(root, 'g2')).toMatchObject({ panelIds: ['overview', 'todos', 'plan'], activePanelId: 'plan' });
-  });
-
-  it('follows the tab into whichever group the person moved it to', () => {
-    const root = placeTabAfter(group('g1', ['agent', 'overview']), 'todos', 'overview');
-    expect(root).toMatchObject({ panelIds: ['agent', 'overview', 'todos'], activePanelId: 'agent' });
-  });
-
-  it('leaves the tab where the person put it, and does nothing without the tab it follows', () => {
-    const placed = group('g1', ['todos', 'agent', 'overview']);
-    expect(placeTabAfter(placed, 'todos', 'overview')).toBe(placed);
-    const alone = group('g1', ['agent']);
-    expect(placeTabAfter(alone, 'todos', 'overview')).toBe(alone);
-  });
-});
-
 describe('showPanelInSplit', () => {
   it('moves a reopened page out of the conversation group into a new side group', () => {
     const root = showPanelInSplit(group('g1', ['agent', 'notes'], 'agent'), 'notes');
@@ -615,39 +593,6 @@ describe('updateSizes', () => {
     const nested = result.children[1];
     if (!nested) throw new Error('Expected nested split');
     expect(requireSplit(nested).sizes).toEqual([0.7, 0.3]);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Geometry: groupRects / findGroupInDirection
-// ---------------------------------------------------------------------------
-
-describe('directional focus geometry', () => {
-  // 2x2 grid: row of two columns
-  // g1 g2
-  // g3 g4
-  const grid = split('s1', 'row', [
-    split('s2', 'column', [group('g1', ['a']), group('g3', ['c'])]),
-    split('s3', 'column', [group('g2', ['b']), group('g4', ['d'])]),
-  ]);
-
-  it('assigns unit-space rects by split proportions', () => {
-    const rects = groupRects(grid);
-    expect(rects.get('g1')).toEqual({ x: 0, y: 0, w: 0.5, h: 0.5 });
-    expect(rects.get('g4')).toEqual({ x: 0.5, y: 0.5, w: 0.5, h: 0.5 });
-  });
-
-  it('finds neighbors in each direction', () => {
-    expect(findGroupInDirection(grid, 'g1', 'right')).toBe('g2');
-    expect(findGroupInDirection(grid, 'g1', 'down')).toBe('g3');
-    expect(findGroupInDirection(grid, 'g4', 'up')).toBe('g2');
-    expect(findGroupInDirection(grid, 'g4', 'left')).toBe('g3');
-  });
-
-  it('returns null at the edges', () => {
-    expect(findGroupInDirection(grid, 'g1', 'left')).toBeNull();
-    expect(findGroupInDirection(grid, 'g1', 'up')).toBeNull();
-    expect(findGroupInDirection(grid, 'g4', 'right')).toBeNull();
   });
 });
 

@@ -1,8 +1,9 @@
+import { SESSION_INSTRUCTION_MODES } from '../../../shared/types/sessionProfile';
 import { customCommandResumeSchema } from '../../../shared/types/customCommandResume';
 import { listWSLDistributions } from '../utils/wslUtils';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import type { IpcMain } from 'electron';
-import { readOnlyPaneCaller, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
+import { isRemotePaneCommand, readOnlyPaneCaller, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { AppServices } from './types';
 import type {
   OrchestrationAssociationInput,
@@ -11,13 +12,22 @@ import type {
   OrchestrationSessionListOptions,
   OrchestrationSessionSelector,
   OrchestrationSessionView,
+  SessionRuntimes,
 } from '../../../shared/types/orchestrationSession';
 import type { Session } from '../types/session';
 import { getChatTabManager } from '../services/chatTabs';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
+import { previewLoopSchedule } from '../services/loops/loopSchedule';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
 import { SESSION_SNAPSHOTS_CHANNEL, type SessionSnapshotsRequest } from '../../../shared/types/sessionSnapshot';
-import { previewOrchestrationSessionArchive, refuseRemoteProfileChange, updateOrchestrationSession } from './runpane';
+import { SESSION_FILES_CHANNEL, type SessionFilesResult } from '../../../shared/types/sessionFiles';
+import { thisMachineName } from '../services/approvals/approvalStore';
+import { listSessionFiles } from '../services/sessionFiles';
+import { readSessionStatusFile } from '../services/sessionStatusFile';
+import { sessionWorkspacePath } from '../services/sessionWorkspace';
+import { activeTodoService } from '../services/todos/todosFeature';
+import { itemLinkPaths } from './linkedFiles';
+import { paneFileOpener, previewOrchestrationSessionArchive, refuseProfileChangeUnlessOwner, updateOrchestrationSession } from './runpane';
 import { clientShowsChatTab, panelsForClient, storedPanelLayout } from './panels';
 import {
   decodeOrchestrationSessionPayload,
@@ -28,7 +38,8 @@ import {
   orchestrationTextSchema,
   orchestrationAgentProfileSchema,
 } from '../services/orchestrationSessionPayload';
-import { configuredAgentSchema } from '../../../shared/agents';
+import { CONFIGURED_AGENT_IDS, configuredAgentSchema } from '../../../shared/agents';
+import { isAgentOnPath } from '../utils/onPath';
 import { PROFILE_REF_PATTERN } from '../../../shared/types/agentFarmProfiles';
 
 const profileRefSchema = boundary.refine(boundary.nonEmptyString, value => PROFILE_REF_PATTERN.test(value), 'expected an Agent Farm profile such as greenfield/orchestrator');
@@ -37,7 +48,9 @@ const profileSwitchSchema = boundary.object({
   agent: boundary.optional(configuredAgentSchema),
   expect: boundary.object({ agent: configuredAgentSchema, ref: boundary.optional(profileRefSchema), effect: boundary.enumeration('kept', 'new-conversation') }),
 });
-
+const profileReloadSchema = boundary.object({
+  expect: boundary.object({ agent: configuredAgentSchema, ref: boundary.optional(profileRefSchema) }),
+});
 
 const openOptionsSchema = boundary.object({ select: boundary.optional(boundary.boolean), resume: boundary.optional(boundary.boolean) });
 /** Newest chat messages an open or peek returns, as the desktop's chat viewer reads them. */
@@ -53,12 +66,16 @@ const createSchema = boundary.object({
   name: boundary.nonEmptyString,
   nameFromFirstMessage: boundary.optional(boundary.boolean),
   isPinned: boundary.optional(boundary.boolean),
+  groupId: boundary.optional(boundary.nonEmptyString),
   agent: boundary.optional(configuredAgentSchema),
   launchCommand: boundary.optional(orchestrationTextSchema),
   customResume: boundary.optional(boundary.nullable(customCommandResumeSchema)),
   agentProfile: orchestrationAgentProfileSchema,
+  model: boundary.optional(boundary.nonEmptyString),
+  effort: boundary.optional(boundary.nonEmptyString),
   openingPrompt: boundary.optional(orchestrationTextSchema),
   profile: boundary.optional(orchestrationTextSchema),
+  instructionMode: boundary.optional(boundary.enumeration(...SESSION_INSTRUCTION_MODES)),
   goal: boundary.optional(orchestrationTextSchema),
   context: boundary.optional(orchestrationTextSchema),
   decisions: boundary.optional(orchestrationTextArraySchema),
@@ -75,6 +92,7 @@ const updateSchema = boundary.object({
   launchCommand: boundary.optional(orchestrationTextSchema),
   customResume: boundary.optional(boundary.nullable(customCommandResumeSchema)),
   profile: boundary.optional(orchestrationTextSchema),
+  instructionMode: boundary.optional(boundary.enumeration(...SESSION_INSTRUCTION_MODES)),
   goal: boundary.optional(orchestrationTextSchema),
   context: boundary.optional(orchestrationTextSchema),
   decisions: boundary.optional(orchestrationTextArraySchema),
@@ -99,9 +117,26 @@ const associationSchema = boundary.object({
   paneId: boundary.nonEmptyString,
   panelIds: boundary.optional(boundary.array(boundary.nonEmptyString)),
 });
+const snoozeSchema = boundary.object({ until: boundary.number, message: boundary.optional(boundary.string) });
+const saveTriggerSchema = boundary.object({
+  id: boundary.optional(boundary.nonEmptyString),
+  name: boundary.optional(boundary.string),
+  prompt: boundary.string,
+  cron: boundary.optional(boundary.string),
+  at: boundary.optional(boundary.string),
+  compact: boundary.boolean,
+  compactMessage: boundary.optional(boundary.string),
+  enabled: boundary.boolean,
+});
+const triggerIdSchema = boundary.object({ id: boundary.nonEmptyString });
 const reorderSchema = boundary.object({
   sessionIds: boundary.array(boundary.nonEmptyString),
 });
+const detachTargetSchema = boundary.union(boundary.nonEmptyString, boundary.object({
+  paneId: boundary.nonEmptyString,
+  machineId: boundary.nonEmptyString,
+  attachedAt: boundary.nonEmptyString,
+}));
 const detachSchema = boundary.object({
   ...selectorSchemaFields(),
   paneId: boundary.optional(boundary.nonEmptyString),
@@ -125,11 +160,22 @@ export function registerOrchestrationSessionHandlers(
   // Where a new Session can run here, and what Create New (T-63) needs to know before it sends a
   // first message: whether a terminal agent can take it on its launch line (PowerShell and cmd can't)
   // and whether chat tabs, which can, are on.
-  commandRegistry.register('orchestration-sessions:runtimes', async () => invokeSafely(async () => ({
-    distributions: process.platform === 'win32' ? await listWSLDistributions().catch(() => []) : [],
-    promptAtLaunch: terminalPanelManager.launchShellIsPosix(),
-    chatTabs: services.configManager.getConfig().chatTabsEnabled === true,
-  })));
+  commandRegistry.register('orchestration-sessions:runtimes', async () => invokeSafely(async () => {
+    const emptyDetected: boolean[] = [];
+    const detected = await Promise.all(CONFIGURED_AGENT_IDS.map(isAgentOnPath)).catch(() => emptyDetected);
+    const installedAgents = detected.length === CONFIGURED_AGENT_IDS.length
+      ? CONFIGURED_AGENT_IDS.filter((_id, index) => detected[index])
+      : undefined;
+    const response: SessionRuntimes = {
+      distributions: process.platform === 'win32' ? await listWSLDistributions().catch(() => []) : [],
+      promptAtLaunch: terminalPanelManager.launchShellIsPosix(),
+      chatTabs: services.configManager.getConfig().chatTabsEnabled === true,
+      // Its presence says Session create takes a model and effort (a phone ships before this computer's Pane).
+      chatChoices: services.configManager.getConfig().chatTabsEnabled === true ? getChatTabManager().agentChoices() : {},
+    };
+    if (installedAgents) response.installedAgents = installedAgents;
+    return response;
+  }));
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:runtimes');
   const requireManager = () => {
     if (!manager) throw new Error('Sessions manager is not initialized');
@@ -161,7 +207,11 @@ export function registerOrchestrationSessionHandlers(
     return invokeSafely(() => requireManager().create(
       decodeOrchestrationSessionPayload(value, createSchema, 'create'),
       undefined,
-      { terminal: agent => !clientShowsChatTab(options, agent) },
+      {
+        terminal: agent => !clientShowsChatTab(options, agent),
+        backgroundSnapshot: true,
+        select: decodeOptionalBoundary(options, openOptionsSchema)?.select !== false,
+      },
     ));
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:create');
@@ -212,8 +262,7 @@ export function registerOrchestrationSessionHandlers(
     return invokeSafely(async () => {
       const selector = decodeSelector(value);
       const { select, resume } = decodeBoundary(openOptions ?? {}, openOptionsSchema);
-      if (select === true) await requireManager().select(selector);
-      const view = await requireManager().getView(selector);
+      const view = await requireManager().getView(selector, select);
       const start = openStartsAgent(resume, view.panel.type, () => getChatTabManager().isPaused(view.panel.id));
       const result = openResult(view, options, start);
       // What main decided, for a client that settled by itself and keeps the chat quiet until it knows (#1777 review F-5).
@@ -232,6 +281,45 @@ export function registerOrchestrationSessionHandlers(
     });
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:update');
+
+  // Snooze (docs/SESSIONS.md): the desktop and phone read the typed time and send the instant.
+  commandRegistry.register('orchestration-sessions:snooze', async (value: PaneCommandValue, request?: PaneCommandValue) => {
+    return invokeSafely(async () => {
+      const { until, message } = decodeBoundary(request, snoozeSchema);
+      return requireManager().snooze(decodeSelector(value), { until, message, source: 'user' });
+    });
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:snooze');
+
+  commandRegistry.register('orchestration-sessions:wake', async (value: PaneCommandValue) => {
+    return invokeSafely(async () => (await requireManager().wake(decodeSelector(value), 'person')) ?? requireManager().get(decodeSelector(value)));
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:wake');
+
+  commandRegistry.register('orchestration-sessions:save-trigger', async (value: PaneCommandValue, request?: PaneCommandValue) => {
+    return invokeSafely(async () => (await requireManager().saveTrigger(decodeSelector(value), decodeBoundary(request, saveTriggerSchema), 'user')).session);
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:save-trigger');
+
+  // A repeating trigger's cron in words and its next runs, for the repeat picker.
+  commandRegistry.register('orchestration-sessions:preview-schedule', async (cron: PaneCommandValue) =>
+    invokeSafely(async () => previewLoopSchedule(decodeBoundary(cron, boundary.string), Date.now())));
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:preview-schedule');
+
+  commandRegistry.register('orchestration-sessions:delete-trigger', async (value: PaneCommandValue, request?: PaneCommandValue) => {
+    return invokeSafely(async () => requireManager().deleteTrigger(decodeSelector(value), decodeBoundary(request, triggerIdSchema).id, 'user'));
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:delete-trigger');
+
+  commandRegistry.register('orchestration-sessions:run-trigger', async (value: PaneCommandValue, request?: PaneCommandValue) => {
+    return invokeSafely(async () => requireManager().runTrigger(decodeSelector(value), decodeBoundary(request, triggerIdSchema).id));
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:run-trigger');
+
+  commandRegistry.register('orchestration-sessions:see-trigger', async (value: PaneCommandValue, request?: PaneCommandValue) => {
+    return invokeSafely(async () => requireManager().seeTrigger(decodeSelector(value), decodeBoundary(request, triggerIdSchema).id));
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:see-trigger');
 
   commandRegistry.register('orchestration-sessions:archive', async (value: PaneCommandValue, selection?: PaneCommandValue) => {
     return invokeSafely(async (): Promise<OrchestrationSessionArchiveResult> => {
@@ -272,16 +360,20 @@ export function registerOrchestrationSessionHandlers(
   // T-63: Switch profile and Reload profile from the Session's right-click menu.
   commandRegistry.register('orchestration-sessions:switch-profile', async (value: PaneCommandValue, request?: PaneCommandValue) => {
     return invokeSafely(() => {
-      refuseRemoteProfileChange('The Session was not switched.');
+      refuseProfileChangeUnlessOwner('The Session was not switched.');
       return requireManager().switchProfile(decodeSelector(value), decodeBoundary(request, profileSwitchSchema));
     });
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:switch-profile');
 
-  commandRegistry.register('orchestration-sessions:reload-profile', async (value: PaneCommandValue) => {
+  commandRegistry.register('orchestration-sessions:reload-profile', async (value: PaneCommandValue, request?: PaneCommandValue) => {
     return invokeSafely(() => {
-      refuseRemoteProfileChange('Nothing was reloaded.');
-      return requireManager().reloadProfile(decodeSelector(value));
+      refuseProfileChangeUnlessOwner('Nothing was reloaded.');
+      // Another computer's list can be behind this one, so it must say what the person saw.
+      if (request === undefined && isRemotePaneCommand()) {
+        throw new PaneError('SESSION_PROFILE_CHANGED', 'The request didn\'t say which agent and profile you saw, so this computer can\'t check it. Nothing was reloaded.', 'Update Pane on the computer you asked from, then choose Reload profile again.');
+      }
+      return requireManager().reloadProfile(decodeSelector(value), 'user', request === undefined ? undefined : decodeBoundary(request, profileReloadSchema).expect);
     });
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:reload-profile');
@@ -303,7 +395,7 @@ export function registerOrchestrationSessionHandlers(
   commandRegistry.register('orchestration-sessions:detach', async (value: PaneCommandValue, paneId?: PaneCommandValue) => {
     const decoded = paneId === undefined
       ? decodeBoundary(value, detachSchema)
-      : { ...decodeSelector(value), paneId: decodeBoundary(paneId, boundary.optional(boundary.nonEmptyString)) };
+      : { ...decodeSelector(value), paneId: decodeBoundary(paneId, detachTargetSchema) };
     return invokeSafely(() => requireManager().detach(
       { sessionId: decoded.sessionId, name: decoded.name },
       decoded.paneId,
@@ -318,6 +410,42 @@ export function registerOrchestrationSessionHandlers(
     return invokeSafely(() => requireManager().boardOverview(decodeSelector(value)));
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:overview');
+
+  // The phone's Files tab: what approvals, to-dos and the status file already record; nothing here changes.
+  commandRegistry.register(SESSION_FILES_CHANNEL, async (value: PaneCommandValue) => {
+    return invokeSafely(async (): Promise<SessionFilesResult> => {
+      const sessions = requireManager();
+      const { id, internalSessionId } = await sessions.get(decodeSelector(value));
+      const queue = services.notifyService?.queue;
+      const todos = activeTodoService(services);
+      const served = new Set([...(queue ? itemLinkPaths(queue) : []), ...(todos?.attachedFiles() ?? [])]);
+      const family = todos?.sessionFamily(id);
+      // A to-do it requested works in a Session of its own: that one's approvals and Panes count too.
+      const sessionIds = new Set([id, ...(family?.todos.flatMap(todo => todo.sessionId ?? []) ?? [])]);
+      const paneIds = new Set([...sessionIds].flatMap((sessionId) => {
+        const info = sessions.todoSessionInfo(sessionId);
+        return info ? [info.ownPaneId, ...info.paneIds] : [];
+      }));
+      // The deepest folder first: a worktree inside another Pane's folder opens its own files.
+      const panes = [...paneIds].flatMap(paneId => services.sessionManager.getSession(paneId) ?? []).filter(pane => !pane.archived)
+        .sort((left, right) => right.worktreePath.length - left.worktreePath.length);
+      return {
+        files: await listSessionFiles({
+          sessionIds,
+          machine: thisMachineName(),
+          approvals: queue?.keptItems() ?? [],
+          machineOfPane: paneId => sessions.remoteMember(paneId)?.machine.label,
+          attachments: family?.attachments ?? [],
+          pages: (await readSessionStatusFile(sessionWorkspacePath(id)))?.pages ?? [],
+          isServed: file => served.has(file),
+          paneIds: panes.map(pane => pane.id),
+          paneForFile: paneFileOpener(services, panes),
+          paneForUrl: (panes.find(pane => pane.id === internalSessionId) ?? panes[0])?.id,
+        }),
+      };
+    });
+  });
+  commandRegistry.bindChannel(ipcMain, SESSION_FILES_CHANNEL);
 
   // Host snapshots (T-116 PR 4) for the owner's other machines: reads only, no tab, no agent start.
   commandRegistry.register(SESSION_SNAPSHOTS_CHANNEL, async (request?: PaneCommandValue) => {

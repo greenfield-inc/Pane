@@ -36,7 +36,7 @@ enum WatchPayload {
     cut["counts"] = ["needs": counts["needs"] ?? NSNull(), "working": counts["working"] ?? NSNull(), "ready": counts["ready"] ?? NSNull()]
     var waiting = (root["waiting"] as? [[String: Any]] ?? []).map { question -> [String: Any] in
       var kept: [String: Any] = [:]
-      for key in ["id", "kind", "from", "question", "at", "quick", "options", "reply"] { kept[key] = question[key] }
+      for key in ["id", "kind", "from", "question", "at", "quick", "options", "reply", "revision"] { kept[key] = question[key] }
       return kept
     }
     cut["waiting"] = waiting

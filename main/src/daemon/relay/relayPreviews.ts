@@ -1,11 +1,11 @@
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import type http from 'http';
-import { hostnameOf, singleHeader, type PreviewRoute } from '../previewProxy';
+import { hostnameOf, refusalPage, singleHeader, type PreviewRoute } from '../previewProxy';
 import { filesHost, parseComputerName, portHost } from './computerNames';
 import { PaneError } from '../../../../shared/paneError';
 
-const TICKET_TTL_MS = 60_000;
-const SESSION_TTL_MS = 12 * 60 * 60_000;
+const TICKET_TTL_MS = 60 * 60_000;
+const SESSION_TTL_MS = 72 * 60 * 60_000;
 const COOKIE = 'pane_preview';
 const TICKET_PARAM = 'pane-ticket';
 const MAX_TICKETS = 256;
@@ -28,10 +28,19 @@ function sha256(value: string): Buffer {
   return createHash('sha256').update(value).digest();
 }
 
+/** What a browser with no valid ticket or cookie sees. */
+const NO_ACCESS: PreviewRoute = {
+  kind: 'refused',
+  status: 403,
+  html: true,
+  body: refusalPage('This page is on a computer running Pane. In Pane on your paired phone or browser, open this page and choose Open in Safari or Copy URL.', 'Open this page from Pane'),
+};
+
 /**
  * Previews under a computer's own names (`p<port>.<id>.<D>`, `files.<id>.<D>`). A paired app asks
  * for an address with its token and gets a one-time ticket in the URL; the first request trades it
- * for a cookie on that one name. Without a ticket or cookie every request is refused with 403.
+ * for a cookie on that one name. A spent or unknown ticket counts as none, so a browser that holds
+ * the cookie still gets in. Without a valid ticket or cookie every request is refused with 403.
  */
 export class RelayPreviews {
   private tickets: Ticket[] = [];
@@ -78,29 +87,44 @@ export class RelayPreviews {
     this.prune();
     const url = new URL(request.url ?? '/', `https://${host}`);
     const ticket = url.searchParams.get(TICKET_PARAM);
-    if (ticket) {
-      const presented = sha256(ticket);
-      const index = this.tickets.findIndex((candidate) => candidate.host === host && timingSafeEqual(candidate.hash, presented));
-      if (index === -1) return forbidden;
-      const [used] = this.tickets.splice(index, 1);
-      if (!this.options.clientActive(used.clientId)) return forbidden;
-      const session = randomBytes(24).toString('base64url');
-      if (this.sessions.length >= MAX_SESSIONS) this.sessions.shift();
-      this.sessions.push({ hash: sha256(session), host, clientId: used.clientId, expiresAt: this.now() + SESSION_TTL_MS });
-      url.searchParams.delete(TICKET_PARAM);
-      return {
-        kind: 'redirect',
-        location: `${url.pathname}${url.search}`,
-        // SameSite=None: the browser app shows previews in an iframe on its own origin, a third-party context.
-        setCookie: `${COOKIE}=${session}; Path=/; Secure; HttpOnly; SameSite=None; Max-Age=${SESSION_TTL_MS / 1000}`,
-      };
-    }
+    // Deleting re-encodes the whole query, so only an address that carries a ticket is rewritten.
+    if (ticket !== null) url.searchParams.delete(TICKET_PARAM);
+    const path = `${url.pathname}${url.search}`;
+    // A redirect stays on this name: `//evil.example/` would send the browser to another site.
+    const here = `/${path.replace(/^\/+/u, '')}`;
     // Until the domain is on the Public Suffix List, a sibling name can set a parent-domain cookie of
     // the same name, which the browser may send first; any matching value counts.
-    const presented = readCookies(singleHeader(request.headers.cookie), COOKIE).map(sha256);
-    const session = this.sessions.find((candidate) => candidate.host === host && presented.some((hash) => timingSafeEqual(candidate.hash, hash)));
-    if (!session || !this.options.clientActive(session.clientId)) return forbidden;
-    const path = `${url.pathname}${url.search}`;
+    const cookies = readCookies(singleHeader(request.headers.cookie), COOKIE);
+    const presented = cookies.map(sha256);
+    const found = this.sessions.find((candidate) => candidate.host === host && presented.some((hash) => timingSafeEqual(candidate.hash, hash)));
+    const session = found && this.options.clientActive(found.clientId) ? found : null;
+    if (ticket) {
+      const offered = sha256(ticket);
+      const at = this.tickets.findIndex((candidate) => candidate.host === host && timingSafeEqual(candidate.hash, offered));
+      const used = at === -1 ? null : this.tickets.splice(at, 1)[0];
+      if (used && this.options.clientActive(used.clientId)) {
+        const expiresAt = this.now() + SESSION_TTL_MS;
+        let value: string;
+        if (session && session.clientId === used.clientId) {
+          // The same browser redeemed again (the in-app viewer reloading): extend its session rather than add one.
+          session.expiresAt = expiresAt;
+          value = cookies[presented.findIndex((hash) => timingSafeEqual(session.hash, hash))];
+        } else {
+          value = randomBytes(24).toString('base64url');
+          if (this.sessions.length >= MAX_SESSIONS) this.sessions.shift();
+          this.sessions.push({ hash: sha256(value), host, clientId: used.clientId, expiresAt });
+        }
+        return {
+          kind: 'redirect',
+          location: here,
+          // SameSite=None: the browser app shows previews in an iframe on its own origin, a third-party context.
+          setCookie: `${COOKIE}=${value}; Path=/; Secure; HttpOnly; SameSite=None; Max-Age=${SESSION_TTL_MS / 1000}`,
+        };
+      }
+    }
+    if (!session) return NO_ACCESS;
+    // A spent ticket with a valid cookie (a reload of the first address): drop the ticket from the address.
+    if (ticket !== null) return { kind: 'redirect', location: here };
     if (name.kind === 'files') return { kind: 'files', path };
     if (!this.options.isForwardedPort(name.port)) return { kind: 'refused', status: 404, body: 'Not found' };
     return { kind: 'port', port: name.port, path, forwardedHost };

@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
-import type { AutopilotDocument } from '../../../../../shared/types/autopilot';
+import type { LinkedDocument } from '../../../../../shared/types/linkedDocument';
 import type { TodoAttachment } from '../../../../../shared/types/todos';
 import { mediaFileWords } from '../../../../../shared/utils/mediaFile';
 import { todosApi, useTodoDetail } from '../../../stores/todosStore';
 import { cn } from '../../../utils/cn';
-import { AutopilotWebPage, LocalFileDocument } from '../../autopilot/AutopilotDocument';
-import { RemoteFileCard } from '../../autopilot/FileCard';
-import { PdfDocument } from '../../autopilot/PdfDocument';
-import { isPdfSentAsText, outdatedPdfLine } from '../../autopilot/documentFiles';
+import { WebPage, LocalFileDocument } from '../../documents/DocumentView';
+import { RemoteFileCard } from '../../documents/FileCard';
+import { PdfDocument } from '../../documents/PdfDocument';
+import { isPdfSentAsText, outdatedPdfLine } from '../../documents/documentFiles';
 import { SkeletonSwap } from '../../ui/Skeleton';
 import { useNow } from '../../notify/useNow';
 import { relativeAge } from '../../notify/notifyFormat';
@@ -156,7 +156,7 @@ function SandboxedPage({ html, title }: { html: string; title: string }) {
 
 /** A file from the to-do's machine: a page (no scripts), text, an image, or why it can't show. */
 function FileAttachment({ attachment, machine }: { attachment: TodoAttachment; machine: string }) {
-  const [doc, setDoc] = useState<AutopilotDocument | null>(null);
+  const [doc, setDoc] = useState<LinkedDocument | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -199,7 +199,7 @@ async function readFileBytes(path: string): Promise<string | undefined> {
 }
 
 /** A PDF or another file that isn't text: the PDF drawn here when its bytes came, otherwise a card. Never text. */
-function FileOrPdf({ doc, label, machine }: { doc: Extract<AutopilotDocument, { kind: 'pdf' | 'file' }>; label: string; machine: string }) {
+function FileOrPdf({ doc, label, machine }: { doc: Extract<LinkedDocument, { kind: 'pdf' | 'file' }>; label: string; machine: string }) {
   const { path } = doc;
   const read = useCallback(() => readFileBytes(path), [path]);
   // The desktop holds the file itself: its own viewer, or the system app.
@@ -209,7 +209,7 @@ function FileOrPdf({ doc, label, machine }: { doc: Extract<AutopilotDocument, { 
 }
 
 /** A read file, as a page (no scripts), text, an image, a PDF, a card for any other file, or why it can't show. */
-function FileDoc({ doc, label, machine }: { doc: AutopilotDocument; label: string; machine: string }) {
+function FileDoc({ doc, label, machine }: { doc: LinkedDocument; label: string; machine: string }) {
   if (doc.kind === 'pdf' || doc.kind === 'file') return <FileOrPdf key={doc.path} doc={doc} label={label} machine={machine} />;
   if (doc.kind === 'text' && isPdfSentAsText(doc.text)) {
     return <p className="m-auto max-w-sm px-6 text-center text-[14px] text-text-secondary" role="status" data-testid="phone-files-missing">{outdatedPdfLine(label, machine)}</p>;
@@ -218,7 +218,7 @@ function FileDoc({ doc, label, machine }: { doc: AutopilotDocument; label: strin
     // Read as its text (the web app): shown with no scripts, forms or navigation. The desktop loads the file itself.
     return doc.html !== undefined
       ? <SandboxedPage html={doc.html} title={label} />
-      : <AutopilotWebPage src={doc.url} title={label} />;
+      : <WebPage src={doc.url} title={label} />;
   }
   if (doc.kind === 'image') {
     return (

@@ -7,7 +7,7 @@ import type { ToolPanel } from '@shared/types/panels';
 import { boundary, decodeOptionalBoundary } from '@shared/validation/boundaryDecoder';
 
 import { invokeChannel, useDaemon } from '@/daemon';
-import { addChatImage } from '@/features/chatTab/chatAddedImages';
+import { addChatImage } from '@/features/chatTab/chatDraftAdditions';
 import { chatImageProblem } from '@/features/chatTab/chatComposer';
 import { useTheme } from '@/theme';
 import { failureHaptic, Icon, pressedOpacity, Skeleton, SkeletonSwap, Text } from '@/ui';

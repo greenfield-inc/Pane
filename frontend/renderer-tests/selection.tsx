@@ -25,7 +25,7 @@ import '../src/index.css';
 // use the production components. Requests resolve when the test tells them to.
 type TransportReply = { success: boolean; error?: string; data?: object | null };
 let runtime = 'outgoing';
-type RuntimeEvent = { hostChanged: boolean } | { paneId: string };
+type RuntimeEvent = { hostChanged: boolean } | { paneId: string } | { sessionId: string; panelId: string };
 const handlers = new Map<PropertyKey, Set<(event: RuntimeEvent) => void>>();
 const pending: Array<{ kind: string; id: string; runtime: string; resolve: (value: TransportReply) => void }> = [];
 const wait = (kind: string, id: string) => new Promise<TransportReply>(resolve => pending.push({ kind, id, runtime, resolve }));
@@ -72,6 +72,7 @@ const api = {
     return Promise.resolve({ success: true, data });
   }, runtimes: () => Promise.resolve({ success: true, data: { distributions: [] } }), update: (selector: { sessionId: string }) => wait('update', selector.sessionId), list: () => location.search.includes('events') ? wait('list', 'a') : Promise.resolve(list()), select: (selector: { sessionId: string }) => { transportCalls.push({ method: 'orchestrationSessions.select', payload: selector }); return wait('select', selector.sessionId); }, get: (selector: { sessionId: string }) => wait('get', selector.sessionId), overview: (selector: { sessionId: string }) => Promise.resolve({ success: true, data: { session: records.find(record => record.id === selector.sessionId), status: { state: 'idle' }, panes: [], activity: [], refreshedAt: '2026-01-01' } }) },
   terminal: methods,
+  machines: { list: () => Promise.resolve([]), onEvent: () => () => {} },
   remoteDaemon: { getConnectionState: defaultMethod, getHostState: defaultMethod, onConnectionStateChanged: () => () => {}, onHostStateChanged: () => () => {} },
   panels: { ...methods, getSessionPanels: (id: string) => wait('panels', id), setActivePanel: defaultMethod },
   config: { get: () => {
@@ -84,7 +85,7 @@ const api = {
     transportCalls.push({ method: 'config.update', payload: updates, data: mockConfig });
     return Promise.resolve({ success: true, data: mockConfig });
   } },
-  uiState: { ...methods, getExpanded: () => wait('expanded', 'host'), getNavigationMemory: (hostId: string | null) => location.search.includes('lists') ? wait('memory', hostId ?? 'local') : defaultMethod(), saveNavigationMemory: defaultMethod, getSessionWorkspaceLayout: () => location.search.includes('hydrate') ? wait('workspace', 'host') : Promise.resolve({ success: true, data: location.search.includes('tiles') ? { version: 1, root: { type: 'split', id: 'split', direction: 'row', sizes: [0.5, 0.5], children: [{ type: 'session', id: 'tile-a', sessionId: 'a' }, { type: 'session', id: 'tile-b', sessionId: 'b' }] }, focusedTileId: 'tile-a' } : null }), saveSessionWorkspaceLayout: defaultMethod, saveExpandedProjects: defaultMethod, getPaneLayout: defaultMethod, savePaneLayout: defaultMethod },
+  uiState: { ...methods, getExpanded: () => wait('expanded', 'host'), getNavigationMemory: (hostId: string | null) => location.search.includes('lists') ? wait('memory', hostId ?? 'local') : defaultMethod(), saveNavigationMemory: defaultMethod, getSessionWorkspaceLayout: () => location.search.includes('hydrate') ? wait('workspace', 'host') : Promise.resolve({ success: true, data: location.search.includes('tiles') ? { version: 1, root: { type: 'split', id: 'split', direction: 'row', sizes: [0.5, 0.5], children: [{ type: 'session', id: 'tile-a', sessionId: 'a' }, { type: 'session', id: 'tile-b', sessionId: 'b' }] }, focusedTileId: 'tile-a' } : null }), saveSessionWorkspaceLayout: defaultMethod, saveExpandedProjects: defaultMethod, getPaneLayout: (_host: string | null, id: string) => location.search.includes('tab-race') ? wait('remembered', id) : defaultMethod(), savePaneLayout: defaultMethod },
   sessions: { getConversationMessageCount: () => Promise.resolve({ success: true, data: 0 }), getGitCommands: () => Promise.resolve({ success: true, data: [] }), getOutput: () => Promise.resolve({ success: true, data: [] }), getJsonMessages: defaultMethod, getStatistics: defaultMethod, hasChangesToRebase: () => Promise.resolve({ success: true, data: false }), hasStash: () => Promise.resolve({ success: true, data: false }), get: (id: string) => wait('pane', id), getAll: () => location.search.includes('lists') ? wait('runtime-list', runtime) : Promise.resolve({ success: true, data: location.search.includes('runtime') ? [] : panes }), markViewed: defaultMethod },
   projects: { resolveRunScript: defaultMethod, resolveSetupScript: defaultMethod, getAll: () => Promise.resolve({ success: true, data: [{ id: 1, name: 'Test', path: '/test' }] }), get: () => Promise.resolve({ success: true, data: { id: 1, name: 'Test', path: '/test' } }) },
   appearanceSnapshot: undefined,
@@ -117,7 +118,17 @@ Object.assign(window, { selectionTest: {
     const index = (kind === 'workspace' || kind === 'list') ? pending.map(item => item.kind === kind && item.id === id).lastIndexOf(true) : pending.findIndex(item => item.kind === kind && item.id === id);
     if (index < 0) throw new Error(`No ${kind} ${id} request`);
     const [request] = pending.splice(index, 1);
+    if (!error && kind === 'panels' && location.search.includes('tab-race')) {
+      request.resolve({ success: true, data: ['Closed', 'Remaining'].map((title, position) => ({
+        id: title, sessionId: id, title, type: 'logs', state: { isActive: position === 0, customState: {} },
+        metadata: { position, createdAt: '2026-01-01', lastActiveAt: '2026-01-01' },
+      })) });
+      return;
+    }
     request.resolve(error ? { success: false, error } : kind === 'memory' ? { success: true, data: { view: 'sessions', paneId: 'a', projectId: null } } : kind === 'runtime-list' ? { success: true, data: [{ ...panes[request.runtime === 'outgoing' && location.search.includes('no-collision') ? 1 : 0], name: `${request.runtime} Pane A` }] } : kind === 'pane' ? { success: true, data: { ...panes[0], name: `${request.runtime} Pane A` } } : kind === 'select' ? list(id) : kind === 'get' ? { success: true, data: sessionView(id) } : kind === 'list' ? list('a') : kind === 'workspace' ? { success: true, data: { version: 1, root: { type: 'session', id: 'tile-a', sessionId: 'a' }, focusedTileId: 'tile-a' } } : kind === 'panels' ? { success: true, data: [] } : { success: true, data: null });
+  },
+  deletePanel: (sessionId: string, panelId: string) => {
+    handlers.get('onPanelDeleted')?.forEach(listener => listener({ sessionId, panelId }));
   },
   emit: (kind: 'host' | 'pane' | 'resync') => {
     if (kind === 'host') { runtime = 'incoming'; handlers.get('onRemoteDaemonResyncRequested')?.forEach(listener => listener({ hostChanged: true })); }

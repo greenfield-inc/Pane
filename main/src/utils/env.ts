@@ -33,6 +33,14 @@ export function isOsIntegrationDisabled(env: NodeJS.ProcessEnv = process.env): b
   return env.PANE_DISABLE_OS_INTEGRATION === '1';
 }
 
+/**
+ * Test and benchmark launches (PANE_TEST_NO_ACTIVATE=1) never come to the front: an agent's test
+ * run must not pull the person out of the app they are in, full screen or not.
+ */
+export function launchesWithoutFocus(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.PANE_TEST_NO_ACTIVATE === '1';
+}
+
 export function isTailscaleDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.PANE_DISABLE_TAILSCALE === '1';
 }
@@ -43,6 +51,38 @@ export function getClaudeConfigDir(env: NodeJS.ProcessEnv = process.env): string
 
 export function getCodexHomeDir(env: NodeJS.ProcessEnv = process.env): string {
   return nonEmpty(env.CODEX_HOME) ?? path.join(os.homedir(), '.codex');
+}
+
+export function isAppImage(env: Record<string, string | undefined> = process.env): boolean {
+  return nonEmpty(env.APPIMAGE) !== undefined;
+}
+
+/**
+ * Variables the AppImage runtime sets for Pane itself. Children must not inherit them: zsh runs
+ * every command with ARGV0 as its argv[0] (breaking mise and Python's sys.executable), and APPDIR
+ * names a mount that disappears when Pane quits. Only stripped when APPIMAGE says Pane is an
+ * AppImage, so a user's own variables with these names pass through everywhere else.
+ */
+const APPIMAGE_RUNTIME_ENV_KEYS = ['ARGV0', 'APPDIR', 'APPIMAGE', 'OWD'] as const;
+
+/** A copy of `env` without the AppImage runtime's variables when Pane runs as an AppImage. */
+export function withoutAppImageRuntimeEnv<T extends Record<string, string | undefined>>(env: T): T {
+  if (!isAppImage(env)) return { ...env };
+  const result = { ...env };
+  for (const key of APPIMAGE_RUNTIME_ENV_KEYS) delete result[key];
+  return result;
+}
+
+/**
+ * Removes the AppImage runtime's variables, except APPIMAGE, from Pane's own environment, so the
+ * commands Pane runs with a copy of process.env don't inherit them either. APPIMAGE stays: Pane
+ * and electron-updater read it to find the AppImage file to replace on update.
+ */
+export function dropAppImageLaunchEnv(env: NodeJS.ProcessEnv = process.env): void {
+  if (!isAppImage(env)) return;
+  for (const key of APPIMAGE_RUNTIME_ENV_KEYS) {
+    if (key !== 'APPIMAGE') delete env[key];
+  }
 }
 
 /** An AppImage's execPath is a per-launch mount; APPIMAGE is the stable file. */

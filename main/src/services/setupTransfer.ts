@@ -1,3 +1,5 @@
+import { PERMISSION_MODES } from '../../../shared/types/config';
+import { SESSION_INSTRUCTION_MODES } from '../../../shared/types/sessionProfile';
 import { isValidAutoPauseHours, isValidChatReleaseMinutes } from '../../../shared/types/autoPause';
 import { BACKGROUND_ACTIVITY_PROFILES } from '../../../shared/types/backgroundActivity';
 import { isDeepStrictEqual } from 'node:util';
@@ -67,7 +69,7 @@ const SETUP_FILE_MAX_BYTES = 1024 * 1024;
 
 const AGENT_PRESET_KEYS = [
   'defaultOrchestratorAgent', 'defaultSessionCommand', 'defaultSessionResume',
-  'defaultSessionProfile', 'defaultSessionPinned', 'defaultPermissionMode', 'defaultModel',
+  'defaultSessionProfile', 'defaultSessionInstructionMode', 'defaultSessionPinned', 'defaultPermissionMode', 'defaultModel',
 ] as const satisfies readonly (keyof SetupAgentPresets)[];
 
 const APPEARANCE_KEYS = [
@@ -81,7 +83,7 @@ const PREFERENCE_CONFIG_KEYS = [
   'htmlFileOpenMode', 'enableCommitFooter', 'gitAttributionEnabled', 'autoCheckUpdates',
   'keepAwakeWhileSessionsActive', 'keepAwakeWhilePluggedIn', 'keepAwakeOnBattery', 'backgroundActivity', 'terminalPowerMode',
   'resumePausedOnOpen', 'autoPauseEnabled', 'autoPauseAfterHours', 'chatIdleReleaseMinutes',
-  'retention', 'voiceTranscriptionMode', 'voiceDictationLanguage', 'missionControlEnabled', 'notesEnabled', 'todosEnabled', 'autoContinueSessions', 'sessionProfilesEnabled',
+  'retention', 'voiceTranscriptionMode', 'voiceDictationLanguage', 'missionControlEnabled', 'notesEnabled', 'todosEnabled', 'autoContinueSessions',
   'sessionCreationPreferences',
 ] as const satisfies readonly (keyof SetupPreferences)[];
 
@@ -108,6 +110,7 @@ const FIELD_LABELS = {
   defaultSessionCommand: 'Session command',
   defaultSessionResume: 'Session resume',
   defaultSessionProfile: 'Session behavior',
+  defaultSessionInstructionMode: 'Session instructions',
   defaultSessionPinned: 'Pin new Sessions',
   defaultPermissionMode: 'Permission mode',
   defaultModel: 'Model',
@@ -150,7 +153,6 @@ const FIELD_LABELS = {
   notesEnabled: 'Notes',
   todosEnabled: 'To-dos',
   autoContinueSessions: 'Auto-continue Sessions',
-  sessionProfilesEnabled: 'Profiles',
   sessionCreationPreferences: 'New Pane defaults',
   auto_rename_sessions_to_pr: 'Rename Panes to their PR',
   sidebar_pane_row_layout: 'Sidebar Pane rows',
@@ -235,8 +237,16 @@ function agentTitle(command: string | undefined): string | undefined {
   return AGENT_LAUNCH_PRESETS.find(preset => preset.command.split(' ')[0] === program)?.title;
 }
 
+/** The file's single Session command slot: the default agent's own per-agent command, else the legacy global (#2023). */
+function sessionCommandForFile(config: AppConfig): string | undefined {
+  return config.defaultSessionCommands?.[normalizePaneChatAgent(config.defaultOrchestratorAgent)]
+    ?? config.defaultSessionCommand;
+}
+
 function exportAgentPresets(config: AppConfig, home: string, leftOut: SetupLeftOutItem[]): SetupAgentPresets {
   const presets: SetupAgentPresets = pickDefined(config, AGENT_PRESET_KEYS);
+  const sessionCommand = sessionCommandForFile(config);
+  if (sessionCommand !== undefined) presets.defaultSessionCommand = sessionCommand;
   const drop = (key: 'defaultSessionCommand' | 'defaultSessionProfile' | 'defaultSessionResume', text: string) => {
     if (looksSecret(text)) {
       delete presets[key];
@@ -446,16 +456,32 @@ const themeField = boundary.optional<Theme>({
 
 const resumeField = boundary.optional(boundary.nullable(customCommandResumeSchema));
 
-const sectionSchemas = {
-  agentPresets: boundary.object({
-    defaultOrchestratorAgent: boundary.optional(configuredAgentSchema),
-    defaultSessionCommand: stringField,
-    defaultSessionResume: resumeField,
-    defaultSessionProfile: stringField,
-    defaultSessionPinned: booleanField,
-    defaultPermissionMode: boundary.optional(boundary.enumeration('approve', 'ignore')),
-    defaultModel: stringField,
-  }),
+export const agentPresetFields = {
+  defaultOrchestratorAgent: boundary.optional(configuredAgentSchema),
+  defaultSessionCommand: stringField,
+  defaultSessionResume: resumeField,
+  defaultSessionProfile: stringField,
+  defaultSessionInstructionMode: boundary.optional(boundary.enumeration(...SESSION_INSTRUCTION_MODES)),
+  defaultSessionPinned: booleanField,
+  defaultPermissionMode: boundary.optional(boundary.enumeration(...PERMISSION_MODES)),
+  defaultModel: stringField,
+};
+
+export const sessionPreferenceFields = {
+  sessionCount: boundary.optional(boundary.number),
+  toolType: boundary.optional(boundary.enumeration('claude', 'none')),
+  selectedTools: boundary.optional(boundary.object({ claude: booleanField })),
+  claudeConfig: boundary.optional(boundary.object({
+    model: boundary.optional(boundary.enumeration('auto', 'sonnet', 'opus', 'haiku')),
+    permissionMode: boundary.optional(boundary.enumeration(...PERMISSION_MODES)),
+    ultrathink: booleanField,
+  })),
+  showAdvanced: booleanField,
+  startPinned: booleanField,
+};
+
+export const sectionSchemas = {
+  agentPresets: boundary.object(agentPresetFields),
   customCommands: boundary.array(boundary.object({
     name: boundary.nonEmptyString,
     command: boundary.string,
@@ -530,19 +556,7 @@ const sectionSchemas = {
     notesEnabled: booleanField,
     todosEnabled: booleanField,
     autoContinueSessions: booleanField,
-    sessionProfilesEnabled: booleanField,
-    sessionCreationPreferences: boundary.optional(boundary.object({
-      sessionCount: boundary.optional(boundary.number),
-      toolType: boundary.optional(boundary.enumeration('claude', 'none')),
-      selectedTools: boundary.optional(boundary.object({ claude: booleanField })),
-      claudeConfig: boundary.optional(boundary.object({
-        model: boundary.optional(boundary.enumeration('auto', 'sonnet', 'opus', 'haiku')),
-        permissionMode: boundary.optional(boundary.enumeration('ignore', 'approve')),
-        ultrathink: booleanField,
-      })),
-      showAdvanced: booleanField,
-      startPinned: booleanField,
-    })),
+    sessionCreationPreferences: boundary.optional(boundary.object(sessionPreferenceFields)),
     auto_rename_sessions_to_pr: stringField,
     sidebar_pane_row_layout: stringField,
     sidebar_attention_inbox: stringField,
@@ -821,7 +835,7 @@ export async function previewSetupImport(file: SetupFile, fileName: string, sour
     if (presets.defaultSessionProfile !== undefined) presets.defaultSessionProfile = tildeToHome(presets.defaultSessionProfile, home);
     const expanded = expandResume({ resume: presets.defaultSessionResume }, home).resume;
     if (expanded !== undefined) presets.defaultSessionResume = expanded;
-    const { section, changed } = previewValues('agentPresets', presets, pickDefined(config, AGENT_PRESET_KEYS));
+    const { section, changed } = previewValues('agentPresets', presets, { ...pickDefined(config, AGENT_PRESET_KEYS), defaultSessionCommand: sessionCommandForFile(config) });
     if (section.changes > 0) section.apply = { config: changed };
     sections.push(section);
   }

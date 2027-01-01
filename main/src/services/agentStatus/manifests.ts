@@ -240,6 +240,14 @@ export const CODEX_MANIFEST: AgentManifest = {
   id: 'codex',
   rules: [
     {
+      id: 'mcp_tool_approval',
+      state: 'blocked',
+      priority: 1150,
+      region: 'bottom_non_empty_lines(20)',
+      visibleBlocker: true,
+      regex: [/(?:^|\n)\s*\u203a?\s*[234]\.\s+Cancel\s+Cancel this tool call\s+enter to submit(?: answer| all)?\s*\|\s*esc to cancel\s*$/iu],
+    },
+    {
       id: 'osc_title_blocked',
       state: 'blocked',
       priority: 1100,
@@ -300,6 +308,16 @@ export const CODEX_MANIFEST: AgentManifest = {
       regex: [/press enter to continue\s*$/i],
     },
     {
+      // Codex can't use its background server. This menu has no footer: only its options follow, to the end of the screen.
+      id: 'daemon_prompt',
+      state: 'blocked',
+      priority: 1000,
+      region: 'whole_recent',
+      visibleBlocker: true,
+      any: [{ contains: ['cannot use the background server'] }, { contains: ['background server has incompatible'] }],
+      regex: [/\d+\. run without daemon this time[ \t]*(?:\n[ \t]*(?:[›»>][ \t]*)?\d+\. [^\n]*)*\s*$/i],
+    },
+    {
       // Folder trust since 0.160 ("esc back"); the 0.156 footer is in live_strong_blocker.
       id: 'folder_trust_prompt',
       state: 'blocked',
@@ -310,10 +328,11 @@ export const CODEX_MANIFEST: AgentManifest = {
       regex: [/enter continue · esc (?:back|quit)\s*$/i],
     },
     {
+      // Only a question still open on the last line: a reply that quotes one, such as a script's [y/N], is no question.
       id: 'weak_blocker',
       state: 'blocked',
       priority: 600,
-      region: 'whole_recent',
+      region: 'bottom_non_empty_lines(1)',
       any: [
         { contains: ['[y/n]'] },
         { contains: ['yes (y)'] },
@@ -417,12 +436,21 @@ export const CURSOR_MANIFEST: AgentManifest = {
       any: [{ contains: ['run (once) (y)'] }, { contains: ['esc or n'] }],
     },
     {
+      // Resuming an old chat: busy, but at no turn (TerminalPanelManager doesn't count it as work).
+      id: 'loading_conversation',
+      state: 'working',
+      priority: 500,
+      region: 'bottom_non_empty_lines(8)',
+      visibleWorking: true,
+      lineRegex: [/^\s*[⠀-⣿][⠀-⣿\s]*\s*Loading conversation\b/],
+    },
+    {
       id: 'spinner_status_line',
       state: 'working',
       priority: 500,
       region: 'bottom_non_empty_lines(8)',
       visibleWorking: true,
-      lineRegex: [/^\s*[⠀-⣿][⠀-⣿\s]*\s*(Working|Running|Loading conversation)\b/],
+      lineRegex: [/^\s*[⠀-⣿][⠀-⣿\s]*\s*(Working|Running)\b/],
     },
     {
       id: 'interruptible_composer',

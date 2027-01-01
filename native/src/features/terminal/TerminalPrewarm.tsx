@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { WebView } from 'react-native-webview';
+
+import { WebView } from '@/ui/WebView';
 
 import { terminalHtml } from './terminalHtml.generated';
 

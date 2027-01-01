@@ -1,6 +1,6 @@
 import type { OrchestrationSessionRecord, OrchestrationSessionSummary, OrchestrationSessionUpdateInput } from '../../../shared/types/orchestrationSession';
 import type { CustomCommandResume } from '../../../shared/types/customCommandResume';
-import { DEFAULT_SESSION_PROFILE } from '../../../shared/types/sessionProfile';
+import { DEFAULT_SESSION_PROFILE, type SessionInstructionMode } from '../../../shared/types/sessionProfile';
 
 /**
  * Folds a newer list entry into an open Session's full record. The list sends summaries (T-127),
@@ -49,6 +49,7 @@ export interface SessionSettingsValues {
   launchCommand: string;
   customResume: CustomCommandResume | null;
   profile: string;
+  instructionMode: SessionInstructionMode;
 }
 
 /**
@@ -64,6 +65,7 @@ export class SessionSettingsForm {
       launchCommand: prefill.launchCommand ?? '',
       customResume: prefill.customResume ?? null,
       profile: prefill.profile ?? DEFAULT_SESSION_PROFILE,
+      instructionMode: prefill.instructionMode ?? 'standard',
     };
   }
 

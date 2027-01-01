@@ -50,8 +50,6 @@ export class SimpleQueue<T, R = unknown> extends EventEmitter {
   }
 
   private activeJobs = 0;
-  private readonly activeRuns = new Set<Promise<void>>();
-  private readonly cleanupTimers = new Set<ReturnType<typeof setTimeout>>();
 
   private async startProcessing() {
     if (!this.processor) {
@@ -60,15 +58,8 @@ export class SimpleQueue<T, R = unknown> extends EventEmitter {
 
     // Process multiple jobs concurrently up to the concurrency limit
     while (this.queue.length > 0 && this.activeJobs < this.concurrency) {
-      this.startNextJob();
+      this.processNextJob();
     }
-  }
-
-  private startNextJob(): void {
-    const run = this.processNextJob().finally(() => {
-      this.activeRuns.delete(run);
-    });
-    this.activeRuns.add(run);
   }
 
   private async processNextJob() {
@@ -100,15 +91,13 @@ export class SimpleQueue<T, R = unknown> extends EventEmitter {
     this.activeJobs--;
     
     // Clean up completed job after a delay
-    const timer = setTimeout(() => {
-      this.cleanupTimers.delete(timer);
+    setTimeout(() => {
       this.jobs.delete(jobId);
     }, 5000);
-    this.cleanupTimers.add(timer);
     
     // Process next job if available
     if (this.queue.length > 0) {
-      this.startNextJob();
+      this.processNextJob();
     }
   }
 
@@ -121,15 +110,9 @@ export class SimpleQueue<T, R = unknown> extends EventEmitter {
   }
 
   async close() {
-    // Drop queued jobs so nothing new starts, then wait for active jobs so
-    // callers (and Windows temp-dir cleanup) never race an in-flight child process.
+    // Clean up
     this.queue = [];
-    this.contexts.clear();
-    while (this.activeRuns.size > 0) {
-      await Promise.allSettled([...this.activeRuns]);
-    }
-    for (const timer of this.cleanupTimers) clearTimeout(timer);
-    this.cleanupTimers.clear();
     this.jobs.clear();
+    this.contexts.clear();
   }
 }

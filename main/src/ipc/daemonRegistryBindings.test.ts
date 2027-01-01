@@ -17,8 +17,6 @@ import { registerPromptHandlers } from './prompt';
 import { registerScriptHandlers } from './script';
 import { registerSessionHandlers } from './session';
 import { registerVoiceHandlers } from './voice';
-import { registerLoopHandlers } from './loops';
-import type { LoopManager } from '../services/loops/loopManager';
 import { registerUsageHandlers } from './usage';
 import { registerMissionControlHandlers } from './missionControl';
 import type { AppServices } from './types';
@@ -27,17 +25,8 @@ import { PaneError, paneErrorText, toPaneDaemonError } from '../../../shared/pan
 
 const USAGE_CHANNELS = [
   'usage:get-report',
-  'usage:get-leaderboard-snapshot',
   'usage:get-status',
   'usage:rescan',
-] as const;
-const LOOP_CHANNELS = [
-  'loops:list',
-  'loops:save',
-  'loops:delete',
-  'loops:set-enabled',
-  'loops:run-now',
-  'loops:preview',
 ] as const;
 const MISSION_CONTROL_CHANNELS = [
   'mission-control:list-agents',
@@ -66,6 +55,8 @@ const PROJECT_CHANNELS = [
 
 const CONFIG_CHANNELS = [
   'remote:pwa-affordances',
+  'remote:host-settings:get',
+  'remote:host-settings:update',
   'remote:settings:update',
   'terminal:get-shell-settings',
   'terminal:set-preferred-shell',
@@ -79,8 +70,6 @@ const VOICE_CHANNELS = [
 
 const PROMPT_CHANNELS = [
   'sessions:get-prompts',
-  'prompts:get-all',
-  'prompts:get-by-id',
 ] as const;
 
 const PANE_CHAT_CHANNELS = [
@@ -98,6 +87,13 @@ const ORCHESTRATION_SESSION_CHANNELS = [
   'orchestration-sessions:peek',
   'orchestration-sessions:open',
   'orchestration-sessions:update',
+  'orchestration-sessions:snooze',
+  'orchestration-sessions:wake',
+  'orchestration-sessions:save-trigger',
+  'orchestration-sessions:preview-schedule',
+  'orchestration-sessions:delete-trigger',
+  'orchestration-sessions:run-trigger',
+  'orchestration-sessions:see-trigger',
   'orchestration-sessions:archive-preview',
   'orchestration-sessions:archive',
   'orchestration-sessions:reorder',
@@ -108,6 +104,7 @@ const ORCHESTRATION_SESSION_CHANNELS = [
   'orchestration-sessions:detach',
   'orchestration-sessions:activity-list',
   'orchestration-sessions:overview',
+  'orchestration-sessions:files',
   'orchestration-sessions:snapshots',
 ] as const;
 
@@ -119,8 +116,10 @@ const PERMISSION_CHANNELS = [
 const FILE_CHANNELS = [
   'file:read',
   'file:read-binary',
+  'file:download',
   'file:exists',
   'file:write',
+  'file:close-kept',
   'file:write-binary',
   'file:getPath',
   'git:commit',
@@ -147,6 +146,7 @@ const PANEL_CHANNELS = [
   'panels:open-html-file',
   'panels:create',
   'panels:delete',
+  'terminal:close-check',
   'panels:update',
   'panels:list',
   'panels:set-active',
@@ -164,7 +164,6 @@ const PANEL_CHANNELS = [
   'terminal:reply',
   'terminal:resize',
   'terminal:getState',
-  'terminal:saveState',
   'terminal:saveSnapshot',
   'terminal:clearScrollback',
   'terminal:setVisibility',
@@ -179,6 +178,7 @@ const PANEL_CHANNELS = [
   'terminal:upload-chunk',
   'terminal:upload-commit',
   'terminal:upload-cancel',
+  'terminal:upload-exists',
 ] as const;
 
 const SCRIPT_CHANNELS = [
@@ -191,7 +191,6 @@ const SCRIPT_CHANNELS = [
   'sessions:resize-terminal',
   'logs:runScript',
   'logs:stopScript',
-  'logs:isRunning',
 ] as const;
 
 const SESSION_CHANNELS = [
@@ -405,6 +404,8 @@ describe('daemon registry IPC bindings', () => {
       chatTabsEnabled: false,
       os: expect.stringMatching(/^(macOS|Windows|Linux)$/),
       resumePausedOnOpen: false,
+      pinnedProfiles: [],
+      defaultSessionPinned: false,
     });
   });
 
@@ -431,17 +432,6 @@ describe('daemon registry IPC bindings', () => {
 
     expect(registry.listChannels()).toEqual([...USAGE_CHANNELS].sort());
     expect(ipcMain.boundChannels.sort()).toEqual([...USAGE_CHANNELS].sort());
-  });
-
-  it('binds daemon-owned loop channels through the shared registry', () => {
-    const registry = new PaneCommandRegistry();
-    const ipcMain = createIpcMainStub();
-
-    // SAFETY: Binding never calls the manager.
-    registerLoopHandlers(ipcMain, {} as LoopManager, registry);
-
-    expect(registry.listChannels()).toEqual([...LOOP_CHANNELS].sort());
-    expect(ipcMain.boundChannels.sort()).toEqual([...LOOP_CHANNELS].sort());
   });
 
   it('binds daemon-owned missionControl channels through the shared registry', () => {
@@ -733,12 +723,10 @@ describe('daemon registry IPC bindings', () => {
 
     expect(registry.listChannels()).toEqual([...SESSION_CHANNELS, 'sessions:set-active-session'].sort());
     expect(ipcMain.boundChannels).toContain('sessions:set-active-session');
-    expect(ipcMain.boundChannels).toContain('debug:get-table-structure');
     expect(
       ipcMain.boundChannels.filter(
         channel =>
-          channel !== 'sessions:set-active-session' &&
-          channel !== 'debug:get-table-structure',
+          channel !== 'sessions:set-active-session',
       ).sort(),
     ).toEqual([...SESSION_CHANNELS].sort());
     expect(registry.has('sessions:set-active-session')).toBe(true);

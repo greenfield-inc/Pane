@@ -12,7 +12,7 @@ export const APPROVALS_SORT_ID = 'approvals-sort';
 
 const byTestId = (id: string) => `[data-testid="${id}"]`;
 
-/** An approval's column, wherever it is shown (a Session, Autopilot, the Approvals screen). */
+/** An approval's column, wherever it is shown (a Session, a to-do, the Approvals screen). */
 export const APPROVAL_COLUMN = byTestId(APPROVAL_COLUMN_ID);
 export const APPROVAL_REPLY_BOX = byTestId(APPROVAL_REPLY_BOX_ID);
 /** A row of the Approvals screen's list. */

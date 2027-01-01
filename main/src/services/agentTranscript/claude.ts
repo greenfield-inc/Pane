@@ -1,4 +1,6 @@
 import { getClaudeConfigDir } from '../../utils/env';
+import { commandExecutor } from '../../utils/commandExecutor';
+import type { WSLContext } from '../../utils/wslUtils';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { boundary, decodeOptionalBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
@@ -23,6 +25,30 @@ export function claudeProjectDirName(cwd: string): string {
   return cwd.replace(/[^a-zA-Z0-9]/gu, '-');
 }
 
+/** Check a saved ID across projects, or list only the Session's folder for
+ * recovery. An inaccessible distro tells us nothing about a saved ID. */
+export async function wslClaudeConversations(context: WSLContext, id?: string): Promise<string[] | undefined> {
+  // Match the Session's login and interactive startup. Its .bashrc can set
+  // CLAUDE_CONFIG_DIR and print a banner before the first transcript.
+  const rc = path.posix.join(context.linuxPath, '.pane-runtime', 'bashrc');
+  const query = [
+    'root="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"',
+    'printf "\\0pane\\0"',
+    'if [[ -x "${root%/*}" && ! -e "$root" ]]; then exit 0; fi',
+    id
+      ? 'find "$root" -mindepth 2 -maxdepth 2 -type f -name "$2.jsonl" -size +0c -printf "%T@ %f\\0" -quit'
+      : 'find "$root/$1" -maxdepth 1 -type f -size +0c -name "*.jsonl" -printf "%T@ %f\\0" | sort -zrn | head -z -n 2000',
+  ].join('\n');
+  try {
+    const args = ['-lc', 'exec bash --rcfile "$0" -ic "$@"', rc, query, 'bash', claudeProjectDirName(context.linuxPath), id ?? ''];
+    const { stdout } = await commandExecutor.execFileAsync('bash', args,
+      { cwd: context.linuxPath, timeout: 5000, silent: true }, context);
+    return stdout.split('\0pane\0')[1]?.split('\0').flatMap(row => /^\d+[.,]\d+ (.+)\.jsonl$/.exec(row)?.[1] ?? []);
+  } catch {
+    return undefined;
+  }
+}
+
 const claudeLine = boundary.union(
   boundary.object({
     type: boundary.literal('queue-operation'),
@@ -34,6 +60,8 @@ const claudeLine = boundary.union(
     type: boundary.enumeration('user', 'assistant'),
     isSidechain: boundary.optional(boundary.boolean),
     isMeta: boundary.optional(boundary.boolean),
+    // Claude's own text for a turn that failed (a usage limit, no connection).
+    isApiErrorMessage: boundary.optional(boundary.boolean),
     // Background-task notifications are user entries too; newer builds say who wrote each.
     origin: boundary.optional(boundary.object({ kind: boundary.optional(boundary.string) })),
     timestamp: boundary.optional(boundary.string),
@@ -52,6 +80,9 @@ const contentBlocks = boundary.array(boundary.object({ type: boundary.string }))
 function isToolUse(content: JsonValue): boolean {
   return decodeOptionalBoundary(content, contentBlocks)?.some(block => block.type === 'tool_use') ?? false;
 }
+
+// What Claude writes as a user entry when the person presses Esc; the turn before it was cut off.
+const INTERRUPTED_TEXT = /^\[Request interrupted by user(?: for tool use)?\]$/u;
 
 // Claude queues its own background-task notifications (`<task-notification>…`) like typed messages.
 const INJECTED_TEXT = /^<[a-z_-]+[\s>]/iu;
@@ -75,9 +106,11 @@ export function parseClaudeLine(line: string): TranscriptEntry | undefined {
   if (row.type === 'user') {
     const typed = row.message.role === 'user' && row.isMeta !== true && (row.origin?.kind ?? 'human') === 'human';
     // A prompt nobody typed (a background task's notification) still starts a turn.
-    return { kind: typed ? 'user' : 'boundary', text, timestampMs: timestampMs(row.timestamp) };
+    const entry: TranscriptEntry = { kind: typed ? 'user' : 'boundary', text, timestampMs: timestampMs(row.timestamp) };
+    return INTERRUPTED_TEXT.test(text) ? { ...entry, cutOff: true } : entry;
   }
-  return { kind: 'assistant', text, timestampMs: timestampMs(row.timestamp), messageId: row.message.id };
+  const reply: TranscriptEntry = { kind: 'assistant', text, timestampMs: timestampMs(row.timestamp), messageId: row.message.id };
+  return row.isApiErrorMessage === true ? { ...reply, cutOff: true } : reply;
 }
 
 async function isFile(file: string): Promise<boolean> {

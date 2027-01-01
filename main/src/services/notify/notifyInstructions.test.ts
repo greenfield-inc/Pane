@@ -206,7 +206,7 @@ describe('Pane Notify instructions in the agents\' user-level files', () => {
       // Pane's model first, then where scratch goes, from the contract's intro and working rules.
       expect.stringContaining('In Pane, work flows from a Session to Panes to tabs.'),
       expect.stringContaining('- Scratch: in Pane, put temporary files'),
-      'When PANE_SESSION_ID is set, you are in a Pane terminal: load the `pane` skill before using Pane (worktrees, Panes, Sessions, asking the person).',
+      'When PANE_SESSION_ID is set, load the `pane` skill before using Pane unless this Session has a Pane essentials section in AGENTS.md. In that case use those instructions.',
       expect.stringContaining('run `$PANE_RUNPANE_BIN` (Pane terminals set it'),
       '',
     ]);

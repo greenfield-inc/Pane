@@ -29,6 +29,14 @@ describe('a menu on screen', () => {
     expect(findMenu(captured('codex-trust'))?.choices).toEqual(['1. Trust and continue', '2. Back to Agent Command Center']);
   });
 
+  it('is found when updated Codex draws its cursor and prompt as »', () => {
+    const updated = captured('codex-approval').map((row) => row.replaceAll('›', '»'));
+    expect(findMenu(updated)).toMatchObject({
+      choices: ['1. Yes, proceed (y)', "2. Yes, and don't ask again for commands that start with `touch codex.txt` (p)", '3. No, and tell Codex what to do differently (esc)'],
+      question: ['Would you like to run the following command?', 'Environment: local', 'Reason: Allow creating codex.txt in the current directory?', '$ touch codex.txt'],
+    });
+  });
+
   it('is a different menu when the command it asks about changes, and the same one when only the cursor moves', () => {
     const permission = captured('claude-permission');
     const identity = (rows: string[]) => findMenu(rows)?.identity;

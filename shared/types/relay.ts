@@ -86,17 +86,6 @@ export interface RelayExchangeRequest {
   computer?: RelayComputerOffer;
 }
 
-/** `POST /pair/exchange` answer: the token, this computer, and tokens for every computer linked with it. */
-export interface RelayExchangeResult {
-  ok: true;
-  token: string;
-  clientId: string;
-  computer: RelayComputer;
-  linked: RelayComputerGrant[];
-  /** To a computer only: the maker's own routes, so the redeemer saves every way to reach it. */
-  routes?: ComputerRoutesReport;
-}
-
 /** What a link would join, shown before it is redeemed (`relay:link-preview`). */
 export interface LinkPreview {
   /** The computer whose link this is. */
@@ -170,8 +159,13 @@ export const RELAY_DEVICE_COMMANDS = {
   list: 'relay:devices',
   /** `{clientId}` → `{removed: string[], notReached: string[]}` (computer names). */
   removePhoneEverywhere: 'relay:remove-phone-everywhere',
-  /** `{computerId}` → `{removed: string[], notReached: string[]}` */
+  /**
+   * `{computerId, also?}` → `{removed: string[], notReached: string[]}`. `also`: relay ids of computers that
+   * came in through it (`through` on their records here), unlinked with it.
+   */
   unlinkComputerEverywhere: 'relay:unlink-computer-everywhere',
+  /** → `{notUpdated: Array<{id, name}>}`: linked computers on a Pane that doesn't ask for its own tokens yet. */
+  linkStatus: 'relay:link-status',
   /** "Not you? Unlink" on the computer that made the link. `{computerId}` → `{removed, notReached}` (computer names). */
   undoJoin: 'relay:undo-join',
 } as const;

@@ -3,6 +3,18 @@
 `runpane update` defaults to the running Pane app and the CLI that received the
 command, on the machine where the command runs. A remote host selected in the UI
 does not change that target. Use `--pane-only` or `--cli-only` for one component.
+When Pane already is the latest release, or newer, it keeps running: an older CLI that
+pip or Pane itself installed is updated on its own, and otherwise nothing changes and the
+command prints `"phase": "current"`. An older npm `runpane` hands its commands to Pane's CLI, so
+update it with `runpane doctor --fix`. A canary counts as equal to the stable release with the
+same number; `--version <release>` gets you back to stable.
+An update restarts Pane, so while agents work or wait for an
+answer, chat tabs included, it fails with `ERR_UPDATE_STOPS_AGENTS`, says how many
+there are and changes nothing. The agent that runs the command counts too. Ask the
+person, then run it with `--yes`. Without it, agents are counted again right before
+Pane stops: if one started meanwhile, the update ends as `failed` with the same message
+in `error`, and Pane keeps running. A Pane from before this question cannot report its
+chat tabs, so they are not counted there.
 The Update button in Settings uses the app's built-in updater instead, and does
 not need the prerequisites below; see [Built-in updater](#built-in-updater). When a prerequisite is missing, `runpane update`
 hands off to that built-in updater: the running Pane downloads the latest release,
@@ -21,7 +33,18 @@ Run `runpane update --dry-run --json` first to see the executable, data director
 CLI owner and supervisor capability without starting an update.
 When Pane is not running on the machine, for example because a failed update
 left it unable to start, `runpane update` installs the requested release
-(latest by default) instead, like `runpane install`. If even `runpane` fails, see
+(latest by default) instead, like `runpane install`. On Linux, a missing desktop
+socket can also mean a remote daemon is running in another data directory.
+When runpane finds a system installation or a managed daemon, it stops before
+installing a desktop AppImage.
+
+For a Debian host, download the new `.deb` for the host's architecture, save it
+as `Pane.deb`, and run `sudo apt install ./Pane.deb`. For a headless AppImage,
+replace the existing AppImage and make it executable. If you use the systemd
+user service, run `systemctl --user restart pane-remote-daemon.service`.
+Otherwise restart the daemon with its original command and `--pane-dir`.
+
+If even `runpane` fails, see
 [Bundled runpane](RUNPANE_BUNDLED_CLI.md#how-it-works) for its fallback to `node`.
 
 ## Built-in updater
@@ -41,9 +64,16 @@ removed, a toast offers **Tonight**, **Later** or **Restart now**:
   Resume dialog offers it when it belongs to the active project.
 - **Later** hides the toast for 4 hours. The sidebar button stays.
 - **Tonight** restarts between 2:00 and 5:00 local time, once nothing has run for
-  an hour and the keyboard and mouse have been idle for 30 minutes. To cancel,
-  click the sidebar button (now **Restarts tonight**), then **Don't restart
-  tonight**.
+  an hour and the keyboard and mouse have been idle for 30 minutes. Before it
+  restarts, Pane also checks every terminal: a dev server or another command still
+  running puts the restart off for an hour at a time. To cancel, click the sidebar
+  button (now **Restarts tonight**), then **Don't restart tonight**.
+
+While Pane [runs in the background](KEEP_RUNNING.md), where no toast shows, a
+downloaded update restarts Pane at night as **Tonight** does, once any **Later** has
+run out, and Pane comes back without its window. The Linux AppImage is the exception:
+its update waits for you to restart Pane. **Restart to update** in the menu bar or
+tray menu does it now.
 
 Clicking the sidebar button while something runs says what is running and offers
 **Restart anyway**. A macOS install whose signature cannot be verified downloads

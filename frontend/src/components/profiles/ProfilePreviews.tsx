@@ -3,7 +3,7 @@ import { agentLabel } from '../../../../shared/agents';
 import type { ProfileSubagentNode, ProfileSummary, ProfileTreeNode } from '../../../../shared/types/profileEditor';
 import type { JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import { fileKey, useProfilesStore } from '../../stores/profilesStore';
-import { profileDisplayName } from '../../utils/profileAvatar';
+import { profileDisplayName } from '../../../../shared/profileAvatar';
 import { MarkdownPreview } from '../MarkdownPreview';
 import { ProfileAvatar } from './ProfileAvatar';
 import { SquareTerminal } from 'lucide-react';

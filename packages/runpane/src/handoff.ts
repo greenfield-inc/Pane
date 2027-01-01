@@ -12,7 +12,7 @@ import { RunpaneError } from './errors';
 // Machine writes go through one request each; larger files go in parts joined on the destination.
 import { divergedCopy, WRITE_CHUNK_BYTES, type FileDigest } from './checkedCopy';
 import { RUNPANE_CONTRACT } from './generated/contract';
-import { readTailnet, resolveMachine, workspaceTarget, type TailnetMachine } from './workspace';
+import { listGap, readMachines, readTailnet, resolveMachine, runsHere, workspaceTarget, type TailnetMachine } from './workspace';
 import { agentModelArgs, agentTerminalCommand } from './agents';
 
 /**
@@ -47,7 +47,7 @@ const THIS_MACHINE = /\b(this machine|this computer|here|locally|local|localhost
 const REPORT_TIMEOUT_MS = 180_000;
 
 export interface HandoffDestination {
-  /** A Tailscale machine name, or null for this machine. */
+  /** A machine's name, or null for this machine. */
   machine: string | null;
   agent: RunpaneAgent;
   model?: string;
@@ -68,6 +68,16 @@ export interface DestinationOverrides {
  * Flags win over the text. Anything it cannot place is an error, not a guess.
  */
 export function parseDestination(text: string, machines: readonly TailnetMachine[], overrides: DestinationOverrides = {}): HandoffDestination {
+  return readDestination(text, machines, overrides).destination;
+}
+
+/** A destination and the machine it matched (none for this one): two machines can share a name, so don't look it up again by name. */
+interface MatchedDestination {
+  destination: HandoffDestination;
+  target?: TailnetMachine;
+}
+
+function readDestination(text: string, machines: readonly TailnetMachine[], overrides: DestinationOverrides, gap?: string): MatchedDestination {
   let local = false;
   const words = text.replace(THIS_MACHINE, () => { local = true; return ' '; })
     .split(/[\s,]+/).filter(Boolean);
@@ -93,17 +103,18 @@ export function parseDestination(text: string, machines: readonly TailnetMachine
   const agent = overrides.agent ?? agents[0];
   if (!agent) throw new Error(`Name the agent: ${RUNPANE_CONTRACT.enums.agents.join(', ')}. For example: runpane handoff "claude opus on parsas-macbook-pro" --note-file ~/handoff.md`);
 
-  let machine: string | null = null;
+  let matched: TailnetMachine | undefined;
   if (overrides.machine) {
-    machine = machineName(resolveMachine(overrides.machine, machines));
+    matched = resolveMachine(overrides.machine, machines, gap);
   } else if (unknown.length > 1) {
     throw new Error(`Could not read "${unknown.join(' ')}" in "${text}". Name one machine, or pass --machine <name>.`);
   } else if (unknown.length === 1) {
     if (local) throw new Error(`"${text}" names this machine and "${unknown[0]}". Name one.`);
-    machine = machineName(resolveMachine(unknown[0], machines));
+    matched = resolveMachine(unknown[0], machines, gap);
   }
 
-  const destination: HandoffDestination = { machine, agent };
+  const target = matched && !runsHere(matched) ? matched : undefined;
+  const destination: HandoffDestination = { machine: target?.name ?? null, agent };
   const model = overrides.model ?? models[0];
   const effort = overrides.effort ?? efforts[0];
   if (model !== undefined && !/^[A-Za-z0-9._:/-]+$/.test(model)) throw new Error('Invalid model identifier. Use letters, numbers, dots, underscores, colons, slashes, or hyphens.');
@@ -119,11 +130,7 @@ export function parseDestination(text: string, machines: readonly TailnetMachine
   if (model) destination.model = model;
   if (effort) destination.effort = effort;
   if (wsl) destination.wsl = true;
-  return destination;
-}
-
-function machineName(machine: TailnetMachine): string | null {
-  return machine.self ? null : machine.name;
+  return { destination, target };
 }
 
 const agentSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.agents);
@@ -316,7 +323,7 @@ interface Destination {
   name: string;
   shell: string;
   os: 'macOS' | 'Windows' | 'Linux';
-  run(command: string[], timeoutMs?: number): Promise<{ exitCode: number | null; stdout: string; stderr: string }>;
+  run(command: string[], timeoutMs?: number, env?: Record<string, string>): Promise<{ exitCode: number | null; stdout: string; stderr: string }>;
   write(target: string, content: string, encoding?: 'utf8' | 'base64'): Promise<string>;
   repos(): Promise<ReturnType<typeof repoListResultSchema.decode>>;
   create(request: PaneCreateRequest): Promise<ReturnType<typeof paneCreateResultSchema.decode>>;
@@ -340,8 +347,18 @@ async function remoteDestination(machine: TailnetMachine): Promise<Destination> 
     os: probe.os,
     repos: () => invokeRemoteDaemon(target, 'runpane:repos:list', [], repoListResultSchema),
     create: (request) => invokeRemoteDaemon(target, 'runpane:panes:create', [request], paneCreateResultSchema, REPORT_TIMEOUT_MS),
-    run: (argv, timeoutMs = 120_000) =>
-      invokeRemoteDaemon(target, 'runpane:machine:exec', [{ command: argv.map((arg) => quote(arg, shell)).join(' '), timeoutMs }], execResultSchema, timeoutMs + 30_000),
+    run: (argv, timeoutMs = 120_000, env) => {
+      let command = argv.map(arg => quote(arg, shell)).join(' ');
+      // The remote shell starts a fresh process for each call. Set its child's environment there.
+      if (env) {
+        const entries = Object.entries(env);
+        const prefix = /(?:powershell|pwsh)(?:\.exe)?$/i.test(shell)
+          ? entries.map(([key, value]) => `$env:${key}=${quoted(value, true)};`).join(' ')
+          : `env ${entries.map(([key, value]) => quote(`${key}=${value}`, shell)).join(' ')}`;
+        command = `${prefix} ${command}`;
+      }
+      return invokeRemoteDaemon(target, 'runpane:machine:exec', [{ command, timeoutMs }], execResultSchema, timeoutMs + 30_000);
+    },
     write: async (file, content, encoding = 'utf8') =>
       (await invokeRemoteDaemon(target, 'runpane:machine:write', [{ path: file, content, encoding }], writeResultSchema, REPORT_TIMEOUT_MS)).path,
     invoke: (channel, args, schema) => invokeRemoteDaemon(target, channel, args, schema, REPORT_TIMEOUT_MS),
@@ -355,8 +372,8 @@ function localDestination(name: string, paneDir?: string): Destination {
     create: (request) => invokeDaemon('runpane:panes:create', [request], paneCreateResultSchema, { paneDir, timeoutMs: REPORT_TIMEOUT_MS }),
     os: process.platform === 'win32' ? 'Windows' : process.platform === 'darwin' ? 'macOS' : 'Linux',
     shell: process.platform === 'win32' ? 'powershell' : (process.env.SHELL ?? 'sh'),
-    run: (command, timeoutMs = 120_000) => new Promise((resolve) => {
-      const child = spawn(command[0], command.slice(1), { shell: false, timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'] });
+    run: (command, timeoutMs = 120_000, env) => new Promise((resolve) => {
+      const child = spawn(command[0], command.slice(1), { env: { ...process.env, ...env }, shell: false, timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'] });
       let stdout = '';
       let stderr = '';
       child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
@@ -431,7 +448,7 @@ function receiverInstructions(origin: NoteOrigin, state: GitState, remote: strin
     '1. Read the repository\'s AGENTS.md or CLAUDE.md, then this whole note.',
     `2. Check the git state: your worktree starts at sender commit ${state.head}; \`git log -1 --format=%H\` must print ${state.head}. If it does not, stop and report.`,
     '3. Run the commands under "How to verify" to confirm the state the note describes, then continue from "Next steps".',
-    `4. Push your commits to the original branch: \`git push ${remote} HEAD:${state.branch}\`. Never force-push.`,
+    `4. Push your commits to the original branch: \`git push ${quote(remote, 'sh')} ${quote(`HEAD:${state.branch}`, 'sh')}\`. Never force-push.`,
     `5. When you finish or get blocked, report back to the sender: ${reportTarget}`,
   ].join('\n');
 }
@@ -609,7 +626,8 @@ async function existingCopy(destination: Destination, session: NativeSession): P
   const store = session.files[0].home.split('/').slice(0, 2).join('/');
   const result = destination.os === 'Windows'
     ? await destination.run(['powershell', '-NoProfile', '-Command',
-      `Get-ChildItem -Recurse -File -Path '${store}' -Filter '${name}' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }`], 60_000)
+      'Get-ChildItem -Recurse -File -LiteralPath $env:PANE_HANDOFF_STORE -Filter $env:PANE_HANDOFF_NAME -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }'],
+      60_000, { PANE_HANDOFF_STORE: store, PANE_HANDOFF_NAME: name })
     : await destination.run(['find', store, '-name', name, '-type', 'f'], 60_000);
   const found = result.stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   if (found.length > 1) {
@@ -940,7 +958,9 @@ interface HandoffResult {
 
 export async function runHandoff(parsed: ParsedArgs): Promise<number> {
   const cwd = process.cwd();
-  const tailnet = await readTailnet();
+  const text = parsed.handoffDestination ?? '';
+  // The template needs only this machine's name.
+  const tailnet = parsed.handoffTemplate ? await readTailnet() : await readMachines(parsed.paneDir, `${text} ${parsed.handoffMachine ?? ''}`);
   const self = tailnet.ok ? tailnet.self.name : (process.env.HOSTNAME ?? 'this-machine');
   // Which tab the receiver reports back to; planCarry may correct PANE_PANEL_ID.
   let senderPanel: string | null | undefined;
@@ -961,14 +981,14 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
     return 0;
   }
 
-  const text = parsed.handoffDestination ?? '';
   if (!text && !parsed.handoffMachine && !parsed.agent) {
     throw new Error('runpane handoff needs a destination, for example: runpane handoff "claude opus on parsas-macbook-pro" --note-file ~/handoff.md. Start the note with: runpane handoff --template > ~/handoff.md');
   }
-  const machines = tailnet.ok ? [tailnet.self, ...tailnet.machines] : [];
-  const destination = parseDestination(text, machines, {
+  const found = readDestination(text, tailnet.ok ? [tailnet.self, ...tailnet.machines] : [], {
     machine: parsed.handoffMachine, agent: parsed.agent, model: parsed.handoffModel, effort: parsed.handoffEffort,
-  });
+  }, listGap(tailnet));
+  const { destination } = found;
+  let { target } = found;
   if (destination.wsl) throw new Error('Handoff to a WSL receiver is not supported yet. Choose a native destination without wsl; nothing was committed or sent.');
   // OpenCode receives a handoff only to continue an OpenCode session; a fresh OpenCode agent
   // with only the note is not supported. Decide that before touching git or the destination.
@@ -1005,11 +1025,10 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
   // never a checkout. Anywhere inside git, even in a Session terminal, keeps the Pane route below.
   const sessionId = getPaneOrchestrationSessionId();
   if (sessionId && !tryGit(['rev-parse', '--show-toplevel'], cwd)) {
-    return handOffSession({ parsed, sessionId, destination, machines, self, origin: origin(null), noteText, noteInfo, warnings, say });
+    return handOffSession({ parsed, sessionId, destination, target, self, origin: origin(null), noteText, noteInfo, warnings, say });
   }
 
   let state = withoutNote(readGitState(cwd), parsed.handoffNoteFile);
-  let target = destination.machine ? machines.find((machine) => machine.name === destination.machine) : undefined;
   let remote = target ? await remoteDestination(target) : localDestination(self, parsed.paneDir);
   let listed: ReturnType<typeof repoListResultSchema.decode>;
   try {
@@ -1322,7 +1341,7 @@ interface SessionHandoff {
   parsed: ParsedArgs;
   sessionId: string;
   destination: HandoffDestination;
-  machines: TailnetMachine[];
+  target?: TailnetMachine;
   self: string;
   origin: NoteOrigin;
   noteText?: string;
@@ -1337,8 +1356,7 @@ interface SessionHandoff {
  * and next action. Nothing is pushed or copied but the note, and the sender Session stays as it is.
  * Like every Session, the receiver waits for its first message.
  */
-async function handOffSession({ parsed, sessionId, destination, machines, self, origin, noteText, noteInfo, warnings, say }: SessionHandoff): Promise<number> {
-  const target = destination.machine ? machines.find((machine) => machine.name === destination.machine) : undefined;
+async function handOffSession({ parsed, sessionId, destination, target, self, origin, noteText, noteInfo, warnings, say }: SessionHandoff): Promise<number> {
   if (!target) {
     throw new RunpaneError(
       'ERR_HANDOFF_SESSION_SAME_MACHINE',

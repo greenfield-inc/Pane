@@ -15,9 +15,9 @@ let replies: Reply[];
 let activityReplies: JsonValue[] = [];
 let cleanup: () => void;
 
-const statusEvent = (panelId: string, sessionId: string, state: string): RemoteDaemonEventEnvelope => ({
+const statusEvent = (panelId: string, sessionId: string, state: string, workedVisibly = state === 'idle'): RemoteDaemonEventEnvelope => ({
   channel: 'panel:agentStatus',
-  args: [{ panelId, sessionId, state, reason: null }],
+  args: [{ panelId, sessionId, state, reason: null, workedVisibly }],
   timestamp: '2026-10-08T00:00:00.000Z',
 });
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -131,10 +131,46 @@ describe('remote panel status', () => {
     expect(isDone('Q')).toBe(false);
   });
 
+  it('does not call a Pane done when no agent was seen working there (#1028)', async () => {
+    replies[0]([]);
+    await flush();
+    emit(statusEvent('q1', 'Q', 'working'));
+    emit(statusEvent('q1', 'Q', 'idle', false));
+    expect(paneStatus('Q')).toBe('idle');
+    expect(isDone('Q')).toBe(false);
+  });
+
   it('forgets the previous host when the client disconnects', async () => {
     replies[0]([{ sessionId: 'P', panelId: 'p1', state: 'working' }]);
     await flush();
     cleanup();
     expect(paneStatus('P')).toBe('unknown');
+  });
+
+  it('keeps Ready through a reload, and marks a Pane that finished while the page was away', async () => {
+    const saved = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => void saved.set(key, value), removeItem: (key: string) => void saved.delete(key) });
+    const page = async (agents: JsonValue) => {
+      cleanup();
+      useRemoteSessionStore.getState().reset('ready-host');
+      subscribe('connected');
+      replies[0](agents);
+      await flush();
+    };
+    const agents = (q: string, r: string, s: string) => [
+      { sessionId: 'Q', panelId: 'q1', state: q }, { sessionId: 'R', panelId: 'r1', state: r }, { sessionId: 'S', panelId: 's1', state: s },
+    ];
+    await page(agents('working', 'working', 'idle'));
+    emit(statusEvent('q1', 'Q', 'idle'));
+    expect(isDone('Q')).toBe(true);
+
+    await page(agents('idle', 'idle', 'idle'));
+    expect([isDone('Q'), isDone('R'), isDone('S')]).toEqual([true, true, false]);
+
+    // Opened, it is read here for good.
+    useRemoteSessionStore.getState().selectSession('Q');
+    await page(agents('idle', 'idle', 'idle'));
+    expect([isDone('Q'), isDone('R')]).toEqual([false, true]);
+    vi.unstubAllGlobals();
   });
 });

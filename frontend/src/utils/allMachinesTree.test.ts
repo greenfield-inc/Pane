@@ -160,7 +160,7 @@ describe('buildAllMachinesTree', () => {
       )),
     ]);
 
-    expect(tree.sessions[0].panes.map(item => item.pane.name)).toEqual(['fix-checkout-race', 'add-dark-mode']);
+    expect(tree.sessions[0].members.map(item => item.row?.pane.name)).toEqual(['fix-checkout-race', 'add-dark-mode']);
   });
 
   it('shows one project row for a repository cloned under different folder names on two machines', () => {
@@ -211,19 +211,46 @@ describe('buildAllMachinesTree', () => {
       view(studio, snapshot([project(1, 'acme-web', [pane('p1', 'fix-checkout-race')])])),
     ]);
 
-    expect(tree.sessions.map(row => [row.key, row.session.name, row.panes.map(item => item.pane.name)])).toEqual([
+    expect(tree.sessions.map(row => [row.key, row.session.name, row.members.map(item => item.row?.pane.name)])).toEqual([
       ['build-box-profile:s1', 'Backup rotation', ['nightly-backup']],
     ]);
   });
 
-  it('leaves out a to-do\'s Session and its Panes from its record alone, before that machine\'s to-dos arrive (T-7)', () => {
+  it('resolves remote members by machine even when a local Pane has the same id', () => {
+    const session = record('s1', 'Checkout', ['p1', 'p2']);
+    session.associations[1].machine = { id: build.id, label: 'old name' };
+    const local = view(studio, snapshot([project(1, 'shop', [pane('p1', 'cart'), pane('p2', 'unrelated')])], { sessions: [session] }));
+    const remote = view(build, snapshot([project(2, 'shop', [pane('p2', 'payments')])]));
+
+    expect(buildAllMachinesTree([local]).sessions[0].members).toMatchObject([
+      { row: { key: 'local:p1' } },
+      { association: { paneId: 'p2', machine: { label: 'old name' } }, row: undefined },
+    ]);
+    const tree = buildAllMachinesTree([local, remote]);
+    expect(tree.sessions[0].members.map(member => member.row?.key)).toEqual(['local:p1', 'build-box-profile:p2']);
+    expect(tree.panes.map(row => row.pane.name)).toEqual(['cart', 'unrelated', 'payments']);
+  });
+
+  it('shows this computer’s Pane under a Session hosted elsewhere using the shared install id', () => {
+    const session = record('s1', 'Checkout', ['p1']);
+    session.associations[0].machine = { id: 'studio-on-build', label: 'studio', installId: 'studio-install' };
+    const tree = buildAllMachinesTree([
+      view(build, snapshot([], { sessions: [session] })),
+      view({ ...studio, installId: 'studio-install' }, snapshot([project(1, 'shop', [pane('p1', 'cart')])])),
+    ]);
+    expect(tree.sessions[0].members.map(member => member.row?.key)).toEqual(['local:p1']);
+  });
+
+  it('lists a Session an older computer still marks with a to-do\'s number, and its Panes, once each', () => {
     const tree = buildAllMachinesTree([
       view(build, snapshot([project(1, 'infra', [pane('p1', 'nightly-backup'), pane('p2', 'invoice-pdfs')])], {
         sessions: [record('s1', 'Backup rotation', ['p1']), record('s2', 'T-26 · Invoice PDFs', ['p2'], { todoNumber: 26 })],
       })),
     ]);
-    expect(tree.sessions.map(row => row.key)).toEqual(['build-box-profile:s1']);
-    expect(tree.panes.map(row => row.pane.name)).toEqual(['nightly-backup']);
+    expect(tree.sessions.map(row => [row.key, row.members.map(item => item.row?.pane.name)])).toEqual([
+      ['build-box-profile:s1', ['nightly-backup']], ['build-box-profile:s2', ['invoice-pdfs']],
+    ]);
+    expect(tree.panes.map(row => row.pane.name)).toEqual(['nightly-backup', 'invoice-pdfs']);
   });
 });
 

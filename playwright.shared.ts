@@ -33,6 +33,16 @@ export function getPlaywrightPreviewServer(port = getPlaywrightPort()) {
   };
 }
 
+/** Builds the renderer into frontend/dist, then serves it: for suites that start from the source alone. */
+export function getPlaywrightBuiltServer(port = getPlaywrightPort()) {
+  const preview = getPlaywrightPreviewServer(port);
+  return {
+    ...preview,
+    command: `pnpm --filter frontend exec vite build --logLevel error && ${preview.command}`,
+    timeout: 120 * 1000,
+  };
+}
+
 export function getPlaywrightServerEnv(
   port = getPlaywrightPort(),
   extraEnv: PlaywrightServerEnvironment = {},
@@ -40,6 +50,8 @@ export function getPlaywrightServerEnv(
   return {
     // A fresh PANE_DIR's first launch plays the launch animation over the app; tests start past it.
     PANE_DISABLE_LAUNCH_INTRO: '1',
+    // A config whose server launches the app (electron-dev): it never takes focus from the person's app.
+    PANE_TEST_NO_ACTIVATE: '1',
     ...extraEnv,
     PORT: String(port),
     VITE_PORT: String(port),

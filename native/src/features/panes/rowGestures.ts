@@ -8,6 +8,8 @@ export interface SwipeRowActions {
   onArchive: () => void;
   /** Pause or Resume beside Archive; rows that can't pause leave it out. */
   pause?: { paused: boolean; onToggle: () => void };
+  /** Snooze until… (or Wake now) beside Pause; only Session rows have it. */
+  snooze?: { snoozed: boolean; onPress: () => void };
 }
 
 /**
@@ -16,10 +18,11 @@ export interface SwipeRowActions {
  */
 export function rowMenu(title: string, onOpen: () => void, actions: SwipeRowActions | undefined): ActionMenu | null {
   if (!actions) return null;
-  const { pinned, onTogglePinned, onArchive, pause } = actions;
+  const { pinned, onTogglePinned, onArchive, pause, snooze } = actions;
   const items: MenuAction[] = [{ label: 'Open', icon: { ios: 'arrow.up.forward.square', android: 'open_in_new' }, onPress: onOpen }];
   if (onTogglePinned) items.push({ label: pinned ? 'Unpin' : 'Pin', icon: pinned ? { ios: 'pin.slash', android: 'keep_off' } : { ios: 'pin', android: 'keep' }, onPress: onTogglePinned });
   if (pause) items.push({ label: pause.paused ? 'Resume' : 'Pause', icon: pause.paused ? { ios: 'play', android: 'play_arrow' } : { ios: 'pause', android: 'pause' }, onPress: pause.onToggle });
+  if (snooze) items.push({ label: snooze.snoozed ? 'Wake now' : 'Snooze until…', icon: snooze.snoozed ? { ios: 'sun.max', android: 'wb_sunny' } : { ios: 'moon.zzz', android: 'snooze' }, onPress: snooze.onPress });
   items.push({ label: 'Archive', icon: { ios: 'archivebox', android: 'archive' }, destructive: true, onPress: onArchive });
   return { title, actions: items };
 }

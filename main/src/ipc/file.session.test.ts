@@ -1,10 +1,12 @@
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
+import Database from 'better-sqlite3-multiple-ciphers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IpcMain } from 'electron';
 import type { AppServices } from './types';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
+import { ensureFileVersionsSchema } from '../database/fileVersions';
 import { registerFileHandlers } from './file';
 
 let directory: string;
@@ -13,11 +15,13 @@ let registry: PaneCommandRegistry;
 beforeEach(async () => {
   directory = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-session-files-'));
   registry = new PaneCommandRegistry();
+  const db = new Database(':memory:');
+  ensureFileVersionsSchema(db);
   // SAFETY: Only these Session fields and service methods are read by file handlers.
   const services = { sessionManager: {
     getSession: (id: string) => ({ id, isHidden: true, worktreePath: directory }),
     getProjectContext: () => undefined,
-  } } as AppServices;
+  }, databaseService: { getDb: () => db } } as AppServices;
   // SAFETY: Registration only uses the IpcMain handle method.
   registerFileHandlers({ handle: vi.fn() } as IpcMain, services, registry);
   await fs.writeFile(path.join(directory, 'notes.md'), 'Session notes');
@@ -25,6 +29,43 @@ beforeEach(async () => {
 afterEach(async () => { await fs.rm(directory, { recursive: true, force: true }); });
 
 describe('private Session files without a project', () => {
+  it('reuses literal listings until a fresh search and caps the result size', async () => {
+    const request = { sessionId: '__orchestration_session_test__terminal__', pattern: 'notes', limit: 10000, fresh: false };
+    const reads = vi.spyOn(fs, 'readdir');
+    try {
+      await registry.invoke('file:search', [request]);
+      await registry.invoke('file:search', [request]);
+      expect.soft(reads).toHaveBeenCalledTimes(1);
+      await Promise.all(Array.from({ length: 201 }, (_, i) => fs.writeFile(path.join(directory, `notes-${i}`), '')));
+      const fresh = await registry.invoke('file:search', [{ ...request, fresh: true }]);
+      expect(fresh).toMatchObject({ success: true, files: { length: 200 } });
+    } finally {
+      reads.mockRestore();
+    }
+  });
+
+  it('finds new files when a phone repeats its search without a freshness flag', async () => {
+    const request = { sessionId: '__orchestration_session_test__terminal__', pattern: 'notes', limit: 200 };
+    await registry.invoke('file:search', [request]);
+    await fs.writeFile(path.join(directory, 'notes-new.md'), '');
+    await expect(registry.invoke('file:search', [request])).resolves.toMatchObject({
+      success: true, files: expect.arrayContaining([expect.objectContaining({ path: 'notes-new.md' })]),
+    });
+  });
+
+  it('uses the same nested path for sidebar search, tree listings and rename on every platform', async () => {
+    const sessionId = '__orchestration_session_test__terminal__';
+    await fs.mkdir(path.join(directory, 'Project.API'));
+    await fs.writeFile(path.join(directory, 'Project.API', 'appsettings.json'), '{}');
+    const file = { name: 'appsettings.json', path: 'Project.API/appsettings.json', isDirectory: false };
+    const request = { sessionId, pattern: 'api\\apst' };
+    await expect(registry.invoke('file:search', [{ ...request, sidebar: true }])).resolves.toEqual({ success: true, files: [file] });
+    await expect(registry.invoke('file:list', [{ sessionId, path: 'Project.API' }])).resolves.toMatchObject({ success: true, files: [file] });
+    await expect(registry.invoke('file:search', [request])).resolves.toEqual({ success: true, files: [] });
+    await expect(registry.invoke('file:rename', [{ sessionId, filePath: file.path, newName: 'settings.json' }]))
+      .resolves.toEqual({ success: true, path: 'Project.API/settings.json' });
+  });
+
   it.each(['__pane_chat_session__', '__orchestration_session_test__terminal__'])('lists, reads, writes and resolves files for %s', async sessionId => {
     await expect(registry.invoke('file:list', [{ sessionId }])).resolves.toMatchObject({ success: true, files: expect.arrayContaining([expect.objectContaining({ name: 'notes.md' })]) });
     await expect(registry.invoke('file:read', [{ sessionId, filePath: 'notes.md' }])).resolves.toMatchObject({ success: true, content: 'Session notes' });

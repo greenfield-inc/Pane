@@ -16,6 +16,8 @@ import { TodoStore } from '../todos/todoStore';
 import { activeTodoService } from '../todos/todosFeature';
 
 describe('NotifyService in-use poll', () => {
+  const publish = vi.fn();
+  const onQuestion = vi.fn();
   let idleSeconds: number;
   let reads: number;
   let service: NotifyService;
@@ -41,7 +43,8 @@ describe('NotifyService in-use poll', () => {
       rendererArguments: () => [],
       headless: true,
       machine: 'mini',
-      publish: () => {},
+      publish: publish.mockReset(),
+      onQuestion: onQuestion.mockReset(),
       sendToMachine: async () => {},
       refreshMachine: async () => {},
       idleSeconds: () => { reads += 1; return idleSeconds; },
@@ -53,6 +56,49 @@ describe('NotifyService in-use poll', () => {
     service.dispose();
     vi.unstubAllEnvs();
     vi.useRealTimers();
+  });
+
+  it('stops listening to config changes when disposed', () => {
+    expect(configManager.listenerCount('config-updated')).toBe(1);
+    service.dispose();
+    expect(configManager.listenerCount('config-updated')).toBe(0);
+  });
+
+  it('starts fresh phone alerts for a card that left this machine and came back', async () => {
+    vi.stubEnv('PANE_APPROVALS_PUSH_AFTER_MS', '1000');
+    const queue = service.queue;
+    void queue.ask({ question: { ui: 'approve', title: 'Ready?' }, source: { name: 'feature', agent: 'Claude', paneId: 'p1', panelId: 'one' } });
+    await vi.advanceTimersByTimeAsync(1100);
+    const [id] = queue.snapshot().queue;
+    const revision = { asked: 'When?', whatChanged: 'Added timing', context: 'Tomorrow' };
+    const now = Date.now();
+    void queue.update({ panelId: 'one' }, id, revision);
+    await vi.advanceTimersByTimeAsync(10);
+    const { carried } = queue.takeForMove('move', [id], 'studio');
+    await vi.advanceTimersByTimeAsync(10);
+    onQuestion.mockClear();
+    queue.takeIn([{ ...carried[0], pushed: false, readyAgain: undefined, createdAt: now }]);
+    await vi.advanceTimersByTimeAsync(10);
+    vi.setSystemTime(now);
+    void queue.update({ panelId: 'one' }, id, revision);
+    await vi.advanceTimersByTimeAsync(10);
+    queue.run({ type: 'answer', id, answer: { approved: true }, version: 3 });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(onQuestion.mock.calls.map(([event]) => event.open)).toEqual([true]);
+  });
+
+  it('cancels only the answered phone alert even if sharing the answer fails', async () => {
+    vi.stubEnv('PANE_APPROVALS_PUSH_AFTER_MS', '1000');
+    for (const panelId of ['one', 'two']) {
+      void service.queue.ask({ question: { ui: 'approve', title: panelId }, source: { name: 'feature', agent: 'Claude', paneId: 'p1', panelId } });
+    }
+    await vi.advanceTimersByTimeAsync(10);
+    const [id, waiting] = service.queue.snapshot().queue;
+    publish.mockImplementationOnce(() => { throw new Error('offline'); });
+    service.queue.run({ type: 'answer', id, answer: { approved: true } });
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(onQuestion).toHaveBeenCalledOnce();
+    expect(onQuestion).toHaveBeenCalledWith(expect.objectContaining({ item: expect.objectContaining({ id: waiting }), open: true }));
   });
 
   it('does not read whether the computer is in use while nothing waits', async () => {
@@ -197,7 +243,7 @@ describe('NotifyService in the background', () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
     const navigated = vi.fn();
     // The main window, with only what navigating uses.
-    const window: BrowserWindow = Object.assign(Object.create(BrowserWindow.prototype), { isDestroyed: () => false, isMinimized: () => false, restore: () => {}, show: () => {}, focus: () => {}, webContents: { send: navigated } });
+    const window: BrowserWindow = Object.assign(Object.create(BrowserWindow.prototype), { isDestroyed: () => false, isMinimized: () => false, restore: () => {}, show: () => {}, showInactive: () => {}, focus: () => {}, webContents: { send: navigated } });
     class FakeConfigManager extends EventEmitter {
       getConfig(): AppConfig { return { machineId: 'mini' }; }
     }
@@ -250,19 +296,19 @@ describe('NotifyService in the background', () => {
   });
 });
 
-describe('NotifyService links in a card', () => {
+describe('NotifyService main window', () => {
   let service: NotifyService | undefined;
   afterEach(() => {
     service?.dispose();
     vi.unstubAllEnvs();
   });
 
-  function withSetting(openLinksIn: 'pane' | 'system') {
+  function withSetting(openLinksIn: 'pane' | 'system', publish?: () => void) {
     vi.stubEnv('PANE_DISABLE_OS_INTEGRATION', '1');
     const navigated = vi.fn();
     const opened = vi.fn(async () => undefined);
     // The main window, with only what navigating uses.
-    const window: BrowserWindow = Object.assign(Object.create(BrowserWindow.prototype), { isDestroyed: () => false, isMinimized: () => false, restore: () => {}, show: () => {}, focus: () => {}, webContents: { send: navigated } });
+    const window: BrowserWindow = Object.assign(Object.create(BrowserWindow.prototype), { setOverlayIcon: () => {}, isDestroyed: () => false, isMinimized: () => false, restore: () => {}, show: () => {}, showInactive: () => {}, focus: () => {}, webContents: { send: navigated } });
     class FakeConfigManager extends EventEmitter {
       getConfig(): AppConfig { return { machineId: 'mini' }; }
     }
@@ -272,9 +318,9 @@ describe('NotifyService links in a card', () => {
       getMainWindow: () => window,
       findPane: () => undefined,
       rendererArguments: () => [],
-      headless: true,
+      headless: !publish,
       machine: 'mini',
-      publish: () => {},
+      publish: publish ?? (() => {}),
       sendToMachine: async () => {},
       refreshMachine: async () => {},
       linksOpenIn: () => openLinksIn,
@@ -284,6 +330,21 @@ describe('NotifyService links in a card', () => {
     const id = service.queue.snapshot().items[0]?.id ?? '';
     return { service, id, navigated, opened };
   }
+
+  it('delivers the local snapshot and retries identical shared state after a publish failure', async () => {
+    const publish = vi.fn().mockImplementationOnce(() => { throw new Error('offline'); });
+    const { service, navigated } = withSetting('pane', publish);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(navigated).toHaveBeenCalledWith('notify:snapshot', expect.objectContaining({ items: [expect.anything()] }));
+    expect(publish).toHaveBeenCalledTimes(1);
+
+    service.queue.setActiveMachine('devbox');
+    await new Promise(resolve => setImmediate(resolve));
+    expect(publish).toHaveBeenCalledTimes(2);
+    service.queue.setActiveMachine('local');
+    await new Promise(resolve => setImmediate(resolve));
+    expect(publish).toHaveBeenCalledTimes(2);
+  });
 
   it('opens a card\'s link beside its Pane in the main window, raised', async () => {
     const { service, id, navigated, opened } = withSetting('pane');
@@ -340,7 +401,7 @@ describe('NotifyService: a remote member\'s --todo (T-51, D-1 C, D-4)', () => {
       publish: () => {},
       sendToMachine: async () => {},
       refreshMachine: async () => {},
-      memberMachine: (paneId) => (paneId === 'pane-b' ? 'tylers-macbook-pro' : undefined),
+      memberMachine: (paneId) => (paneId === 'pane-b' ? { id: 'book', label: 'tylers-macbook-pro' } : undefined),
       // As main wires it (ipc/notify.ts): the to-do service only while To-dos is on.
       todoOf: (panelId, explicit) => activeTodoService({ todoService: todos, configManager })?.todoLinkFor(panelId, explicit),
       sessionRecord: () => ({ name: 'Firecracker Grain', paneId: 'owner-a', archived: false }),
@@ -349,35 +410,11 @@ describe('NotifyService: a remote member\'s --todo (T-51, D-1 C, D-4)', () => {
     return service.queue.snapshot().items.find(item => item.id === 'in-1');
   }
 
-  it('both machines have a T-28: the card on the Session\'s machine links its own T-28, and the worker\'s T-28 is untouched', async () => {
-    const worker = await machineWithT28('Phone-number sign-up, sign-in and invites', 'install-b');
-    const session = await machineWithT28('Accept Google Cloud\'s HIPAA BAA', 'install-a');
-    const workersOwn = worker.require(28);
-    // On the MacBook: the Pane is in no Session there, so its check writes nothing.
-    const check = worker.checkReportTodo('tab-b', 'T-28', false);
-    expect(check.todoNumber).toBeUndefined();
-    worker.recordReportTodo(check);
-    expect(worker.require(28)).toEqual(workersOwn);
-    // On the mini: the report arrives with the MacBook's install id, and links the mini's T-28.
-    const card = sessionMachine(session, { state: 'blocked', question: 'Q-84: Phone-number accounts: go?', todo: 'T-28', installId: 'install-b', reportedAt: new Date().toISOString() });
-    expect(card?.todo).toEqual({ number: 28, title: 'Accept Google Cloud\'s HIPAA BAA', installId: 'install-a' });
-    expect(card?.source.name).toBe('Signup on tylers-macbook-pro');
-  });
-
-  it('a number the Session\'s machine has no open to-do for leaves the card unlinked, and says why in the log', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  it('a file a worker on another machine links names that machine, so this one\'s file at the same path is never taken for it', async () => {
     const session = await machineWithT28('Mine', 'install-a');
-    const card = sessionMachine(session, { state: 'blocked', question: 'Q-2: go?', todo: 'T-99', installId: 'install-b', reportedAt: new Date().toISOString() });
-    expect(card).toBeDefined();
-    expect(card?.todo).toBeUndefined();
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('A worker on tylers-macbook-pro asked about T-99, which is no open to-do on this machine'));
-    warn.mockRestore();
-  });
-
-  it('an older worker machine sends no install id: the Session\'s machine still links its own T-28', async () => {
-    const session = await machineWithT28('Accept Google Cloud\'s HIPAA BAA', 'install-a');
-    const card = sessionMachine(session, { state: 'blocked', question: 'Q-84: go?', todo: 'T-28', reportedAt: new Date().toISOString() });
-    expect(card?.todo).toMatchObject({ number: 28, title: 'Accept Google Cloud\'s HIPAA BAA' });
+    const summary = JSON.stringify({ needs_you: { question: 'Q-3: go?', files: ['/work/plan.html', 'https://x.dev/page'] } });
+    const card = sessionMachine(session, { state: 'blocked', question: 'Q-3: go?', summary, reportedAt: new Date().toISOString() });
+    expect(card?.links).toMatchObject([{ path: '/work/plan.html', machine: 'tylers-macbook-pro' }, { url: 'https://x.dev/page' }]);
   });
 
   it('To-dos off on the Session\'s machine: the card shows with no to-do link and its T-28 is untouched', async () => {

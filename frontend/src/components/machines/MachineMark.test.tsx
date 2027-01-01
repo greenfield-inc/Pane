@@ -3,9 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MachineMark, MachineRowMark, machineMarkTitle } from './MachineMark';
 
 describe('MachineMark', () => {
-  it('draws the letters on the machine colour in a fixed 18px box for rows', () => {
+  it('draws the letters on the machine colour in an 18px box for rows, which widens for wide letters', () => {
     const markup = renderToStaticMarkup(<MachineMark letters="TL" slot={2} size="row" />);
-    expect(markup).toContain('width:18px;height:18px;color:var(--color-machine-3)');
+    expect(markup).toContain('min-width:18px;height:18px;padding-inline:1px;color:var(--color-machine-3)');
     expect(markup).toContain('>TL</span>');
   });
 

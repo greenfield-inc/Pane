@@ -1,5 +1,7 @@
 #!/usr/bin/env node
+import { runGroups, runSessionTimer } from './sessionGroups';
 import { runUpdate, runUpdateHelper } from './update';
+import { assertLinuxUpdateTarget } from './updatePreflight';
 import { RUNPANE_CONTRACT } from './generated/contract';
 import * as os from 'node:os';
 import { stdin as input, stdout as output } from 'node:process';
@@ -19,11 +21,10 @@ import { EXIT_NOT_RUN, runCommandInTab } from './run';
 import { isTodoCommand, todosDisabledError, todosOn } from './todosFeature';
 import { runLink } from './pairingLink';
 import { runSecretsDelete, runSecretsExec, runSecretsLease, runSecretsLeaseEnd, runSecretsList, runSecretsRequest, runSecretsSet } from './secrets';
-import { BROWSER_VERBS, runBrowser } from './browser';
+import { runBrowser, runBrowserSignedIn } from './browser';
 import { runDevicesAct, runDevicesClose, runDevicesFree, runDevicesList, runDevicesOpen, runDevicesRun, runDevicesScreenshot, runDevicesUsage } from './devices';
 import { runThemeRead, runThemeReset, runThemeSet } from './theme';
-import { runMachineCleanup, runMachineHealth } from './machine';
-import { runAutopilotAnswer, runAutopilotClose, runAutopilotRewrite, runAutopilotStack, runAutopilotStackPush, runAutopilotStatus, runAutopilotWaiting } from './autopilot';
+import { runMachineCleanup, runMachineHealth, runSavedMachine } from './machine';
 import { helpText, isRunArgv, parseRunpaneArgs, splitWorkspacePassThrough, wantsJsonOutput, type ParsedArgs, type RunpaneCommand } from './commands';
 import { PaneDaemonClientError, resolvePaneDirectory, routeDaemonCallsTo, routedOtherMachine, withRoutedMachine } from './daemonClient';
 import { paneIntro, renderPaneIntro } from './paneIntro';
@@ -77,11 +78,6 @@ import {
   runLockAcquire,
   runLockList,
   runLockRelease,
-  runLoopsDelete,
-  runLoopsList,
-  runLoopsRun,
-  runLoopsSave,
-  runLoopsSetEnabled,
   runSessionsSetAgent,
   runSessionsSwitchProfile,
   runSessionsReloadProfile,
@@ -113,14 +109,16 @@ import { runRelay } from './relay';
 import { handOffToManagedCli } from './managedCli';
 import { assertSupportedCliRuntime } from './nodeRuntime';
 import {
+  findMachine,
+  browserWorkspaceNext,
+  SIGN_IN_CHECK,
   readWorkspaceSummary,
-  requireTailnet,
-  resolveMachine,
   runWorkspaceExec,
   runWorkspaceList,
   runWorkspaceRead,
   runWorkspaceSetEnabled,
   runWorkspaceWrite,
+  runsHere,
   workspaceHintFor,
   workspaceTarget
 } from './workspace';
@@ -178,28 +176,34 @@ const THIS_MACHINE_ONLY = new Set<string>([
   // These pick their own machine with --machine (or --all).
   'ask', 'models',
   // Workspace commands pick their own machine; `workspace state` is a daemon call and passes through.
+  'machines save', 'machines forget',
   'workspace list', 'workspace enable', 'workspace disable', 'workspace read', 'workspace write', 'workspace exec',
   // These read or change this machine's own secret store; another machine runs its own.
   'secrets list', 'secrets set', 'secrets delete', 'secrets exec', 'secrets request', 'secrets lease', 'secrets lease end',
   // Device tools act for the calling tab's Pane; a machine without Xcode reaches its Mac itself.
   'devices list', 'devices open', 'devices screenshot', 'devices act', 'devices run', 'devices close', 'devices usage', 'devices free',
-  // Browser tools act on the browser tabs of the calling tab's Pane.
-  ...BROWSER_VERBS.map((verb) => `browser ${verb}`),
 ]);
 
 /** `runpane workspace <machine> <command...>`: the same command, answered by that machine's Pane. */
 async function runOnMachine(machineQuery: string, command: string[]): Promise<number> {
   const parsed = parseRunpaneArgs(command);
+  if (parsed.command === 'help' && parsed.helpTopic?.startsWith('browser')) return main(command);
+  if (parsed.command === 'browser signed-in') {
+    throw new RunpaneError('ERR_BROWSER_LOCAL_ONLY', `Run the sign-in check on ${os.hostname()} to include ${machineQuery}. Nothing ran.`, SIGN_IN_CHECK);
+  }
+  if (parsed.command.startsWith('browser ')) {
+    throw new RunpaneError('ERR_BROWSER_LOCAL_ONLY', `This agent runs on ${os.hostname()}. To drive a page hosted on ${machineQuery}, run an agent in a Pane there. Nothing ran.`, browserWorkspaceNext(machineQuery));
+  }
   if (THIS_MACHINE_ONLY.has(parsed.command)) {
     throw new Error(`runpane ${parsed.command} runs on this machine only. On ${machineQuery}, use: runpane workspace ${machineQuery} exec -- runpane ${command.join(' ')}`);
   }
-  const tailnet = await requireTailnet(parsed.paneDir);
-  const machine = resolveMachine(machineQuery, [tailnet.self, ...tailnet.machines]);
-  routeDaemonCallsTo(workspaceTarget(machine), machine.self, machineQuery);
+  const machine = await findMachine(machineQuery, parsed.paneDir);
+  const here = runsHere(machine);
+  routeDaemonCallsTo(workspaceTarget(machine), here, machineQuery);
   try {
     return await main(command);
   } catch (error) {
-    if (!(error instanceof Error) || machine.self) throw error;
+    if (!(error instanceof Error) || here) throw error;
     const failure = describeFailure(error);
     throw new RunpaneError(failure.code, withRoutedMachine(failure.message), failure.next && withRoutedMachine(failure.next));
   } finally {
@@ -223,7 +227,7 @@ type CommandHandler = (parsed: ParsedArgs, telemetryContext: WrapperTelemetryCon
 const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'help': async (parsed, _telemetryContext) => {
     if (!parsed.helpTopic) console.log(`${renderPaneIntro(paneIntro(resolvePaneDirectory(parsed.paneDir)))}\n`);
-    console.log(helpText(parsed.helpTopic, todosOn(parsed.paneDir)));
+    console.log(helpText(parsed.helpTopic, todosOn()));
     if (!parsed.helpTopic || parsed.helpTopic === 'workspace') {
       console.log(['', ...(await readWorkspaceSummary(parsed.paneDir)).lines].join('\n'));
     }
@@ -296,6 +300,7 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'devices close': async (parsed) => runDevicesClose(parsed),
   'devices usage': async (parsed) => runDevicesUsage(parsed),
   'devices free': async (parsed) => runDevicesFree(parsed),
+  'browser signed-in': runBrowserSignedIn,
   'browser open': async (parsed) => runBrowser(parsed),
   'browser tabs': async (parsed) => runBrowser(parsed),
   'browser close': async (parsed) => runBrowser(parsed),
@@ -336,6 +341,19 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'sessions pin': async (parsed) => runSessionsPin(parsed, true),
   'sessions unpin': async (parsed) => runSessionsPin(parsed, false),
   'sessions pause': async (parsed) => runPause(parsed, 'session', 'pause'),
+  'sessions snooze': async (parsed) => runSessionTimer(parsed),
+  'sessions wake': async (parsed) => runSessionTimer(parsed),
+  'sessions send-later': async (parsed) => runSessionTimer(parsed),
+  'sessions add-trigger': async (parsed) => runSessionTimer(parsed),
+  'sessions remove-trigger': async (parsed) => runSessionTimer(parsed),
+  'groups list': async (parsed) => runGroups(parsed),
+  'groups show': async (parsed) => runGroups(parsed),
+  'groups create': async (parsed) => runGroups(parsed),
+  'groups edit': async (parsed) => runGroups(parsed),
+  'groups delete': async (parsed) => runGroups(parsed),
+  'groups move': async (parsed) => runGroups(parsed),
+  'groups add': async (parsed) => runGroups(parsed),
+  'groups remove': async (parsed) => runGroups(parsed),
   'sessions resume': async (parsed) => runPause(parsed, 'session', 'resume'),
   'sessions set-agent': async (parsed, _telemetryContext) => {
     return runSessionsSetAgent(parsed);
@@ -360,15 +378,10 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'lock list': async (parsed, _telemetryContext) => {
     return runLockList(parsed);
   },
+  'machines save': async (parsed) => runSavedMachine(parsed),
+  'machines forget': async (parsed) => runSavedMachine(parsed),
   'machine health': async (parsed) => runMachineHealth(parsed),
   'machine cleanup': async (parsed) => runMachineCleanup(parsed),
-  'loops list': async (parsed) => runLoopsList(parsed),
-  'loops create': async (parsed) => runLoopsSave(parsed),
-  'loops update': async (parsed) => runLoopsSave(parsed),
-  'loops run': async (parsed) => runLoopsRun(parsed),
-  'loops pause': async (parsed) => runLoopsSetEnabled(parsed, false),
-  'loops resume': async (parsed) => runLoopsSetEnabled(parsed, true),
-  'loops delete': async (parsed) => runLoopsDelete(parsed),
   'todos create': async (parsed) => runTodos(parsed),
   'todos update': async (parsed) => runTodos(parsed),
   'todos attach': async (parsed) => runTodos(parsed),
@@ -478,13 +491,6 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'notify': async (parsed) => runNotify(parsed),
   'inbox': async (parsed) => runInbox(parsed),
   'inbox ack': async (parsed) => runInboxAck(parsed),
-  'autopilot status': async (parsed) => runAutopilotStatus(parsed),
-  'autopilot waiting': async (parsed) => runAutopilotWaiting(parsed),
-  'autopilot stack': async (parsed) => runAutopilotStack(parsed),
-  'autopilot stack push': async (parsed) => runAutopilotStackPush(parsed),
-  'autopilot answer': async (parsed) => runAutopilotAnswer(parsed),
-  'autopilot close': async (parsed) => runAutopilotClose(parsed),
-  'autopilot rewrite': async (parsed) => runAutopilotRewrite(parsed),
   'agents doctor': async (parsed, _telemetryContext) => {
     return runAgentsDoctor(parsed);
   },
@@ -522,8 +528,8 @@ if (unexpectedHandlers.length) throw new Error('Unexpected command handlers: '+u
 async function dispatchParsedCommand(parsed: ParsedArgs, telemetryContext: WrapperTelemetryContext): Promise<number> {
   const handler = commandHandlers.get(parsed.command);
   if (!handler) throw new Error('Unsupported command: '+parsed.command);
-  // To-dos off (T-39): `todos …` refuses here; another machine's Pane, reached through `workspace <machine>`, decides for itself.
-  if (!routedOtherMachine() && !todosOn(parsed.paneDir)) {
+  // To-dos is removed: `todos …` refuses here; another machine's Pane, reached through `workspace <machine>`, decides for itself.
+  if (!routedOtherMachine() && !todosOn()) {
     if (isTodoCommand(parsed.command)) throw todosDisabledError();
     // An older prompt's `--todo` still lets the report, card or agent through, unlinked.
     delete parsed.todo;
@@ -720,6 +726,7 @@ async function updateOrReinstall(parsed: ParsedArgs, telemetryContext: WrapperTe
   } catch (error) {
     // Only the Pane host lookup connects to the daemon; --cli-only and --status never reach it.
     if (!(error instanceof PaneDaemonClientError && error.connectionFailure)) throw error;
+    assertLinuxUpdateTarget(resolvePaneDirectory(parsed.paneDir));
     console.log('runpane: Pane is not running on this machine, so runpane installs the release instead of updating it in place.');
     return installOrUpdate(parsed, telemetryContext);
   }

@@ -214,6 +214,13 @@ describe('a tab that runs one command', () => {
     await expect(registry.invoke('runpane:panels:resume', [{ panelId }])).rejects.toMatchObject({ code: 'ERR_RUNPANE_COMMAND_NOT_RESUMABLE' });
   }, 90_000);
 
+  it('counts as running until it ends, even when the shell starts no program of its own', async () => {
+    const panel = await run('sleep 3');
+    expect(await terminalPanelManager.countRunning()).toEqual({ agents: 0, programs: 1 });
+    await finished(panel);
+    await vi.waitFor(async () => expect(await terminalPanelManager.countRunning()).toEqual({ agents: 0, programs: 0 }));
+  }, 90_000);
+
   it('answers a wait that runs out while the command keeps running', async () => {
     const started = await registry.invoke('runpane:panels:run', [{ paneId: sessionId, command: 'sleep 600' }]);
     const { panelId } = decodeBoundary(started, boundary.object({ panelId: boundary.string }));

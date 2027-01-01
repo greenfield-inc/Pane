@@ -16,6 +16,7 @@ export interface AgentChatConfig {
   adapter?: { package: string; executableEnv: string; npmShimScript?: string; sessionFolderSettingsMeta?: string };
   minimumVersion: string;
   apiKeyEnv?: readonly string[];
+  askMode?: { mode: string; env: string };
   fullAccess?: { mode?: string; args?: true };
   riskyModes?: readonly string[];
   terminalConversationsLoad: boolean;
@@ -24,6 +25,8 @@ export interface AgentChatConfig {
   skills?: 'meta' | 'dollar';
   /** The model of Pane's plain Agent Farm profile, pane/<agent> (T-63). */
   profileModel?: string;
+  /** The company whose service reads this agent's conversations, named before a transcript is handed to it (T-220). */
+  provider?: string;
   /** A switch to another Agent Farm profile of this agent keeps the conversation (T-63). */
   profileSwitchKeepsConversation?: boolean;
   legacyClients?: boolean;
@@ -47,7 +50,18 @@ export interface AgentSessionConfig {
   selectors?: readonly string[];
 }
 
+/** One headless turn that names a new worktree (schema.json). */
+export interface AgentNamingConfig {
+  model: string;
+  args: readonly string[];
+  output: 'result-json' | 'last-message-file';
+  settings?: { flag: string; value: object };
+  mcpList?: readonly string[];
+}
+
 interface AgentConfigBase {
+  naming?: AgentNamingConfig;
+  models?: { flag: string };
   title: string;
   label: string;
   icon: string;
@@ -61,6 +75,7 @@ interface AgentConfigBase {
     /** Set to one launch's config whose `pane` MCP server reads the tab's Pane endpoint from its environment (OpenCode). */
     paneMcpConfigEnv?: string;
     paneMcpConfigFlag?: string;
+    editableDirectoryFlag?: string;
     platforms?: readonly string[];
     /** Takes the starting message as an argument; otherwise Pane types it once the agent's input box is idle. */
     promptArgument?: boolean;
@@ -70,6 +85,8 @@ interface AgentConfigBase {
   install: { url: string; command: string; fallbackPaths?: readonly string[] };
   /** Transcript folders, relative to the home the CLI runs with. */
   transcriptDirs?: readonly string[];
+  /** Its `/compact`: whether it takes words that say what to keep; absent when it has none. */
+  compact?: 'message' | 'plain';
   /** Per-session temp folders: `{tmp}` is /tmp on macOS and Linux, the OS temp folder on Windows; `{uid}` the user id. */
   tempDirs?: readonly string[];
   onboarding?: boolean;

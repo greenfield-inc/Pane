@@ -206,11 +206,10 @@ export function mergeSummaries(
       isBinary,
     });
   }
-  const files = [...filesByPath.values()];
   for (const path of untracked) {
-    if (!files.some(file => file.path === path)) {
-      files.push({ path, kind: 'added', additions: null, deletions: null, isBinary: false });
+    if (!filesByPath.has(path)) {
+      filesByPath.set(path, { path, kind: 'added', additions: null, deletions: null, isBinary: false });
     }
   }
-  return files;
+  return [...filesByPath.values()];
 }

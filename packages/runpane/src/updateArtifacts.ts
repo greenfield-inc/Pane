@@ -34,7 +34,10 @@ export async function stageApp(host: UpdateHost, requested: string, directory: s
   const metadata = resolved.release.assets?.find(asset => asset.name === 'continuity.json');
   if (!metadata) throw new RunpaneError('ERR_UPDATE_TARGET_PROTOCOL', 'This release does not declare the continuity protocol. Pane remains running.', 'Choose a release supporting independent updates; older installers require a manual update.');
   const response = await fetch(metadata.browser_download_url, { signal: AbortSignal.timeout(30_000) });
-  if (!response.ok) throw new Error('The release continuity manifest could not be downloaded. Pane remains running.');
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error('The release continuity manifest could not be downloaded. Pane remains running.');
+  }
   const manifest = decodeBoundary(await response.json(), boundary.object({ protocol: boundary.literal(1), version: boundary.nonEmptyString, artifacts: boundary.array(boundary.object({ name: boundary.nonEmptyString, sha256: boundary.nonEmptyString })) }));
   if (manifest.version !== resolved.release.tag_name.replace(/^v/, '')) throw new Error('The continuity manifest identifies a different release.');
   const expected = manifest.artifacts.find(item => item.name === resolved.artifact.name)?.sha256;
@@ -59,7 +62,10 @@ export async function stageApp(host: UpdateHost, requested: string, directory: s
     // The public installer historically treats checksums as optional. Independent
     // updates require one before shutting down a healthy Linux host.
     const response = await fetch(resolved.checksumUrl, { signal: AbortSignal.timeout(30_000) });
-    if (!response.ok) throw new Error('A release checksum is required for an independent Linux update.');
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new Error('A release checksum is required for an independent Linux update.');
+    }
     const line = (await response.text()).split(/\r?\n/).find(item => item.trim().endsWith(downloaded.fileName));
     if (!line || line.trim().split(/\s+/)[0].toLowerCase() !== sha(artifact)) throw new Error('The AppImage release checksum is missing or invalid.');
     fs.chmodSync(artifact, 0o755);

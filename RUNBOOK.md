@@ -16,7 +16,7 @@ each computer its `runpane.net` address for QR pairing.
 | Nightly / canary | `Nightly / Canary Release` (`nightly-release.yml`) | manual, with `channel` and `source_ref` | Publishes a GitHub prerelease that is not marked Latest and has no update metadata, so auto-update never moves stable users onto it |
 | Remote PWA preview | `Deploy Remote PWA Preview` (`deploy-remote-pwa-preview.yml`) | push to `main` or `nightly` | Builds `frontend`, pushes an image to Google Artifact Registry, and deploys it to Cloud Run |
 | Phone app updates | `Native OTA Updates` (`native-updates.yml`) | push to `main` touching `native/`, `shared/`, `pnpm-lock.yaml` or `deploy/native-updates/`; manual on `main` | Exports the phone app's JavaScript, writes one update manifest per platform, and deploys it to the Cloud Run service `pane-native-updates`. On pull requests it builds and smoke-tests the image without deploying |
-| Native runtime check | `Native Runtime` (`native-runtime.yml`) | pull requests that touch `native/` or `pnpm-lock.yaml` | Fails when the phone app's native code changed without a `runtimeVersion` bump, and labels bumped PRs `native-change` |
+| Native runtime check | `Native Runtime` (`native-runtime.yml`) | pull requests that touch `native/` or `pnpm-lock.yaml` | Labels the PR `ota` (reaches phones over the air) or `native-change` (needs a store build) and says which in the job summary. Fails when the phone app's native code changed without a `runtimeVersion` bump, or when another open PR bumps to the same version |
 | Android build check | `Native Android Build` (`native-android.yml`) | pull requests and pushes to `main` whose Expo Android fingerprint changed, or that change the workflow; weekly; manual | Builds the Android dev client APK with the Firebase config. Pull requests build `arm64-v8a` only; pushes to `main`, the weekly run and manual runs build all four ABIs, one job per ABI |
 | Android APK | `Native Android APK` (`native-apk.yml`) | manual only, with `publish` | Builds the phone app's release APK as an artifact; with `publish`, on `main`, signs it with the upload key and uploads it to the `android-latest` pre-release. See [Android APK](#android-apk) |
 | iOS TestFlight | `Native iOS TestFlight` (`native-testflight.yml`) | manual, with a `lane`; push to `main` whose Expo iOS fingerprint, `runtimeVersion` or app `version` changed; pull requests that change the workflow, `scripts/ci-asc-build-number.mjs`, `scripts/ci-asc-key-check.mjs`, `scripts/ci-asc-testflight.mjs`, `scripts/ci-asc-app-store.mjs` or `scripts/ci-ios-release-plan.mjs` | Builds the phone app on a GitHub-hosted Mac. The `internal`, `external` and `app-store` lanes (and a push, which runs `external`) run on `main` only and wait for `parsakhaz` to approve the run in the `ios-testflight` environment (`ios-app-store` for `app-store`); then they sign the build with the App Store Connect API key and upload it to TestFlight. `internal` adds it to the internal beta groups, `external` also to the external groups and Beta App Review, and `app-store` submits it for App Review, to be released when Apple approves. With `build`, a lane takes a build already in TestFlight without building; with `dry_run`, it changes nothing. The `build-only` lane, and pull requests, build an unsigned archive only. See [iOS releases](docs/NATIVE_MOBILE.md#ios-releases) |
@@ -91,7 +91,11 @@ computers (`direct/`). `scripts/after-pack.js` builds it in release mode for eac
 packaged platform and arch (`scripts/build-pane-direct.js`, which adds the Rust
 target with rustup) and copies it into the app's resources folder, where main
 finds it. A universal macOS app merges the two copies. Every packaging job
-installs the stable Rust toolchain first, and CI fails without it. A local
+installs the stable Rust toolchain first, and CI fails without it. The pull
+request package checks (`windows-arm64-build.yml`, `linux-package-build.yml`)
+reuse a helper an earlier run built from the same source, with the same Rust
+version and runner image (`.github/actions/pane-direct-cache`);
+`pane-direct-cache.yml` builds it on `main`. Releases always compile it. A local
 package build without cargo warns and leaves the helper out, so its linked
 computers connect through the relay only.
 
@@ -338,11 +342,16 @@ cancelled, is skipped without a reason, or is missing from the workflow or
 from `CI result`'s needs fails it, and so does a `Code Quality` job the list
 does not name. Add a new job to `EXPECTED_JOBS` and to `CI result`'s needs in
 the same change, or to `REPORTED_ONLY_JOBS` with its reason for a job that
-reports without gating (Functional Smoke (stabilizing)); `scripts/ci-gate.test.mjs` (run by Type Check and Lint, and
+reports without gating (the Functional Smoke (stabilizing) lanes); `scripts/ci-gate.test.mjs` (run by Type Check and Lint, and
 by `node --test scripts/ci-gate.test.mjs` locally) checks they match the
 workflow. It is the only check a merge waits for; how
 to merge a pull request or a stack is in
 [CONTRIBUTING.md](CONTRIBUTING.md#merging).
+
+Main Process Tests give each shard about the same seconds of tests, from
+`main/src/test/testDurations.json`. When one shard runs much longer than the
+rest, record new times from a green run with
+`node scripts/record-main-test-durations.mjs --run=<run id>`.
 
 Every test file runs in a CI lane or is listed with its reason.
 `node scripts/ci-test-inventory.mjs check` (run by Type Check and Lint) reads

@@ -15,7 +15,6 @@ import {
 } from '../utils/sessionOrdering';
 import type { SwitchSessionId } from '../../../shared/constants/keyboardShortcuts';
 import type { Project } from '../types/project';
-import { useIsLoopRun, useListedPanes } from './useListedPanes';
 
 interface UseSessionNavigationHotkeysOptions {
   projects: Project[];
@@ -24,9 +23,7 @@ interface UseSessionNavigationHotkeysOptions {
 export function useSessionNavigationHotkeys({
   projects,
 }: UseSessionNavigationHotkeysOptions): void {
-  // The Panes the sidebar lists, so numbering and cycling skip loop runs it hides.
-  const sessions = useListedPanes();
-  const isLoopRun = useIsLoopRun();
+  const sessions = useSessionStore(s => s.sessions);
   const activeSessionId = useSessionStore(s => s.activeSessionId);
   const setActiveSession = useSessionStore(s => s.setActiveSession);
   const navigateToSessions = useNavigationStore(s => s.navigateToSessions);
@@ -73,8 +70,8 @@ export function useSessionNavigationHotkeys({
   }, [allActiveSessions, expandedProjects, inboxActive, inboxMembers, projects, sessionsByProject]);
 
   const pinnedSessions = useMemo(() => {
-    return getPinnedSessions(sessions.filter(pane => !isLoopRun(pane.id)), projectById).map(item => item.session);
-  }, [sessions, isLoopRun, projectById]);
+    return getPinnedSessions(sessions, projectById).map(item => item.session);
+  }, [sessions, projectById]);
 
   const allActiveSessionsRef = useCommittedRef(allActiveSessions);
   const visibleSessionsRef = useCommittedRef(visibleSessions);
@@ -184,12 +181,14 @@ export function useSessionNavigationHotkeys({
   // so we re-register when session names/projects change.
   const sessionLabelKey = visibleSessions.slice(0, 9).map(s => `${s.name}:${s.projectId}`).join('|');
 
+  useEffect(() => () => {
+    for (let i = 1; i <= 9; i++) unregister(`switch-session-${i}`);
+  }, [unregister]);
+
   useEffect(() => {
-    const ids: SwitchSessionId[] = [];
     for (let i = 1; i <= 9; i++) {
       // SAFETY: the loop is bounded to the catalog's 1..9 Pane slots.
       const id = `switch-session-${i}` as SwitchSessionId;
-      ids.push(id);
       const session = visibleSessionsRef.current[i - 1];
       let label = `Switch to pane ${i}`;
       if (session) {
@@ -216,7 +215,6 @@ export function useSessionNavigationHotkeys({
         },
       });
     }
-    return () => ids.forEach(id => unregister(id));
   }, [
     navigateToSessionsRef,
     projectByIdRef,
@@ -224,7 +222,6 @@ export function useSessionNavigationHotkeys({
     sessionLabelKey,
     setActiveSessionRef,
     setSidebarNavigationScopeRef,
-    unregister,
     visibleSessionsRef,
   ]);
 }

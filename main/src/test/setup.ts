@@ -7,6 +7,8 @@ import { afterAll, vi } from 'vitest';
 import type { ToolPanel } from '../../../shared/types/panels';
 import { guardFileState } from '../../../shared/testing/fileStateGuard';
 import type { JsonValue } from '../../../shared/validation/boundaryDecoder';
+import { gitCeiling } from './gitCeiling';
+import { DEFAULT_WAIT_TIMEOUT_MS } from './waitTimeout';
 
 // Isolation is off (vitest.config.ts), so one worker runs many test files and
 // this file runs at the start of each. Do the module reset isolation would have
@@ -30,10 +32,20 @@ workerState?.moduleCache.forEach((mod, id) => {
   workerState.moduleCache.invalidateModule(mod);
 });
 
+// Vitest has no setting for vi.waitFor's default limit, so it is set here. `vi` outlives each file
+// and this one runs again for the next: only Vitest's own function is named waitFor, so it is wrapped once.
+const { waitFor } = vi;
+if (waitFor.name === 'waitFor') {
+  vi.waitFor = (callback, options) =>
+    waitFor(callback, options instanceof Object ? { timeout: DEFAULT_WAIT_TIMEOUT_MS, ...options } : options ?? DEFAULT_WAIT_TIMEOUT_MS);
+}
+
 // Every module that imports services/database opens `${PANE_DIR}/sessions.db`
 // and runs the startup migrations at import time. Point that at a scratch
 // directory so a test run can never touch the developer's live ~/.pane.
 process.env.PANE_DIR = mkdtempSync(join(tmpdir(), 'pane-vitest-'));
+
+process.env.GIT_CEILING_DIRECTORIES = gitCeiling();
 
 // Voice and model provider keys fall back to these variables when config has
 // none, so a key in the developer's shell would change what tests observe.
@@ -41,11 +53,17 @@ for (const name of ['OPENROUTER_API_KEY', 'DEEPGRAM_API_KEY', 'FAL_KEY']) {
   delete process.env[name];
 }
 
+// Analytics waits for the login shell to say whether DO_NOT_TRACK is set. A test that doesn't check that starts no shell.
+process.env.DO_NOT_TRACK = '0';
+delete process.env.RUNPANE_TELEMETRY_DISABLED;
+
 export const app = {
   getPath: vi.fn(() => '/mock/path'),
   getName: vi.fn(() => 'Pane'),
   getVersion: vi.fn(() => '0.1.0'),
   on: vi.fn(),
+  /** Tests have no running app, so what waits for it never runs. */
+  whenReady: () => new Promise<void>(() => undefined),
   focus: vi.fn(),
   setBadgeCount: vi.fn(),
 };
@@ -58,6 +76,7 @@ export const globalShortcut = {
 export const Notification = { isSupported: vi.fn(() => false) };
 
 export class Tray {
+  on = vi.fn();
   setImage = vi.fn();
   setToolTip = vi.fn();
   setContextMenu = vi.fn();
@@ -117,6 +136,8 @@ export const BrowserWindow = Object.assign(vi.fn(), { getAllWindows: vi.fn(() =>
 
 export const webContents = { fromId: vi.fn() };
 
+export const session = { fromPartition: vi.fn(() => ({ setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn() })) };
+
 export const WebContentsView = vi.fn();
 
 export const nativeTheme = {
@@ -132,9 +153,12 @@ export const panelManager = {
   getPanel: vi.fn(),
   getPanelsForSession: vi.fn((): ToolPanel[] => []),
   updatePanel: vi.fn(),
+  setProgress: vi.fn(),
   commitPaused: vi.fn(),
   updateCommand: vi.fn(),
   commitProgramResume: vi.fn(async () => {}),
+  forgetPanelList: vi.fn(),
+  onPanelDeleted: vi.fn((_listener: (panelId: string) => void) => () => {}),
 };
 
 // Set up global test environment

@@ -32,6 +32,7 @@ export {
   linkWithSavedRelayComputers,
   parseRelayPairingLink,
   relayAsleepSince,
+  relayStatus,
   relayComputerAddress,
   relayComputerOf,
   relayKeyMatchesId,
@@ -49,4 +50,4 @@ export {
   saveRemoteProfiles,
   type RemoteKeyValueStorage,
 } from './storage';
-export { terminalSnapshotText, type HostTerminalSnapshot } from './terminalSnapshot';
+export { readSettledSnapshot, terminalSnapshotText, type HostTerminalSnapshot } from './terminalSnapshot';

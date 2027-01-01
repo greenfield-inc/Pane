@@ -1,0 +1,8 @@
+{
+  "name": "pane-menu",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The system's own sheet and pull-down menu for the Pane app on iPhone",
+  "license": "Apache-2.0",
+  "main": "index.ts"
+}

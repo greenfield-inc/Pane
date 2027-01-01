@@ -1,6 +1,6 @@
 # Shared integration keys
 
-Set an integration key once and every Pane host you use gets it. A key set on your Mac reaches your Windows PC, and a key you type in the iPhone app reaches every host the phone has saved.
+Set an integration key once to share it across your computers. For example, a Mac you added over Tailscale can share keys with a Windows PC you paired by QR code.
 
 ## Which keys
 
@@ -19,7 +19,7 @@ values stay in each host's keychain or secret file rather than `config.json`.
 
 Hosts never contact each other on their own. A device that has more than one host saved, whether found over Tailscale, paired with a code, or paired by a [QR code or one-time link](QR_PAIRING.md), carries the keys between them:
 
-- **The iPhone app** syncs whenever it opens or returns to the foreground, after you save a key from the phone, and when a host reports that its settings changed. It relays the keys and keeps no copy.
+- **The phone app** syncs when it opens or returns to the foreground, after you save a key from the phone, and when a host reports a settings change. It relays keys and keeps no copy. **This is my computer** starts on when you pair. Turn it off for someone else's computer to exclude it and the computers it brings along from phone sync. Read-only computers are always excluded. Previously saved computers keep their settings. To change the choice, pair the computer again.
 - **A desktop with another host saved** syncs when it starts, when a key changes on it, and when a saved host reports a change. Computers on your Tailscale login are saved the first time you switch to them, from the sidebar's machine menu or Settings › Remote Access › Computers. To link another computer, use Settings › Remote Access › Add a device › Computer. To pair with a code instead, create a connection code on the other host (Settings › Remote Access › Tailscale › Set Up Host) and paste it under Settings › Remote Access › Tailscale › Paste a connection code.
 
 Sharing chains: if your Mac is paired with your Windows PC and the Windows PC with a Linux server, a key set on the Mac reaches the Linux server once both syncs have run.
@@ -30,7 +30,7 @@ A host that is offline keeps its own copy and catches up on the next sync. Hosts
 
 ## The Approvals switch
 
-Settings → Approvals' on/off switch (`notify.enabled`) travels the same way, on the same syncs: read every reachable host, write the newest to those behind. A change here also tells hosts that saved this one, so they sync within seconds. It has its own commands (`notify:switch:get`, `notify:switch:apply`), only desktops carry it (not the iPhone app), and only on/off and Show cards on are shared (plus Machine health's switch, below): position, sound, shortcut and the rest stay on each machine.
+Settings → Approvals' on/off switch (`notify.enabled`) travels the same way, on the same syncs: read every reachable host, write the newest to those behind. A change here also tells hosts that saved this one, so they sync within seconds. It has its own commands (`notify:switch:get`, `notify:switch:apply`), only desktops carry it (not the iPhone app), and only on/off and Show cards on are shared (plus Machine health's switch, below): sound, shortcut and the rest stay on each machine.
 
 The most recent change wins, by `notifyEnabledChangedAt` in `config.json`. A host applying another host's value keeps that host's time, so two hosts never trade values. A value with no time counts as time 0 and a missing value means on; at equal times off wins, so a machine turned off before sharing existed turns the others off when they first sync. A change made by hand in `config.json` while Pane runs counts as a change; one made while it's quit doesn't get a new time.
 

@@ -24,8 +24,6 @@ export const PANE_PARTS = [
   'notify-card',
 ] as const;
 
-export type PanePart = typeof PANE_PARTS[number];
-
 /** What `runpane theme read` tells an agent before it restyles Pane. */
 export const THEME_GUIDE = [
   'Restyle Pane itself only when the person asks to change how Pane looks. A request about their project\'s own styles is not about Pane.',

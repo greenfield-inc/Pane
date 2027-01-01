@@ -35,6 +35,7 @@ export const EXPECTED_JOBS = [
   'relay-rust',
   'relay-tests',
   'pwa-build',
+  'repeat-changed-tests',
 ];
 
 // Code Quality jobs that run and report but that CI result does not wait for,

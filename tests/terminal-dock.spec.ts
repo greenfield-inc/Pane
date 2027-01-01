@@ -28,6 +28,79 @@ async function openPane(page: Page, name = pane.name) {
   await page.getByRole('button', { name, exact: true }).click();
 }
 
+async function openTerminals(page: Page, offline = false) {
+  await installElectronApiMock(page, {
+    platform: 'linux', initialProjects: [project], initialSessions: [pane], activeProjectId: project.id,
+    initialPanels: [
+      terminal('dock', 'Terminal', {}),
+      terminal('agent', 'Assistant', { isCliPanel: true, initialCommand: 'codex' }, true),
+      terminal('shell', 'Shell', {}),
+      { ...terminal('web', 'Preview', {}), type: 'browser' },
+    ],
+  });
+  await gotoApp(page);
+  await openPane(page);
+  await expect(page.getByRole('tab', { name: 'Assistant', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await page.evaluate(unavailable => {
+    const invoke = window.electronAPI.invoke;
+    Object.assign(window.electronAPI, {
+      invoke: (channel: string, ...args: unknown[]) => {
+        if (channel !== 'terminal:close-check') return invoke(channel, ...args);
+        if (unavailable) return Promise.reject(new Error('Inspection unavailable'));
+        if (args[0] === 'shell') return Promise.resolve({ state: 'idle' });
+        if (args[0] === 'agent') return Promise.resolve({ state: 'running', names: ['codex'] });
+        return Promise.reject(new Error('Inspection unavailable'));
+      },
+    });
+  }, offline);
+}
+
+test('the close button and shortcut ask before stopping an agent, with Cancel focused', async ({ page }, testInfo) => {
+  await openTerminals(page);
+  await page.getByRole('button', { name: 'Close Assistant' }).click();
+  const dialog = page.getByRole('dialog', { name: /Close .*Assistant/ });
+  await expect(dialog).toContainText('codex');
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.screenshot({ path: testInfo.outputPath('confirm-close.png') });
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeHidden();
+  const agent = page.getByRole('tab', { name: 'Assistant', exact: true });
+  await expect(agent).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Control+w');
+  await dialog.getByRole('button', { name: 'Close tab' }).click();
+  await expect(agent).toBeHidden();
+  await expect.poll(() => page.evaluate(async () =>
+    (await window.electronAPI.panels.getSessionPanels('dock-pane')).data?.map(tab => tab.id)
+  )).toEqual(['dock', 'shell', 'web']);
+});
+
+test('a failed inspection asks before closing, and Escape leaves the tab open', async ({ page }) => {
+  await openTerminals(page, true);
+  await page.getByRole('button', { name: 'Close Shell', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('couldn’t check');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('tab', { name: 'Shell', exact: true })).toBeVisible();
+});
+
+test('idle terminals and browser tabs close directly, and the Terminal preference bypasses inspection', async ({ page }, testInfo) => {
+  await openTerminals(page);
+  for (const name of ['Shell', 'Preview']) {
+    await page.getByRole('button', { name: `Close ${name}`, exact: true }).click();
+    await expect(page.getByRole('tab', { name, exact: true })).toBeHidden();
+  }
+  await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Terminal', exact: true }).click();
+  const toggle = page.getByRole('switch', { name: 'Confirm before closing a busy terminal' });
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await toggle.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath('terminal-settings.png') });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await page.getByRole('button', { name: 'Close Assistant' }).click();
+  await expect(page.getByRole('tab', { name: 'Assistant', exact: true })).toBeHidden();
+});
+
 // Closing a pane's shell (the main-repo view shows it as a tab) leaves only its agent.
 for (const [label, customState] of [
   ['its launch command', { initialCommand: 'codex --yolo' }],

@@ -9,6 +9,7 @@ import { codelessProfile, decodeMachineList } from '@/auth/computers';
 import { useHostsStore } from '@/auth/hostsStore';
 import { createDaemonClient } from '@/daemon/createClient';
 import { invokeChannel } from '@/daemon/invoke';
+import { useAfterWords } from '@/features/approvals/ReplyVoice';
 import { isDemoUrl } from '@/features/demo/demoHost';
 
 /** Computers come and go, and a tailnet switch changes the whole list; refresh while it is on screen. */
@@ -48,6 +49,8 @@ export function useComputers(directory: RemotePaneConnectionProfile | null) {
 /** Proves a computer lets this phone in (with the password, when it has one), then switches to it. */
 export function useConnectComputer(onConnected?: () => void) {
   const addHost = useHostsStore(state => state.add);
+  // Adding a computer switches to it, which closes this one's dictation: a reply being dictated lands its words first.
+  const afterWords = useAfterWords();
   return useMutation({
     mutationFn: async ({ machine, domain, password }: { machine: TailnetMachine; domain: string; password?: string }) => {
       if (isDemoUrl(machine.url)) throw new Error('This is a sample computer. Exit the demo to connect your own.');
@@ -58,6 +61,7 @@ export function useConnectComputer(onConnected?: () => void) {
       } finally {
         client.disconnect();
       }
+      await new Promise<void>(resolve => afterWords(resolve));
       await addHost(profile);
       onConnected?.();
       return profile;

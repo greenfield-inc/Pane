@@ -3,18 +3,26 @@ import { useEffect } from 'react';
 
 import type {
   OrchestrationSessionListResult,
+  OrchestrationSessionSummary,
   OrchestrationSessionUpdateInput,
   OrchestrationSessionView,
+  SessionActivity,
 } from '@shared/types/orchestrationSession';
 import type { RunpanePauseResult } from '@shared/types/runpaneOrchestration';
 
 import { useDaemon, useDaemonEvent, useDaemonQueryKey, useInvokeMutation, useInvokeQuery } from '@/daemon';
 import { channelUnavailable } from '@/features/allMachines/machineSnapshotRead';
+import { reorderSessions } from '@/features/home/sessionReorder';
 import { useOpenSessions } from '@/features/panes/useOpenSessions';
 
+import { sessionViewArgs } from './sessionAhead';
+
 type SessionView = OrchestrationSessionView<{ id: string; name: string }>;
+/** The Session list as the phone reads it, without each Session's activity log and profile (`invokeChannel`). */
+type SessionList = OrchestrationSessionListResult<OrchestrationSessionSummary>;
 
 const LIST = 'orchestration-sessions:list';
+const ACTIVITY = 'orchestration-sessions:activity-list';
 const GET = 'orchestration-sessions:get';
 const PANES = 'sessions:get-all-with-projects';
 
@@ -26,7 +34,7 @@ const PANES = 'sessions:get-all-with-projects';
 export function useSessions() {
   const queryClient = useQueryClient();
   const { profile } = useDaemon();
-  const sessions = useInvokeQuery<OrchestrationSessionListResult>(LIST, [], { retry: false });
+  const sessions = useInvokeQuery<SessionList>(LIST, [], { retry: false });
   useDaemonEvent('orchestration-sessions:changed', () => {
     void queryClient.invalidateQueries({ queryKey: [profile.id, LIST] });
     // An open Session follows the desktop when its agent changes.
@@ -40,11 +48,16 @@ export function useSessions() {
   return { ...sessions, unavailable: sessionsUnavailable(sessions.error) };
 }
 
+/** Which Sessions have an agent at work, read again each time the host says one changed. */
+export function useSessionActivity() {
+  const queryClient = useQueryClient();
+  const queryKey = useDaemonQueryKey(ACTIVITY);
+  useDaemonEvent('orchestration-sessions:activity', () => void queryClient.invalidateQueries({ queryKey }));
+  return useInvokeQuery<SessionActivity[]>(ACTIVITY, [], { retry: false });
+}
+
 /** Hosts without Sessions answer their channels with "No Pane daemon command registered". */
 export const sessionsUnavailable = channelUnavailable;
-
-/** The get channel's arguments; `chatTabs` tells the host this app can open a chat orchestrator (D-203). */
-export const sessionViewArgs = (sessionId: string) => [{ sessionId }, { chatTabs: true, chatAgents: true }];
 
 /** A Session with its workspace Pane and agent chat. Never selects it on the host, so the desktop stays put. */
 export function useSessionView(sessionId: string) {
@@ -58,12 +71,20 @@ export function useUpdateSession() {
   const mutation = useInvokeMutation<[{ sessionId: string }, OrchestrationSessionUpdateInput]>('orchestration-sessions:update', { invalidates: [LIST] });
   return async (sessionId: string, update: Pick<OrchestrationSessionUpdateInput, 'isPinned' | 'archived'>) => {
     await queryClient.cancelQueries({ queryKey });
-    queryClient.setQueryData<OrchestrationSessionListResult>(queryKey, list => list && {
+    queryClient.setQueryData<SessionList>(queryKey, list => list && {
       ...list,
       sessions: list.sessions.map(session => session.id === sessionId ? { ...session, ...update, updatedAt: new Date().toISOString() } : session),
     });
     await mutation.mutateAsync([{ sessionId }, update]);
   };
+}
+
+/** Saves the order of one list of Sessions on the host, shown at once (`reorderSessions`). */
+export function useReorderSessions() {
+  const queryClient = useQueryClient();
+  const queryKey = useDaemonQueryKey(LIST);
+  const mutation = useInvokeMutation<[{ sessionIds: string[] }]>('orchestration-sessions:reorder', { invalidates: [LIST] });
+  return (sessionIds: string[]) => reorderSessions({ queryClient, queryKey }, sessionIds, ids => mutation.mutateAsync([{ sessionIds: ids }]));
 }
 
 /** Pauses or resumes a Session's chat and every Pane in it, graying the row out (or back) at once. */
@@ -75,7 +96,7 @@ export function useSetSessionPaused() {
   return async (sessionId: string, paused: boolean) => {
     await queryClient.cancelQueries({ queryKey });
     const mark = paused ? { at: new Date().toISOString(), by: 'manual' as const } : undefined;
-    queryClient.setQueryData<OrchestrationSessionListResult>(queryKey, list => list && {
+    queryClient.setQueryData<SessionList>(queryKey, list => list && {
       ...list,
       sessions: list.sessions.map(session => session.id === sessionId ? { ...session, paused: mark } : session),
     });

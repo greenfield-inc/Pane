@@ -142,6 +142,61 @@ describe('NamedLockService', () => {
     });
   });
 
+  it('releases the owner’s global lock when its session lock has expired', async () => {
+    const locks = createService();
+    await locks.acquire({ name: 'build', ttlMs: 2 * MINUTE, owner: workerA });
+    await locks.acquire({ name: 'build', ttlMs: MINUTE, owner: workerA, sessionId: 'session-1' });
+    vi.setSystemTime(Date.now() + MINUTE);
+
+    expect(locks.release({ name: 'build', owner: workerA, sessionId: 'session-1' })).toMatchObject({
+      ok: true, released: true, forced: false, lock: { scope: 'global' },
+    });
+    expect(locks.list()).toEqual([]);
+  });
+
+  it('releases an expired holding without blaming or releasing its successor', async () => {
+    const locks = createService();
+    await locks.acquire({ name: 'build', ttlMs: MINUTE, owner: workerA });
+    const waiting = locks.acquire({ name: 'build', ttlMs: MINUTE, waitMs: 2 * MINUTE, owner: workerB });
+    vi.setSystemTime(Date.now() + MINUTE);
+    expect(locks.release({ name: 'build', owner: workerA })).toMatchObject({ ok: true, released: false });
+    expect(await waiting).toMatchObject({ acquired: true });
+    expect(locks.list()).toMatchObject([{ owner: workerB }]);
+  });
+
+  it('keeps the first waiter in line across a failed handoff write', async () => {
+    const store = new NamedLockStore(createStorePath());
+    const locks = new NamedLockService(store);
+    services.push(locks);
+    await locks.acquire({ name: 'build', ttlMs: MINUTE, owner: workerA });
+    const waiting = locks.acquire({ name: 'build', ttlMs: MINUTE, waitMs: MINUTE, owner: workerB });
+    const write = store.write.bind(store);
+    const failure = vi.spyOn(store, 'write').mockImplementation(records => {
+      if (records.some(lock => lock.owner.panelId === workerB.panelId)) throw new Error('disk full');
+      write(records);
+    });
+    expect(() => locks.release({ name: 'build', owner: workerA })).toThrow('disk full');
+    failure.mockRestore();
+    expect(await locks.acquire({ name: 'build', ttlMs: MINUTE, owner: human })).toMatchObject({ acquired: false });
+    locks.release({ name: 'build', owner: workerA });
+    expect(await waiting).toMatchObject({ acquired: true });
+    expect(store.read()).toMatchObject([{ owner: workerB }]);
+  });
+
+  it('backs off after a failed expiry write and retries the queued grant', async () => {
+    const store = new NamedLockStore(createStorePath());
+    const locks = new NamedLockService(store);
+    services.push(locks);
+    await locks.acquire({ name: 'build', ttlMs: 10, owner: workerA });
+    const waiting = locks.acquire({ name: 'build', ttlMs: MINUTE, waitMs: MINUTE, owner: workerB });
+    const failure = vi.spyOn(store, 'write').mockImplementation(() => { throw new Error('disk full'); });
+    vi.advanceTimersByTime(300);
+    expect(failure).toHaveBeenCalledTimes(1);
+    failure.mockRestore();
+    vi.advanceTimersByTime(1000);
+    expect(await waiting).toMatchObject({ acquired: true, lock: { owner: workerB } });
+  });
+
   it('wakes a waiting acquire when the holder expires, oldest waiter first', async () => {
     const locks = createService();
     await locks.acquire({ name: 'testing-account', ttlMs: MINUTE, owner: workerA });
@@ -153,6 +208,118 @@ describe('NamedLockService', () => {
 
     vi.advanceTimersByTime(MINUTE);
     await expect(secondWaiter).resolves.toMatchObject({ ok: true, lock: { owner: human }, waitedMs: 2 * MINUTE });
+  });
+
+  describe('a wait longer than one call', () => {
+    const [first, second, third] = ['first', 'second', 'third'].map((label): RunpaneLockOwner => ({ kind: 'external', label }));
+    const ask = (locks: NamedLockService, owner: RunpaneLockOwner) => locks.acquire({ name: 'testing-account', ttlMs: 60 * MINUTE, waitMs: 2 * MINUTE, owner });
+    /** As the CLI waits: one call of two minutes after another, until it has the lock. */
+    const waitInCalls = async (locks: NamedLockService, owner: RunpaneLockOwner, served: RunpaneLockOwner[]) => {
+      while (!(await ask(locks, owner)).ok);
+      served.push(owner);
+    };
+
+    it('serves three waiters in the order they began, whichever call is the oldest', async () => {
+      const locks = createService();
+      const served: RunpaneLockOwner[] = [];
+      await ask(locks, workerA);
+      for (const owner of [first, second, third]) {
+        void waitInCalls(locks, owner, served);
+        await vi.advanceTimersByTimeAsync(MINUTE / 2);
+      }
+      // 6:10 after the first began, its fourth call is the newest of the three.
+      await vi.advanceTimersByTimeAsync(4 * MINUTE + 40_000);
+      for (const holder of [workerA, first, second]) {
+        locks.release({ name: 'testing-account', owner: holder });
+        await vi.advanceTimersByTimeAsync(5 * MINUTE + 10_000);
+      }
+      expect(served).toEqual([first, second, third]);
+    });
+
+    it('goes to the back when it stopped for longer than 30 seconds, and holds nobody up meanwhile', async () => {
+      const locks = createService();
+      const served: RunpaneLockOwner[] = [];
+      await ask(locks, workerA);
+      const stopped = ask(locks, first);
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      void waitInCalls(locks, second, served);
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      await expect(stopped).resolves.toMatchObject({ ok: false, timedOut: true });
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      void waitInCalls(locks, first, served);
+      await vi.advanceTimersByTimeAsync(0);
+      locks.release({ name: 'testing-account', owner: workerA });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(served).toEqual([second]);
+    });
+
+    it('does not carry its place over to a new wait after it had the lock', async () => {
+      const locks = createService();
+      const served: RunpaneLockOwner[] = [];
+      await ask(locks, workerA);
+      const stopped = ask(locks, first);
+      await vi.advanceTimersByTimeAsync(2 * MINUTE);
+      await stopped;
+      locks.release({ name: 'testing-account', owner: workerA });
+      await ask(locks, first);
+      locks.release({ name: 'testing-account', owner: first });
+
+      await ask(locks, workerA);
+      void waitInCalls(locks, second, served);
+      await vi.advanceTimersByTimeAsync(1000);
+      void waitInCalls(locks, first, served);
+      await vi.advanceTimersByTimeAsync(0);
+      locks.release({ name: 'testing-account', owner: workerA });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(served).toEqual([second]);
+    });
+
+    it.each([
+      { asksAgain: false, order: [second] },
+      { asksAgain: true, order: [first] },
+    ])('steps out of line when its command is gone (asks again within 30 seconds: $asksAgain)', async ({ asksAgain, order }) => {
+      const locks = createService();
+      const served: RunpaneLockOwner[] = [];
+      const command = new AbortController();
+      await ask(locks, workerA);
+      // Read, not awaited: the clock stands still, so waiting for an answer that never comes would hang.
+      const answer = vi.fn();
+      void locks.acquire({ name: 'testing-account', ttlMs: 60 * MINUTE, waitMs: 2 * MINUTE, owner: first, signal: command.signal }).then(answer);
+      void waitInCalls(locks, second, served);
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      command.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(answer).toHaveBeenCalledWith(expect.objectContaining({ ok: false, heldBy: workerA }));
+
+      await vi.advanceTimersByTimeAsync(20_000);
+      if (asksAgain) void waitInCalls(locks, first, served);
+      await vi.advanceTimersByTimeAsync(0);
+      locks.release({ name: 'testing-account', owner: workerA });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(served).toEqual(order);
+    });
+
+    it('is given nothing when its command was gone before it got in line, also when the lock is free', async () => {
+      const locks = createService();
+      const gone = { name: 'testing-account', ttlMs: 60 * MINUTE, waitMs: 2 * MINUTE, owner: first, signal: AbortSignal.abort() };
+      await expect(locks.acquire(gone)).rejects.toThrow('its caller is gone');
+      expect(locks.list()).toEqual([]);
+      await ask(locks, workerA);
+      await expect(locks.acquire(gone)).rejects.toThrow('its caller is gone');
+      expect(locks.list()).toMatchObject([{ owner: workerA }]);
+    });
+
+    it('gets a lock that expires just as its call ends', async () => {
+      const locks = createService();
+      await locks.acquire({ name: 'testing-account', ttlMs: 2 * MINUTE, owner: workerA });
+      const longest = ask(locks, first);
+      void ask(locks, second);
+      // Taking another lock sets the expiry timer again, now behind the timers of both calls.
+      await locks.acquire({ name: 'staging-db', ttlMs: 60 * MINUTE, owner: workerA });
+      await vi.advanceTimersByTimeAsync(2 * MINUTE);
+      await expect(longest).resolves.toMatchObject({ ok: true, lock: { owner: first } });
+    });
   });
 
   it.each(['panel', 'pane'] as const)('cancels a waiting acquire when its %s owner leaves', async scope => {

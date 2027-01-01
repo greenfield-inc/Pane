@@ -80,4 +80,3 @@ if (require.main === module) {
   configureBuild();
 }
 
-module.exports = { configureBuild };

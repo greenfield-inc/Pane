@@ -1,3 +1,4 @@
+import type { ProjectDirectory } from './projectDirectory';
 import type { ProjectEnvVar } from './projectEnvVars';
 import type { NotifyChoice, NotifyCompact, NotifySubQuestion } from './notify';
 import type { PanelOpener, ProjectEnvironment, TerminalAgentReport, TerminalAgentReportState, TerminalCommand, TerminalExpectedReport, TerminalPausedMark, ToolPanelType } from './panels';
@@ -6,7 +7,6 @@ import type { RemoteDaemonExecutableHealth } from './remoteDaemon';
 import type { TerminalGraphicsProtocol } from '../constants/terminalGraphics';
 import type { AgentState } from './agentStatus';
 import type { UsageByPane, UsagePaneCostSlice, UsageTotals } from './usage';
-import type { Loop, LoopSchedulePreview } from './loop';
 import type {
   OrchestrationSessionArchivedPanes,
   OrchestrationSessionOverview,
@@ -174,6 +174,7 @@ export type RunpaneWorkspaceEntryKind =
   | 'panel.unpaused'
   /** A worker report, delivered only when explicitly requested in kinds. */
   | 'agent.report'
+  | 'agent.progress'
   /**
    * A panel sent work with `--expect-report` went ready or exited without running `runpane report`.
    * Delivered only when explicitly requested in kinds.
@@ -199,18 +200,7 @@ export type RunpaneWorkspaceEntryKind =
   | 'pr.comment'
   | 'pr.stopped'
   | 'github.unavailable'
-  | 'github.recovered'
-  /**
-   * Autopilot's kinds, delivered only when listed in kinds (a Session scope alone does not):
-   * an approval or question started waiting on the person (`itemId`, title in `reason`), or
-   * stopped waiting (answered, expired or withdrawn); a Session was created or archived
-   * (`paneId` is its own workspace Pane); a Session orchestrator finished a turn.
-   */
-  | 'item.created'
-  | 'item.answered'
-  | 'session.created'
-  | 'session.archived'
-  | 'orchestrator.turn_ended';
+  | 'github.recovered';
 
 /** The PR a `pr.*` entry reports on. */
 export interface RunpaneWorkspacePullRequest {
@@ -264,6 +254,7 @@ export interface RunpaneWorkspaceEntry {
   panels?: RunpaneWorkspacePanelSummary[];
   /** The report of an `agent.report` entry; its summary is cut to 2,000 characters (the panel keeps up to 16,000). */
   report?: TerminalAgentReport;
+  progress?: string;
   /**
    * What an `agent.report.missing` entry's agent said last, up to 2,000 characters: its last reply
    * from the transcript, or else the last lines on its screen (`lastOutputSource`).
@@ -274,8 +265,6 @@ export interface RunpaneWorkspaceEntry {
   expectedSince?: string;
   /** The screen lines of the prompt an `agent.blocked` entry's agent is waiting on (at most 20). */
   screenLines?: string[];
-  /** The Notify item of an `item.created` or `item.answered` entry (`runpane autopilot stack push --item <id>`). */
-  itemId?: string;
   /**
    * Set on an entry a remote Session member's machine sent: that saved machine, and the entry's
    * journal epoch and generation there, so each one is recorded once.
@@ -389,10 +378,11 @@ export interface RunpaneRepoListResult {
  * panels create and sessions create honour `resume`, launching the agent's own resume for that id
  * and recording it as the tab's conversation. `session-move`: this Pane can receive a whole Session
  * from another of the owner's machines (the `runpane:move:` calls, docs/SESSIONS.md).
+ * `session-move-linked`: it takes those calls from a computer linked with full access too.
  * `chat-settings`: panels create applies a chat tab's `fullAccess`, `mode`, `model` and `effort`
  * before the first prompt; runpane refuses those flags for a Pane without it.
  */
-export const RUNPANE_DAEMON_FEATURES = ['resume-on-create', 'session-move', 'chat-settings'] as const;
+export const RUNPANE_DAEMON_FEATURES = ['resume-on-create', 'session-move', 'chat-settings', 'file-versions', 'session-move-linked'] as const;
 
 export interface RunpaneDoctorResult {
   ok: true;
@@ -490,6 +480,7 @@ export interface RunpaneRepoSettings {
   buildScript: RunpaneRepoScriptSetting;
   runScript: RunpaneRepoScriptSetting;
   archiveScript: RunpaneRepoScriptSetting;
+  extraDirectories: ProjectDirectory[];
   /** Project environment variables: plain values in full, keychain items and Pane secrets as references only. */
   envVars: ProjectEnvVar[];
 }
@@ -509,16 +500,13 @@ export interface RunpaneRepoSettingsUpdate {
   worktreeFolder?: string | null;
   openIdeCommand?: string | null;
   systemPrompt?: string | null;
+  extraDirectories?: ProjectDirectory[];
   envVars?: RunpaneRepoEnvVarsUpdate;
 }
 
 export type RunpaneRepoSettingField = keyof RunpaneRepoSettingsUpdate;
 /** The settings stored as one nullable text column each. */
-export type RunpaneRepoTextSettingField = Exclude<RunpaneRepoSettingField, 'envVars'>;
-
-export interface RunpaneRepoGetRequest {
-  repo?: RunpaneRepoSelector;
-}
+export type RunpaneRepoTextSettingField = Exclude<RunpaneRepoSettingField, 'envVars' | 'extraDirectories'>;
 
 export interface RunpaneRepoGetResult {
   ok: true;
@@ -804,6 +792,8 @@ export interface RunpanePaneCreateSuccessItem {
   setupQueue?: { position: number; message: string };
   /** Set when setup (dependency install, build script) outlasts the create timeout; its agent starts after setup, so there is no panel yet. */
   setupPending?: { message: string };
+  /** The agent's tab opens later, by itself: don't start another agent for this work. */
+  agentTab?: 'pending';
   /** Set for a Pane with its own worktree: the base it started from and whether that base was refreshed. */
   base?: RunpanePaneBase;
 }
@@ -822,6 +812,8 @@ export interface RunpanePaneCreateFailureItem {
   sessionId?: string;
   paneId?: string;
   worktreePath?: string;
+  /** Creating the Pane outlasted the wait and goes on: the Pane and its agent's tab still come, so don't create it again. */
+  agentTab?: 'pending';
   error: RunpaneErrorPayload;
 }
 
@@ -865,10 +857,21 @@ export interface RunpanePaneListRequest {
   repo?: RunpaneRepoSelector;
 }
 
+/** A Pane creation that outlasted its caller's wait: `pending` until the Pane exists, `failed` when it ended without one. */
+export interface RunpaneLateCreation {
+  name: string;
+  repoId: number;
+  state: 'pending' | 'failed';
+  /** Why it failed. */
+  reason?: string;
+}
+
 export interface RunpanePaneListResult {
   ok: true;
   repo?: RunpaneRepoSummary;
   panes: RunpanePaneSummary[];
+  /** Only while there are any. */
+  lateCreations?: RunpaneLateCreation[];
 }
 
 export interface RunpanePaneCostRequest {
@@ -913,38 +916,6 @@ export interface RunpanePaneRenameResult {
   dryRun?: true;
   pane: RunpanePaneSummary;
 }
-
-export interface RunpaneLoopListResult {
-  ok: true;
-  loops: Loop[];
-}
-
-/** `runpane:loops:save` takes a `LoopInput`; `runpane:loops:set-enabled` and `run-now` answer the loop. */
-export interface RunpaneLoopResult {
-  ok: true;
-  loop: Loop;
-}
-
-export interface RunpaneLoopRequest {
-  loopId: string;
-}
-
-export interface RunpaneLoopSetEnabledRequest {
-  loopId: string;
-  enabled: boolean;
-}
-
-export interface RunpaneLoopDeleteResult {
-  ok: true;
-  deleted: string;
-}
-
-export interface RunpaneLoopPreviewRequest {
-  cron: string;
-}
-
-/** An invalid cron answers `ok: false` with the reason, not a thrown error. */
-export type RunpaneLoopPreviewResult = LoopSchedulePreview;
 
 export interface RunpanePaneFocusRequest {
   paneId: string;
@@ -1092,6 +1063,13 @@ export interface RunpanePaneArchiveSuccessResult {
   safetyCheck: RunpanePaneArchiveSafetyCheck;
 }
 
+/** A program whose working directory is in the Pane's worktree or scratch folder. Archive lists it, whoever started it. */
+export interface RunpanePaneArchiveStrayProcess {
+  pid: number;
+  command: string;
+  cwd: string;
+}
+
 export interface RunpanePaneArchiveDryRunResult {
   ok: true;
   paneId: string;
@@ -1101,6 +1079,7 @@ export interface RunpanePaneArchiveDryRunResult {
   safetyCheck: RunpanePaneArchiveSafetyCheck;
   blocked?: RunpanePaneArchiveBlockReason;
   scratch?: RunpanePaneScratch;
+  strayProcesses?: RunpanePaneArchiveStrayProcess[];
 }
 
 /** The Pane's `$PANE_SCRATCH_DIR` with everything in it, which archive deletes. */
@@ -1145,6 +1124,7 @@ export interface RunpanePaneArchiveBulkItem {
   remainingPath?: string;
   worktreePath?: string;
   scratch?: RunpanePaneScratch;
+  strayProcesses?: RunpanePaneArchiveStrayProcess[];
 }
 
 export interface RunpanePaneArchiveBulkResult {
@@ -1183,6 +1163,7 @@ export interface RunpanePanelSummary {
   lastActiveAt?: string;
   /** Latest `runpane report` from this panel's agent. */
   report?: TerminalAgentReport;
+  progress?: string;
   /** Set while the tab is paused; it stays stopped until `panels resume --panel` or its Pane or Session resumes. */
   paused?: TerminalPausedMark;
   /** The agent session ID Pane saved for reopening this panel; omitted when none is saved. */
@@ -1207,6 +1188,10 @@ export interface RunpanePanelListResult {
   ok: true;
   paneId: string;
   panels: RunpanePanelSummary[];
+  /** Set while the agent this Pane was created with has no tab: `pending` until Pane opens it, `failed` when it never will. */
+  agentTab?: 'pending' | 'failed';
+  /** What the agent's tab waits for, or why it did not open. */
+  agentTabReason?: string;
 }
 
 export interface RunpanePanelResumeRequest {
@@ -1324,7 +1309,10 @@ export interface RunpaneChatSettingsResult {
   mode?: string;
   model?: string;
   effort?: string;
-  /** Why a requested setting is not applied (yet); the first prompt is sent only after it is. */
+  /**
+   * Why a requested setting is not applied (yet). The first prompt is sent only after it is, except where the
+   * agent does not allow full access here: the chat then runs without it, and the prompt was sent.
+   */
   reason?: string;
 }
 
@@ -1409,6 +1397,19 @@ export interface RunpanePanelOpenResult {
   placement: RunpanePanelOpenPlacement;
   active: boolean;
   reused: boolean;
+  /** Present when the opened host HTML page names local files a connected desktop won't load. */
+  warnings?: RunpanePanelOpenWarning[];
+}
+
+/**
+ * A host file page loads, on a connected desktop, only files in its own folder and the folders
+ * inside it. `OUTSIDE_PAGE_FOLDER` lists the files the page names outside it; the tab still opens.
+ */
+export interface RunpanePanelOpenWarning {
+  code: 'OUTSIDE_PAGE_FOLDER';
+  /** Host paths of the referenced files outside the page's folder. */
+  files: string[];
+  fix: string;
 }
 
 export interface RunpanePanelCloseRequest {
@@ -1520,7 +1521,7 @@ export interface RunpaneReportRequest {
   /** The panel's Pane; when given it must own `panelId`. */
   paneId?: string;
   panelId: string;
-  state: TerminalAgentReportState;
+  state: TerminalAgentReportState | 'working';
   pr?: number;
   head?: string;
   summary?: string;
@@ -1534,6 +1535,13 @@ export interface RunpaneReportRequest {
   compact?: NotifyCompact;
   /** `--state blocked` only: the panel id of the tab the person must act in (`--act-in`). */
   actIn?: string;
+  /** `--state done` only: why what the tab still runs stays up (`--keep`). Without it a tab that left something running is refused. */
+  keep?: string;
+  /**
+   * `--state done`: the reporting process's own pid, so Pane can tell the agent and the command that reports from
+   * what the agent left running. A CLI from before `--keep` sends none, and its reports are not checked.
+   */
+  callerPid?: number;
   /** To-dos (D-408): "T-14"; links a blocked question to that to-do. */
   todo?: string;
 }
@@ -1543,7 +1551,7 @@ export interface RunpaneReportResult {
   generation?: number;
   paneId: string;
   panelId: string;
-  report: TerminalAgentReport;
+  report: TerminalAgentReport | { state: 'working'; summary: string; reportedAt: string };
   /** Named Sessions the Pane is associated with, which recorded the report as activity. */
   sessionIds: string[];
   /**
@@ -1611,8 +1619,6 @@ export interface RunpanePanelSubmitRequest {
   agentOnly?: boolean;
   /** Pane's own line (an owed answer, a to-do message, a reply): never an agent-to-agent message, so it gets no M-n reply line. */
   fromPane?: boolean;
-  /** `--for-person`: the person's own words an agent passes on (Autopilot's relay); sent as the person's, with no reply line. */
-  personWords?: boolean;
 }
 
 export type RunpanePanelVerification = 'observed' | 'unverifiable';
@@ -1783,11 +1789,6 @@ export interface RunpaneInboxItem {
   toldAt?: string;
 }
 
-export interface RunpaneInboxListRequest {
-  /** Session id or exact name. */
-  session: string;
-}
-
 /** An answer to one of the Session's workers, kept 7 days so its D-n can be recorded. */
 export interface RunpaneInboxAnswer {
   id: string;
@@ -1814,16 +1815,6 @@ export interface RunpaneInboxListResult {
   items: RunpaneInboxItem[];
   /** Absent from an older Pane. */
   answers?: RunpaneInboxAnswer[];
-}
-
-export interface RunpaneInboxAckRequest {
-  /** Records this D-n on each item (`--decision`). */
-  decision?: string;
-  /** Item ids to clear. */
-  ids?: string[];
-  /** Session id or exact name; with `all`, clears every item of that Session. */
-  session?: string;
-  all?: boolean;
 }
 
 export interface RunpaneInboxAckResult {

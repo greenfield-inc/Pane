@@ -101,21 +101,20 @@ describe('restoreHostNavigation', () => {
     expect(useSessionStore.getState().activeSessionId).toBeNull();
   });
 
-  it('opens the to-do a row on another machine asked for (T-18)', async () => {
-    storedMemories.set(REMOTE_HOST_ID, { view: 'todos', projectId: null, paneId: null, todoNumber: 12 });
-    const { restoreHostNavigation, useNavigationStore, useConfigStore } = await loadHostNavigationMemory();
-    useConfigStore.setState(state => ({ config: state.config && { ...state.config, todosEnabled: true } }));
-    await restoreHostNavigation();
-    expect(useNavigationStore.getState().activeView).toBe('todos');
-    expect(useNavigationStore.getState().selectedTodo?.number).toBe(12);
-  });
+  it('keeps the Pane clicked while the saved Session is still loading', async () => {
+    storedMemories.set(REMOTE_HOST_ID, { view: 'pane-chat', projectId: null, paneId: null, orchestrationSessionId: 'saved' });
+    let release!: () => void;
+    memoryReply = new Promise(resolve => { release = resolve; });
+    const { restoreHostNavigation, useNavigationStore, useSessionStore } = await loadHostNavigationMemory();
+    useSessionStore.getState().loadSessions([paneFixture('clicked')]);
 
-  it('keeps To-dos closed while it is turned off (T-39)', async () => {
-    storedMemories.set(REMOTE_HOST_ID, { view: 'todos', projectId: null, paneId: null, todoNumber: 12 });
-    const { restoreHostNavigation, useNavigationStore } = await loadHostNavigationMemory();
-    await restoreHostNavigation();
-    expect(useNavigationStore.getState().activeView).not.toBe('todos');
-    expect(useNavigationStore.getState().selectedTodo).toBeNull();
+    const restoring = restoreHostNavigation();
+    await useSessionStore.getState().setActiveSession('clicked');
+    release();
+    await restoring;
+
+    expect(useNavigationStore.getState().activeView).toBe('sessions');
+    expect(useSessionStore.getState().activeSessionId).toBe('clicked');
   });
 
   it('reopens the Pane the host was left on', async () => {

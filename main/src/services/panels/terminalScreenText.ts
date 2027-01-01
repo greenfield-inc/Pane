@@ -1,6 +1,5 @@
 import type { PanelBuffers } from '../../database/panelBuffers';
 import { sanitizeTerminalOutput } from '../../utils/terminalOutputSanitizer';
-import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import type { TerminalPanelState } from '../../../../shared/types/panels';
 import type { TerminalPanelSnapshot } from '../terminalPanelManager';
 import type { RunpanePanelScreenSource } from '../../../../shared/types/runpaneOrchestration';
@@ -13,11 +12,6 @@ import type { RunpanePanelScreenSource } from '../../../../shared/types/runpaneO
  * Mission Control's snapshot tiles. Keeping one implementation means a fix to the
  * alternate-screen / persisted-buffer precedence benefits both.
  */
-
-export function normalizeScrollbackBuffer(value: TerminalPanelState['scrollbackBuffer']): string {
-  if (Array.isArray(value)) return value.join('\n');
-  return decodeOptionalBoundary(value, boundary.string) ?? '';
-}
 
 export interface PanelScreenText {
   source: RunpanePanelScreenSource;

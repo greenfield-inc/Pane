@@ -1,214 +1,19 @@
-import { createHash } from 'crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { PaneError } from '../../../../shared/paneError';
 import { RemoteRequestError } from '../../../../shared/remoteClient/remoteDaemonClient';
-import { createDefaultRemoteDaemonConfig, type RemoteDaemonConfig } from '../../../../shared/types/remoteDaemon';
 import type { ComputerRoutesReport, RemoteComputer } from '../../../../shared/types/remoteComputers';
-import type { RelayComputer, RelayLinkLifetime, RelayPairedEvent } from '../../../../shared/types/relay';
 import { boundary, decodeBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
-import type { AppConfig } from '../../types/config';
-import { PaneCommandRegistry, type PaneCommandValue } from '../commandRegistry';
+import type { PaneCommandValue } from '../commandRegistry';
 import { applyRoutesReport, isWatchedComputer } from '../../../../shared/types/remoteComputers';
-import { exchangeRelayPairing, fetchNewRelayProfiles, relayProfile, withNewProfiles, type RelayCommandClient, type RelayConnectionProfile } from '../../../../shared/remoteClient/relay';
-import { mayInvoke } from '../accessLevel';
+import { exchangeRelayPairing, fetchNewRelayProfiles, linkRelayComputers, relayProfile, withNewProfiles, type RelayConnectionProfile } from '../../../../shared/remoteClient/relay';
 import { authenticateRemoteDaemonBearerToken } from '../auth';
 import type { PairingRoute } from '../httpApiServer';
-import { ComputerLinking, createPairingRoute } from './computerLinking';
-import { PairingExchange } from './pairingExchange';
-import { registerRelayCommands } from './relayCommands';
-import { RelayLinks, type CallComputer, type PostToComputer } from './relayLinks';
-import { RelayPreviews } from './relayPreviews';
+import { revokeClients } from './relayLinks';
 
-const DOMAIN = 'relay.test';
-const nameSchema = boundary.object({ name: boundary.string });
+import { accepts, clientsFor, DOMAIN, entriesFor, exchangeAs, network, refused, tokenIn, trio, turnOff, unconfirmed, type Computer } from './__fixtures__/linkNetwork';
 
-interface Computer {
-  name: string;
-  info: RelayComputer;
-  registry: PaneCommandRegistry;
-  /** A Pane from before access levels. */
-  older: boolean;
-  asleep: boolean;
-  /** Holds a request before it runs. */
-  beforeAnswer?(channel: string): Promise<void>;
-  links: RelayLinks;
-  route: PairingRoute;
-  paired: RelayPairedEvent[];
-  config(): RemoteDaemonConfig;
-  /** The names of the computers this one lists in `client.computers`. */
-  listed(): string[];
-  seed(computers: RemoteComputer[]): void;
-  /** Client ids whose open connections were dropped. */
-  disconnected: string[];
-  link(lifetime?: RelayLinkLifetime, access?: 'read' | 'full'): Promise<string>;
-  /** A phone redeems a code of this computer's, at its pairing route. */
-  pairPhone(link: string, phoneId: string): ReturnType<PairingRoute['exchange']>;
-  preview(link: string): Promise<PaneCommandValue>;
-  redeem(link: string, access?: 'read' | 'full'): Promise<PaneCommandValue>;
-}
-
-/**
- * Computers on one relay domain, each with its real pairing exchange, links, commands and pairing
- * route. The network stands in for the relay and the pairing listener: `/pair/*` goes to the
- * route, `/invoke` checks the token against the callee's clients and runs the command as that
- * client, as the listener does.
- */
-/** A computer key's fingerprint and the id it names: the first 80 bits of the key's SHA-256 in base32 (relay/PROTOCOL.md). */
-function relayIdentity(seed: string): Pick<RelayComputer, 'id' | 'fingerprint'> {
-  const digest = createHash('sha256').update(seed).digest();
-  const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
-  let bits = '';
-  for (const byte of digest.subarray(0, 10)) bits += byte.toString(2).padStart(8, '0');
-  let id = '';
-  for (let at = 0; at < 80; at += 5) id += alphabet[Number.parseInt(bits.slice(at, at + 5), 2)];
-  return { id, fingerprint: digest.toString('base64url') };
-}
-
-function network() {
-  let now = Date.parse('2026-11-15T09:00:00Z');
-  const computers = new Map<string, Computer>();
-  const at = (address: string) => {
-    const computer = computers.get(new URL(address).hostname.split('.')[0]);
-    if (!computer) throw new Error(`Nothing answers at ${address}`);
-    return computer;
-  };
-
-  const post: PostToComputer = async (address, path, body) => {
-    const { route } = at(address);
-    // As the listener reads it: JSON off the wire.
-    const request = decodeBoundary(JSON.parse(JSON.stringify(body)), boundary.jsonObject);
-    const secret = String(request.secret);
-    const result = path === '/pair/preview'
-      ? await route.preview({ secret, source: '192.168.1.20' })
-      : await route.exchange({ secret, label: String(request.label), known: decodeBoundary(request.known ?? [], boundary.array(boundary.string)), computer: request.computer, source: '192.168.1.20' });
-    if (!result.ok) return { status: result.status, json: { ok: false, error: { code: result.code, message: result.message } } };
-    if ('client' in result) {
-      const { client, ...rest } = result;
-      return { status: 200, json: { ...rest, clientId: client.id } };
-    }
-    return { status: 200, json: result };
-  };
-
-  const call: CallComputer = async (profile, channel, args) => {
-    const callee = at(profile.baseUrl);
-    await callee.beforeAnswer?.(channel);
-    if (callee.asleep) throw new Error(`${profile.label} did not answer within 15 seconds.`);
-    if (profile.relay?.fingerprint !== callee.info.fingerprint) throw new Error(`${profile.label} showed a different key.`);
-    const auth = authenticateRemoteDaemonBearerToken(`Bearer ${profile.token}`, callee.config().host.clients);
-    if (!auth.ok) throw new RemoteRequestError('Unauthorized', 403, 'ERR_REMOTE_DAEMON_UNAUTHORIZED');
-    const { client } = auth;
-    if (!mayInvoke(client.access === 'read' ? 'read' : 'full', channel)) throw new RemoteRequestError('Read only', 409, 'ERR_READ_ONLY_ACCESS');
-    if (callee.older && (channel === 'relay:client:grant-read' || channel.startsWith('relay:client:read-devices'))) throw new RemoteRequestError('Unknown command', 400, 'ERR_UNKNOWN_CHANNEL');
-    try {
-      // SAFETY: link commands take JSON arguments.
-      const first = (args[0] ?? null) as PaneCommandValue;
-      const forwarded: PaneCommandValue[] = channel.startsWith('relay:client:') ? [first, { clientId: client.id }] : [first];
-      // SAFETY: command results are JSON.
-      return await callee.registry.invokeRemote(channel, forwarded) as JsonObject;
-    } catch (error) {
-      throw new RemoteRequestError(error instanceof Error ? error.message : String(error), 400, error instanceof PaneError ? error.code : null);
-    }
-  };
-
-  function add(name: string, seed: string, report: Omit<ComputerRoutesReport, 'name' | 'relay'> = { machineId: `${seed}-install` }, older = false): Computer {
-    const { id, fingerprint } = relayIdentity(seed);
-    const info: RelayComputer = { id, name, domain: DOMAIN, address: `https://${id}.${DOMAIN}`, local: [], fingerprint };
-    let config = createDefaultRemoteDaemonConfig();
-    const configManager = {
-      getConfig: () => ({ remoteDaemon: config }),
-      updateConfigWith: async (update: (current: AppConfig) => Partial<AppConfig>) => {
-        // SAFETY: the relay code reads and writes only remoteDaemon.
-        const current = { remoteDaemon: config } as AppConfig;
-        const patch = update(current);
-        if (patch.remoteDaemon) config = patch.remoteDaemon;
-        return { ...current, remoteDaemon: config };
-      },
-    };
-    const routes: ComputerRoutesReport = { ...report, name, relay: { id, address: info.address, fingerprint: info.fingerprint, local: [] } };
-    const disconnected: string[] = [];
-    const links: RelayLinks = new RelayLinks({ config: configManager, self: () => info, call, sharerConfirmed: () => undefined, disconnect: (ids) => disconnected.push(...ids), connectedClientIds: () => new Set() });
-    const exchange = new PairingExchange({ now: () => now, addClient: (record) => links.addClient(record) });
-    const linking = new ComputerLinking({ links, self: () => info, routesReport: () => routes, post, call });
-    const paired: RelayPairedEvent[] = [];
-    const route = createPairingRoute({
-      host: {
-        checkSecret: (secret, source) => exchange.check(secret, source),
-        exchangeSecret: async (request) => {
-          const result = await exchange.exchange(request);
-          return result.ok ? { ...result, computer: info } : result;
-        },
-        computerInfo: () => info,
-        forwardedClient: () => null,
-      },
-      links,
-      routesReport: () => routes,
-      onPaired: (event) => paired.push(event),
-    });
-    const registry = new PaneCommandRegistry();
-    registerRelayCommands(registry, {
-      getStatus: () => { throw new Error('not used'); },
-      retryNow: () => {},
-      computerInfo: () => info,
-      // The URL the relay service builds: the maker's domain, the secret, its id and its name.
-      createPairingCode: (lifetime, access) => {
-        const { secret, expiresAt } = exchange.createSecret(lifetime, access);
-        return { url: `https://${DOMAIN}/pair#${new URLSearchParams({ s: secret, c: id, n: name }).toString()}`, expiresAt };
-      },
-    }, new RelayPreviews({ id: () => null, domain: () => null, isForwardedPort: () => false, clientActive: () => false }), links, linking, configManager);
-    const computer: Computer = {
-      name,
-      info,
-      registry,
-      older,
-      asleep: false,
-      links,
-      disconnected,
-      route,
-      paired,
-      config: () => config,
-      listed: () => config.client.computers.map((saved) => saved.label).sort(),
-      seed: (saved) => { config = { ...config, client: { ...config.client, computers: saved } }; },
-      link: async (lifetime = '10m', access = 'full') => decodeBoundary(await registry.invoke('relay:pairing-code', [{ expiresIn: lifetime, access }]), boundary.object({ url: boundary.string })).url,
-      pairPhone: (link, phoneId) => route.exchange({ secret: new URLSearchParams(new URL(link).hash.slice(1)).get('s') ?? '', label: 'Phone', phoneId, source: '192.168.1.30' }),
-      preview: (link) => registry.invoke('relay:link-preview', [{ link }]),
-      redeem: async (link, access) => registry.invoke('relay:redeem-link', [{ link, access: access ?? (decodeBoundary(await registry.invoke('relay:link-preview', [{ link }]), boundary.object({ access: boundary.optional(boundary.enumeration('read', 'full')) })).access ?? 'full') }]),
-    };
-    computers.set(id, computer);
-    return computer;
-  }
-
-  /** Whether `from` reaches `to` with the token it saved for it. */
-  async function reaches(from: Computer, to: Computer): Promise<boolean> {
-    const saved = from.config().client.computers.find((computer) => computer.routes.some((route) => route.relay?.computerId === to.info.id && route.kind === 'relay'));
-    const route = saved?.routes.find((candidate) => candidate.kind === 'relay');
-    if (!saved || !route) return false;
-    try {
-      const answer = await call({ id: saved.id, label: saved.label, baseUrl: route.baseUrl, token: route.token, transport: 'http+sse', relay: route.relay }, 'relay:client:computer', []);
-      return decodeBoundary(answer, nameSchema).name === to.name;
-    } catch {
-      return false;
-    }
-  }
-
-  /** Calls `channel` on `to` as `from`, with the token `from` saved for it. */
-  async function callAs(from: Computer, to: Computer, channel: string, request: JsonObject): Promise<PaneCommandValue> {
-    const saved = from.config().client.computers.find((computer) => computer.routes.some((route) => route.relay?.computerId === to.info.id && route.kind === 'relay'));
-    const route = saved?.routes.find((candidate) => candidate.kind === 'relay');
-    if (!saved || !route) throw new Error(`${from.name} has no link to ${to.name}`);
-    // SAFETY: link commands answer JSON.
-    return await call({ id: saved.id, label: saved.label, baseUrl: route.baseUrl, token: route.token, transport: 'http+sse', relay: route.relay }, channel, [request]) as PaneCommandValue;
-  }
-
-  /** A paired phone: its requests carry its token, as its app's do. */
-  function phone(): (profile: RelayConnectionProfile) => RelayCommandClient {
-    return (profile) => ({
-      // SAFETY: link commands answer JSON, which the caller decodes.
-      invoke: async <T>(channel: string, args: unknown[] = []) => await call({ ...profile, relay: profile.relay }, channel, args) as T,
-    });
-  }
-
-  return { add, reaches, callAs, phone, advance: (ms: number) => { now += ms; } };
-}
+/** The connections cut that were a device's, not a linked computer's: those go whenever a computer asks for its own token. */
+const devicesIn = (ids: readonly string[], on: Computer) => ids.filter((id) => !on.config().host.clients.some((client) => client.id === id && client.kind === 'computer'));
 
 describe('linking computers with a one-time link', () => {
   it('asks before linking a computer with nothing linked, then links both ways, with the maker naming it', async () => {
@@ -288,8 +93,11 @@ describe('linking computers with a one-time link', () => {
       machineId: 'mac-install',
       routes: [{ id: 'tailscale:https://mac.tail1234.ts.net:42137', kind: 'tailscale', source: 'found', baseUrl: 'https://mac.tail1234.ts.net:42137', token: '', tailnetMachine: 'mac', tailnetDomain: 'tail1234.ts.net' }],
     }]);
+    net.tailnet.set('mac.tail1234.ts.net', mac.info);
 
     await windows.redeem(await mac.link());
+    // The tokens the first link traded are replaced right after it: a person links again later than that.
+    await net.settle();
     await windows.redeem(await mac.link());
 
     expect(windows.config().client.computers).toEqual([expect.objectContaining({ id: 'tailnet-mac', label: 'Mac' })]);
@@ -496,7 +304,8 @@ describe('a read-only link', () => {
     expect(result).toEqual({ removed: ['Tyler', 'A2'], notReached: [] });
     expect(await net.reaches(parsa, tyler)).toBe(false);
     expect(await net.reaches(parsa, a2)).toBe(false);
-    expect([tyler.disconnected, a2.disconnected]).toEqual([[record?.id], [onA2?.id]]);
+    // Beside the links' own renewals, which replace computers' tokens.
+    expect([devicesIn(tyler.disconnected, tyler), devicesIn(a2.disconnected, a2)]).toEqual([[record?.id], [onA2?.id]]);
 
     // After Parsa's computer connected to each and saved the routes they report.
     parsa.seed(parsa.config().client.computers.map((computer) => {
@@ -597,6 +406,8 @@ describe('a read-only link', () => {
     expect(await fetchNewRelayProfiles(client(onA2), onA2, [])).toEqual([]);
     expect(await works(onTyler)).toBe(false);
     expect(tyler.config().host.clients.some((saved) => saved.access === 'read')).toBe(false);
+    // Only a token handed out before the question is asked is dropped, so it must be from an earlier millisecond.
+    await new Promise((resolve) => setTimeout(resolve, 5));
     await a2.links.followReadDevices();
     expect(await works(onA2)).toBe(false);
   });
@@ -727,5 +538,886 @@ describe('a read-only link', () => {
     await parsa.redeem(await mallory.link('10m', 'read'));
     expect(await net.reaches(parsa, a2)).toBe(true);
     expect(parsa.listed()).toContain('A2');
+  });
+});
+
+describe.each([['a Pane from before signed requests', false], ['Panes that sign', true]])('a computer named by another caller, on %s', (_panes, signs) => {
+  /**
+   * What a caller gets asking for a token in another computer's name. A Pane from before signed requests refuses
+   * it; one that signs hands out a token that opens nothing, since the named computer asks for its own with its key.
+   */
+  async function getsNothing(answer: Promise<PaneCommandValue>, on: Computer, older = refused, signing?: { code: string }) {
+    const got = await answer.then((value) => ({ value }), (error: Error) => ({ error }));
+    if (!signs || signing) {
+      expect('error' in got ? got.error : got.value).toMatchObject(signs && signing ? signing : older);
+      return;
+    }
+    expect(got).toHaveProperty('value');
+    if ('value' in got) expect(accepts(on, tokenIn(got.value))).toBe(false);
+  }
+
+  it.each(['relay:client:grant-computer', 'relay:client:mint-link'])('refuses a token in a linked computer\'s name: %s', async (channel) => {
+    const { net, host, x, y } = await trio({ signs });
+    const before = clientsFor(host, x);
+    await getsNothing(net.callAs(y, host, channel, { peer: { ...x.info } }), host);
+    expect(clientsFor(host, x)).toEqual(before);
+    expect(devicesIn(host.disconnected, host)).toEqual([]);
+    expect(await net.reaches(x, host)).toBe(true);
+  });
+
+  it.each(['relay:client:grant-computer', 'relay:client:mint-link'])('refuses it with no route saved to that computer either: %s', async (channel) => {
+    const { net, host, x, y } = await trio({ signs });
+    host.seed(host.config().client.computers.filter((computer) => computer.label !== 'X'));
+    await getsNothing(net.callAs(y, host, channel, { peer: { ...x.info } }), host);
+    expect(await net.reaches(x, host)).toBe(true);
+  });
+
+  it('leaves no working token after the computer that asked is unlinked', async () => {
+    const { net, host, x, y } = await trio({ signs });
+    const tokens = entriesFor(y, host).flatMap((computer) => computer.routes.map((route) => route.token));
+    for (const channel of ['relay:client:grant-computer', 'relay:client:mint-link']) {
+      const answer = await net.callAs(y, host, channel, { peer: { ...x.info } }).catch(() => null);
+      if (answer) tokens.push(decodeBoundary(answer, boundary.object({ token: boundary.string })).token);
+    }
+    await host.registry.invoke('relay:unlink-computer-everywhere', [{ computerId: y.info.id }]);
+    for (const token of tokens) expect(authenticateRemoteDaemonBearerToken(`Bearer ${token}`, host.config().host.clients).ok).toBe(false);
+    expect(await net.reaches(x, host)).toBe(true);
+  });
+
+  it.each(['relay:client:grant-computer', 'relay:client:mint-link'])('refuses a token in the name of a computer this one calls but has no record of: %s', async (channel) => {
+    const { net, host, x, y } = await trio({ signs });
+    const entries = host.config().client.computers;
+    await host.links.dropClient(clientsFor(host, x)[0].id);
+    host.seed(entries);
+    await getsNothing(net.callAs(y, host, channel, { peer: { ...x.info } }), host);
+    // Signing, X is introduced by Y: linked here with a record whose token nobody has, so X asks for its own.
+    expect(clientsFor(host, x).map((client) => client.proof)).toEqual(signs ? ['key'] : []);
+    expect(await net.reaches(host, x)).toBe(true);
+  });
+
+  it('keeps the working link when another computer offers one', async () => {
+    const { net, host, x, y } = await trio({ signs });
+    await net.callAs(y, host, 'relay:client:save-link', { peer: { ...x.info }, token: 'bogus' });
+    expect(await net.reaches(host, x)).toBe(true);
+  });
+
+  it('takes no route that does not work to a computer linked one way, so it can\'t be used to ask in its name', async () => {
+    const { net, host, x, y } = await trio({ signs });
+    host.seed(host.config().client.computers.filter((computer) => computer.label !== 'X'));
+    // Signing, X confirms it with its key: the offered token goes unused.
+    await (signs ? expect(net.callAs(y, host, 'relay:client:save-link', { peer: { ...x.info }, token: 'bogus' })).resolves.toBeNull() : expect(net.callAs(y, host, 'relay:client:save-link', { peer: { ...x.info }, token: 'bogus' })).rejects.toMatchObject(unconfirmed));
+    await getsNothing(net.callAs(y, host, 'relay:client:grant-computer', { peer: { ...x.info } }), host);
+    expect(await net.reaches(x, host)).toBe(true);
+  });
+
+  it('asks over every saved route, so an old entry beside the working one changes nothing', async () => {
+    const { net, host, x, y } = await trio({ signs });
+    const [entry] = entriesFor(host, x);
+    const old = { ...entry, id: 'old-x', machineId: 'old-install', routes: entry.routes.map((route) => ({ ...route, token: 'old' })) };
+    host.seed([old, ...host.config().client.computers]);
+    await getsNothing(net.callAs(y, host, 'relay:client:grant-computer', { peer: { ...x.info } }), host);
+    expect(await net.reaches(x, host)).toBe(true);
+  });
+
+  it('refuses a code redeemed in a linked computer\'s name, and leaves it for another', async () => {
+    const { net, host, x } = await trio({ signs });
+    const link = await host.link();
+    expect(await exchangeAs(host, link, x.info, 'bogus')).toMatchObject({ ok: false, status: 409, ...refused });
+    expect([await net.reaches(x, host), await net.reaches(host, x)]).toEqual([true, true]);
+    const z = net.add('Z', 'z');
+    await z.redeem(link);
+    expect(await net.reaches(z, host)).toBe(true);
+  });
+
+  it('keeps a linked computer when a link\'s maker names it', async () => {
+    const { net, host, x } = await trio({ signs });
+    const maker = net.add('Maker', 'maker');
+    const { exchange } = maker.route;
+    maker.route.exchange = async (request) => {
+      const result = await exchange(request);
+      return result.ok ? { ...result, linked: [{ computer: x.info, token: 'bogus' }] } : result;
+    };
+    // Signing, X is linked through the maker only if X itself asks with its key: as it is linked already, it stays as it was.
+    expect(await host.redeem(await maker.link())).toEqual({ linked: signs ? ['Maker', 'X'] : ['Maker'] });
+    expect([await net.reaches(x, host), await net.reaches(host, x)]).toEqual([true, true]);
+  });
+
+  it('refuses while the named computer is asleep', async () => {
+    const { net, host, x, y } = await trio({ signs });
+    x.asleep = true;
+    const link = await host.link();
+    // Signing, X's record here has proved its key, so the handed-out token opens nothing whether X answers or not.
+    await getsNothing(net.callAs(y, host, 'relay:client:grant-computer', { peer: { ...x.info } }), host);
+    await expect(net.callAs(y, host, 'relay:client:save-link', { peer: { ...x.info }, token: 'bogus' })).rejects.toMatchObject(refused);
+    expect(await exchangeAs(host, link, x.info, 'bogus')).toMatchObject({ ok: false, ...refused });
+    x.asleep = false;
+    expect([await net.reaches(x, host), await net.reaches(host, x)]).toEqual([true, true]);
+  });
+
+  it('treats any other refusal as no answer', async () => {
+    const { net, host, x, y } = await trio({ signs });
+    x.refusesWith = 'ERR_READ_ONLY_ACCESS';
+    const before = clientsFor(host, x);
+    await getsNothing(net.callAs(y, host, 'relay:client:grant-computer', { peer: { ...x.info } }), host);
+    expect(clientsFor(host, x)).toEqual(before);
+  });
+
+  // Signing, nobody waits: X's record here proved its key, so what Y gets opens nothing without asking X.
+  it.skipIf(signs)('stops waiting for a computer that never answers after 8 seconds, and calls it once for many askers', async () => {
+    const { net, host, x, y } = await trio({ signs });
+    let calls = 0;
+    x.beforeAnswer = () => { calls += 1; return new Promise(() => undefined); };
+    vi.useFakeTimers();
+    try {
+      const answers: Array<string | null> = [];
+      const ask = () => void net.callAs(y, host, 'relay:client:grant-computer', { peer: { ...x.info } }).then(() => answers.push('handed out'), (error: RemoteRequestError) => answers.push(error.code));
+      for (let n = 0; n < 20; n += 1) ask();
+      await vi.advanceTimersByTimeAsync(7_900);
+      expect(answers).toEqual([]);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(answers).toEqual(Array.from({ length: 20 }, () => refused.code));
+      ask();
+      await vi.advanceTimersByTimeAsync(8_100);
+      expect(answers.slice(20)).toEqual([refused.code]);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(calls).toBe(1);
+  });
+
+  it('keeps a phone\'s own pairing', async () => {
+    const { net, host, y } = await trio({ signs });
+    await host.pairPhone(await host.link(), 'phone-1');
+    const own = host.config().host.clients.find((client) => client.phoneId === 'phone-1');
+    await net.callAs(y, host, 'relay:client:grant-phone', { label: 'Phone', phoneId: 'phone-1' });
+    await net.callAs(y, host, 'relay:client:grant-phone', { label: 'Phone', phoneId: 'phone-1' });
+    const records = host.config().host.clients.filter((client) => client.phoneId === 'phone-1');
+    expect(records).toContainEqual(own);
+    // A second hand-out by the same computer replaces its first.
+    expect(records).toHaveLength(2);
+    expect(host.disconnected).not.toContain(own?.id);
+  });
+
+  it('puts no token in a refusal or a log', async () => {
+    const { net, host, x, y } = await trio({ signs });
+    const said: string[] = [];
+    const secret = 'offered-secret-token';
+    await net.callAs(y, host, 'relay:client:grant-computer', { peer: { ...x.info } }).catch((error: Error) => said.push(error.message));
+    const answer = await exchangeAs(host, await host.link(), x.info, secret);
+    const tokens = [secret, ...host.config().client.computers.flatMap((computer) => computer.routes.map((route) => route.token))];
+    // Signing, the hand-out is a token that opens nothing, not a refusal.
+    expect(said).toHaveLength(signs ? 0 : 1);
+    for (const text of [...said, JSON.stringify(answer), ...host.logs]) for (const token of tokens) expect(text).not.toContain(token);
+  });
+});
+
+describe.each([['a Pane from before signed requests', false], ['Panes that sign', true]])('a route another caller offers, on %s', (_panes, signs) => {
+  /** A Pane from before signed requests saves an offered route only when the computer accepts its token; one that signs ignores it and asks the computer for its own token, with its key, which only a computer that links with this one gives. */
+  const savedByKey = (answer: Promise<PaneCommandValue>) => (signs ? expect(answer).resolves.toBeNull() : expect(answer).rejects.toMatchObject(unconfirmed));
+
+  const channels = ['relay:client:grant-computer', 'relay:client:mint-link'];
+
+  it.each(channels)('is saved only when the computer accepts its token, so nothing the caller made outlives it: %s', async (channel) => {
+    const { net, host, x, y } = await trio({ signs });
+    await net.callAs(y, host, 'relay:client:forget-computer', { computerId: x.info.id });
+    const token = tokenIn(await net.callAs(y, host, channel, { peer: { ...x.info } }));
+    await savedByKey(net.callAs(y, host, 'relay:client:save-link', { peer: { ...x.info }, token: 'bogus' }));
+    await host.registry.invoke('relay:unlink-computer-everywhere', [{ computerId: y.info.id }]);
+    expect(accepts(host, token)).toBe(false);
+    // Signing, X confirmed the link itself, so it stays; nothing Y made opens anything.
+    expect(host.listed()).toEqual(signs ? ['X'] : []);
+  });
+
+  it.each(channels)('is refused for a computer the caller is not linked with: %s', async (channel) => {
+    const { net, host, x, y } = await trio({ signs });
+    await x.links.dropClient(clientsFor(x, y)[0].id);
+    await y.links.dropClient(clientsFor(y, x)[0].id);
+    await net.callAs(y, host, 'relay:client:forget-computer', { computerId: x.info.id });
+    const token = tokenIn(await net.callAs(y, host, channel, { peer: { ...x.info } }));
+    await savedByKey(net.callAs(y, host, 'relay:client:save-link', { peer: { ...x.info }, token: 'bogus' }));
+    await host.registry.invoke('relay:unlink-computer-everywhere', [{ computerId: y.info.id }]);
+    expect(accepts(host, token)).toBe(false);
+  });
+
+  it.each(channels)('is refused for a computer never linked here: %s', async (channel) => {
+    const { net, host, y } = await trio({ signs });
+    const z = net.add('Z', 'z');
+    await expect(net.callAs(y, host, 'relay:client:save-link', { peer: { ...z.info }, token: 'bogus' })).rejects.toMatchObject(unconfirmed);
+    expect(host.listed()).toEqual(['X', 'Y']);
+    const token = tokenIn(await net.callAs(y, host, channel, { peer: { ...z.info } }));
+    await host.registry.invoke('relay:unlink-computer-everywhere', [{ computerId: y.info.id }]);
+    expect(accepts(host, token)).toBe(false);
+  });
+
+  it('takes the place of a dead one only when the computer accepts it', async () => {
+    const { net, host, x, y } = await trio({ signs });
+    await x.links.dropClient(clientsFor(x, host)[0].id);
+    const before = host.config().client.computers;
+    await expect(net.callAs(y, host, 'relay:client:save-link', { peer: { ...x.info }, token: 'bogus' })).rejects.toMatchObject(unconfirmed);
+    expect(host.config().client.computers).toEqual(before);
+    await net.callAs(y, host, 'relay:client:save-link', { peer: { ...x.info }, token: (await x.links.mintFor(host.info)).token });
+    expect(await net.reaches(host, x)).toBe(true);
+  });
+
+  it('is never a read-only one, which is no proof of a link either', async () => {
+    const { net, host, x, y } = await trio({ signs });
+    const read = tokenIn(await net.callAs(y, x, 'relay:client:grant-read', { peer: { ...host.info } }));
+    host.seed(host.config().client.computers.filter((computer) => computer.label !== 'X'));
+    await savedByKey(net.callAs(y, host, 'relay:client:save-link', { peer: { ...x.info }, token: read }));
+    // Signing, the save above linked X by its key, so a code in X's name is refused as X is linked.
+    expect(await exchangeAs(host, await host.link(), x.info, read)).toMatchObject({ ok: false, ...refused });
+    expect(await net.reaches(x, host)).toBe(true);
+  });
+
+  // Signing, no offered token is asked about: the computer is asked for this one's own token at its own address, pinned to its key, as 'a computer named by another caller' and linkSigning.test.ts check.
+  it.skipIf(signs)('does not count when another computer answers, and is asked about one token at a time', async () => {
+    const { net, host, x, y } = await trio({ signs });
+    host.seed(host.config().client.computers.filter((computer) => computer.label !== 'X'));
+    const own = (await x.links.mintFor(host.info)).token;
+    const { id } = x.info;
+    x.info.id = y.info.id;
+    await expect(net.callAs(y, host, 'relay:client:save-link', { peer: { ...x.info, id }, token: own })).rejects.toMatchObject(unconfirmed);
+    x.info.id = id;
+
+    let calls = 0;
+    let release = () => {};
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    x.beforeAnswer = () => { calls += 1; return released; };
+    const asked = ['one', 'two', 'three'].map((token) => net.callAs(y, host, 'relay:client:save-link', { peer: { ...x.info }, token }).catch((error: RemoteRequestError) => error.code));
+    await vi.waitFor(() => expect(calls).toBeGreaterThan(0));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release();
+    expect(await Promise.all(asked)).toEqual(Array.from({ length: 3 }, () => unconfirmed.code));
+    expect(calls).toBe(1);
+  });
+
+  it('leaves a phone to try again when the computer can\'t answer, and links the two when it can', async () => {
+    const net = network({ signs });
+    const host = net.add('Host', 'host');
+    const x = net.add('X', 'x');
+    const tokens = [];
+    for (const computer of [host, x]) {
+      const paired = await computer.pairPhone(await computer.link(), 'phone-1');
+      if (!paired.ok) throw new Error(paired.message);
+      tokens.push(paired.token);
+    }
+    const [onHost, onX] = [host, x].map((computer, index) => ({ computer: computer.info, client: net.phone()(relayProfile({ computer: computer.info, token: tokens[index] })) }));
+    x.beforeAnswer = async (channel) => { if (channel === 'relay:client:computer') throw new Error('X did not answer'); };
+    // Signing, Host asks X for its own token over the renewal route, which answers.
+    expect(await linkRelayComputers(onX, [onHost])).toEqual(signs ? [] : [host.info.id]);
+    expect(host.listed()).toEqual(signs ? ['X'] : []);
+    x.beforeAnswer = undefined;
+    expect(await linkRelayComputers(onX, [onHost])).toEqual([]);
+    expect([await net.reaches(host, x), await net.reaches(x, host)]).toEqual([true, true]);
+  });
+});
+
+const GRANT = 'relay:client:grant-computer';
+const FORGET = 'relay:client:forget-computer';
+const unlink = (on: Computer, who: Computer) => on.registry.invoke('relay:unlink-computer-everywhere', [{ computerId: who.info.id }]);
+/**
+ * Y, with Host, has a token on Host under X's name; X and Y don't know each other. On Panes that sign, the
+ * token opens nothing from the start: X is introduced and asks for its own.
+ */
+async function standIn(signs: boolean) {
+  const all = await trio({ signs });
+  const { net, host, x, y } = all;
+  await x.links.dropClient(clientsFor(x, y)[0].id);
+  await y.links.dropClient(clientsFor(y, x)[0].id);
+  await net.callAs(y, host, FORGET, { computerId: x.info.id });
+  const token = tokenIn(await net.callAs(y, host, GRANT, { peer: { ...x.info } }));
+  expect(accepts(host, token)).toBe(!signs);
+  return { ...all, token };
+}
+
+describe.each([['a Pane from before signed requests', false], ['Panes that sign', true]])('what a device made here goes with it, on %s', (_panes, signs) => {
+  it('after it renewed its own record', async () => {
+    const { net, host, y, token } = await standIn(signs);
+    y.refusesWith = 'ERR_REMOTE_DAEMON_AUTH_INVALID';
+    const own = tokenIn(await net.callAs(y, host, GRANT, { peer: { ...y.info } }));
+    y.refusesWith = undefined;
+    // Signing, neither opens anything from the start: Y's own token is the one it asks for with its key.
+    expect([accepts(host, own), accepts(host, token)]).toEqual([!signs, !signs]);
+    await unlink(host, y);
+    expect([accepts(host, own), accepts(host, token)]).toEqual([false, false]);
+  });
+
+  it.each([['itself', false], ['a phone it added', true]])('with the phone that linked it, after it renewed its own record through %s', async (_through, byPhone) => {
+    const net = network({ signs });
+    const host = net.add('Host', 'host');
+    const y = net.add('Y', 'y');
+    await host.pairPhone(await host.link(), 'owner-phone');
+    const phone = host.config().host.clients[0].id;
+    const { token } = await host.links.mintLink(y.info, phone);
+    await host.links.saveLink(y.info, (await y.links.mintFor(host.info)).token, phone);
+    await y.links.saveComputer({ computer: host.info, token });
+    const added = byPhone ? tokenIn(await net.callAs(y, host, 'relay:client:grant-phone', { label: 'Phone', phoneId: 'p' })) : token;
+    y.refusesWith = 'ERR_REMOTE_DAEMON_AUTH_INVALID';
+    const asking = net.phone()(relayProfile({ computer: host.info, token: added })).invoke(byPhone ? 'relay:client:mint-link' : GRANT, [{ peer: y.info }]);
+    // Signing, the token the phone made for Y opens nothing, so it renews nothing; one through a phone Y added is a token that opens nothing.
+    const renewed = signs && !byPhone ? await asking.then(() => 'answered', () => null) : decodeBoundary(await asking, boundary.object({ token: boundary.string })).token;
+    if (renewed !== null) expect(accepts(host, renewed)).toBe(!signs);
+    await host.links.removePhoneEverywhere(phone);
+    if (renewed !== null) expect(accepts(host, renewed)).toBe(false);
+    expect(host.config().host.clients).toEqual([]);
+  });
+
+  it.each([['with no list of what stays', false], ['with a list naming it', true]])('when it forgets itself first, on being told, %s', async (_how, naming) => {
+    const { net, host, x, y, token } = await standIn(signs);
+    let told = false;
+    y.beforeAnswer = async (channel) => {
+      if (channel !== FORGET || told) return;
+      told = true;
+      await net.callAs(y, host, FORGET, naming ? { computerId: y.info.id, keep: [x.info.id] } : { computerId: y.info.id });
+    };
+    await unlink(host, y);
+    expect(told).toBe(true);
+    expect(accepts(host, token)).toBe(false);
+  });
+
+  it('after the phone token it used was handed out again, or paired here itself', async () => {
+    for (const again of ['handed out', 'paired']) {
+      const { net, host, x, y } = await trio({ signs });
+      await net.callAs(y, host, FORGET, { computerId: x.info.id });
+      // Signing, Y vouches only for phones it has.
+      if (signs) await y.pairPhone(await y.link(), 'p');
+      const phone = tokenIn(await net.callAs(y, host, 'relay:client:grant-phone', { label: 'Phone', phoneId: 'p' }));
+      const token = decodeBoundary(await net.phone()(relayProfile({ computer: host.info, token: phone })).invoke('relay:client:mint-link', [{ peer: x.info }]), boundary.object({ token: boundary.string })).token;
+      if (again === 'paired') await host.pairPhone(await host.link(), 'p');
+      else await net.callAs(y, host, 'relay:client:grant-phone', { label: 'Phone', phoneId: 'p' });
+      await unlink(host, y);
+      expect(accepts(host, token), again).toBe(false);
+      expect(host.config().host.clients.some((client) => client.phoneId === 'p'), again).toBe(again === 'paired');
+    }
+  });
+
+  it('though the named computer has a route here that came with no link', async () => {
+    const { host, x, y, token } = await standIn(signs);
+    host.seed([...host.config().client.computers, {
+      id: 'tailnet-x', label: 'X', routes: [{ id: `relay:${x.info.address}`, kind: 'relay', source: 'found', baseUrl: x.info.address, token: 'a saved password', relay: { computerId: x.info.id, fingerprint: x.info.fingerprint } }],
+    }]);
+    await unlink(host, y);
+    expect(accepts(host, token)).toBe(false);
+  });
+
+  it('but stays when its maker only hands the same phone its token again', async () => {
+    const { net, host, y } = await trio({ signs });
+    const z = net.add('Z', 'z');
+    if (signs) await y.pairPhone(await y.link(), 'p');
+    const phone = tokenIn(await net.callAs(y, host, 'relay:client:grant-phone', { label: 'Phone', phoneId: 'p' }));
+    const { token } = decodeBoundary(await net.phone()(relayProfile({ computer: host.info, token: phone })).invoke('relay:client:mint-link', [{ peer: z.info }]), boundary.object({ token: boundary.string }));
+    await net.callAs(y, host, 'relay:client:grant-phone', { label: 'Phone', phoneId: 'p' });
+    expect(accepts(host, token)).toBe(!signs);
+    await unlink(host, y);
+    expect(accepts(host, token)).toBe(false);
+  });
+
+  it('after another linked computer links the named one back, which it can do only directly', async () => {
+    const { net, host, x, y, token } = await standIn(signs);
+    const w = net.add('W', 'w');
+    await w.redeem(await host.link());
+    await w.redeem(await x.link());
+    // Signing, X linked with Host by asking for its own token with its key, so it is listed, and stays when Y goes.
+    expect(host.listed().includes('X')).toBe(signs);
+    await unlink(host, y);
+    expect(accepts(host, token)).toBe(false);
+    if (!signs) await x.redeem(await host.link());
+    expect([await net.reaches(x, host), await net.reaches(host, x)]).toEqual([true, true]);
+  });
+
+  it('when the named computer was still listed with a link it no longer knows', async () => {
+    const { net, host, x, y } = await trio({ signs });
+    turnOff(host, x);
+    const [entry] = entriesFor(host, x);
+    await x.links.dropClient(clientsFor(x, host)[0].id);
+    const token = tokenIn(await net.callAs(y, host, GRANT, { peer: { ...x.info } }));
+    // Signing, X is only introduced: the entry and its route stay as they were, and X asks for its own token.
+    expect(entriesFor(host, x)).toMatchObject([{ id: entry.id, mineOverride: false, routes: [{ kind: 'relay', token: signs ? entry.routes[0].token : '' }] }]);
+    await unlink(host, y);
+    expect(accepts(host, token)).toBe(false);
+  });
+
+  it.each(['with a code', 'through another computer\'s link'])('with everything its stand-in made, once the named computer links %s', async (how) => {
+    const { net, host, x, y, token } = await standIn(signs);
+    const asX = net.phone()(relayProfile({ computer: host.info, token }));
+    const z = net.add('Z', 'z');
+    const schema = boundary.object({ token: boundary.string });
+    // Signing, the stand-in's token opens nothing, so it makes nothing.
+    if (signs) await expect(asX.invoke('relay:client:grant-phone', [{ label: 'Phone', phoneId: 'q' }])).rejects.toThrow();
+    const made = signs ? [] : [
+      decodeBoundary(await asX.invoke('relay:client:grant-phone', [{ label: 'Phone', phoneId: 'q' }]), schema).token,
+      decodeBoundary(await asX.invoke(GRANT, [{ peer: z.info }]), schema).token,
+    ];
+    expect(made.map((each) => accepts(host, each))).toEqual(signs ? [] : [true, true]);
+    if (how === 'with a code') await x.redeem(await host.link());
+    else {
+      const maker = net.add('Maker', 'maker');
+      await x.redeem(await maker.link());
+      await host.redeem(await maker.link());
+    }
+    expect([await net.reaches(x, host), await net.reaches(host, x)]).toEqual([true, true]);
+    await unlink(host, y);
+    expect([token, ...made].map((each) => accepts(host, each))).toEqual(signs ? [false] : [false, false, false]);
+    expect(await net.reaches(x, host)).toBe(true);
+  });
+
+  /** What each command of a caller would change, asked while the write that unlinks the caller waits before it. */
+  const asked: Array<[string, (all: Awaited<ReturnType<typeof trio>>, z: Computer) => Promise<JsonObject>]> = [
+    [GRANT, async (_all, z) => ({ peer: { ...z.info } })],
+    ['relay:client:mint-link', async (_all, z) => ({ peer: { ...z.info } })],
+    ['relay:client:save-link', async ({ host }, z) => ({ peer: { ...z.info }, token: (await z.links.mintFor(host.info)).token })],
+    ['relay:client:grant-phone', async () => ({ label: 'Phone', phoneId: 'new' })],
+    ['relay:client:grant-read', async () => ({ label: 'Phone', phoneId: 'new' })],
+    ['relay:client:remove-phone', async () => ({ phoneId: 'own' })],
+    [FORGET, async ({ x }) => ({ computerId: x.info.id })],
+    ['relay:client:remove-read-device', async () => ({ phoneId: 'reader' })],
+    ['relay:client:read-devices-changed', async ({ net, host, y }) => {
+      await net.callAs(y, host, 'relay:client:grant-read', { label: 'Phone', phoneId: 'through-y' });
+      return { devices: [] };
+    }],
+  ];
+  it.each(asked)('and it changes nothing once it is unlinked: %s', async (channel, requestFor) => {
+    const all = await trio({ signs });
+    const { net, host, x, y } = all;
+    const z = net.add('Z', 'z');
+    await host.pairPhone(await host.link(), 'own');
+    await host.pairPhone(await host.link('10m', 'read'), 'reader');
+    const request = await requestFor(all, z);
+    // Its own hand-outs go with it; one of X's would stay.
+    await net.callAs(x, host, 'relay:client:grant-read', { label: 'Phone', phoneId: 'through-x' });
+    let release = () => {};
+    host.heldWrites = new Promise<void>((resolve) => { release = resolve; });
+    const unlinking = host.links.dropClient(clientsFor(host, y)[0].id);
+    const asking = net.callAs(y, host, channel, request).then(() => 'changed', (error: RemoteRequestError) => error.code);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    host.heldWrites = undefined;
+    release();
+    await unlinking;
+    expect(await asking).toBe('ERR_RELAY_CALLER_UNKNOWN');
+    expect(host.listed()).toEqual(['X']);
+    expect(host.config().host.clients.map((client) => client.phoneId ?? client.label).sort()).toEqual(['X', 'own', 'reader', 'through-x']);
+  });
+
+  it('but a computer that stays linked keeps its own link and what it made, however its maker goes', async () => {
+    for (const how of ['unlinked', 'unlinked by a Pane that sends no list', 'its record removed here', 'linked again']) {
+      const net = network({ signs });
+      const [host, y, w, z] = ['Host', 'Y', 'W', 'Z'].map((name) => net.add(name, name.toLowerCase()));
+      // Y brought W, and W brought Z.
+      await y.redeem(await host.link());
+      await w.redeem(await y.link());
+      await z.redeem(await w.link());
+      const by = (who: Computer) => host.config().host.clients.find((client) => client.id === clientsFor(host, who)[0].mintedBy)?.label;
+      expect([by(w), by(z)], how).toEqual(['Y', 'W']);
+      // Signing, W vouches only for phones it has.
+      if (signs) await w.pairPhone(await w.link(), 'of-w');
+      await net.callAs(w, host, 'relay:client:grant-phone', { label: 'Phone', phoneId: 'of-w' });
+      if (how === 'unlinked') await unlink(host, y);
+      else if (how === 'linked again') await y.redeem(await host.link());
+      else if (how === 'its record removed here') await host.links.dropClient(clientsFor(host, y)[0].id);
+      else await net.callAs(z, host, FORGET, { computerId: y.info.id });
+      expect([await net.reaches(w, host), await net.reaches(z, host), await net.reaches(host, w), await net.reaches(host, z)], how).toEqual([true, true, true, true]);
+      expect(host.config().host.clients.some((client) => client.phoneId === 'of-w'), how).toBe(true);
+      expect(by(z), how).toBe('W');
+      if (how === 'linked again') expect(by(w)).toBe('Y');
+      // W made again directly keeps Z and its phone too.
+      await w.redeem(await host.link());
+      expect([await net.reaches(w, host), await net.reaches(z, host)], how).toEqual([true, true]);
+      expect(host.config().host.clients.some((client) => client.phoneId === 'of-w'), how).toBe(true);
+    }
+  });
+
+  it('and a phone paired again still takes the links it made when it is removed', async () => {
+    const net = network({ signs });
+    const host = net.add('Host', 'host');
+    const x = net.add('X', 'x');
+    await host.pairPhone(await host.link(), 'phone-1');
+    const phone = host.config().host.clients[0].id;
+    const { token } = await host.links.mintLink(x.info, phone);
+    await host.links.saveLink(x.info, (await x.links.mintFor(host.info)).token, phone);
+    await host.pairPhone(await host.link(), 'phone-1');
+    expect(accepts(host, token)).toBe(!signs);
+    const again = host.config().host.clients.find((client) => client.phoneId === 'phone-1');
+    await host.links.removePhoneEverywhere(again?.id ?? '');
+    expect(accepts(host, token)).toBe(false);
+    expect(host.listed()).toEqual([]);
+  });
+});
+
+describe('a one-time code', () => {
+  it('is checked before any other computer is asked', async () => {
+    const { net, host, x } = await trio();
+    let asked = 0;
+    x.beforeAnswer = async () => { asked += 1; };
+    const wrong = new URL(await host.link());
+    wrong.hash = new URLSearchParams({ s: 'wrong', c: host.info.id, n: 'Host' }).toString();
+    expect(await exchangeAs(host, wrong.toString(), x.info, 'bogus')).toMatchObject({ ok: false, code: 'ERR_PAIRING_CODE_INVALID' });
+    const spent = await host.link();
+    await net.add('Z', 'z').redeem(spent);
+    asked = 0;
+    expect(await exchangeAs(host, spent, x.info, 'bogus')).toMatchObject({ ok: false, code: 'ERR_PAIRING_CODE_USED' });
+    expect(asked).toBe(0);
+  });
+
+  const tailscale: RemoteComputer = { id: 'ts', label: 'x', machineId: 'x-install', routes: [{ id: 'tailscale:https://x.tail1234.ts.net:42137', kind: 'tailscale', source: 'found', baseUrl: 'https://x.tail1234.ts.net:42137', token: '', tailnetMachine: 'x', tailnetDomain: 'tail1234.ts.net' }] };
+
+  it.each(['removed', 'linked anew'])('is said to be used when its computer is %s after it was, and leaves no token', async (change) => {
+    const net = network();
+    const host = net.add('Host', 'host');
+    const x = net.add('X', 'x');
+    host.seed([tailscale]);
+    const get = net.tailnet.get.bind(net.tailnet);
+    net.tailnet.get = (name) => {
+      if (change === 'removed') void host.links.dropClient(clientsFor(host, x)[0].id);
+      else host.seed([tailscale, { id: 'anew', label: 'X', routes: [{ id: `relay:${x.info.address}`, kind: 'relay', source: 'link', baseUrl: x.info.address, token: 'anew', relay: { computerId: x.info.id, fingerprint: x.info.fingerprint } }] }]);
+      return get(name);
+    };
+    const link = await host.link();
+    const first = await x.redeem(link).then(() => null, (error: PaneError) => error);
+    net.tailnet.get = get;
+    expect(first).toMatchObject({ code: 'ERR_PAIRING_CODE_USED', next: expect.stringContaining('Copy a new link') });
+    await expect(x.redeem(link)).rejects.toMatchObject({ code: 'ERR_PAIRING_CODE_USED' });
+    expect(clientsFor(host, x)).toEqual([]);
+  });
+
+  it('is answered within the 15 seconds its opener waits, however slow the others are', async () => {
+    const { net, host, x, y } = await trio();
+    const [entry] = entriesFor(host, x);
+    host.seed([...host.config().client.computers.filter((computer) => computer !== entry), { ...entry, machineId: undefined }, tailscale]);
+    const link = await host.link();
+    const { token } = await x.links.mintFor(host.info);
+    vi.useFakeTimers();
+    try {
+      x.beforeAnswer = () => new Promise((resolve) => { setTimeout(resolve, 7_900); });
+      y.beforeAnswer = () => new Promise(() => undefined);
+      net.tailnet.set('x.tail1234.ts.net', new Promise(() => undefined));
+      let answer: Awaited<ReturnType<PairingRoute['exchange']>> | undefined;
+      void exchangeAs(host, link, x.info, token, 'x-install').then((result) => { answer = result; });
+      await vi.advanceTimersByTimeAsync(7_800);
+      expect(answer).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(6_200);
+      expect(answer).toMatchObject({ ok: true, linked: [] });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('a link that changes while its computer is asked', () => {
+  /** Holds X's next answer until `release`. */
+  function hold(x: Computer) {
+    let release = () => {};
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    let asked = () => {};
+    const reached = new Promise<void>((resolve) => { asked = resolve; });
+    x.beforeAnswer = async () => { x.beforeAnswer = undefined; asked(); await released; };
+    return { reached, release };
+  }
+  /** X no longer knows Host's token, as after it lost its settings, so it may be linked again. */
+  const forget = (x: Computer, host: Computer) => x.links.dropClient(clientsFor(x, host)[0].id);
+
+  // On Panes that sign, nothing a caller asks for in X's name is saved, so there is nothing to replace: see 'a computer named by another caller, on Panes that sign'.
+  it('replaces nothing when another record took its place meanwhile, on a Pane from before signed requests', async () => {
+    const { net, host, x, y } = await trio({ signs: false });
+    const working = entriesFor(x, host);
+    await forget(x, host);
+    const { reached, release } = hold(x);
+    const asked = net.callAs(y, host, 'relay:client:grant-computer', { peer: { ...x.info } });
+    await Promise.race([reached, asked.catch(() => undefined)]);
+    const renewed = await host.links.mintFor(x.info);
+    x.seed(working.map((computer) => ({ ...computer, routes: computer.routes.map((route) => ({ ...route, token: renewed.token })) })));
+    release();
+    await expect(asked).rejects.toMatchObject(refused);
+    expect(await net.reaches(x, host)).toBe(true);
+  });
+
+  it('hands out one token when two computers ask at once, on a Pane from before signed requests', async () => {
+    const { net, host, x, y } = await trio({ signs: false });
+    const { info } = net.add('Z', 'z');
+    const answers = await Promise.allSettled([x, y].map((from) => net.callAs(from, host, 'relay:client:grant-computer', { peer: { ...info } })));
+    expect(answers.map((answer) => answer.status).sort()).toEqual(['fulfilled', 'rejected']);
+    const won = answers.flatMap((answer) => (answer.status === 'fulfilled' ? [decodeBoundary(answer.value, boundary.object({ token: boundary.string })).token] : []))[0];
+    expect(authenticateRemoteDaemonBearerToken(`Bearer ${won}`, host.config().host.clients).ok).toBe(true);
+  });
+
+  it('keeps one record, which only the computer can get a token for, when two computers introduce it at once', async () => {
+    const { net, host, x, y } = await trio();
+    const z = net.add('Z', 'z');
+    const answers = await Promise.all([x, y].map((from) => net.callAs(from, host, 'relay:client:grant-computer', { peer: { ...z.info } })));
+    expect(answers.map((answer) => accepts(host, tokenIn(answer)))).toEqual([false, false]);
+    expect(clientsFor(host, z).map((client) => client.proof)).toEqual(['key']);
+  });
+
+  it('trades a code once when two requests race, and not at all when the link changed', async () => {
+    const { host, x } = await trio();
+    const link = await host.link();
+    await forget(x, host);
+    const raced = hold(x);
+    const both = [exchangeAs(host, link, x.info, 'one'), exchangeAs(host, link, x.info, 'one')];
+    await Promise.race([raced.reached, Promise.all(both)]);
+    raced.release();
+    const results = await Promise.all(both);
+    expect(results.map((result) => (result.ok ? 'linked' : result.code)).sort()).toEqual(['ERR_PAIRING_CODE_USED', 'linked']);
+
+    const other = await trio();
+    const second = await other.host.link();
+    await forget(other.x, other.host);
+    const changed = hold(other.x);
+    const asked = exchangeAs(other.host, second, other.x.info, 'one');
+    await Promise.race([changed.reached, asked]);
+    await other.host.links.mintFor(other.x.info);
+    changed.release();
+    expect(await asked).toMatchObject({ ok: false, ...refused });
+    const z = other.net.add('Z', 'z');
+    await z.redeem(second);
+    expect(await other.net.reaches(z, other.host)).toBe(true);
+  });
+});
+
+describe('an install id another computer states', () => {
+  const tailscale = { dnsName: 'x.tail1234.ts.net', machine: 'x', domain: 'tail1234.ts.net', port: 42137 };
+  /** Host had X linked and marked, then unlinked it, so X is left with its Tailscale route alone. */
+  async function unlinked(mark: Pick<RemoteComputer, 'mine' | 'mineOverride'>) {
+    const net = network();
+    const host = net.add('Host', 'host');
+    const x = net.add('X', 'x', { machineId: 'x-install', tailnet: tailscale });
+    await x.redeem(await host.link());
+    host.seed(host.config().client.computers.map((computer) => ({ ...computer, ...mark })));
+    await host.registry.invoke('relay:unlink-computer-everywhere', [{ computerId: x.info.id }]);
+    return { net, host, x, left: host.config().client.computers };
+  }
+  const marks: Array<[string, Pick<RemoteComputer, 'mine' | 'mineOverride'>]> = [['turned on', { mineOverride: true }], ['turned off', { mineOverride: false }], ['marked by Tailscale', { mine: 'tailscale' }]];
+  const answers: Array<[string, (net: ReturnType<typeof network>, x: Computer) => void]> = [
+    ['another key', (net, x) => net.tailnet.set('x.tail1234.ts.net', x.info)],
+    ['no key', (net) => net.tailnet.set('x.tail1234.ts.net', null)],
+    ['nothing', () => undefined],
+  ];
+  it.each(marks.flatMap(([mark, own]) => answers.map(([answer, set]) => [mark, answer, own, set] as const)))('gives it its own entry, beside one %s, when Tailscale answers %s', async (_mark, _answer, own, set) => {
+    const { net, host, x, left } = await unlinked(own);
+    set(net, x);
+    const y = net.add('Y', 'y', { machineId: 'x-install' });
+    await y.redeem(await host.link());
+    const computers = host.config().client.computers;
+    expect(computers).toHaveLength(2);
+    expect(computers[0]).toEqual(left[0]);
+    expect(computers[1].label).toBe('Y');
+    expect([computers[1].mine, computers[1].mineOverride]).toEqual([undefined, undefined]);
+    expect(await net.reaches(host, y)).toBe(true);
+  });
+
+  it('joins no entry on half an answer: another fingerprint, or a name that changed meanwhile', async () => {
+    for (const half of ['fingerprint', 'name']) {
+      const { net, host, x, left } = await unlinked({ mineOverride: true });
+      net.tailnet.set('x.tail1234.ts.net', half === 'name' ? x.info : { id: x.info.id, fingerprint: host.info.fingerprint });
+      const get = net.tailnet.get.bind(net.tailnet);
+      if (half === 'name') {
+        net.tailnet.get = (name) => {
+          host.seed(left.map((computer) => ({ ...computer, routes: computer.routes.map((route) => ({ ...route, tailnetMachine: 'other' })) })));
+          return get(name);
+        };
+      }
+      await x.redeem(await host.link());
+      expect(host.config().client.computers.map((computer) => computer.id === left[0].id)).toEqual([true, false]);
+    }
+  });
+
+  it('puts the same computer back on its entry when Tailscale confirms its key, and beside it when it does not', async () => {
+    for (const confirmed of [true, false]) {
+      const { net, host, x, left } = await unlinked({ mineOverride: true });
+      if (confirmed) net.tailnet.set('x.tail1234.ts.net', x.info);
+      await x.redeem(await host.link());
+      expect(host.config().client.computers.map((computer) => computer.id === left[0].id)).toEqual(confirmed ? [true] : [true, false]);
+      expect([await net.reaches(host, x), await net.reaches(x, host)]).toEqual([true, true]);
+    }
+  });
+});
+
+describe('a computer turned off with This is my computer', () => {
+  const off = (host: Computer, x: Computer) => entriesFor(host, x).map((computer) => computer.mineOverride);
+
+  it.each(['itself', 'another computer'])('stays off without its link when %s removes it, and after it links again', async (who) => {
+    const { net, host, x, y } = await trio();
+    turnOff(host, x);
+    await net.callAs(who === 'itself' ? x : y, host, 'relay:client:forget-computer', { computerId: x.info.id });
+    expect(off(host, x)).toEqual([false]);
+    // Its access ended, both ways, and it reads as not linked.
+    expect(clientsFor(host, x)).toEqual([]);
+    expect(entriesFor(host, x)[0].routes.map((route) => route.token)).toEqual(['']);
+    expect(host.links.linked().map((profile) => profile.label)).toEqual(['Y']);
+    expect(await host.registry.invoke('relay:linked-computers')).toHaveLength(1);
+
+    await x.registry.invoke('relay:unlink-computer-everywhere', [{ computerId: host.info.id }]);
+    await x.redeem(await host.link());
+    expect(off(host, x)).toEqual([false]);
+    expect([await net.reaches(host, x), await net.reaches(x, host)]).toEqual([true, true]);
+  });
+
+  it('stays off when it was linked by a phone and removes that phone', async () => {
+    const net = network();
+    const host = net.add('Host', 'host');
+    const x = net.add('X', 'x');
+    await host.pairPhone(await host.link(), 'phone-1');
+    const phone = host.config().host.clients[0].id;
+    const { token } = await host.links.mintLink(x.info, phone);
+    await host.links.saveLink(x.info, (await x.links.mintFor(host.info)).token, phone);
+    turnOff(host, x);
+    await x.links.saveComputer({ computer: host.info, token });
+    await net.callAs(x, host, 'relay:client:remove-phone', { phoneId: 'phone-1' });
+    expect(host.config().host.clients).toEqual([]);
+    expect(off(host, x)).toEqual([false]);
+  });
+
+  it('stays off when linking it again fails partway, or it links again under another install id', async () => {
+    const { host, x } = await trio();
+    turnOff(host, x);
+    const link = await x.link();
+    const { exchange } = x.route;
+    x.route.exchange = async () => { throw new Error('dropped'); };
+    await expect(host.redeem(link)).rejects.toMatchObject({ code: 'ERR_LINK_UNREACHABLE' });
+    expect(off(host, x)).toEqual([false]);
+    x.route.exchange = exchange;
+    expect(await exchangeAs(host, await host.link(), x.info, (await x.links.mintFor(host.info)).token, 'another-install')).toMatchObject({ ok: true });
+    expect(off(host, x)).toEqual([false]);
+  });
+
+  it('gives up being the computer the window shows, and gets no token back from a report over Tailscale', async () => {
+    const tailnet = { dnsName: 'x.tail1234.ts.net', machine: 'x', domain: 'tail1234.ts.net', port: 42137 };
+    const { host, x } = await trio();
+    turnOff(host, x);
+    const [entry] = entriesFor(host, x);
+    const remote = host.config();
+    const removed = revokeClients({ ...remote, client: { ...remote.client, mode: 'remote', activeProfileId: entry.id } }, { computers: [x.info.id] }).remote.client;
+    expect([removed.mode, removed.activeProfileId]).toEqual(['local', null]);
+
+    const route: RemoteComputer['routes'][number] = { id: 'tailscale:https://x.tail1234.ts.net:42137', kind: 'tailscale', source: 'manual', baseUrl: 'https://x.tail1234.ts.net:42137', token: 'password', tailnetMachine: 'x', tailnetDomain: 'tail1234.ts.net' };
+    const unlinked = removed.computers.flatMap((computer) => (computer.id === entry.id ? [{ ...computer, routes: [route, ...computer.routes] }] : []));
+    const report: ComputerRoutesReport = { machineId: entry.machineId ?? '', name: 'X', tailnet, relay: { id: x.info.id, address: x.info.address, fingerprint: x.info.fingerprint, local: ['https://l10-0-0-2.example'] } };
+    const { computers } = applyRoutesReport(unlinked, entry.id, route, report);
+    expect(computers[0].routes.map(({ kind, token }) => [kind, token])).toEqual([['tailscale', 'password'], ['relay', '']]);
+  });
+
+  it('stays off when the owner unlinks another computer that spoke for it', async () => {
+    const { net, host, x, y } = await trio();
+    turnOff(host, x);
+    await net.callAs(x, host, 'relay:client:forget-computer', { computerId: x.info.id });
+    await net.callAs(y, host, 'relay:client:grant-computer', { peer: { ...x.info } });
+    await host.registry.invoke('relay:unlink-computer-everywhere', [{ computerId: y.info.id }]);
+    expect(off(host, x)).toEqual([false]);
+    expect(host.config().host.clients).toEqual([]);
+    expect(host.links.linked()).toEqual([]);
+  });
+
+  it('stays off when the owner removes the phone that linked it', async () => {
+    const net = network();
+    const host = net.add('Host', 'host');
+    const x = net.add('X', 'x');
+    await host.pairPhone(await host.link(), 'phone-1');
+    const phone = host.config().host.clients[0].id;
+    await host.links.mintLink(x.info, phone);
+    await host.links.saveLink(x.info, (await x.links.mintFor(host.info)).token, phone);
+    turnOff(host, x);
+    await host.links.removePhoneEverywhere(phone);
+    expect(off(host, x)).toEqual([false]);
+    expect(host.config().host.clients).toEqual([]);
+  });
+
+  it.each([['a Pane from before signed requests', false], ['Panes that sign', true]])('stays off when it moves its own link under a phone the owner then removes, on %s', async (_panes, signs) => {
+    const { net, host, x } = await trio({ signs });
+    turnOff(host, x);
+    const own = clientsFor(host, x).map((client) => client.id);
+    const token = tokenIn(await net.callAs(x, host, 'relay:client:grant-phone', { label: 'iPhone', phoneId: 'planted' }));
+    x.refusesWith = 'ERR_REMOTE_DAEMON_AUTH_INVALID';
+    await net.phone()(relayProfile({ computer: host.info, token })).invoke('relay:client:mint-link', [{ peer: x.info }]);
+    x.refusesWith = undefined;
+    const planted = host.config().host.clients.find((client) => client.phoneId === 'planted');
+    expect(planted).toBeDefined();
+    await host.links.removePhoneEverywhere(planted?.id ?? '');
+    expect(off(host, x)).toEqual([false]);
+    // Signing, a link can't be moved under a phone: X's own record stays, since only X can get a token for it.
+    expect(clientsFor(host, x).map((client) => client.id)).toEqual(signs ? own : []);
+  });
+
+  it('goes with the join that brought it when the owner undoes that join, and stays when it had left before', async () => {
+    for (const left of [false, true]) {
+      const { net, host, x, y } = await trio();
+      const joining = net.add('Joining', 'joining');
+      const brought = net.add('Brought', 'brought');
+      await brought.redeem(await joining.link());
+      await joining.redeem(await host.link());
+      turnOff(host, brought);
+      if (left) await net.callAs(brought, host, 'relay:client:forget-computer', { computerId: brought.info.id });
+      await host.registry.invoke('relay:undo-join', [{ computerId: joining.info.id }]);
+      expect(host.listed()).toEqual(left ? ['Brought', 'X', 'Y'] : ['X', 'Y']);
+      expect([await net.reaches(x, host), await net.reaches(y, host)]).toEqual([true, true]);
+    }
+  });
+
+  it('goes when the owner removes it here', async () => {
+    const { net, host, x } = await trio();
+    turnOff(host, x);
+    await net.callAs(x, host, 'relay:client:forget-computer', { computerId: x.info.id });
+    await host.registry.invoke('relay:unlink-computer-everywhere', [{ computerId: x.info.id }]);
+    expect(host.listed()).toEqual(['Y']);
+
+    const linked = await trio();
+    turnOff(linked.host, linked.x);
+    await linked.host.registry.invoke('relay:unlink-computer-everywhere', [{ computerId: linked.x.info.id }]);
+    expect(linked.host.listed()).toEqual(['Y']);
+  });
+});
+
+describe('linking the same computer again', () => {
+  const bothWays = async (net: ReturnType<typeof network>, one: Computer, other: Computer) => [await net.reaches(one, other), await net.reaches(other, one)];
+  /** It lost its settings but not its key. */
+  const wipe = async (computer: Computer) => {
+    for (const client of computer.config().host.clients) await computer.links.dropClient(client.id);
+    computer.seed([]);
+  };
+
+  it('works from either side, and after it lost its settings', async () => {
+    const { net, host, x } = await trio();
+    await x.redeem(await host.link());
+    expect(await bothWays(net, host, x)).toEqual([true, true]);
+    await host.redeem(await x.link());
+    expect(await bothWays(net, host, x)).toEqual([true, true]);
+    await wipe(x);
+    await x.redeem(await host.link());
+    expect(await bothWays(net, host, x)).toEqual([true, true]);
+    expect(entriesFor(host, x)).toHaveLength(1);
+    expect(clientsFor(host, x)).toHaveLength(1);
+  });
+
+  it('works through another linked computer after it lost its settings', async () => {
+    const { net, host, x, y } = await trio();
+    await wipe(x);
+    await x.redeem(await y.link());
+    expect(await bothWays(net, host, x)).toEqual([true, true]);
+    expect(await bothWays(net, y, x)).toEqual([true, true]);
+  });
+
+  it('works directly when only one side still had the link', async () => {
+    for (const side of ['host', 'x'] as const) {
+      const group = await trio();
+      group[side].seed([]);
+      await group.x.redeem(await group.host.link());
+      expect(await bothWays(group.net, group.host, group.x)).toEqual([true, true]);
+    }
+  });
+
+  it('works for a phone, twice and after it made only half a link', async () => {
+    const net = network();
+    const host = net.add('Host', 'host');
+    const x = net.add('X', 'x');
+    const peer = async (computer: Computer) => {
+      const paired = await computer.pairPhone(await computer.link(), 'phone-1');
+      if (!paired.ok) throw new Error(paired.message);
+      return { computer: computer.info, client: net.phone()(relayProfile({ computer: computer.info, token: paired.token })) };
+    };
+    const onHost = await peer(host);
+    const onX = await peer(x);
+    await onHost.client.invoke('relay:client:mint-link', [{ peer: x.info }]);
+    for (let round = 0; round < 2; round += 1) {
+      expect(await linkRelayComputers(onX, [onHost])).toEqual([]);
+      expect(await bothWays(net, host, x)).toEqual([true, true]);
+    }
   });
 });

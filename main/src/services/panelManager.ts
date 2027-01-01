@@ -5,13 +5,12 @@ import { ToolPanel, CreatePanelRequest, PanelEventType, PanelActivationRequest, 
 import { getPaneEventSink, getPaneWebviewContextMap } from '../core/runtime';
 import { databaseService } from './database';
 import { splitPanelBufferState } from '../database/panelBuffers';
-import { panelEventBus } from './panelEventBus';
 import { withLock } from '../utils/mutex';
 import type { AnalyticsManager } from './analyticsManager';
 import type { PaneEventArgument } from '../core/eventSink';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { assertHostBrowserFileNavigation } from './browserPanelFiles';
-import { OrchestrationSessionStore } from './orchestrationSessionStore';
+import { savedSessions } from './orchestrationSessionStore';
 import { sessionWorkspacePath } from './sessionWorkspace';
 import { getAppDirectory } from '../utils/appDirectory';
 import { clearPanelSessionIdLog } from './agents/chosenSessionLaunch';
@@ -21,6 +20,7 @@ import { profilesOn } from './agentFarm/profilesFeature';
 import { PaneError, reasonOf } from '../../../shared/paneError';
 import type { ChatPanelState } from '../../../shared/types/chatTab';
 import { teammatePaneCaller } from '../daemon/commandRegistry';
+import { followsClaudeTitle } from './claudeTabTitle';
 
 function logsPanelState(panel: ToolPanel): LogsPanelState {
   // SAFETY: Callers first discriminate `panel.type === 'logs'`; this state is
@@ -29,12 +29,33 @@ function logsPanelState(panel: ToolPanel): LogsPanelState {
 }
 
 class PanelManager {
-  private readonly deletedListeners = new Set<(panelId: string) => void>();
+  initialSnapshot: (sessionId: string) => Promise<string> = async () => {
+    throw new PaneError('ERR_SESSION_UNAVAILABLE', 'Pane is still starting.', 'Try again in a moment.');
+  };
 
-  /** Hears a tab closing for good (not a move to another Pane). */
-  onPanelDeleted(listener: (panelId: string) => void): () => void {
+  private readonly deletedListeners = new Set<(panelId: string, panel?: ToolPanel) => void>();
+
+  /** Hears a tab closing for good (not a move to another Pane), with the tab as it was when its Pane is still there. */
+  onPanelDeleted(listener: (panelId: string, panel?: ToolPanel) => void): () => void {
     this.deletedListeners.add(listener);
     return () => { this.deletedListeners.delete(listener); };
+  }
+
+  /**
+   * Tells `onPanelDeleted` listeners that these tabs are gone for good. A tab closed on its own
+   * calls it; so do paths that delete a Pane's rows wholesale (permanent deletion, a Pane moved
+   * to another machine), since the per-tab close never runs for them.
+   */
+  announcePanelsDeleted(panelIds: Iterable<string>, panel?: ToolPanel): void {
+    for (const panelId of panelIds) {
+      for (const listener of this.deletedListeners) {
+        try {
+          listener(panelId, panel);
+        } catch (err) {
+          console.error(`[PanelManager] deletion listener failed for ${panelId}`, err);
+        }
+      }
+    }
   }
 
   private panels = new Map<string, ToolPanel>();
@@ -44,11 +65,36 @@ class PanelManager {
   // Without this, a post-archive event (e.g. a PTY exit handler) that
   // calls getPanel(archivedPanelId) would re-populate the cache and
   // silently undo the L3 cleanup.
+  // Also the hidden owner Panes of archived Sessions, whose own rows can stay open (`setOwnersArchived`).
   private archivedSessionIds = new Set<string>();
+  /**
+   * Each open Pane's tabs in order, by id, so listing them again reads no rows. The tabs themselves stay in
+   * `panels`. Every change to a Pane's tabs drops its entry (`forgetPanelList`), before the write.
+   */
+  private readonly panelLists = new Map<string, readonly string[]>();
+  /** The database's `externalWriteMark` when `panelLists` was last good. */
+  private externalWriteMark = -1;
   private analyticsManager: AnalyticsManager | null = null;
 
-  setAnalyticsManager(analyticsManager: AnalyticsManager): void {
+  setAnalyticsManager(analyticsManager: AnalyticsManager | null): void {
     this.analyticsManager = analyticsManager;
+  }
+
+  /** Lists this Pane's tabs from the database next time. Whoever writes a tab's row without this manager calls it. */
+  forgetPanelList(sessionId: string): void {
+    this.panelLists.delete(sessionId);
+  }
+
+  /** Archived Sessions' hidden owner Panes: their tabs leave memory and stay out until the Session is restored. */
+  setOwnersArchived(paneIds: readonly string[], archived: boolean): void {
+    for (const paneId of paneIds) {
+      if (archived) this.archivedSessionIds.add(paneId);
+      else this.archivedSessionIds.delete(paneId);
+      this.forgetPanelList(paneId);
+    }
+    for (const panel of this.panels.values()) {
+      if (this.archivedSessionIds.has(panel.sessionId)) this.panels.delete(panel.id);
+    }
   }
 
   private sendRendererEvent(channel: string, ...args: PaneEventArgument[]): void {
@@ -116,8 +162,10 @@ class PanelManager {
         return existingPanel;
       }
       
-      // Auto-generate title if not provided
-      const title = request.title || this.generatePanelTitle(request.sessionId, request.type);
+      // No await between this read and the insert. The same rows back the cached active flags.
+      const existing = this.getPanelsForSession(request.sessionId);
+      const typeCount = existing.filter(panel => panel.type === request.type).length + 1;
+      const title = request.title || `${request.type.charAt(0).toUpperCase()}${request.type.slice(1)} ${typeCount}`;
       
       // Create initial state
       // Handle both formats: { customState: {...} } and direct panel state {...}
@@ -139,7 +187,7 @@ class PanelManager {
         const terminalState = customState as TerminalPanelState;
         if (!terminalState.orchestrationSessionId && !terminalState.sessionFolder) {
           try {
-            const sessions = new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json')).read().sessions;
+            const sessions = savedSessions();
             const session = sessions.find(item => item.associations.some(association => association.paneId === request.sessionId));
             const folder = session && sessionWorkspacePath(session.id);
             if (folder && fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) {
@@ -157,12 +205,11 @@ class PanelManager {
       }
       // T-110 (D-2, D-4): a tab in a Session's Panes takes the Session's Agent Farm snapshot as it opens, and keeps it.
       // SAFETY: terminal and chat custom state both carry these optional fields (TerminalPanelState, ChatPanelState).
-      const tabState = customState as Pick<TerminalPanelState, 'orchestrationSessionId' | 'agentFarmSnapshot'>;
+      const tabState = customState as Pick<TerminalPanelState, 'orchestrationSessionId' | 'agentFarmSnapshot' | 'pendingSnapshotSessionId'>;
       if ((request.type === 'terminal' || request.type === 'chat') && profilesOn() && tabState.agentFarmSnapshot === undefined) {
         try {
-          const sessions = new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json')).read().sessions;
-          const snapshot = sessionSnapshotForTab(sessions, { paneId: request.sessionId, orchestrationSessionId: tabState.orchestrationSessionId }, sessionWorkspacePath);
-          if (snapshot) tabState.agentFarmSnapshot = snapshot;
+          const sessions = savedSessions();
+          Object.assign(tabState, sessionSnapshotForTab(sessions, { paneId: request.sessionId, orchestrationSessionId: tabState.orchestrationSessionId }, sessionWorkspacePath));
         } catch (error) {
           console.warn(`[PanelManager] Tab ${panelId} opens without its Session's Agent Farm snapshot, so agent-farm in it reads the installed plugins: ${reasonOf(error)}`);
         }
@@ -173,7 +220,7 @@ class PanelManager {
       const metadata: ToolPanelMetadata = {
         createdAt: new Date().toISOString(),
         lastActiveAt: new Date().toISOString(),
-        position: this.getNextPosition(request.sessionId),
+        position: existing.length ? Math.max(...existing.map(panel => panel.metadata.position)) + 1 : 0,
         ...request.metadata, // Apply any metadata overrides (like permanent flag)
         // A caller may add the teammate tag (Switch to chat keeps the terminal's), never clear one.
         teammate: teammatePaneCaller() ?? request.metadata?.teammate,
@@ -189,43 +236,18 @@ class PanelManager {
         metadata
       };
       
-      const panelRecord = {
-        id: panel.id,
-        sessionId: panel.sessionId,
-        type: panel.type,
-        title: panel.title,
-        state: panel.state,
-        metadata: panel.metadata
-      };
-
       const shouldActivate = request.activate !== false;
+      this.forgetPanelList(request.sessionId);
       if (shouldActivate) {
-        // Save to database and set as active in a single transaction
-        databaseService.createPanelAndSetActive(panelRecord);
-
-        // Update the panel state to reflect it's now active
+        databaseService.createPanelAndSetActive(panel);
+        for (const previous of existing) previous.state.isActive = false;
         panel.state.isActive = true;
-        panel.metadata.lastActiveAt = new Date().toISOString();
       } else {
-        databaseService.createPanel(panelRecord);
+        databaseService.createPanel(panel);
       }
-      
-      // Cache in memory
+      // As on a database read, terminal bytes stay in panel_buffers.
+      panel.state = splitPanelBufferState(panel.state).state;
       this.panels.set(panelId, panel);
-      
-      if (shouldActivate) {
-        // Update panel states to reflect the new active panel
-        const panels = this.getPanelsForSession(request.sessionId);
-        panels.forEach(p => {
-          const isActive = p.id === panelId;
-          if (p.state.isActive !== isActive) {
-            p.state.isActive = isActive;
-            if (isActive) {
-              p.metadata.lastActiveAt = new Date().toISOString();
-            }
-          }
-        });
-      }
       
       // Emit IPC event to notify frontend
       this.sendRendererEvent('panel:created', panel);
@@ -235,10 +257,9 @@ class PanelManager {
 
       // Track terminal panel creation analytics (only for new panels, not restoration)
       if (request.type === 'terminal' && this.analyticsManager) {
-        const terminalCount = this.getPanelsBySessionAndType(request.sessionId, 'terminal').length;
         this.analyticsManager.track('terminal_panel_created', {
           session_id_hash: this.analyticsManager.hashSessionId(request.sessionId),
-          terminal_count: terminalCount
+          terminal_count: typeCount
         });
       }
 
@@ -292,16 +313,8 @@ class PanelManager {
         return;
       }
 
-      // Calculate panel lifetime for analytics
-      const createdAt = new Date(panel.metadata.createdAt);
-      const now = new Date();
-      const lifetimeSeconds = Math.floor((now.getTime() - createdAt.getTime()) / 1000);
-
-      // Clean up event subscriptions
-      panelEventBus.unsubscribePanel(panelId);
-
       // If this was the active panel, activate another one
-      const activePanelId = databaseService.getActivePanel(panel.sessionId)?.id;
+      const activePanelId = databaseService.getActivePanelId(panel.sessionId);
       if (activePanelId === panelId) {
         // Prefer a working tab: Explorer and Review live in the inspector rail,
         // so activating one of those would leave the stage empty.
@@ -323,6 +336,7 @@ class PanelManager {
       }
 
       // Remove from database
+      this.forgetPanelList(panel.sessionId);
       databaseService.deletePanel(panelId);
       if (panel.type === 'terminal') clearPanelSessionIdLog(panelId);
 
@@ -331,15 +345,7 @@ class PanelManager {
 
       // Emit IPC event to notify frontend
       this.sendRendererEvent('panel:deleted', { panelId, sessionId: panel.sessionId });
-      for (const listener of this.deletedListeners) listener(panelId);
-
-      // Track panel closure
-      if (this.analyticsManager) {
-        this.analyticsManager.track('panel_closed', {
-          panel_type: panel.type,
-          panel_lifetime_seconds: lifetimeSeconds
-        });
-      }
+      this.announcePanelsDeleted([panelId], panel);
 
       console.log(`[PanelManager] Deleted panel ${panelId} and marked ${panel.type} as closed for session`);
     });
@@ -349,19 +355,35 @@ class PanelManager {
     await withLock(`panel-update-${panelId}`, async () => {
       const panel = this.getPanel(panelId);
       if (!panel || panel.sessionId !== sourceId) throw new Error('Chat ownership changed');
+      const previousId = databaseService.getActivePanelId(targetId);
+      this.forgetPanelList(sourceId);
+      this.forgetPanelList(targetId);
       databaseService.movePanel(panelId, sourceId, targetId);
       panel.sessionId = targetId;
+      const previous = previousId ? this.panels.get(previousId) : undefined;
+      if (previous?.sessionId === targetId) previous.state.isActive = false;
+      panel.state.isActive = true;
+      if (this.isArchived(targetId)) this.panels.delete(panelId);
       this.sendRendererEvent('panel:deleted', { panelId, sessionId: sourceId });
       this.sendRendererEvent('panel:created', panel);
     });
   }
 
-  async updatePanel(panelId: string, updates: Partial<ToolPanel>): Promise<void> {
+  async updatePanel(panelId: string, updates: Partial<ToolPanel>, titleSource: 'manual' | 'automatic' = 'manual'): Promise<void> {
     return await withLock(`panel-update-${panelId}`, async () => {
       const panel = this.getPanel(panelId);
       if (!panel) {
         console.warn(`[PanelManager] Panel ${panelId} not found for update`);
         return;
+      }
+      // Check ownership under the same lock as a rename, including a rename to the default title.
+      const automatic = titleSource === 'automatic';
+      if (automatic && (!followsClaudeTitle(panel) || panel.title === updates.title)) return;
+      let metadata: ToolPanelMetadata | undefined = updates.metadata && {
+        ...updates.metadata, teammate: panel.metadata.teammate, autoTitle: panel.metadata.autoTitle,
+      };
+      if (panel.type === 'terminal' && updates.title !== undefined) {
+        metadata = { ...(metadata ?? panel.metadata), autoTitle: automatic };
       }
       if (panel.type === 'terminal' && updates.state?.customState) {
         // Only Pause and Resume write the pause mark, only commitProgramResume writes the resume
@@ -392,19 +414,26 @@ class PanelManager {
       // already logged there with the panel, size and largest key; the cache
       // and renderer keep the last accepted state.
       assertHostBrowserFileNavigation(panel.type, updates.state ?? panel.state, panel.state);
+      this.forgetPanelList(panel.sessionId);
       const written = databaseService.updatePanel(panelId, {
         title: updates.title,
         state: updates.state,
-        // Who created the panel stays as recorded.
-        metadata: updates.metadata && { ...updates.metadata, teammate: panel.metadata.teammate }
+        metadata
       });
       if (!written) return;
       
       // Update in cache. Terminal bytes are stored in panel_buffers, so the
       // cached state (and the panel:updated payload) never carries them.
       if (updates.title !== undefined) panel.title = updates.title;
-      if (updates.state !== undefined) panel.state = splitPanelBufferState(updates.state).state;
-      if (updates.metadata !== undefined) panel.metadata = { ...updates.metadata, teammate: panel.metadata.teammate };
+      if (updates.state !== undefined) {
+        const { state } = splitPanelBufferState(updates.state);
+        // SQLite removes cleared keys. A later tab switch no longer reloads the cache.
+        panel.state = { ...state, isActive: databaseService.getActivePanelId(panel.sessionId) === panelId };
+        if (state.customState) {
+          panel.state.customState = Object.fromEntries(Object.entries(state.customState).filter(([, value]) => value !== undefined));
+        }
+      }
+      if (metadata) panel.metadata = metadata;
       
       // Emit IPC event to notify frontend
       this.sendRendererEvent('panel:updated', panel);
@@ -413,11 +442,20 @@ class PanelManager {
     });
   }
 
+  setProgress(panelId: string, progress?: string): void {
+    const panel = this.getPanel(panelId);
+    if (!panel || panel.progress === progress) return;
+    panel.progress = progress;
+    this.sendRendererEvent('panel:updated', panel);
+  }
+
   /** Synchronous: the chat runtime's state is durable before this returns. Only the chat tab manager calls it. */
   commitChatTab(panelId: string, chat: ChatPanelState): void {
     const panel = this.getPanel(panelId);
     if (!panel || panel.type !== 'chat') throw new PaneError('CHAT_PANEL_MISSING', 'This chat tab no longer exists. Its state was not saved.', 'Open another chat tab.');
+    if (chat.status === 'stopped' || chat.paused) delete panel.progress;
     const state = { ...panel.state, customState: structuredClone(chat) };
+    this.forgetPanelList(panel.sessionId);
     if (!databaseService.updatePanel(panelId, { state })) throw new PaneError('CHAT_STATE_NOT_SAVED', 'The chat tab\'s state could not be saved.', 'Check free disk space, then press Restart in the tab.');
     panel.state = state;
     this.sendRendererEvent('panel:updated', panel);
@@ -437,6 +475,7 @@ class PanelManager {
       const customState: TerminalPanelState = { ...previous, paused: mark };
       if (mark) customState.wasInterrupted = false;
       const state = { ...panel.state, customState };
+      this.forgetPanelList(panel.sessionId);
       if (!databaseService.updatePanel(panelId, { state })) throw new PaneError('ERR_PANEL_PAUSE_NOT_SAVED', `Tab ${panel.title} could not be ${mark ? 'paused' : 'resumed'}: its saved state was not written.`, 'Check the Pane log for a storage error, then try again.');
       panel.state = splitPanelBufferState(state).state;
       this.sendRendererEvent('panel:updated', panel);
@@ -456,6 +495,7 @@ class PanelManager {
       // The database removes a key only when it is present and undefined.
       const customState: TerminalPanelState = { ...((panel.state.customState ?? {}) as TerminalPanelState), programResume: record };
       const state = { ...panel.state, customState };
+      this.forgetPanelList(panel.sessionId);
       if (!databaseService.updatePanel(panelId, { state })) return;
       panel.state = splitPanelBufferState(state).state;
     });
@@ -481,6 +521,7 @@ class PanelManager {
         Object.assign(customState, { scrollbackBuffer: undefined, serializedBuffer: undefined, alternateScreenBuffer: undefined, screenText: undefined } satisfies TerminalPanelState);
       }
       const state = { ...panel.state, customState };
+      this.forgetPanelList(panel.sessionId);
       if (!databaseService.updatePanel(panelId, { state })) throw new PaneError('ERR_COMMAND_NOT_SAVED', `The state of the command in tab ${panel.title} could not be saved.`, 'Check the Pane log for a storage error, then try again.');
       panel.state = splitPanelBufferState(state).state;
       this.sendRendererEvent('panel:updated', panel);
@@ -499,47 +540,27 @@ class PanelManager {
   /** A client's own tab choice: updates the host's last-used tab and moves no client. */
   async rememberActivePanel(sessionId: string, panelId: string | null): Promise<void> {
     return await withLock(`panel-active-${sessionId}`, async () => {
-      // Get current active panel for analytics
-      const currentActivePanel = databaseService.getActivePanel(sessionId);
-      const fromPanelType = currentActivePanel?.type;
-
-      // Update database
+      // Both database read paths derive isActive from the session pointer.
+      const previousId = databaseService.getActivePanelId(sessionId);
+      if (previousId === panelId) return;
+      this.forgetPanelList(sessionId);
       databaseService.setActivePanel(sessionId, panelId);
 
-      // Get new active panel for analytics
-      const newActivePanel = panelId ? this.getPanel(panelId) : null;
-      const toPanelType = newActivePanel?.type;
+      const previous = previousId ? this.panels.get(previousId) : undefined;
+      const next = panelId ? this.panels.get(panelId) : undefined;
+      if (previous?.sessionId === sessionId) previous.state.isActive = false;
+      if (next?.sessionId === sessionId) next.state.isActive = true;
 
-      // Update panel states
-      const panels = this.getPanelsForSession(sessionId);
-      panels.forEach(panel => {
-        const isActive = panel.id === panelId;
-        if (panel.state.isActive !== isActive) {
-          panel.state.isActive = isActive;
-          if (isActive) {
-            panel.metadata.lastActiveAt = new Date().toISOString();
-          }
-          // Don't call updatePanel here to avoid nested locks
-          // Update in database directly
-          databaseService.updatePanel(panel.id, {
-            state: panel.state,
-            metadata: panel.metadata
-          });
-
-          // Update in cache
-          this.panels.set(panel.id, panel);
-        }
-      });
-
+      if (!this.analyticsManager || !previousId || !panelId) return;
+      const fromPanelType = this.getPanel(previousId)?.type;
+      const toPanelType = this.getPanel(panelId)?.type;
       // Track panel switching (only if both from and to panels exist)
-      if (this.analyticsManager && fromPanelType && toPanelType && fromPanelType !== toPanelType) {
+      if (fromPanelType && toPanelType && fromPanelType !== toPanelType) {
         this.analyticsManager.track('panel_switched', {
           from_panel_type: fromPanelType,
           to_panel_type: toPanelType
         });
       }
-
-      console.log(`[PanelManager] Set active panel for session ${sessionId} to ${panelId}`);
     });
   }
   
@@ -555,7 +576,7 @@ class PanelManager {
       // Skip caching if this panel belongs to a session we've already
       // archived in this process. Prevents a post-archive event from
       // resurrecting the cache entry and undoing L3 cleanup.
-      if (!this.archivedSessionIds.has(panel.sessionId)) {
+      if (!this.isArchived(panel.sessionId)) {
         this.panels.set(panelId, panel);
       }
       return panel;
@@ -563,18 +584,67 @@ class PanelManager {
 
     return undefined;
   }
-  
+
+  /** Archived in this process, or by an earlier one: its tabs never stay in memory. */
+  private isArchived(sessionId: string): boolean {
+    return this.archivedSessionIds.has(sessionId) || databaseService.isSessionArchived(sessionId) === true;
+  }
+
+  /**
+   * `getPanel` for many tabs, reading the ones not in memory with one query. It keeps none of them: a list
+   * of Sessions reads archived ones too. Pass `keep` for tabs that are about to be used.
+   */
+  getPanels(panelIds: readonly string[], keep = false): Map<string, ToolPanel> {
+    const found = new Map<string, ToolPanel>();
+    const missing: string[] = [];
+    for (const panelId of panelIds) {
+      const panel = this.panels.get(panelId);
+      if (panel) found.set(panelId, panel);
+      else missing.push(panelId);
+    }
+    if (missing.length === 0) return found;
+    const read = databaseService.getPanelsById(missing);
+    for (const panel of read) found.set(panel.id, panel);
+    if (keep && read.length > 0) {
+      const archived = new Set(databaseService.getPaneStates(read.map(panel => panel.sessionId)).filter(pane => pane.archived).map(pane => pane.id));
+      for (const panel of read) {
+        if (!archived.has(panel.sessionId) && !this.archivedSessionIds.has(panel.sessionId)) this.panels.set(panel.id, panel);
+      }
+    }
+    return found;
+  }
+
+  /** A Pane's tabs from memory, or undefined when they must be read. */
+  private listedPanels(sessionId: string): ToolPanel[] | undefined {
+    // Another Pane process on this data directory may have changed any tab.
+    const mark = databaseService.externalWriteMark();
+    if (mark !== this.externalWriteMark) {
+      this.externalWriteMark = mark;
+      this.panelLists.clear();
+    }
+    const panels = this.panelLists.get(sessionId)?.map(panelId => this.panels.get(panelId));
+    return panels?.every(panel => panel !== undefined) ? panels : undefined;
+  }
+
   getPanelsForSession(sessionId: string): ToolPanel[] {
-    // Always get fresh from database to ensure consistency
-    const panels = databaseService.getPanelsForSession(sessionId);
-    // If this session has been archived in this process, we still
+    // If this session has been archived, we still
     // return the panels (callers like the sessions:delete PTY-destroy
     // loop need them) but we do NOT re-populate this.panels — doing so
     // would undo the L3 cleanup that cleared them moments earlier.
-    const shouldCache = !this.archivedSessionIds.has(sessionId);
+    const archived = this.archivedSessionIds.has(sessionId) || databaseService.isSessionArchived(sessionId);
+    const shouldCache = archived !== true;
+    // `undefined` is a Pane that is gone, whose list may not have been dropped.
+    const listed = archived === false ? this.listedPanels(sessionId) : undefined;
+    if (listed) return listed;
 
+    const panels = databaseService.getPanelsForSession(sessionId);
     if (shouldCache) {
+      // An empty list is never kept: a deleted Pane reads the same, and its id can come back.
+      if (panels.length > 0) this.panelLists.set(sessionId, panels.map(panel => panel.id));
       for (const panel of panels) {
+        // Refresh saved fields without dropping the running worker's progress.
+        const progress = this.panels.get(panel.id)?.progress;
+        if (progress) panel.progress = progress;
         this.panels.set(panel.id, panel);
       }
     }
@@ -605,53 +675,30 @@ class PanelManager {
       timestamp: new Date().toISOString()
     };
     
-    // Emit through event bus
-    panelEventBus.emitPanelEvent(event);
-    
-    // Also emit to frontend via IPC
+    // Emit to frontend via IPC
     this.sendRendererEvent('panel:event', event);
   }
   
-  private generatePanelTitle(sessionId: string, type: string): string {
-    const existingPanels = this.getPanelsForSession(sessionId);
-    const samePType = existingPanels.filter(p => p.type === type);
-    const nextNumber = samePType.length + 1;
-    
-    // Capitalize first letter of type
-    const capitalizedType = type.charAt(0).toUpperCase() + type.slice(1);
-    
-    return `${capitalizedType} ${nextNumber}`;
-  }
-  
-  private getNextPosition(sessionId: string): number {
-    const panels = this.getPanelsForSession(sessionId);
-    if (panels.length === 0) return 0;
-    
-    const maxPosition = Math.max(...panels.map(p => p.metadata.position));
-    return maxPosition + 1;
-  }
   
   // Clean up all panels for a session (called when session is deleted)
   async cleanupSessionPanels(sessionId: string): Promise<void> {
     const panels = this.getPanelsForSession(sessionId);
 
     for (const panel of panels) {
-      // Unsubscribe from events
-      panelEventBus.unsubscribePanel(panel.id);
-
       // Remove from cache
       this.panels.delete(panel.id);
     }
 
+    this.forgetPanelList(sessionId);
     // Delete all from database (cascade delete should handle this too)
     databaseService.deletePanelsForSession(sessionId);
+    this.announcePanelsDeleted(panels.map(panel => panel.id));
 
     console.log(`[PanelManager] Cleaned up ${panels.length} panels for session ${sessionId}`);
   }
 
   /**
-   * Archive-safe cleanup. Clears in-memory state and unsubscribes
-   * panelEventBus. Does NOT hard-delete DB rows (archive keeps DB rows alive).
+   * Archive-safe cleanup. Clears in-memory state. Does NOT hard-delete DB rows (archive keeps DB rows alive).
    * Also sweeps webviewContextMap for any entries owned by this session.
    */
   async cleanupSessionPanelsInMemory(sessionId: string): Promise<void> {
@@ -661,22 +708,14 @@ class PanelManager {
     //    or output handler after archive) will NOT re-populate
     //    this.panels from the DB fallback path.
     this.archivedSessionIds.add(sessionId);
+    this.forgetPanelList(sessionId);
 
     // 2. Resolve panels for this session. With the marker set above,
     //    getPanelsForSession will return fresh rows from the DB but
     //    will not cache them.
     const panelsForSession = this.getPanelsForSession(sessionId);
 
-    // 3. Unsubscribe panelEventBus for each panel.
-    for (const panel of panelsForSession) {
-      try {
-        panelEventBus.unsubscribePanel(panel.id);
-      } catch (err) {
-        console.error(`[PanelManager] unsubscribePanel failed for ${panel.id}`, err);
-      }
-    }
-
-    // 4. Drop any in-memory panels Map entries that survived from
+    // 3. Drop any in-memory panels Map entries that survived from
     //    before the archive (e.g. created while the session was
     //    active). Keyed by panel.id, not sessionId.
     for (const panel of panelsForSession) {

@@ -7,7 +7,11 @@
 //   permission          asks to run a command; replies with the chosen option
 //   question            asks a form question (elicitation); replies with the answer
 //   slow                streams until cancelled, then stops with stopReason "cancelled"
+//   bench-stream        streams one Markdown reply in 240 chunks
 //   crash               exits the process mid-turn
+//   lose-worker         the worker exits after the reply, leaving its adapter alive
+//   missing-session     rejects the prompt because the adapter lost its session
+//   missing-file        rejects the prompt for a missing resource in a healthy session
 //   signout             fails the turn with ACP authRequired (sign-in expired mid-conversation)
 //   plan                sends a todo list (plan update)
 //   edit                a completed edit step with a diff
@@ -20,11 +24,8 @@
 //   stall               sends one chunk, then goes silent with no tool running until cancelled
 //   run COMMAND         runs COMMAND in a shell as a tool call (the real one, with this tab's
 //                       environment), then replies with its output
-//   [Pane · Start]      Autopilot's Start: reads `runpane autopilot waiting --json`, puts the
-//                       topmost Session's items on the stack, and lists them in an
-//                       autopilot-items block (the real CLI, through the daemon)
-//   approve it          Autopilot told to approve: says where the buttons are, as the skill says
 //   usage               reports context usage (usage_update 1234 of 200000), then replies
+//   suggest [clear|wait|draft|after|delayed|cancel|fail|own-cancel|malformed]  offers or tests follow-up predictions
 //   task [quick]        starts a background shell (an async task) and replies; it runs until stopped
 //                       with _session/async_task/stop, or with "quick" ends by itself shortly after
 //   call COMMAND        a tool call for COMMAND (not run) that stays in progress until cancelled
@@ -40,18 +41,23 @@
 // SCRIPTED_AGENT_OWN_TURN_AFTER_LOAD=1 runs a silent turn of its own shortly after each load.
 // SCRIPTED_AGENT_SKILLS=1 lists the skills simplify and audit, and answers every prompt with the parts it was sent.
 // SCRIPTED_AGENT_NO_STEERING=1 does not offer steering; SCRIPTED_AGENT_STEER_FAILS=1 answers each steer `failed` (as codex-acp can); SCRIPTED_AGENT_SIGNED_OUT=1 refuses every session with ACP authRequired; SCRIPTED_AGENT_LIST_FAILS=1 refuses session/list.
+// SCRIPTED_AGENT_NO_BYPASS=1 refuses the bypassPermissions mode, as Claude does with permissions.disableBypassPermissionsMode.
+// SCRIPTED_AGENT_REFUSE_MODES=1 refuses every mode the same way.
+// SCRIPTED_AGENT_REPLY_MS=<ms> waits that long before each "You said" reply, so a test can act while the turn runs.
 // SCRIPTED_AGENT_SLOW_CLOSE_MS=<ms> answers session/close only after that long (a slow shutdown).
-import { agent, methods, ndJsonStream, RequestError } from '@agentclientprotocol/sdk';
+import { agent, methods, ndJsonStream, RequestError } from '@agentclientprotocol/sdk/unstable';
 import { Readable, Writable } from 'node:stream';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 
 const store = process.env.SCRIPTED_AGENT_STORE ?? path.join(process.cwd(), '.scripted-agent');
 mkdirSync(store, { recursive: true });
 const file = id => path.join(store, `${id}.json`);
+const journal = id => path.join(store, `${id}.updates.jsonl`);
 const sessions = new Map();
+const FORK = process.env.SCRIPTED_AGENT_FORK;
 const SKILLS = process.env.SCRIPTED_AGENT_SKILLS === '1';
 /** Background tasks still running, by id: the session they belong to. Never persisted, as a real adapter's are not. */
 const liveTasks = new Map();
@@ -73,36 +79,76 @@ async function ownTurn(session, send) {
   if (announced) await send({ sessionUpdate: 'async_task_state_update', asyncTaskId, state: session.ownTurnStopped ? 'stopped' : 'completed' });
 }
 
-function persist(id) { writeFileSync(file(id), JSON.stringify(sessions.get(id))); }
+/** Saves a session's settings, with any history a test seeded in the file. What the session says goes to its journal. */
+function persist(id) {
+  const { cwd, config, meta, updates } = sessions.get(id);
+  writeFileSync(file(id), JSON.stringify({ cwd, config, meta, updates }));
+}
+/**
+ * Saves one update before the client hears of it, so a new process replays all of it. Appended, never a rewrite of
+ * the whole file: ext4 flushes a rewritten file when it closes and the next rewrite waits for that flush, so a reply
+ * of 50 chunks slept on the disk 50 times, and a slow disk ran tests past their 3 s wait.
+ */
+function record(id, update) { appendFileSync(journal(id), `${JSON.stringify(update)}\n`); }
+/** A saved session and its whole history. A line another process is still writing has no newline yet, and is left out. */
+function read(id) {
+  const session = JSON.parse(readFileSync(file(id), 'utf8'));
+  const recorded = existsSync(journal(id)) ? readFileSync(journal(id), 'utf8').split('\n').slice(0, -1).map(line => JSON.parse(line)) : [];
+  return { session, history: [...session.updates, ...recorded] };
+}
+function savedAt(id) { return statSync(existsSync(journal(id)) ? journal(id) : file(id)).mtime.toISOString(); }
 function configOptions(session) {
   return [
     { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: session.config.model, options: [{ value: 'default', name: 'Default' }, { value: 'fast', name: 'Fast' }] },
-    { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: session.config.mode, options: [{ value: 'default', name: 'Ask' }, { value: 'plan', name: 'Plan' }, { value: 'bypassPermissions', name: 'Bypass' }] },
+    { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: session.config.mode, options: [{ value: 'workspace-write', name: 'Workspace access' }, { value: 'default', name: 'Ask' }, { value: 'plan', name: 'Plan' }, { value: 'bypassPermissions', name: 'Bypass' }] },
   ];
 }
 
 const app = agent()
   .onRequest(methods.agent.initialize, ({ params }) => {
     clientCapabilities = params.clientCapabilities ?? {};
+    if (FORK) return { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { fork: {}, list: {}, close: {} } } };
     const steering = process.env.SCRIPTED_AGENT_NO_STEERING === '1' ? {} : { _meta: { steering: { supported: true } } };
-    return { protocolVersion: 1, agentCapabilities: { loadSession: process.env.SCRIPTED_AGENT_NO_LOAD !== '1', promptCapabilities: { image: true }, sessionCapabilities: { close: {}, list: {} } }, ...steering };
+    const agentInfo = process.env.SCRIPTED_AGENT_WORKER ? { name: '@agentclientprotocol/claude-agent-acp', version: '0.119.2' } : undefined;
+    return { protocolVersion: 1, agentInfo, agentCapabilities: { loadSession: process.env.SCRIPTED_AGENT_NO_LOAD !== '1', promptCapabilities: { image: true }, sessionCapabilities: { close: {}, list: {}, additionalDirectories: process.env.SCRIPTED_AGENT_NO_DIRECTORIES ? undefined : {} } }, ...steering };
   })
   .onRequest(methods.agent.session.new, async ({ params, client }) => {
     if (process.env.SCRIPTED_AGENT_SIGNED_OUT === '1') throw RequestError.authRequired();
     const id = `scripted-${randomUUID()}`;
-    sessions.set(id, { cwd: params.cwd, updates: [], config: { model: 'default', mode: 'default' }, meta: params._meta ?? null });
+    sessions.set(id, { cwd: params.cwd, updates: [], config: { model: 'default', mode: process.env.SCRIPTED_AGENT_INITIAL_MODE ?? 'default' }, meta: params._meta ?? null, directories: params.additionalDirectories });
     persist(id);
+    if (process.env.SCRIPTED_AGENT_WORKER === 'exit-on-create') {
+      process.stderr.write(`Session ${id}: Claude Agent process died: Claude Code process terminated by signal SIGTERM\n`);
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
     setTimeout(() => void commands(client, id), 0);
     return { sessionId: id, configOptions: configOptions(sessions.get(id)) };
+  })
+  .onRequest(methods.agent.session.fork, ({ params }) => {
+    const { session, history } = read(params.sessionId);
+    const at = history.findIndex(update => update.sessionUpdate === 'user_message_chunk' && update.messageId === params.cursorId);
+    if (FORK === 'reject' || at < 0) throw RequestError.invalidParams(undefined, 'Cannot fork here');
+    const sessionId = randomUUID();
+    if (FORK === 'missing') return { sessionId };
+    sessions.set(sessionId, { ...session, updates: history.slice(0, at) });
+    persist(sessionId);
+    return { sessionId };
   })
   .onRequest(methods.agent.session.load, async ({ params, client }) => {
     if (process.env.SCRIPTED_AGENT_SIGNED_OUT === '1') throw RequestError.authRequired();
     // A live adapter that never answers the load.
     if (process.env.SCRIPTED_AGENT_HANG_LOAD === '1') return new Promise(() => {});
     if (!existsSync(file(params.sessionId))) throw RequestError.resourceNotFound(params.sessionId);
-    const session = JSON.parse(readFileSync(file(params.sessionId), 'utf8'));
+    const { session, history } = read(params.sessionId);
     sessions.set(params.sessionId, session);
-    for (const update of session.updates) await client.notify(methods.client.session.update, { sessionId: params.sessionId, update });
+    for (const update of history) {
+      await client.notify(methods.client.session.update, { sessionId: params.sessionId, update });
+      if (FORK && update.sessionUpdate === 'user_message_chunk' && update.messageId) {
+        await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: {
+          sessionUpdate: 'cursor_update', cursorId: update.messageId, anchor: { type: 'user_message', position: 'before', messageId: update.messageId }, capabilities: { fork: {} },
+        } });
+      }
+    }
     await commands(client, params.sessionId);
     if (process.env.SCRIPTED_AGENT_OWN_TURN_AFTER_LOAD === '1') {
       // A silent turn of its own, soon after the load: sends nothing until stopped.
@@ -123,6 +169,9 @@ const app = agent()
     return { configOptions: configOptions(session) };
   })
   .onRequest(methods.agent.session.setMode, async ({ params, client }) => {
+    if (process.env.SCRIPTED_AGENT_REFUSE_MODES === '1' || (process.env.SCRIPTED_AGENT_NO_BYPASS === '1' && params.modeId === 'bypassPermissions')) {
+      throw RequestError.invalidParams(undefined, `Mode ${params.modeId} is not available in this session.`);
+    }
     const session = sessions.get(params.sessionId);
     session.config.mode = params.modeId;
     persist(params.sessionId);
@@ -135,10 +184,10 @@ const app = agent()
     if (process.env.SCRIPTED_AGENT_LIST_FAILS === '1') throw RequestError.internalError(undefined, 'not signed in');
     const all = readdirSync(store).filter(name => name.endsWith('.json')).flatMap(name => {
       const sessionId = name.slice(0, -'.json'.length);
-      const saved = JSON.parse(readFileSync(file(sessionId), 'utf8'));
-      if (process.env.SCRIPTED_AGENT_LIST_IGNORES_CWD !== '1' && params.cwd && saved.cwd !== params.cwd) return [];
-      const first = saved.updates.find(update => update.sessionUpdate === 'user_message_chunk' && update.content?.type === 'text');
-      return [{ sessionId, cwd: saved.cwd, title: first?.content.text.slice(0, 80) ?? null, updatedAt: statSync(file(sessionId)).mtime.toISOString() }];
+      const { session, history } = read(sessionId);
+      if (process.env.SCRIPTED_AGENT_LIST_IGNORES_CWD !== '1' && params.cwd && session.cwd !== params.cwd) return [];
+      const first = history.find(update => update.sessionUpdate === 'user_message_chunk' && update.content?.type === 'text');
+      return [{ sessionId, cwd: session.cwd, title: first?.content.text.slice(0, 80) ?? null, updatedAt: savedAt(sessionId) }];
     }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     const start = Number(params.cursor ?? 0);
     const page = all.slice(start, start + 2);
@@ -176,53 +225,58 @@ async function prompt({ params, client }) {
     const session = sessions.get(id);
     session.cancelled = false;
     const text = params.prompt.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n');
-    const send = async update => { session.updates.push(update); persist(id); await client.notify(methods.client.session.update, { sessionId: id, update }); };
+    const send = async update => { record(id, update); await client.notify(methods.client.session.update, { sessionId: id, update }); };
     // Each reply carries its own message id, as claude-agent-acp's live and replayed updates do.
     const say = async reply => { const messageId = randomUUID(); for (const chunk of reply.match(/[\s\S]{1,12}/g) ?? []) await send({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text: chunk } }); };
     const texts = params.prompt.flatMap(part => part.type === 'text' ? [part.text] : []);
     // As claude-agent-acp: no echo of a prompt, and the saved history of a run skill holds only its own part.
+    if (FORK && clientCapabilities.session?.cursors) {
+      const previous = read(id).history.at(-1);
+      const messageId = randomUUID();
+      if (previous?.messageId) await client.notify(methods.client.session.update, { sessionId: id, update: {
+        sessionUpdate: 'cursor_update', cursorId: messageId, anchor: { type: 'agent_message', position: 'after', messageId: previous.messageId }, capabilities: { fork: {} },
+      } });
+      record(id, { sessionUpdate: 'user_message_chunk', messageId, content: { type: 'text', text: SKILLS ? texts.at(-1) : text } });
+    }
     if (SKILLS) {
-      session.updates.push({ sessionUpdate: 'user_message_chunk', messageId: randomUUID(), content: { type: 'text', text: texts.at(-1) } });
-      persist(id);
+      if (!FORK) record(id, { sessionUpdate: 'user_message_chunk', messageId: randomUUID(), content: { type: 'text', text: texts.at(-1) } });
       await say(`Parts: ${JSON.stringify(params.prompt.map(part => part.type === 'text' ? part.text : part.type))}`);
       return { stopReason: 'end_turn' };
     }
-    await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
+    if (session.delayedSuggestion) {
+      const stale = session.delayedSuggestion;
+      session.delayedSuggestion = undefined;
+      await send({ sessionUpdate: 'prompt_suggestions_update', suggestions: [{ prompt: [{ type: 'text', text: stale }] }] });
+    }
+    if (!FORK) await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
     const [word, ...rest] = text.trim().split(/\s+/);
+    if (word === 'quota') throw new RequestError(-32003, 'Quota exceeded', { resetsAt: '2099-01-02T23:00:00Z' });
     if (word === 'signout') throw RequestError.authRequired();
-    if (text.startsWith('[Pane · Start]') || text.startsWith('[Pane · Go on]')) {
-      const runpane = (...args) => execFileSync('runpane', args, { encoding: 'utf8', env: process.env, timeout: 20_000 });
-      const step = async (title, run) => {
-        const toolCallId = `tool-${randomUUID()}`;
-        await send({ sessionUpdate: 'tool_call', toolCallId, title, kind: 'execute', status: 'in_progress', rawInput: { command: title } });
-        try { const output = run(); await send({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', rawOutput: { stdout: output } }); return output; }
-        catch (error) { await send({ sessionUpdate: 'tool_call_update', toolCallId, status: 'failed', rawOutput: { stderr: String(error?.stderr ?? error) } }); throw error; }
-      };
-      let items;
-      try { items = JSON.parse(await step('runpane autopilot waiting --json', () => runpane('autopilot', 'waiting', '--json'))).items; }
-      catch { await say('I could not read what waits: runpane autopilot waiting failed.'); return { stopReason: 'end_turn' }; }
-      const local = items.filter(item => item.machineId === 'local');
-      if (local.length === 0) { await say("Nothing waits on you now; I'll keep watching."); return { stopReason: 'end_turn' }; }
-      const sessions = [...new Set(local.map(item => item.sessionName ?? 'Not in a Session'))];
-      const top = local.filter(item => (item.sessionName ?? 'Not in a Session') === sessions[0]);
-      for (const item of top) await step(`runpane autopilot stack push --item ${item.id} --json`, () => runpane('autopilot', 'stack', 'push', '--item', item.id, '--json'));
-      await say(`**${local.length} ${local.length === 1 ? 'thing waits' : 'things wait'} on you** across ${sessions.length} ${sessions.length === 1 ? 'Session' : 'Sessions'}. Tap one to open it on the stack, or ask me about any of them.\n\n\`\`\`autopilot-items\n${local.map(item => item.id).join('\n')}\n\`\`\`\n`);
-      return { stopReason: 'end_turn' };
-    }
-    if (text.startsWith('[Pane · Sentinel on]')) {
-      await say(`I'll keep your Sessions moving while you're away. I answer only what a plan or decision already settles, nudge Sessions that stall, and send anything that needs you to your phone.\n\n\`\`\`autopilot-log\n{"at":"10:12","session":"Pane Fixes","kind":"answered","what":"Keep #1215's prompts? -> yes","why":"D-21 in the cover sheet"}\n\`\`\`\n`);
-      return { stopReason: 'end_turn' };
-    }
-    if (text.startsWith('[Pane · Sentinel check]')) { await say('Checked in: nothing new.'); return { stopReason: 'end_turn' }; }
-    if (text.startsWith('[Pane · Sentinel off]')) {
-      await say(`\`\`\`autopilot-away\n{"summary":{"from":"09:58","to":"12:08"}}\n{"at":"10:12","session":"Pane Fixes","kind":"answered","what":"Keep #1215's prompts? -> yes","why":"D-21 in the cover sheet"}\n{"at":"10:38","session":"Infra","kind":"nudged","what":"orchestrator idle 25 min with a blocked report"}\n\`\`\`\n\nOne thing still needs you: the release question in Pane Fixes.`);
-      return { stopReason: 'end_turn' };
-    }
-    if (/^approve it\b/i.test(text.trim())) {
-      await say('Approvals are yours: the buttons are on the card, here in the chat.');
-      return { stopReason: 'end_turn' };
+    if (word === 'bench-stream') {
+      const messageId = randomUUID();
+      for (let index = 0; index < 240 && !session.cancelled; index++) {
+        const text = index === 239 ? 'Stream complete.' : ['\n- Check ', '**module** ', 'and run ', '`tests`. '][index % 4];
+        await send({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } });
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      return { stopReason: session.cancelled ? 'cancelled' : 'end_turn' };
     }
     if (word === 'crash') { await say('About to stop.'); process.exit(3); }
+    if (word === 'lose-worker') {
+      await say('Worker started.');
+      const worker = spawn(process.execPath, ['-e', 'process.exit(1)'], { windowsHide: true });
+      worker.once('exit', code => {
+        sessions.delete(id);
+        process.stderr.write(`Session ${id}: Claude Agent pro`);
+        setTimeout(() => process.stderr.write(`cess died: Claude Code process exited with code ${code}\n`), 20);
+      });
+      return { stopReason: 'end_turn' };
+    }
+    if (word === 'missing-session') throw RequestError.sessionNotFound(id);
+    if (word === 'missing-file') {
+      process.stderr.write('Session another-session: Claude Agent process died: Claude Code process exited with code 1\n');
+      throw new RequestError(-32002, 'Resource not found', { uri: 'file:///missing', sessionId: id });
+    }
     if (word === 'slow') {
       while (!session.cancelled) { await say('.'); await new Promise(resolve => setTimeout(resolve, 30)); }
       return { stopReason: 'cancelled' };
@@ -310,6 +364,70 @@ async function prompt({ params, client }) {
       await say('Edited.');
       return { stopReason: 'end_turn' };
     }
+    if (word === 'suggest') {
+      // Replay these too on load, so the client has to distinguish history from a live prediction.
+      const offer = suggestions => send({ sessionUpdate: 'session_info_update', _meta: { promptSuggestions: { suggestions } } });
+      if (rest[0] === 'malformed') {
+        let deep = { leaf: true };
+        for (let depth = 0; depth < 1000; depth += 1) deep = { nested: deep };
+        await client.notify(methods.client.session.update, { sessionId: id, update: { sessionUpdate: 'prompt_suggestions_update', suggestions: 'not-an-array', _meta: deep } });
+        await client.notify(methods.client.session.update, { sessionId: id, update: { sessionUpdate: 'prompt_suggestions_update', _meta: deep, suggestions: [{ bad: true, _meta: deep }, 42] } });
+        await say('Still readable.');
+        await client.notify(methods.client.session.update, { sessionId: id, update: { sessionUpdate: 'prompt_suggestions_update', _meta: deep, suggestions: [
+          { bad: true, _meta: deep },
+          { prompt: [{ type: 'text', text: 'Valid after deep metadata', _meta: deep }], _meta: deep },
+        ] } });
+        return { stopReason: 'end_turn' };
+      }
+      if (rest[0] === 'delayed') {
+        await say('First turn done.');
+        session.delayedSuggestion = 'Stale turn 1 suggestion';
+        return { stopReason: 'end_turn' };
+      }
+      if (rest[0] === 'after') {
+        await say('Replied.');
+        setTimeout(() => { void client.notify(methods.client.session.update, { sessionId: id, update: { sessionUpdate: 'prompt_suggestions_update', suggestions: [{ prompt: [{ type: 'text', text: 'After response.' }] }] } }); }, 20);
+        return { stopReason: 'end_turn' };
+      }
+      if (rest[0] === 'cancel') {
+        await say('Working...');
+        await offer([{ text: 'Cancelled suggestion' }]);
+        while (!session.cancelled) await new Promise(resolve => setTimeout(resolve, 20));
+        setTimeout(() => { void offer([{ text: 'Late cancelled suggestion' }]); }, 20);
+        return { stopReason: 'cancelled' };
+      }
+      if (rest[0] === 'fail') {
+        await say('About to fail.');
+        await offer([{ text: 'Failed suggestion' }]);
+        throw RequestError.internalError(undefined, 'boom');
+      }
+      if (rest[0] === 'own-cancel') {
+        await say('Started own turn.');
+        void (async () => {
+          const asyncTaskId = `autonomous-turn-${randomUUID()}`;
+          await client.notify(methods.client.session.update, { sessionId: id, update: { sessionUpdate: 'async_task_spawned', asyncTaskId, name: 'Claude is working', taskType: 'turn', description: 'Background turn.', showInTranscript: false, canStop: true } });
+          await offer([{ text: 'Own turn suggestion' }]);
+          while (!session.ownTurnStopped) await new Promise(resolve => setTimeout(resolve, 20));
+          await client.notify(methods.client.session.update, { sessionId: id, update: { sessionUpdate: 'async_task_state_update', asyncTaskId, state: 'stopped' } });
+        })();
+        return { stopReason: 'end_turn' };
+      }
+      await say('The import is fixed.');
+      if (rest[0] === 'draft') {
+        await send({ sessionUpdate: 'prompt_suggestions_update', suggestions: [
+          { prompt: [{ type: 'text', text: 'Look at this' }, { type: 'image', data: 'AA==', mimeType: 'image/png' }] },
+          { prompt: [{ type: 'text', text: 'Check the build' }] },
+        ] });
+      } else {
+        await offer([{ text: '  Run the tests.  ' }, { text: 'Second choice' }]);
+        await offer([{ text: 'Run the tests.' }]);
+        await offer([{ text: 42 }]);
+        await send({ sessionUpdate: 'session_info_update', _meta: { unrelated: true } });
+        if (rest[0] === 'clear') await offer([]);
+        if (rest[0] === 'wait') while (!session.steered?.length && !session.cancelled) await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      return { stopReason: 'end_turn' };
+    }
     if (word === 'usage') {
       await client.notify(methods.client.session.update, { sessionId: id, update: { sessionUpdate: 'usage_update', used: 1234, size: 200000 } });
       await say('Counted.');
@@ -390,7 +508,7 @@ async function prompt({ params, client }) {
       return { stopReason: 'end_turn' };
     }
     if (word === 'env') { await say(JSON.stringify(Object.fromEntries(rest.map(name => [name, process.env[name] ?? null])))); return { stopReason: 'end_turn' }; }
-    if (word === 'caps') { await say(JSON.stringify({ clientCapabilities, meta: session.meta, mode: session.config.mode })); return { stopReason: 'end_turn' }; }
+    if (word === 'caps') { await say(JSON.stringify({ clientCapabilities, meta: session.meta, mode: session.config.mode, directories: session.directories })); return { stopReason: 'end_turn' }; }
     if (word === 'steps') {
       const kinds = ['read', 'search', 'execute', 'edit'];
       for (let index = 0; index < Number(rest[0] ?? 3); index++) {
@@ -403,6 +521,7 @@ async function prompt({ params, client }) {
     }
     const toolCallId = `tool-${randomUUID()}`;
     await send({ sessionUpdate: 'tool_call', toolCallId, title: 'Read README.md', kind: 'read', status: 'completed' });
+    if (process.env.SCRIPTED_AGENT_REPLY_MS) await new Promise(resolve => setTimeout(resolve, Number(process.env.SCRIPTED_AGENT_REPLY_MS)));
     await say(`You said: ${text}`);
     return { stopReason: 'end_turn' };
 }

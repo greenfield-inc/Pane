@@ -3,6 +3,7 @@ import { encodeGlassesPairingCode } from '../../shared/types/glasses';
 import type { NotifyItem, NotifySharedState } from '../../shared/types/notify';
 import { boundary, decodeBoundary, type JsonValue } from '../../shared/validation/boundaryDecoder';
 import { HostHub, STORAGE_KEY, pairComputers, pairedSaver, readPaired, type HostDeps, type PairedComputer } from '../src/host';
+import { cardsFromNotify } from '../src/model';
 import type { Cancel } from '../src/timers';
 
 interface Seen {
@@ -29,6 +30,10 @@ class FakeHost {
   originRemoved = false;
   /** Commands this host's Pane doesn't let glasses run, as an older Pane refuses them. */
   readonly refusedChannels = new Set<string>();
+  /** Commands that fail on this host, with what it answers. */
+  readonly failing = new Map<string, { code: string; message: string }>();
+  /** When set, the host runs each request id once and says so, as a current Pane does: writes are then resent through a drop. */
+  deduplicates = false;
   private streams: Array<ReadableStreamDefaultController<Uint8Array>> = [];
 
   constructor(readonly url: string) {}
@@ -50,7 +55,7 @@ class FakeHost {
       const body = new ReadableStream<Uint8Array>({
         start: (controller) => {
           this.streams.push(controller);
-          controller.enqueue(new TextEncoder().encode('event: ready\ndata: {}\n\n'));
+          controller.enqueue(new TextEncoder().encode(`event: ready\ndata: ${JSON.stringify({ deduplicatesRequestIds: this.deduplicates })}\n\n`));
         },
       });
       return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
@@ -59,6 +64,8 @@ class FakeHost {
     if (this.refusedChannels.has(request.channel)) {
       return Response.json({ ok: false, error: { message: `Glasses can't run ${request.channel}.`, code: 'ERR_GLASSES_CHANNEL_REFUSED' } }, { status: 403 });
     }
+    const failure = this.failing.get(request.channel);
+    if (failure) return Response.json({ ok: false, error: failure }, { status: 500 });
     const handler = this.handlers.get(request.channel);
     if (!handler) return Response.json({ ok: false, error: { message: `no ${request.channel}`, code: 'ERR_TEST' } }, { status: 403 });
     return Response.json({ ok: true, result: handler(request.args) });
@@ -335,6 +342,94 @@ describe('HostHub', () => {
     one.stop();
   });
 
+  it('keeps no key, spoken words or answer for later while the computer is away', async () => {
+    const a = host('https://studio.tail1.ts.net:8443', [item('a1', 100)]);
+    const arrived: string[] = [];
+    for (const channel of ['runpane:panels:input', 'runpane:panels:submit', 'notify:remote-command']) {
+      a.handlers.set(channel, () => { arrived.push(channel); return { ok: true }; });
+    }
+    a.deduplicates = true;
+    const { hub: one, timers } = hub([a]);
+    await until(() => one.cards().length === 1);
+    const [card] = one.cards();
+    if (!card) throw new Error('no card');
+    a.unreachable = true;
+    a.closeStreams();
+    await until(() => one.computers()[0]?.status !== 'live');
+    const refused = { code: 'ERR_GLASSES_NOT_CONNECTED', message: "computer-0 isn't connected right now, so nothing was sent." };
+    await expect(one.key(a.url, 'panel-1', 'enter')).rejects.toMatchObject(refused);
+    await expect(one.submit(a.url, 'panel-1', 'yes')).rejects.toMatchObject(refused);
+    await expect(one.answer(card, { picks: [''], text: 'yes' })).rejects.toMatchObject(refused);
+    // The look before a key or words is refused at once too, not after a wait.
+    await expect(one.screen(a.url, 'panel-1', 1_000)).rejects.toMatchObject(refused);
+    // Nor does it seem to listen: the words would be lost.
+    await expect(one.dictate(a.url, () => {})).rejects.toMatchObject({ code: 'ERR_GLASSES_NOT_CONNECTED' });
+    a.unreachable = false;
+    for (let step = 0; step < 60 && one.computers()[0]?.status !== 'live'; step += 1) {
+      timers.advance(1_000);
+      await flush();
+    }
+    expect(one.computers()[0]?.status).toBe('live');
+    await flush();
+    expect(arrived).toEqual([]);
+    one.stop();
+  });
+
+  it('sends an answer once and says to check the card when no answer comes back', async () => {
+    const a = host('https://studio.tail1.ts.net:8443', [item('a1', 100)]);
+    a.deduplicates = true;
+    let sent = 0;
+    a.handlers.set('notify:remote-command', () => { sent += 1; throw new TypeError('Load failed'); });
+    const { hub: one, timers } = hub([a]);
+    await until(() => one.cards().length === 1);
+    const [card] = one.cards();
+    if (!card) throw new Error('no card');
+    await expect(one.answer(card, { picks: [''], text: 'yes' })).rejects.toMatchObject({ code: 'ERR_GLASSES_UNCONFIRMED', next: 'Check whether the card still waits before you answer again.' });
+    for (let step = 0; step < 30; step += 1) {
+      timers.advance(1_000);
+      await flush();
+    }
+    expect(sent).toBe(1);
+    one.stop();
+  });
+
+  it("says why the computer refused, rather than that it may have arrived", async () => {
+    const a = host('https://studio.tail1.ts.net:8443', [item('a1', 100)]);
+    a.deduplicates = true;
+    for (const channel of ['runpane:panels:submit', 'notify:remote-command']) a.failing.set(channel, { code: 'ERR_TEST', message: 'This question changed. Nothing was sent.' });
+    const { hub: one } = hub([a]);
+    await until(() => one.cards().length === 1);
+    const [card] = one.cards();
+    if (!card) throw new Error('no card');
+    const refused = { code: 'ERR_TEST', message: 'This question changed. Nothing was sent.' };
+    await expect(one.answer(card, { picks: [''], text: 'yes' })).rejects.toMatchObject(refused);
+    await expect(one.submit(a.url, 'panel-1', 'yes')).rejects.toMatchObject(refused);
+    one.stop();
+  });
+
+  it('lists a replied card again only when no agent can read the reply', () => {
+    const asked = { id: 'a1', ui: 'ask' as const, title: 'Which branch?', state: 'waiting' as const, createdAt: 1, source: { name: 'fix-login' } };
+    const cards = (state: 'reading' | 'unread') => cardsFromNotify('studio', { machine: 'studio-mac', epoch: 'e', revision: 1, items: [{ ...asked, reply: { id: 'r1', text: 'main', at: 2, state } }] });
+    expect(cards('reading')).toEqual([]);
+    expect(cards('unread')).toMatchObject([{ key: 'studio:a1', replyId: 'r1' }]);
+  });
+
+  it('sends a key once and says to look when no answer comes back', async () => {
+    const a = host('https://studio.tail1.ts.net:8443');
+    a.deduplicates = true;
+    let presses = 0;
+    a.handlers.set('runpane:panels:input', () => { presses += 1; throw new TypeError('Load failed'); });
+    const { hub: one, timers } = hub([a]);
+    await until(() => one.computers()[0]?.status === 'live');
+    await expect(one.key(a.url, 'panel-1', 'enter')).rejects.toMatchObject({ code: 'ERR_GLASSES_UNCONFIRMED', next: 'Look at the terminal before you try again.' });
+    for (let step = 0; step < 30; step += 1) {
+      timers.advance(1_000);
+      await flush();
+    }
+    expect(presses).toBe(1);
+    one.stop();
+  });
+
   it('reads a terminal screen through a drop once the computer answers again', async () => {
     const a = host('https://studio.tail1.ts.net:8443');
     a.handlers.set('runpane:panels:screen', () => ({ text: '$ npm test\nok', state: { running: true } }));
@@ -498,20 +593,58 @@ describe('HostHub', () => {
     one.stop();
   });
 
-  it('reads the Panes again ten seconds after a failed read', async () => {
+  it('reads the Panes again with jittered backoff after a transient failed read', async () => {
     const a = host('https://studio.tail1.ts.net:8443');
     a.handlers.set('panels:list', ([paneId]) => ({ success: true, data: [{ id: `t-${String(paneId)}`, type: 'terminal', title: 'Terminal', state: { isActive: true, customState: { isInitialized: true } } }] }));
-    // An answer the glasses can't read fails the list read, while Notify and the stream stay up.
-    a.handlers.set('sessions:get-all-with-projects', () => ({ success: true, data: 'database is locked' }));
     const { hub: one, timers } = hub([a]);
     await until(() => one.computers()[0]?.status === 'live');
+    let fail = true;
+    const origFetch = a.fetch.bind(a);
+    a.fetch = async (reqUrl, init) => {
+      if (fail && reqUrl.endsWith('/invoke') && init?.body?.includes('sessions:get-all-with-projects')) {
+        return new Response(JSON.stringify({ ok: false, error: { message: 'busy' } }), { status: 503 });
+      }
+      return origFetch(reqUrl, init);
+    };
     a.handlers.set('sessions:get-all-with-projects', () => ({ success: true, data: [{ sessions: [{ id: 'p1', name: 'api' }] }] }));
-    timers.advance(9_999);
+    a.emit('session:created', {});
+    timers.advance(1_000);
     await flush();
+    // Advance past RemoteDaemonClient's 5 m read retry budget while keeping the SSE stream alive so loadLists catches the transient error.
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => timers.now());
+    try {
+      for (let i = 0; i < 62; i += 1) {
+        a.emit('daemon-noop', {});
+        timers.advance(5_000);
+        await flush();
+      }
+    } finally {
+      nowSpy.mockRestore();
+    }
     expect(one.computers()[0]?.entries).toEqual([]);
-    timers.advance(1);
-    await until(() => (one.computers()[0]?.entries.length ?? 0) > 0);
+    fail = false;
+    // Backed-off jittered retry recovers the list once the host answers again.
+    for (let i = 0; i < 15 && (one.computers()[0]?.entries.length ?? 0) === 0; i += 1) {
+      a.emit('daemon-noop', {});
+      timers.advance(5_000);
+      await flush();
+    }
     expect(one.computers()[0]?.entries.map((entry) => entry.name)).toEqual(['api']);
+    one.stop();
+  });
+
+  it('stops retrying list reads on permanent decode errors', async () => {
+    const a = host('https://studio.tail1.ts.net:8443');
+    let calls = 0;
+    a.handlers.set('sessions:get-all-with-projects', () => {
+      calls += 1;
+      return { success: true, data: 'unexpected-non-array' };
+    });
+    const { hub: one, timers } = hub([a]);
+    await until(() => one.computers()[0]?.status === 'live' && calls === 1);
+    timers.advance(120_000);
+    await flush();
+    expect(calls).toBe(1);
     one.stop();
   });
 
@@ -545,7 +678,8 @@ describe('HostHub', () => {
     timers.advance(20_000);
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(a.seen.length).toBe(sent);
-    timers.advance(10_000);
+    // ±20% jitter around 30 s fires by 36 s.
+    timers.advance(16_000);
     await until(() => a.seen.length > sent);
     a.refuse = null;
     one.retry(a.url);
@@ -643,5 +777,45 @@ describe('HostHub', () => {
     timers.advance(1_000);
     await until(() => one.computers()[0]?.status === 'live');
     one.stop();
+  });
+
+  it('passes an AbortSignal timeout in pairComputers and honors Retry-After headers on 429 lockout', async () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    const url = 'https://studio.tail1.ts.net:8443';
+    const code = encodeGlassesPairingCode({ v: 1, expiresAt: '2026-10-28T00:10:00Z', computers: [{ name: 'studio-mac', url, secret: 'pgs_studio' }] });
+    const outcome = await pairComputers(code, {
+      fetch: async (_input, init) => {
+        signals.push(init?.signal ?? undefined);
+        const abortErr = new Error('The operation was aborted');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      },
+      runtimeId: 'runtime-1',
+      clientLabel: 'Pane glasses',
+      origin: 'https://even.example',
+    });
+    expect(signals).toHaveLength(1);
+    expect(signals[0]).toBeInstanceOf(AbortSignal);
+    expect(outcome.failed[0]?.code).toBe('ERR_GLASSES_NO_ANSWER');
+
+    // Verify Retry-After header takes precedence over text fallback.
+    const a = host('https://retry-after.tail1.ts.net:8443');
+    const origFetch = a.fetch.bind(a);
+    a.fetch = async (reqUrl, init) => {
+      if (reqUrl.endsWith('/health')) {
+        return new Response(
+          JSON.stringify({ ok: false, error: { code: 'ERR_GLASSES_LOCKED_OUT', message: 'Locked out for 30 s.' } }),
+          { status: 429, headers: { 'content-type': 'application/json', 'retry-after': '90' } },
+        );
+      }
+      return origFetch(reqUrl, init);
+    };
+    const { hub: one, timers } = hub([a]);
+    await until(() => one.computers()[0]?.refusal?.code === 'ERR_GLASSES_LOCKED_OUT');
+    expect(one.computers()[0]?.refusal?.retryAt).toBe(timers.now() + 90_000);
+    // Calling stop() cancels the zero-delay disconnect timer cleanly without throwing.
+    one.stop();
+    timers.advance(0);
+    await flush();
   });
 });

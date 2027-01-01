@@ -1,12 +1,15 @@
-# Answer an agent's permission request from the list. Before running, queue a
+# Answer an agent's permission request from Approvals. Before running, queue a
 # request on the dev host: `node scripts/request-permission.mjs <pane-dir> <pane-id>`
 # (see native/README.md).
 appId: com.dcouple.pane.mobile
 name: Approve a permission request
 ---
 - runFlow: subflows/signed-in.yaml
+- tapOn:
+    id: home-approvals
 - extendedWaitUntil:
-    visible: "NEEDS APPROVAL"
+    visible:
+      id: "permission-row-.*"
     timeout: 20000
 - tapOn:
     id: "permission-row-.*"
@@ -19,5 +22,6 @@ name: Approve a permission request
 - tapOn:
     id: permission-allow
 - extendedWaitUntil:
-    notVisible: "NEEDS APPROVAL"
+    notVisible:
+      id: "permission-row-.*"
     timeout: 15000

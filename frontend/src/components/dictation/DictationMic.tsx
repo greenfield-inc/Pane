@@ -16,6 +16,7 @@ import { requestOpenSettings } from '../../utils/openSettings';
 import { Dropdown, type DropdownItem } from '../ui/Dropdown';
 import { Kbd } from '../ui/Kbd';
 import { Toggle } from '../ui/Toggle';
+import { ComposerTooltip } from '../agentChat/ComposerTooltip';
 
 export interface PanelDictation {
   /** False where no dictation layer runs (the web client): draw nothing. */
@@ -110,7 +111,7 @@ function DictationTimer({ startedAt, running = true, className }: { startedAt: n
  * The mic's options, opened by a right-click or a long press on `children`:
  * Live or Recorded, "Send when I stop", and the way to the voice keys.
  */
-function DictationOptions({ children, className, position, sendsOnStop = true }: { children: ReactElement; className?: string; position: 'top-left' | 'bottom-right'; sendsOnStop?: boolean }) {
+function DictationOptions({ children, composer, sendsOnStop = true }: { children: ReactElement; composer?: boolean; sendsOnStop?: boolean }) {
   const host = useDictationStore(state => state.host);
   const mode = useDictationStore(state => state.mode);
   const sendOnStop = useDictationStore(state => state.sendOnStop);
@@ -131,7 +132,8 @@ function DictationOptions({ children, className, position, sendsOnStop = true }:
       onClick: () => requestOpenSettings({ category: 'integrations' }),
     },
   ];
-  return <Dropdown contextMenu className={className} position={position} width="lg" menuLabel="Dictation options" header="Dictation"
+  return <Dropdown contextMenu className={composer ? 'chat-anchor-dictation' : undefined} menuClassName={composer ? 'composer-menu' : undefined}
+    position={composer ? 'top-left' : 'bottom-right'} width="lg" menuLabel="Dictation options" header="Dictation"
     items={items} selectedId={rows.find(row => row.selected)?.mode} selectedMark="check" trigger={children}
     footer={sendsOnStop && <label className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2 text-sm text-text-secondary">
       <span className="min-w-0">
@@ -159,17 +161,22 @@ export function ChatDictationMic({ dictation, onSetupHidden }: { dictation: Pane
   if (!dictation.ready || (setupHidden && dictation.phase === 'idle')) return null;
   const { mic } = dictation;
   if (mic.look === 'setup' && dictationTransport().opensSettings) {
-    return <span className="chat-dictation-setup"><DictationOptions className="chat-anchor-dictation" position="top-left">
-      <button type="button" className="chat-dictation-setup-open" data-testid="chat-mic" aria-label={mic.label} disabled={mic.dimmed} title="Dictation needs a Deepgram or fal key. Add one in Settings › Integrations."
-        onMouseDown={keepFocus} onClick={() => requestOpenSettings({ category: 'integrations' })}>
-        <span className="chat-dictation-glyph"><Mic className="chat-chip-icon" aria-hidden /><i className="chat-dictation-dot" aria-hidden /></span>
-        <span className="chat-chip-label">{mic.label}</span>
-      </button>
-    </DictationOptions>
-      <button type="button" className="chat-dictation-setup-hide" aria-label="Hide Set up dictation" title="Hide on this device. The mic comes back once you add a voice key in Settings › Integrations."
-        onMouseDown={keepFocus} onClick={event => { hideDictationSetup(); if (event.detail === 0) onSetupHidden(); }}>
-        <X aria-hidden />
-      </button>
+    return <span className="chat-dictation-setup">
+      <DictationOptions composer>
+        <ComposerTooltip content="Dictation needs a Deepgram or fal key. Add one in Settings › Integrations.">
+          <button type="button" className="chat-dictation-setup-open" data-testid="chat-mic" aria-label={mic.label} disabled={mic.dimmed}
+            onMouseDown={keepFocus} onClick={() => requestOpenSettings({ category: 'integrations' })}>
+            <span className="chat-dictation-glyph"><Mic className="chat-chip-icon" aria-hidden /><i className="chat-dictation-dot" aria-hidden /></span>
+            <span className="chat-chip-label">{mic.label}</span>
+          </button>
+        </ComposerTooltip>
+      </DictationOptions>
+      <ComposerTooltip content="Hide on this device. The mic comes back once you add a voice key in Settings › Integrations.">
+        <button type="button" className="chat-dictation-setup-hide" aria-label="Hide Set up dictation"
+          onMouseDown={keepFocus} onClick={event => { hideDictationSetup(); if (event.detail === 0) onSetupHidden(); }}>
+          <X aria-hidden />
+        </button>
+      </ComposerTooltip>
     </span>;
   }
   return <DictationControls dictation={dictation} />;
@@ -187,23 +194,29 @@ export function DictationControls({ dictation, sendsOnStop = true }: { dictation
   const finish = stopSends ? 'Stop and send' : 'Put the words in the box';
   if (phase !== 'idle') {
     return <>
-      <button type="button" className="chat-icon" data-testid="dictation-cancel" aria-label="Throw the words away" title="Throw the words away" onMouseDown={keepFocus} onClick={dictation.cancel}>
-        <X className="h-4 w-4" aria-hidden />
-      </button>
-      {phase === 'listening'
-        ? <button type="button" className="chat-icon" data-testid="dictation-finish" aria-label={finish} title={withShortcut(finish, shortcut)} onMouseDown={keepFocus} onClick={dictation.toggle}>
-          <Check className="h-4 w-4" aria-hidden />
+      <ComposerTooltip content="Throw the words away">
+        <button type="button" className="chat-icon" data-testid="dictation-cancel" aria-label="Throw the words away" onMouseDown={keepFocus} onClick={dictation.cancel}>
+          <X className="h-4 w-4" aria-hidden />
         </button>
+      </ComposerTooltip>
+      {phase === 'listening'
+        ? <ComposerTooltip content={withShortcut(finish, shortcut)}>
+          <button type="button" className="chat-icon" data-testid="dictation-finish" aria-label={finish} onMouseDown={keepFocus} onClick={dictation.toggle}>
+            <Check className="h-4 w-4" aria-hidden />
+          </button>
+        </ComposerTooltip>
         : <span role="status" aria-label={mic.label} title={mic.label} className="chat-icon"><i className="chat-dictation-spinner" aria-hidden /></span>}
     </>;
   }
-  const button = <button type="button" className="chat-icon chat-dictation-mic" data-testid="dictation-mic" data-look={mic.look} aria-label={mic.label} title={withShortcut(mic.label, shortcut)} disabled={mic.dimmed}
-    onMouseDown={keepFocus} onClick={dictation.toggle}>
-    <span className="chat-dictation-glyph"><Mic className="h-4 w-4" aria-hidden />{mic.look === 'setup' && <i className="chat-dictation-dot" aria-hidden />}</span>
-  </button>;
+  const button = <ComposerTooltip content={withShortcut(mic.label, shortcut)}>
+    <button type="button" className="chat-icon chat-dictation-mic" data-testid="dictation-mic" data-look={mic.look} aria-label={mic.label} disabled={mic.dimmed}
+      onMouseDown={keepFocus} onClick={dictation.toggle}>
+      <span className="chat-dictation-glyph"><Mic className="h-4 w-4" aria-hidden />{mic.look === 'setup' && <i className="chat-dictation-dot" aria-hidden />}</span>
+    </button>
+  </ComposerTooltip>;
   // The options open a menu and Settings, which a pop-up card's small window has no room or way for.
   return dictationTransport().opensSettings
-    ? <DictationOptions className="chat-anchor-dictation" position="top-left" sendsOnStop={sendsOnStop}>{button}</DictationOptions>
+    ? <DictationOptions composer sendsOnStop={sendsOnStop}>{button}</DictationOptions>
     : button;
 }
 
@@ -294,7 +307,7 @@ export function TerminalDictationMic({ dictation, onPressed }: { dictation: Pane
       <DictationTimer startedAt={dictation.startedAt} className="mr-1 text-[11px] font-semibold tabular-nums text-status-error" />
     </>;
   }
-  return <DictationOptions position="bottom-right">
+  return <DictationOptions>
     <button type="button" className={`needs-full-access ${TOOLBAR_BUTTON}`} data-testid="terminal-mic" data-look={mic.look} aria-label={mic.label} title={mic.look === 'setup' ? mic.label : withShortcut(mic.label, shortcut)} disabled={mic.dimmed}
       onMouseDown={keepFocus} onClick={press}>
       <span className={TOOLBAR_CHIP}><Mic className="h-3 w-3" aria-hidden /></span>

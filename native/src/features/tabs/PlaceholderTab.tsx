@@ -1,4 +1,4 @@
-import type { ToolPanel, ToolPanelType } from '@shared/types/panels';
+import type { ToolPanel } from '@shared/types/panels';
 import { StyleSheet, View } from 'react-native';
 
 import { useDaemon } from '@/daemon';
@@ -8,13 +8,7 @@ import { Icon, Text } from '@/ui';
 import { MachineMark } from '../machines/MachineMark';
 import { useMachines } from '../machines/useMachines';
 import { TAB_TYPES } from '../terminal/PanelTabs';
-
-/** What each tab the phone doesn't draw holds, said where the person looks for it. */
-const ABOUT: Partial<Record<ToolPanelType, { title: string; message: string }>> = {
-  notes: { title: 'Notes', message: 'Notes are written and drawn on the computer.' },
-  dashboard: { title: 'Dashboard', message: 'The dashboard’s charts and lists show on the computer.' },
-  'setup-tasks': { title: 'Setup tasks', message: 'Setup tasks run once, on the computer.' },
-};
+import { phoneTab } from '../terminal/panels';
 
 /** A tab whose content stays on the computer: what it is, and where it opens. */
 export function PlaceholderTab({ panel }: { panel: ToolPanel }) {
@@ -22,7 +16,8 @@ export function PlaceholderTab({ panel }: { panel: ToolPanel }) {
   const { colors } = theme;
   const { profile } = useDaemon();
   const current = useMachines().find(machine => machine.current);
-  const about = ABOUT[panel.type] ?? { title: panel.title, message: 'This tab shows on the computer.' };
+  const about = phoneTab(panel);
+  if (about.view !== 'placeholder') return null;
   const type = TAB_TYPES[panel.type];
   return (
     <View testID="tab-placeholder" style={[styles.fill, { backgroundColor: colors.background }]}>
@@ -31,7 +26,7 @@ export function PlaceholderTab({ panel }: { panel: ToolPanel }) {
           <Icon ios={type.ios} android={type.android} size={26} color={colors.textSecondary} />
         </View>
         <Text variant="headline" style={styles.center}>{about.title}</Text>
-        <Text variant="subhead" tone="secondary" style={styles.center}>{about.message}</Text>
+        <Text variant="subhead" tone="secondary" style={styles.center}>{about.reason}</Text>
         <View style={[styles.pill, { borderRadius: theme.radius.pill, backgroundColor: colors.background }]}>
           <View style={styles.mark}>{current ? <MachineMark os={current.os} slot={current.slot} state={current.state} /> : null}</View>
           <Text variant="subhead" tone="secondary" numberOfLines={1}>Opens on {profile.label}</Text>

@@ -349,7 +349,14 @@ test('panel hide and show at an unchanged size shows the hot activation without 
   await expect(secondary).toBeVisible();
   await expect(secondary.getByTestId('terminal-activation-mask')).toHaveCount(0);
   await resetMaskAppearances(page);
+  const sizes = async () => (await mockEvaluate(page, mock => mock.getInvokeCalls('terminal:resize')))
+    .filter(call => call.args[0] === primaryPanel.id);
+  await pauseClock(page);
+  const prior = (await sizes()).length;
   await page.getByRole('tab', { name: primaryPanel.title, exact: true }).click();
+  await advanceActivation(page);
+  // A showing still claims the size. With the same grid, that one report suffices.
+  expect((await sizes()).slice(prior).map(call => call.args[3])).toEqual([expect.objectContaining({ claim: true, force: false })]);
   await expect.poll(() => lifecycleLogs(page).then((logs) => logs.some((line) => (
     line.includes(`Activation depth for panel ${primaryPanel.id}: hot`)
   )))).toBe(true);
@@ -491,6 +498,11 @@ test('a resize while visible does not mask the next hot activation', async ({ pa
 });
 
 test('session remount retains full recovery', async ({ page }) => {
+  // Let the DOM renderer paint before WebGL arrives. Their cell widths can differ.
+  await page.route('**/*addon-webgl*.js*', async route => {
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await route.continue();
+  });
   const { panel } = await bootFixture(page);
   await page.getByRole('button', { name: otherSession.name, exact: true }).click();
   const other = page.getByRole('tabpanel', { name: otherPanel.title });
@@ -502,6 +514,131 @@ test('session remount retains full recovery', async ({ page }) => {
     logs.filter((line) => line.includes(`Activation depth for panel ${primaryPanel.id}: full`)).length
   ))).toBeGreaterThan(1);
   expect(await maskAppearances(page, panel)).not.toEqual([]);
+  await expect(panel.getByTestId('terminal-activation-mask')).toHaveCount(0);
+  // Even a brief resize to the DOM renderer's grid can cost Git Bash the first key after a switch.
+  const reports = (await mockEvaluate(page, mock => mock.getInvokeCalls('terminal:resize')))
+    .filter(call => call.args[0] === primaryPanel.id);
+  const columns = await xtermEvaluate(panel, terminal => terminal.cols);
+  expect(new Set(reports.map(call => call.args[1]))).toEqual(new Set([columns]));
+});
+
+for (const timing of ['at mount', 'while fonts load']) {
+  test(`a terminal that is narrow ${timing} restores its history on the first usable resize`, async ({ page }) => {
+    const { panel } = await bootFixture(page);
+    await page.getByRole('button', { name: otherSession.name, exact: true }).click();
+    await expect(panel).toHaveCount(0);
+    await pauseClock(page);
+    const mount = async () => {
+      await page.getByRole('button', { name: session.name, exact: true }).click();
+      await expect(panel.locator('.xterm-screen')).toBeAttached();
+      await advanceActivation(page);
+    };
+    if (timing === 'while fonts load') {
+      await page.evaluate(() => {
+        const ready = new Promise<void>(resolve => { window.__resumeTerminalRequest = resolve; });
+        Object.defineProperty(document.fonts, 'ready', { value: ready, configurable: true });
+      });
+      await mount();
+    }
+    const narrow = await page.addStyleTag({ content: '[data-terminal-panel-id="blur-primary"] { width: 64px !important; }' });
+    if (timing === 'at mount') await mount();
+    else {
+      await page.evaluate(() => { window.__resumeTerminalRequest?.(); });
+      await advanceActivation(page);
+    }
+    const mask = panel.getByTestId('terminal-activation-mask');
+    await expect(mask).toBeVisible();
+    await narrow.evaluate(style => style.remove());
+    await advanceActivation(page);
+    await expect(mask).toHaveCount(0);
+    expect((await readSnapshot(panel)).lines).toContain('primary-79');
+  });
+}
+
+test('an unchanged remount snapshot keeps text selected during the delayed read', async ({ page }) => {
+  const { panel } = await bootFixture(page);
+  await page.getByRole('button', { name: otherSession.name, exact: true }).click();
+  await expect(page.getByRole('tabpanel', { name: otherPanel.title }).locator('.xterm-screen')).toBeVisible();
+  await pauseClock(page);
+  await page.evaluate(panelId => {
+    const invoke = window.electronAPI.invoke;
+    let reads = 0;
+    window.electronAPI.invoke = async (channel, ...args) => {
+      if (channel === 'terminal:getState' && args[0] === panelId && ++reads === 2) {
+        await new Promise<void>(resolve => { window.__resumeTerminalRequest = resolve; });
+      }
+      return invoke(channel, ...args);
+    };
+  }, primaryPanel.id);
+  await page.getByRole('button', { name: session.name, exact: true }).click();
+  await expect(panel.locator('.xterm-screen')).toBeAttached();
+  await advanceActivation(page);
+  expect(await page.evaluate(() => window.__resumeTerminalRequest !== undefined)).toBe(true);
+  await xtermEvaluate(panel, terminal => terminal.select(0, 79, 10));
+  expect((await readSnapshot(panel)).selection).toBe('primary-79');
+  await page.evaluate(() => { window.__resumeTerminalRequest?.(); });
+  await advanceActivation(page);
+  expect((await readSnapshot(panel)).selection).toBe('primary-79');
+});
+
+test('a terminal left scrolled up comes back to the same lines from another Pane', async ({ page }) => {
+  const { panel } = await bootFixture(page);
+  await xtermEvaluate(panel, terminal => { terminal.scrollLines(-Math.min(20, terminal.buffer.active.baseY)); });
+  const before = await readSnapshot(panel);
+  expect(before.viewportY).toBeLessThan(before.baseY);
+  await page.getByRole('button', { name: otherSession.name, exact: true }).click();
+  const other = page.getByRole('tabpanel', { name: otherPanel.title });
+  await expect(other.getByTestId('terminal-activation-mask')).toHaveCount(0);
+  await page.getByRole('button', { name: session.name, exact: true }).click();
+  await expect(panel.locator('.xterm-screen')).toBeVisible();
+  await expect(panel.getByTestId('terminal-activation-mask')).toHaveCount(0);
+  await expect.poll(async () => (await readSnapshot(panel)).viewportY).toBe(before.viewportY);
+  // It stays there, and the pill back to the end shows.
+  await page.waitForTimeout(600);
+  expect((await readSnapshot(panel)).viewportY).toBe(before.viewportY);
+  await expect(panel.getByTitle('Jump to bottom')).toBeVisible();
+});
+
+test('a terminal that prints as you come back stays on the same lines', async ({ page }) => {
+  const { panel } = await bootFixture(page);
+  await xtermEvaluate(panel, terminal => { terminal.scrollLines(-Math.min(20, terminal.buffer.active.baseY)); });
+  const before = await readSnapshot(panel);
+  const topRow = before.lines[before.viewportY];
+  await page.getByRole('button', { name: otherSession.name, exact: true }).click();
+  await expect(page.getByRole('tabpanel', { name: otherPanel.title }).getByTestId('terminal-activation-mask')).toHaveCount(0);
+  // Coming back replays the terminal more than once; eight more lines came in each time.
+  await pauseClock(page);
+  await page.evaluate(panelId => {
+    const invoke = window.electronAPI.invoke;
+    let printed = '';
+    window.electronAPI.invoke = async (channel, ...args) => {
+      const answer = await invoke(channel, ...args);
+      if (channel !== 'terminal:getState' || args[0] !== panelId) return answer;
+      if (printed && !window.__resumeTerminalRequest) {
+        await new Promise<void>(resolve => { window.__resumeTerminalRequest = resolve; });
+      }
+      printed += Array.from({ length: 8 }, (_, line) => `printed-${printed.length}-${line}\r\n`).join('');
+      return { ...answer, scrollbackBuffer: answer.scrollbackBuffer + printed };
+    };
+  }, primaryPanel.id);
+  await page.getByRole('button', { name: session.name, exact: true }).click();
+  await expect(panel.locator('.xterm-screen')).toBeAttached();
+  await advanceActivation(page);
+  expect(await page.evaluate(() => window.__resumeTerminalRequest !== undefined)).toBe(true);
+  await expect(panel.getByTestId('terminal-activation-mask')).toBeVisible();
+  // Refocusing a live terminal repaints it. The pending replay still owns the mask.
+  await blurFor(page, 1_000);
+  await refocus(page);
+  await expect(panel.getByTestId('terminal-activation-mask')).toBeVisible();
+  await page.evaluate(() => { window.__resumeTerminalRequest?.(); });
+  await advanceActivation(page);
+  await expect(panel.getByTestId('terminal-activation-mask')).toHaveCount(0);
+  await expect.poll(async () => (await readSnapshot(panel)).lines.filter(line => line.startsWith('printed-')).length).toBeGreaterThanOrEqual(16);
+  await expect.poll(async () => { const now = await readSnapshot(panel); return now.lines[now.viewportY]; }).toBe(topRow);
+  // It stays there.
+  await page.clock.runFor(600);
+  const after = await readSnapshot(panel);
+  expect(after.lines[after.viewportY]).toBe(topRow);
 });
 
 for (const alternateScreen of [false, true]) {

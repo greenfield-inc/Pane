@@ -13,7 +13,7 @@ export function NothingOpen() {
         testID="nothing-open"
         icon={<View style={styles.logo}><PaneLogo size={36} /></View>}
         title="Nothing open"
-        message="Tap a Pane or a question on the left, or + for something new."
+        message="Tap a Session on the left, or start a new one."
       />
     </View>
   );

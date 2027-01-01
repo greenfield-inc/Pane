@@ -66,7 +66,8 @@ const TODOS_SCHEMA_SQL = [
     added_by_tab TEXT,
     source TEXT NOT NULL CHECK (source IN ('attached', 'pr', 'approval', 'opened')),
     added_at INTEGER NOT NULL,
-    removed_at INTEGER
+    removed_at INTEGER,
+    elsewhere INTEGER
   )`,
   'CREATE INDEX IF NOT EXISTS idx_todo_attachments_todo ON todo_attachments(todo_id, removed_at)',
   `CREATE TABLE IF NOT EXISTS todo_activity (
@@ -109,6 +110,8 @@ export function ensureTodosSchema(db: Database.Database): void {
   // Round 7: the row a reply answers. Databases from earlier to-dos builds lack it; an older build ignores it.
   if (!columnsOf(db, 'todo_activity').includes('reply_to')) db.prepare('ALTER TABLE todo_activity ADD COLUMN reply_to INTEGER').run();
   db.prepare('CREATE INDEX IF NOT EXISTS idx_todo_activity_reply ON todo_activity(todo_id, reply_to)').run();
+  // Set on a file another machine holds, whose name alone can't say so: a machine's name drifts.
+  if (!columnsOf(db, 'todo_attachments').includes('elsewhere')) db.prepare('ALTER TABLE todo_attachments ADD COLUMN elsewhere INTEGER').run();
   // Round 9: the snooze columns, and the index each wake check reads the due ones by.
   const todoColumns = columnsOf(db, 'todos');
   for (const [column, type] of SNOOZE_COLUMNS) if (!todoColumns.includes(column)) db.prepare(`ALTER TABLE todos ADD COLUMN ${column} ${type}`).run();

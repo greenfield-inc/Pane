@@ -164,7 +164,10 @@ async function openSettings(page: Page, options: Parameters<typeof installElectr
   await expect(page.locator('[data-testid="sidebar"]').first()).toBeVisible({ timeout: 10_000 });
 
   const collapse = page.getByRole('button', { name: 'Collapse sidebar' });
-  if (await collapse.isVisible().catch(() => false)) await collapse.click();
+  if (await collapse.isVisible().catch(() => false)) {
+    await collapse.click();
+    await expect(page.getByRole('button', { name: 'Expand sidebar', exact: true })).toBeVisible();
+  }
 
   const settingsButton = page.getByRole('button', { name: 'Settings' }).first();
   await expect(settingsButton).toBeVisible();
@@ -173,8 +176,7 @@ async function openSettings(page: Page, options: Parameters<typeof installElectr
 }
 
 // Usage & Limits is a regular Settings category: the full usage dashboard,
-// including the provider limits Codex writes into its transcripts. Autopilot is
-// off here, so its category stays hidden.
+// including the provider limits Codex writes into its transcripts.
 const SETTINGS_CATEGORY_COUNT = 20;
 
 async function capture(page: Page, testInfo: TestInfo, filename: string): Promise<void> {

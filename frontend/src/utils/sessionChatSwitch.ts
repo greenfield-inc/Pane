@@ -1,9 +1,9 @@
 import type { SessionChatSwitchItem, SessionChatSwitchOutcome, SessionChatSwitchPreview, SessionChatSwitchResult, SessionChatSwitchSkip } from '../../../shared/types/chatTab';
-import type { MachineCommand } from '../../../shared/types/machineConnections';
 import { useConfigStore } from '../stores/configStore';
 import { useErrorStore } from '../stores/errorStore';
 import { ipcErrorMessage } from './ipcErrorMessage';
-import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
+import { answerFromMachine } from './machineRowActions';
+import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 
 /** Where a Session lives: the host this window shows, or a machine on All machines. */
 export type SessionSwitchWhere = { kind: 'here' } | { kind: 'machine'; machineId: string };
@@ -30,26 +30,16 @@ const resultSchema = boundary.object({
   items: boundary.array(boundary.object({ ...itemFields, result: boundary.enumeration('switched', 'skipped', 'failed'), note: boundary.optional(boundary.string) })),
 });
 
-/** A machine command's answer; a host that refused says `{ success: false }`. */
-const refusedSchema = boundary.object({ success: boundary.literal(false), error: boundary.optional(boundary.string) });
-
-async function onMachine<Value>(machineId: string, command: MachineCommand, schema: BoundarySchema<Value>): Promise<Value> {
-  const { data } = await window.electronAPI.machines.run(machineId, command);
-  const refused = decodeOptionalBoundary(data, refusedSchema);
-  if (refused) throw new Error(refused.error ?? 'The machine refused it and did not say why.');
-  return decodeBoundary(data, schema);
-}
-
 export async function previewSessionChatSwitch(where: SessionSwitchWhere, sessionId: string): Promise<SessionChatSwitchPreview> {
   return where.kind === 'here'
     ? decodeBoundary(await window.electronAPI.chatTab.previewSessionSwitch(sessionId), previewSchema)
-    : onMachine(where.machineId, { type: 'preview-switch-to-chat', sessionId }, previewSchema);
+    : answerFromMachine(where.machineId, { type: 'preview-switch-to-chat', sessionId }, previewSchema);
 }
 
 export async function runSessionChatSwitch(where: SessionSwitchWhere, sessionId: string, panelIds: string[]): Promise<SessionChatSwitchResult> {
   return where.kind === 'here'
     ? decodeBoundary(await window.electronAPI.chatTab.switchSession(sessionId, panelIds), resultSchema)
-    : onMachine(where.machineId, { type: 'switch-to-chat', sessionId, panelIds }, resultSchema);
+    : answerFromMachine(where.machineId, { type: 'switch-to-chat', sessionId, panelIds }, resultSchema);
 }
 
 export function switchable(items: readonly SessionChatSwitchItem[]): SessionChatSwitchItem[] {

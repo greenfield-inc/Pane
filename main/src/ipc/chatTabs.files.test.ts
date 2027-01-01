@@ -31,6 +31,8 @@ let worktree: string;
 let registry: PaneCommandRegistry;
 interface ShownTab { sessionId: string; state: Partial<ChatPanelState> }
 let tab: ShownTab;
+let project: Project;
+let managed: string[];
 
 beforeEach(async () => {
   base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pane-chat-files-')));
@@ -44,11 +46,16 @@ beforeEach(async () => {
     id: 'chat-1', sessionId: tab.sessionId, type: 'chat',
     state: { isActive: true, customState: { agent: 'claude', launch: { kind: 'agent' }, status: 'idle', cwd: worktree, ...tab.state } },
   }));
+  project = partial<Project>({ path: worktree });
+  managed = [];
   registry = new PaneCommandRegistry();
   registerChatTabHandlers(partial<IpcMain>({ handle: vi.fn() }), partial<AppServices>({
+    databaseService: partial<AppServices['databaseService']>({
+      managedWorktreePaths: () => managed.map(folder => ({ folder, distro: '' })),
+    }),
     sessionManager: partial<SessionManager>({
       getSession: id => partial<Session>({ id, worktreePath: worktree }),
-      getProjectContext: id => id === 'pane-1' ? { project: partial<Project>({ path: worktree }), pathResolver: new PathResolver({ path: worktree }), commandRunner: new CommandRunner({ path: worktree }) } : null,
+      getProjectContext: id => id === 'pane-1' ? { project, pathResolver: new PathResolver({ path: worktree }), commandRunner: new CommandRunner({ path: worktree }) } : null,
     }),
     gitDiffManager: partial<GitDiffManager>({
       getDiffManifest: async () => partial<DiffManifest>({ files: [
@@ -78,6 +85,26 @@ describe('chat-tab:files', () => {
     expect(await files('')).toEqual(['b.ts (changed)', 'a.ts']);
   });
 
+  it('distinguishes the same filename in an extra folder, skips missing roots and excludes links out', async () => {
+    const extra = path.join(base, 'shared library');
+    await fs.mkdir(extra);
+    await fs.writeFile(path.join(extra, 'README.md'), '');
+    if (process.platform !== 'win32') await fs.symlink(path.join(base, 'other/private.txt'), path.join(extra, 'leak.txt'));
+    project.extra_directories = [{ path: extra, editable: false }, { path: path.join(base, 'gone'), editable: true }];
+    expect(await files('README')).toEqual(['README.md', extra.split(path.sep).join('/') + '/README.md']);
+    expect(await files('leak')).toEqual([]);
+    expect(await files('../other')).toEqual([]);
+  });
+
+  it('stops searching a linked folder when its target becomes a managed worktree', async () => {
+    const link = path.join(base, 'shared');
+    await fs.symlink(path.join(base, 'other'), link, 'junction');
+    project.extra_directories = [{ path: link, editable: false }];
+    expect(await files('private')).toEqual([link.split(path.sep).join('/') + '/private.txt']);
+    managed.push(path.join(base, 'other'));
+    expect(await files('private')).toEqual([]);
+  });
+
   it('lists nothing for a folder outside the Pane, also through a link', async () => {
     tab.state.cwd = path.join(base, 'other');
     expect(await files('')).toEqual([]);
@@ -98,10 +125,8 @@ describe('chat-tab:files', () => {
     expect(await files('state')).toEqual([]);
   });
 
-  it('refuses Autopilot\'s tab and lists nothing for a Pane with no project', async () => {
+  it('lists nothing for a Pane with no project', async () => {
     tab.sessionId = 'unknown';
     expect(await files('')).toEqual([]);
-    tab.state.autopilotRunId = 'run-1';
-    await expect(registry.invoke('chat-tab:files', ['chat-1', ''])).rejects.toThrow('Autopilot\'s chat does not list files.');
   });
 });

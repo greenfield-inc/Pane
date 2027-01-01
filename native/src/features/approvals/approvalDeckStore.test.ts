@@ -10,6 +10,20 @@ describe('approval deck store', () => {
     vi.useRealTimers();
   });
 
+  it('holds a step React has not been told of yet, without re-rendering, until it is shown (F-1)', () => {
+    const store = createApprovalDeckStore(() => undefined);
+    let renders = 0;
+    store.subscribe(() => { renders += 1; });
+    // The swipe to B has played; ApprovalDeck tells React 150 ms later.
+    store.pend('b');
+    // A snapshot that answers B lands in between: the screen still finds B as the deck's target.
+    expect(store.getPending()).toBe('b');
+    expect(renders).toBe(0);
+    store.show('b');
+    expect(store.getPending()).toBeNull();
+    expect(store.getShown()).toBe('b');
+  });
+
   it('shows a stepped-to approval at once and moves the route once stepping has paused', () => {
     const settled: string[] = [];
     const store = createApprovalDeckStore(id => settled.push(id));

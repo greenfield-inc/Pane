@@ -39,7 +39,7 @@ describe('orchestration-sessions:runtimes', () => {
 
     const result = await registry.invokeRemote('orchestration-sessions:runtimes', []);
 
-    expect(result).toEqual({ success: true, data: expect.objectContaining({ promptAtLaunch: false, chatTabs: true }) });
+    expect(result).toEqual({ success: true, data: expect.objectContaining({ promptAtLaunch: false, chatTabs: true, chatChoices: {} }) });
     posix.mockRestore();
   });
 });
@@ -229,11 +229,12 @@ describe('orchestration-sessions:switch-profile and reload-profile', () => {
   }
   const request = { ref: 'greenfield/reviewer', agent: 'codex', expect: { agent: 'claude', ref: 'pane/claude', effect: 'new-conversation' } };
 
-  it('refuses a remote caller and changes nothing', async () => {
+  // Each kind of remote caller, through the real transport: daemon/profileChangeCallers.test.ts.
+  it('refuses a remote caller the transport did not prove is the owner\'s, and changes nothing', async () => {
     const switchProfile = vi.fn(async () => ({}));
     const reloadProfile = vi.fn(async () => ({}));
     const registry = registerWith({ switchProfile, reloadProfile });
-    expect(await registry.invokeRemote('orchestration-sessions:switch-profile', [{ sessionId: 's' }, request])).toMatchObject({ success: false, error: expect.stringContaining('only from Pane on the computer it runs on. The Session was not switched.') });
+    expect(await registry.invokeRemote('orchestration-sessions:switch-profile', [{ sessionId: 's' }, request])).toMatchObject({ success: false, error: expect.stringContaining('only from Pane on the computer it runs on, or on another computer its owner marked as theirs. The Session was not switched.') });
     expect(await registry.invokeRemote('orchestration-sessions:reload-profile', [{ sessionId: 's' }])).toMatchObject({ success: false, error: expect.stringContaining('Nothing was reloaded.') });
     expect(switchProfile).not.toHaveBeenCalled();
     expect(reloadProfile).not.toHaveBeenCalled();

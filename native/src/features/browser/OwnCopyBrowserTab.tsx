@@ -1,55 +1,65 @@
 import type { BrowserPanelState, ToolPanel } from '@shared/types/panels';
-import { isRelayProfile, RemoteUnconfirmedResultError } from '@shared/remoteClient';
 import { RELAY_CLIENT_COMMANDS } from '@shared/types/relay';
-import { relayPreview } from '@shared/utils/phonePage';
 import { normalizeUrl } from '@shared/utils/browserUrl';
 import { useQueryClient } from '@tanstack/react-query';
 import * as Linking from 'expo-linking';
 import { useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
-import { WebView } from 'react-native-webview';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 
-import { useDaemon, useDaemonQueryKey, useInvokeMutation, useInvokeQuery } from '@/daemon';
+import { invokeChannel, useDaemon, useDaemonQueryKey, useInvokeMutation, useInvokeQuery } from '@/daemon';
 import { useTheme } from '@/theme';
-import { Button, ErrorState, Icon, Skeleton, SkeletonSwap, Text } from '@/ui';
+import { Button, ErrorState, Icon, Skeleton, SkeletonSwap, Text, toastFailure } from '@/ui';
+import { WebView } from '@/ui/WebView';
 
-import { isDemoProfile } from '../demo/demoHost';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
-import { AddressAsker, type AddressFailure } from './addressAsker';
-import { browserPage, htmlFromBase64, relayBrowserPage, reloadFile, splitAddress, type BrowserPage } from './browserPage';
+import { BrowserBar, type AgentAction } from './BrowserBar';
+import { copyStatus, driverAction } from './browserStream';
+import { browserChannels } from './useBrowserStream';
+import { GoogleSignInLine } from './GoogleSignInLine';
+import { handOffSrc, htmlFromBase64, onTailnet, openingSrc, reloadFile, splitAddress, type BrowserPage, type PageLeft } from './browserPage';
 import { StateScreen } from '../tabs/StateScreen';
-import { usePorts } from './usePorts';
+import { usePageFull } from './pageFull';
+import { useHostPage } from './useHostPage';
 
 const TAILSCALE_APP_URL = 'tailscale://';
 const TAILSCALE_DOWNLOAD_URL = Platform.OS === 'android' ? 'https://tailscale.com/download/android' : 'https://tailscale.com/download/ios';
 
+// Switching tabs, or an agent's live view, takes the page view away; this keeps the page each tab was on until the app closes.
+const pagesLeft = new Map<string, PageLeft>();
+
 /**
  * This phone's own copy of a page tab, shown unless an agent is acting on the page (or the host
- * is on an older Pane, which streams nothing): the address row (back, forward, address, reload,
- * Safari, and View live on a page an agent used) over the live page. Pages on the computer
+ * is on an older Pane, which streams nothing), over its one bar (`BrowserBar`). Pages on the computer
  * load through the phone addresses it creates over Tailscale; HTML files fall back to reading the
  * file through the computer. Each case that can't load has its own screen.
  */
-export function OwnCopyBrowserTab({ panel, onViewLive }: { panel: ToolPanel; onViewLive?: () => void }) {
+export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; onWatchLive?: () => void }) {
   const theme = useTheme();
   const { colors } = theme;
-  const { profile } = useDaemon();
+  const { client, profile } = useDaemon();
   const { presence, retry } = useConnectionPresence();
-  const read = usePorts();
-  const url = (panel.state.customState as BrowserPanelState | undefined)?.currentUrl ?? '';
+  // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
+  const state = panel.state.customState as BrowserPanelState | undefined;
+  const url = state?.currentUrl ?? '';
+  const full = usePageFull(current => current.panelId === panel.id);
   const webView = useRef<WebView>(null);
-  const [draft, setDraft] = useState<string | null>(null);
   const [inputError, setInputError] = useState<string | null>(null);
   const [nav, setNav] = useState({ back: false, forward: false });
   const [progress, setProgress] = useState(1);
+  // The address the page view is on now, which leaves the tab's address as the person follows links. It starts as the tab was left.
+  const [at, setAt] = useState<PageLeft | null>(() => pagesLeft.get(panel.id) ?? null);
+  const nowAt = (page: PageLeft | null) => {
+    setAt(page);
+    if (page) pagesLeft.set(panel.id, page);
+    else pagesLeft.delete(panel.id);
+  };
   // The load that last finished, so the opening screen covers only a page's first load.
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   // The page view failed to load: an unreachable phone address, or a page that refused.
-  const [loadError, setLoadError] = useState<{ src: string; message: string } | null>(null);
+  const [loadError, setLoadError] = useState<{ src: string; message: string; /** The page answered, with an error: the phone does reach the computer. */ answered: boolean } | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   // An agent reopened the page after rewriting it (runpane panels open): load it again.
-  // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
-  const reopenedAt = (panel.state.customState as BrowserPanelState | undefined)?.reopenedAt;
+  const reopenedAt = state?.reopenedAt;
   const lastReopenedAt = useRef(reopenedAt);
   useEffect(() => {
     if (!reopenedAt || reopenedAt === lastReopenedAt.current) return;
@@ -57,40 +67,13 @@ export function OwnCopyBrowserTab({ panel, onViewLive }: { panel: ToolPanel; onV
     setReloadKey(key => key + 1);
   }, [reopenedAt]);
 
-  // A computer reached through a relay hands out a one-time address for each page on it.
-  const relayAsk = isRelayProfile(profile) ? relayAskFor(url, panel.id) : null;
-  const ticket = useInvokeQuery<{ url: string }>(RELAY_CLIENT_COMMANDS.previewAddress, [relayAsk], {
-    enabled: relayAsk !== null,
-    staleTime: Infinity,
-    gcTime: 0,
-    retry: false,
-  });
-  let page: BrowserPage = relayAsk !== null
-    ? relayBrowserPage(url, read, panel.id, profile.label, ticket.data?.url ?? null)
-    : browserPage(url, read, panel.id);
-  // The demo's pages are sample files on the phone.
-  if (isDemoProfile(profile) && page.kind !== 'web' && page.kind !== 'empty' && page.kind !== 'invalid') page = { kind: 'file', url, address: page.address };
+  const { page: hostPage, preview, ticketUrl, read, addressError, askAgain } = useHostPage(url, panel.id);
+  let page: BrowserPage = hostPage;
   // A files address the phone can't reach (not on Tailscale): read the file through the computer instead.
   if (page.kind === 'web' && url.startsWith('file:') && loadError?.src === page.src) page = { kind: 'file', url, address: page.address };
 
-  const requestAddress = useInvokeMutation<[number]>('ports:phone-address');
-  const requested = page.kind === 'loading' ? page.request : undefined;
-  const [askFailure, setAskFailure] = useState<AddressFailure | null>(null);
-  const [asker] = useState(() => new AddressAsker(port => requestAddress.mutateAsync([port]), failure => {
-    setAskFailure(failure);
-    // The computer may have made the address anyway: read its ports to see.
-    if (failure?.error instanceof RemoteUnconfirmedResultError) read.refetch();
-  }));
-  useEffect(() => {
-    if (requested !== undefined) asker.ask(requested);
-  }, [requested, asker]);
-  const addressError = relayAsk !== null ? ticket.error : requested !== undefined && askFailure?.port === requested ? askFailure.error : null;
-
   const save = useInvokeMutation<[string, Partial<ToolPanel>]>('panels:update', { invalidates: ['panels:list'] });
-  const submit = () => {
-    const text = draft?.trim();
-    setDraft(null);
-    if (!text) return;
+  const submit = (text: string) => {
     const next = normalizeUrl(text);
     if (!/^https?:\/\//i.test(next)) {
       setInputError('Enter a web address, like localhost:5173 or example.com.');
@@ -99,6 +82,8 @@ export function OwnCopyBrowserTab({ panel, onViewLive }: { panel: ToolPanel; onV
     setInputError(null);
     setLoadError(null);
     if (next === url) {
+      // Typed again: the tab's own address, not the page it was left on.
+      nowAt(null);
       reload();
       return;
     }
@@ -114,73 +99,72 @@ export function OwnCopyBrowserTab({ panel, onViewLive }: { panel: ToolPanel; onV
     setLoadError(null);
     if (page.kind === 'web') webView.current?.reload();
     else if (page.kind === 'file') void reloadFile(queryClient, fileKey);
-    else read.refetch();
-    if (requested !== undefined && addressError) asker.retry(requested);
-    if (relayAsk !== null && page.kind !== 'web') void ticket.refetch();
+    askAgain();
     setReloadKey(key => key + 1);
   };
   const src = page.kind === 'web' ? page.src : null;
   const loadKey = `${src}#${reloadKey}`;
-  const openOutside = () => { if (src) void Linking.openURL(src); };
+  // Settled as a load starts: following a link must not load the page again.
+  const [start, setStart] = useState<{ key: string; src: string } | null>(null);
+  if (src !== null && start?.key !== loadKey) {
+    const relay = preview && ticketUrl ? { ticketUrl, preview } : null;
+    setStart({ key: loadKey, src: openingSrc(src, { tab: url, reopenedAt }, at, relay) });
+  }
+  /** The load that failed. What the page view still tells of it is no page to come back to. */
+  const failedLoad = useRef<string | null>(null);
+  const failedToLoad = (message: string, answered: boolean) => {
+    failedLoad.current = loadKey;
+    // The next load, now or on Reload, is of the tab's own address.
+    nowAt(null);
+    // The page the tab was left on no longer opens: the tab's own may, and only its error is worth showing.
+    if (start && start.src !== src) setReloadKey(key => key + 1);
+    else setLoadError({ src: src ?? '', message, answered });
+  };
+  const openOutside = () => {
+    if (!src) return;
+    if (!preview) {
+      void Linking.openURL(src);
+      return;
+    }
+    // The page view already used its one-time address: Safari gets its own.
+    invokeChannel<{ url: string }>(client, RELAY_CLIENT_COMMANDS.previewAddress, [preview.ask])
+      .then(({ url: ticketUrl }) => Linking.openURL(handOffSrc(ticketUrl, preview, at?.src === src ? at.url : null)))
+      .catch(error => toastFailure(Platform.OS === 'ios' ? 'Couldn’t open the page in Safari' : 'Couldn’t open the page in the browser', error));
+  };
   const openTailscale = () => {
     Linking.openURL(TAILSCALE_APP_URL).catch(() => void Linking.openURL(TAILSCALE_DOWNLOAD_URL));
   };
 
-  const [host, path] = splitAddress(page.address);
+  const [host] = splitAddress(page.address);
+  // The person took over: the agent gets the page back from here too.
+  const driver = state?.driver?.by === 'person' ? driverAction(state.driver, undefined) : undefined;
+  const actions: AgentAction[] = [
+    ...(onWatchLive && (state?.agentUse || state?.driver?.by === 'agent') ? [{ id: 'watch-live', title: 'Watch live', icon: { ios: 'eye', android: 'visibility' } as const, onPress: onWatchLive }] : []),
+    ...(driver ? [{ id: 'driver-action', title: driver.title, onPress: () => void browserChannels(client).driver(panel.id, driver.to).catch(error => toastFailure('Couldn’t hand the page back', error)) }] : []),
+  ];
   const offline = presence === 'unreachable';
+  const loaded = page.kind === 'web' && loadedKey === loadKey;
   const failed = page.kind === 'web' && loadError?.src === page.src;
   // A page's first load, and the wait for its phone address, draw a page skeleton over the body.
   const opening = !offline && (
-    (page.kind === 'web' && loadedKey !== loadKey && !failed)
+    (page.kind === 'web' && !loaded && !failed)
     || (page.kind === 'loading' && !read.error && !addressError)
+  );
+
+  const offlineScreen = (
+    <StateScreen
+      testID="browser-offline"
+      icon={{ ios: 'icloud.slash', android: 'cloud_off' }}
+      title={`${profile.label} is offline`}
+      message="The page opens again when it is back."
+      actions={<Button title="Try again" variant="secondary" onPress={retry} />}
+    />
   );
 
   return (
     <View testID="browser-tab" style={[styles.fill, { backgroundColor: colors.background }]}>
-      <View style={[styles.bar, { borderBottomColor: colors.border, backgroundColor: colors.surface }]}>
-        <ToolButton testID="browser-back" label="Back" ios="chevron.left" android="arrow_back" disabled={!nav.back} onPress={() => webView.current?.goBack()} />
-        <ToolButton testID="browser-forward" label="Forward" ios="chevron.right" android="arrow_forward" disabled={!nav.forward} onPress={() => webView.current?.goForward()} />
-        <View style={[styles.address, { borderRadius: theme.radius.md, backgroundColor: colors.surfaceRaised }]}>
-          {draft === null ? (
-            <Pressable
-              testID="browser-address"
-              accessibilityRole="button"
-              accessibilityLabel={`Address, ${page.address || 'empty'}`}
-              accessibilityHint="Edit the address"
-              onPress={() => setDraft(page.address)}
-              style={styles.addressText}
-            >
-              <Text variant="subhead" numberOfLines={1} style={styles.shrink}>
-                <Text variant="subhead" style={styles.semibold}>{host || 'Enter an address'}</Text>
-                {path ? <Text variant="subhead" tone="muted">{` ${path}`}</Text> : null}
-              </Text>
-            </Pressable>
-          ) : (
-            <TextInput
-              testID="browser-address-input"
-              accessibilityLabel="Address"
-              autoFocus
-              value={draft}
-              onChangeText={setDraft}
-              onSubmitEditing={submit}
-              onBlur={() => setDraft(null)}
-              selectTextOnFocus
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-              returnKeyType="go"
-              placeholder="Enter an address"
-              placeholderTextColor={colors.textMuted}
-              style={[theme.typography.subhead, styles.input, { color: colors.text }]}
-            />
-          )}
-        </View>
-        {onViewLive ? <ToolButton testID="browser-view-live" label="View live" ios="dot.radiowaves.left.and.right" android="sensors" onPress={onViewLive} /> : null}
-        <ToolButton testID="browser-reload" label="Reload" ios="arrow.clockwise" android="refresh" onPress={reload} />
-        <ToolButton testID="browser-safari" label="Open in Safari" ios="safari" android="open_in_browser" disabled={!src} onPress={openOutside} />
-      </View>
       {/* One fixed-height track, so the page never shifts when loading starts or ends. */}
-      <View style={styles.track}>
+      <View style={full ? styles.hidden : styles.track}>
         {src && progress < 1 && !failed ? <View style={[styles.progress, { width: `${Math.max(progress, 0.05) * 100}%`, backgroundColor: colors.accent }]} /> : null}
       </View>
       {inputError ? (
@@ -188,41 +172,38 @@ export function OwnCopyBrowserTab({ panel, onViewLive }: { panel: ToolPanel; onV
           <Text variant="footnote" tone="danger">{inputError}</Text>
         </Pressable>
       ) : null}
+      {!full && !offline && page.kind === 'web' && at?.src === page.src ? <GoogleSignInLine url={at.url} onWatchLive={onWatchLive} /> : null}
       <View style={styles.fill}>
-        {offline ? (
-          <StateScreen
-            testID="browser-offline"
-            icon={{ ios: 'icloud.slash', android: 'cloud_off' }}
-            title={`${profile.label} is offline`}
-            message="The page opens again when it is back."
-            actions={<Button title="Try again" variant="secondary" onPress={retry} />}
-          />
-        ) : page.kind === 'web' ? (
+        {offline && !loaded ? offlineScreen : page.kind === 'web' ? (
           <>
             <WebView
               key={loadKey}
               ref={webView}
               testID="browser-webview"
-              source={{ uri: page.src }}
+              source={{ uri: start?.src ?? page.src }}
               originWhitelist={['*']}
-              allowsBackForwardNavigationGestures
+              // In full screen a drag from the edge is the page's.
+              allowsBackForwardNavigationGestures={!full}
               allowsInlineMediaPlayback
               setSupportMultipleWindows={false}
-              onNavigationStateChange={state => setNav({ back: state.canGoBack, forward: state.canGoForward })}
+              onNavigationStateChange={state => {
+                setNav({ back: state.canGoBack, forward: state.canGoForward });
+                if (failedLoad.current !== loadKey) nowAt({ tab: url, reopenedAt, src: page.src, url: state.url });
+              }}
               onLoadProgress={event => setProgress(event.nativeEvent.progress)}
               onLoadStart={() => setProgress(0)}
               onLoadEnd={() => {
                 setProgress(1);
                 setLoadedKey(loadKey);
               }}
-              onError={event => setLoadError({ src: page.src, message: event.nativeEvent.description })}
-              onHttpError={event => { if (event.nativeEvent.url === page.src) setLoadError({ src: page.src, message: `The page answered HTTP ${event.nativeEvent.statusCode}.` }); }}
+              onError={event => failedToLoad(event.nativeEvent.description, false)}
+              onHttpError={event => { if (event.nativeEvent.url === (start?.src ?? page.src)) failedToLoad(`The page answered HTTP ${event.nativeEvent.statusCode}.`, true); }}
               style={[styles.fill, { backgroundColor: colors.background }]}
               webviewDebuggingEnabled={__DEV__}
             />
             {failed ? (
               <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]}>
-                {page.src.includes('.ts.net') ? (
+                {onTailnet(page.src) && !loadError?.answered ? (
                   <StateScreen
                     testID="browser-tailscale"
                     icon={{ ios: 'shield', android: 'shield' }}
@@ -244,6 +225,8 @@ export function OwnCopyBrowserTab({ panel, onViewLive }: { panel: ToolPanel; onV
                 )}
               </View>
             ) : null}
+            {/* Over the page, which stays as it is underneath: its scroll and what was typed in it. */}
+            {offline ? <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]}>{offlineScreen}</View> : null}
           </>
         ) : page.kind === 'file' ? (
           <FileView key={reloadKey} panelId={panel.id} page={page} onNavigate={setNav} webView={webView} />
@@ -286,11 +269,24 @@ export function OwnCopyBrowserTab({ panel, onViewLive }: { panel: ToolPanel; onV
             testID={page.kind === 'invalid' ? 'browser-invalid' : 'browser-empty'}
             icon={{ ios: 'globe', android: 'language' }}
             title={page.kind === 'invalid' ? 'This address isn’t a web address' : 'No page open'}
-            message="Tap the address above and enter one, like localhost:5173."
+            message="Tap the address below and enter one, like localhost:5173."
           />
         )}
         <SkeletonSwap loading={opening} skeleton={<PageSkeleton overlay />}>{null}</SkeletonSwap>
       </View>
+      <BrowserBar
+        panelId={panel.id}
+        address={page.address}
+        onGo={submit}
+        agent={copyStatus(state, profile.label)}
+        actions={actions}
+        menu={[
+          ...(nav.back ? [{ label: 'Back', icon: { ios: 'chevron.left', android: 'arrow_back' }, onPress: () => webView.current?.goBack() } as const] : []),
+          ...(nav.forward ? [{ label: 'Forward', icon: { ios: 'chevron.right', android: 'arrow_forward' }, onPress: () => webView.current?.goForward() } as const] : []),
+          { label: 'Reload', icon: { ios: 'arrow.clockwise', android: 'refresh' }, onPress: reload },
+          ...(src ? [{ label: Platform.OS === 'ios' ? 'Open in Safari' : 'Open in the browser', icon: { ios: 'safari', android: 'open_in_browser' }, onPress: openOutside } as const] : []),
+        ]}
+      />
     </View>
   );
 }
@@ -350,52 +346,10 @@ function PageSkeleton({ overlay = false }: { overlay?: boolean }) {
   );
 }
 
-/** What to ask the computer for, or null for a page that isn't on it. */
-function relayAskFor(url: string, panelId: string): { port: number } | { files: string } | null {
-  try {
-    return url ? relayPreview(url, panelId)?.ask ?? null : null;
-  } catch {
-    return null;
-  }
-}
-
-function ToolButton({ testID, label, ios, android, disabled, onPress }: {
-  testID: string;
-  label: string;
-  ios: React.ComponentProps<typeof Icon>['ios'];
-  android: React.ComponentProps<typeof Icon>['android'];
-  disabled?: boolean;
-  onPress: () => void;
-}) {
-  const theme = useTheme();
-  const { colors } = theme;
-  return (
-    <Pressable
-      testID={testID}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      hitSlop={4}
-      onPress={onPress}
-      style={({ pressed }) => [styles.tool, disabled && styles.disabled, { borderRadius: theme.radius.md, backgroundColor: pressed ? colors.surfacePressed : 'transparent' }]}
-    >
-      <Icon ios={ios} android={android} size={18} color={colors.textSecondary} />
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  bar: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 6, paddingVertical: 6, borderBottomWidth: 1 },
-  tool: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
-  disabled: { opacity: 0.35 },
-  address: { flex: 1, minWidth: 0, height: 36, marginHorizontal: 4, justifyContent: 'center', paddingHorizontal: 10 },
-  addressText: { flex: 1, justifyContent: 'center' },
-  input: { flex: 1, padding: 0 },
-  semibold: { fontWeight: '600' },
-  shrink: { flexShrink: 1 },
   track: { height: 2 },
+  hidden: { display: 'none' },
   progress: { height: 2 },
   notice: { paddingHorizontal: 12, paddingVertical: 6 },
   page: { padding: 16, gap: 12 },

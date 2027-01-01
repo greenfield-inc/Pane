@@ -8,7 +8,8 @@ export function useMachineStates(): MachineState[] | null {
     const api = window.electronAPI?.machines;
     if (!api) return;
     let live = true;
-    void api.list().then(list => { if (live) setStates(list); }).catch(() => { if (live) setStates([]); });
+    // A live update can beat the initial list and already include a newer connection state.
+    void api.list().catch(() => []).then(list => { if (live) setStates(current => current ?? list); });
     const unsubscribe = api.onEvent(event => { if (event.type === 'machines') setStates(event.machines); });
     return () => { live = false; unsubscribe(); };
   }, []);

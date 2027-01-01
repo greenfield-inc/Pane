@@ -1,17 +1,14 @@
 import { useMemo } from 'react';
 import { FileText, Globe, Plus, Terminal, TerminalSquare } from 'lucide-react';
-import type { CustomCommandResume } from '../../../shared/types/customCommandResume';
+import type { PanelCreateOptions } from '../types/panelComponents';
 import { isNotesEnabled, useConfigStore } from '../stores/configStore';
 import { visibleAgentPresets } from '../utils/agentPresets';
 import { Dropdown, type DropdownItem } from './ui/Dropdown';
 import { getCliBrandIcon } from './ui/brandIconRegistry';
 
 /** A tool the Session "+" menu can open as a tab. */
-export interface SessionToolSpec {
+export interface SessionToolSpec extends PanelCreateOptions {
   type: 'terminal' | 'browser' | 'notes';
-  title: string;
-  initialCommand?: string;
-  customResume?: CustomCommandResume | null;
 }
 
 /**
@@ -44,7 +41,7 @@ export function SessionAddToolMenu({ onAdd, disabled = false }: {
           getCliBrandIcon(command.command, 'h-3.5 w-3.5 flex-shrink-0') ?? <TerminalSquare className="h-3.5 w-3.5 flex-shrink-0" />,
           command.name,
         ),
-        onClick: () => onAdd({ type: 'terminal', title: command.name, initialCommand: command.command, customResume: command.resume }),
+        onClick: () => onAdd({ type: 'terminal', savedCommand: command }),
       })),
     ];
   }, [customCommands, notesEnabled, onAdd]);

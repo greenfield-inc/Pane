@@ -1,8 +1,9 @@
 import { create } from 'zustand';
 import { EMPTY_TODO_SCOPE, inTodoScope, type TodoApprovalScope } from '../../../shared/sessionTodos';
 import { isOpenForSession } from '../../../shared/approvalOpen';
-import { machineOfItem } from '../../../shared/todoKey';
+import { machineOfItem, todoKeyOfItem } from '../../../shared/todoKey';
 import { countsAsWaiting, type NotifyCommand, type NotifyItem, type NotifySnapshot } from '../../../shared/types/notify';
+import { restoreSentDraft } from './approvalDrafts';
 import { showActionError } from './errorStore';
 import { isTodosEnabled, useConfigStore } from './configStore';
 
@@ -38,23 +39,20 @@ function publish(snapshot: NotifySnapshot | null): void {
   }
   const held = new Set([...closing, ...useNotifyStore.getState().archived?.ids ?? []]);
   const shown = withoutTodoLinks(snapshot);
-  useNotifyStore.setState({ snapshot: shown && held.size > 0 ? { ...shown, items: shown.items.filter((item) => !held.has(item.id)) } : shown });
+  const visible = shown && held.size > 0 ? { ...shown, items: shown.items.filter(item => !held.has(item.id)) } : shown;
+  if (visible) waitingIndex(visible);
+  useNotifyStore.setState({ snapshot: visible });
 }
 
 /**
- * To-dos off on the desktop (T-39): an approval keeps its to-do link in main, but no card, group or
- * count shows it here. The web app reads the host, which stops linking new cards while it is off.
+ * To-dos is removed: an approval may still carry a to-do link, from before or from an older computer,
+ * but no card, group or count shows it.
  */
 function withoutTodoLinks(snapshot: NotifySnapshot | null): NotifySnapshot | null {
-  if (!snapshot || installedApi || isTodosEnabled(useConfigStore.getState().config)) return snapshot;
+  if (!snapshot || isTodosEnabled(useConfigStore.getState().config)) return snapshot;
   if (!snapshot.items.some((item) => item.todo)) return snapshot;
   return { ...snapshot, items: snapshot.items.map((item) => (item.todo ? { ...item, todo: undefined } : item)) };
 }
-
-// Turning To-dos on or off shows or hides the links on the cards already listed.
-useConfigStore.subscribe((state, prior) => {
-  if (isTodosEnabled(state.config) !== isTodosEnabled(prior.config) && received) publish(received);
-});
 
 /** One read from the machine that holds an item: a linked document or its Explainer. */
 export type NotifyMachineRead = (machineId: string, channel: string, args: unknown[]) => Promise<{ data: unknown }>;
@@ -150,6 +148,7 @@ export async function sendNotify(command: NotifyCommand): Promise<boolean> {
     const api = notifyApi();
     if (!api) throw new Error('Approvals are not available here.');
     await api.run(command);
+    if (command.type === 'undo') restoreSentDraft(command.id);
     return true;
   } catch (error) {
     console.error(`Notify command ${command.type} failed:`, error);
@@ -207,9 +206,49 @@ export function notifyItem(snapshot: NotifySnapshot | null, id: string | null | 
 
 export { countsAsWaiting };
 
+interface WaitingIndex {
+  total: number;
+  panes: Set<string>;
+  sessions: Map<string, NotifyItem[]>;
+  connected: Map<string, NotifyItem[]>;
+  todos: Map<string, NotifyItem[]>;
+}
+
+const waitingBySnapshot = new WeakMap<NotifySnapshot, WaitingIndex>();
+
+function sessionKey(machineId: string, sessionId: string): string {
+  return `${machineId}\0${sessionId}`;
+}
+
+function addWaiting(map: Map<string, NotifyItem[]>, key: string, item: NotifyItem): void {
+  const items = map.get(key);
+  if (items) items.push(item);
+  else map.set(key, [item]);
+}
+
+function waitingIndex(snapshot: NotifySnapshot): WaitingIndex {
+  const cached = waitingBySnapshot.get(snapshot);
+  if (cached) return cached;
+  const index: WaitingIndex = { total: 0, panes: new Set(), sessions: new Map(), connected: new Map(), todos: new Map() };
+  for (const item of snapshot.items) {
+    if (!countsAsWaiting(item)) continue;
+    index.total++;
+    const { paneId, session } = item.source;
+    if (paneId) index.panes.add(paneId);
+    if (!isOpenForSession(item)) continue;
+    const machine = machineOfItem(item);
+    if (session) addWaiting(index.sessions, sessionKey(machine, session.id), item);
+    if (item.connected?.kind === 'session') addWaiting(index.connected, sessionKey(machine, item.connected.id), item);
+    const key = todoKeyOfItem(item);
+    if (key) addWaiting(index.todos, key, item);
+  }
+  waitingBySnapshot.set(snapshot, index);
+  return index;
+}
+
 /** Questions still waiting for an answer. Updates never count. */
 export function waitingCount(snapshot: NotifySnapshot | null): number {
-  return snapshot?.items.filter(countsAsWaiting).length ?? 0;
+  return snapshot ? waitingIndex(snapshot).total : 0;
 }
 
 /**
@@ -218,9 +257,23 @@ export function waitingCount(snapshot: NotifySnapshot | null): number {
  * isn't open for its Session (`isOpenForSession`), so the row's count leaves it out.
  */
 export function sessionWaitingCount(snapshot: NotifySnapshot | null, sessionId: string, todos: TodoApprovalScope = EMPTY_TODO_SCOPE): number {
-  // The approvals of the to-dos this Session requested count too, each once (T-22).
-  return snapshot?.items.filter((item) => countsAsWaiting(item) && isOpenForSession(item) && machineOfItem(item) === todos.machineId
-    && (item.source.session?.id === sessionId || inTodoScope(item, todos))).length ?? 0;
+  if (!snapshot) return 0;
+  const index = waitingIndex(snapshot);
+  const own = index.sessions.get(sessionKey(todos.machineId, sessionId));
+  if (!todos.todoKeys.size) return own?.length ?? 0;
+  // One approval can belong to the Session and several of its to-do links.
+  const items = new Set(own);
+  for (const id of todos.sessionIds) {
+    const key = sessionKey(todos.machineId, id);
+    for (const item of index.sessions.get(key) ?? []) items.add(item);
+    for (const item of index.connected.get(key) ?? []) items.add(item);
+  }
+  for (const key of todos.todoKeys) {
+    for (const item of index.todos.get(key) ?? []) {
+      if (machineOfItem(item) === todos.machineId) items.add(item);
+    }
+  }
+  return items.size;
 }
 
 /**
@@ -242,5 +295,5 @@ export function waitingElsewhere(snapshot: NotifySnapshot | null, activeMachineI
 }
 
 export function paneHasWaitingQuestion(snapshot: NotifySnapshot | null, paneId: string): boolean {
-  return snapshot?.items.some((item) => countsAsWaiting(item) && item.source.paneId === paneId) ?? false;
+  return snapshot ? waitingIndex(snapshot).panes.has(paneId) : false;
 }

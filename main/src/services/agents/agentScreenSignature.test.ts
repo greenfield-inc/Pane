@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { claudeFolderTrustKey, detectAgentBackgroundWork, detectAgentComposer, detectAgentFromScreen, screenShowsQueuedMessage } from './agentScreenSignature';
+import { agentFrameOnScreen, claudeFolderTrustKey, detectAgentBackgroundWork, detectAgentComposer, detectAgentFromScreen, readAgentComposerText, readComposerFor, screenShowsQueuedMessage, showsCodexSecurityBanner } from './agentScreenSignature';
 import { CLAUDE_API_ENOTFOUND_SCREEN, CLAUDE_API_SLEEP_SCREEN } from '../agentStatus/__fixtures__/claudeApiErrorScreens';
 
 const rule = '─'.repeat(40);
@@ -21,6 +21,37 @@ describe('detectAgentFromScreen', () => {
     expect(detectAgentFromScreen(codex)).toBe('codex');
     expect(detectAgentFromScreen('› Ask Codex to do anything\n')).toBeUndefined();
     expect(detectAgentFromScreen('OpenAI Codex docs\n$ ')).toBeUndefined();
+  });
+
+  it('recognises Codex startup menus by its header and prompt glyphs', () => {
+    const update = [
+      '╭────────────────────────────╮',
+      '│ >_ OpenAI Codex (v0.160.1) │',
+      '╰────────────────────────────╯',
+      '  Update available · 0.160.1 → 0.999.0',
+      '› 1. Update now',
+      '  2. Skip',
+      '  3. Skip until next version',
+      '',
+      '  enter continue · esc skip',
+    ].join('\n');
+    expect(detectAgentFromScreen(update)).toBe('codex');
+    expect(agentFrameOnScreen(update)).toBeDefined();
+
+    const daemon = [
+      '  OpenAI Codex',
+      '  Background server has incompatible feature settings',
+      '  1. Run without daemon this time',
+      '  2. Restart with these settings',
+      '» 3. Cancel',
+    ].join('\n');
+    expect(detectAgentFromScreen(daemon)).toBe('codex');
+  });
+
+  it('does not take a plain shell ❯ prompt for Codex', () => {
+    const screen = ['  >_ OpenAI Codex (v0.157.1)', '• Done', '❯ '].join('\n');
+    expect(detectAgentFromScreen(screen)).toBeUndefined();
+    expect(agentFrameOnScreen(screen)).toBeUndefined();
   });
 
   // A wrapper (`agent-farm run`) can start the agent in a folder it has not trusted yet (#743).
@@ -67,6 +98,161 @@ describe('detectAgentComposer', () => {
   });
 });
 
+describe('Codex’s » composer (#2285 Bug 2)', () => {
+  const frame = (content: string) => `${rule}\n${content}\n${rule}`;
+  const header = '╭────────────────────────────╮\n│ >_ OpenAI Codex (v0.177.0) │\n╰────────────────────────────╯';
+
+  it('recognises the framed » composer from the screen and its header', () => {
+    const screen = `${header}\n${frame('» Ask Codex to do anything')}\n  GPT-6.3-Astra low · ~/repo`;
+    expect(detectAgentFromScreen(screen)).toBe('codex');
+    expect(agentFrameOnScreen(screen)).toBeDefined();
+    expect(detectAgentComposer(frame('» Ask Codex to do anything'), 'codex')).toEqual({ isPresent: true, hasUndeliveredText: false });
+  });
+
+  it('reads an empty prompt, held drafts and pasted content', () => {
+    expect(detectAgentComposer(frame('»'), 'codex')).toEqual({ isPresent: true, hasUndeliveredText: false });
+    expect(detectAgentComposer(frame('» Continue the existing task'), 'codex')).toEqual({ isPresent: true, hasUndeliveredText: true });
+    expect(readAgentComposerText(frame('» Continue the existing task'), 'codex')).toBe('Continue the existing task');
+    expect(readAgentComposerText(frame('» [Pasted Content 2048 chars]'), 'codex')).toBe('[Pasted Content 2048 chars]');
+    expect(readComposerFor('Continue the existing task', frame('» Continue the existing task'), 'codex', {}, false)).toBe('holds');
+    expect(readComposerFor(undefined, frame('» Ask Codex to do anything'), 'codex', {}, false)).toBe('empty');
+  });
+
+  it('keeps a numbered draft in the composer', () => {
+    expect(detectAgentComposer(frame('» 1. write the tests'), 'codex')).toEqual({ isPresent: true, hasUndeliveredText: true });
+    expect(readAgentComposerText(frame('» 1. write the tests'), 'codex')).toBe('1. write the tests');
+  });
+
+  it('does not treat numbered Codex menu rows as its composer', () => {
+    for (const glyph of ['›', '»']) {
+      const menu = [
+        '  Trust this folder? Codex can read, edit, and run files here',
+        `${glyph} 1. Trust and continue`,
+        '  2. Quit',
+        '  enter continue · esc quit',
+      ].join('\n');
+      expect(detectAgentComposer(menu, 'codex')).toEqual({ isPresent: false, hasUndeliveredText: false });
+      expect(readAgentComposerText(menu, 'codex')).toBeUndefined();
+    }
+
+    const update = [
+      '  Update available · 0.160.1 → 0.999.0',
+      '» 1. Update now',
+      '  2. Skip',
+      '  3. Skip until next version',
+      '',
+      '  enter continue · esc skip',
+    ].join('\n');
+    expect(detectAgentComposer(update, 'codex')).toEqual({ isPresent: false, hasUndeliveredText: false });
+  });
+
+  it('recognises a footerless approval menu across a blank line and command snippet', () => {
+    const approval = [
+      '  Would you like to run the following command?',
+      '',
+      '  $ rm -rf build',
+      '',
+      '› 1. Yes, proceed (y)',
+      "  2. Yes, and don't ask again for commands that start with `rm -rf` (p)",
+      '  3. No, and tell Codex what to do differently (esc)',
+    ].join('\n');
+    expect(detectAgentComposer(approval, 'codex')).toEqual({ isPresent: false, hasUndeliveredText: false });
+    expect(readAgentComposerText(approval, 'codex')).toBeUndefined();
+  });
+
+  it('recognises a footerless update menu across its release notes', () => {
+    const update = [
+      '  Update available · 0.160.1 → 0.999.0',
+      '  Release notes: https://github.com/openai/codex/releases/latest',
+      '',
+      '› 1. Update now (runs `brew upgrade --cask codex`)',
+      '  2. Skip',
+      '  3. Skip until next version',
+    ].join('\n');
+    expect(detectAgentComposer(update, 'codex')).toEqual({ isPresent: false, hasUndeliveredText: false });
+    expect(readAgentComposerText(update, 'codex')).toBeUndefined();
+  });
+
+  it('recognises a menu whose wrapped option descriptions reach the footer', () => {
+    const menu = [
+      '  Update Model Permissions',
+      '',
+      '› 1. Ask for approval  Read and edit workspace files and run commands, with',
+      '                       approval required for internet access or edits outside',
+      '                       the workspace',
+      '  2. Full Access       Use with caution: Codex can edit files outside this',
+      '                       workspace and access the internet without approval',
+      '',
+      '  enter select · esc back',
+    ].join('\n');
+    expect(detectAgentComposer(menu, 'codex')).toEqual({ isPresent: false, hasUndeliveredText: false });
+    expect(readAgentComposerText(menu, 'codex')).toBeUndefined();
+  });
+
+  it('recognises a model-migration menu with slash-form controls', () => {
+    const menu = [
+      '  Codex just got an upgrade. Introducing',
+      '  gpt-5.1-codex-max.',
+      '',
+      '› 1. Try new model',
+      '  2. Use existing model',
+      '',
+      '  enter/esc confirm · ⌃c quit',
+    ].join('\n');
+    expect(detectAgentComposer(menu, 'codex')).toEqual({ isPresent: false, hasUndeliveredText: false });
+    expect(readAgentComposerText(menu, 'codex')).toBeUndefined();
+  });
+
+  it('keeps numbered drafts local instead of reading earlier transcript lines as menu structure', () => {
+    const framed = [rule, '» 1. fix the tests', '2. add tests', rule].join('\n');
+    expect(detectAgentComposer(framed, 'codex')).toEqual({ isPresent: true, hasUndeliveredText: true });
+    expect(readAgentComposerText(framed, 'codex')).toBe('1. fix the tests');
+
+    const unframed = ['» 1. fix the tests', '2. add tests'].join('\n');
+    expect(detectAgentComposer(unframed, 'codex')).toEqual({ isPresent: true, hasUndeliveredText: true });
+
+    const withComposerFooter = [
+      '» 1. fix the bug',
+      '  2. run tests',
+      '  gpt-5.5 high · 98% left',
+      '  ? for shortcuts',
+    ].join('\n');
+    expect(detectAgentComposer(withComposerFooter, 'codex')).toEqual({ isPresent: true, hasUndeliveredText: true });
+    expect(readAgentComposerText(withComposerFooter, 'codex')).toBe('1. fix the bug');
+
+    const belowTranscript = [
+      '1. an earlier item',
+      '2. another earlier item',
+      '',
+      'Do you want to proceed?',
+      '',
+      '» 1. fix the bug',
+    ].join('\n');
+    expect(detectAgentComposer(belowTranscript, 'codex')).toEqual({ isPresent: true, hasUndeliveredText: true });
+    expect(readAgentComposerText(belowTranscript, 'codex')).toBe('1. fix the bug');
+  });
+
+  it('recognises the security setup selector with the new marker', () => {
+    const banner = [
+      '  Set up security for Daybreak mode',
+      '» 1. Set up security',
+      '  Press a number to choose · esc to dismiss · type to continue',
+    ].join('\n');
+    expect(showsCodexSecurityBanner(banner, 'codex')).toBe(true);
+  });
+
+  it('finds background work above the new prompt', () => {
+    const screen = [
+      '• STARTED',
+      '  1 background terminal running · /ps to view · /stop to close',
+      frame('» Ask Codex to do anything'),
+      '  GPT-6.3-Astra low · ~/repo',
+      '  ? for shortcuts',
+    ].join('\n');
+    expect(detectAgentBackgroundWork(screen, 'codex')).toBe('1 background terminal running');
+  });
+});
+
 describe('detectAgentComposer with typed and ghost layers', () => {
   it('reads a Claude suggestion as ghost text, not held input, and keeps real typed text', () => {
     const text = `✻ Done\n${rule}\n❯ merge it\n${rule}\n  ? for shortcuts`;
@@ -104,6 +290,40 @@ describe('detectAgentComposer with typed and ghost layers', () => {
     });
     expect(detectAgentComposer('│ model:     loading │\n› ', 'codex', { typedText: '│            loading │\n›', ghostText: '' }))
       .toEqual({ isPresent: false, hasUndeliveredText: false });
+  });
+});
+
+describe('a Claude composer whose border carries a label (#1757)', () => {
+  const titledTop = '──────────────────────────────────────── 1 task running ──';
+  const titledBottom = '──────────────────────────────────────────── queued ──';
+
+  it('finds an empty composer under a titled top border', () => {
+    expect(detectAgentComposer(`✻ Done\n${titledTop}\n❯ \n${rule}\n  ? for shortcuts`, 'claude'))
+      .toEqual({ isPresent: true, hasUndeliveredText: false });
+  });
+
+  it('finds the composer with a titled closing border and still reads held text', () => {
+    expect(detectAgentComposer(`${titledTop}\n❯ half typed\n${titledBottom}`, 'claude'))
+      .toEqual({ isPresent: true, hasUndeliveredText: true });
+    expect(detectAgentComposer(`${rule}\n❯ \n${titledBottom}\n  ⏵⏵ bypass permissions on · 1 shell`, 'claude'))
+      .toEqual({ isPresent: true, hasUndeliveredText: false });
+  });
+
+  it('does not count the queued-message or paste-again hints as a draft', () => {
+    expect(detectAgentComposer(`${titledTop}\n❯ Press up to edit queued messages\n${rule}`, 'claude'))
+      .toEqual({ isPresent: true, hasUndeliveredText: false });
+    expect(detectAgentComposer(`${rule}\n❯ Paste again to expand\n${rule}`, 'claude'))
+      .toEqual({ isPresent: true, hasUndeliveredText: false });
+  });
+
+  it('does not take a prompt under no border for a composer', () => {
+    expect(detectAgentComposer('some output ── note ──\n❯ ', 'claude')).toEqual({ isPresent: false, hasUndeliveredText: false });
+  });
+
+  it('identifies Claude and reads its background shell under a titled border', () => {
+    const screen = `✻ Crunched for 4s\n${titledTop}\n❯ \n${titledBottom}\n  ⏵⏵ bypass permissions on · 1 shell · ← 1 agent`;
+    expect(detectAgentFromScreen(screen)).toBe('claude');
+    expect(detectAgentBackgroundWork(screen, 'claude')).toBe('1 shell');
   });
 });
 

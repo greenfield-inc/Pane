@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Alert, Pressable, StyleSheet, View } from 'react-native';
 
 import { originLine } from '@shared/approvalReceipts';
+import type { OrchestrationSessionSummary } from '@shared/types/orchestrationSession';
 
 import { askerLine, questionDetail, type ApprovalList } from '@/features/approvals/approvals';
 import { NewBadge } from '@/features/approvals/NewBadge';
@@ -13,6 +14,7 @@ import { machineDetailName, machineRowWash } from '@/features/machines/machineTi
 import { Notice } from '@/features/panes/PaneKit';
 import { describePermission } from '@/features/panes/permissions';
 import { PausedBadge, StatusBadge, statusPresentation } from '@/features/panes/StatusBadge';
+import { RowTouch } from '@/features/panes/RowTouch';
 import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from '@/features/panes/SwipeRow';
 import { useTheme } from '@/theme';
 import { Icon, Text } from '@/ui';
@@ -35,7 +37,7 @@ export interface CurrentMachineActions {
   togglePanePinned(paneId: string): void;
   archivePane(pane: { id: string; name: string }): void;
   toggleSessionPinned(sessionId: string, pinned: boolean): void;
-  archiveSession(sessionId: string): void;
+  archiveSession(session: OrchestrationSessionSummary): void;
   setPanePaused(paneId: string, paused: boolean): void;
   setSessionPaused(sessionId: string, paused: boolean): void;
 }
@@ -46,7 +48,7 @@ export function openRecentRow(row: RecentRow, currentKey: string, actions: Pick<
   const here = row.machineKey === currentKey;
   if (row.type === 'pane') {
     if (here) actions.openPane(row.pane.id);
-    else router.push({ pathname: '/open', params: { host: row.machineKey, paneId: row.pane.id } });
+    else openPaneThere(row.machineKey, row.pane.id, row.pane.waitingTab);
   } else if (here) {
     actions.openSession(row.session.id);
   } else {
@@ -66,8 +68,13 @@ export function openWaitingRow(row: WaitingRow, list: ApprovalList, currentKey: 
   } else if (here) {
     router.push({ pathname: '/pane/[paneId]/permission', params: { paneId: row.request.sessionId, requestId: row.request.id } });
   } else {
-    router.push({ pathname: '/open', params: { host: row.machineKey, paneId: row.request.sessionId } });
+    openPaneThere(row.machineKey, row.request.sessionId, row.waitingTab);
   }
+}
+
+/** Opens a Pane of another machine, on the tab that waits for the person when one does. */
+function openPaneThere(host: string, paneId: string, waitingTab: string | undefined) {
+  router.push({ pathname: '/open', params: { host, paneId, ...(waitingTab ? { panelId: waitingTab } : {}) } });
 }
 
 /** Says a stale row's machine is offline, with Retry. */
@@ -106,7 +113,7 @@ export function RecentRowView({ row, waiting, fresh = 0, machine, named, current
   /** What waits on the person in the row's Session or Pane that the phone hasn't shown yet. */
   fresh?: number;
   machine: Machine | undefined;
-  /** Starts the detail with the machine's name: for a list with no machine chips above it to pair a colour with a name. */
+  /** Starts the detail with the machine's name: for a list with nothing above it that pairs a colour with a name. */
   named?: boolean;
   currentKey: string;
   actions: CurrentMachineActions;
@@ -153,7 +160,7 @@ export function RecentRowView({ row, waiting, fresh = 0, machine, named, current
       swipe={swipes ? {
         pinned: Boolean(row.session.isPinned),
         onTogglePinned: () => actions.toggleSessionPinned(row.session.id, !row.session.isPinned),
-        onArchive: () => actions.archiveSession(row.session.id),
+        onArchive: () => actions.archiveSession(row.session),
         pause: { paused: Boolean(row.session.paused), onToggle: () => actions.setSessionPaused(row.session.id, !row.session.paused) },
       } : undefined}
     />
@@ -297,7 +304,7 @@ function AllRow({ title, detail, below, spoken = [], label, machine, stale, paus
   const rowId = testID.replace(/^all-(pane|session)-row-/, '');
   return (
     <Focusable onActivate={onPress}>
-      {swipe ? <SwipeRow testIDPrefix={testID.startsWith('all-pane') ? 'pane' : 'session'} id={rowId} {...swipe}>{row}</SwipeRow> : row}
+      {swipe ? <SwipeRow testIDPrefix={testID.startsWith('all-pane') ? 'pane' : 'session'} id={rowId} {...swipe}>{row}</SwipeRow> : <RowTouch>{row}</RowTouch>}
     </Focusable>
   );
 }

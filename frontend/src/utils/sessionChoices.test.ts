@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentFarmProfileEntry } from '../../../shared/types/agentFarmProfiles';
-import { filterSessionChoices, modelDisplayName, sessionChoiceInput, sessionChoices } from './sessionChoices';
+import { filterSessionChoices, modelDisplayName, sessionChoiceInput, sessionChoices } from '../../../shared/newSession/sessionChoices';
 
 const profile = (ref: string, harness = 'claude', extra: Partial<AgentFarmProfileEntry> = {}): AgentFarmProfileEntry => ({
   ref, plugin: ref.split('/')[0], version: '1.0.0', harness, hidden: ref.startsWith('pane/'), ...extra,
@@ -12,25 +12,43 @@ const PROFILES = [
 ];
 
 describe('sessionChoices', () => {
-  it('lists Claude and Codex, then the profiles (Pane\'s own hidden), then Other agents', () => {
-    const choices = sessionChoices({ agents: ['claude', 'codex', 'cursor', 'opencode', 'pi'], profiles: PROFILES });
+  it('lists Claude, Codex, OpenCode and Antigravity as Agent Farm agents, then profiles (Pane\'s own hidden), then Other agents', () => {
+    const choices = sessionChoices({ agents: ['claude', 'codex', 'cursor', 'opencode', 'pi', 'agy'], profiles: PROFILES });
     expect(choices.map(choice => [choice.group, choice.label])).toEqual([
-      ['agents', 'Claude'], ['agents', 'Codex'],
+      ['agents', 'Claude'], ['agents', 'Codex'], ['agents', 'OpenCode'], ['agents', 'Antigravity'],
       ['profiles', 'Greenfield orchestrator'], ['profiles', 'Greenfield seo'], ['profiles', 'Greenfield business'],
-      ['other', 'Cursor'], ['other', 'OpenCode'], ['other', 'Pi'],
+      ['other', 'Cursor'], ['other', 'Pi'],
     ]);
   });
 
   it('says what each choice runs', () => {
     const choices = sessionChoices({ agents: ['claude', 'codex', 'cursor'], profiles: PROFILES });
-    expect(choices.find(choice => choice.label === 'Claude')?.detail).toBe('Opus 5.5 · nothing added');
+    expect(choices.find(choice => choice.label === 'Claude')?.detail).toBe('Opus 5.6 · nothing added');
     expect(choices.find(choice => choice.label === 'Greenfield seo')?.detail).toBe('greenfield/seo · Codex');
     expect(choices.find(choice => choice.label === 'Cursor')?.detail).toBe('Starts directly · no profiles or Agent Farm');
   });
 
   it('leaves out agents the machine cannot run, and profiles whose agent it cannot run', () => {
     const choices = sessionChoices({ agents: ['claude', 'opencode'], profiles: PROFILES });
-    expect(choices.map(choice => choice.label)).toEqual(['Claude', 'Greenfield orchestrator', 'Greenfield business', 'OpenCode']);
+    expect(choices.map(choice => choice.label)).toEqual(['Claude', 'OpenCode', 'Greenfield orchestrator', 'Greenfield business']);
+  });
+
+  it('progressively discloses installed agents, recommends Orchestrator Neon when agy is installed, and tucks secondary ablations', () => {
+    const withVariants = [
+      profile('greenfield/orchestrator', 'claude', { title: 'Orchestrator', variants: [{ name: 'claude', model: 'claude-opus-5-6' }, { name: 'codex', model: 'gpt-6.3-astra' }, { name: 'neon', model: 'gemini-4-neon-high' }] }),
+      profile('greenfield-experimental/ds-funnel', 'agy', { title: 'DS-Flash Funnel' }),
+      profile('greenfield-experimental/lead', 'claude', { title: 'Lead v5' }),
+    ];
+    const choices = sessionChoices({
+      agents: ['claude', 'codex', 'opencode', 'agy', 'cursor'],
+      profiles: withVariants,
+      installedAgents: ['claude', 'agy'],
+    });
+    expect(choices.filter(c => c.group === 'agents').map(c => c.label)).toEqual(['Claude', 'Antigravity']);
+    const neon = choices.find(c => c.profileRef === 'greenfield/orchestrator:neon');
+    expect(neon?.recommended).toBe(true);
+    expect(neon?.secondary).toBeUndefined();
+    expect(choices.find(c => c.profileRef === 'greenfield-experimental/lead')?.secondary).toBe(true);
   });
 
   it('offers every profile Agent Farm lists, from any plugin, except Pane\'s own (T-83)', () => {

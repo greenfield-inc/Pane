@@ -1,7 +1,7 @@
 import { sessionIsUnread } from '../../../shared/sessionUnread';
 import { sessionAgentTabShown } from '../utils/sessionReplyVisible';
 import { registerRemoteWorkspaceRestore } from '../utils/remoteRestoration';
-import { useApprovalColumnStore } from '../stores/approvalColumnStore';
+import { openSessionApproval, useApprovalColumnStore } from '../stores/approvalColumnStore';
 import { SessionApprovalColumn, SessionApprovalsButton } from './approvals/SessionApprovals';
 import { openNewSessionApprovals } from './approvals/useSessionApprovals';
 import type { CustomCommandResume } from '../../../shared/types/customCommandResume';
@@ -200,6 +200,7 @@ function SessionWorkspace() {
   const sessions = useOrchestrationSessionStore(state => state.sessions);
   const selectedSessionId = useOrchestrationSessionStore(state => state.selectedSessionId);
   const selectionRevision = useOrchestrationSessionStore(state => state.selectionRevision);
+  const hostRevision = useOrchestrationSessionStore(state => state.hostRevision);
   const select = useOrchestrationSessionStore(state => state.select);
   // The sidebar cursor's Session shows in the focused tile only, and is never saved into the layout (T-87).
   const cursorSessionId = useOrchestrationSessionStore(state => state.cursorSessionId);
@@ -225,9 +226,12 @@ function SessionWorkspace() {
   }, [select]);
   /** A select the layout makes on its own; it never replaces the Session a machine switch landed on. */
   const selectAutomatically = useCallback((sessionId: string) => {
-    if (sessionId === useOrchestrationSessionStore.getState().selectedSessionId) return;
-    void select({ sessionId }, { automatic: true }).catch(() => undefined);
-  }, [select]);
+    // A create or click can land before React cleans up the previous layout read.
+    const current = useOrchestrationSessionStore.getState();
+    if (current.hostRevision !== hostRevision || current.selectionRevision !== selectionRevision) return;
+    if (sessionId === current.selectedSessionId) return;
+    void select({ sessionId }, 'restore').catch(() => undefined);
+  }, [hostRevision, select, selectionRevision]);
 
   useReadWhileShown(sessions.find(session => session.id === selectedSessionId));
 
@@ -1042,7 +1046,7 @@ function NamedSessionWorkspace({ view, error, chrome, onOverviewUpdate, onRetry 
             hidden={chrome.hidden}
             tileMaximized={chrome.maximized}
             onToggleTileMaximize={chrome.onToggleMaximize}
-            overviewContent={<SessionOverviewPanel
+            overviewContent={showStage => <SessionOverviewPanel
             record={view.session}
             folderSessionId={view.panel.sessionId}
             overview={overview}
@@ -1054,6 +1058,7 @@ function NamedSessionWorkspace({ view, error, chrome, onOverviewUpdate, onRetry 
               return record;
             }}
             onRetry={onRetry}
+            onOpenApproval={id => { openSessionApproval(view.session.id, id); showStage(); }}
           />}
             todosContent={<SessionTodosTab sessionId={view.session.id} inChat={view.panel.id} />}
             todosWaiting={todosWaiting}
@@ -1119,6 +1124,7 @@ function SessionSettingsDialog({ record, onClose, onSave }: {
   const [command, setCommand] = useState(form.values.launchCommand);
   const [customResume, setCustomResume] = useState<CustomCommandResume | null>(form.values.customResume);
   const [profile, setProfile] = useState(form.values.profile);
+  const [instructionMode, setInstructionMode] = useState(form.values.instructionMode);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -1131,7 +1137,7 @@ function SessionSettingsDialog({ record, onClose, onSave }: {
     setSaving(true);
     setSaveError(null);
     try {
-      await onSave(form.saveInput({ launchCommand: command, profile, customResume }));
+      await onSave(form.saveInput({ launchCommand: command, profile, instructionMode, customResume }));
       onClose();
     } catch (cause) {
       // Save stays disabled while the current settings load.
@@ -1145,6 +1151,7 @@ function SessionSettingsDialog({ record, onClose, onSave }: {
         setCommand(next.form.values.launchCommand);
         setCustomResume(next.form.values.customResume);
         setProfile(next.form.values.profile);
+        setInstructionMode(next.form.values.instructionMode);
       }
       setSaveError(next.message);
     } finally {
@@ -1159,7 +1166,8 @@ function SessionSettingsDialog({ record, onClose, onSave }: {
         <ModalBody className="min-h-0 space-y-4">
           <p className="text-sm text-text-secondary">Saved changes apply the next time this Session terminal starts. Saving keeps the current conversation running.</p>
           {/* Remounted when a refusal refills the form, so its own profile draft starts from the refill. */}
-          <SessionLaunchFields key={form.revision} resume={customResume} onResumeChange={setCustomResume} command={command} profile={profile} customCommands={config?.customCommands} onCommandChange={setCommand} onProfileChange={setProfile} />
+          <SessionLaunchFields key={form.revision} resume={customResume} onResumeChange={setCustomResume} command={command} profile={profile} customCommands={config?.customCommands} onCommandChange={setCommand} instructionMode={instructionMode}
+            onProfileChange={values => { setProfile(values.profile); setInstructionMode(values.instructionMode); }} />
           {saveError && <p role="alert" className="text-sm text-status-error">{saveError}</p>}
         </ModalBody>
         <ModalFooter className="shrink-0">

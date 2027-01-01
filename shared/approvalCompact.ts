@@ -141,8 +141,7 @@ export function compactText(card: CompactCard): CompactText {
     text.open = `Open · ${card.questions.length} questions`;
   } else if (card.choices?.length) {
     text.words = wordsFor(card.choices);
-    // An option that needs words can't be answered by a button: the card is opened for it.
-    if (card.choices.length > 2 || card.choices.some(choice => choice.needsText)) text.open = `Open · ${card.choices.length} choices`;
+    if (card.choices.length > 2) text.open = `Open · ${card.choices.length} choices`;
   }
   return text;
 }

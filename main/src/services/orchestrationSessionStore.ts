@@ -1,3 +1,6 @@
+import { PaneError } from '../../../shared/paneError';
+import { getAppDirectory } from '../utils/appDirectory';
+import { SESSION_INSTRUCTION_MODES } from '../../../shared/types/sessionProfile';
 import { customCommandResumeSchema } from '../../../shared/types/customCommandResume';
 import { sessionAgentProfileSchema } from '../../../shared/types/agentFarmProfiles';
 import fs from 'fs';
@@ -21,11 +24,18 @@ import {
   type OrchestrationReport,
   type OrchestrationSessionRecord,
   type OrchestrationSessionStoreData,
+  type SessionLaterMessage,
 } from '../../../shared/types/orchestrationSession';
+import { triggerNameFrom, type SessionTrigger } from '../../../shared/types/sessionTrigger';
 import { getPaneChatPanelId, type PaneChatAgent } from '../../../shared/types/paneChat';
 import { CONFIGURED_AGENT_IDS, agentLabel, configuredAgentSchema, type ConfiguredAgentId } from '../../../shared/agents';
 
 const paneChatAgentSchema = configuredAgentSchema;
+const usageLimitsSchema = boundary.array(boundary.object({
+  agent: paneChatAgentSchema, panelId: boundary.nonEmptyString, detectedAt: boundary.number,
+  resetAt: boundary.optional(boundary.number), pending: boundary.optional(boundary.boolean), advisory: boundary.optional(boundary.boolean),
+  previous: boundary.optional(boundary.nonEmptyString), fallback: boundary.optional(boundary.nonEmptyString),
+}));
 const sourceSchema = boundary.enumeration('user', 'agent', 'system');
 const activityKindSchema = boundary.enumeration(
   'created',
@@ -102,6 +112,51 @@ const activitySchema: BoundarySchema<OrchestrationActivity> = boundary.object({
   panelId: boundary.optional(boundary.nonEmptyString),
 });
 
+const snoozeSchema = boundary.object({ until: timestampSchema, message: boundary.optional(boundary.string), at: timestampSchema });
+const laterSchema = boundary.object({ id: boundary.nonEmptyString, at: timestampSchema, message: boundary.nonEmptyString, due: boundary.optional(boundary.literal(true)) });
+const setBySchema = boundary.object({
+  by: boundary.enumeration('person', 'agent'),
+  at: timestampSchema,
+  agent: boundary.optional(boundary.nonEmptyString),
+  why: boundary.optional(boundary.string),
+  seen: boundary.optional(boundary.literal(true)),
+});
+const triggerSchema: BoundarySchema<SessionTrigger> = boundary.object({
+  id: boundary.nonEmptyString,
+  name: boundary.nonEmptyString,
+  prompt: boundary.nonEmptyString,
+  cron: boundary.optional(boundary.nonEmptyString),
+  at: boundary.optional(timestampSchema),
+  compact: boundary.optional(boundary.literal(true)),
+  compactMessage: boundary.optional(boundary.string),
+  enabled: boundary.boolean,
+  countedTo: timestampSchema,
+  waiting: boundary.optional(boundary.object({
+    at: timestampSchema,
+    manual: boundary.optional(boundary.literal(true)),
+    late: boundary.optional(boundary.enumeration('busy', 'away')),
+    compactedAt: boundary.optional(timestampSchema),
+  })),
+  runs: boundary.array(boundary.object({ at: timestampSchema, status: boundary.enumeration('ok', 'waited', 'skipped', 'failed'), detail: boundary.string })),
+  setBy: boundary.optional(setBySchema),
+});
+const triggerSentSchema = boundary.object({
+  text: boundary.nonEmptyString,
+  at: timestampSchema,
+  name: boundary.optional(boundary.nonEmptyString),
+  setBy: boundary.enumeration('person', 'agent'),
+  agent: boundary.optional(boundary.nonEmptyString),
+  setAt: timestampSchema,
+});
+
+/** A message that waited under Send a message later, as the stored once trigger that replaced it. */
+function laterAsTrigger(item: SessionLaterMessage): JsonObject {
+  return {
+    id: item.id, name: triggerNameFrom(item.message), prompt: item.message, at: item.at, enabled: true,
+    countedTo: new Date(Date.parse(item.at) - 1).toISOString(), runs: [], setBy: { by: 'person', at: item.at },
+  };
+}
+
 /** A Session's Agent Farm snapshot, relative to its folder (T-110). */
 const SNAPSHOT_PATH = boundary.refine(boundary.nonEmptyString, value => /^\.agent-farm\/snapshots\/[^/\\.][^/\\]*$/.test(value), 'expected .agent-farm/snapshots/<digest>');
 
@@ -112,6 +167,7 @@ const sessionSchema = boundary.object({
   move: boundary.optional(boundary.object({
     state: boundary.enumeration('arriving', 'moving', 'moved'),
     machine: boundary.nonEmptyString,
+    computerId: boundary.optional(boundary.nonEmptyString),
     moveId: boundary.nonEmptyString,
     at: boundary.string,
   })),
@@ -121,7 +177,13 @@ const sessionSchema = boundary.object({
   archived: boundary.optional(boundary.boolean),
   archivedAt: boundary.optional(boundary.string),
   isPinned: boundary.optional(boundary.boolean),
+  snooze: boundary.optional(snoozeSchema),
+  triggers: boundary.optional(boundary.array(triggerSchema)),
+  triggerSent: boundary.optional(boundary.array(triggerSentSchema)),
+  groupId: boundary.optional(boundary.nonEmptyString),
   agentRepliedAt: boundary.optional(boundary.string),
+  usageLimits: boundary.optional(usageLimitsSchema),
+  latestMessage: boundary.optional(boundary.object({ text: boundary.string, at: boundary.string })),
   readState: boundary.optional(boundary.object({ clock: boundary.number, viewed: boundary.number, replied: boundary.number })),
   replyCursors: boundary.optional(boundary.object({
     panelId: boundary.nonEmptyString,
@@ -135,10 +197,13 @@ const sessionSchema = boundary.object({
   customResume: boundary.optional(boundary.nullable(customCommandResumeSchema)),
   resume: boundary.optional(boundary.nonEmptyString),
   openingPrompt: boundary.optional(boundary.nonEmptyString),
+  openingChoices: boundary.optional(boundary.object({ agent: paneChatAgentSchema, model: boundary.optional(boundary.string), effort: boundary.optional(boundary.string) })),
   profile: boundary.optional(boundary.string),
+  instructionMode: boundary.optional(boundary.enumeration(...SESSION_INSTRUCTION_MODES)),
   agentProfile: boundary.optional(sessionAgentProfileSchema),
   startedThrough: boundary.optional(boundary.enumeration('agent-farm', 'direct')),
   agentFarmSnapshot: boundary.optional(SNAPSHOT_PATH),
+  firstAgentFarmSnapshot: boundary.optional(boundary.nullable(SNAPSHOT_PATH)),
   internalSessionId: boundary.nonEmptyString,
   // One panel id per configured agent, rebuilt in sanitizeSession.
   panelIds: boundary.jsonObject,
@@ -182,27 +247,93 @@ export interface OrchestrationSessionMembership {
   associations: Array<{ paneId: string; panelIds: string[]; machine?: OrchestrationAssociation['machine'] }>;
 }
 
+const appStorePath = () => path.join(getAppDirectory(), 'orchestration-sessions.json');
+/** The store the Session manager reads and writes, once it has one. */
+let appStore: OrchestrationSessionStore | undefined;
+
+/** The app's one lasting store: `savedSessions` finds what it holds. */
+export function openAppStore(): OrchestrationSessionStore {
+  appStore = new OrchestrationSessionStore(appStorePath());
+  return appStore;
+}
+
+/**
+ * Every Session as saved, only to look at, for a tab that opens or starts without the Session
+ * manager. The app's store already holds what it last loaded or saved, so the file, which for a
+ * heavy user is megabytes to read and check, is read only when it is not that.
+ */
+export function savedSessions(): readonly OrchestrationSessionRecord[] {
+  const filePath = appStorePath();
+  const store = appStore?.holdsFile(filePath) ? appStore : new OrchestrationSessionStore(filePath);
+  return store === appStore ? store.look().sessions : store.read().sessions;
+}
+
+// Both terminal and chat restarts can bypass the Session manager's open path.
+export function readSessionForLaunch(id: string): OrchestrationSessionRecord | undefined {
+  return savedSessions().find(session => session.id === id);
+}
+
 export class OrchestrationSessionStore {
   private loaded = false;
   private data: OrchestrationSessionStoreData = emptyStore();
   private cursors: Record<string, RemoteJournalCursor> = {};
+  /**
+   * The store's own Sessions and each one's text in the file. They are valid and frozen, so `write`
+   * neither checks, copies nor turns into text the ones it gets back unchanged.
+   */
+  private readonly texts = new WeakMap<OrchestrationSessionRecord, Buffer>();
+  private pending?: OrchestrationSessionStoreData;
+  private saving?: Promise<void>;
+  /** The store's file, and the remote members' file, as this store last loaded or saved them (`fileStamp`). */
+  private stamps = { sessions: '', remote: '' };
 
   constructor(
     private readonly filePath: string,
   ) {}
 
+  /** True while this store has loaded `filePath` and nothing else has written it since. */
+  holdsFile(filePath: string): boolean {
+    return this.loaded && path.resolve(filePath) === path.resolve(this.filePath)
+      && this.stamps.sessions === fileStamp(this.filePath) && this.stamps.remote === fileStamp(this.remoteFilePath);
+  }
+
+  /** A copy of everything, for callers that change it in place. It costs a full copy: to only look, use `look`. */
   read(): OrchestrationSessionStoreData {
     this.ensureLoaded();
     return cloneStore(this.data);
   }
 
   /**
+   * The stored data itself, for callers that only read it or build new records from it. It is
+   * frozen all the way down: changing it throws. Agents change state many times a minute, and each
+   * change reads the store several times, so those reads must not copy every Session's history.
+   */
+  look(): Readonly<OrchestrationSessionStoreData> {
+    this.ensureLoaded();
+    if (!Object.isFrozen(this.data)) this.data = this.own(this.data);
+    return this.data;
+  }
+
+  /** `data` as the store keeps it: Sessions it already owns as they are, the others copied, frozen and turned into text. */
+  private own(data: OrchestrationSessionStoreData): OrchestrationSessionStoreData {
+    return deepFreeze({
+      ...data,
+      sessions: data.sessions.map(session => {
+        if (this.texts.has(session)) return session;
+        const owned = deepFreeze(cloneJson(session));
+        this.texts.set(owned, Buffer.from(sessionText(owned)));
+        return owned;
+      }),
+    });
+  }
+
+  /**
    * Who each Session is and which Panes it owns, copied without its history: Approvals looks
    * Sessions up on hot paths, where cloning every Session's activity would cost far more.
    */
-  memberships(): OrchestrationSessionMembership[] {
+  memberships(only?: ReadonlySet<string>): OrchestrationSessionMembership[] {
     this.ensureLoaded();
-    return this.data.sessions.map(membershipOf);
+    return (only ? this.data.sessions.filter(session => only.has(session.id)) : this.data.sessions).map(membershipOf);
   }
 
   /** One Session's `memberships` entry, copying nothing of the others: to-dos ask on every status tick. */
@@ -212,29 +343,94 @@ export class OrchestrationSessionStore {
     return session && membershipOf(session);
   }
 
-  /**
-   * Validate and atomically publish a complete snapshot. Callers must pass a
-   * newly-created value; the in-memory snapshot is changed only after the
-   * rename succeeds so readers never observe a mutation that failed to land.
-   */
-  write(next: OrchestrationSessionStoreData): void {
+  private validated(next: OrchestrationSessionStoreData): OrchestrationSessionStoreData {
     this.ensureLoaded();
     const problems: string[] = [];
-    const validated = sanitizeStore(next, problems);
+    const { sessions, ...envelope } = next;
+    const validated = assembleStore(envelope, sessions, problems, (session, index) =>
+      this.texts.has(session) ? session : sanitizeSession(session, index, problems));
     if (problems.length > 0) throw new Error(`Invalid orchestration Session store write: ${problems.join('; ')}`);
+    return this.own(validated);
+  }
+
+  /** A standalone writer that needs the file before returning. The Session manager uses save. */
+  write(next: OrchestrationSessionStoreData): void {
+    if (this.saving) throw new PaneError('SESSION_SAVE_BUSY', 'A Session save is in progress.', 'Wait for it to finish, then try again.');
+    const stored = this.validated(next);
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
-    const remote: Record<string, OrchestrationAssociation[]> = {};
-    const local = {
-      ...validated,
-      sessions: validated.sessions.map(session => {
-        const members = session.associations.filter(association => association.machine);
-        if (members.length > 0) remote[session.id] = members;
-        return { ...session, associations: session.associations.filter(association => !association.machine) };
-      }),
-    };
-    if (Object.keys(remote).length > 0 || fs.existsSync(this.remoteFilePath)) writeAtomically(this.remoteFilePath, { associations: remote, cursors: this.cursors });
-    writeAtomically(this.filePath, local);
-    this.data = cloneStore(validated);
+    const remote = this.writeRemote(stored);
+    this.stamps = { sessions: writeAtomically(this.filePath, Buffer.concat(this.fileParts(stored))), remote };
+    this.data = stored;
+  }
+
+  /**
+   * The manager serializes read/modify/save under its Session lock. Complete snapshots
+   * queued together share a write. Only a successful rename publishes the new records.
+   */
+  save(next: OrchestrationSessionStoreData): Promise<void> {
+    this.pending = this.validated(next);
+    this.saving ??= this.drain();
+    return this.saving;
+  }
+
+  async flush(): Promise<void> {
+    await this.saving;
+  }
+
+  private async drain(): Promise<void> {
+    try {
+      await fs.promises.mkdir(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
+      while (this.pending) {
+        const stored = this.pending;
+        this.pending = undefined;
+        const temporary = `${this.filePath}.tmp-${process.pid}-${randomUUID()}`;
+        try {
+          const file = await fs.promises.open(temporary, 'wx', 0o600);
+          try {
+            const parts = this.fileParts(stored);
+            const { bytesWritten } = await file.writev(parts);
+            if (bytesWritten !== parts.reduce((size, part) => size + part.length, 0)) throw new PaneError('SESSION_SAVE_INCOMPLETE', 'Pane could only write part of the Session file.', 'Check free disk space and try again.');
+          } finally {
+            await file.close();
+          }
+          const stamp = fileStamp(temporary);
+          // A cursor can advance while the large file is being written. Publish the
+          // small sidecar with the current cursors and the new associations together.
+          const remote = this.writeRemote(stored);
+          if (remote === NO_FILE) await fs.promises.rename(temporary, this.filePath);
+          else fs.renameSync(temporary, this.filePath);
+          this.stamps = { sessions: stamp, remote: remote === NO_FILE ? this.stamps.remote : remote };
+          this.data = stored;
+        } catch (error) {
+          await fs.promises.rm(temporary, { force: true });
+          throw error;
+        }
+      }
+    } finally {
+      this.pending = undefined;
+      this.saving = undefined;
+    }
+  }
+
+  private writeRemote(stored: OrchestrationSessionStoreData): string {
+    const remote = remoteMembersOf(stored);
+    return Object.keys(remote).length > 0 || fs.existsSync(this.remoteFilePath)
+      ? writeAtomically(this.remoteFilePath, jsonText({ associations: remote, cursors: this.cursors })) : NO_FILE;
+  }
+
+  /** Reuse the UTF-8 bytes of unchanged Sessions. Never join or encode the whole history on a click. */
+  private fileParts(stored: OrchestrationSessionStoreData): Buffer[] {
+    const envelope = jsonText({ ...stored, sessions: [] });
+    if (!stored.sessions.length) return [Buffer.from(envelope)];
+    const at = envelope.indexOf('"sessions": []') + '"sessions": '.length;
+    const parts: Buffer[] = [Buffer.from(envelope.slice(0, at) + '[\n')];
+    const separator = Buffer.from(',\n');
+    for (const session of stored.sessions) {
+      if (parts.length > 1) parts.push(separator);
+      parts.push(this.texts.get(session) ?? Buffer.from(sessionText(session)));
+    }
+    parts.push(Buffer.from('\n  ]' + envelope.slice(at + 2)));
+    return parts;
   }
 
   /**
@@ -269,13 +465,16 @@ export class OrchestrationSessionStore {
   saveRemoteCursor(machineId: string, cursor: RemoteJournalCursor): void {
     this.ensureLoaded();
     this.cursors = { ...this.cursors, [machineId]: { ...cursor } };
-    const remote: Record<string, OrchestrationAssociation[]> = {};
-    for (const session of this.data.sessions) {
-      const members = session.associations.filter(association => association.machine);
-      if (members.length > 0) remote[session.id] = members;
-    }
     fs.mkdirSync(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
-    writeAtomically(this.remoteFilePath, { associations: remote, cursors: this.cursors });
+    this.stamps.remote = writeAtomically(this.remoteFilePath, jsonText({ associations: remoteMembersOf(this.data), cursors: this.cursors }));
+  }
+
+  forgetRemoteCursor(machineId: string): void {
+    this.ensureLoaded();
+    if (!Object.hasOwn(this.cursors, machineId)) return;
+    const { [machineId]: _removed, ...cursors } = this.cursors;
+    this.stamps.remote = writeAtomically(this.remoteFilePath, jsonText({ associations: remoteMembersOf(this.data), cursors }));
+    this.cursors = cursors;
   }
 
   /** The remote members' file beside the store. */
@@ -290,6 +489,8 @@ export class OrchestrationSessionStore {
    */
   private ensureLoaded(): void {
     if (this.loaded) return;
+    // Taken first: a write that lands while the file is read then shows as a change.
+    this.stamps = { sessions: fileStamp(this.filePath), remote: fileStamp(this.remoteFilePath) };
     let raw: string;
     try {
       raw = fs.readFileSync(this.filePath, 'utf8');
@@ -363,11 +564,47 @@ function safeJson(raw: string): JsonValue | undefined {
   }
 }
 
-function writeAtomically(filePath: string, value: OrchestrationSessionStoreData | { associations: Record<string, OrchestrationAssociation[]>; cursors: Record<string, RemoteJournalCursor> }): void {
+/** Each Session's members on other machines, which are saved in their own file. */
+function remoteMembersOf(data: OrchestrationSessionStoreData) {
+  const remote: Record<string, OrchestrationAssociation[]> = {};
+  for (const session of data.sessions) {
+    const members = session.associations.filter(association => association.machine);
+    if (members.length > 0) remote[session.id] = members;
+  }
+  return remote;
+}
+
+function jsonText(value: OrchestrationSessionStoreData | { associations: Record<string, OrchestrationAssociation[]>; cursors: Record<string, RemoteJournalCursor> }): string {
+  return `${JSON.stringify(value, null, 2)}\n`;
+}
+
+/** One Session as it stands in the file's list, without its members on other machines. */
+function sessionText(session: OrchestrationSessionRecord): string {
+  const local = { ...session, associations: session.associations.filter(association => !association.machine) };
+  // Every line break in the text is JSON's own layout: one inside a string is written as \n.
+  // Joined, not `replaceAll`: that leaves V8 a string of thousands of pieces, which takes far more memory while kept.
+  return `    ${JSON.stringify(local, null, 2).split('\n').join('\n    ')}`;
+}
+
+const NO_FILE = 'none';
+
+/** What tells one saved version of a file from the next: each save is a new file, renamed into place. */
+function fileStamp(filePath: string): string {
+  const stat = fs.statSync(filePath, { bigint: true, throwIfNoEntry: false });
+  return stat ? `${stat.ino}:${stat.mtimeNs}:${stat.size}` : NO_FILE;
+}
+
+/**
+ * Returns the `fileStamp` of what it saved, which a rename leaves as it is. Taken before the rename:
+ * nothing can fail once the file has landed, and another process's file is never taken for this one.
+ */
+function writeAtomically(filePath: string, text: string | Buffer): string {
   const temporaryPath = `${filePath}.tmp-${process.pid}-${randomUUID()}`;
   try {
-    fs.writeFileSync(temporaryPath, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+    fs.writeFileSync(temporaryPath, text, { mode: 0o600 });
+    const stamp = fileStamp(temporaryPath);
     fs.renameSync(temporaryPath, filePath);
+    return stamp;
   } finally {
     if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath);
   }
@@ -377,19 +614,29 @@ function writeAtomically(filePath: string, value: OrchestrationSessionStoreData 
  * Decodes a store, dropping or repairing each bad entry and describing it in `problems`. The
  * sessions array is taken whatever the version or other envelope fields say.
  */
-function sanitizeStore(value: JsonValue | OrchestrationSessionStoreData, problems: string[]): OrchestrationSessionStoreData {
+function sanitizeStore(value: JsonValue, problems: string[]): OrchestrationSessionStoreData {
   const envelope = decodeOptionalBoundary(value, boundary.jsonObject) ?? {};
+  const entries = decodeOptionalBoundary(envelope.sessions, boundary.array(boundary.json));
+  if (!entries) problems.push('found no sessions array');
+  return assembleStore(envelope, entries ?? [], problems, (entry, index) => sanitizeSession(entry, index, problems));
+}
+
+/** A store from its envelope fields and its Sessions, each checked by `sanitize`; what is wrong with the whole goes in `problems`. */
+function assembleStore<Entry>(
+  envelope: { version?: JsonValue; selectedSessionId?: JsonValue; order?: JsonValue },
+  entries: readonly Entry[],
+  problems: string[],
+  sanitize: (entry: Entry, index: number) => OrchestrationSessionRecord | undefined,
+): OrchestrationSessionStoreData {
   if (envelope.version !== ORCHESTRATION_SESSION_STORE_VERSION) {
     problems.push(`read a store marked version ${JSON.stringify(envelope.version) ?? 'missing'} as version ${ORCHESTRATION_SESSION_STORE_VERSION}`);
   }
-  const entries = decodeOptionalBoundary(envelope.sessions, boundary.array(boundary.json));
-  if (!entries) problems.push('found no sessions array');
   const selectedSessionId = optionalField(envelope.selectedSessionId, boundary.nonEmptyString, 'selectedSessionId', problems);
   const order = optionalField(envelope.order, boundary.array(boundary.nonEmptyString), 'order', problems);
   const sessions: OrchestrationSessionRecord[] = [];
   const ids = new Set<string>();
-  (entries ?? []).forEach((entry, index) => {
-    const session = sanitizeSession(entry, index, problems);
+  entries.forEach((entry, index) => {
+    const session = sanitize(entry, index);
     if (!session) return;
     if (ids.has(session.id)) {
       problems.push(`dropped a duplicate of Session ${session.id}`);
@@ -416,7 +663,7 @@ function optionalField<Value>(value: JsonValue | undefined, schema: BoundarySche
   return decoded;
 }
 
-function sanitizeSession(value: JsonValue, index: number, problems: string[]): OrchestrationSessionRecord | undefined {
+function sanitizeSession(value: JsonValue | OrchestrationSessionRecord, index: number, problems: string[]): OrchestrationSessionRecord | undefined {
   const entry = decodeOptionalBoundary(value, boundary.jsonObject);
   if (!entry) {
     problems.push(`dropped Session entry ${index}: expected an object`);
@@ -444,8 +691,22 @@ function sanitizeSession(value: JsonValue, index: number, problems: string[]): O
     problems.push(`${label}: dropped the WSL distribution of a native Session`);
     delete fields.wslDistribution;
   }
+  if (fields.instructionMode !== undefined && !decodes(fields.instructionMode, boundary.enumeration(...SESSION_INSTRUCTION_MODES), `${label} instruction mode`, problems)) delete fields.instructionMode;
   // A Session whose profile can't be read starts its agent directly, as before T-63, rather than being dropped.
+  if (fields.usageLimits !== undefined && !decodes(fields.usageLimits, usageLimitsSchema, `${label} usage limits`, problems)) delete fields.usageLimits;
   if (fields.agentProfile !== undefined && !decodes(fields.agentProfile, sessionAgentProfileSchema, `${label} agent profile`, problems)) delete fields.agentProfile;
+  // A snooze, a later message, a trigger or a group that can't be read is dropped: the Session shows in the list as before.
+  if (fields.snooze !== undefined && !decodes(fields.snooze, snoozeSchema, `${label} snooze`, problems)) delete fields.snooze;
+  if (fields.triggers !== undefined) fields.triggers = keepValidEntries(fields.triggers, triggerSchema, `${label} triggers`, problems);
+  if (fields.triggerSent !== undefined) fields.triggerSent = keepValidEntries(fields.triggerSent, triggerSentSchema, `${label} sent trigger messages`, problems);
+  // Messages from Send a message later carry over as once triggers, and are saved that way with the next write.
+  if (fields.later !== undefined) {
+    const later = keepValidEntries(fields.later, laterSchema, `${label} later messages`, problems);
+    delete fields.later;
+    const carried = later.map(item => laterAsTrigger(decodeBoundary(item, laterSchema)));
+    if (carried.length > 0) fields.triggers = [...(Array.isArray(fields.triggers) ? fields.triggers : []), ...carried];
+  }
+  if (fields.groupId !== undefined && !decodes(fields.groupId, boundary.nonEmptyString, `${label} group`, problems)) delete fields.groupId;
   // A snapshot path that can't be read is dropped: the Session runs as one from before T-110 until its next Reload.
   if (fields.agentFarmSnapshot !== undefined && !decodes(fields.agentFarmSnapshot, SNAPSHOT_PATH, `${label} Agent Farm snapshot`, problems)) delete fields.agentFarmSnapshot;
   try {
@@ -509,8 +770,21 @@ function membershipOf(session: OrchestrationSessionRecord): OrchestrationSession
 }
 
 function cloneStore(value: OrchestrationSessionStoreData): OrchestrationSessionStoreData {
+  return cloneJson(value);
+}
+
+function cloneJson<Value extends OrchestrationSessionStoreData | OrchestrationSessionRecord>(value: Value): Value {
   // SAFETY: Store values have just passed the versioned boundary schema and contain JSON data only.
-  return JSON.parse(JSON.stringify(value)) as OrchestrationSessionStoreData;
+  return JSON.parse(JSON.stringify(value)) as Value;
+}
+
+/** Freezes JSON data and everything in it. What counts as frozen already needs nothing: text and numbers, and parts frozen here before. */
+function deepFreeze<Value extends object>(value: Value): Value {
+  if (!Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const child of Object.values(value)) deepFreeze(child);
+  }
+  return value;
 }
 
 interface FileSystemError extends Error {

@@ -81,6 +81,17 @@ describe('sessionApprovals', () => {
     expect(found.held).toEqual([]);
   });
 
+  it('leaves the hidden cards To-dos raised out of the move, but still counts a worker\'s question linked to a to-do', () => {
+    const todo = { number: 1, title: 'Invoice PDFs' };
+    const filed = { name: 'T-1', agent: 'Pane', session: { id: 'session-1', name: 'Doozy', paneId: 'orch-pane' } };
+    const review = item('1', { todo: { ...todo, kind: 'review' }, source: filed });
+    const fromWorker = item('2', { todo });
+    const fromElsewhere = item('3', { todo, source: { ...filed, agent: 'Claude', panelId: 'elsewhere-tab' } });
+    const found = sessionApprovals([review, fromWorker, fromElsewhere], ids);
+    expect(found.held.map(approval => approval.id)).toEqual(['3']);
+    expect(found.carried.map(approval => approval.id)).toEqual(['2']);
+  });
+
   it('holds an answer in its Undo hold, and an open card that can\'t move; ignores other Sessions\' and ended ones', () => {
     const elsewhere = item('3', { source: { name: 'w', agent: 'Claude', paneId: 'other-pane', panelId: 't', session: { id: 'session-2', name: 'X', paneId: 'x' } } });
     // Another Session's card that only mentions this Session (say, a link into its folder) is never this move's.

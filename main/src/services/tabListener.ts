@@ -3,7 +3,7 @@ import http from 'http';
 import type { AddressInfo } from 'net';
 
 /** What a tab's token lets it reach: its Claude prompt hooks, or Pane's MCP tools. */
-export type TabTokenKind = 'claude-hook' | 'mcp';
+export type TabTokenKind = 'claude-hook' | 'claude-check-back' | 'mcp';
 
 /** Serves the requests whose path starts with its prefix; the listener answers 404 to the rest. */
 export type TabRoute = (request: http.IncomingMessage, response: http.ServerResponse, path: string) => Promise<void>;

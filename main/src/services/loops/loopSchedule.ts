@@ -1,13 +1,9 @@
 import { Cron } from 'croner';
-import {
-  LOOP_MIN_INTERVAL_MS,
-  LOOP_MISS_GRACE_MS,
-  type LoopSchedulePreview,
-} from '../../../../shared/types/loop';
+import { LOOP_MIN_INTERVAL_MS, type LoopSchedulePreview } from '../../../../shared/types/loop';
 import { describeSchedule, scheduleFromCron } from '../../../../shared/utils/loopSchedule';
 
 /**
- * When a loop runs. Cron in the host's local time zone, read by croner, which
+ * When a repeating trigger runs (once a loop's schedule). Cron in the host's local time zone, read by croner, which
  * handles daylight saving: a slot in the skipped hour runs at the first valid
  * time, and a repeated hour runs once.
  */
@@ -63,8 +59,8 @@ export function previewLoopSchedule(cron: string, nowMs: number): LoopSchedulePr
   };
 }
 
-/** A picker shape in the picker's words; an hourly step or anything else as its cron. */
-function describeCron(cron: string): string {
+/** A picker shape in the picker's words, several hours a day or an hourly step in words too, and anything else as its cron. */
+export function describeCron(cron: string): string {
   const text = cron.trim().replace(/\s+/g, ' ');
   const picked = describeSchedule(scheduleFromCron(text));
   if (picked) return picked;
@@ -73,32 +69,12 @@ function describeCron(cron: string): string {
   if (step && minute === '0' && day === '*' && month === '*' && weekday === '*') {
     return step[1] === '1' ? 'Hourly, on the hour' : `Every ${step[1]} hours`;
   }
-  return `Cron ${text}`;
-}
-
-export type LoopDecision =
-  | { kind: 'wait'; atMs: number | null }
-  | { kind: 'run'; slotAtMs: number }
-  | { kind: 'skip'; slotAtMs: number };
-
-/**
- * What to do about a loop now, counting only slots after `fromMs` (the last
- * slot it handled, or when its schedule last started counting).
- *
- * A slot up to the grace period late runs. Later than that, only the latest
- * missed slot is recorded as skipped: missed runs are never caught up.
- */
-export function decideLoop(cron: string, fromMs: number, nowMs: number): LoopDecision {
-  const schedule = parseStoredCron(cron);
-  if (!schedule) return { kind: 'wait', atMs: null };
-  let latest = schedule.nextRun(new Date(fromMs));
-  if (!latest || latest.getTime() > nowMs) return { kind: 'wait', atMs: latest?.getTime() ?? null };
-
-  // The 60-minute floor bounds this walk to one step per hour away.
-  for (let next = schedule.nextRun(latest); next && next.getTime() <= nowMs; next = schedule.nextRun(next)) {
-    latest = next;
+  // Several hours a day: the words for one of them ("Daily at 9:00 AM"), with every time.
+  const each = (hour ?? '').split(',').map(one => scheduleFromCron([minute, one, day, month, weekday].join(' '))).sort((a, b) => a.hour - b.hour);
+  if (each.length > 1 && each.every(({ repeat }) => repeat !== 'custom' && repeat !== 'hourly')) {
+    const words = each.map(one => (describeSchedule(one) ?? '').split(' at '));
+    const times = words.map(([, time]) => time);
+    return `${words[0][0]} at ${times.slice(0, -1).join(', ')} and ${times[times.length - 1]}`;
   }
-
-  const slotAtMs = latest.getTime();
-  return nowMs - slotAtMs <= LOOP_MISS_GRACE_MS ? { kind: 'run', slotAtMs } : { kind: 'skip', slotAtMs };
+  return `Cron ${text}`;
 }

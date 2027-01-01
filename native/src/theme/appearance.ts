@@ -3,7 +3,7 @@ import { DEFAULT_APPEARANCE, isTheme, type AppearanceMode, type Theme } from '@s
 /**
  * Settings › Display › Appearance, as the desktop's Appearance has it: follow the system with a
  * theme for each of light and dark, or pin one theme. The phone has no Custom theme, so every
- * slot is one of the 27 shipped themes. Plain TypeScript so it is tested without React Native.
+ * slot is one of the 28 shipped themes. Plain TypeScript so it is tested without React Native.
  */
 export interface PhoneAppearance {
   mode: AppearanceMode;
@@ -14,12 +14,12 @@ export interface PhoneAppearance {
   dark: Theme;
 }
 
-/** The desktop's defaults (D-27, Q4): Folio in light, Dusk (OLED) in dark, following the system. */
+/** The desktop's defaults, following the system, except in dark: the phone starts on Graphite. */
 export const DEFAULT_PHONE_APPEARANCE: PhoneAppearance = {
   mode: DEFAULT_APPEARANCE.appearanceMode,
   theme: DEFAULT_APPEARANCE.theme,
   light: DEFAULT_APPEARANCE.systemLightTheme,
-  dark: DEFAULT_APPEARANCE.systemDarkTheme,
+  dark: 'graphite',
 };
 
 /** The slots a picker can fill. */
@@ -47,11 +47,6 @@ export function parsePhoneAppearance(saved: string | null): PhoneAppearance {
 /** The theme on screen now, given the system's light or dark setting. */
 export function activeTheme(appearance: PhoneAppearance, system: 'light' | 'dark'): Theme {
   return appearance.mode === 'fixed' ? appearance.theme : appearance[system];
-}
-
-/** The slot a picker for the active theme fills: the pinned theme, or the system's current slot. */
-export function activeSlot(appearance: PhoneAppearance, system: 'light' | 'dark'): AppearanceSlot {
-  return appearance.mode === 'fixed' ? 'theme' : system;
 }
 
 export function isAppearanceSlot(value: unknown): value is AppearanceSlot {

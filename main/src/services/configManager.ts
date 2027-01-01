@@ -1,8 +1,9 @@
+import { SESSION_INSTRUCTION_MODES } from '../../../shared/types/sessionProfile';
 import { validateCustomCommandResume } from '../../../shared/types/customCommandResume';
 import { EventEmitter } from 'events';
 import type { AppConfig } from '../types/config';
-import type { AnalyticsIdentity } from '../../../shared/types/config';
-import { DEFAULT_PANE_CHAT_AGENT, normalizePaneChatAgent } from '../../../shared/types/paneChat';
+import type { AnalyticsIdentity, SettingsFileProblem } from '../../../shared/types/config';
+import { DEFAULT_PANE_CHAT_AGENT, normalizePaneChatAgent, type PaneChatAgent } from '../../../shared/types/paneChat';
 import { DEFAULT_TERMINAL_FONT_SIZE } from '../../../shared/types/appearance';
 import { DEFAULT_AUTO_PAUSE_HOURS, DEFAULT_CHAT_RELEASE_MINUTES } from '../../../shared/types/autoPause';
 import { DEFAULT_BACKGROUND_ACTIVITY } from '../../../shared/types/backgroundActivity';
@@ -18,11 +19,13 @@ import { randomUUID } from 'crypto';
 import { isDeepStrictEqual } from 'util';
 import { HOME_GIT_SCAN_WARNING, isHomeDirectory } from '../utils/gitScanSafety';
 import { getAppDirectory } from '../utils/appDirectory';
+import { environmentOptOut } from '../utils/environmentOptOut';
 import { PaneError } from '../../../shared/paneError';
 import { CustomThemeManager } from './customThemeManager';
 import { CUSTOM_THEME_FILE } from '../../../shared/types/customTheme';
 import { clearShellPathCache } from '../utils/shellPath';
-import { restampCardsOn, restampHealthNotifications, restampNotifySwitch, restampSharedCredentials } from './sharedCredentials';
+import { restampCardsOn, restampExperimentalSwitches, restampHealthNotifications, restampNotifySwitch, restampSharedCredentials } from './sharedCredentials';
+import { sessionCommandAgent } from './agents/agentIdentity';
 import {
   boundary,
   decodeBoundary,
@@ -51,11 +54,6 @@ const DEFAULT_POSTHOG_HOST = 'https://runpane.com/api/c';
 /** Bump when agentContext defaults change for existing configs (2: repo AGENTS.md off). */
 export const AGENT_CONTEXT_DEFAULTS_VERSION = 2;
 
-/** DO_NOT_TRACK=1 or a non-empty RUNPANE_TELEMETRY_DISABLED turns off all analytics, whatever config.json says. */
-export function analyticsDisabledByEnvironment(): boolean {
-  return process.env.DO_NOT_TRACK === '1' || Boolean(process.env.RUNPANE_TELEMETRY_DISABLED);
-}
-
 function defaultAnalyticsConfig(): NonNullable<AppConfig['analytics']> {
   return {
     enabled: true,
@@ -68,6 +66,68 @@ const machineMarksSchema = boundary.record(boundary.object({
   letters: boundary.optional(boundary.string),
   color: boundary.optional(boundary.enumeration(...MACHINE_COLOR_NAMES)),
 }));
+
+const sessionCommandsSchema = boundary.record(boundary.string);
+
+/**
+ * The per-agent Session launch commands a config holds (#2023): malformed hand-edited entries
+ * dropped, and a legacy global command read into the agent it runs, so Settings and New Session
+ * offer it to that agent alone. A command no agent can be named for (an Agent Farm profile) stays
+ * a global default, applied as before when it fits. Returns whether the saved form changed.
+ */
+function normalizeSessionCommands(config: AppConfig): boolean {
+  const saved = config.defaultSessionCommands;
+  const commands: Partial<Record<PaneChatAgent, string>> = {};
+  let changed = false;
+  if (saved !== undefined) {
+    const decoded = decodeOptionalBoundary(saved, sessionCommandsSchema);
+    if (decoded === undefined) {
+      console.warn('[ConfigManager] defaultSessionCommands: ignored a malformed value in config.json. Per-agent launch commands are saved from Settings › AI & Agents › Session defaults.');
+      changed = true;
+    } else {
+      Object.assign(commands, decoded);
+    }
+  }
+  const legacyValue = config.defaultSessionCommand;
+  const legacy = decodeOptionalBoundary(legacyValue, boundary.string);
+  if (legacyValue !== undefined && legacy === undefined) {
+    console.warn('[ConfigManager] defaultSessionCommand: ignored a malformed value in config.json. The Session launch command is saved from Settings › AI & Agents › Session defaults.');
+    delete config.defaultSessionCommand;
+    changed = true;
+  }
+  const legacyAgent = legacy !== undefined ? sessionCommandAgent(legacy, config.defaultSessionResume) : undefined;
+  if (legacyAgent) {
+    if (commands[legacyAgent] === undefined) commands[legacyAgent] = legacy;
+    delete config.defaultSessionCommand;
+    changed = true;
+  }
+  if (Object.keys(commands).length > 0) config.defaultSessionCommands = commands;
+  else delete config.defaultSessionCommands;
+  return changed;
+}
+
+/**
+ * An update still naming a legacy global Session command saves it for the agent the command
+ * runs, into the per-agent defaults (#2023). A command no agent can be named for stays global.
+ */
+function legacySessionCommandUpdate(updates: Partial<AppConfig>, current: AppConfig): Partial<AppConfig> {
+  // A blank one clears the saved wrapper; it is no agent's command.
+  if (updates.defaultSessionCommand === undefined || updates.defaultSessionCommand === '') return updates;
+  const legacy = decodeOptionalBoundary(updates.defaultSessionCommand, boundary.string);
+  if (legacy === undefined) {
+    const withoutMalformed = { ...updates };
+    delete withoutMalformed.defaultSessionCommand;
+    return withoutMalformed;
+  }
+  // An explicit null clears the saved resume; only an omitted key falls back to the current one.
+  const resume = 'defaultSessionResume' in updates ? updates.defaultSessionResume : current.defaultSessionResume;
+  const agent = sessionCommandAgent(legacy, resume);
+  if (!agent) return updates;
+  const commands = { ...current.defaultSessionCommands, ...updates.defaultSessionCommands, [agent]: legacy };
+  const translated: Partial<AppConfig> = { ...updates, defaultSessionCommands: commands };
+  delete translated.defaultSessionCommand;
+  return translated;
+}
 
 /** customLinks as Settings › Links can show them: hand-edited entries missing a field are dropped and logged. */
 function decodeCustomLinks(saved: CustomLink[]): CustomLink[] {
@@ -98,6 +158,26 @@ const INVALID_CONFIG_RETRY_MS = 2_000;
 
 type DiskRead = { kind: 'missing' } | { kind: 'invalid'; reason: string } | { kind: 'ok'; text: string };
 type ConfigKey = keyof AppConfig;
+
+/**
+ * The lists and maps that may change before config.json was ever read: applyUpdates merges them entry by
+ * entry, except the last choices in the create dialog, which Pane saves by itself. Not agentContext: Pane's
+ * copy has a default for each of its fields, and those would replace the ones in the file.
+ */
+const CHANGEABLE_UNREAD: ReadonlySet<string> = new Set<ConfigKey>([
+  'analytics', 'keyboardShortcutOverrides', 'machineHealth', 'notify', 'sessionCreationPreferences',
+]);
+
+/**
+ * Where `text` stops being JSON. The error quotes the text around the mistake, which can hold an API key,
+ * so the line it is on stands in for that.
+ */
+function jsonProblem(text: string, message: string): string {
+  const [, problem, snippet] = /^([^,]*(?:',')?[^,]*), (?:\.\.\.)?"([\s\S]*)"(?:\.\.\.)? is not valid JSON$/u.exec(message) ?? [];
+  if (problem === undefined) return message;
+  const at = text.indexOf(snippet);
+  return at < 0 ? `${problem} in JSON` : `${problem} in JSON near line ${text.slice(0, at + snippet.length / 2).split('\n').length}`;
+}
 
 /** The updates whose value differs from `known`: what the caller is changing. */
 function pickChanged(known: AppConfig, updates: Partial<AppConfig>): Partial<AppConfig> {
@@ -132,12 +212,30 @@ function mergeChangedOverrides(
 /**
  * The keymap notice (D-236) for a config.json without `keymapNotice`. Only a
  * config the Pane app saved before the VS Code keymap gets it: every save by
- * the app since v0.0.1 carries `sessionCreationPreferences`. A file someone
- * else made before Pane's first launch, such as the runpane CLI's
- * `{ analytics: { installId } }`, is a fresh install with no old keys.
+ * the app since v0.0.1 carries `sessionCreationPreferences`. A file made
+ * before Pane's first launch, such as the one remote host setup writes, has no
+ * old keys to be told about.
  */
 function keymapNoticeForUnmarkedConfig(loaded: Partial<AppConfig>): 'pending' | 'seen' {
   return loaded.sessionCreationPreferences === undefined ? 'seen' : 'pending';
+}
+
+/**
+ * Profiles goes on once for every install, whatever its config.json said (D-718). The marker is
+ * saved in the same write, so turning Profiles off afterwards sticks.
+ */
+const PROFILES_TURNED_ON = { sessionProfilesEnabled: true, profilesTurnedOnOnce: true } satisfies Partial<AppConfig>;
+
+const cliOnlyConfigSchema = boundary.object({ analytics: boundary.object({ installId: boundary.string }) });
+
+/**
+ * The install id from a config.json holding only what the runpane CLI writes before Pane's first
+ * start, `{ analytics: { installId } }`. Pane saves every setting, so such a file is a fresh install.
+ */
+function cliOnlyInstallId(text: string): string | undefined {
+  const saved: unknown = JSON.parse(text);
+  const installId = decodeOptionalBoundary(saved, cliOnlyConfigSchema)?.analytics.installId;
+  return installId && isDeepStrictEqual(saved, { analytics: { installId } }) ? installId : undefined;
 }
 
 export class ConfigManager extends EventEmitter {
@@ -148,11 +246,14 @@ export class ConfigManager extends EventEmitter {
   private fileWatcher: FSWatcher | null = null;
   /** custom-theme.json, which lives beside config.json and rides the same folder watch. */
   readonly customTheme: CustomThemeManager;
+  private configStamp?: string;
   private lastConfigJson: string = '';
   private saveConfigQueue: Promise<void> = Promise.resolve();
   private hasReadConfigFile = false;
   /** config.json exists but Pane has never read it, so its analytics settings are unknown. */
   private configUnreadSinceLaunch = false;
+  /** Why config.json can't be read now; the window shows it (ipc/config.ts). */
+  private fileProblem: SettingsFileProblem | undefined;
   private diskCheckTimer: ReturnType<typeof setTimeout> | null = null;
   /** Keys changed in memory while config.json did not parse; saved once it does. */
   private pendingKeys = new Set<ConfigKey>();
@@ -186,9 +287,11 @@ export class ConfigManager extends EventEmitter {
       defaultOrchestratorAgent: DEFAULT_PANE_CHAT_AGENT,
       // A fresh install opens agents as chat tabs (D-329).
       chatTabsEnabled: true,
-      autopilotEnabled: false,
       notesEnabled: false,
+      sessionGroupsEnabled: false,
+      remoteScreenEnabled: false,
       todosEnabled: false,
+      // Startup turns it on (PROFILES_TURNED_ON); off here, so a config.json Pane can't read leaves it off.
       sessionProfilesEnabled: false,
       autoStartOnBoot: true,
       keepAwakeWhileSessionsActive: true,
@@ -267,11 +370,16 @@ export class ConfigManager extends EventEmitter {
   }
 
   async initialize(): Promise<void> {
-    const { restamped } = await this.enqueueConfigWrite(() => this.initializeFromDisk(true));
+    const { restamped } = await this.enqueueConfigWrite(() => this.initializeFromDisk('startup'));
     // Lets key sharing pick up a key edited by hand.
     if (restamped) this.emit('config-updated', this.config);
     this.customTheme.loadSync();
     await this.customTheme.deselectIfSelected();
+  }
+
+  private async fileStamp(path: string): Promise<string | undefined> {
+    const stat = await fs.stat(path).catch(() => undefined);
+    return stat && `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
   }
 
   /**
@@ -279,13 +387,20 @@ export class ConfigManager extends EventEmitter {
    * startup persists a migration here: a reload writes nothing, so it can never
    * race an outside edit, and its migration is saved with the next update.
    */
-  private async initializeFromDisk(persistMigration: boolean): Promise<{ changed: boolean; restamped: boolean }> {
+  private async initializeFromDisk(reason: 'startup' | 'reload' | 'watch'): Promise<{ changed: boolean; restamped: boolean }> {
+    const persistMigration = reason === 'startup';
     const unchanged = { changed: false, restamped: false };
-    await fs.mkdir(this.configDir, { recursive: true });
     for (let attempt = 0; ; attempt++) {
+      // Stamp before the read so a concurrent edit forces another check. Watcher
+      // events always read the contents, even on filesystems with coarse timestamps.
+      const stamp = await this.fileStamp(this.configPath);
+      if (reason === 'reload' && stamp && stamp === this.configStamp && !this.fileProblem) return unchanged;
       const disk = await this.readConfigFile();
-      if (disk.kind === 'missing') {
-        // Config file doesn't exist — create with defaults
+      const installId = persistMigration && disk.kind === 'ok' ? cliOnlyInstallId(disk.text) : undefined;
+      if (disk.kind === 'missing' || installId) {
+        // A fresh install — create with defaults, keeping the CLI's install id
+        if (persistMigration) this.config = { ...this.config, ...PROFILES_TURNED_ON };
+        if (installId) this.config.analytics = { ...this.config.analytics!, installId };
         if (await this.commitConfig(this.config, disk) === 'conflict' && attempt < MAX_COMMIT_ATTEMPTS) continue;
         return unchanged;
       }
@@ -295,12 +410,17 @@ export class ConfigManager extends EventEmitter {
         this.configUnreadSinceLaunch = true;
         return unchanged;
       }
-      if (this.hasReadConfigFile && disk.text === this.lastConfigJson) return unchanged;
-      const loaded = this.tryLoadConfigText(disk.text);
+      if (this.hasReadConfigFile && disk.text === this.lastConfigJson) {
+        this.configStamp = stamp;
+        this.setFileProblem(undefined);
+        return unchanged;
+      }
+      const loaded = this.tryLoadConfigText(disk.text, persistMigration);
       if (!loaded) {
         this.configUnreadSinceLaunch = true;
         return unchanged;
       }
+      this.configStamp = stamp;
       const { persist, emit } = loaded;
       if (persistMigration && persist && await this.commitConfig(this.config, disk) === 'conflict' && attempt < MAX_COMMIT_ATTEMPTS) continue;
       return { changed: true, restamped: emit };
@@ -308,9 +428,9 @@ export class ConfigManager extends EventEmitter {
   }
 
   /** loadConfigText, logging instead of throwing when the file cannot be decoded. */
-  private tryLoadConfigText(data: string) {
+  private tryLoadConfigText(data: string, startup = false) {
     try {
-      return this.loadConfigText(data);
+      return this.loadConfigText(data, startup);
     } catch (error) {
       this.logInvalidConfig(error instanceof Error ? error.message : 'could not be decoded');
       return null;
@@ -318,7 +438,7 @@ export class ConfigManager extends EventEmitter {
   }
 
   /** Normalizes config.json's text onto the in-memory config. Throws when a field cannot be decoded. */
-  private loadConfigText(data: string) {
+  private loadConfigText(data: string, startup: boolean) {
     const lastRead = this.hasReadConfigFile ? this.config : null;
     // SAFETY: initialize immediately normalizes boundary-sensitive fields before assigning the parsed config.
     const loadedConfig = JSON.parse(data) as AppConfig;
@@ -376,6 +496,7 @@ export class ConfigManager extends EventEmitter {
         ...this.config.agentContext!,
         ...loadedConfig.agentContext
       },
+      defaultSessionInstructionMode: SESSION_INSTRUCTION_MODES.find(mode => mode === loadedConfig.defaultSessionInstructionMode),
       defaultOrchestratorAgent: normalizePaneChatAgent(
         loadedConfig.defaultOrchestratorAgent ?? this.config.defaultOrchestratorAgent,
       ),
@@ -392,6 +513,12 @@ export class ConfigManager extends EventEmitter {
     };
 
     let shouldPersistMigration = normalizedAppearance.migrated;
+    if (normalizeSessionCommands(this.config)) shouldPersistMigration = true;
+    // While Pane runs, a file that lost the marker (an old copy put back) doesn't turn Profiles on again.
+    if ((startup ? loadedConfig : this.config).profilesTurnedOnOnce !== true) {
+      Object.assign(this.config, PROFILES_TURNED_ON);
+      shouldPersistMigration = true;
+    }
     if (loadedConfig.agentContext?.registerMcp === undefined) {
       this.config.agentContext = { ...this.config.agentContext, registerMcp: true };
       shouldPersistMigration = true;
@@ -443,14 +570,17 @@ export class ConfigManager extends EventEmitter {
       delete this.config.keyboardShortcutOverrides;
     }
     this.hasReadConfigFile = true;
+    this.configStamp = undefined;
     this.lastConfigJson = data;
+    this.fileProblem = undefined;
     return { persist: shouldPersistMigration, emit: restamped !== null || switchRestamped !== null || cardsOnRestamped !== null };
   }
 
   private async readConfigFile(): Promise<DiskRead> {
     let text: string;
     try {
-      text = await fs.readFile(this.configPath, 'utf-8');
+      // Windows PowerShell starts a UTF-8 file with a byte order mark, which JSON.parse refuses.
+      text = (await fs.readFile(this.configPath, 'utf-8')).replace(/^\uFEFF/u, '');
     } catch (error) {
       const { code, message } = decodeBoundary(error, boundary.object({
         code: boundary.optional(boundary.string),
@@ -462,17 +592,33 @@ export class ConfigManager extends EventEmitter {
     try {
       JSON.parse(text);
     } catch (error) {
-      return { kind: 'invalid', reason: error instanceof Error ? error.message : 'not JSON' };
+      return { kind: 'invalid', reason: error instanceof Error ? jsonProblem(text, error.message) : 'not JSON' };
     }
     return { kind: 'ok', text };
   }
 
   private logInvalidConfig(reason: string): void {
+    // The watcher sees an edit, not the end of a short read error (another program held the file).
+    if (this.fileWatcher) this.scheduleDiskCheck(INVALID_CONFIG_RETRY_MS);
+    const problem: SettingsFileProblem = { path: this.configPath, reason, neverRead: !this.hasReadConfigFile };
+    if (isDeepStrictEqual(problem, this.fileProblem)) return;
     console.error(
       `[ConfigManager] ${this.configPath} could not be read or is not valid JSON, so Pane is not saving over it. ` +
       'Settings changed meanwhile stay in memory and are saved once the file parses again.',
       reason,
     );
+    this.setFileProblem(problem);
+  }
+
+  /** Why Pane runs without config.json, for the window to show; undefined while the file is fine. */
+  getFileProblem(): SettingsFileProblem | undefined {
+    return this.fileProblem;
+  }
+
+  private setFileProblem(problem: SettingsFileProblem | undefined): void {
+    if (isDeepStrictEqual(problem, this.fileProblem)) return;
+    this.fileProblem = problem;
+    this.emit('config-updated', this.config);
   }
 
   /**
@@ -485,6 +631,7 @@ export class ConfigManager extends EventEmitter {
     const tmpPath = `${this.configPath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
     try {
       await fs.writeFile(tmpPath, configJson);
+      const stamp = await this.fileStamp(tmpPath);
       const now = await this.readConfigFile();
       const unchanged = now.kind === basis.kind && (now.kind !== 'ok' || (basis.kind === 'ok' && now.text === basis.text));
       if (!unchanged) {
@@ -493,8 +640,10 @@ export class ConfigManager extends EventEmitter {
       }
       await fs.rename(tmpPath, this.configPath);
       // What Pane wrote is what it has read: the watcher and the next write skip reloading it.
+      this.configStamp = stamp;
       this.lastConfigJson = configJson;
       this.hasReadConfigFile = true;
+      this.setFileProblem(undefined);
       return 'written';
     } catch (error) {
       await fs.unlink(tmpPath).catch(() => {});
@@ -517,7 +666,9 @@ export class ConfigManager extends EventEmitter {
    * may have modified the config file. Emits 'config-updated' when it changed.
    */
   async reloadFromDisk(): Promise<AppConfig> {
-    const { changed } = await this.enqueueConfigWrite(() => this.initializeFromDisk(false));
+    // Changes held while the file did not parse go into it now, before it replaces Pane's copy.
+    if (this.pendingKeys.size > 0) return this.updateConfigWith(() => ({}));
+    const { changed } = await this.enqueueConfigWrite(() => this.initializeFromDisk('reload'));
     if (changed) {
       console.log('[ConfigManager] Reloaded config from disk');
       this.emit('config-updated', this.config);
@@ -541,6 +692,7 @@ export class ConfigManager extends EventEmitter {
         this.scheduleDiskCheck(WATCH_DEBOUNCE_MS);
       });
       this.fileWatcher.on('error', (error) => console.error('[ConfigManager] Config file watcher failed:', error));
+      if (this.fileProblem) this.scheduleDiskCheck(INVALID_CONFIG_RETRY_MS);
       console.log('[ConfigManager] Watching config file for external changes');
     } catch (err) {
       console.error('[ConfigManager] Failed to start file watcher:', err);
@@ -574,7 +726,7 @@ export class ConfigManager extends EventEmitter {
         await this.updateConfigWith(() => ({}));
         return;
       }
-      if ((await this.enqueueConfigWrite(() => this.initializeFromDisk(false))).changed) {
+      if ((await this.enqueueConfigWrite(() => this.initializeFromDisk('watch'))).changed) {
         console.log('[ConfigManager] Config file changed externally, reloaded');
         this.emit('config-updated', this.config);
       }
@@ -583,14 +735,14 @@ export class ConfigManager extends EventEmitter {
     }
   }
 
-  async updateConfig(updates: Partial<AppConfig>): Promise<AppConfig> {
+  async updateConfig(updates: Partial<AppConfig>, options?: { durable?: boolean }): Promise<AppConfig> {
     if (updates.defaultSessionResume) validateCustomCommandResume(updates.defaultSessionResume);
     // Throws a PaneError naming the entry Settings cannot read, before anything is saved.
     if (updates.portProbeExcludedPorts !== undefined) parsePortRanges(updates.portProbeExcludedPorts);
     for (const command of updates.customCommands ?? []) {
       if (command.resume) validateCustomCommandResume(command.resume);
     }
-    return this.updateConfigWith(() => updates);
+    return this.updateConfigWith(() => updates, options);
   }
 
   /**
@@ -600,6 +752,7 @@ export class ConfigManager extends EventEmitter {
    * Edits made outside Pane to other keys survive. If the file does not parse,
    * it is left alone: the change is kept in memory and saved once it does, or,
    * with `durable`, refused, for a caller that acts on the change being on disk.
+   * A change to a list or map (CHANGEABLE_UNREAD aside) is refused too while the file was never read.
    */
   async updateConfigWith(update: (current: AppConfig) => Partial<AppConfig>, { durable = false }: { durable?: boolean } = {}): Promise<AppConfig> {
     return this.enqueueConfigWrite(async () => {
@@ -653,6 +806,10 @@ export class ConfigManager extends EventEmitter {
 
   /** The file does not parse: apply the change in memory only, and save it once the file is fixed. */
   private holdUpdate(known: AppConfig, rawUpdates: Partial<AppConfig>): AppConfig {
+    // Before the file was ever read, what its lists hold (paired phones, custom commands, shortcuts) is unknown:
+    // a changed list would replace the one in the file once that is fixed.
+    if (!this.hasReadConfigFile && Object.entries(pickChanged(known, rawUpdates)).some(([key, value]) =>
+      value instanceof Object && !CHANGEABLE_UNREAD.has(key))) throw this.configUnsaved();
     // Before the file was ever read, an analytics write builds on defaults, not the person's settings: drop it.
     const updates = this.hasReadConfigFile ? rawUpdates : { ...rawUpdates, analytics: known.analytics };
     // SAFETY: Object.keys of a Partial<AppConfig> are AppConfig keys.
@@ -683,7 +840,7 @@ export class ConfigManager extends EventEmitter {
    * `known` is still removed.
    */
   private applyUpdates(known: AppConfig, current: AppConfig, rawUpdates: Partial<AppConfig>): AppConfig {
-    const updates = pickChanged(known, rawUpdates);
+    const updates = pickChanged(known, legacySessionCommandUpdate(rawUpdates, current));
     const analytics = updates.analytics !== undefined
       ? { ...defaultAnalyticsConfig(), ...current.analytics, ...updates.analytics }
       : current.analytics;
@@ -701,6 +858,9 @@ export class ConfigManager extends EventEmitter {
       agentContext,
       notify,
       machineHealth,
+      defaultSessionInstructionMode: 'defaultSessionInstructionMode' in updates
+        ? SESSION_INSTRUCTION_MODES.find(mode => mode === updates.defaultSessionInstructionMode)
+        : current.defaultSessionInstructionMode,
       defaultOrchestratorAgent: 'defaultOrchestratorAgent' in updates
         ? normalizePaneChatAgent(updates.defaultOrchestratorAgent)
         : current.defaultOrchestratorAgent,
@@ -734,6 +894,9 @@ export class ConfigManager extends EventEmitter {
     }
     if (!('machineHealthNotificationsChangedAt' in rawUpdates)) {
       next.machineHealthNotificationsChangedAt = restampHealthNotifications(current, next) ?? next.machineHealthNotificationsChangedAt;
+    }
+    if (!('experimentalSwitchesChangedAt' in rawUpdates)) {
+      next.experimentalSwitchesChangedAt = restampExperimentalSwitches(current, next) ?? next.experimentalSwitchesChangedAt;
     }
     this.validateAppearanceUpdate(updates);
     if (!this.applyKeyboardShortcutOverrides(next.keyboardShortcutOverrides, next)) {
@@ -818,9 +981,7 @@ export class ConfigManager extends EventEmitter {
     return path.join(this.configDir, 'sessions.db');
   }
 
-  getAnthropicApiKey(): string | undefined {
-    return this.config.anthropicApiKey;
-  }
+
 
   getSystemPromptAppend(): string | undefined {
     return this.config.systemPromptAppend;
@@ -851,10 +1012,20 @@ export class ConfigManager extends EventEmitter {
     return this.config.analytics || defaultAnalyticsConfig();
   }
 
-  /** Off while the environment opts out, or while a config.json that may hold analytics off has never been read. */
+  /** Off until the environment is known to allow it, and while a config.json that may hold analytics off has never been read. */
   isAnalyticsEnabled(): boolean {
-    const unread = this.configUnreadSinceLaunch && !this.hasReadConfigFile;
-    return !analyticsDisabledByEnvironment() && !unread && (this.config.analytics?.enabled ?? true);
+    return environmentOptOut() === 'allowed' && !this.isConfigUnread() && (this.config.analytics?.enabled ?? true);
+  }
+
+  private isConfigUnread(): boolean {
+    return this.configUnreadSinceLaunch && !this.hasReadConfigFile;
+  }
+
+  /** Throws while Pane runs on defaults beside a config.json it has never read, for a caller to whom they are not an answer. */
+  assertConfigRead(): void {
+    if (this.isConfigUnread()) {
+      throw new PaneError('CONFIG_INVALID', `Pane can't read its settings file, ${this.configPath}, so what is saved in it is not known.`, 'Fix the file so it is valid JSON, then try again.');
+    }
   }
 
   getAnalyticsDistinctId(): string | undefined {

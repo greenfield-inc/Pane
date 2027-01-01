@@ -7,20 +7,27 @@ export const REMOTE_READ_CHANNELS = new Set([
   'chat-tab:history',
   'chat-tab:receipt',
   'chat-tab:keys',
+  // A tab's sent and received messages (T-105), read with its chat; nothing on the host changes.
+  'agent-messages:for-panel',
   // The host's chat agent catalog; nothing on the host changes.
   'chat-tab:agents',
   // The host's Agent Farm profiles (T-63); nothing on the host changes.
   'chat-tab:profiles',
+  // Those profiles' pictures, for a phone's New Session: nothing on the host changes, and about 1 MB
+  // is too large to keep as a write's answer.
+  'profiles:photos',
   // The host's profile sync records (T-63 PR 6); reading them only records what changed there already.
   'profile-sync:state',
   // Lists the folder's past conversations for the picker; nothing on the host changes.
   'chat-tab:conversations',
   'chat-tab:files',
-  // Autopilot's state and its documents; nothing on the host changes.
-  'autopilot:snapshot',
+  // Linked files and their pictures (channel names kept from Autopilot); nothing on the host changes.
   'autopilot:read-doc',
+  'autopilot:doc-preview',
   // An approval's Explainer page, read or written from its card; nothing on the host changes.
   'notify:summary-page',
+  // The original of an image an approval's page shows shrunk; nothing on the host changes.
+  'notify:page-image',
   'runpane:update:progress',
   // Machine health (Resources) on a linked machine; nothing on the host changes.
   'resource-monitor:machine-health',
@@ -29,9 +36,8 @@ export const REMOTE_READ_CHANNELS = new Set([
   'resource-monitor:machine-relief',
   'resource-monitor:machine-cleanup-history',
   'resource-monitor:machine-apps',
-  // A machine's usage (Usage & Limits, the leaderboard); nothing on the host changes.
+  // A machine's usage (Usage & Limits); nothing on the host changes.
   'usage:get-report',
-  'usage:get-leaderboard-snapshot',
   // A device tab's screen, controls, log and frame rate: a remote tab reads them twice a second;
   // a frame is too large to keep as a write's answer, and nothing on the host changes.
   'devices:frame',
@@ -65,6 +71,11 @@ export const REMOTE_READ_CHANNELS = new Set([
   'orchestration-sessions:list',
   'orchestration-sessions:get',
   'orchestration-sessions:overview',
+  // Session Groups for the phone's tiles; nothing on the host changes.
+  'session-groups:list',
+  'session-groups:enabled',
+  // The files a Session's approvals, to-dos and status file record; nothing on the host changes.
+  'orchestration-sessions:files',
   'orchestration-sessions:runtimes',
   'orchestration-sessions:archive-preview',
   // Host snapshots: reads only, creates no tab and starts no agent.
@@ -88,19 +99,17 @@ export const REMOTE_READ_CHANNELS = new Set([
   'projects:list-branches',
   'projects:detect-branch',
   'remote:pwa-affordances',
+  'remote:host-settings:get',
   'mobile:push-status',
   // A computer's last two hours as letters, for the phone's Status board widget; nothing on the host changes.
   'mobile:status-history',
   'runpane:workspace:state',
   'runpane:workspaces:machines',
-  'runpane:loops:list',
   'runpane:todos:list',
   'runpane:todos:show',
   'todos:snapshot',
   'todos:detail',
-  'runpane:loops:preview',
-  'loops:list',
-  'loops:preview',
+  'orchestration-sessions:preview-schedule',
   'notes:context',
   'notes:list',
   'permission:getPending',
@@ -112,9 +121,12 @@ export const REMOTE_READ_CHANNELS = new Set([
   // Read a terminal's screen or saved output; glasses poll the screen every second.
   'runpane:panels:screen',
   'runpane:panels:output',
-  // Read a worktree folder or text file; nothing on the host changes.
+  // Worktree and browser file reads can be retried without retaining their bytes as write receipts.
   'file:list',
+  'file:search',
   'file:read',
+  'file:download',
+  'panels:read-browser-file',
   // Read a branch's changes; the phone's and the PWA's Diff tabs.
   'sessions:get-diff-manifest',
   'sessions:get-file-diff',

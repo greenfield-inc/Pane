@@ -128,6 +128,35 @@ describe('TerminalStateEmulator', () => {
     emulator.dispose();
   });
 
+  it('reads typed and ghost cells of wide characters, padded rows and blank rows', async () => {
+    const emulator = new TerminalStateEmulator(20, 6);
+    // A plain wide row, a mixed row, a row of spaces only, and a ghost wide row.
+    emulator.write('你好😀 ok  \r\n你\x1b[2m好😀\x1b[22mx\x1b[90m界\x1b[39m!\r\n   \r\n\x1b[38;5;245m提示\x1b[39m');
+    await emulator.waitForIdle();
+
+    expect(emulator.getScreenTexts()).toEqual({
+      all: '你好😀 ok  \n你好😀x界!\n   \n提示',
+      typed: '你好😀 ok\n你    x  !',
+      ghost: '\n  好😀 界\n\n提示',
+    });
+    emulator.dispose();
+    expect(emulator.getScreenTexts()).toEqual({
+      all: '你好😀 ok  \n你好😀x界!\n   \n提示',
+      typed: '你好😀 ok  \n你好😀x界!\n   \n提示',
+      ghost: '',
+    });
+  });
+
+  it('keeps a grey Codex » prompt glyph as structure, not ghost text', async () => {
+    const emulator = new TerminalStateEmulator(60, 4);
+    emulator.write('\x1b[38;2;153;153;153m»\x1b[39m \x1b[38;2;153;153;153mAsk Codex to do anything\x1b[39m');
+    await emulator.waitForIdle();
+
+    expect(emulator.getScreenText({ cells: 'typed' })).toBe('»');
+    expect(emulator.getScreenText({ cells: 'ghost' })).toBe('  Ask Codex to do anything');
+    emulator.dispose();
+  });
+
   it('restores the normal screen after leaving the alternate buffer', async () => {
     const emulator = new TerminalStateEmulator(20, 5);
 
@@ -253,6 +282,20 @@ describe('TerminalStateEmulator', () => {
     const all = emulator.getScrollbackText();
     expect(all).toContain('line-01');
     expect(all).toContain('line-10');
+    emulator.dispose();
+  });
+
+  it('counts a wrapped line as one line when joining, and skips the blank rows below it', async () => {
+    const emulator = new TerminalStateEmulator(5, 8);
+    // The last line wraps over three rows; its first row ends in a space.
+    emulator.write('one\r\n\r\ntwo\r\nabcd efghijkl\r\n\r\n');
+    await emulator.waitForIdle();
+
+    expect(emulator.getScrollbackText(1, true)).toBe('abcd efghijkl');
+    expect(emulator.getScrollbackText(3, true)).toBe('\ntwo\nabcd efghijkl');
+    expect(emulator.getScrollbackText(undefined, true)).toBe('one\n\ntwo\nabcd efghijkl');
+    expect(emulator.getScrollbackText(2)).toBe('efghi\njkl');
+    expect(emulator.getScrollbackText(0, true)).toBe('');
     emulator.dispose();
   });
 

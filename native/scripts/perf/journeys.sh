@@ -53,6 +53,8 @@ capture_stop() { sleep 1; kill "$CAPTURE" 2>/dev/null || true; wait "$CAPTURE" 2
 tap() {
   maestro --device "$UDID" test -e ID="$1" "$REPO/native/.maestro/perf-tap.yaml" >/dev/null 2>&1 || echo "  tapping $1 failed" >&2
 }
+# Picks a machine, or All machines, in Home's machine menu.
+pick() { tap home-machines; tap "$1"; }
 # Every scenario starts from a fresh launch, so screens from the last one never stay mounted below.
 fresh() { cold_launch; sleep 15; }
 
@@ -116,10 +118,10 @@ scenario() {
     switch)
       fresh
       capture_start switch
-      for _ in $(seq "$RUNS"); do tap machine-chip-Perf-B; sleep 10; tap machine-chip-Perf-A; sleep 10; done
+      for _ in $(seq "$RUNS"); do pick machine-Perf-B; sleep 10; pick machine-Perf-A; sleep 10; done
       capture_stop
       # Back to All on Perf-A, where every other scenario starts.
-      tap machine-chip-all; sleep 3 ;;
+      pick machine-all; sleep 3 ;;
     *) echo "unknown scenario $1" >&2; exit 1 ;;
   esac
 }
@@ -145,9 +147,11 @@ SCENARIOS=("$@")
 # host and still log every mark. Picking Perf-A, then All, works from either.
 on_perf_a() {
   fresh
-  maestro --device "$UDID" test -e ID=machine-chip-Perf-A "$REPO/native/.maestro/perf-tap.yaml" >/dev/null 2>&1 \
-    && sleep 6 && maestro --device "$UDID" test -e ID=machine-chip-all "$REPO/native/.maestro/perf-tap.yaml" >/dev/null 2>&1 \
-    || { echo "Could not put the phone on Perf-A (the machine-chip-Perf-A and machine-chip-all pills): pair with perf-pair.yaml." >&2; exit 1; }
+  pick machine-Perf-A; sleep 6; pick machine-all
+  # Home's filters name each machine only while All machines is listed.
+  maestro --device "$UDID" test -e ID=home-filter-Perf-A "$REPO/native/.maestro/perf-tap.yaml" >/dev/null 2>&1 \
+    || { echo "Could not put the phone on Perf-A with All machines listed: pair with perf-pair.yaml." >&2; exit 1; }
+  tap home-filter-all
   sleep 3
 }
 

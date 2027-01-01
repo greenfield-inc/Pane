@@ -1,4 +1,3 @@
-import { LegendList } from '@legendapp/list/react-native';
 import { useState, type ReactElement } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
@@ -7,6 +6,8 @@ import type { TailnetMachine } from '@shared/types/workspaceAccess';
 
 import { passwordProblem } from '@/auth/computers';
 import { useActiveHost } from '@/auth/hostsStore';
+import { useSidebarInset } from '@/features/layout/BesideColumn';
+import { LegendList } from '@/features/layout/scrollBar';
 import { TAILNET_STATE_TEXT } from '@/features/machines/machines';
 import { useTheme } from '@/theme';
 import { Button, Skeleton, SkeletonSwap, Text, TextField } from '@/ui';
@@ -28,6 +29,7 @@ interface ComputerListProps {
 /** Your computers on Tailscale, as desktop Pane lists them: tap Connect, no code. */
 export function ComputerList({ directory, header, onConnected, connected: isConnected, onDirectoryChange }: ComputerListProps) {
   const theme = useTheme();
+  const sidebar = useSidebarInset();
   // At the largest text sizes the button goes under the name instead of squeezing it.
   const stacked = useWindowDimensions().fontScale >= 1.6;
   const computers = useComputers(directory);
@@ -128,6 +130,7 @@ export function ComputerList({ directory, header, onConnected, connected: isConn
   };
 
   return (
+    <View style={[styles.page, { backgroundColor: theme.colors.grouped }, sidebar]}>
     <LegendList
       testID="computers-list"
       data={machines}
@@ -137,7 +140,7 @@ export function ComputerList({ directory, header, onConnected, connected: isConn
       keyboardDismissMode="on-drag"
       refreshing={computers.isRefetching}
       onRefresh={() => void computers.refetch()}
-      style={{ backgroundColor: theme.colors.grouped }}
+      style={styles.page}
       contentContainerStyle={styles.content}
       renderItem={renderItem}
       ListHeaderComponent={(
@@ -174,6 +177,7 @@ export function ComputerList({ directory, header, onConnected, connected: isConn
         </SkeletonSwap>
       )}
     />
+    </View>
   );
 }
 
@@ -203,6 +207,7 @@ function ComputersSkeleton() {
 }
 
 const styles = StyleSheet.create({
+  page: { flex: 1 },
   content: { paddingHorizontal: 16, paddingVertical: 16 },
   header: { gap: 12, marginBottom: 8 },
   label: { paddingHorizontal: 4 },

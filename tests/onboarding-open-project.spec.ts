@@ -45,7 +45,7 @@ interface FinderSetup {
   agents?: FirstRunAgent[];
   /** null makes the scan fail; undefined finds nothing. */
   scan?: SessionImportScan | null;
-  scanDelayMs?: number;
+  holdScan?: boolean;
   gitInstalled?: boolean;
   /** Stop at step 1 instead of skipping to "Open your project". */
   atFirstStep?: boolean;
@@ -66,8 +66,8 @@ interface FinderSetup {
 }
 
 type OnboardingTestWindow = Window & {
-  __onboardingTest: { created: unknown[] };
-  __paneTestElectronMock: { getPreferences(): Record<string, string> };
+  __onboardingTest: { created: unknown[]; finishScan: () => void };
+  __paneTestElectronMock: { getPreferences(): Record<string, string>; getOpenedExternalUrls(): string[] };
 };
 
 async function createdProjects(page: Page): Promise<unknown[]> {
@@ -89,7 +89,9 @@ async function openFirstRun(page: Page, finder: FinderSetup, options: ElectronAp
     const later = <Value>(value: Value, delayMs = 0) => new Promise<Value>(resolve => setTimeout(() => resolve(value), delayMs));
     const onboarding = window.electronAPI.onboarding;
     const created: unknown[] = [];
-    Object.defineProperty(window, '__onboardingTest', { configurable: true, value: { created } });
+    let finishScan!: () => void;
+    const scanning = new Promise<void>(resolve => { finishScan = resolve; });
+    Object.defineProperty(window, '__onboardingTest', { configurable: true, value: { created, finishScan } });
     const create = window.electronAPI.projects.create;
     window.electronAPI.projects.create = async (request) => {
       if (setup.failCreate?.includes(request.path)) return { success: false, error: 'Path is already a project' };
@@ -115,7 +117,11 @@ async function openFirstRun(page: Page, finder: FinderSetup, options: ElectronAp
     const emptyScan: SessionImportScan = { scannedAt: Date.now(), sources: [], sessions: [] };
     // SAFETY: the mock leaves sessionImport out; the first-run screen only calls scan.
     (window.electronAPI as { sessionImport: unknown }).sessionImport = {
-      scan: () => setup.scan === null ? later(null, setup.scanDelayMs).then(() => { throw new Error('scan failed'); }) : later(setup.scan ?? emptyScan, setup.scanDelayMs),
+      scan: async () => {
+        if (setup.holdScan) await scanning;
+        if (setup.scan === null) throw new Error('scan failed');
+        return setup.scan ?? emptyScan;
+      },
     };
     onboarding.findRepos = () => later({ success: true, data: setup.host ?? { repos: [], shells: [], wslDistro: null } }, setup.hostDelayMs);
     onboarding.findWslRepos = () => later(setup.wsl ? { success: true, data: setup.wsl } : { success: false, error: 'wsl.exe timed out' }, setup.wslDelayMs);
@@ -236,24 +242,47 @@ test('arrow keys move between rows and Space checks one', async ({ page }) => {
 test('step 1 lists the agents this computer supports and links a missing one to its install page', async ({ page }) => {
   const dialog = await openFirstRun(page, {
     atFirstStep: true,
-    agents: [{ id: 'claude', found: true }, { id: 'codex', found: false }, { id: 'cursor', found: true }],
+    agents: [
+      { id: 'claude', found: true }, { id: 'codex', found: true }, { id: 'cursor', found: true },
+      { id: 'opencode', found: true }, { id: 'pi', found: true }, { id: 'agy', found: false },
+    ],
   });
 
-  await expect(dialog.getByRole('button', { name: 'Claude Code' })).toBeEnabled();
-  await expect(dialog.getByRole('button', { name: 'Cursor' })).toBeEnabled();
-  await expect(dialog.getByRole('button', { name: 'Codex' })).toHaveCount(0);
+  for (const name of ['Claude Code', 'Codex', 'Cursor', 'OpenCode', 'Pi']) {
+    await expect(dialog.getByRole('button', { name, exact: true })).toBeEnabled();
+  }
+  await expect(dialog.getByRole('button', { name: 'Antigravity', exact: true })).toHaveCount(0);
   await expect(dialog.getByText('Not found on this computer')).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Install' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Install Antigravity' }).click();
+  // SAFETY: installElectronApiMock records links opened by the renderer.
+  expect(await page.evaluate(() => (window as OnboardingTestWindow).__paneTestElectronMock.getOpenedExternalUrls()))
+    .toContain('https://antigravity.google/docs/getting-started');
   await expect(dialog.getByText(/permission prompts off/)).toHaveCount(0);
+
+  const saved = await page.evaluateHandle(() => {
+    const agents: Record<string, string> = {};
+    window.electronAPI.paneChat.setAgent = async agent => { agents.default = agent; return { success: true }; };
+    Object.assign(window.electronAPI, {
+      orchestrationSessions: {
+        setAgent: async (_selector: OrchestrationSessionSelector, agent: string) => { agents.session = agent; return { success: true }; },
+      },
+    });
+    return agents;
+  });
+  await dialog.getByRole('button', { name: 'Pi', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Open your project' })).toBeVisible();
+  expect(await saved.jsonValue()).toEqual({ default: 'pi', session: 'pi' });
 });
 
 test('step 2 counts the sessions from the last 7 days, and Yes opens the Onboarding Session (J1)', async ({ page }) => {
-  const dialog = await openFirstRun(page, { atFirstStep: true, scan: FOUND_SESSIONS, scanDelayMs: 1_500 });
+  const dialog = await openFirstRun(page, { atFirstStep: true, scan: FOUND_SESSIONS, holdScan: true });
 
   await dialog.getByRole('button', { name: 'Claude Code' }).click();
   const scanning = page.getByRole('dialog', { name: 'Looking for your sessions…' });
   await expect(scanning).toBeVisible();
   const indicator = await scanning.getByRole('status', { name: 'Looking for your sessions' }).boundingBox();
+  // SAFETY: openFirstRun installs this bridge before the first step starts the scan.
+  await page.evaluate(() => (window as OnboardingTestWindow).__onboardingTest.finishScan());
 
   const offer = page.getByRole('dialog', { name: 'Bring your 4 sessions into Pane?' });
   await expect(offer).toBeVisible();

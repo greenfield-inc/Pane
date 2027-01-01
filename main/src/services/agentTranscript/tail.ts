@@ -6,10 +6,13 @@ export interface TranscriptEntry {
   /**
    * `user`: a turn the agent took; `queued`: a message waiting for the current turn to end;
    * `assistant`: reply text; `tool`: a tool call the agent made (its text is empty);
-   * `boundary`: a prompt nobody typed (a task notification, injected context) that starts a turn.
+   * `boundary`: a prompt nobody typed (a task notification, injected context) that starts a turn;
+   * `interrupted`: the person stopped the turn (it starts none).
    */
-  kind: 'user' | 'queued' | 'assistant' | 'tool' | 'boundary';
+  kind: 'user' | 'queued' | 'assistant' | 'tool' | 'boundary' | 'interrupted';
   text: string;
+  /** The turn up to this row was cut off, by the person or by an error, so it finished no message. */
+  cutOff?: true;
   timestampMs?: number;
   /** Assistant entries of one message share it, so their text blocks can be joined. */
   messageId?: string;

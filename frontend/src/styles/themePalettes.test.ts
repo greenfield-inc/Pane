@@ -45,7 +45,7 @@ describe('generated theme palettes', () => {
 
   it('holds every shipped theme and every Custom-settable token as a plain colour', () => {
     expect(Object.keys(THEME_PALETTES).sort()).toEqual(Object.keys(THEME_CLASSES).sort());
-    expect(Object.keys(THEME_PALETTES)).toHaveLength(27);
+    expect(Object.keys(THEME_PALETTES)).toHaveLength(28);
     const plain = /^(#[0-9a-f]{6}|rgba\(\d{1,3}, \d{1,3}, \d{1,3}, (0|0?\.\d+)\))$/;
     for (const [theme, palette] of Object.entries(THEME_PALETTES)) {
       expect(Object.keys(palette).sort(), theme).toEqual([...THEME_COLOR_TOKENS].sort());

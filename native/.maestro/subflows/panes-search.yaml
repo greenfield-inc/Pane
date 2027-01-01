@@ -1,0 +1,8 @@
+# From Home, searches Panes and repositories for ${QUERY}.
+appId: com.dcouple.pane.mobile
+---
+- runFlow: open-panes.yaml
+- tapOn:
+    id: panes-search
+- inputText: ${QUERY}
+- hideKeyboard

@@ -22,6 +22,7 @@ import { AppUpdateRow } from '@/features/updates/AppUpdateRow';
 import { useAppearancePreferences, useDisplayPreferences, useTheme } from '@/theme';
 import type { AppearanceSlot } from '@/theme/appearance';
 import { stepTerminalFont, stepUiScale, TERMINAL_FONT, UI_SCALE } from '@/theme/display';
+import { useRemoteScreen } from '@/features/remoteScreen/screenStore';
 import { Icon, ListRow, ListSection, Screen, Text } from '@/ui';
 
 /**
@@ -83,6 +84,10 @@ export default function SettingsScreen() {
         <AppearanceRows />
         <DisplayRows />
         <ReduceTransparencyRow />
+      </ListSection>
+
+      <ListSection title="Computer screen" footer="Kept on this phone only. Shows the delay, pictures a second and route in a corner of a computer's screen, for tuning.">
+        <ScreenReadoutRow />
       </ListSection>
 
       {/* A machine this phone only watches keeps its settings to itself. */}
@@ -199,6 +204,28 @@ function AutocorrectRow() {
           trackColor={{ true: theme.colors.accent, false: undefined }}
           value={enabled}
           onValueChange={setEnabled}
+        />
+      )}
+    />
+  );
+}
+
+/** Kept on this phone: the corner readout on a computer's screen. */
+function ScreenReadoutRow() {
+  const theme = useTheme();
+  const enabled = useRemoteScreen(state => state.readout);
+  const setReadout = useRemoteScreen(state => state.setReadout);
+  return (
+    <ListRow
+      title="Speed readout"
+      leading={<RowIcon ios="speedometer" android="speed" />}
+      trailing={(
+        <Switch
+          testID="settings-screen-readout"
+          accessibilityLabel="Speed readout on a computer's screen"
+          trackColor={{ true: theme.colors.accent, false: undefined }}
+          value={enabled}
+          onValueChange={setReadout}
         />
       )}
     />

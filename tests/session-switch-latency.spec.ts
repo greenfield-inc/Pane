@@ -6,6 +6,7 @@ import { isolatedPane, type IsolatedPane } from './isolatedPane';
 import { endMark as sessionEndMark, launchWithScriptedAgent, seedChatSessions, withFakeClaude } from './scriptedChats';
 import { armVisibleProbe, readVisibleProbe } from './switchProbe';
 import type { SwitchMark } from '../shared/switchMarks';
+import type { SessionPanelLayout, ToolPanel } from '../shared/types/panels';
 import { windowsProgramToStart } from '../main/src/utils/windowsProgram';
 
 /**
@@ -48,6 +49,18 @@ const endMark = (session: Seeded) => sessionEndMark(session.name);
 async function launch(pane: IsolatedPane, baseURL: string | undefined): Promise<{ app: ElectronApplication; page: Page }> {
   const launched = await launchWithScriptedAgent(pane, baseURL);
   await launched.page.evaluate(() => { globalThis.__paneSwitchMarks = []; });
+  return launched;
+}
+
+/**
+ * A launch to measure: every seeded Session is listed, then 8 s for the app's own startup work. It can
+ * stall the window for a second about 10 s after launch, and a cursor that rests that long on a row
+ * starts its agent, which the walks below check never happens.
+ */
+async function launchSeeded(pane: IsolatedPane, sessions: Seeded[], baseURL: string | undefined): Promise<{ app: ElectronApplication; page: Page }> {
+  const launched = await launch(pane, baseURL);
+  await expect.poll(async () => (await sidebarOrder(launched.page, sessions)).length, { message: 'every seeded Session is in the sidebar', timeout: 30_000 }).toBe(sessions.length);
+  await launched.page.waitForTimeout(8_000);
   return launched;
 }
 
@@ -301,7 +314,7 @@ test('click and Enter → chat visible, every scenario (timing reported only)', 
   test.setTimeout(15 * 60_000);
   const { pane, sessions } = await fixture(baseURL);
   report.meta = meta();
-  const { app, page } = await launch(pane, baseURL);
+  const { app, page } = await launchSeeded(pane, sessions, baseURL);
   try {
     // A Session to start from, outside the samples.
     await switchTo(page, bySize(sessions, 'short')[0], 'click', 'start');
@@ -327,7 +340,7 @@ test(`switching leaves at most ${MAX_RETAINED_NODES_PER_SWITCH} DOM nodes per sw
   const { pane, sessions } = await fixture(baseURL);
   const [a, b] = bySize(sessions, 'long');
   const rest = bySize(sessions, 'short')[0];
-  const { app, page } = await launch(pane, baseURL);
+  const { app, page } = await launchSeeded(pane, sessions, baseURL);
   try {
     // Start both agents and compile the switch path first, so neither counts as retained.
     // Every switch must finish (its Session's last message on screen), or the delta would be
@@ -467,7 +480,7 @@ test('arrow keys show chat Sessions at once, and only a settle starts an agent (
   test.setTimeout(15 * 60_000);
   const { pane, sessions } = await fixture(baseURL);
   report.meta ??= meta();
-  const { app, page } = await launch(pane, baseURL);
+  const { app, page } = await launchSeeded(pane, sessions, baseURL);
   try {
     const order = await sidebarOrder(page, sessions);
     expect(order.length, 'every seeded Session follows the cursor').toBe(sessions.length);
@@ -617,20 +630,28 @@ function columnMoves(frames: ColumnFrame[]): Array<{ session: string; first: Col
   });
 }
 
-/** The Session's Pane laid out with its chat alone: Overview and To-dos as tabs beside it, no right split. */
-async function withoutSplit(page: Page, session: Seeded): Promise<void> {
-  await page.evaluate(async ({ sessionId, panelId }) => {
+/** Saves the Session's layout: its chat alone, or with a notes tab in a right split. */
+async function saveLayout(page: Page, session: Seeded, split: boolean): Promise<void> {
+  await page.evaluate(async ({ sessionId, panelId, split }) => {
     const list = await window.electronAPI.orchestrationSessions.list();
     // SAFETY: orchestration-sessions:list returns an OrchestrationSessionListResult in `data`.
     const records = ((list.data as { sessions?: Array<{ id: string; internalSessionId: string }> } | undefined)?.sessions) ?? [];
     const internal = records.find(record => record.id === sessionId)?.internalSessionId;
     if (!internal) throw new Error(`Session ${sessionId} has no internal Pane in the list.`);
     const id = `t140-${internal}`;
-    const layout = { version: 1 as const, root: { type: 'group' as const, id, panelIds: [panelId, `session-overview:${internal}`, `session-todos:${internal}`], activePanelId: panelId }, focusedGroupId: id };
+    const chat = { type: 'group' as const, id, panelIds: [panelId], activePanelId: panelId };
+    let root: SessionPanelLayout['root'] = chat;
+    if (split) {
+      // SAFETY: panels:create returns the new ToolPanel in `data`.
+      const notes = (await window.electronAPI.invoke('panels:create', { sessionId: internal, type: 'notes', title: 'Notes' }) as { data?: ToolPanel }).data;
+      if (!notes) throw new Error(`Session ${sessionId} got no notes tab for its split.`);
+      root = { type: 'split', id: `${id}-split`, direction: 'row', sizes: [50, 50], children: [chat, { type: 'group', id: `${id}-side`, panelIds: [notes.id], activePanelId: notes.id }] };
+    }
+    const layout: SessionPanelLayout = { version: 1, root, focusedGroupId: id };
     // The host's last-used layout and this desktop's own copy, which wins.
     await window.electronAPI.invoke('panels:set-layout', internal, layout);
     await window.electronAPI.uiState.savePaneLayout(null, internal, layout);
-  }, { sessionId: session.id, panelId: session.panelId });
+  }, { sessionId: session.id, panelId: session.panelId, split });
 }
 
 /** A frame strip of one move when SESSION_SWITCH_FRAMES names a folder: the window's screencast. */
@@ -676,7 +697,7 @@ async function saveFrames(app: ElectronApplication, name: string): Promise<void>
 test('the chat column holds still from the first preview frame to settle, with and without a split (T-140)', async ({ baseURL }) => {
   test.setTimeout(10 * 60_000);
   const { pane, sessions } = await fixture(baseURL);
-  const { app, page } = await launch(pane, baseURL);
+  const { app, page } = await launchSeeded(pane, sessions, baseURL);
   try {
     const order = await sidebarOrder(page, sessions);
     const named = new Map(sessions.map(session => [session.id, session.name]));
@@ -684,7 +705,8 @@ test('the chat column holds still from the first preview frame to settle, with a
     // Then a fast walk over rows 4-9 (two without a split), not opened, and back up over them, held.
     const [start, splitRow, plainRow, beyond] = order;
     const fast = order.slice(4, 10);
-    for (const session of [plainRow, fast[1], fast[3]]) await withoutSplit(page, session);
+    const plain = [plainRow, fast[1], fast[3]];
+    for (const session of [splitRow, beyond, ...plain, fast[0], fast[2]]) await saveLayout(page, session, !plain.includes(session));
     await switchTo(page, start, 'click', 't140-start');
     await page.waitForTimeout(1_500);
     await focusRow(page, start);
@@ -709,18 +731,19 @@ test('the chat column holds still from the first preview frame to settle, with a
       }
       return runs;
     };
-    for (const [session, key, name, split] of [
-      [splitRow, 'ArrowDown', 'split-not-opened', true],
-      [plainRow, 'ArrowDown', 'plain-not-opened', false],
-      [beyond, 'ArrowDown', 'beyond', true],
-      [plainRow, 'ArrowUp', 'plain-cached', false],
-      [splitRow, 'ArrowUp', 'split-cached', true],
+    // Once the first split shows, it holds: a Session without one draws an empty split of the same width.
+    for (const [session, key, name] of [
+      [splitRow, 'ArrowDown', 'split-not-opened'],
+      [plainRow, 'ArrowDown', 'plain-not-opened'],
+      [beyond, 'ArrowDown', 'beyond'],
+      [plainRow, 'ArrowUp', 'plain-cached'],
+      [splitRow, 'ArrowUp', 'split-cached'],
     ] as const) {
       const runs = await record(name, [key], 0);
       const shown = runs.at(-1);
       expect(shown?.session, `${name}: ends on ${session.name}`).toBe(session.id);
-      // From its first sample: the split (or none) is there at once, since every sample matches the last.
-      expect((shown?.last.groups.length ?? 0) > 1, `${name}: ${session.name} ${split ? 'has' : 'has no'} right split`).toBe(split);
+      // From its first sample: the split (its own or the held one) is there at once, since every sample matches the last.
+      expect((shown?.last.groups.length ?? 0) > 1, `${name}: ${session.name} has a right split`).toBe(true);
     }
     // Quickly, as a person scans: 120 ms apart, down over rows not opened yet, then back up over them.
     await focusRow(page, beyond);
@@ -741,7 +764,7 @@ test('the chat column holds still from the first preview frame to settle, with a
 test(`arrow-key switching leaves at most ${MAX_RETAINED_NODES_PER_SWITCH} DOM nodes per switch after GC (T-87)`, async ({ baseURL }) => {
   test.setTimeout(10 * 60_000);
   const { pane, sessions } = await fixture(baseURL);
-  const { app, page } = await launch(pane, baseURL);
+  const { app, page } = await launchSeeded(pane, sessions, baseURL);
   try {
     const order = await sidebarOrder(page, sessions);
     // Two neighbouring rows, long chats where the order has them side by side.
@@ -853,7 +876,7 @@ test('arrow keys show this machine\'s chat Sessions at once in All machines too,
   test.setTimeout(15 * 60_000);
   const { pane, sessions } = await fixture(baseURL);
   report.meta ??= meta();
-  const { app, page } = await launch(pane, baseURL);
+  const { app, page } = await launchSeeded(pane, sessions, baseURL);
   try {
     // A fresh launch, as the Sessions sidebar's walk has: nothing read but the Session it opens on.
     await showAllMachines(page);
@@ -908,7 +931,7 @@ test('holding ↓ as 30 Hz key repeats over Sessions not read yet moves the curs
   report.meta ??= meta();
   // A fresh launch per view, so every row passed is one the window has not read.
   for (const view of ['all-machines', 'sessions'] as const) {
-    const { app, page } = await launch(pane, baseURL);
+    const { app, page } = await launchSeeded(pane, sessions, baseURL);
     try {
       if (view === 'all-machines') await showAllMachines(page);
       const order = view === 'all-machines' ? await allMachinesOrder(page, sessions) : await sidebarOrder(page, sessions);
@@ -937,7 +960,7 @@ test('DOM nodes and heap per mounted chat (reported only)', async ({ baseURL }) 
   test.setTimeout(10 * 60_000);
   const { pane, sessions } = await fixture(baseURL);
   const [rest] = bySize(sessions, 'short');
-  const { app, page } = await launch(pane, baseURL);
+  const { app, page } = await launchSeeded(pane, sessions, baseURL);
   const regionElements = () => page.evaluate(() => Math.max(0, ...Array.from(document.querySelectorAll('[aria-label="Conversation messages"]'))
     .filter(region => region.getClientRects().length > 0).map(region => region.querySelectorAll('*').length)));
   try {

@@ -1,8 +1,8 @@
-import fs from 'fs';
 import path from 'path';
 import { isTabLink, NOTIFY_PAGE_LIMIT_BYTES, type NotifyItem, type NotifyLink, type NotifySubQuestion, type NotifySummaryPage } from '../../../../shared/types/notify';
 import { withSummaryPolicy } from '../../../../shared/utils/summaryPolicy';
 import { APPROVAL_PAGE_STYLE } from './approvalPageStyle';
+import { htmlPagePath } from './cardCheck';
 import { inlinePageAssets } from '../pageAssets/inline';
 import { readServed } from '../pageAssets/safeRead';
 import { pageInTheme } from '../pageAssets/theme';
@@ -12,7 +12,8 @@ import { boundary, decodeOptionalBoundary, type JsonValue } from '../../../../sh
  * An approval's Explainer as one HTML page (P4): the asker's own page when it sent one, otherwise
  * the page Pane writes from the card's fields and, for a worker, its status file. Nothing is
  * stored; the page is read or written each time it's shown. Either way it is served with
- * NOTIFY_SUMMARY_CSP (no scripts, no network), and every viewer also turns scripts off.
+ * NOTIFY_SUMMARY_CSP (no scripts, no network). The desktop swaps that for its walled-off page, where
+ * inline scripts run with no network (ApprovalPageFrame, D-680); the web app and phone keep scripts off.
  */
 
 /** An Explainer page larger than this isn't shown inline; open the file instead. */
@@ -34,12 +35,14 @@ function escape(text: string): string {
 }
 
 /** The worker's step and checks, from its status file, when it can be read. */
-function whereItStands(statusFile: string | undefined): string | undefined {
+async function whereItStands(statusFile: string | undefined): Promise<string | undefined> {
   if (!statusFile) return undefined;
   let json: JsonValue;
   try {
+    const read = await readServed(statusFile, 256 * 1024);
+    if ('refused' in read) return undefined;
     // SAFETY: JSON.parse yields a JSON value, which the decoder checks.
-    json = JSON.parse(fs.readFileSync(statusFile, 'utf8')) as JsonValue;
+    json = JSON.parse(read.bytes.toString('utf8')) as JsonValue;
   } catch {
     return undefined;
   }
@@ -94,7 +97,7 @@ function questionBox(question: NotifySubQuestion, heading: string): string {
 }
 
 /** The page Pane writes when the asker sent none: the card, each option and its consequence, where it stands, references. */
-function summaryTemplate(item: NotifyItem, theme: SummaryTheme, noPage = 'no Explainer was sent'): string {
+async function summaryTemplate(item: NotifyItem, theme: SummaryTheme, noPage = 'no Explainer was sent'): Promise<string> {
   const asked = new Date(item.createdAt);
   const time = `${String(asked.getHours()).padStart(2, '0')}:${String(asked.getMinutes()).padStart(2, '0')}`;
   const qn = /^(Q-\d+)\b/u.exec(item.title)?.[1];
@@ -104,9 +107,9 @@ function summaryTemplate(item: NotifyItem, theme: SummaryTheme, noPage = 'no Exp
   const boxes = questions.map((question, index) => questionBox(question, questions.length > 1 ? `<p class="q"><span class="n">${index + 1}</span><span>${escape(question.title)}</span></p>` : '')).join('');
   // The text the title and subtitle sum up (T-147), in full, paragraph by paragraph.
   const sections = (item.summarySections ?? []).filter(section => section.text.trim()).map(section => `<section class="d"><h2>${escape(section.heading)}</h2>${section.text.trim().split(/\n\s*\n/u).map(paragraph => `<p>${escape(paragraph.trim())}</p>`).join('')}</section>`).join('');
-  const stands = whereItStands(item.statusFile);
+  const stands = await whereItStands(item.statusFile);
   const references = item.links?.length ? `<div class="group">References</div><section class="d"><ul class="refs">${item.links.map(referenceLine).join('')}</ul></section>` : '';
-  const source = item.statusFile ? 'the approval’s fields and the worker’s status file' : 'the approval’s fields';
+  const source = stands ? 'the approval’s fields and the worker’s status file' : 'the approval’s fields';
   return withSummaryPolicy(pageInTheme(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(item.title)}</title><style>
 ${APPROVAL_PAGE_STYLE}${PANE_PAGE_STYLE}</style></head><body><main>
 <h1>${escape(item.title)} <span class="state">${stateLabel(item)}</span></h1>
@@ -143,13 +146,14 @@ async function askerPage(file: string, theme: SummaryTheme, scopes: readonly str
  */
 export async function summaryPage(item: NotifyItem, theme: SummaryTheme = 'light', scopes: readonly string[] = []): Promise<NotifySummaryPage> {
   if (item.summaryPage) {
-    const page = await askerPage(item.summaryPage, theme, scopes);
+    const file = htmlPagePath(item.summaryPage) ?? item.summaryPage;
+    const page = await askerPage(file, theme, scopes);
     // A page that's gone or too large falls back to the template, which says which in its footer's place.
     if (page.kind === 'page') return page;
     const why = page.kind === 'too-large'
-      ? `the Explainer page it sent, ${escape(path.basename(item.summaryPage))}, is larger than ${NOTIFY_PAGE_LIMIT_BYTES / (1024 * 1024)} MiB, too large to show here`
-      : `the Explainer page it sent wasn’t found at ${escape(item.summaryPage)}`;
-    return { kind: 'template', html: summaryTemplate(item, theme, why) };
+      ? `the Explainer page it sent, ${escape(path.basename(file))}, is larger than ${NOTIFY_PAGE_LIMIT_BYTES / (1024 * 1024)} MiB, too large to show here`
+      : `the Explainer page it sent wasn’t found at ${escape(file)}`;
+    return { kind: 'template', html: await summaryTemplate(item, theme, why) };
   }
-  return { kind: 'template', html: summaryTemplate(item, theme) };
+  return { kind: 'template', html: await summaryTemplate(item, theme) };
 }

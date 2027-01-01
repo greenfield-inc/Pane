@@ -4,7 +4,7 @@ import { boundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue }
 import { NOTIFY_LINK_LABEL_MAX, NOTIFY_QUESTIONS_MAX, tabLink, type NotifyChoice, type NotifyCompact, type NotifyLink, type NotifySubQuestion } from '../../../../shared/types/notify';
 import { PaneError } from '../../../../shared/paneError';
 import { admitCard, type AdmittedCard } from './cardAdmit';
-import { fitLinks } from './cardCheck';
+import { fitLinks, htmlPagePath } from './cardCheck';
 import { checkedFileTabLinks, keptFileTabLinks } from './tabLinks';
 import { assertCompact, compactWarnings } from './compactCheck';
 
@@ -18,13 +18,14 @@ const TRUNCATION_MARKER = '[summary truncated]';
 const MAX_STATUS_FILE = 256 * 1024;
 const RECOMMENDED = /\s*\((recommended)\)\s*$/iu;
 
-/** An option written as an object, which can carry its button word and whether it needs the person's words. */
+/** An option written as an object, which can carry its button word, whether it needs the person's words, and its picture. */
 const optionObjectSchema = boundary.object({
   label: boundary.string,
   short: boundary.optional(boundary.string),
   detail: boundary.optional(boundary.string),
   recommended: boundary.optional(boundary.boolean),
   needsText: boundary.optional(boundary.boolean),
+  image: boundary.optional(boundary.string),
 });
 /** One needs_you option, as Pane reads it. */
 interface NeedsYouOption {
@@ -33,6 +34,7 @@ interface NeedsYouOption {
   detail?: string;
   recommended?: boolean;
   needsText?: boolean;
+  image?: string;
 }
 /** An option: its label (with "(recommended)" on the one to pick), read as `{ label }`, or the object form. */
 const optionSchema: BoundarySchema<NeedsYouOption> = {
@@ -163,6 +165,7 @@ function choicesOf(options: NeedsYouOption[]): NotifyChoice[] | undefined {
     if (option.detail?.trim()) choice.detail = option.detail.trim();
     if (option.short !== undefined) choice.short = option.short;
     if (option.needsText) choice.needsText = true;
+    if (option.image !== undefined) choice.image = option.image;
     choices.push(choice);
   }
   return choices.length > 0 && choices.length <= MAX_CHOICES ? choices : undefined;
@@ -226,7 +229,8 @@ function cardOf(needsYou: NeedsYou, title: string): StatusCard {
   if (parts.length) card.context = cut(parts.join('\n\n'));
   const links = (needsYou.files ?? []).map(linkOf).filter((link): link is NotifyLink => link !== undefined);
   if (links.length) card.links = links;
-  if (needsYou.summary?.trim() && /\.html?(#.*)?$/iu.test(needsYou.summary.trim())) card.summaryPage = needsYou.summary.trim();
+  const page = htmlPagePath(needsYou.summary);
+  if (page) card.summaryPage = page;
   const compact = needsYou.compact;
   if (compact && (compact.headline !== undefined || compact.subhead !== undefined)) card.compact = compact;
   return card;
@@ -346,9 +350,9 @@ export function actInLabel(title: string): string {
 export function workerCard(summary: string | undefined, question: string, options: WorkerCardOptions = {}): StatusCard & { title: string; asSent?: AdmittedCard['asSent']; warnings: string[] } {
   const { summaryPath } = options;
   // An .html passed as --summary-file is the card's Explainer page, never its subtitle.
-  const html = summaryPath !== undefined && /\.html?$/iu.test(summaryPath);
-  const file = !html && summaryPath && options.readStatusFile ? statusFileText(summaryPath) : undefined;
-  const card = html ? {} : workerReportCard(file?.text ?? summary, question);
+  const htmlPath = htmlPagePath(summaryPath);
+  const file = !htmlPath && summaryPath && options.readStatusFile ? statusFileText(summaryPath) : undefined;
+  const card = htmlPath ? {} : workerReportCard(file?.text ?? summary, question);
   if (options.questions?.length) {
     card.questions = options.questions;
     delete card.choices;
@@ -361,10 +365,11 @@ export function workerCard(summary: string | undefined, question: string, option
   }
   const statusLink = summaryPath && options.statusLabel ? [{ label: options.statusLabel, path: summaryPath }] : [];
   const actIn = options.actIn ? [tabLink(actInLabel(options.actIn.label), options.actIn.pane, options.actIn.panel, true)] : [];
-  const fileLinks = options.quietly ? keptFileTabLinks(card.links) : checkedFileTabLinks(card.links, 'needs_you.files');
-  const fitted = fitLinks([...actIn, ...statusLink, ...(fileLinks ?? []).filter(link => !('path' in link) || link.path !== summaryPath)], card.context);
+  const proposed = [...actIn, ...statusLink, ...(card.links ?? []).filter(link => !('path' in link) || link.path !== summaryPath)];
+  const checked = options.quietly ? keptFileTabLinks(proposed) : checkedFileTabLinks(proposed, 'needs_you.files');
+  const fitted = fitLinks(checked ?? [], card.context);
   const compact = options.compact || card.compact ? { ...card.compact, ...options.compact } : undefined;
-  const summaryPage = html ? summaryPath : card.summaryPage;
+  const summaryPage = htmlPath ?? card.summaryPage;
   const fields = { title: question, context: fitted.context, choices: card.choices, questions: card.questions, links: fitted.links.length ? fitted.links : undefined, compact, summaryPage };
   const fileWarnings = file?.overLimit && !card.choices && !card.questions
     ? [`The status file is over ${MAX_STATUS_FILE / 1024} KB and Pane found no whole needs_you in its first ${MAX_STATUS_FILE / 1024} KB, so the card has no buttons or file links. Put needs_you near the top of the file, or shorten the file, and report again.`]

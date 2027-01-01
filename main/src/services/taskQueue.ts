@@ -1,3 +1,4 @@
+import type { PermissionMode } from '../../../shared/types/config';
 import { getPaneEventSink, getRuntimeConfigManager } from '../core/runtime';
 import { SimpleQueue, type Job } from './simpleTaskQueue';
 import type { Session } from '../types/session';
@@ -47,7 +48,7 @@ interface CreateSessionJob {
   prompt: string;
   worktreeTemplate: string;
   index?: number;
-  permissionMode?: 'approve' | 'ignore';
+  permissionMode?: PermissionMode;
   projectId?: number;
   folderId?: string;
   isMainRepo?: boolean;
@@ -62,11 +63,6 @@ interface CreateSessionJob {
 
 export type SessionCreationJob = Job<CreateSessionJob, CreateSessionQueueResult>;
 
-interface ContinueSessionJob {
-  sessionId: string;
-  prompt: string;
-}
-
 /** Setup slots across the app; each runs file sync, a dependency install, and a build script. */
 const MAX_CONCURRENT_SETUPS = 2;
 /** A hung install must not hold a setup slot forever. */
@@ -76,7 +72,8 @@ type ProjectContext = NonNullable<ReturnType<SessionManager['getProjectContextBy
 
 /** Tells the person why a new worktree starts without the main checkout's node_modules. */
 function describeSkippedNodeModulesCopy(installCommand: string): string {
-  const packageManager = installCommand.split(' ')[0];
+  const [first, wrapped] = installCommand.trim().split(/\s+/);
+  const packageManager = first === 'corepack' ? wrapped : first;
   return `Not copying node_modules: ${packageManager} links it from its store during install`;
 }
 
@@ -140,11 +137,6 @@ function ordinal(position: number): string {
   return `${position}${suffix}`;
 }
 
-interface SendInputJob {
-  sessionId: string;
-  input: string;
-}
-
 export interface CreateSessionQueueResult {
   sessionId: string;
   /** Set for a Pane with its own worktree: the base it started from. */
@@ -163,8 +155,6 @@ const createSessionQueueResultSchema = boundary.object({
 
 export class TaskQueue {
   private sessionQueue: SimpleQueue<CreateSessionJob, CreateSessionQueueResult>;
-  private inputQueue: SimpleQueue<SendInputJob>;
-  private continueQueue: SimpleQueue<ContinueSessionJob>;
   // Lets a waiter learn the session id as soon as the session exists, so a
   // setup timeout can still report the created session.
   private readonly sessionCreatedListeners = new Map<string, (sessionId: string) => void>();
@@ -187,18 +177,7 @@ export class TaskQueue {
     console.log(`[TaskQueue] Platform: ${os.platform()}, Session concurrency: ${sessionConcurrency}`);
     
     this.sessionQueue = new SimpleQueue<CreateSessionJob, CreateSessionQueueResult>('session-creation', sessionConcurrency);
-    this.inputQueue = new SimpleQueue<SendInputJob>('session-input', 10);
-    this.continueQueue = new SimpleQueue<ContinueSessionJob>('session-continue', 10);
 
-    // Add event handlers for debugging
-    this.sessionQueue.on('active', (_job: { id: string | number }) => {
-      // Job active tracking removed - verbose debug logging
-    });
-    
-    this.sessionQueue.on('completed', (_job: SessionCreationJob, _result: CreateSessionQueueResult) => {
-      // Job completion tracking removed - verbose debug logging
-    });
-    
     this.sessionQueue.on('failed', (job: { id: string | number }, err: Error) => {
       console.error(`[TaskQueue] Job ${job.id} failed:`, err);
       this.sessionCreatedListeners.delete(String(job.id));
@@ -436,30 +415,6 @@ export class TaskQueue {
         throw error;
       }
     });
-
-    this.inputQueue.process(10, async (job) => {
-      const { sessionId, input } = job.data;
-      const { claudeCodeManager } = this.options;
-
-      // Use claudeCodeManager to send input directly (session-based)
-      claudeCodeManager.sendInput(sessionId, input);
-    });
-
-    this.continueQueue.process(10, async (job) => {
-      const { sessionId, prompt } = job.data;
-      const { sessionManager, claudeCodeManager } = this.options;
-
-      const session = await sessionManager.getSession(sessionId);
-      if (!session) {
-        throw new Error(`Session ${sessionId} not found`);
-      }
-
-      // Get conversation history using session-based method
-      const conversationHistory = await sessionManager.getConversationMessages(sessionId);
-
-      // Use claudeCodeManager to continue session directly (session-based)
-      await claudeCodeManager.continueSession(sessionId, session.worktreePath, prompt, conversationHistory);
-    });
   }
 
   /** Runs `run` in one of MAX_CONCURRENT_SETUPS slots, first come first served. */
@@ -546,6 +501,12 @@ export class TaskQueue {
    */
   async runWorktreeSetup(session: Pick<Session, 'id'>, targetProject: Project, worktreePath: string, ctx: ProjectContext): Promise<void> {
     const { sessionManager } = this.options;
+    // Config comes from the worktree so branch-local install and setup changes apply immediately.
+    const detected = await detectProjectConfig(
+      worktreePath || targetProject.path,
+      ctx.pathResolver.environment,
+      ctx.commandRunner
+    );
     // Copy gitignored files (.env, agent config, ...) before the install. node_modules is copied
     // too, except where the install links it from the package manager's store (pnpm).
     const syncResult = await worktreeFileSyncService.syncWorktree(
@@ -553,10 +514,12 @@ export class TaskQueue {
       worktreePath,
       ctx.commandRunner,
       ctx.pathResolver.environment,
-      getRuntimeConfigManager().getWorktreeFileSyncEntries()
+      getRuntimeConfigManager().getWorktreeFileSyncEntries(),
+      detected?.install
     );
     const syncWarning = describeFileSyncFailures(syncResult.failures);
     if (syncWarning) await this.writeSetupLines(session.id, worktreePath, ctx, [syncWarning]);
+    if (syncResult.setupLines?.length) await this.writeSetupLines(session.id, worktreePath, ctx, syncResult.setupLines);
     if (syncResult.nodeModulesCopySkipped && syncResult.installCommand) {
       await this.writeSetupLines(session.id, worktreePath, ctx, [describeSkippedNodeModulesCopy(syncResult.installCommand)]);
     }
@@ -572,30 +535,10 @@ export class TaskQueue {
       await this.installDependencies(session.id, syncResult.installCommand, worktreePath, ctx);
     }
 
-    // Run build script after session is visible in UI.
-    //
-    // Resolution chain (first match wins):
-    //   1. DB `project.build_script` — set explicitly by the user in Project Settings.
-    //   2. `detectProjectConfig(worktreePath)` → `setup` field — read from the
-    //      session's worktree path (not the project root) so that branch-local
-    //      config changes in pane.json / conductor.json are picked up immediately,
-    //      even before they are merged to main.
-    //   3. Skip — no build script runs.
-    //
-    // The `ctx` null-guard is required because `getProjectContextByProjectId` returns
-    // null when the project has no active runtime context (e.g. not yet initialised
-    // or running on a WSL path before the first session). Skipping config detection
-    // when ctx is absent is safe — the user can always set build_script explicitly.
+    // Project Settings wins over the worktree config's setup script; no config means no build script.
     let buildScript = targetProject.build_script;
-    if (!buildScript && ctx) {
-      const detected = await detectProjectConfig(
-        worktreePath || targetProject.path,
-        ctx.pathResolver.environment,
-        ctx.commandRunner
-      );
-      if (detected?.setup) {
-        buildScript = detected.setup;
-      }
+    if (!buildScript && detected?.setup) {
+      buildScript = detected.setup;
     }
 
     if (buildScript) {
@@ -767,17 +710,28 @@ export class TaskQueue {
 
   async createSessionAndWait(
     data: CreateSessionJob,
-    options: { timeoutMs?: number; onSessionCreated?: (sessionId: string) => void } = {},
+    options: {
+      timeoutMs?: number;
+      onSessionCreated?: (sessionId: string) => void;
+      /** Called when the wait ends first, with the creation that goes on; onSessionCreated is still called for it. */
+      onTimeout?: (creation: Promise<CreateSessionQueueResult>) => void;
+    } = {},
   ): Promise<CreateSessionQueueResult> {
     const job = await this.createSession(data);
     const jobId = String(job.id);
     if (options.onSessionCreated) {
       this.sessionCreatedListeners.set(jobId, options.onSessionCreated);
     }
+    const creation = this.sessionCreationFinished(job).finally(() => this.sessionCreatedListeners.delete(jobId));
     try {
-      return await this.waitForSessionCreationJob(job, options.timeoutMs ?? 120_000);
-    } finally {
-      this.sessionCreatedListeners.delete(jobId);
+      return await this.withTimeout(creation, options.timeoutMs ?? 120_000, `Timed out waiting for session creation job ${job.id}`);
+    } catch (error) {
+      if (error instanceof PaneError && error.code === 'ERR_PANE_CREATE_TIMEOUT') {
+        // Whoever takes the creation over handles its failure too; without anyone, the queue has logged it.
+        creation.catch(() => undefined);
+        options.onTimeout?.(creation);
+      }
+      throw error;
     }
   }
 
@@ -793,10 +747,7 @@ export class TaskQueue {
     });
   }
 
-  private async waitForSessionCreationJob(
-    job: SessionCreationJob,
-    timeoutMs = 120_000,
-  ): Promise<CreateSessionQueueResult> {
+  private async sessionCreationFinished(job: SessionCreationJob): Promise<CreateSessionQueueResult> {
     const simpleJob = job;
     if (simpleJob.status === 'completed') {
       return this.parseSessionCreationResult(simpleJob.result, simpleJob.id);
@@ -805,8 +756,7 @@ export class TaskQueue {
       throw simpleJob.error ?? new Error(`Session creation job ${simpleJob.id} failed`);
     }
 
-    let cleanup: () => void = () => {};
-    return this.withTimeout(new Promise<CreateSessionQueueResult>((resolve, reject) => {
+    return new Promise<CreateSessionQueueResult>((resolve, reject) => {
       const handleCompleted = (completedJob: SessionCreationJob, result: CreateSessionQueueResult) => {
         const completedJobId = this.getQueueJobId(completedJob);
         if (completedJobId !== String(simpleJob.id)) {
@@ -829,14 +779,14 @@ export class TaskQueue {
         reject(error instanceof Error ? error : new Error(String(error)));
       };
 
-      cleanup = () => {
+      const cleanup = () => {
         this.sessionQueue.removeListener('completed', handleCompleted);
         this.sessionQueue.removeListener('failed', handleFailed);
       };
 
       this.sessionQueue.on('completed', handleCompleted);
       this.sessionQueue.on('failed', handleFailed);
-    }), timeoutMs, `Timed out waiting for session creation job ${simpleJob.id}`, cleanup);
+    });
   }
 
   private parseSessionCreationResult(result: CreateSessionQueueResult | undefined, jobId: string | number): CreateSessionQueueResult {
@@ -851,12 +801,10 @@ export class TaskQueue {
     promise: Promise<T>,
     timeoutMs: number,
     message: string,
-    onTimeout?: () => void,
   ): Promise<T> {
     let timeout: ReturnType<typeof setTimeout> | null = null;
     const timeoutPromise = new Promise<never>((_resolve, reject) => {
       timeout = setTimeout(() => {
-        onTimeout?.();
         // The job keeps running; only this wait ends.
         reject(new PaneError('ERR_PANE_CREATE_TIMEOUT', message));
       }, timeoutMs);
@@ -877,7 +825,7 @@ export class TaskQueue {
     prompt: string,
     worktreeTemplate: string,
     count: number,
-    permissionMode?: 'approve' | 'ignore',
+    permissionMode?: PermissionMode,
     projectId?: number,
     baseBranch?: string,
     toolType?: 'claude' | 'none',
@@ -936,47 +884,6 @@ export class TaskQueue {
     return Promise.all(jobs);
   }
 
-  async sendInput(sessionId: string, input: string): Promise<Job<SendInputJob, unknown>> {
-    return this.inputQueue.add({ sessionId, input });
-  }
-
-  async continueSession(sessionId: string, prompt: string): Promise<Job<ContinueSessionJob, unknown>> {
-    return this.continueQueue.add({ sessionId, prompt });
-  }
-
-  private async ensureUniqueSessionName(baseName: string, index?: number): Promise<string> {
-    const { sessionManager } = this.options;
-    const db = sessionManager.db;
-    
-    let candidateName = baseName;
-    
-    // Add index suffix if provided (for multiple sessions)
-    if (index !== undefined) {
-      candidateName = `${baseName}-${index + 1}`;
-    }
-    
-    // Check for existing sessions with this name (including archived)
-    let counter = 1;
-    let uniqueName = candidateName;
-    
-    while (true) {
-      // Check both active and archived sessions
-      if (!db.checkSessionNameExists(uniqueName)) {
-        break;
-      }
-      
-      // If we already have an index, increment after the index
-      if (index !== undefined) {
-        uniqueName = `${baseName}-${index + 1}-${counter}`;
-      } else {
-        uniqueName = `${baseName}-${counter}`;
-      }
-      counter++;
-    }
-    
-    return uniqueName;
-  }
-
   private async ensureUniqueNames(baseSessionName: string, baseWorktreeName: string, project: Project, index?: number, useWorktree = true, worktreeNameIsBranch = true): Promise<{ sessionName: string; worktreeName: string }> {
     const { sessionManager } = this.options;
     const db = sessionManager.db;
@@ -1031,8 +938,5 @@ export class TaskQueue {
 
   async close() {
     await this.sessionQueue.close();
-    await this.inputQueue.close();
-    await this.continueQueue.close();
-    await Promise.allSettled([...this.setupLineWrites.values()]);
   }
 }

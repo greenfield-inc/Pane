@@ -25,7 +25,10 @@ def run_update(parsed) -> int:
         if parsed.update_status or parsed.dry_run or parsed.update_scope == "cli" or parsed.pane_version != "latest" or parsed.pane_path:
             raise refusal
         assert_update_options(parsed)
+        assert_agents_may_stop(parsed, pane_dir)
         return update_in_app(parsed, pane_dir, refusal)
+    if not (parsed.update_status or parsed.dry_run or parsed.update_scope == "cli"):
+        assert_agents_may_stop(parsed, pane_dir)
     args = [node, str(engine), "update", "--pane-dir", str(pane_dir), "--version", parsed.pane_version]
     if parsed.update_scope != "both":
         args.append("--" + parsed.update_scope + "-only")
@@ -67,6 +70,28 @@ def assert_update_host(pane_dir: Path) -> None:
             raise update_host_unsupported() from error
 
 
+def assert_agents_may_stop(parsed, pane_dir: Path) -> None:
+    """A Pane too old to ask, and the engine it installed, stop agents without a word, so ask here."""
+    if parsed.yes:
+        return
+    try:
+        host = invoke_daemon("runpane:update:host", [], pane_dir=str(pane_dir), timeout_ms=10_000)
+    except PaneDaemonClientError as error:
+        # Nothing runs there, or the Pane is too old for any update; the caller reports either.
+        if error.connection_failure or error.code == "ERR_UNKNOWN_CHANNEL":
+            return
+        raise
+    agents = host["active"] + host["blocked"]
+    if host.get("asksToStopAgents") or agents == 0:
+        return
+    which = "1 agent that is" if agents == 1 else f"{agents} agents that are"
+    raise PaneDaemonClientError(
+        f"This update restarts Pane and stops {which} working or waiting for an answer. Nothing was changed.",
+        code="ERR_UPDATE_STOPS_AGENTS",
+        next="Wait until they finish, or ask the person first and then run runpane update with --yes.",
+    )
+
+
 NATIVE_UPDATE_FORMAT = {"darwin": "zip", "win32": "exe"}.get(sys.platform, "appimage")
 RELAUNCH_TIMEOUT_SECONDS = 10 * 60
 
@@ -101,10 +126,10 @@ def wait_for_relaunch(pane_dir: Path, version: str) -> None:
 def update_in_app(parsed, pane_dir: Path, refusal: PaneDaemonClientError) -> int:
     """Without the engine or Node, the running Pane installs the release itself with electron-updater."""
     try:
-        result = invoke_daemon("runpane:update:in-app", [], pane_dir=str(pane_dir), timeout_ms=15 * 60_000)
+        result = invoke_daemon("runpane:update:in-app", [{"yes": parsed.yes}], pane_dir=str(pane_dir), timeout_ms=15 * 60_000)
     except PaneDaemonClientError as error:
         # Pane not running: the caller installs the release instead, as in the Node CLI.
-        if error.connection_failure:
+        if error.connection_failure or error.code == "ERR_UPDATE_STOPS_AGENTS":
             raise
         if error.code != "ERR_UNKNOWN_CHANNEL":
             raise PaneDaemonClientError(

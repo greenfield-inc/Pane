@@ -8,6 +8,10 @@
   <strong>Your coding agents do the work. You make the decisions, from anywhere.</strong>
 </p>
 
+<p align="center">
+  <sub>The open-source AI agent manager. Run any coding agent, on any OS, from desktop or phone.</sub>
+</p>
+
 <div align="center">
 
 <a href="https://runpane.com/api/download?version=latest&amp;platform=mac&amp;arch=arm64&amp;format=dmg&amp;source=gh-readme"><img src="https://img.shields.io/badge/Download_for_macOS-000?style=for-the-badge&logo=apple&logoColor=white" height="40" alt="Download for macOS (Apple Silicon)"></a>
@@ -50,7 +54,7 @@ irm https://runpane.com/install.ps1 | iex
 <div align="center">
 
 <a href="https://runpane.com" title="Click on this image to see more themes and demo">
-  <img src="assets/readme-remote-pane.png" alt="Pane desktop app and Remote Pane mobile browser app" title="Pane desktop app and Remote Pane mobile browser app" width="100%">
+  <img src="assets/readme-remote-pane.png" alt="Pane on a Mac: a Session asks which dark mode to ship, with both looks open in Pane's browser. The same question is open in Pane's iPhone app and on an Apple Watch." title="Pane on desktop, phone and watch" width="100%">
 </a>
 
 [![AGPL-3.0 License](https://img.shields.io/badge/License-AGPL--3.0-555555.svg?labelColor=333333&color=666666)](./LICENSE)
@@ -73,6 +77,13 @@ irm https://runpane.com/install.ps1 | iex
 - **Get a second opinion.** An agent can ask a different agent or model one question and get the answer back.
 - **Keep API keys out of the chat.** An agent asks for a key on a masked card, and [Pane hands it to the command](docs/PANE_SECRETS.md) that needs it. It works with 1Password too.
 - **Review and ship in the same window.** Read the diff, then commit, rebase and merge from the keyboard.
+
+<p align="center">
+  <img src="assets/readme-devices.png" alt="Pane on a foldable phone with Approvals beside the sidebar, iPhone home-screen widgets, an Apple Watch asking to approve a push, and a question on Even G2 and Glassly glasses" title="Pane on your foldable, home screen, wrist and glasses" width="100%">
+</p>
+<p align="center">
+  <sub>Two columns on a foldable, widgets on iPhone and Android, approvals on Apple Watch, and your agents' questions on Even G2 and Glassly glasses.</sub>
+</p>
 
 Agents can start other agents, open Panes, use browser tabs, ask you a question, and commit and push, through the [`runpane` command](#agent-operable-cli) and an [MCP server](docs/PANE_MCP.md).
 
@@ -123,14 +134,13 @@ Each of these is a small thing. Together they compound fast.
 | **Remote Pane** | Run panes, worktrees, terminals, files, git state, and approval prompts on a self-hosted remote machine while controlling them from desktop Pane or the browser app at [runpane.com/app](https://runpane.com/app/). | <a href="#remote-pane">Setup</a> |
 | **Pane Workspaces** | Let an agent on one of your machines read files, run commands, and drive Pane on another over Pane's relay, Tailscale or SSH. Hand off a task with its branch and a written note; a handoff to the same agent continues your own session there. | [Workspaces](#pane-workspaces) · [Handoff](#hand-off-a-task) |
 | **Agent-Operable CLI** | Pane ships with `runpane agent-context`, `runpane repos add`, and `runpane panes create`, so a coding agent can discover Pane's command schema, register a repo, open a Pane for each new issue, and add agent tabs to existing Panes for review and fixes (one Pane per feature). The same commands are available as MCP tools, and Claude can also get them, with Pane's skills, from the [Pane Claude plugin](claude-plugin/README.md). | [Contract](docs/RUNPANE_CLI_CONTRACT.md) · [MCP](docs/PANE_MCP.md) |
+| **Keep agents running** | Quit Pane and your agents keep working. Answer them from your phone, and open Pane to pick up where they are. Pane waits in the menu bar or system tray, and **Quit and stop agents** ends everything. | [Keep agents running](docs/KEEP_RUNNING.md) |
 | **Open in Pane links** | Put a button on a web page, in docs or in a chat message that starts Claude, Codex or another agent on your prompt in Pane. The person sees the prompt and presses Start; without Pane installed, the link offers the download. Build one with `runpane links create --prompt "..." --web` or **Create Open in Pane link…** in the Command Palette. | [Open in Pane links](docs/OPEN_IN_PANE_LINKS.md) |
-| **Approvals** | Agents ask you through the `notify` MCP tool instead of waiting in their terminal. Inside Pane, an Approvals row in the sidebar opens everything that waits on you, newest first, or by Session or project, beside that Session's live tabs; in the background, a system notification and the app badge tell you, or turn on floating cards to answer over other apps. ⌃⇧Space answers the whole queue by keyboard. In a Session, workers relay to their orchestrator, which posts for them. A Pane desktop shows the questions of every machine it has saved, and your phone gets an alert. | [Approvals](docs/PANE_NOTIFY.md) |
+| **Approvals** | Agents ask you through the `notify` MCP tool instead of waiting in their terminal. Inside Pane, an Approvals row in the sidebar opens everything that waits on you, newest first, or by Session or project, beside that Session's live tabs; in the background, a system notification and the app badge tell you. ⌃⇧Space opens the next approval by keyboard. In a Session, workers relay to their orchestrator, which posts for them. A Pane desktop shows the questions of every machine it has saved, and your phone gets an alert. | [Approvals](docs/PANE_NOTIFY.md) |
 | **Pane secrets** | An agent asks you for an API key on a masked card, then runs its command with `runpane secrets exec`. The card keeps the value out of the chat, and Pane hands it to the command. Secrets are shared by every agent and synced to every machine you have saved, and Project Settings variables can point at them. | [Pane secrets](docs/PANE_SECRETS.md) |
 | **Game controllers** | Drive Pane on desktop or the phone with an Xbox, PlayStation or Switch-style pad: the stick moves a focus ring, + opens the next thing that needs you, holding R2 dictates into the box, and Y sends. Letters follow what is printed on your pad. | [Game controllers](docs/CONTROLLERS.md) |
 | **Pane on Even G2 glasses** | See every Notify card from all your computers on Even Realities G2 glasses, answer with the R1 ring or your voice, and open any Pane's live terminal to read it and dictate into it. Pair once from the Pane phone app. | [Even G2 glasses](docs/EVEN_G2_GLASSES.md) |
 | **Machine health** | Pane watches free disk, memory pressure and every process it started, on this computer and each one you linked. It removes its own leftovers by itself, asks once before archiving finished Panes or clearing agent temp files, and warns about a likely memory leak. Resources, the gauge beside the machine switcher, shows what each Pane costs and frees it in one click, and lists the other apps on the machine with a stop button for each; agents clean up with `runpane machine cleanup`. | [Machine health](docs/MACHINE_HEALTH.md) |
-| **To-dos** | (experimental, turn it on in Settings) One list of the work you want agents to do. Each to-do you start gets its own Session and orchestrator, carries its plans, PRs and findings as attachments, and asks for your review when it is done. Pane keeps an in-progress to-do moving (it reminds, then restarts, then asks you) and holds new to-do agents while the machine is busy. | [To-dos](docs/TODOS.md) |
-| **Loops** | Run an agent or command on a schedule, such as a nightly bug sweep. In a project, each run is a new Pane in a fresh worktree, ready to review. In a Session, each run sends the prompt to the lead agent. | [Loops](docs/LOOPS.md) |
 | **@mention Terminals** | Type `@` in any terminal to pull the last 500 lines from another pane's terminal directly into your context, no copy-paste required. Turn it off in Settings → Terminal. | <img src="images/qol-at-mention.png" alt="Cross-terminal @mention picker" width="420"> |
 | **Clipboard Shortcuts** | `Cmd+Option+[key]` on macOS (`Ctrl+Alt+[key]` on Windows and Linux) pastes any saved text snippet instantly, so your most-used prompts are one keystroke away forever. | <img src="images/qol-clipboard.png" alt="Terminal clipboard shortcuts popover" width="280"> |
 | **Terminal Popover** | Highlight any text in a terminal and an intelligent popover offers the right action: copy, open in browser, or show in explorer. Right-click offers the same actions, plus Paste and Select All. Prefer copy on select? Turn it on in Settings → Terminal. | <img src="images/qol-terminal-popover.png" alt="Terminal text selection popover" width="420"> |
@@ -247,7 +257,7 @@ See [Workspaces setup, trust, and troubleshooting](docs/RUNPANE_WORKSPACES.md) f
 
 ### Workers on your other machines
 
-A Session on this computer can run workers anywhere in your workspace. From the Session's agent, `runpane workspace devbox panes create --repo "Pane (win)" --tool-command "codex -m <model>" --prompt "..."` starts a worker on that machine (pick a saved WSL repository to run it in WSL), and it joins the Session: its reports, blocked questions and exits reach this computer's `runpane watch`, Approvals and phone, and your answers go back to its tab. The machine must be saved on this computer. See [Workers on another machine](docs/RUNPANE_WORKSPACES.md#workers-on-another-machine-join-your-session).
+A Session on this computer can run workers anywhere in your workspace. From the Session's agent, `runpane workspace devbox panes create --repo "Pane (win)" --name <name> --tool-command "codex -m <model>" --prompt "..." --yes` starts a worker on that machine (pick a saved WSL repository to run it in WSL), and it joins the Session: its reports, blocked questions and exits reach this computer's `runpane watch`, Approvals and phone, and your answers go back to its tab. The machine must be saved on this computer. See [Workers on another machine](docs/RUNPANE_WORKSPACES.md#workers-on-another-machine-join-your-session).
 
 ### Ask another model
 
@@ -255,7 +265,7 @@ A Session on this computer can run workers anywhere in your workspace. From the 
 
 ### Hand off a task
 
-“Continue this on my Windows machine with Codex.” `runpane handoff` starts the agent in a new Pane on the other machine (or a new tab in your Pane on this one), using your pushed branch and a note about the task. When the sending tab runs Claude, Codex, Cursor or OpenCode and the receiver is the same agent, it carries the agent's own session: another machine gets a copy of the session's files and resumes it, and this machine resumes a fork of it. The CLI then checks that the receiver continued the conversation, and reports `continued`, `inconclusive` (with a question to ask the receiver), or `not-continued` (the receiver is kept, never replaced). With `--note-only`, a different agent, or no session to carry, a fresh agent starts with the note instead, and the output says so. The note carries the goal, decisions, verified state, and next steps either way. Live processes stay on the original machine.
+“Continue this on my Windows machine with Codex.” `runpane handoff` starts the agent in a new Pane on the other machine (or a new tab in your Pane on this one), using your pushed branch and a note about the task. When the sending tab runs Claude, Codex, Cursor or OpenCode and the receiver is the same agent, it carries the agent's own session: another machine gets a copy of the session's files and resumes it, and this machine resumes a fork of it. The CLI then checks that the receiver continued the conversation, and reports `continued`, `inconclusive` (with a question to ask the receiver), or `not-continued` (the receiver is kept, never replaced). With `--note-only`, a different agent, or no session to carry, a fresh agent starts with the note instead, and the output says so. OpenCode receives a handoff only to continue an OpenCode session. The note carries the goal, decisions, verified state, and next steps either way. Live processes stay on the original machine.
 
 To move a whole Session instead, right-click it and choose **Move to machine…**. Pane carries every Pane with its worktree and uncommitted work, every tab and its conversation, and the Session folder to another of your machines, starts the agents there, and archives the Session here as "Moved to <machine>" (**Restore here** brings it back). **Hand off with a note…** in the same dialog keeps the agent handoff above, for a single task, another agent or a teammate's machine. See [Move a Session to another machine](docs/SESSIONS.md#move-a-session-to-another-machine).
 
@@ -271,7 +281,7 @@ runpane handoff "codex on devbox" --note-file ~/handoff.md --dry-run
 runpane handoff "codex on devbox" --note-file ~/handoff.md
 ```
 
-You can choose Claude, Codex, or Cursor, with a model and, for Claude or Codex, an effort level. Optional `--push` commits remaining changes except the note as WIP and pushes without forcing, so review your working tree first.
+You can choose Claude, Codex, Cursor, OpenCode, Pi or Antigravity (`agy`), with a model and, for Claude, Codex or Antigravity, an effort level. Optional `--push` commits remaining changes except the note as WIP and pushes without forcing, so review your working tree first.
 
 The receiver gets instructions to verify the starting commit, continue the note's next steps, push to your original branch, and report back to your sending panel with `runpane workspace <sender> panels submit`. Stop editing that branch after handing it off; when the session continues on the receiver, the sending agent ends its turn and you can close its tab. Carrying a Cursor chat to another machine is best effort, since Cursor's store is undocumented (on the same machine it isn't carried: a copied Cursor chat still writes to the original), and the destination's agent store is assumed at its default location (`~/.claude`, `~/.codex`, `~/.cursor`). If you sent from outside a Pane panel, the instructions use a PR comment or commit message instead.
 
@@ -300,7 +310,7 @@ The prompt stays small because Pane ships its skills and installs them into the 
 - `skills/pane-chat/skills/`: the bundled skills, also installed in `.claude/skills/` and `.codex/skills/`
 - `.claude/agents/` and `.codex/agents/`: helper subagents (explorer, cold-reader, qa-and-verify, reviewer)
 
-The bundle lives in `main/src/services/paneChatBundle/`. It is built on Agent Farm's raw profile (`prepare-pr`, `create-ticket`, `tdd`, `quick-verify`, `babysit-pr`, `investigate`, and others), general primitives such as `orchestrate-sessions`, `verify-app`, `options`, and `brief`, and four Pane-specific skills, `runpane`, `pane-orchestration` (the orchestrator guide), `pane-work`, and `migrate-to-pane`. Pane generates the `pane-orchestrator` entry point at install time. Nothing is downloaded at runtime. The skills that come from Agent Farm were last refreshed from its greenfield plugin at `a903f09` (Agent Farm 0.2.33): to refresh them, three-way merge each skill from that commit to the new one (`git merge-file`), keeping Pane's adaptations, and record the new commit here.
+The bundle lives in `main/src/services/paneChatBundle/`. It is built on Agent Farm's raw profile (`prepare-pr`, `create-ticket`, `tdd`, `quick-verify`, `babysit-pr`, `investigate`, and others), general primitives such as `orchestrate-sessions`, `verify-app`, `options`, and `brief`, and four Pane-specific skills, `runpane`, `pane-orchestration` (the orchestrator guide), `pane-work`, and `migrate-to-pane`. Pane generates the `pane-orchestrator` entry point at install time. Nothing is downloaded at runtime. The skills that come from Agent Farm were last refreshed from its greenfield plugin at `a903f09` (Agent Farm 0.2.33): to refresh them, three-way merge each skill from that commit to the new one (`git merge-file`), keeping Pane's adaptations, and record the new commit here. The text between `greenfield-shared` markers in `prepare-pr` is newer: it must match the installed `@greenfieldco/agent-farm` package word for word, and `paneChatBundle.test.ts` fails when it doesn't, so change it in Agent Farm first and copy it here with the version bump.
 
 On macOS and Linux, any [built-in agent](#agents) can lead Pane Chat and named Sessions. On Windows, Cursor leads Sessions that run inside WSL, and the other built-in agents lead both. Choose the agent when creating a Session, and set the default in AI & Agents settings. OpenCode reads the generated Session `AGENTS.md`, and OpenCode tabs Pane starts get Pane's tools for that launch through `OPENCODE_CONFIG_CONTENT`, so your own OpenCode config stays as you left it.
 
@@ -392,7 +402,7 @@ Pane's keys follow VS Code, and every one can be changed: press `⌘K ⌘S` (`Ct
 
 A game controller drives the same commands; see [Game controllers](docs/CONTROLLERS.md).
 
-On macOS, Control+letter keys (`⌃A`, `⌃E`, `⌃K`, `⌃W`…) always reach the terminal. View → Zoom In is `⌘=` (or `⌘+`), Zoom Out `⌘-`, and Actual Size `⌘⇧0`, since `⌘0` focuses the sidebar. They size Pane itself from anywhere, a browser tab included.
+On macOS, Control+letter keys (`⌃A`, `⌃E`, `⌃K`, `⌃W`…) always reach the terminal. View → Zoom In is `⌘=` (or `⌘+`), Zoom Out `⌘-`, and Actual Size `⌘⇧0`, since `⌘0` focuses the sidebar. They size Pane itself, except while a browser tab has focus: then they zoom its page, as the zoom buttons on the tab's toolbar and a trackpad pinch do.
 
 ---
 
@@ -458,6 +468,7 @@ runpane setup
 
 ### Requirements
 
+- On Linux, glibc 2.35 or newer (Ubuntu 22.04, Debian 12 or later)
 - **Git** installed and available in PATH
 - At least one [agent](#agents) installed and signed in
 
@@ -529,13 +540,13 @@ Archived Session folders are also kept 14 days. Agent logs inside either are
 moved to `<pane-dir>/agent-logs/` for Usage & Limits. See
 [The scratch folder](docs/SESSIONS.md#the-scratch-folder).
 
-Leaderboard submissions use the selected runtime's last 30 days of agent usage,
-split by UTC day and model, with a one-way hash that names the machine the usage is
-from, so each machine counts once however many Pane installs read it. Pane submits after
-a usage scan, at most every 15 minutes. When connected to a remote backend, it submits
-that backend's usage under the desktop app's existing leaderboard identity. If the
-backend is unavailable or older than this, the submission fails rather than using desktop
-usage. The server prices every submission from one table, so ranks compare like with like.
+Leaderboard submissions use this computer's last 30 days of agent usage, split by UTC
+day and model, with a one-way hash that names the computer, so each one counts once
+however many Pane installs read it. Pane submits after a usage scan, at most every 15
+minutes. While Pane is connected to a remote host it still sends only this computer's
+usage: other computers join from their own Pane. A host that runs only the headless
+daemon has no leaderboard and sends nothing. The server prices every submission from one
+table, so ranks compare like with like.
 
 ---
 

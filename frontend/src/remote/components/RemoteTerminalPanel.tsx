@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import { pausedMarkOf, type ToolPanel } from '../../../../shared/types/panels';
 import type {
@@ -7,13 +8,18 @@ import type {
 } from '../../../../shared/types/remoteDaemon';
 import type { RemoteRuntimeAdapter } from '../runtime/remoteRuntimeAdapter';
 import { useRemoteTerminal } from '../hooks/useRemoteTerminal';
+import { useRemoteSessionStore } from '../stores/remoteSessionStore';
 import { RemotePausedTerminal } from './RemotePausedTerminal';
+import { TerminalSizeOwnerLine } from '../../components/terminal/TerminalSizeOwnerLine';
 import { RemoteTerminalInputBar } from './RemoteTerminalInputBar';
 import { TerminalSkeleton } from '../../components/panels/TerminalSkeleton';
 import { LoadingStatus, useSkeletonHold } from '../../components/ui/Skeleton';
+import { isTypingTarget } from '../../utils/typingTarget';
 import { RemoteTerminalScrollJoystick } from './RemoteTerminalScrollJoystick';
 
 interface RemoteTerminalPanelProps {
+  /** This tab is the selected one. */
+  active: boolean;
   adapter: RemoteRuntimeAdapter;
   panel: ToolPanel;
   sessionId: string;
@@ -32,6 +38,7 @@ export function RemoteTerminalPanel(props: RemoteTerminalPanelProps) {
 }
 
 function NativeRemoteTerminalPanel({
+  active,
   adapter,
   panel,
   sessionId,
@@ -41,6 +48,8 @@ function NativeRemoteTerminalPanel({
   shortcutsLoading = false,
   onRefreshShortcuts,
 }: RemoteTerminalPanelProps) {
+  // As this tab opened: signing out clears the store's a moment before the tab closes, after its text was deleted.
+  const [computer] = useState(() => useRemoteSessionStore.getState().hostId ?? '');
   const {
     containerRef,
     loading,
@@ -50,7 +59,10 @@ function NativeRemoteTerminalPanel({
     resetTerminal,
     scrollLines,
     scrollToBottom,
+    sizeOwner,
+    claimTerminalSize,
   } = useRemoteTerminal({
+    active,
     adapter,
     panel,
     sessionId,
@@ -68,6 +80,7 @@ function NativeRemoteTerminalPanel({
           <LoadingStatus label="Opening the terminal" />
           <TerminalSkeleton />
         </div>}
+        {sizeOwner && <div className="absolute inset-x-0 bottom-0"><TerminalSizeOwnerLine touch label={sizeOwner.label} onFit={claimTerminalSize} /></div>}
         {problem && (
           <div role="alert" className="pointer-events-none absolute right-3 top-3 rounded-md bg-black/70 px-2 py-1 text-xs text-white">
             {problem}
@@ -84,6 +97,8 @@ function NativeRemoteTerminalPanel({
         shortcutsLoading={shortcutsLoading}
         voiceTranscription={voiceTranscription}
         disabled={connectionStatus !== 'connected'}
+        computer={computer}
+        panelId={panel.id}
         onOpenShortcuts={onRefreshShortcuts}
         onResetTerminal={resetTerminal}
         onTranscribeAudio={(request) => adapter.transcribeVoice(request)}
@@ -92,7 +107,8 @@ function NativeRemoteTerminalPanel({
         onFinalizeStreamingAudio={(request) => adapter.finalizeStreamingVoice(request)}
         onSendInput={async (data) => {
           await sendInput(data);
-          window.requestAnimationFrame(focusTerminal);
+          // Never out of a box the person is typing in: the rest would go straight to the agent.
+          window.requestAnimationFrame(() => { if (!isTypingTarget(document.activeElement)) focusTerminal(); });
         }}
       />}
     </div>

@@ -16,7 +16,9 @@ import {
 import { createComputerTlsServer, type ComputerTlsServer, type ForwardedClient } from './computerTlsServer';
 import { trackCertificateIssued } from '../../services/pairingAnalytics';
 import { computerHost, localAddressHost } from './computerNames';
-import { PairingExchange, type PairingCheck, type PairingExchangeRequest, type PairingExchangeResult } from './pairingExchange';
+import { PairingExchange, type PairingCheck, type PairingExchangeRequest, type PairingExchangeResult, type PairingRefusal } from './pairingExchange';
+import { signRenewal, type RenewalRequest } from './linkRenewal';
+import type { Replaceable } from './relayLinks';
 import { RelayAgent, RelayRequestError, type RelayAgentState, type RelayAlert, type RelayGrantRequest } from './relayAgent';
 import { findPaneDirect, PaneDirectProcess } from './paneDirect';
 import { DEFAULT_RELAY_DOMAIN } from '../../../../shared/remoteClient/relay';
@@ -52,7 +54,7 @@ export interface RelayServiceDeps {
   /** The preview proxy's loopback port for relay names, or null while it is off. */
   previewPort(): number | null;
   displayName(): string;
-  addClient(record: RemoteDaemonClientRecord): Promise<void>;
+  addClient(record: RemoteDaemonClientRecord, replaces?: Replaceable): Promise<void>;
   /** Environment overrides for development and self-tests; `process.env` by default. */
   env?: NodeJS.ProcessEnv;
   /** A development build orders from Let's Encrypt's and Google Trust Services' staging CAs, so test computers never spend the real ones' limits. */
@@ -233,6 +235,20 @@ export class RelayService {
   /** The pairing listener's `POST /pair/preview`: whether a secret would trade, without spending it. */
   checkSecret(secret: string, source: string): PairingCheck {
     return this.exchange.check(secret, source);
+  }
+
+  /** Whether `source` is locked out of the pairing listener's unauthenticated routes, after wrong codes or signatures. */
+  isLocked(source: string): PairingRefusal | null {
+    return this.exchange.isLocked(source);
+  }
+
+  countFailure(source: string): void {
+    this.exchange.countFailure(source);
+  }
+
+  /** This computer's signed request for its own link token on `to`; undefined until its key is loaded. */
+  signRenewal(to: string, challenge: string): RenewalRequest | undefined {
+    return this.key ? signRenewal(this.key, to, challenge) : undefined;
   }
 
   /** The pairing listener's `POST /pair/exchange`. */

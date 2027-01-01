@@ -1,8 +1,9 @@
 import type { RefObject } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import type { WebViewMessageEvent } from 'react-native-webview';
 
 import { useTheme } from '@/theme';
+import { WebView } from '@/ui/WebView';
 
 import { terminalHtml } from './terminalHtml.generated';
 
@@ -45,6 +46,8 @@ export function TerminalWebView({ ref, onMessage, screenText, onProcessGone }: T
         allowsLinkPreview={false}
         textInteractionEnabled={false}
         setBuiltInZoomControls={false}
+        // Android would enlarge the letters by the phone's text size, but not the rows and columns xterm lays them out in.
+        textZoom={100}
         webviewDebuggingEnabled={__DEV__}
       />
     </View>

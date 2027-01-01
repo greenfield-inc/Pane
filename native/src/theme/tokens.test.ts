@@ -17,8 +17,8 @@ function desktopToken(palette: (typeof THEME_PALETTES)[Theme], token: '--color-i
 const THEMES = Object.keys(THEME_CLASSES) as Theme[];
 
 describe('the phone has every desktop theme', () => {
-  it('builds all 27, in the desktop picker order', () => {
-    expect(ALL_THEME_OPTIONS).toHaveLength(27);
+  it('builds all 28, in the desktop picker order', () => {
+    expect(ALL_THEME_OPTIONS).toHaveLength(28);
     expect(new Set(ALL_THEME_OPTIONS.map(option => option.id))).toEqual(new Set(THEMES));
     for (const theme of THEMES) expect(phoneTheme(theme).scheme).toBe(themeBase(theme));
   });
@@ -27,7 +27,7 @@ describe('the phone has every desktop theme', () => {
 describe('colours equal the desktop tokens', () => {
   // The criterion's colours: background, surfaces, text and status. The pressed surface, the
   // accent, link text, warning and danger are checked below: each moves only where it must.
-  const exact: Array<keyof ThemeColors> = ['background', 'surface', 'surfaceRaised', 'text', 'onAccent', 'onWarning', 'success', 'info', 'neutral', 'border', 'autopilot'];
+  const exact: Array<keyof ThemeColors> = ['background', 'surface', 'surfaceRaised', 'text', 'onAccent', 'onWarning', 'success', 'info', 'neutral', 'border'];
 
   it.each(THEMES)('%s', theme => {
     const { colors, terminal, machine } = phoneTheme(theme);
@@ -67,6 +67,22 @@ describe('colours equal the desktop tokens', () => {
       expect(contrast('#000000', terminal.background), theme).toBeGreaterThan(contrast('#ffffff', terminal.background));
     }
   });
+});
+
+it.each(THEMES)('shows a chat\'s loading bones, code and buttons against its page in %s', theme => {
+  const { chat } = phoneTheme(theme);
+  expect(contrast(chat.muted, chat.background, chat.background)).toBeGreaterThanOrEqual(1.07);
+});
+
+it.each(THEMES)('shows an approval\'s quiet buttons, notes and links against its page in %s', theme => {
+  const { colors } = phoneTheme(theme);
+  expect(contrast(colors.skeleton, colors.background, colors.background)).toBeGreaterThanOrEqual(1.07);
+});
+
+it.each(THEMES)('marks file and skill names in a sent message against its bubble in %s', theme => {
+  const { chat, colors } = phoneTheme(theme);
+  expect(contrast(chat.mark, colors.skeleton, colors.skeleton)).toBeGreaterThanOrEqual(1.2);
+  expect(contrast(chat.foreground, chat.mark, colors.skeleton)).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
 });
 
 describe('text colors', () => {
@@ -114,11 +130,21 @@ describe('the wash behind the platforms (Layers, muted)', () => {
     for (const name of ['background', 'grouped', 'wash', 'washGrouped'] as const) expect.soft(colors[name], name).toBe('#000000');
   });
 
-  it.each(THEMES.filter(theme => !BLACK_THEMES.includes(theme) && theme !== 'high-legibility'))('is made only of the page and the theme’s accent in %s', theme => {
+  it.each(THEMES.filter(theme => !BLACK_THEMES.includes(theme) && theme !== 'high-legibility' && theme !== 'graphite'))('is made only of the page and the theme’s accent in %s', theme => {
     const { colors, scheme } = phoneTheme(theme);
     const accent = desktopToken(THEME_PALETTES[theme], '--color-interactive-primary');
     expect(colors.wash).toBe(flatten(withOpacity(accent, WASH_ACCENT[scheme]), colors.background));
     expect(colors.washGrouped).toBe(flatten(withOpacity(accent, WASH_ACCENT[scheme]), colors.grouped));
+  });
+
+  it('keeps Graphite neutral: page, sidebar, panels and rows are grays, each a step lighter', () => {
+    const { colors } = phoneTheme('graphite');
+    expect(colors.wash).toBe(colors.background);
+    const steps = (['background', 'sidebar', 'card', 'skeleton'] as const).map(name => colors[name]);
+    for (const gray of steps) expect(gray).toMatch(/^#([0-9a-f]{2})\1\1$/);
+    for (let index = 1; index < steps.length; index++) expect(contrast(steps[index], steps[index - 1]), steps[index]).toBeGreaterThanOrEqual(1.07);
+    for (const name of ['text', 'textMuted'] as const) expect(contrast(colors[name], colors.bubble)).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+    for (const backdrop of glassBackdrops(colors)) expect(contrast(colors.text, colors.glassControl, backdrop), backdrop).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
   });
 
   it('leaves High Legibility’s page plain', () => {

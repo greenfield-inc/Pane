@@ -38,6 +38,7 @@ test('the collapsed rail shows the active machine and opens the same menu', asyn
   await installElectronApiMock(page);
   await gotoApp(page);
   await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Expand sidebar', exact: true })).toBeVisible();
 
   await saveHost(page, true);
   await page.getByRole('button', { name: 'Agents run on parsas mac pro. Switch machine', exact: true }).click();
@@ -223,6 +224,28 @@ test('a machine that needs a password opens its password field in Remote Access'
   await expect(field).toHaveValue('correct horse');
   await page.getByTestId('machine-build-box').getByRole('button', { name: 'Connect' }).click();
   await expect(page.getByTestId('machine-build-box')).toContainText('Linux · Agents run here');
+});
+
+test('Remote Access shows connection failures but stays quiet when a switch was superseded', async ({ page }) => {
+  await installElectronApiMock(page, { tailnetMachines });
+  await gotoApp(page);
+  await page.getByRole('button', { name: /Switch machine$/ }).click();
+  await page.getByRole('menuitemradio', { name: /build-box/ }).click();
+  await page.getByLabel('Password for build-box').fill('synthetic');
+  await page.evaluate(() => {
+    let first = true;
+    window.electronAPI.remoteDaemon.updateClientState = async () => {
+      if (!first) return { success: false, error: 'Build machine unavailable' };
+      first = false;
+      return { success: false, error: 'Switch superseded', code: 'ERR_REMOTE_SWITCH_CANCELLED' };
+    };
+  });
+  const connect = page.getByTestId('machine-build-box').getByRole('button', { name: 'Connect' });
+  await connect.click();
+  await expect(page.getByRole('button', { name: 'Switch to build-box' })).toBeEnabled();
+  await expect(page.getByText('Switch superseded')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Switch to office-pc' }).click();
+  await expect(page.getByText('Build machine unavailable')).toBeVisible();
 });
 
 test('the active machine asks for a new password from the menu', async ({ page }) => {

@@ -124,14 +124,16 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = React.memo(({ p
     }
   }, [projectId, applyPendingSessionUpdates, requests]);
 
-  // Debounced refresh function
-  const debouncedRefresh = useMemo(
-    () => debounce(() => {
-      dashboardCache.invalidate(projectId);
-      fetchDashboardData(false);
-    }, 500),
-    [projectId, fetchDashboardData]
-  );
+  const busy = isLoading || isRefreshing;
+  const [showSpinner, setShowSpinner] = useState(false);
+  useEffect(() => {
+    if (!busy) {
+      setShowSpinner(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowSpinner(true), 1000);
+    return () => clearTimeout(timer);
+  }, [busy]);
 
   // Set up progressive loading event listeners
   useEffect(() => {
@@ -201,9 +203,8 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = React.memo(({ p
     void fetchDashboardData();
     return () => {
       requests.id++;
-      debouncedRefresh.cancel();
     };
-  }, [fetchDashboardData, debouncedRefresh, requests]);
+  }, [fetchDashboardData, requests]);
 
   const renderSessionRow = useCallback((session: SessionBranchInfo) => {
     const staleClass = session.isStale ? 'bg-status-warning/10' : '';
@@ -257,7 +258,7 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = React.memo(({ p
               <span className="text-status-warning">-{session.commitsBehind}</span>
             )}
             {session.commitsAhead === 0 && session.commitsBehind === 0 && (
-              <span className="text-text-tertiary">—</span>
+              <span className="text-text-tertiary">-</span>
             )}
           </div>
         </td>
@@ -290,7 +291,7 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = React.memo(({ p
               )}
             </a>
           ) : (
-            <span className="text-text-tertiary">—</span>
+            <span className="text-text-tertiary">-</span>
           )}
         </td>
       </tr>
@@ -314,7 +315,7 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = React.memo(({ p
   }, [dashboardData, filterType]);
   const { holding, reveal } = useSkeletonHold(isLoading && !dashboardData && !error);
 
-  if (error) {
+  if (error && !dashboardData) {
     return (
       <div role="alert" className="p-6 bg-status-error/10 rounded-lg">
         <div className="flex items-center gap-2 text-text-primary">
@@ -339,7 +340,7 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = React.memo(({ p
 
   return (
     <Card className={`flex flex-col h-full${reveal ? ' skeleton-reveal' : ''}`}>
-      <LiveRegion>{statusAnnouncement}</LiveRegion>
+      <LiveRegion>{error ? '' : statusAnnouncement}</LiveRegion>
       <div className="px-6 py-4 border-b border-border-primary">
         <div className="flex items-center justify-between">
           <div>
@@ -351,17 +352,27 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = React.memo(({ p
             </p>
           </div>
           <div className="flex items-center gap-4">
-            {lastRefreshTime && (
+            {error ? (
+              <span role="alert" className="max-w-xs truncate text-xs text-status-error" title={error}>
+                Refresh failed. {error}
+              </span>
+            ) : showSpinner ? (
+              <span className="text-xs text-text-tertiary">Still refreshing</span>
+            ) : lastRefreshTime && (
               <span className="text-xs text-text-tertiary">
                 Updated {formatDistanceToNow(lastRefreshTime)}
               </span>
             )}
             <Button
-              onClick={debouncedRefresh}
-              disabled={isLoading || isRefreshing}
+              onClick={() => {
+                dashboardCache.invalidate(projectId);
+                void fetchDashboardData(false);
+              }}
+              disabled={busy}
+              aria-busy={busy}
               variant="secondary"
               size="sm"
-              icon={(isLoading || isRefreshing) ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+              icon={showSpinner ? <Loader2 className="w-4 h-4 motion-safe:animate-spin" /> : <RefreshCw className="w-4 h-4" />}
             >
               Refresh
             </Button>

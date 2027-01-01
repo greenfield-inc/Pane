@@ -1,6 +1,6 @@
 import path from 'path';
 import fs from 'fs';
-import { glob, hasMagic } from 'glob';
+import { Glob, hasMagic } from 'glob';
 import { CommandRunner } from '../utils/commandRunner';
 import type { ProjectEnvironment } from '../utils/pathResolver';
 import { posixJoin } from '../utils/wslUtils';
@@ -15,6 +15,8 @@ export interface WorktreeFileSyncFailure {
 
 export interface WorktreeFileSyncResult {
   installCommand: string | null;
+  /** Informational lines for the setup terminal, such as which of several lockfiles won. */
+  setupLines?: string[];
   failures: WorktreeFileSyncFailure[];
   /** A node_modules folder in the main checkout was left out because the install links it from the store. */
   nodeModulesCopySkipped: boolean;
@@ -39,13 +41,45 @@ const LOCK_FILES: ReadonlyArray<{ file: string; command: string }> = [
   { file: 'bun.lock', command: 'bun install' },
 ];
 
+const packageJsonSchema = boundary.object({
+  packageManager: boundary.optional(boundary.string),
+});
+
 /**
- * Installs that link node_modules from a shared store, mapped to the program
- * that must be runnable. For these a copied folder is wasted work: the install
- * keeps the copies (nothing shared) or, on Windows, pnpm refuses to run over a
- * folder that came from another checkout.
+ * Installs led by these programs link node_modules from a shared store. For
+ * these a copied folder is wasted work: the install keeps the copies (nothing
+ * shared) or, on Windows, pnpm refuses to run over a folder that came from
+ * another checkout.
  */
-const STORE_LINKING_INSTALLS: ReadonlyMap<string, string> = new Map([['pnpm install', 'pnpm']]);
+const STORE_LINKING_INSTALLS: ReadonlySet<string> = new Set(['pnpm']);
+
+interface StoreLinkingInstall {
+  /** The command that checks the store-linking program can run where the project runs. */
+  checkCommand: string;
+  /** The launcher and program to name when that check fails. */
+  displayName: string;
+}
+
+/**
+ * The store-linking program an install line invokes, including through corepack.
+ * Windows program names are case-insensitive and may carry .cmd/.exe; on the
+ * other platforms the exact lowercase name must be typed.
+ */
+function storeLinkingInstallProgram(installCommand: string, environment: ProjectEnvironment): StoreLinkingInstall | null {
+  const programName = (word: string | undefined) => {
+    if (word === undefined) return undefined;
+    return environment === 'windows' ? word.toLowerCase().replace(/\.(cmd|exe)$/, '') : word;
+  };
+  const words = installCommand.trim().split(/\s+/);
+  const first = programName(words[0]);
+  const throughCorepack = first === 'corepack';
+  const program = throughCorepack ? programName(words[1]) : first;
+  if (program === undefined || !STORE_LINKING_INSTALLS.has(program)) return null;
+  return {
+    checkCommand: throughCorepack ? `corepack ${program} --version` : `${program} --version`,
+    displayName: throughCorepack ? `corepack ${program}` : program,
+  };
+}
 
 /** What one sync has learned about the machine and project, asked at most once each. */
 interface SyncRun {
@@ -58,6 +92,12 @@ interface SyncRun {
   installLinksNodeModules?: Promise<boolean>;
   workspaceFolders?: Promise<ReadonlySet<string>>;
   cpClones?: Promise<boolean>;
+  /** The main checkout paths of the entries that name one root path, and which of them exist. */
+  rootSources: string[];
+  existingRootSources?: Promise<ReadonlySet<string>>;
+  /** The main checkout without what is inside its node_modules folders: read once, for every entry. */
+  prunedListing?: Promise<string[]>;
+  scurry?: Glob<{ cwd: string }>['scurry'];
 }
 
 /**
@@ -119,6 +159,11 @@ function isExplicitGeneratedWorkspaceEntry(entryPath: string): boolean {
   return lastSegment !== undefined && isGeneratedWorkspaceSegment(lastSegment);
 }
 
+/** Whether an entry names a path inside a node_modules folder, such as `node_modules/.prisma`. */
+function namesPathInNodeModules(entryPath: string): boolean {
+  return /(^|\/)node_modules\/[^/]/.test(entryPath);
+}
+
 function buildMatchPatterns(entryPath: string, recursive: boolean): string[] {
   if (!recursive || entryPath.includes('/')) {
     return [entryPath];
@@ -159,7 +204,9 @@ function escapeRegexChar(char: string): string {
   return '\\^$+?.()|{}[]'.includes(char) ? `\\${char}` : char;
 }
 
-function segmentPatternToRegExp(segmentPattern: string): RegExp {
+/** One path segment's matcher, or null for `**`. */
+function segmentPatternToRegExp(segmentPattern: string): RegExp | null {
+  if (segmentPattern === '**') return null;
   let source = '';
   for (let i = 0; i < segmentPattern.length; i++) {
     const char = segmentPattern[i];
@@ -186,13 +233,13 @@ function segmentPatternToRegExp(segmentPattern: string): RegExp {
   }
 }
 
-function globSegmentsMatch(patternSegments: string[], pathSegments: string[]): boolean {
+function globSegmentsMatch(patternSegments: Array<RegExp | null>, pathSegments: string[]): boolean {
   if (patternSegments.length === 0) {
     return pathSegments.length === 0;
   }
 
   const [patternSegment, ...remainingPatternSegments] = patternSegments;
-  if (patternSegment === '**') {
+  if (patternSegment === null) {
     for (let i = 0; i <= pathSegments.length; i++) {
       if (globSegmentsMatch(remainingPatternSegments, pathSegments.slice(i))) {
         return true;
@@ -206,16 +253,16 @@ function globSegmentsMatch(patternSegments: string[], pathSegments: string[]): b
     return false;
   }
 
-  return segmentPatternToRegExp(patternSegment).test(pathSegment)
+  return patternSegment.test(pathSegment)
     && globSegmentsMatch(remainingPatternSegments, remainingPathSegments);
 }
 
-function globMatchesAny(patterns: string[], relativePath: string): boolean {
-  const pathSegments = relativePath.replace(/\\/g, '/').split('/').filter(Boolean);
-  return patterns.some((pattern) => {
-    const patternSegments = pattern.split('/').filter(Boolean);
-    return globSegmentsMatch(patternSegments, pathSegments);
-  });
+function globMatcher(patterns: string[]): (relativePath: string) => boolean {
+  const compiled = patterns.map((pattern) => pattern.split('/').filter(Boolean).map(segmentPatternToRegExp));
+  return (relativePath) => {
+    const pathSegments = relativePath.replace(/\\/g, '/').split('/').filter(Boolean);
+    return compiled.some((patternSegments) => globSegmentsMatch(patternSegments, pathSegments));
+  };
 }
 
 /**
@@ -224,8 +271,8 @@ function globMatchesAny(patterns: string[], relativePath: string): boolean {
  * the repository cannot run anything, whatever characters it holds. Windows work that `cmd`
  * builtins used to do (`copy`, `md`) goes through Node's file APIs for the same reason.
  *
- * A WSL project is the exception: `wsl.exe` hands the command to the distribution's shell as
- * text, so names are checked by `assertSafeForWsl` before they get here.
+ * A WSL project is the exception: the command is one line for bash there, so names are quoted by
+ * `CommandRunner` and checked by `assertSafeForWsl` before they get here.
  */
 function runFile(
   run: Pick<SyncRun, 'commandRunner'>,
@@ -351,9 +398,10 @@ async function leftToInstall(run: SyncRun, relativePath: string): Promise<boolea
   if (!(await run.installLinksNodeModules)) return false;
 
   const parent = normalized.slice(0, -'node_modules'.length).replace(/\/$/, '');
-  if (parent.length > 0 && await hasLockFile(run, envJoin(run.environment, run.mainRepoPath, parent))) {
+  if (parent.length > 0) {
+    // The importers come first: they are one read, and the lockfile check is one per folder.
     run.workspaceFolders ??= pnpmWorkspaceFolders(run);
-    if (!(await run.workspaceFolders).has(parent)) return false;
+    if (!(await run.workspaceFolders).has(parent) && await hasLockFile(run, envJoin(run.environment, run.mainRepoPath, parent))) return false;
   }
   run.nodeModulesCopySkipped = true;
   return true;
@@ -372,8 +420,7 @@ async function pnpmWorkspaceFolders(run: SyncRun): Promise<ReadonlySet<string>> 
     if (run.environment === 'windows') {
       importerLines = importerKeyLines(await fs.promises.readFile(lockPath, 'utf8'));
     } else {
-      // Only the importer keys come back: a lockfile can run to megabytes. No `$` in the
-      // program, because a WSL command's first shell would expand it.
+      // Only the importer keys come back: a lockfile can run to megabytes.
       // A CRLF lockfile's blank lines are a lone carriage return, which must not end the section.
       const program = '/^importers:/{f=1;next} /^[^ \\r]/{f=0} f&&/^  [^ \\r]/';
       const { stdout } = await runFile(run, 'awk', [program, lockPath], run.mainRepoPath, { silent: true, timeout: PROGRAM_CHECK_TIMEOUT_MS });
@@ -414,38 +461,43 @@ function importerPath(keyLine: string): string {
  */
 async function installLinksNodeModules(run: SyncRun): Promise<boolean> {
   if (run.environment === 'macos' || run.installCommand === null) return false;
-  const program = STORE_LINKING_INSTALLS.get(run.installCommand);
-  if (program === undefined) return false;
+  const install = storeLinkingInstallProgram(run.installCommand, run.environment);
+  if (install === null) return false;
   try {
     // A fixed string with no path in it. It goes through the shell so that Windows can run a
     // pnpm.cmd; the executor finds it on the PATH, never in the main checkout (windowsProgram.ts).
-    await run.commandRunner.execAsync(`${program} --version`, run.mainRepoPath, {
+    await run.commandRunner.execAsync(install.checkCommand, run.mainRepoPath, {
       silent: true,
       timeout: PROGRAM_CHECK_TIMEOUT_MS,
     });
     return true;
   } catch {
-    run.installProgramNotRun = program;
+    run.installProgramNotRun = install.displayName;
     return false;
   }
 }
 
 async function hasLockFile(run: SyncRun, directory: string): Promise<boolean> {
-  const { environment, commandRunner } = run;
-  const lockPaths = LOCK_FILES.map(({ file }) => envJoin(environment, directory, file));
-  if (environment === 'windows') {
-    for (const lockPath of lockPaths) {
-      if (await existsAt(lockPath, commandRunner, environment, run.mainRepoPath)) return true;
-    }
-    return false;
+  return (await existingPaths(run, LOCK_FILES.map(({ file }) => envJoin(run.environment, directory, file)))).size > 0;
+}
+
+/**
+ * Which of these main checkout paths exist. A WSL project asks with one command, since each one
+ * is a round trip into the distro. `test -e` follows links as `existsAt` does, so a dangling link
+ * does not count. find exits 1 when a path is missing.
+ */
+async function existingPaths(run: SyncRun, paths: string[]): Promise<ReadonlySet<string>> {
+  const { commandRunner, environment, mainRepoPath } = run;
+  if (paths.length === 0) return new Set();
+  if (environment !== 'wsl') {
+    const found = await Promise.all(paths.map((candidate) => existsAt(candidate, commandRunner, environment, mainRepoPath)));
+    return new Set(paths.filter((_, index) => found[index]));
   }
   try {
-    // One command, not five: each one is a round trip into the distro for a WSL project.
-    // ls prints the ones that exist and exits 1 (BSD) or 2 (GNU) when any is missing.
-    const { stdout } = await runFile(run, 'ls', ['-d', '--', ...lockPaths], run.mainRepoPath, { silent: true, okExitCodes: [1, 2] });
-    return stdout.trim().length > 0;
+    const { stdout } = await runFile(run, 'find', [...paths, '-maxdepth', '0', '-exec', 'test', '-e', '{}', ';', '-print'], mainRepoPath, { silent: true, okExitCodes: [1] });
+    return new Set(stdout.split('\n').filter(Boolean));
   } catch {
-    return false;
+    return new Set();
   }
 }
 
@@ -473,10 +525,8 @@ async function ensureParentDir(
 /**
  * Returns true if the path exists (file or directory).
  *
- * On native Windows, uses Node's `fs.promises.access` directly since the paths
- * are local and `test -e` is not available outside WSL.
- * On Unix/WSL, uses `test -e` via the command runner so WSL paths are handled
- * transparently.
+ * Local paths are read with Node. A WSL project asks the distro with `test -e`:
+ * Node would go through the slow `\\wsl$` share.
  */
 async function existsAt(
   filePath: string,
@@ -484,9 +534,9 @@ async function existsAt(
   environment: ProjectEnvironment,
   cwd: string,
 ): Promise<boolean> {
-  if (environment === 'windows') {
+  if (environment !== 'wsl') {
     try {
-      await fs.promises.access(filePath);
+      await fs.promises.stat(filePath);
       return true;
     } catch {
       return false;
@@ -503,9 +553,7 @@ async function existsAt(
 /**
  * Returns true if `filePath` is a regular file (not a directory).
  *
- * On native Windows, uses Node's `fs.promises.stat` directly since the paths
- * are local and `test -f` is not available outside WSL.
- * On Unix/WSL, uses `test -f` via the command runner.
+ * Local paths are read with Node, a WSL project's with `test -f` (see `existsAt`).
  */
 async function isFilePath(
   filePath: string,
@@ -513,7 +561,7 @@ async function isFilePath(
   environment: ProjectEnvironment,
   cwd: string,
 ): Promise<boolean> {
-  if (environment === 'windows') {
+  if (environment !== 'wsl') {
     try {
       const stat = await fs.promises.stat(filePath);
       return stat.isFile();
@@ -536,62 +584,57 @@ async function isFilePath(
  *   - `node_modules`  → directories named "node_modules", skipping nested ones
  *   - `.env*`         → files matching the .env* glob, skipping node_modules subtrees
  *
+ * Nothing looks inside a node_modules folder unless the entry itself names a path in one
+ * (`node_modules/.prisma`).
+ *
  * Windows native lists with the `glob` package; all other environments (linux/macos/wsl) use `find`.
  */
-async function findRecursiveMatches(
-  repoPath: string,
-  pattern: string,
-  recursive: boolean,
-  commandRunner: CommandRunner,
-  environment: ProjectEnvironment,
-): Promise<string[]> {
+async function findRecursiveMatches(run: SyncRun, pattern: string, recursive: boolean): Promise<string[]> {
   // A listing that fails is thrown, so the caller reports it: swallowed, it looks like "nothing to copy".
   const matchPatterns = buildMatchPatterns(pattern, recursive);
-  if (environment === 'windows') {
-    return findRecursiveMatchesWindows(repoPath, matchPatterns);
+  const insideNodeModules = namesPathInNodeModules(pattern);
+  if (run.environment === 'windows') {
+    return findRecursiveMatchesWindows(run, matchPatterns, insideNodeModules);
   }
-  return findRecursiveMatchesUnix(repoPath, matchPatterns, commandRunner);
+  const listing = insideNodeModules ? listUnix(run, true) : run.prunedListing ??= listUnix(run, false);
+  const matches = globMatcher(matchPatterns);
+  return (await listing).filter((absolutePath) => {
+    const relativePath = path.posix.relative(run.mainRepoPath, absolutePath);
+    return relativePath.length > 0 && !relativePath.startsWith('..') && matches(relativePath);
+  });
 }
 
-async function findRecursiveMatchesUnix(
-  repoPath: string,
-  patterns: string[],
-  commandRunner: CommandRunner,
-): Promise<string[]> {
+async function listUnix(run: SyncRun, insideNodeModules: boolean): Promise<string[]> {
+  const { mainRepoPath: repoPath, commandRunner } = run;
+  const nodeModules = insideNodeModules ? [] : ['-name', 'node_modules', '!', '-path', repoPath, '-print', '-prune', '-o'];
   const { stdout } = await commandRunner.execFile(
     'find',
-    [repoPath, '-maxdepth', '5', '(', '-path', `${repoPath}/.git`, '-o', '(', '-type', 'd', '-name', 'worktrees', '!', '-path', repoPath, ')', ')', '-prune', '-o', '-print'],
+    [repoPath, '-maxdepth', '5', '(', '-path', `${repoPath}/.git`, '-o', '(', '-type', 'd', '-name', 'worktrees', '!', '-path', repoPath, ')', ')', '-prune', '-o', ...nodeModules, '-print'],
     repoPath,
   );
-  return stdout
-    .trim()
-    .split('\n')
-    .filter(Boolean)
-    .filter((absolutePath) => {
-      const relativePath = path.posix.relative(repoPath, absolutePath);
-      return relativePath.length > 0
-        && !relativePath.startsWith('..')
-        && globMatchesAny(patterns, relativePath);
-    });
+  return stdout.trim().split('\n').filter(Boolean);
 }
 
-async function findRecursiveMatchesWindows(
-  repoPath: string,
-  patterns: string[],
-): Promise<string[]> {
-  return glob(patterns, {
-    cwd: repoPath,
+async function findRecursiveMatchesWindows(run: SyncRun, patterns: string[], insideNodeModules: boolean): Promise<string[]> {
+  // Checked by name, which is far cheaper than ignore patterns. The checkout itself may have any name.
+  const below = (item: { name: string; relative(): string }, name: string) => item.name === name && item.relative() !== '';
+  const leftOut = (item: { name: string; relative(): string }) => below(item, '.git') || below(item, 'worktrees');
+  const search = new Glob(patterns, {
+    cwd: run.mainRepoPath,
+    // Folders one entry read are not read again for the next.
+    scurry: run.scurry,
     dot: true,
     nodir: false,
     absolute: true,
     follow: false,
-    ignore: [
-      '**/.git',
-      '**/.git/**',
-      '**/worktrees',
-      '**/worktrees/**',
-    ],
+    ignore: {
+      ignored: leftOut,
+      // node_modules itself still matches.
+      childrenIgnored: (folder) => leftOut(folder) || (!insideNodeModules && below(folder, 'node_modules')),
+    },
   });
+  run.scurry = search.scurry;
+  return search.walk();
 }
 
 /** Why a copy failed: a shell command's stderr when it wrote one, since its message starts with the whole command. */
@@ -606,11 +649,10 @@ function failureReason(err: Error): string {
 }
 
 /**
- * Refuses, for a WSL project, a file or folder name that the distribution's shell would rewrite
- * or run. `wsl.exe` passes the command to that shell as text inside double quotes, where
- * `$(...)`, backticks and `$name` are expanded whatever quoting the command itself uses. A name
- * from the repository must never run as a command, so such a path is not copied and is reported
- * instead. The other platforms need no check: see `runFile`.
+ * Refuses, for a WSL project, a file or folder name with a character that means something to a
+ * shell. `CommandRunner` quotes names for bash; this is a second guard, so that a name from the
+ * repository never runs as a command. Such a path is not copied and is reported instead. The
+ * other platforms need no check: see `runFile`.
  */
 function assertSafeForWsl(environment: ProjectEnvironment, relativePath: string): void {
   if (environment !== 'wsl') return;
@@ -623,8 +665,8 @@ function assertSafeForWsl(environment: ProjectEnvironment, relativePath: string)
  * Copies a root folder's children, leaving out generated ones (nested worktrees).
  *
  * `! -exec cp ... ; -exec false {} +` makes find exit 1 when any cp failed, after it has
- * tried the rest: a plain `-exec cp ... ;` would report nothing. find does the looping because
- * a shell loop needs variables, which a WSL command's first shell expands to nothing.
+ * tried the rest: a plain `-exec cp ... ;` would report nothing. find does the looping, so no
+ * shell reads the names.
  */
 async function copyRootDirectoryExcludingGeneratedChildren(
   srcPath: string,
@@ -674,8 +716,8 @@ async function copyRootEntry(
   const srcPath = envJoin(environment, mainRepoPath, entryPath);
   const destPath = envJoin(environment, worktreePath, entryPath);
 
-  const srcExists = await existsAt(srcPath, commandRunner, environment, mainRepoPath);
-  if (!srcExists) return;
+  run.existingRootSources ??= existingPaths(run, run.rootSources);
+  if (!(await run.existingRootSources).has(srcPath)) return;
   if (await leftToInstall(run, entryPath)) return;
 
   const destExists = await existsAt(destPath, commandRunner, environment, worktreePath);
@@ -705,13 +747,7 @@ async function copyRecursiveMatches(
   const entryPath = normalizeSyncPath(entry.path);
   if (entryPath.length === 0) return [];
 
-  const matches = await findRecursiveMatches(
-    mainRepoPath,
-    entryPath,
-    entry.recursive,
-    commandRunner,
-    environment,
-  );
+  const matches = await findRecursiveMatches(run, entryPath, entry.recursive);
 
   const failures: WorktreeFileSyncFailure[] = [];
   for (const matchPath of matches) {
@@ -739,27 +775,69 @@ async function copyRecursiveMatches(
   return failures;
 }
 
-/**
- * Checks root-level lock files in priority order and returns the corresponding
- * install command for the first match.
- *
- * Uses `existsAt` (which handles WSL and native Windows transparently) to
- * check each lock file.
- */
-async function detectInstallCommand(
-  mainRepoPath: string,
-  commandRunner: CommandRunner,
-  environment: ProjectEnvironment,
-): Promise<string | null> {
-  for (const { file, command } of LOCK_FILES) {
-    const lockPath = envJoin(environment, mainRepoPath, file);
-    const exists = await existsAt(lockPath, commandRunner, environment, mainRepoPath);
-    if (exists) {
-      return command;
-    }
+/** A root package.json's declared package manager wins over lockfile detection. */
+async function packageManagerInstallCommand(run: SyncRun): Promise<string | null> {
+  const { environment, mainRepoPath } = run;
+  const packageJsonPath = envJoin(environment, mainRepoPath, 'package.json');
+  let content: string;
+  try {
+    content = environment === 'windows'
+      ? await fs.promises.readFile(packageJsonPath, 'utf8')
+      : (await runFile(run, 'cat', ['--', packageJsonPath], mainRepoPath, { silent: true })).stdout;
+  } catch {
+    // No root package.json. Asking first would be one more round trip into a WSL distro.
+    return null;
   }
+  try {
+    const json = decodeBoundary(JSON.parse(content), packageJsonSchema);
+    // Corepack may append `+sha...` integrity metadata; only the leading manager selects the install.
+    const manager = /^(pnpm|npm|yarn|bun)(?:@|$)/.exec(json.packageManager?.trim() ?? '')?.[1];
+    return manager ? `${manager} install` : null;
+  } catch (err) {
+    console.warn('[WorktreeFileSync] Could not read packageManager from package.json; falling back to lockfiles:', err);
+    return null;
+  }
+}
 
-  return null;
+interface DetectedInstallCommand {
+  command: string | null;
+  setupLines: string[];
+}
+
+/** Resolves the declared package manager first, then root lockfiles in priority order. */
+async function detectInstallCommand(run: SyncRun): Promise<DetectedInstallCommand> {
+  const declared = await packageManagerInstallCommand(run);
+  if (declared !== null) return { command: declared, setupLines: [] };
+
+  const lockPath = (file: string) => envJoin(run.environment, run.mainRepoPath, file);
+  const existing = await existingPaths(run, LOCK_FILES.map(({ file }) => lockPath(file)));
+  const present = LOCK_FILES.filter(({ file }) => existing.has(lockPath(file)));
+  const selected = present[0];
+  if (!selected) return { command: null, setupLines: [] };
+  if (present.length === 1) return { command: selected.command, setupLines: [] };
+
+  const others = present.slice(1).map(({ file }) => file).join(', ');
+  const line = `Multiple root lockfiles found; using ${selected.file}. Also present: ${others}.`;
+  console.warn(`[WorktreeFileSync] ${line}`);
+  return { command: selected.command, setupLines: [line] };
+}
+
+/** Whether an entry copies one path at the repository root, rather than every match of a pattern. */
+function isRootEntry(entry: WorktreeFileSyncEntry, normalizedPath: string): boolean {
+  if (entryHasGlobPattern(normalizedPath)) return false;
+  return !entry.recursive || isExplicitGeneratedWorkspaceEntry(normalizedPath);
+}
+
+/** Where a root entry is copied from, or nothing for any other entry and for one its copy will refuse. */
+function rootSource(run: SyncRun, entry: WorktreeFileSyncEntry): string[] {
+  try {
+    const entryPath = normalizeSyncPath(entry.path);
+    if (entryPath.length === 0 || !isRootEntry(entry, entryPath)) return [];
+    assertSafeForWsl(run.environment, entryPath);
+    return [envJoin(run.environment, run.mainRepoPath, entryPath)];
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -777,7 +855,9 @@ export const worktreeFileSyncService = {
    * `mainRepoPath` into `worktreePath`, and returns the install command.
    *
    * node_modules is left out when that install links it from a store (pnpm on
-   * Windows, Linux and WSL): the caller must run the returned install.
+   * Windows, Linux and WSL): the caller must run the returned install. An
+   * `installCommandOverride` replaces automatic detection; false disables the
+   * install but leaves the configured file copies unchanged.
    *
    * Small/critical entries (.env*, config dirs) are always copied before
    * heavyweight directories like node_modules, regardless of the order in the
@@ -793,28 +873,34 @@ export const worktreeFileSyncService = {
     commandRunner: CommandRunner,
     environment: ProjectEnvironment,
     entries: WorktreeFileSyncEntry[],
+    installCommandOverride?: string | false,
   ): Promise<WorktreeFileSyncResult> {
     const failures: WorktreeFileSyncFailure[] = [];
-    const run: SyncRun = { mainRepoPath, commandRunner, environment, installCommand: null, nodeModulesCopySkipped: false, installProgramNotRun: null };
+    let setupLines: string[] = [];
+    const run: SyncRun = { mainRepoPath, commandRunner, environment, installCommand: null, nodeModulesCopySkipped: false, installProgramNotRun: null, rootSources: [] };
     try {
       // The install is picked first because it decides whether node_modules is copied.
-      run.installCommand = await detectInstallCommand(mainRepoPath, commandRunner, environment);
+      if (installCommandOverride === undefined) {
+        const detected = await detectInstallCommand(run);
+        run.installCommand = detected.command;
+        setupLines = detected.setupLines;
+      } else {
+        run.installCommand = installCommandOverride === false ? null : installCommandOverride;
+      }
       const enabledEntries = entries.filter((e) => e.enabled && e.path.trim().length > 0);
       const orderedEntries = [
         ...enabledEntries.filter((e) => !isHeavyweightEntry(e)),
         ...enabledEntries.filter(isHeavyweightEntry),
       ];
+      run.rootSources = enabledEntries.flatMap((entry) => rootSource(run, entry));
 
       for (const entry of orderedEntries) {
         try {
-          const normalizedPath = normalizeSyncPath(entry.path);
-          const hasGlobPattern = entryHasGlobPattern(normalizedPath);
-          const isExplicitGeneratedWorkspacePath = !hasGlobPattern && isExplicitGeneratedWorkspaceEntry(normalizedPath);
-          if ((entry.recursive || hasGlobPattern) && !isExplicitGeneratedWorkspacePath) {
+          if (isRootEntry(entry, normalizeSyncPath(entry.path))) {
+            await copyRootEntry(worktreePath, entry, run);
+          } else {
             const matchFailures = await copyRecursiveMatches(worktreePath, entry, run);
             failures.push(...matchFailures);
-          } else {
-            await copyRootEntry(worktreePath, entry, run);
           }
         } catch (err) {
           console.error(`[WorktreeFileSync] Failed to sync entry "${entry.path}":`, err);
@@ -823,11 +909,11 @@ export const worktreeFileSyncService = {
         }
       }
 
-      return { installCommand: run.installCommand, failures, nodeModulesCopySkipped: run.nodeModulesCopySkipped, installProgramNotRun: run.installProgramNotRun };
+      return { installCommand: run.installCommand, setupLines, failures, nodeModulesCopySkipped: run.nodeModulesCopySkipped, installProgramNotRun: run.installProgramNotRun };
     } catch (err) {
       console.error('[WorktreeFileSync] syncWorktree failed:', err);
       failures.push({ path: 'worktree files', reason: err instanceof Error ? failureReason(err) : String(err) });
-      return { installCommand: run.installCommand, failures, nodeModulesCopySkipped: run.nodeModulesCopySkipped, installProgramNotRun: run.installProgramNotRun };
+      return { installCommand: run.installCommand, setupLines, failures, nodeModulesCopySkipped: run.nodeModulesCopySkipped, installProgramNotRun: run.installProgramNotRun };
     }
   },
 };

@@ -20,7 +20,7 @@ interface PaneDaemonRequestFrame {
 
 /**
  * The Pane and tab this runpane runs in, from the environment Pane gives its agents. Pane uses it
- * only to refuse what an agent may not do (Autopilot answering an approval), never to grant.
+ * to know which tab called (a message's sender, say), never to grant.
  */
 function daemonCaller(env: NodeJS.ProcessEnv = process.env): PaneDaemonRequestFrame['caller'] {
   const paneId = getPaneSessionId(env);
@@ -132,6 +132,10 @@ export class PaneDaemonClientError extends Error {
     super(message);
     this.name = 'PaneDaemonClientError';
   }
+
+  get accessBlocked(): boolean {
+    return this.connectionFailure && (this.code === 'EPERM' || this.code === 'EACCES');
+  }
 }
 
 /** Decodes a daemon result; a shape this runpane does not know is a version mismatch, reported as one. */
@@ -176,6 +180,17 @@ function missingUnixSocketError(socketPath: string, appDirectory: string, paneDi
 
 /** Why runpane could not reach Pane at all; nothing reached Pane. */
 function connectError(endpoint: PaneDaemonEndpoint, appDirectory: string, error: NodeJS.ErrnoException, paneDir: string | undefined): PaneDaemonClientError {
+  if (error.code === 'EPERM' || error.code === 'EACCES') {
+    const pipe = endpoint.transport === 'pipe';
+    return new PaneDaemonClientError(
+      `Access to Pane's ${pipe ? 'named pipe' : 'socket'} at ${endpoint.path} was blocked (${error.code}), likely by the agent's sandbox.`,
+      error.code,
+      true,
+      (pipe ? 'Check that the agent runs under the same Windows account as Pane and can access the named pipe.'
+        : 'In Claude Code on macOS, add the socket path to sandbox.network.allowUnixSockets.') +
+      ' Allow access only if you trust the agent. It can then use Pane commands, including opening terminals outside the sandbox.',
+    );
+  }
   // Pane creates its data folder on first launch, so without one Pane has never run here.
   const paneHasRun = fs.existsSync(appDirectory);
   if (endpoint.transport === 'unix' && error.code === 'ENOENT' && paneHasRun) {
@@ -239,7 +254,11 @@ export const READ_ONLY_ACCESS_CODE = 'ERR_READ_ONLY_ACCESS';
 /** Another machine's Pane (see `runpane workspace`), with its routes in the order they are tried. */
 export interface RemoteDaemonTarget {
   machine: string;
+  /** What Pane here knows it by: the id it is saved under, or its MagicDNS name. */
+  id: string;
   routes: RemoteRoute[];
+  /** Pane here keeps its SSH tunnel, and Pane here is closed. */
+  needsPaneHere?: boolean;
 }
 
 /**
@@ -250,6 +269,9 @@ export interface RemoteDaemonTarget {
 const ROUTE_CONNECT_TIMEOUT_MS = 2_500;
 /** A computer on this network connects in milliseconds; an address that only looks local waits on ARP. */
 const LAN_ROUTE_CONNECT_TIMEOUT_MS = 1_500;
+/** Cap remote daemon reply bodies so a runaway stream cannot exhaust CLI memory. */
+const MAX_REMOTE_RESPONSE_BYTES = 64 * 1024 * 1024;
+const SOCKET_KEEPALIVE_MS = 30_000;
 
 /**
  * A certificate check that also requires the linked computer's own key, so a certificate issued
@@ -287,7 +309,16 @@ function postRoute(
     const secure = url.startsWith('https:');
     const signal = Number.isFinite(timeoutMs) ? AbortSignal.timeout(timeoutMs) : undefined;
     let connected = false;
+    let settled = false;
     let connectTimer: ReturnType<typeof setTimeout> | undefined;
+    const settle = (outcome: RouteOutcome) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(connectTimer);
+      resolve(outcome);
+    };
+    const abortOr = (fallback: Error): Error =>
+      (signal?.aborted && signal.reason instanceof Error ? signal.reason : fallback);
     const markConnected = () => {
       connected = true;
       clearTimeout(connectTimer);
@@ -295,23 +326,47 @@ function postRoute(
     // A fresh connection per call: a pooled one would keep this process alive after its last call.
     const options: https.RequestOptions = { method: 'POST', headers, signal, agent: false };
     if (route.fingerprint) options.checkServerIdentity = pinnedServerIdentity(route.fingerprint, machine);
-    const request = (secure ? https : http).request(url, options, (response) => {
-      markConnected();
-      let text = '';
-      response.setEncoding('utf8');
-      response.on('data', (chunk: string) => { text += chunk; });
-      response.on('end', () => resolve({ reply: { status: response.statusCode ?? 502, text } }));
-      response.on('error', (error) => resolve({ error, connected }));
-    });
+    let request: http.ClientRequest;
+    try {
+      request = (secure ? https : http).request(url, options, (response) => {
+        markConnected();
+        let text = '';
+        let bytes = 0;
+        response.setEncoding('utf8');
+        response.on('data', (chunk: string) => {
+          bytes += Buffer.byteLength(chunk, 'utf8');
+          if (bytes > MAX_REMOTE_RESPONSE_BYTES) {
+            const error = new Error(`remote reply exceeded ${MAX_REMOTE_RESPONSE_BYTES} bytes`);
+            request.destroy(error);
+            settle({ error, connected });
+            return;
+          }
+          text += chunk;
+        });
+        response.once('end', () => settle({ reply: { status: response.statusCode ?? 502, text } }));
+        response.once('error', (error) => settle({ error: abortOr(error), connected }));
+        response.once('close', () => {
+          settle({ error: abortOr(new Error('remote daemon closed the response before finishing')), connected });
+        });
+      });
+    } catch (error) {
+      settle({ error: error instanceof Error ? error : new Error(String(error)), connected });
+      return;
+    }
     if (connectTimeoutMs !== undefined) {
       connectTimer = setTimeout(() => {
         request.destroy(Object.assign(new Error(`no connection within ${connectTimeoutMs / 1000} s`), { code: 'ERR_ROUTE_CONNECT_TIMEOUT' }));
       }, connectTimeoutMs);
     }
-    request.on('socket', (socket) => socket.once(secure ? 'secureConnect' : 'connect', markConnected));
+    request.on('socket', (socket) => {
+      socket.setKeepAlive(true, SOCKET_KEEPALIVE_MS);
+      socket.once(secure ? 'secureConnect' : 'connect', markConnected);
+    });
     request.on('error', (error) => {
-      clearTimeout(connectTimer);
-      resolve({ error: signal?.aborted && signal.reason instanceof Error ? signal.reason : error, connected });
+      settle({ error: abortOr(error), connected });
+    });
+    request.once('close', () => {
+      settle({ error: abortOr(new Error('connection closed before receiving a reply')), connected });
     });
     request.end(body);
   });
@@ -339,6 +394,11 @@ export function routeDaemonCallsTo(target: RemoteDaemonTarget | null, self = fal
 /** The other machine daemon calls go to, or null when they stay on this one (this machine named by its own name included). */
 export function routedOtherMachine(): string | null {
   return routedTarget && !routedToSelf ? routedTarget.machine : null;
+}
+
+/** The id Pane here knows that machine by; its name can be another computer's too. */
+export function routedOtherMachineId(): string | null {
+  return routedTarget && !routedToSelf ? routedTarget.id : null;
 }
 
 /** A command that stays on the machine runpane runs on. */
@@ -405,6 +465,14 @@ export async function invokeRemoteDaemon<T>(
   const routes = remembered && target.routes.includes(remembered)
     ? [remembered, ...target.routes.filter((route) => route !== remembered)]
     : target.routes;
+  if (!routes.length && target.needsPaneHere) {
+    throw new PaneDaemonClientError(
+      `Pane on this computer keeps the SSH connection to ${target.machine}, and it is closed. Nothing was changed.`,
+      'ERR_WORKSPACE_UNREACHABLE',
+      false,
+      'Open Pane on this computer, then try again.',
+    );
+  }
   if (!routes.length) {
     throw new PaneDaemonClientError(
       `${target.machine} has no saved route, so runpane cannot reach it. Nothing was changed.`,
@@ -417,6 +485,10 @@ export async function invokeRemoteDaemon<T>(
   const missed: string[] = [];
   let refusal: PaneDaemonClientError | undefined;
   for (const [index, route] of routes.entries()) {
+    if (oneDeadline && Date.now() >= deadline) {
+      missed.push(`no connection within ${timeoutMs} ms`);
+      break;
+    }
     const headers: InvokeHeaders = { 'Content-Type': 'application/json' };
     if (route.token) headers.Authorization = `Bearer ${route.token}`;
     const last = index === routes.length - 1;
@@ -428,7 +500,7 @@ export async function invokeRemoteDaemon<T>(
       return decodeResult(channel, answer.result, resultSchema);
     }
     missed.push(routes.length > 1 ? `${routeName(route)}: ${answer.missed}` : answer.missed);
-    refusal = answer.refusal;
+    refusal ??= answer.refusal;
   }
   if (refusal) throw refusal;
   throw new PaneDaemonClientError(
@@ -538,6 +610,7 @@ export async function invokeDaemon<T>(
         clearTimeout(timeoutRef.current);
       }
       socket.removeAllListeners();
+      socket.on('error', () => undefined);
       if (!socket.destroyed) {
         socket.destroy();
       }

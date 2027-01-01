@@ -31,8 +31,12 @@ const attachmentsSchema = boundary.array(boundary.string);
 
 function pointerOf(row: MessageRow): MessagePointer | null {
   if (!row.prompt_file) return null;
-  const attachments = row.prompt_attachments ? decodeBoundary(JSON.parse(row.prompt_attachments), attachmentsSchema) : [];
-  return { promptFile: row.prompt_file, attachments };
+  try {
+    const attachments = row.prompt_attachments ? decodeBoundary(JSON.parse(row.prompt_attachments), attachmentsSchema) : [];
+    return { promptFile: row.prompt_file, attachments };
+  } catch {
+    return { promptFile: row.prompt_file, attachments: [] };
+  }
 }
 type MessageRow = ReturnType<typeof rowSchema.decode>;
 
@@ -170,6 +174,11 @@ export class AgentMessageStore {
   queued(): StoredMessage[] {
     const rows: unknown[] = this.db.prepare("SELECT * FROM agent_messages WHERE state = 'queued' ORDER BY number").all();
     return rows.map(row => toStored(decodeBoundary(row, rowSchema)));
+  }
+
+  /** Settles every message still being typed when Pane last stopped: nothing is typing it now. */
+  endInterrupted(reason: string): void {
+    this.db.prepare("UPDATE agent_messages SET state = 'undelivered', undelivered_reason = ? WHERE state = 'sending'").run(reason);
   }
 
   markUndelivered(number: number, reason: string): void {

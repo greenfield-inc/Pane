@@ -56,7 +56,7 @@ export interface ApprovalGroup {
   /** The machine the group's items come from, when the screen shows more than one. */
   machineId?: string;
   machine?: string;
-  /** Autopilot's own items (D-60): shown violet, "written by Autopilot". */
+  /** Items Autopilot asked before it was removed (D-60, D-770): shown violet, "written by Autopilot". */
   autopilot?: boolean;
   /** A group of the By project sort. */
   project?: boolean;
@@ -123,7 +123,7 @@ interface WaitingSplit {
   offline: OfflineRow[];
 }
 
-export function splitWaiting(items: readonly NotifyItem[]): WaitingSplit {
+function splitWaiting(items: readonly NotifyItem[]): WaitingSplit {
   return {
     live: items.filter((item) => isWaiting(item) && !isOffline(item) && !isStale(item)).sort(newestFirst),
     stale: items.filter(isStale).sort(newestFirst),
@@ -259,12 +259,11 @@ export type Beside =
   | { kind: 'session'; sessionId: string; paneId: string; name: string }
   | { kind: 'pane'; paneId: string; panelId?: string; name: string }
   | { kind: 'machine'; machineId: string; machine: string; connected: NotifyConnected }
-  | { kind: 'autopilot' }
   | { kind: 'none'; name?: string };
 
 /**
  * An orchestrator's item (and an older machine's mirror of a worker's question) shows its Session,
- * as does Autopilot's item about one; a worker's question or a standalone Pane's shows the asking
+ * as does an old Autopilot item about one; a worker's question or a standalone Pane's shows the asking
  * Pane. An item from any machine other than the one the app is on (`activeMachineId`, `local` for
  * this computer) shows that machine's context instead, in both directions, and never mounts a
  * terminal here.
@@ -273,10 +272,8 @@ export function besideOf(item: NotifyItem, activeMachineId: string): Beside {
   const machineId = item.machineId ?? 'local';
   const connected = connectedOf(item);
   if (machineId !== activeMachineId) return { kind: 'machine', machineId, machine: item.machine ?? 'this computer', connected };
-  // Autopilot's own item (D-60): it lives in Autopilot, not in a Pane the person opens.
-  if (connected.kind === 'autopilot') return { kind: 'autopilot' };
-  // Pane closed it because its asker is gone: there may be no Session or Pane left to mount.
-  if (item.closed?.by === 'pane') return { kind: 'none', name: connected.name };
+  // Pane closed it because its asker is gone, or Autopilot (now removed) asked it: there is no Session or Pane to mount.
+  if (item.closed?.by === 'pane' || connected.kind === 'autopilot') return { kind: 'none', name: connected.name };
   const { source } = item;
   const orchestrator = source.session?.orchestrator || item.originKind === 'orchestrator';
   if (source.paneId && !source.autopilot && !orchestrator && !item.relay) return { kind: 'pane', paneId: source.paneId, panelId: source.panelId, name: source.name };

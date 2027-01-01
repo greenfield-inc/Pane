@@ -83,6 +83,37 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('the view held while an engage switches (D-658)', () => {
+  it('reads the mirror\'s copy as the engage starts, for a row the cursor never showed', async () => {
+    const switchMachine = vi.fn(() => new Promise<MachineSelectOutcome>(() => undefined));
+    const { engage } = await setup(switchMachine);
+    const session = vi.mocked(window.electronAPI.machineMirror.session);
+    expect(session).not.toHaveBeenCalled();
+    engage.engageRemoteSession(target, 'click');
+    expect(session).toHaveBeenCalledWith('build', 'b');
+  });
+
+  it('hands over to the chat there once the window restores that machine, before the switch call answers', async () => {
+    const answer = deferred<MachineSelectOutcome>();
+    const { engage, handover, state, shownError } = await setup(() => answer.promise);
+    engage.engageRemoteSession(target, 'click');
+    // A restore for another machine says nothing about this engage.
+    engage.windowRestoresMachine('local');
+    expect(state().engaging?.switched).toBe(false);
+
+    engage.windowRestoresMachine('build');
+    expect(state().engaging?.switched).toBe(true);
+    handover.chatTabShown('panel-b');
+    expect(state().engaging).toBeUndefined();
+
+    // The switch call's own answer comes later and changes nothing, even a failure.
+    answer.resolve({ ok: false, error: 'Timed out' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state().failure).toBeUndefined();
+    expect(shownError()).toBeFalsy();
+  });
+});
+
 describe('a 1 s rest on another machine\'s Session engages it (T-132, D-2)', () => {
   it('starts exactly one switch, after the rest, landing quietly; none while the cursor keeps moving', async () => {
     const switchMachine = vi.fn(async (): Promise<MachineSelectOutcome> => ({ ok: true }));
@@ -188,6 +219,28 @@ describe('typing, Enter or a click engages, and what was typed arrives once (T-1
     const { engage, landOn } = await setup(async () => ({ ok: true }));
     engage.engageRemoteSession(target, 'click');
     await vi.waitFor(() => expect(landOn).toHaveBeenCalledWith('b', { quiet: false }));
+  });
+
+  it('the chat there paints no messages from before a clear heard live', async () => {
+    const { engage, state } = await setup(async () => ({ ok: true }));
+    const remote = await import('../stores/remoteSessionView');
+    const message = { id: 'm0', role: 'user', parts: [{ type: 'text', text: 'from before the clear' }] };
+    const old = { panelId: 'panel-b', agent: 'claude', generation: 1, status: 'idle', permissions: [], questions: [], queue: [], messageCount: 1, controls: [], commands: [], canAttachImages: false,
+      transcript: { panelId: 'panel-b', generation: 1, revision: 1, start: 0, messages: [message] } };
+    // SAFETY: engaging reads only the mirror copy's record name and chat.
+    remote.useRemoteSessionView.setState({ entries: { [remote.remoteSessionKey('build', 'b')]: { readAt: 0, snapshot: { revision: 4, session: { id: 'b', name: 'Release' }, chat: old } as never } } });
+    remote.remoteChatClient('build', 'Build box').onState(() => undefined);
+    const [hear] = vi.mocked(window.electronAPI.machineMirror.onChatEvent).mock.calls[0];
+    // SAFETY: the host's event as it arrives; the client decodes it before use.
+    hear({ machineId: 'build', channel: 'chat-tab:view', payload: { ...old, generation: 2, messageCount: 0, transcript: undefined } as never });
+
+    engage.engageRemoteSession(target, 'click');
+    await vi.waitFor(() => expect(state().engaging?.switched).toBe(true));
+    const { chatTabViewer } = await import('../../../shared/chatTabViewer');
+    // SAFETY: the stubbed window's chat client is the live client the module primes.
+    const painted = chatTabViewer(window.electronAPI.chatTab as never, 'panel-b').snapshot();
+    expect(painted.view?.generation).toBe(2);
+    expect(painted.transcript?.messages).toEqual([]);
   });
 
   it('holds what is typed through the switch and hands it to the chat there once it shows, once', async () => {
@@ -945,5 +998,41 @@ describe('only a modal that is shown stops the kept bar taking keys (review 1781
     const dialog = { role: 'dialog', getClientRects: () => [{ width: 400, height: 300 }] };
     const matches = (selector: string) => (selector.includes('dialog') ? [dialog] : []);
     expect(await failed({ querySelector: selector => matches(selector)[0] ?? null, querySelectorAll: matches })).toBe('qa-');
+  });
+});
+
+describe('active terminal tab continuity during remote Session engage', () => {
+  it('releases the hold immediately when the active terminal tab mounts and delivers held input to it', async () => {
+    const switchDone = deferred<MachineSelectOutcome>();
+    const switchMachine = vi.fn(() => switchDone.promise);
+    const ctx = await setup(switchMachine);
+    const remote = await import('../stores/remoteSessionView');
+    remote.useRemoteSessionView.setState({
+      entries: {
+        [remote.remoteSessionKey('build', 'b')]: {
+          readAt: 0,
+          // SAFETY: engaging reads only the mirror copy's session, chat, tabs, and layout.
+          snapshot: {
+            session: { id: 'b', name: 'Release' },
+            chat: { panelId: 'panel-b', generation: 1, transcript: { panelId: 'panel-b', generation: 1, revision: 1, start: 0, messages: [] } },
+            tabs: [
+              { id: 'panel-b', sessionId: 'pane-b', type: 'chat', title: 'Claude', state: { isActive: false }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } },
+              { id: 'term-b', sessionId: 'pane-b', type: 'terminal', title: 'Antigravity', state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 1 } },
+            ],
+            layout: { version: 1, focusedGroupId: 'left', root: { type: 'group', id: 'left', panelIds: ['panel-b', 'term-b'], activePanelId: 'term-b' } },
+          } as never,
+        },
+      },
+    });
+    const received: Array<{ text: string; send: boolean }> = [];
+    const stopTerm = ctx.handover.acceptTerminalDraft('term-b', draft => received.push({ text: draft.text, send: draft.send }));
+    ctx.engage.holdRemoteText(target, 'git status');
+    ctx.engage.engageRemoteSession(target, 'enter', { send: true });
+    expect(ctx.state().engaging).toMatchObject({ panelId: 'term-b', panelKind: 'terminal' });
+    switchDone.resolve({ ok: true });
+    await vi.waitFor(() => expect(ctx.state().engaging).toBeUndefined());
+    expect(received).toEqual([{ text: 'git status', send: true }]);
+    expect(ctx.taken).toEqual([]);
+    stopTerm();
   });
 });

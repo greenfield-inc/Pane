@@ -42,7 +42,10 @@ async function shot(page: Page, testInfo: TestInfo, name: string) {
 
 async function collapseSidebar(page: Page) {
   const collapse = page.getByRole('button', { name: 'Collapse sidebar' });
-  if (await collapse.isVisible().catch(() => false)) await collapse.click();
+  if (await collapse.isVisible().catch(() => false)) {
+    await collapse.click();
+    await expect(page.getByRole('button', { name: 'Expand sidebar', exact: true })).toBeVisible();
+  }
 }
 
 async function openSettings(page: Page) {
@@ -110,6 +113,30 @@ test.describe('Feedback entry points', () => {
     expect(opened).toEqual(['https://github.com/greenfield-inc/Pane/issues/new?title=Prefilled']);
     // Handing off to the browser must not surface a second error over the first one.
     await expect(dialog.getByRole('alert')).toContainText('GitHub CLI is not authenticated.');
+  });
+
+  test('Esc keeps feedback that was not sent, Cancel drops it, and a sent one is gone', async ({ page }) => {
+    await bootApp(page);
+    const dialog = page.getByRole('dialog', { name: 'Send feedback' });
+    const open = async () => {
+      await expect(dialog).toBeHidden();
+      await page.getByRole('button', { name: 'Feedback', exact: true }).click();
+    };
+    await open();
+    await dialog.locator('textarea').fill('The sidebar jumps when I rename a Pane.');
+    await page.keyboard.press('Escape');
+    await open();
+    await expect(dialog.locator('textarea')).toHaveValue('The sidebar jumps when I rename a Pane.');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await open();
+    await expect(dialog.locator('textarea')).toHaveValue('');
+
+    await dialog.locator('textarea').fill('Another one.');
+    await dialog.getByRole('button', { name: 'Submit feedback' }).click();
+    await expect(dialog.getByText('Feedback submitted')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await open();
+    await expect(dialog.locator('textarea')).toHaveValue('');
   });
 
   test('settings General exposes the feedback entry and opens the same dialog', async ({ page }, testInfo) => {

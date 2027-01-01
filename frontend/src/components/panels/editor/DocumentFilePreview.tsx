@@ -1,10 +1,16 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
+import type * as monaco from 'monaco-editor';
 import type { FilePreviewKind } from '../../../../../shared/utils/filePreview';
 import type { FilePreviewListing } from '../../../../../shared/types/filePreview';
+import type { EditorPanelState } from '../../../../../shared/types/panels';
+import { PdfDocument } from '../../documents/PdfDocument';
 import { MarkdownPreview } from '../../MarkdownPreview';
 import { MonacoErrorBoundary } from '../../MonacoErrorBoundary';
 import { isLightTheme, useTheme } from '../../../contexts/ThemeContext';
 import { FilePreviewActions, FilePreviewNotice } from './MediaFilePreview';
+import { subscribeToFileChanges } from './editorFileIo';
+import { KeptScroll } from './KeptScroll';
+import { restoreEditorPosition, showInMonaco } from './monacoPosition';
 import { usePreviewUrl } from './usePreviewUrl';
 import { ipcErrorMessage } from '../../../utils/ipcErrorMessage';
 import { fileExtension, getLanguageFromPath } from './fileKinds';
@@ -62,19 +68,24 @@ interface PreviewProps {
   filePath: string;
   fileName: string;
   kind: Exclude<FilePreviewKind, 'audio' | 'video'>;
+  /** The tab's saved state, for where it was scrolled to, and where changes to that go. */
+  initialState?: EditorPanelState;
+  onStateChange?: (state: Partial<EditorPanelState>) => void;
 }
 
-function PreviewTable({ columns, rows }: Pick<FilePreviewListing, 'columns' | 'rows'>) {
+type ScrollProps = Pick<React.ComponentProps<typeof KeptScroll>, 'at' | 'onScrolled'>;
+
+function PreviewTable({ columns, rows, scroll }: Pick<FilePreviewListing, 'columns' | 'rows'> & { scroll: ScrollProps }) {
   // This immutable read-only snapshot has no sorting, filtering, or cell state.
   // Positions identify cells; duplicate headers and rows are valid data.
   return (
-    <div className="h-full overflow-auto">
+    <KeptScroll {...scroll} className="h-full overflow-auto">
       <table className="min-w-full text-sm border-collapse text-text-primary">
         <thead className="sticky top-0 bg-surface-secondary"><tr>{columns.map((column, index) => <th key={index} className="border border-border-primary px-3 py-2 text-left font-medium">{column || `Column ${index + 1}`}</th>)}</tr></thead>
         <tbody>{rows.map((row, index) => <tr key={index}>{row.map((cell, column) => <td key={column} className="border border-border-primary px-3 py-2 whitespace-pre-wrap max-w-lg break-words">{cell}</td>)}</tr>)}</tbody>
       </table>
       {!rows.length && <p className="p-4 text-text-secondary">No rows to display.</p>}
-    </div>
+    </KeptScroll>
   );
 }
 
@@ -105,14 +116,26 @@ function FontSpecimen({ url, sessionId, filePath }: { url: string; sessionId: st
   );
 }
 
-export function DocumentFilePreview({ sessionId, filePath, fileName, kind }: PreviewProps) {
-  const { url, error: urlError } = usePreviewUrl(sessionId, filePath);
+/** The file's text, read-only. A rewrite changes only what differs, so a selection and the scroll stay put. */
+function SourceView({ content, language, onMount }: { content: string; language: string; onMount?: (editor: monaco.editor.IStandaloneCodeEditor) => void }) {
   const { theme } = useTheme();
+  const [editor, setEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(null);
+  useEffect(() => showInMonaco(editor, content), [editor, content]);
+  return (
+    <MonacoErrorBoundary><Suspense fallback={<CodeSkeleton label="Loading source editor" />}><Editor theme={isLightTheme(theme) ? 'light' : 'vs-dark'} defaultValue={content} onMount={mounted => { setEditor(mounted); onMount?.(mounted); }} language={language} options={{ readOnly: true, domReadOnly: true, folding: true, minimap: { enabled: false }, wordWrap: 'on', automaticLayout: true }} /></Suspense></MonacoErrorBoundary>
+  );
+}
+
+export function DocumentFilePreview({ sessionId, filePath, fileName, kind, initialState, onStateChange }: PreviewProps) {
+  const { url, error: urlError } = usePreviewUrl(sessionId, filePath);
   const [source, setSource] = useState(false);
   const [document, setDocument] = useState<{ text: string; truncated: boolean } | null>(null);
   const [listing, setListing] = useState<FilePreviewListing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const isText = ['markdown', 'table', 'structured'].includes(kind);
+  // An agent may rewrite the file while it shows: each change reads it again, and the text before it stays up until then.
+  const [reads, setReads] = useState(0);
+  useEffect(() => isText ? subscribeToFileChanges(sessionId, filePath, () => setReads(count => count + 1)) : undefined, [isText, sessionId, filePath]);
   useEffect(() => {
     if (!url) return;
     const controller = new AbortController();
@@ -120,7 +143,7 @@ export function DocumentFilePreview({ sessionId, filePath, fileName, kind }: Pre
       try {
         if (isText) {
           const result = await readPreviewText(url, controller.signal);
-          if (!controller.signal.aborted) setDocument(result);
+          if (!controller.signal.aborted) { setDocument(result); setError(null); }
         } else if (kind === 'archive' || kind === 'sqlite') {
           const result: FilePreviewListing = await window.electronAPI.invoke('file:preview-list', { sessionId, filePath });
           if (!controller.signal.aborted) setListing(result);
@@ -131,10 +154,16 @@ export function DocumentFilePreview({ sessionId, filePath, fileName, kind }: Pre
     };
     void load();
     return () => controller.abort();
-  }, [url, isText, kind, sessionId, filePath]);
+  }, [url, isText, kind, sessionId, filePath, reads]);
 
+  const scroll: ScrollProps = { at: initialState?.scrollPosition, onScrolled: scrollPosition => onStateChange?.({ scrollPosition }) };
+  const keepSourcePlace = (editor: monaco.editor.IStandaloneCodeEditor) => {
+    restoreEditorPosition(editor, { filePath, scrollPosition: initialState?.scrollPosition });
+    editor.onDidScrollChange(({ scrollTop }) => onStateChange?.({ scrollPosition: scrollTop }));
+  };
   const notice = (message: string) => <FilePreviewNotice sessionId={sessionId} filePath={filePath} message={message} />;
-  if (urlError || error) return notice(urlError || error || 'Cannot preview this file.');
+  // A read that fails while the file is being replaced leaves the text that shows; the next change reads it again.
+  if (urlError || (error && !document)) return notice(urlError || error || 'Cannot preview this file.');
   const loading = !url || (isText && !document) || ((kind === 'archive' || kind === 'sqlite') && !listing);
   const skeleton = (
     <div className="h-full flex flex-col bg-surface-primary">
@@ -178,13 +207,14 @@ export function DocumentFilePreview({ sessionId, filePath, fileName, kind }: Pre
         {formatError ? notice(formatError) : kind === 'image' ? (
           <div data-find-empty="" className="h-full flex items-center justify-center p-4 overflow-auto"><img src={url} alt={fileName} className="max-w-full max-h-full object-contain" onError={() => setError('Cannot preview this image.')} /></div>
         ) : kind === 'pdf' ? (
-          <object data-find-empty="" data={url} onError={() => setError('Cannot preview this PDF.')} type="application/pdf" aria-label={fileName} className="w-full h-full">{notice('Cannot preview this PDF.')}</object>
+          <div className="flex h-full flex-col"><PdfDocument url={url} label={fileName} fallback={notice('Cannot preview this PDF.')} /></div>
         ) : kind === 'font' ? <FontSpecimen url={url} sessionId={sessionId} filePath={filePath} />
-        : listing ? <PreviewTable columns={listing.columns} rows={listing.rows} />
-        : table ? <PreviewTable columns={table.rows[0] ?? []} rows={table.rows.slice(1)} />
-        : !source && kind === 'markdown' ? <div className="h-full overflow-auto p-6"><MarkdownPreview content={content} /></div>
+        : listing ? <PreviewTable columns={listing.columns} rows={listing.rows} scroll={scroll} />
+        : table ? <PreviewTable columns={table.rows[0] ?? []} rows={table.rows.slice(1)} scroll={scroll} />
+        : !source && kind === 'markdown' ? <KeptScroll {...scroll} className="h-full overflow-auto p-6"><MarkdownPreview content={content} /></KeptScroll>
         : (
-          <MonacoErrorBoundary><Suspense fallback={<CodeSkeleton label="Loading source editor" />}><Editor theme={isLightTheme(theme) ? 'light' : 'vs-dark'} value={content} language={getLanguageFromPath(filePath)} options={{ readOnly: true, domReadOnly: true, folding: true, minimap: { enabled: false }, wordWrap: 'on', automaticLayout: true }} /></Suspense></MonacoErrorBoundary>
+          // Only a file that has no other view keeps its place here: the tab opens on the preview, which has a place of its own.
+          <SourceView content={content} language={getLanguageFromPath(filePath)} onMount={kind === 'structured' ? keepSourcePlace : undefined} />
         )}
       </div>
     </div>

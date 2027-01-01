@@ -1,3 +1,4 @@
+import net from 'net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { getPermissionIpcEndpoint, PermissionIpcServer } from './permissionIpcServer';
 
@@ -29,5 +30,22 @@ describe('PermissionIpcServer', () => {
     } else {
       expect(server.getSocketPath()).toMatch(/pane-permissions-\d+\.sock$/);
     }
+  });
+
+  it('stops promptly even when a connected client never closes its half', async () => {
+    server = new PermissionIpcServer();
+    await server.start();
+    const client = net.createConnection(server.getSocketPath());
+    await new Promise<void>((resolve, reject) => {
+      client.once('connect', () => resolve());
+      client.once('error', reject);
+    });
+    client.on('error', () => undefined);
+
+    const started = Date.now();
+    await server.stop();
+    server = null;
+    expect(Date.now() - started).toBeLessThan(1_000);
+    client.destroy();
   });
 });

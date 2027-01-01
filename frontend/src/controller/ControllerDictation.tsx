@@ -17,6 +17,7 @@ import { microphoneAdvice, type MicrophoneAccess, type MicrophoneFailure } from 
 import { DictationProblemButtons } from '../components/dictation/DictationMic';
 import { dictationTransport, installDictationTransport, loadDictationHost, loadDictationPreferences, useDictationStore, type DictationProblem, type DictationProblemAction, type DictationTransport } from '../stores/dictationStore';
 import { useConfigStore } from '../stores/configStore';
+import { usePanelStore } from '../stores/panelStore';
 import { ipcErrorCode, ipcErrorMessage } from '../utils/ipcErrorMessage';
 import { requestOpenSettings } from '../utils/openSettings';
 import { controllerTargetFor, controllerTargetPresence, focusedControllerTarget, focusedReplyTarget, type ControllerTarget } from './controllerTargets';
@@ -34,11 +35,27 @@ const SEND_AFTER_PASTE_MS = 150;
 const TAB_WATCH_MS = 250;
 const LEFT_TAB_NOTE = 'Dictation stopped when you left this tab. The words it heard are here, not sent.';
 const LEFT_REPLY_NOTE = 'Dictation stopped when you left this approval. The words it heard are here, not sent.';
+const STILL_FINISHING_NOTE = 'Pane is still finishing your last recording, so a new one did not start. Try again in a moment.';
 const NO_WORDS_NOTE = 'No words were heard, so nothing was sent.';
 const TAB_CLOSED_NOTE = 'Dictation stopped because its tab closed. The words were not kept.';
 
 /** Where the words go, decided when dictation starts so a focus change mid-sentence doesn't move them. */
-type DictationTarget = { kind: 'target'; target: ControllerTarget } | { kind: 'field'; field: HTMLInputElement | HTMLTextAreaElement };
+type DictationTarget = TabTarget | { kind: 'field'; field: HTMLInputElement | HTMLTextAreaElement };
+/** `listed`: the tab was in this window's list of tabs. The web client keeps none, nor does a chat shown from another machine. */
+type TabTarget = { kind: 'target'; target: ControllerTarget; listed: boolean };
+
+function tabListed(panelId: string): boolean {
+  return Object.values(usePanelStore.getState().panels).some(panels => panels.some(panel => panel.id === panelId));
+}
+
+function tabTarget(target: ControllerTarget): TabTarget {
+  return { kind: 'target', target, listed: tabListed(target.panelId) };
+}
+
+/** Closed since the recording started, not only left for another tab. */
+function tabClosed({ target, listed }: TabTarget): boolean {
+  return listed && !tabListed(target.panelId);
+}
 
 function isTextField(element: Element | null): element is HTMLInputElement | HTMLTextAreaElement {
   if (element instanceof HTMLTextAreaElement) return !element.readOnly && !element.disabled && !isTerminalInput(element);
@@ -48,15 +65,15 @@ function isTextField(element: Element | null): element is HTMLInputElement | HTM
 function pickTarget(panelId?: string): DictationTarget | null {
   if (panelId) {
     const own = controllerTargetFor(panelId);
-    return own ? { kind: 'target', target: own } : null;
+    return own ? tabTarget(own) : null;
   }
   const active = document.activeElement;
   const reply = focusedReplyTarget();
-  if (reply) return { kind: 'target', target: reply };
+  if (reply) return tabTarget(reply);
   // A text field other than a chat composer (search, a setting) takes the words itself.
   if (isTextField(active) && !active.hasAttribute('data-chat-composer')) return { kind: 'field', field: active };
   const target = focusedControllerTarget();
-  return target ? { kind: 'target', target } : null;
+  return target ? tabTarget(target) : null;
 }
 
 /** Adds the words to a React-controlled field the way typing would, so its onChange runs. */
@@ -156,8 +173,8 @@ export function useControllerDictation(): ControllerDictation {
         return;
       }
       // The tab as it is registered now: it is the tab that matters, not the registration made at the start.
-      // A reply box's words go to its card's draft, so a card left meanwhile still keeps them.
-      const box = controllerTargetFor(into.target.panelId) ?? (into.target.kind === 'reply' ? into.target : null);
+      // One left meanwhile keeps its words too: in its card's or chat's draft, or on its terminal's input line.
+      const box = controllerTargetFor(into.target.panelId) ?? (tabClosed(into) ? null : into.target);
       // The tab closed while the text was on its way: there is no box left to put it in.
       if (!box) {
         setProblem({ text: TAB_CLOSED_NOTE, action: null, panelId: null });
@@ -234,7 +251,7 @@ export function useControllerDictation(): ControllerDictation {
       leftTab.current = true;
       askToSend(false);
       if (into.target.kind === 'reply') setProblem({ text: LEFT_REPLY_NOTE, action: null, panelId: into.target.panelId });
-      else if (presence === 'hidden') setProblem({ text: LEFT_TAB_NOTE, action: null, panelId: into.target.panelId });
+      else if (!tabClosed(into)) setProblem({ text: LEFT_TAB_NOTE, action: null, panelId: into.target.panelId });
       actions.current.stop();
     }, TAB_WATCH_MS);
     return () => window.clearInterval(timer);
@@ -292,7 +309,11 @@ export function useControllerDictation(): ControllerDictation {
   }, [affordance]);
 
   const start = (forPanel?: string) => {
-    if (voiceRef.current.isRecording || starting.current) return;
+    // The last recording's words, still being read, belong to the tab it was made in.
+    if (voiceRef.current.isRecording || voiceRef.current.isTranscribing || starting.current) {
+      if (voiceRef.current.isTranscribing && !starting.current) setProblem(shown => shown ?? { text: STILL_FINISHING_NOTE, action: null, panelId: null });
+      return;
+    }
     // A missing key is read again, so a key added since the last attempt is found.
     if (!affordance || affordance.availableModes.length === 0) {
       wantStart.current = { panelId: forPanel };

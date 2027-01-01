@@ -11,16 +11,18 @@ import { getAppDirectory } from '../utils/appDirectory';
 import { quoteShellWord } from './agents/shellWord';
 import type { ConfigManager } from './configManager';
 import { resetPaneRuntimeForTests, setPaneRuntime, type PtyHostRuntime } from '../core/runtime';
-import { createFanoutEventSink } from '../core/eventSink';
+import { createFanoutEventSink, type PaneEventArgument } from '../core/eventSink';
 import { createFlowControlRecord, disposeFlowControlRecord, type FlowControlRecord } from '../ptyHost/flowControl';
 import type { RemoteTerminalEmulator } from './terminalEmulatorClient';
+import type { RestoreSnapshot } from './terminalEmulatorHost';
 import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
 import type { TerminalPanelState, ToolPanel } from '../../../shared/types/panels';
+import type { TerminalResizeOptions, TerminalSizeAnswer } from '../../../shared/types/terminalSize';
 import { MISSION_CONTROL_VIEWER_PREFIX } from '../../../shared/types/missionControl';
 import * as openCodeLaunch from './agents/opencodeLaunch';
 import * as claudePrompts from './claudePrompts';
 
-import { TerminalPanelManager, relaunchLogDetail } from './terminalPanelManager';
+import { TerminalPanelManager, relaunchLogDetail, wrappedComposerAgent } from './terminalPanelManager';
 import { databaseService } from './database';
 import { ShellDetector } from '../utils/shellDetector';
 import * as shellPathUtils from '../utils/shellPath';
@@ -67,13 +69,14 @@ type TerminalUnderTest = {
   isVisible: boolean;
   isAlternateScreen: boolean;
   inSyncBlock: boolean;
-  agentType?: 'claude' | 'codex' | 'cursor' | 'opencode' | 'agy';
+  agentType?: 'claude' | 'codex' | 'cursor' | 'opencode' | 'agy' | 'pi';
   agentSessionScrapeBuffer: string;
   capturedAgentSessionId?: string;
   sessionIdLogFile?: string;
   agentSessionAnsiTail?: string;
   loggedSessionIdReadInFlight?: boolean;
   launchId?: string;
+  launchCommandWrittenAt?: number;
   agentProbe?: unknown;
   bracketedPasteMode?: boolean;
   heldInput?: string[];
@@ -104,11 +107,13 @@ type ResizeAccess = {
     panelId: string,
     cols: number,
     rows: number,
-    options?: { force?: boolean },
-  ): Promise<void>;
+    options?: TerminalResizeOptions & { label?: string },
+  ): Promise<TerminalSizeAnswer | null>;
 };
 
 type InitialInputAccess = {
+  /** Asks the system for the foreground program: a test with a made-up shell answers it. */
+  isShellBackAtPrompt: () => Promise<boolean>;
   terminals: Map<string, TerminalUnderTest>;
   sendInitialInputOnce(panelId: string): void;
   deliverPendingInitialInput(panelId: string): void;
@@ -351,6 +356,193 @@ describe('TerminalPanelManager terminal resize', () => {
     await redraw;
     expect(terminal.pty.resize).toHaveBeenNthCalledWith(2, 80, 24);
     disposeFlowControlRecord(terminal.flowControl);
+  });
+});
+
+describe('TerminalPanelManager size ownership', () => {
+  const DESKTOP = 'window-1';
+  const PHONE_CONNECTION = 'remote:phone:run';
+  const PHONE = `${PHONE_CONNECTION}:viewer:page-1`;
+
+  afterEach(() => resetPaneRuntimeForTests());
+
+  function onEvent(send: (channel: string, payload: PaneEventArgument) => void): void {
+    setPaneRuntime({
+      eventSink: { send }, daemonEventSink: { send: vi.fn() },
+      getConfigManager: () => createConfigManagerStub(),
+      getPtyHostRuntime: () => null, getWebviewContextMap: () => new Map(),
+    });
+  }
+
+  function open() {
+    const manager = new TerminalPanelManager();
+    const terminal = createTerminal({ outputBuffer: '' });
+    // The fake PTY takes each size at once, as node-pty does.
+    terminal.pty.resize.mockImplementation((cols: number, rows: number) => { Object.assign(terminal.pty, { cols, rows }); });
+    testAccess<ResizeAccess>(manager).terminals.set(terminal.panelId, terminal);
+    const sizes: PaneEventArgument[] = [];
+    onEvent((channel, payload) => { if (channel === 'terminal:size') sizes.push(payload); });
+    const size = () => `${terminal.pty.cols}x${terminal.pty.rows}`;
+    const desktop = (claim: boolean, cols = 125, rows = 30) => manager.resizeTerminal(terminal.panelId, cols, rows, { viewerId: DESKTOP, claim, label: 'studio' });
+    const phone = (claim: boolean, cols = 48, rows = 27) => manager.resizeTerminal(terminal.panelId, cols, rows, { viewerId: PHONE, claim, label: 'iPhone' });
+    return { manager, terminal, panelId: terminal.panelId, sizes, size, desktop, phone };
+  }
+
+  it('fits the terminal to the screen used last and tells every screen', async () => {
+    const { size, sizes, desktop, phone, panelId, terminal } = open();
+    await expect(desktop(true)).resolves.toEqual({ cols: 125, rows: 30, viewerId: DESKTOP, label: 'studio', owned: true });
+    await phone(true);
+    expect(size()).toBe('48x27');
+    await expect(desktop(false, 140, 40)).resolves.toEqual({ cols: 48, rows: 27, viewerId: 'page-1', label: 'iPhone', owned: false });
+    expect(size()).toBe('48x27');
+    await desktop(true, 140, 40);
+    expect(size()).toBe('140x40');
+    // No device or connection id is ever broadcast.
+    expect(sizes).toEqual([
+      { panelId, cols: 125, rows: 30, viewerId: DESKTOP, label: 'studio' },
+      { panelId, cols: 48, rows: 27, viewerId: 'page-1', label: 'iPhone' },
+      { panelId, cols: 140, rows: 40, viewerId: DESKTOP, label: 'studio' },
+    ]);
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('sends what was drawn for the old size before the new size, and then resizes', async () => {
+    const { desktop, phone, terminal } = open();
+    await desktop(true);
+    const order: string[] = [];
+    onEvent(channel => { order.push(channel); });
+    terminal.pty.resize.mockImplementation(() => { order.push('resize'); });
+    terminal.isVisible = true;
+    terminal.outputBuffer = 'old frame';
+    await phone(true);
+    expect(order).toEqual(['terminal:output', 'terminal:size', 'resize']);
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it.each([
+    ['closes the tab', (manager: TerminalPanelManager, panelId: string) => manager.setVisibility(panelId, false, PHONE)],
+    ['disconnects', (manager: TerminalPanelManager) => manager.clearVisibilityViewersByPrefix(PHONE_CONNECTION)],
+  ])('gives the desktop its size back when the phone %s', async (_name, leave) => {
+    const { manager, panelId, size, desktop, phone, terminal } = open();
+    manager.setVisibility(panelId, true, DESKTOP);
+    manager.setVisibility(panelId, true, PHONE);
+    await desktop(true);
+    await phone(true);
+    expect(size()).toBe('48x27');
+    leave(manager, panelId);
+    expect(size()).toBe('125x30');
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('gives the size back when the phone goes silent', async () => {
+    vi.useFakeTimers();
+    try {
+      const { manager, size, desktop, phone, terminal } = open();
+      await desktop(true);
+      await phone(true);
+      vi.advanceTimersByTime(40_000);
+      manager.releaseSilentScreens();
+      expect(size()).toBe('48x27');
+      vi.advanceTimersByTime(10_000);
+      manager.releaseSilentScreens();
+      expect(size()).toBe('125x30');
+      disposeFlowControlRecord(terminal.flowControl);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('releases a silent phone on its own, even one whose last resize came after its stream closed', async () => {
+    vi.useFakeTimers();
+    try {
+      const { manager, size, desktop, phone, terminal } = open();
+      await desktop(true);
+      manager.clearVisibilityViewersByPrefix(PHONE_CONNECTION);
+      await phone(true);
+      expect(size()).toBe('48x27');
+      vi.advanceTimersByTime(55_000);
+      expect(size()).toBe('125x30');
+      disposeFlowControlRecord(terminal.flowControl);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores a resize for a tab that closed for good, and a grid too large for other screens to draw', async () => {
+    const { manager, panelId, size, desktop, sizes, terminal } = open();
+    await desktop(true);
+    await expect(manager.resizeTerminal(panelId, 5_000, 30, { viewerId: PHONE, claim: true, label: 'iPhone' })).resolves.toBeNull();
+    await expect(manager.resizeTerminal(panelId, 125, 2_000, { viewerId: PHONE, claim: true, label: 'iPhone' })).resolves.toBeNull();
+    expect(size()).toBe('125x30');
+    expect(sizes).toHaveLength(1);
+
+    await manager.destroyTerminal(panelId, { saveState: false });
+    vi.mocked(panelManager.getPanel).mockReturnValue(undefined);
+    await expect(manager.resizeTerminal(panelId, 48, 27, { viewerId: PHONE, claim: true, label: 'iPhone' })).resolves.toBeNull();
+    expect(testAccess<{ sizeOwners: { screenCount(id: string): number } }>(manager).sizeOwners.screenCount(panelId)).toBe(0);
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('records nothing a screen asks while the terminal shuts down, and forgets a tab deleted for good', async () => {
+    const { manager, panelId, desktop, terminal } = open();
+    const owners = testAccess<{ sizeOwners: { screenCount(id: string): number } }>(manager).sizeOwners;
+    await desktop(true);
+    const deleted = vi.mocked(panelManager.onPanelDeleted).mock.calls.at(-1)![0];
+    terminal.destroying = { finished: new Promise(() => {}) };
+    await expect(desktop(false, 140, 40)).resolves.toBeNull();
+    await expect(manager.resizeTerminal(panelId, 48, 27, { viewerId: PHONE, claim: true, label: 'iPhone' })).resolves.toBeNull();
+    expect(owners.screenCount(panelId)).toBe(1);
+    // A Pane moving away deletes its tabs without closing them first.
+    deleted(panelId);
+    expect(owners.screenCount(panelId)).toBe(0);
+    terminal.destroying = undefined;
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('sends a snapshot with the size it was drawn at, reading again when a resize lands during the read', async () => {
+    const { manager, panelId, desktop, phone, terminal } = open();
+    await desktop(true);
+    let reads = 0;
+    const screens: string[] = [];
+    terminal.screenEmulator = partialMock<RemoteTerminalEmulator>({
+      restoreSnapshot: async () => {
+        reads++;
+        screens.push(`${terminal.pty.cols}x${terminal.pty.rows}`);
+        // The phone takes the size while the first read is under way.
+        if (reads === 1) await phone(true);
+        return partialMock<RestoreSnapshot>({ serialized: `drawn at ${screens.at(-1)}`, isAlternateScreen: false });
+      },
+    });
+    const state = await manager.getTerminalState(panelId);
+    expect(reads).toBe(2);
+    expect(state).toMatchObject({ grid: { cols: 48, rows: 27 }, scrollbackBuffer: 'drawn at 48x27' });
+    terminal.screenEmulator = undefined;
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('lets a resize without a viewer, from an older client, take the size', async () => {
+    const { panelId, manager, size, desktop, terminal } = open();
+    await desktop(true);
+    await manager.resizeTerminal(panelId, 48, 27);
+    expect(size()).toBe('48x27');
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('does not undo a size another screen took while a forced redraw was under way', async () => {
+    vi.useFakeTimers();
+    try {
+      const { manager, panelId, size, desktop, phone, terminal } = open();
+      await desktop(true);
+      const redraw = manager.resizeTerminal(panelId, 125, 30, { viewerId: DESKTOP, force: true });
+      await phone(true);
+      // Past the redraw's waits, and short of the phone going silent.
+      await vi.advanceTimersByTimeAsync(2_000);
+      await expect(redraw).resolves.toMatchObject({ owned: false, cols: 48 });
+      expect(size()).toBe('48x27');
+      disposeFlowControlRecord(terminal.flowControl);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -909,6 +1101,9 @@ describe('TerminalPanelManager hidden output delivery', () => {
       // a Codex pane wait on a reply that never came.
       manager.setVisibility(terminal.panelId, true, tileViewer);
 
+      expect(manager.writeTerminalReply(terminal.panelId, 'y\r', tileViewer)).toEqual({ delivered: false });
+      expect(manager.writeTerminalReply(terminal.panelId, CURSOR_POSITION_REPORT + '\r', tileViewer)).toEqual({ delivered: false });
+      expect(terminal.pty.write).not.toHaveBeenCalled();
       expect(manager.writeTerminalReply(terminal.panelId, CURSOR_POSITION_REPORT, tileViewer))
         .toEqual({ delivered: true });
       expect(terminal.pty.write).toHaveBeenCalledWith(CURSOR_POSITION_REPORT);
@@ -1066,6 +1261,28 @@ describe('TerminalPanelManager hidden output delivery', () => {
     disposeFlowControlRecord(terminal.flowControl);
   });
 
+  it.each([
+    ['history', false, 500_000],
+    ['alternate screen', true, 100_000],
+  ] as const)('does not copy a full %s again for every piece of output', (_name, isAlternateScreen, cap) => {
+    const manager = testAccess<{ addToScrollback(terminal: TerminalUnderTest, data: string): void }>(new TerminalPanelManager());
+    const terminal = createTerminal({ isAlternateScreen });
+    const kept = () => (isAlternateScreen ? terminal.alternateScreenBuffer : terminal.scrollbackBuffer);
+    const line = `${'x'.repeat(98)}\r\n`;
+    manager.addToScrollback(terminal, line.repeat(cap / line.length));
+    let cuts = 0;
+    for (let i = 0; i < 2_000; i++) {
+      const before = kept().length;
+      manager.addToScrollback(terminal, line);
+      if (kept().length < before + line.length) cuts += 1;
+      expect(kept().length).toBeLessThanOrEqual(cap * 1.1);
+    }
+    // Each cut copies the whole log and makes room for a tenth of it.
+    expect(cuts).toBeLessThanOrEqual(Math.ceil(2_000 * line.length / (cap / 10)));
+    expect(kept().length).toBeGreaterThan(cap - 2 * line.length);
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
   it('submits Codex initial input through the composer sequence', async () => {
     vi.useFakeTimers();
     const manager = testAccess<InitialInputAccess>(new TerminalPanelManager());
@@ -1129,6 +1346,7 @@ describe('TerminalPanelManager hidden output delivery', () => {
   it('delivers pending ready initial input with the panel submit strategy', async () => {
     vi.useFakeTimers();
     const manager = testAccess<InitialInputAccess>(new TerminalPanelManager());
+    manager.isShellBackAtPrompt = async () => false;
     const terminal = createTerminal({ agentType: 'codex', screenEmulator: inProcessEmulatorHost().createEmulator(40, 5) });
     manager.terminals.set(terminal.panelId, terminal);
     manager.registerAgentStatusPanel(terminal);
@@ -1154,8 +1372,7 @@ describe('TerminalPanelManager hidden output delivery', () => {
       },
     });
 
-    // An empty screen is no evidence of an input box; Codex shows its idle one as a title without a spinner.
-    terminal.screenEmulator?.write('\x1b]2;repo\x07');
+    terminal.screenEmulator?.write('\x1b]2;repo\x07› \x1b[2mAsk Codex to do anything\x1b[0m');
     await Promise.all([terminal.screenEmulator?.refresh(), vi.advanceTimersByTimeAsync(100)]);
     echoStagedWrites(terminal);
     manager.deliverPendingInitialInput(terminal.panelId);
@@ -1861,6 +2078,18 @@ describe('TerminalPanelManager hidden output delivery', () => {
     } finally { readable.mockRestore(); lookup.mockRestore(); }
   });
 
+  it.each(['claude --resume old', 'claude --session-id=mine', 'claude -c', 'agent-farm run team/lead'])(
+    'keeps the WSL Session launch when the command owns its conversation: %s', command => {
+      const manager = testAccess<LaunchCommandAccess>(new TerminalPanelManager());
+      const launch = manager.resolveCliLaunchCommand('lead', command, {
+        agentType: 'claude', orchestrationSessionId: 'session',
+        customResume: { mode: 'reported', initialTemplate: '{command}', resumeTemplate: '{command} --resume {sessionId}' },
+      }, 'bash', true);
+      expect(launch.commandToRun).toBe(command);
+      expect(launch.customState.agentSessionId).toBeUndefined();
+    },
+  );
+
   it('does not mistake a Codex option value for a subcommand on resume', () => {
     const manager = testAccess<LaunchCommandAccess>(new TerminalPanelManager());
     const command = 'codex -c model_instructions_file="/tmp/review.md"';
@@ -1872,9 +2101,50 @@ describe('TerminalPanelManager hidden output delivery', () => {
     const manager = testAccess<LaunchCommandAccess>(new TerminalPanelManager());
     const state: TerminalPanelState = { agentType: 'codex', orchestrationSessionId: 'session', orchestrationWorkspace: '/tmp/new session', agentSessionId: 'saved-thread' };
     expect(manager.resolveCliLaunchCommand('panel', 'codex --yolo', state).commandToRun)
-      .toBe(`codex --yolo resume "saved-thread" --cd '/tmp/new session'`);
+      .toBe(`codex -c project_doc_max_bytes=2147483647 --yolo resume "saved-thread" --cd '/tmp/new session'`);
     expect(manager.resolveCliLaunchCommand('panel', 'codex --cd /custom', state).commandToRun)
-      .toBe('codex --cd /custom resume "saved-thread"');
+      .toBe('codex -c project_doc_max_bytes=2147483647 --cd /custom resume "saved-thread"');
+  });
+
+  describe('has Codex read a Session\'s whole AGENTS.md, past its 32 KiB default', () => {
+    const limit = '-c project_doc_max_bytes=2147483647';
+    const lead: TerminalPanelState = { agentType: 'codex', orchestrationSessionId: 'session' };
+    const launch = (state: TerminalPanelState, command = 'codex --yolo', shell: string | undefined = undefined, isWSL = false) =>
+      testAccess<LaunchCommandAccess>(new TerminalPanelManager()).resolveCliLaunchCommand('panel', command, state, shell, isWSL).commandToRun;
+
+    it.each([['PowerShell', 'powershell', false], ['Git Bash', 'gitbash', false], ['WSL', 'bash', true]])('on a start and a resume (%s)', (_label, shell, isWSL) => {
+      expect(launch(lead, 'codex --yolo', shell, isWSL)).toBe(`codex ${limit} --yolo`);
+      expect(launch({ ...lead, agentSessionId: 'saved-thread' }, 'codex --yolo', shell, isWSL)).toBe(`codex ${limit} --yolo resume "saved-thread"`);
+    });
+
+    it('in a tab opened beside the Session\'s own agent, which names no Session itself', () => {
+      vi.mocked(panelManager.getPanel).mockReturnValue(testAccess<ToolPanel>({ id: 'panel', sessionId: '__orchestration_session_1___terminal__' }));
+      expect(launch({ agentType: 'codex' })).toBe(`codex ${limit} --yolo`);
+    });
+
+    it('through Agent Farm, by the agent its launch record names', () => {
+      const home = path.join(os.tmpdir(), `pane-launch-record-${process.pid}`);
+      // os.homedir() reads HOME on macOS and Linux and USERPROFILE on Windows.
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('USERPROFILE', home);
+      const records = path.join(home, '.local', 'state', 'agent-farm', 'launches');
+      mkdirSync(records, { recursive: true });
+      try {
+        const run = 'agent-farm run greenfield/orchestrator';
+        const resume = (harness: string) => {
+          writeFileSync(path.join(records, 'launch-1.json'), JSON.stringify({ profile: 'greenfield/orchestrator', harness }));
+          return launch({ ...lead, agentSessionId: 'launch-1', customResumeStarted: true, preserveLaunchCommand: true }, run);
+        };
+        expect(resume('codex')).toBe(`${run} --native-arg=--config --native-arg=project_doc_max_bytes=2147483647 --resume "launch-1"`);
+        // The saved agent is stale: this conversation runs Claude, which would refuse Codex's flag.
+        expect(resume('claude')).toBe(`${run} --resume "launch-1"`);
+      } finally { vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); }
+    });
+
+    it('and leaves a Codex tab in an ordinary Pane alone', () => {
+      vi.mocked(panelManager.getPanel).mockReturnValue(testAccess<ToolPanel>({ id: 'panel', sessionId: 'pane-1' }));
+      expect(launch({ agentType: 'codex' })).toBe('codex --yolo');
+    });
   });
 
   describe('quotes the resumed Codex folder for the terminal\'s own shell', () => {
@@ -2541,6 +2811,42 @@ describe('TerminalPanelManager agent session capture', () => {
     }
   });
 
+  it('strips an OSC title wherever output chunks split it, and still reads a later resume id', () => {
+    const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager());
+    mockPanel('codex', 'codex --yolo');
+    const switched = 'e99fd591-681e-4d96-9191-4b7a786d5e25';
+    const title = '\x1b]0;Codex 😀\x1b\\';
+    const line = `To continue, run codex ${title}resume ${CURSOR_CHAT_ID}\r\n`;
+
+    for (let at = line.indexOf('\x1b') + 1; at < line.indexOf('resume'); at += 1) {
+      const terminal = createTerminal({ agentType: 'codex' });
+      manager.captureAgentSessionId(terminal, line.slice(0, at));
+      expect(terminal.agentSessionScrapeBuffer).toBe('To continue, run codex ');
+      expect(terminal.agentSessionAnsiTail).toBe(line.slice(line.indexOf('\x1b'), at));
+      manager.captureAgentSessionId(terminal, line.slice(at));
+      expect(terminal.agentSessionAnsiTail).toBeUndefined();
+      expect(terminal.capturedAgentSessionId).toBe(CURSOR_CHAT_ID);
+
+      manager.captureAgentSessionId(terminal, `${'x'.repeat(3000)}\r\ncodex resume ${switched}\r\n`);
+      expect(terminal.capturedAgentSessionId).toBe(switched);
+      expect(terminal.agentSessionScrapeBuffer.length).toBeLessThanOrEqual(2000);
+      disposeFlowControlRecord(terminal.flowControl);
+    }
+  });
+
+  it('holds an unclosed OSC of 4,096 characters and releases a longer one', () => {
+    const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager());
+    const terminal = createTerminal({ agentType: 'codex' });
+    mockPanel('codex', 'codex --yolo');
+
+    const longest = `\x1b]${'😀'.repeat(4096)}`;
+    manager.captureAgentSessionId(terminal, longest);
+    expect(terminal.agentSessionAnsiTail).toBe(longest);
+    manager.captureAgentSessionId(terminal, 'x');
+    expect(terminal.agentSessionAnsiTail).toBeUndefined();
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
   it('releases a CSI sequence that never closes instead of holding its tail across chunks', () => {
     const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager(undefined, undefined, async () => undefined));
     const conversationId = 'e99fd591-681e-4d96-9191-4b7a786d5e25';
@@ -2610,6 +2916,48 @@ type AgentStatusAccess = {
   destroyTerminal(panelId: string, options?: { saveState?: boolean }): Promise<void> | void;
 };
 
+describe('TerminalPanelManager sign-in links', () => {
+  const printed = (scrollbackBuffer: string) => {
+    const manager = testAccess<AgentStatusAccess & Pick<TerminalPanelManager, 'printedSignInLinkTo'>>(new TerminalPanelManager());
+    const terminal = createTerminal();
+    terminal.scrollbackBuffer = scrollbackBuffer;
+    manager.terminals.set(terminal.panelId, terminal);
+    return (port: number, sessionId = terminal.sessionId) => manager.printedSignInLinkTo(sessionId, port);
+  };
+
+  it("finds the port a sign-in's answer comes back to, in this Pane's terminals only", () => {
+    // What gcloud prints, coloured and wrapped by the terminal inside the port.
+    const waits = printed('Your browser has been opened to visit:\r\n\r\n    \x1b[36mhttps://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A80\r\n85%2F&scope=openid\x1b[0m\r\n');
+    expect(waits(8085)).toBe(true);
+    expect(waits(80)).toBe(false);
+    expect(waits(8086)).toBe(false);
+    expect(waits(8085, 'another-pane')).toBe(false);
+  });
+
+  it('reads a link that is not encoded, and one to 127.0.0.1', () => {
+    expect(printed('https://login.example.com/authorize?redirect_uri=http://localhost:1455/auth/callback')(1455)).toBe(true);
+    expect(printed('https://login.example.com/authorize?redirect_uri=http%3a%2f%2f127.0.0.1%3a41234')(41234)).toBe(true);
+  });
+
+  it("takes no dev server's own address for a sign-in", () => {
+    expect(printed('  Local:   http://localhost:5173/\r\n')(5173)).toBe(false);
+  });
+
+  it('forgets a link that much output has followed, such as one a dev server logged', () => {
+    const link = 'GET https://login.example.com/authorize?redirect_uri=http://localhost:3000/callback\r\n';
+    expect(printed(link)(3000)).toBe(true);
+    expect(printed(`${link}${'compiled /page in 120 ms\r\n'.repeat(1_000)}`)(3000)).toBe(false);
+  });
+
+  it('reads a link a full-screen program shows', () => {
+    const manager = testAccess<AgentStatusAccess & Pick<TerminalPanelManager, 'printedSignInLinkTo'>>(new TerminalPanelManager());
+    const terminal = createTerminal();
+    terminal.alternateScreenBuffer = '\x1b[2J\x1b[HOpen https://login.example.com/authorize?redirect_uri=http://localhost:1455/auth';
+    manager.terminals.set(terminal.panelId, terminal);
+    expect(manager.printedSignInLinkTo(terminal.sessionId, 1455)).toBe(true);
+  });
+});
+
 describe('TerminalPanelManager latest output', () => {
   it('counts a terminal closing as output, so port reads notice its server is gone', async () => {
     // The fake shell pid may be a real process here: destroy must not read the process table or track it.
@@ -2659,6 +3007,7 @@ describe('TerminalPanelManager agent status poll', () => {
   it('holds typed initial input on the trust prompt and sends it once the agent is ready', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const manager = testAccess<AgentStatusAccess & InitialInputAccess>(new TerminalPanelManager());
+    manager.isShellBackAtPrompt = async () => false;
     const screenEmulator = inProcessEmulatorHost().createEmulator(60, 10);
     const terminal = createTerminal({ agentType: 'claude', screenEmulator });
     manager.terminals.set(terminal.panelId, terminal);
@@ -2700,6 +3049,7 @@ describe('TerminalPanelManager held starting message', () => {
   it('types nothing while the screen only reads idle, and sends once pi shows its input box', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const manager = testAccess<AgentStatusAccess & InitialInputAccess>(new TerminalPanelManager());
+    manager.isShellBackAtPrompt = async () => false;
     const screenEmulator = inProcessEmulatorHost().createEmulator(80, 12);
     const terminal = createTerminal({ agentType: 'pi', screenEmulator });
     manager.terminals.set(terminal.panelId, terminal);
@@ -2734,6 +3084,169 @@ describe('TerminalPanelManager held starting message', () => {
 
     manager.destroyTerminal(terminal.panelId);
     vi.useRealTimers();
+  });
+});
+
+describe('TerminalPanelManager question on screen', () => {
+  it('tells a question whose footer a narrow tab cuts off by the agent\'s window title', async () => {
+    const manager = new TerminalPanelManager();
+    const screenEmulator = inProcessEmulatorHost().createEmulator(30, 6);
+    const terminal = createTerminal({ agentType: 'codex', screenEmulator });
+    testAccess<AgentStatusAccess>(manager).terminals.set(terminal.panelId, terminal);
+    screenEmulator.write('\x1b]2;[ ! ] Action Required | repo\x07› 1. Yes, proceed (y)\r\n  2. Yes, and don\'t ask ag');
+    await screenEmulator.refresh();
+    expect(manager.showsQuestion(terminal.panelId)).toBe(true);
+
+    screenEmulator.write('\x1b]2;repo\x07');
+    await screenEmulator.refresh();
+    expect(manager.showsQuestion(terminal.panelId)).toBe(false);
+    expect(manager.showsQuestion('no-such-panel')).toBe(false);
+
+    testAccess<AgentStatusAccess>(manager).terminals.delete(terminal.panelId);
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('presses no Enter when a question opens while the starting message is typed, and says so', async () => {
+    const manager = testAccess<AgentStatusAccess & {
+      stageAndSubmitInitialInput(terminal: TerminalUnderTest, input: string, submitStrategy: 'codex-ctrl-enter'): Promise<void>;
+    }>(new TerminalPanelManager());
+    const screenEmulator = inProcessEmulatorHost().createEmulator(80, 12);
+    const terminal = createTerminal({ agentType: 'codex', screenEmulator });
+    manager.terminals.set(terminal.panelId, terminal);
+    const customState: TerminalPanelState = { initialInput: 'fix the build' };
+    vi.mocked(panelManager.getPanel).mockReturnValue({
+      id: terminal.panelId, sessionId: terminal.sessionId, type: 'terminal', title: 'Codex', state: { isActive: true, customState },
+      metadata: { createdAt: '2026-01-01T00:00:00.000Z', lastActiveAt: '2026-01-01T00:01:00.000Z', position: 0 },
+    });
+    screenEmulator.write('› 1. Yes, proceed (y)\r\n  2. No (esc)\r\n\r\n  Press enter to confirm or esc to cancel');
+    await screenEmulator.refresh();
+    echoStagedWrites(terminal);
+
+    await manager.stageAndSubmitInitialInput(terminal, 'fix the build', 'codex-ctrl-enter');
+
+    expect(terminal.pty.write.mock.calls).toEqual([['fix the build']]);
+    expect(customState.initialInputError).toContain('did not press Enter');
+    manager.terminals.delete(terminal.panelId);
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+});
+
+describe('TerminalPanelManager starting message after the agent exited', () => {
+  type ExitAccess = AgentStatusAccess & InitialInputAccess & {
+    isOwnShellInForeground: () => Promise<boolean>;
+    listShellPrograms: (shellPid: number) => Promise<number[]>;
+  };
+
+  async function codexAtShell(screen: string, programs: number[], shellProcessName?: string, initialInput = 'fix the build\nrm -rf dist') {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const manager = testAccess<ExitAccess>(new TerminalPanelManager());
+    const screenEmulator = inProcessEmulatorHost().createEmulator(80, 12);
+    const terminal = createTerminal({ agentType: 'codex', screenEmulator, launchCommandWrittenAt: Date.now(), shellProcessName });
+    terminal.pty.pid = process.pid;
+    manager.isOwnShellInForeground = async () => programs.length === 0;
+    manager.listShellPrograms = async () => programs;
+    manager.terminals.set(terminal.panelId, terminal);
+    manager.registerAgentStatusPanel(terminal);
+    const customState: TerminalPanelState = { isCliReady: true, initialInput };
+    vi.mocked(panelManager.getPanel).mockReturnValue({
+      id: terminal.panelId, sessionId: terminal.sessionId, type: 'terminal', title: 'Codex', state: { isActive: true, customState },
+      metadata: { createdAt: '2026-01-01T00:00:00.000Z', lastActiveAt: '2026-01-01T00:01:00.000Z', position: 0 },
+    });
+    screenEmulator.write(screen);
+    await screenEmulator.refresh();
+    echoStagedWrites(terminal);
+    manager.deliverPendingInitialInput(terminal.panelId);
+    vi.setSystemTime(Date.now() + 11_000);
+    for (let poll = 0; poll < 3; poll += 1) {
+      manager.pollAgentStatus();
+      await flushPromises();
+      vi.setSystemTime(Date.now() + 2_000);
+    }
+    const writes = [...terminal.pty.write.mock.calls];
+    manager.terminals.delete(terminal.panelId);
+    disposeFlowControlRecord(terminal.flowControl);
+    vi.useRealTimers();
+    return { writes, customState };
+  }
+
+  const prompt = '› \x1b[2mAsk Codex to do anything\x1b[0m\r\n';
+
+  it('never types it at the shell prompt, and says that it was not sent', async () => {
+    // The shell sets a window title of its own, and Codex's last frame is still on screen.
+    const { writes, customState } = await codexAtShell(`\x1b]2;~/repo\x07${prompt}Update ran successfully! Please restart Codex.\r\n~/repo $ `, []);
+
+    expect(writes).toEqual([]);
+    expect(customState.initialInputError).toContain('Codex exited before it took the starting message');
+  });
+
+  it('does not take a window title or an answered menu for Codex\'s input box', async () => {
+    const { writes } = await codexAtShell('\x1b]2;~/repo\x07› 1. Update now\r\n  2. Skip\r\nUpdate ran successfully! Please restart Codex.\r\n~/repo $ ', [4343]);
+
+    expect(writes).toEqual([]);
+  });
+
+  it.each(['~/repo\r\n❯ ', 'dev@pc:~/repo$ ', 'PS C:\\repo> ', 'dev@pc ~/repo % ', '➜  repo git:(main) ✗ ', 'repo · main ❯ ', 'repo · main $ ', 'dev · ~/repo > ', 'dev · ~/repo # '])('never types it at the prompt %j where Pane can\'t tell that Codex exited', async (shell) => {
+    const { writes, customState } = await codexAtShell(`${prompt}\r\n  gpt-5.1-codex · 45%\r\n${shell}`, [4343]);
+
+    expect(writes).toEqual([]);
+    expect(customState.initialInputError).toBeUndefined();
+  });
+
+  it.each(['gpt-5.1-codex · ~/src/C#', 'GPT-6-Astra medium · ~/src/C#', 'gpt-5.1-codex · ~/a$', 'gpt-5.5 default · ~/50 %'])('types it above the Codex footer %s', async (footer) => {
+    const { writes } = await codexAtShell(`${prompt}\r\n  ${footer}`, [4343]);
+
+    expect(writes[0]).toEqual(['fix the build\nrm -rf dist']);
+  });
+
+  it.each([
+    ['2 tests fail, fix them', []],
+    ['fix the 2 tests', [['fix the 2 tests']]],
+  ])('holds a message whose first digit would choose in Codex\'s security banner: %s', async (message, typed) => {
+    const banner = `  Set up security for Daybreak mode\r\n\r\n› 1. Set up security\r\n\r\n  Press a number to choose · esc to dismiss · type to continue\r\n\r\n${prompt}\r\n  gpt-5.1-codex · ~/repo`;
+    const { writes } = await codexAtShell(banner, [4343], undefined, message);
+
+    expect(writes.slice(0, 1)).toEqual(typed);
+  });
+
+  it('never types it at a shell prompt below the last status Codex reported', async () => {
+    const { writes } = await codexAtShell(`\x1b]7501;state=done:app=codex\x07${prompt}\r\n~/repo $ `, [4343]);
+
+    expect(writes).toEqual([]);
+  });
+
+  it.runIf(process.platform === 'win32').each([
+    ['starts Codex again at the shell\'s prompt', 'PS C:\\repo> ', true],
+    ['starts Codex again at a prompt with a dot in it', 'dev · ~/repo > ', true],
+    ['leaves a shell alone that still loads its profile', 'Loading personal profile...', false],
+  ])('%s on panels resume', async (_name, screen, restarts) => {
+    const manager = new TerminalPanelManager();
+    const access = testAccess<ExitAccess>(manager);
+    const screenEmulator = inProcessEmulatorHost().createEmulator(80, 12);
+    const terminal = createTerminal({ agentType: 'codex', screenEmulator, launchCommandWrittenAt: Date.now() - 5_000 });
+    terminal.pty.pid = process.pid;
+    access.terminals.set(terminal.panelId, terminal);
+    access.listShellPrograms = async () => [];
+    const relaunch = vi.spyOn(manager, 'relaunchInShell').mockResolvedValue();
+    screenEmulator.write(screen);
+    await screenEmulator.refresh();
+
+    expect(await manager.relaunchIfExited(terminal.panelId)).toBe(restarts);
+    expect(relaunch).toHaveBeenCalledTimes(restarts ? 1 : 0);
+    access.terminals.delete(terminal.panelId);
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it.runIf(process.platform === 'win32')('never says that Codex exited in Git Bash, where a running agent isn\'t found under the shell', async () => {
+    const { writes, customState } = await codexAtShell(`${prompt}\r\n  gpt-5.1-codex · 45%`, [], 'bash');
+
+    expect(writes[0]).toEqual(['fix the build\nrm -rf dist']);
+    expect(customState.initialInputError).toBeUndefined();
+  });
+
+  it('sends it while Codex runs and shows its input box', async () => {
+    const { writes } = await codexAtShell(`\x1b]2;repo\x07${prompt}`, [4343]);
+
+    expect(writes[0]).toEqual(['fix the build\nrm -rf dist']);
   });
 });
 
@@ -2809,7 +3322,10 @@ describe('TerminalPanelManager wrapper launches', () => {
 });
 
 type DetectionAccess = AgentStatusAccess & {
+  readAgentInputBox: TerminalPanelManager['readAgentInputBox'];
   getForegroundProcess(panelId: string): { name: string; isShell: boolean } | undefined;
+  countRunning(): Promise<{ agents: number; programs: number }>;
+  readShellsWithJobs: () => Promise<Set<number>>;
   readForegroundAgent(panelId: string): Promise<boolean | undefined>;
 };
 
@@ -2900,6 +3416,186 @@ describe('TerminalPanelManager wrapper agent detection', () => {
     manager.destroyTerminal(terminal.panelId);
   });
 
+  describe('an agent the person typed into a plain shell', () => {
+    const typed: TerminalPanelState = {
+      cwd: '/repo', agentType: 'claude', agentDetection: 'process', isCliPanel: true, isCliReady: true, launchMode: 'wrapped', agentSessionId: 'conversation-1',
+    };
+
+    /** A quiet tab whose shell runs `programs`; the shell is this test's own process, which is alive. */
+    function attachTyped(customState: TerminalPanelState, programs: number[], shellProcessName = 'zsh') {
+      // Its own id: an earlier test's late save must not land in this tab.
+      const panel = { ...wrapperPanel(customState), id: 'typed-panel' };
+      vi.mocked(panelManager.getPanel).mockImplementation(id => (id === panel.id ? panel : undefined));
+      const readForegroundGroup = async () => programs[0] ?? process.pid;
+      const manager = testAccess<DetectionAccess & { listShellPrograms(pid: number): Promise<number[]> }>(
+        new TerminalPanelManager(undefined, undefined, readForegroundGroup));
+      manager.listShellPrograms = vi.fn(async () => [...programs]);
+      const screenEmulator = inProcessEmulatorHost().createEmulator(60, 10);
+      const terminal = createTerminal({ panelId: panel.id, screenEmulator, shellProcessName, agentType: 'claude', lastOutputAt: new Date(Date.now() - 60_000) });
+      terminal.pty.process = programs.length > 0 ? 'claude' : 'zsh';
+      terminal.pty.pid = process.pid;
+      manager.terminals.set(terminal.panelId, terminal);
+      manager.registerAgentStatusPanel(terminal);
+      const end = () => {
+        // destroyTerminal ends the shell's process, which here is this test.
+        terminal.pty.pid = 4242;
+        return manager.destroyTerminal(terminal.panelId);
+      };
+      return { panel, manager, terminal, screenEmulator, end };
+    }
+
+    it('clears progress when a wrapper exits to the shell before its agent is identified', async () => {
+      const { panel, manager, terminal, end } = attachTyped({ initialCommand: 'run-checks' }, []);
+      Object.assign(panel, { progress: 'Testing' });
+      terminal.agentType = undefined;
+      manager.pollAgentStatus();
+      await vi.waitFor(() => expect(panelManager.setProgress).toHaveBeenCalledWith(panel.id));
+      await end();
+    });
+
+    it('is forgotten once it exits, so the tab is a plain shell again', async () => {
+      const { panel, manager, terminal, end } = attachTyped(typed, []);
+      manager.pollAgentStatus();
+      await vi.waitFor(() => expect(terminal.agentType).toBeUndefined());
+
+      expect(panel.state.customState).toMatchObject({ cwd: '/repo' });
+      for (const key of ['agentType', 'agentDetection', 'isCliPanel', 'launchMode', 'agentSessionId']) {
+        expect(panel.state.customState).toHaveProperty(key, undefined);
+      }
+      expect(panelManager.updatePanel).toHaveBeenCalledWith(panel.id, { state: panel.state });
+      end();
+    });
+
+    it('is kept while it runs, and for good in a tab Pane launched it in', async () => {
+      const running = attachTyped(typed, [77]);
+      running.manager.pollAgentStatus();
+      await flushPromises();
+      expect(running.terminal.agentType).toBe('claude');
+      running.end();
+
+      const launched = attachTyped({ ...typed, initialCommand: 'agent-farm run' }, []);
+      launched.manager.pollAgentStatus();
+      await flushPromises();
+      expect(launched.terminal.agentType).toBe('claude');
+      expect(launched.panel.state.customState).toMatchObject({ agentType: 'claude' });
+      launched.end();
+    });
+
+    it.runIf(process.platform === 'win32')('is kept in Git Bash, where a running agent isn\'t found under the shell', async () => {
+      const { manager, terminal, end } = attachTyped(typed, [], 'bash');
+      manager.pollAgentStatus();
+      await flushPromises();
+      expect(manager.listShellPrograms).not.toHaveBeenCalled();
+      expect(terminal.agentType).toBe('claude');
+      end();
+    });
+
+    it.runIf(process.platform === 'win32')('is kept when one process list comes back empty while it runs', async () => {
+      const { manager, terminal, end } = attachTyped(typed, [77]);
+      manager.listShellPrograms = vi.fn(async (): Promise<number[]> => [77]).mockResolvedValueOnce([]);
+      manager.pollAgentStatus();
+      await new Promise(resolve => setImmediate(resolve));
+      expect(manager.listShellPrograms).toHaveBeenCalledTimes(2);
+      expect(terminal.agentType).toBe('claude');
+      end();
+    });
+
+    it.runIf(process.platform === 'win32')('is kept when the process list can\'t be read, and forgotten once it can', async () => {
+      const { manager, terminal, end } = attachTyped(typed, []);
+      manager.listShellPrograms = vi.fn(async (): Promise<number[]> => []).mockRejectedValueOnce(new Error('no process list'));
+      manager.pollAgentStatus();
+      await new Promise(resolve => setImmediate(resolve));
+      expect(terminal.agentType).toBe('claude');
+
+      const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000);
+      manager.pollAgentStatus();
+      await vi.waitFor(() => expect(terminal.agentType).toBeUndefined());
+      now.mockRestore();
+      end();
+    });
+
+    it.runIf(process.platform === 'win32')('is looked for less and less often while nothing changes, as each look reads the process table', async () => {
+      const now = vi.spyOn(Date, 'now');
+      let time = Date.now();
+      const looksInTwoMinutes = async ({ manager }: ReturnType<typeof attachTyped>, eachSecond?: (second: number) => void) => {
+        vi.mocked(manager.listShellPrograms).mockClear();
+        for (let second = 0; second < 120; second++) {
+          now.mockReturnValue(time += 1_000);
+          eachSecond?.(second);
+          manager.pollAgentStatus();
+          await flushPromises();
+        }
+        return vi.mocked(manager.listShellPrograms).mock.calls.length;
+      };
+      try {
+        // It runs and prints every 8 seconds.
+        const running = attachTyped(typed, [77]);
+        expect(await looksInTwoMinutes(running, second => { if (second % 8 === 0) running.terminal.lastOutputAt = new Date(time); })).toBeLessThanOrEqual(5);
+        expect(running.terminal.agentType).toBe('claude');
+        running.end();
+
+        // It exited, and the idle shell shows a frame that isn't the one it left.
+        const left = attachTyped(typed, []);
+        left.manager.pollAgentStatus();
+        await vi.waitFor(() => expect(left.terminal.agentType).toBeUndefined());
+        left.screenEmulator.write(`An older screen\r\n${rule}\r\n❯ \r\n${rule}`);
+        await left.screenEmulator.refresh();
+        expect(await looksInTwoMinutes(left)).toBeLessThanOrEqual(5);
+        expect(left.terminal.agentType).toBeUndefined();
+        left.end();
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    it('is not found in the frame it left on screen, also under another program, and is found when it starts again', async () => {
+      const programs: number[] = [];
+      const { manager, terminal, screenEmulator, end } = attachTyped(typed, programs);
+      screenEmulator.write(`All done.\r\n${rule}\r\n❯ \r\n${rule}\r\n`);
+      await screenEmulator.refresh();
+      manager.pollAgentStatus();
+      await vi.waitFor(() => expect(terminal.agentType).toBeUndefined());
+
+      const now = vi.spyOn(Date, 'now');
+      try {
+        let time = Date.now();
+        const pollFourTimes = async () => {
+          for (let poll = 1; poll <= 4; poll++) {
+            now.mockReturnValue(time += 10_000);
+            manager.pollAgentStatus();
+            await flushPromises();
+          }
+        };
+        await pollFourTimes();
+        expect(terminal.agentType).toBeUndefined();
+
+        // A narrower window wraps that frame while a dev server runs.
+        programs.push(77);
+        terminal.pty.process = 'node';
+        screenEmulator.resize(24, 14);
+        await screenEmulator.refresh();
+        await pollFourTimes();
+        expect(terminal.agentType).toBeUndefined();
+
+        // The server prints below the old frame until its top rows are gone.
+        for (const line of ['ready', 'GET /', 'GET /a', 'GET /b', 'GET /c', 'GET /d', 'GET /e']) {
+          screenEmulator.write(`${line}\r\n`);
+          await screenEmulator.refresh();
+          await pollFourTimes();
+          expect(terminal.agentType).toBeUndefined();
+        }
+
+        screenEmulator.write(`Welcome back\r\n${rule}\r\n❯ \r\n${rule}`);
+        await screenEmulator.refresh();
+        await pollFourTimes();
+        expect(terminal.agentType).toBe('claude');
+      } finally {
+        now.mockRestore();
+      }
+      end();
+    });
+  });
+
   it('restarts the screen count when a frame does not match', async () => {
     wrapperPanel();
     const { manager, terminal, screenEmulator } = attachWrapper('node');
@@ -2938,6 +3634,86 @@ describe('TerminalPanelManager wrapper agent detection', () => {
     const { manager, terminal } = attachWrapper('bash');
 
     expect(manager.getForegroundProcess(terminal.panelId)).toEqual({ name: 'bash', isShell: false });
+    manager.destroyTerminal(terminal.panelId);
+  });
+
+  const codexBox = `${rule}\r\n› Ask Codex to do anything\r\n${rule}\r\n  GPT-6.2-Astra low · ~/repo\r\n  ? for shortcuts`;
+  it.each([
+    ['claude', `${rule}\r\n❯ \r\n${rule}`, 'dev@host:~/repo$ '],
+    ['codex', codexBox, 'PS C:\\repo> '],
+    ['pi', `${rule}\r\n\r\n${rule}\r\n/home/dev/repo\r\n0.0%/128k (auto) mock-model`, 'repo λ pwd'],
+    ['claude', `${rule}\r\n❯ \r\n${rule}`, '$ pwd'],
+  ] as const)('requires a known %s and rejects the frame it leaves above a shell prompt (case %#)', async (agent, box, prompt) => {
+    wrapperPanel();
+    const { manager, terminal, screenEmulator } = attachWrapper(undefined);
+    terminal.isWSL = true;
+    const read = () => manager.readAgentInputBox(terminal.panelId);
+    screenEmulator.write(box);
+    await screenEmulator.refresh();
+    expect(read()).toBe('none');
+    terminal.agentType = agent;
+    manager.pollAgentStatus();
+    expect(read()).toBe('ready');
+    screenEmulator.write(`\r\n${prompt}`);
+    await screenEmulator.refresh();
+    expect(read()).toBe('none');
+    manager.destroyTerminal(terminal.panelId);
+  });
+
+  describe.each(['›', '»'])('a wrapper-launched Codex that draws its prompt as %s', glyph => {
+    const footer = '  GPT-6.3-Astra low · ~/repo';
+    const codex = { name: 'codex', isShell: false };
+
+    it('is recognised when its model line comes last, empty or holding a draft', () => {
+      for (const typed of ['', 'Ask Codex to do anything', 'tidy the readme and']) {
+        expect(wrappedComposerAgent({ screenText: `${glyph} ${typed}\n\n${footer}` }), typed).toBe('codex');
+      }
+    });
+
+    it('is recognised with its prompt on the last row', () => {
+      expect(wrappedComposerAgent({ screenText: `${glyph} Ask Codex to do anything` })).toBe('codex');
+      expect(wrappedComposerAgent({ screenText: `${glyph} tidy the readme and` }, codex)).toBe('codex');
+    });
+
+    it('shows no composer while it asks with a numbered menu, nor for a shell theme with that prompt', () => {
+      expect(wrappedComposerAgent({ screenText: `Update available\n\n${glyph} 1. Update now\n  2. Skip\n\n${footer}` })).toBeUndefined();
+      expect(wrappedComposerAgent({ screenText: `Update available\n\n${glyph} 1. Update now\n  2. Skip` }, codex)).toBeUndefined();
+      expect(wrappedComposerAgent({ screenText: `${glyph} ls` })).toBeUndefined();
+    });
+  });
+
+  it('waits for the current frame even when a title or a previous scan says idle', async () => {
+    wrapperPanel();
+    const { manager, terminal, screenEmulator } = attachWrapper(undefined);
+    terminal.isWSL = true;
+    terminal.agentType = 'claude';
+    screenEmulator.write(`${rule}\r\n❯ \r\n${rule}`);
+    await screenEmulator.refresh();
+    manager.pollAgentStatus();
+    screenEmulator.write('\x1b[2J\x1b[H\x1b]2;✳ repo\x07Loading');
+    await screenEmulator.refresh();
+    expect(manager.readAgentInputBox(terminal.panelId)).toBe('waiting');
+    manager.destroyTerminal(terminal.panelId);
+  });
+
+  it('only accepts a composer drawn after the latest WSL prompt marker', async () => {
+    wrapperPanel();
+    const { manager, terminal, screenEmulator } = attachWrapper(undefined);
+    terminal.isWSL = true;
+    terminal.agentType = 'codex';
+    const read = () => manager.readAgentInputBox(terminal.panelId);
+    screenEmulator.write(`${codexBox}\r\n\x1b]133;A\x07repo λ\r\n› `);
+    await screenEmulator.refresh();
+    expect(read()).toBe('none');
+    screenEmulator.write('codex\r\nLoading');
+    await screenEmulator.refresh();
+    expect(read()).toBe('waiting');
+    screenEmulator.write(`\r\n${codexBox}`);
+    await screenEmulator.refresh();
+    expect(read()).toBe('ready');
+    screenEmulator.write('\x1b]7501;state=blocked:app=codex\x07');
+    await screenEmulator.refresh();
+    expect(read()).toBe('waiting');
     manager.destroyTerminal(terminal.panelId);
   });
 
@@ -2986,6 +3762,58 @@ describe('TerminalPanelManager wrapper agent detection', () => {
       expect(await manager.readForegroundAgent(terminal.panelId)).toBeUndefined();
       manager.destroyTerminal(terminal.panelId);
     });
+  });
+
+  it.skipIf(process.platform === 'win32')('counts what would end with Pane: open agents, idle ones too, and commands, never an empty shell', async () => {
+    const atPrompt = new Set([1, 4, 6]);
+    const manager = testAccess<DetectionAccess>(new TerminalPanelManager(undefined, undefined, async pid => atPrompt.has(pid) ? pid : pid + 1000));
+    manager.readShellsWithJobs = async () => new Set([6]);
+    const open = (pid: number, foreground: string, agentType?: 'claude' | 'codex') => {
+      const terminal = createTerminal({ panelId: `panel-${pid}`, shellProcessName: 'zsh', agentType });
+      terminal.pty.process = foreground;
+      terminal.pty.pid = pid;
+      manager.terminals.set(terminal.panelId, terminal);
+    };
+    open(1, '-zsh'); // an empty shell
+    open(2, 'node'); // a dev server
+    open(3, 'claude', 'claude');
+    open(4, '-zsh', 'codex'); // Codex exited back to the shell
+    open(5, 'zsh'); // a zsh script, in a group of its own
+    open(6, '-zsh', 'claude'); // Claude exited, and a server started with & still runs
+
+    expect(await manager.countRunning()).toEqual({ agents: 1, programs: 3 });
+    manager.terminals.clear();
+  });
+
+  it('counts commands in WSL that Pane started, `runpane run` ones included, and not a plain WSL shell', async () => {
+    const manager = testAccess<DetectionAccess>(new TerminalPanelManager());
+    manager.readShellsWithJobs = async () => new Set();
+    const open = (panelId: string, started: { launchCommandWrittenAt?: number; runsCommand?: boolean }) => {
+      manager.terminals.set(panelId, createTerminal({ panelId, isWSL: true, ...started }));
+    };
+    open('wsl-server', { launchCommandWrittenAt: Date.parse('2026-12-10T10:00:00Z') });
+    open('wsl-run', { runsCommand: true });
+    open('wsl-shell', {});
+
+    expect(await manager.countRunning()).toEqual({ agents: 0, programs: 2 });
+    manager.terminals.clear();
+  });
+
+  it.runIf(process.platform === 'win32')('still counts the other tabs when one shell ended before the process table was read', async () => {
+    const table = vi.spyOn(processTree, 'readProcessTable').mockResolvedValue([
+      { pid: 2, parentPid: 1, uid: null, executable: 'C:\\Windows\\System32\\cmd.exe' },
+      { pid: 20, parentPid: 2, uid: null, executable: 'C:\\Program Files\\nodejs\\node.exe' },
+    ]);
+    const manager = testAccess<DetectionAccess>(new TerminalPanelManager());
+    for (const pid of [2, 3]) {
+      const terminal = createTerminal({ panelId: `panel-${pid}` });
+      terminal.pty.pid = pid;
+      manager.terminals.set(terminal.panelId, terminal);
+    }
+
+    expect(await manager.countRunning()).toEqual({ agents: 0, programs: 1 });
+    manager.terminals.clear();
+    table.mockRestore();
   });
 
   it('cannot name the foreground process of a ptyHost terminal', () => {

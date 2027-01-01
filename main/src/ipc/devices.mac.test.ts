@@ -63,7 +63,7 @@ setDeviceMachines({
 const registry = new PaneCommandRegistry();
 const services = {
   sessionManager: { getSession: (id: string) => (id === 'pane-a' ? { name: 'qa', worktreePath: os.tmpdir() } : undefined), getAllSessions: () => [], on: vi.fn() },
-  configManager: { getConfig: () => ({ devices: { enabled: true }, remoteDaemon: { client: { computers: [{ id: 'mac-1', label: 'Studio Mac', os: 'macOS' }] } } }) },
+  configManager: { getConfig: () => ({ devices: { enabled: true }, remoteDaemon: { client: { computers: [{ id: 'mac-1', label: 'Studio Mac', os: 'macOS', routes: [{ id: 'public:https://mac.example', kind: 'public', source: 'manual', baseUrl: 'https://mac.example', token: 'mac-token' }] }] } } }) },
 };
 // SAFETY: the fixture supplies the AppServices members the device channels read.
 registerDeviceHandlers({ handle: vi.fn() } as Pick<IpcMain, 'handle'>, services as AppServices, registry, { probeEnvironment: pc });

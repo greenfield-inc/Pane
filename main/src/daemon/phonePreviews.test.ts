@@ -149,7 +149,9 @@ describe('phone previews', () => {
     await crashed.previews.request(5173);
     const crashedTargets = Object.values(await serveTargets(tailscale)).filter(target => target.endsWith('/5173'));
     expect(crashedTargets).toHaveLength(1);
-    cleanups.pop(); // Killed with kill -9: no shutdown.
+    // Killed with kill -9: its previews get no shutdown. Its workspace host stops after the test, or its
+    // check timer would run on into other files and loop forever under their fake timers.
+    cleanups[cleanups.length - 1] = () => crashed.workspace.shutdown();
 
     const relaunched = await startHost(tailscale);
     const afterLaunch = Object.values(await serveTargets(tailscale));

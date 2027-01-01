@@ -5,12 +5,14 @@
  * - an Explainer frame (`data-find-frame`): the page text inside the frame,
  *   highlighted with the frame's own highlight registry;
  * - a web or HTML reference (`data-find-webview`): the page's find-in-page;
+ * - a PDF: its own text, including pages outside the viewport;
  * - anything else: the surface's rendered page text, like a file preview.
  */
 import { useEffect, useState, type RefObject } from 'react';
 import { createBrowserFindAdapter, type FindableWebview } from '../panels/browser/browserFind';
-import { refreshFind, reportFindResult, useFindBarOpen, type FindAdapter, type FindMode } from './findController';
+import { closeFind, refreshFind, reportFindResult, useFindBarOpen, type FindAdapter, type FindMode } from './findController';
 import { createPageTextAdapter, watchFindMode } from './pageTextFinder';
+import { pdfFinders, type PdfFinder } from '../documents/pdfFind';
 import { usePanelFind } from './usePanelFind';
 
 export const FIND_FRAME_ATTRIBUTE = 'data-find-frame';
@@ -19,8 +21,6 @@ const FRAME_STYLE_ATTRIBUTE = 'data-pane-find-style';
 /** Re-check what the surface shows this long after it stops changing. */
 const SWITCH_DELAY_MS = 150;
 
-type SourceKind = 'page' | 'frame' | 'web';
-
 interface FoundInPageEvent extends Event {
   result: { requestId: number; activeMatchOrdinal: number; matches: number; finalUpdate: boolean };
 }
@@ -28,13 +28,6 @@ interface FoundInPageEvent extends Event {
 function shown<E extends Element = HTMLElement>(root: Element, attribute: string): E | null {
   const element = root.querySelector<E>(`[${attribute}]`);
   return element && element.getClientRects().length > 0 ? element : null;
-}
-
-function sourceOf(root: Element | null): SourceKind {
-  if (!root) return 'page';
-  if (shown(root, FIND_FRAME_ATTRIBUTE)) return 'frame';
-  if (shown(root, FIND_WEBVIEW_ATTRIBUTE)) return 'web';
-  return 'page';
 }
 
 /** The Explainer frame's body, or null while it has none Pane may read. */
@@ -51,16 +44,27 @@ function frameBody(root: Element | null): HTMLElement | null {
 // Webviews whose dom-ready has fired: find-in-page throws before it.
 const readyWebviews = new WeakSet<Element>();
 
+/** The page's web contents id, or null before it has one. */
+export function guestId(webview: Element | null): number | null {
+  if (!webview || !readyWebviews.has(webview)) return null;
+  try {
+    // SAFETY: elements marked data-find-webview are Electron <webview> tags (WebPage).
+    return (webview as Electron.WebviewTag).getWebContentsId();
+  } catch {
+    return null;
+  }
+}
+
 export function markWebviewReady(webview: Element): void {
   readyWebviews.add(webview);
 }
 
-function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | null): FindAdapter & { dispose(): void } {
+function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | null): FindAdapter & { dispose(): void; ownEscape(open: boolean): void } {
   const page = createPageTextAdapter(findId, getRoot);
   const frame = createPageTextAdapter(findId, () => frameBody(getRoot()));
   const webviewOf = () => {
     const root = getRoot();
-    // Elements marked data-find-webview are Electron <webview> tags (AutopilotWebPage).
+    // Elements marked data-find-webview are Electron <webview> tags (WebPage).
     return root ? shown<Electron.WebviewTag>(root, FIND_WEBVIEW_ATTRIBUTE) : null;
   };
   const web = createBrowserFindAdapter({
@@ -74,9 +78,15 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
     findInputHasFocus: () => document.activeElement instanceof HTMLElement && document.activeElement.dataset.findInput === findId,
     focusFindInput: () => document.querySelector<HTMLInputElement>(`[data-find-input="${CSS.escape(findId)}"]`)?.focus(),
   });
-  const adapters = { page, frame, web } satisfies Record<SourceKind, FindAdapter>;
-
-  let active: SourceKind | null = null;
+  const source = (): FindAdapter | PdfFinder => {
+    const root = getRoot();
+    if (!root) return page;
+    if (shown(root, FIND_FRAME_ATTRIBUTE)) return frame;
+    if (shown(root, FIND_WEBVIEW_ATTRIBUTE)) return web;
+    const scroller = shown(root, 'data-find-pdf');
+    return (scroller && pdfFinders.get(scroller)) ?? page;
+  };
+  let active: FindAdapter | PdfFinder | null = null;
   let listening: Element | null = null;
   let watcher: MutationObserver | null = null;
   let switchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -84,6 +94,21 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
   const onFound = (event: Event) => {
     // SAFETY: only found-in-page events are listened for here.
     web.handleFoundInPage((event as FoundInPageEvent).result);
+  };
+  // Main hands Escape pressed in the page back to Pane only while it knows the bar searching it is
+  // open (useSurfaceFind, and each search for a page shown later): blank or cleared query alike.
+  let marked: number | null = null;
+  const onEscape = (event: Event) => {
+    if (event instanceof CustomEvent && marked !== null && event.detail?.webContentsId === marked) closeFind(findId);
+  };
+  const ownEscape = (open: boolean) => {
+    const id = open ? guestId(webviewOf()) : null;
+    if (id === marked) return;
+    if (marked !== null) void window.electronAPI?.invoke('browser-panel:set-find-active', marked, false);
+    marked = id;
+    if (marked !== null) void window.electronAPI?.invoke('browser-panel:set-find-active', marked, true);
+    if (marked !== null) window.addEventListener('browser-panel:find-escape', onEscape);
+    else window.removeEventListener('browser-panel:find-escape', onEscape);
   };
   const listenTo = (webview: Element | null) => {
     if (listening === webview) return;
@@ -106,7 +131,7 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
       if (switchTimer) clearTimeout(switchTimer);
       switchTimer = setTimeout(() => {
         switchTimer = null;
-        if (sourceOf(getRoot()) !== active) refreshFind(findId);
+        if (source() !== active) refreshFind(findId);
       }, SWITCH_DELAY_MS);
     });
     watcher.observe(root, { childList: true, subtree: true });
@@ -115,39 +140,38 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
   const clear = () => {
     stopWatching();
     listenTo(null);
-    for (const adapter of Object.values(adapters)) adapter.clear();
+    active?.clear();
     active = null;
   };
 
   return {
     mode(): FindMode {
-      const root = getRoot();
-      const kind = sourceOf(root);
-      if (kind === 'frame') return frameBody(root) ? 'text' : 'none';
-      if (kind === 'web') return 'text';
-      return page.mode();
+      const adapter = source();
+      if (adapter === frame && !frameBody(getRoot())) return 'none';
+      return adapter.mode();
     },
     search(query) {
       const root = getRoot();
-      const kind = sourceOf(root);
-      if (active && active !== kind) adapters[active].clear();
-      active = kind;
-      if (kind === 'web') listenTo(webviewOf());
-      else listenTo(null);
+      const adapter = source();
+      if (adapter !== active) active?.clear();
+      active = adapter;
+      listenTo(adapter === web ? webviewOf() : null);
+      ownEscape(true);
       if (root) watch(root);
-      return adapters[kind].search(query);
+      return adapter.search(query, findId);
     },
     step(direction) {
-      return adapters[active ?? sourceOf(getRoot())].step(direction);
+      return (active ?? source()).step(direction);
     },
     clear,
     selectedText() {
-      return adapters[sourceOf(getRoot())].selectedText?.() ?? '';
+      return source().selectedText?.() ?? '';
     },
     restoreFocus() {
       getRoot()?.focus({ preventScroll: true });
     },
-    dispose: clear,
+    ownEscape,
+    dispose: () => { clear(); ownEscape(false); },
   };
 }
 
@@ -161,7 +185,7 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
  */
 export function useSurfaceFind(findId: string, rootRef: RefObject<HTMLElement | null>, enabled = true, searchRef: RefObject<HTMLElement | null> = rootRef): void {
   const [adapter] = useState(() => createSurfaceFindAdapter(findId, () => searchRef.current));
-  useEffect(() => () => adapter.dispose(), [adapter]);
+  useEffect(() => enabled ? adapter.dispose : undefined, [adapter, enabled]);
   usePanelFind(findId, rootRef, enabled ? adapter : null);
 
   const open = useFindBarOpen(findId);
@@ -170,6 +194,11 @@ export function useSurfaceFind(findId: string, rootRef: RefObject<HTMLElement | 
     if (!enabled || !open || !root) return;
     return watchFindMode(findId, root);
   }, [enabled, open, findId, searchRef]);
+  useEffect(() => {
+    if (!enabled || !open) return;
+    adapter.ownEscape(true);
+    return () => adapter.ownEscape(false);
+  }, [enabled, open, adapter]);
 }
 
 /** A theme token as a colour the frame can use (it can't resolve Pane's variables). */
@@ -188,7 +217,7 @@ function tokenColor(name: string, fallback: string): string {
  * Pane's keys (⌘F, ⌘G and the rest) pressed inside it on to Pane. The frame
  * runs no scripts of its own; Pane reads it as the same origin.
  */
-export function prepareFindFrame(frame: HTMLIFrameElement): void {
+export function prepareFindFrame(frame: HTMLIFrameElement, closeOpenBar: () => boolean): void {
   let doc: Document | null = null;
   try {
     doc = frame.contentDocument;
@@ -204,6 +233,11 @@ export function prepareFindFrame(frame: HTMLIFrameElement): void {
   style.textContent = `::highlight(pane-find-match){background-color:color-mix(in srgb, ${warning} 35%, transparent)}`
     + `::highlight(pane-find-current){background-color:${warning};color:${onWarning}}`;
   (doc.head ?? doc.documentElement).appendChild(style);
+  // Esc in the page closes an open bar first (before an expanded page collapses, F-4 in T-161).
+  doc.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.isComposing) return;
+    if (closeOpenBar()) event.preventDefault();
+  }, true);
   doc.addEventListener('keydown', (event) => {
     if (!event.metaKey && !event.ctrlKey) return;
     const forwarded = new KeyboardEvent('keydown', {

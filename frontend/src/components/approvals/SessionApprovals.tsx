@@ -26,9 +26,10 @@ export function SessionApprovalsButton({ sessionId }: { sessionId: string }) {
       data-testid="session-approvals-button"
     >
       <Inbox className="h-3.5 w-3.5" aria-hidden="true" />
-      Approvals
+      {/* A narrow window's title bar has room for the count alone. */}
+      <span className="max-sm:sr-only">Approvals</span>
       <span className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-status-warning px-[5px] text-[11px] font-semibold tabular-nums text-text-on-status-warning">{waiting.length}</span>
-      {ready > 0 && <span className="rounded-full bg-status-info/15 px-2 py-px text-[11.5px] font-medium text-status-info-on-tint" data-testid="session-approvals-ready">{ready} ready</span>}
+      {ready > 0 && <span className="rounded-full bg-status-info/15 px-2 py-px text-[11.5px] font-medium text-status-info-on-tint max-sm:sr-only" data-testid="session-approvals-ready">{ready} ready</span>}
     </button>
   );
 }

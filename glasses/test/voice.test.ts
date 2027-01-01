@@ -108,7 +108,7 @@ describe('voice', () => {
     expect(calls).toEqual(['finalize:run the deployment']);
   });
 
-  it('sends the words as heard when the computer cannot clean them up, or takes longer than 90 s', async () => {
+  it('sends the words as heard when the computer cannot clean them up, or takes longer than 10 s', async () => {
     const sockets: FakeSocket[] = [];
     const failing = { ...voiceHost(sockets, []), finalizeStreaming: async () => { throw new Error('Delivery unknown'); } };
     const first = await streamingDictation(failing, () => {});
@@ -123,7 +123,7 @@ describe('voice', () => {
       sockets[1]?.onmessage?.(message(JSON.stringify({ type: 'Results', is_final: true, channel: { alternatives: [{ transcript: 'loosen retry' }] } })));
       sockets[1]?.onclose?.();
       const finished = second.finish();
-      await vi.advanceTimersByTimeAsync(90_000);
+      await vi.advanceTimersByTimeAsync(10_000);
       expect(await finished).toBe('loosen retry');
     } finally {
       vi.useRealTimers();

@@ -44,4 +44,9 @@ test('a send that could not be confirmed says so and offers to check or retry', 
   // Checking again keeps the warning on screen while the check runs.
   await page.getByRole('button', { name: 'Check delivery' }).click();
   await expect(warning(page)).toBeVisible();
+  // A retry sends the same message under the same id, so the host can tell it is not a second one.
+  await page.getByRole('button', { name: 'Retry same message' }).click();
+  await expect.poll(() => page.evaluate(() => window.qaSent.length)).toBe(2);
+  const [first, second] = await page.evaluate(() => window.qaSent);
+  expect(second).toEqual(first);
 });

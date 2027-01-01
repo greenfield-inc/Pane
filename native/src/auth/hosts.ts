@@ -27,18 +27,27 @@ export function addHost(hosts: SavedHosts, profile: RemotePaneConnectionProfile)
   assertSavableHost(profile);
   const full = isReadOnlyProfile(profile) ? hosts.profiles.find(p => (p.baseUrl === profile.baseUrl || p.id === profile.id) && !isReadOnlyProfile(p)) : undefined;
   if (full) return { profiles: hosts.profiles, activeId: full.id };
+  // A verified connection code can replace a legacy pairing whose ID also keys local drafts and tabs.
+  if (!profile.relay && !profile.tailnetMachine) {
+    const saved = hosts.profiles.find(p => !p.relay && !p.tailnetMachine && p.baseUrl === profile.baseUrl);
+    if (saved) profile = { ...profile, id: saved.id };
+  }
   const others = hosts.profiles.filter(p => p.baseUrl !== profile.baseUrl && p.id !== profile.id);
   return { profiles: [...others, profile], activeId: profile.id };
 }
 
 /**
  * Saves the computers a relay pairing or "Your computers" brought along, adding only ones the
- * phone has not saved. `paired`, the scanned computer, replaces its old entry and becomes active.
+ * phone has not saved. An opt-out also covers saved computers in the preview, even when the
+ * exchange omits their grants. Only the scanned computer replaces its credentials.
  */
-export function addHosts(hosts: SavedHosts, added: readonly RemotePaneConnectionProfile[], paired?: RemotePaneConnectionProfile): SavedHosts {
+export function addHosts(hosts: SavedHosts, added: readonly RemotePaneConnectionProfile[], paired?: RemotePaneConnectionProfile, previewIds: readonly string[] = []): SavedHosts {
   added.forEach(assertSavableHost);
   const base = paired ? addHost(hosts, paired) : hosts;
-  return { profiles: withNewProfiles(base.profiles, added), activeId: base.activeId };
+  const excluded = paired?.isPersonal === false ? new Set(previewIds) : null;
+  const saved = excluded ? base.profiles.map(profile => profile.relay && excluded.has(profile.relay.computerId)
+    ? { ...profile, isPersonal: false } : profile) : base.profiles;
+  return { profiles: withNewProfiles(saved, added), activeId: base.activeId };
 }
 
 export function removeHost(hosts: SavedHosts, id: string): SavedHosts {

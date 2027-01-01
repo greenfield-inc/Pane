@@ -37,6 +37,8 @@ export function nextHistoryAction(
     return 'back';
   }
   if (top.view === current.view) return null;
+  // The page with nothing open is no place for Back to return to from a Pane or Session.
+  if (top.view === null && /^(pane|session):/.test(current.view ?? '')) return 'replace';
   return pendingView === current.view ? 'push' : 'replace';
 }
 

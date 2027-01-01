@@ -92,11 +92,9 @@ describe('NotifyQueue secret cards', () => {
       .toThrow(expect.objectContaining({ code: 'SECRET_OWNER_REQUIRED' }));
     expect(() => queue.runRemote({ type: 'answer', id, answer: { approved: false } }, 'build-mac', 'teammate@example.com'))
       .toThrow(expect.objectContaining({ code: 'SECRET_OWNER_REQUIRED' }));
-    // Nor can a teammate close it, or act as Autopilot on it.
+    // Nor can a teammate close it.
     expect(() => queue.runRemote({ type: 'close', id }, 'build-mac', 'teammate@example.com'))
       .toThrow(expect.objectContaining({ code: 'SECRET_OWNER_REQUIRED' }));
-    expect(() => queue.runRemote({ type: 'agent-close', id, reason: 'not needed' }, 'build-mac', 'teammate@example.com'))
-      .toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_NOT_AUTOPILOT' }));
     expect(secrets.saved.size).toBe(0);
     expect(queue.snapshot().items.find(candidate => candidate.id === id)?.state).toBe('waiting');
 
@@ -225,12 +223,11 @@ describe('NotifyQueue lease cards', () => {
     expect(call.result).toEqual({ status: 'leased', project: 'stripe', names: ['STRIPE_KEY', 'DATABASE_URL'], leaseId: 'lease-1', expiresAt: '2026-11-19T12:00:00.000Z', machines: ['studio', 'devbox'] });
   });
 
-  it('keeps Autopilot and teammates from answering it, and lets the person decline', async () => {
+  it('keeps teammates from answering it, and lets the person decline', async () => {
     const queue = leaseQueue();
     const call = ask(queue, leaseAsk);
     const [id] = queue.snapshot().queue;
 
-    expect(() => queue.agentAct({ type: 'agent-answer', id, answer: { approved: true }, because: 'looks fine' })).toThrow(expect.objectContaining({ code: 'AUTOPILOT_CANNOT_ANSWER' }));
     expect(() => queue.runRemote({ type: 'answer', id, answer: { approved: false } }, 'build-mac', 'teammate@example.com')).toThrow(expect.objectContaining({ code: 'SECRET_OWNER_REQUIRED' }));
 
     await queue.run({ type: 'answer', id, answer: { approved: false } });

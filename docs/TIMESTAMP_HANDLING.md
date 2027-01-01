@@ -77,7 +77,7 @@ const now = new Date();
 db.addPromptMarker(sessionId, promptText, outputIndex);
 
 // When prompt completes
-db.updatePromptMarkerCompletion(sessionId);
+db.updatePromptMarkerCompletion(sessionId, new Date().toISOString());
 ```
 
 ### Calculating duration

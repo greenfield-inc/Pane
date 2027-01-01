@@ -65,11 +65,16 @@ export interface NotifyChoice {
    */
   short?: string;
   /**
-   * Picking it asks for the person's words ("Change something"): the card opens a text box in the
-   * choice, and nothing goes until there are words. They come back as the reply's text beside the
-   * pick. Alerts and the Watch leave its button out. Older machines and phones ignore it.
+   * Deprecated, still accepted: picking it moves to the reply box and holds Send until the box has
+   * words, which come back as the reply's text beside the pick. Alerts and the Watch leave its
+   * button out. Agents now say in `detail` that a choice needs words instead.
    */
   needsText?: boolean;
+  /**
+   * A picture of this choice: an image file on the asking machine, shown with it and opened full screen.
+   * Older machines and phones ignore it.
+   */
+  image?: string;
   /**
    * `--update` only: the label this choice had in the version before, when it was reworded. A
    * choice whose label is unchanged but whose detail changed is reworded too; Pane marks both.
@@ -103,7 +108,19 @@ export interface NotifyAction {
  * A related link on a card (Approvals): a file on the asking machine, or an http(s) URL. A file
  * opens as a tab of the item's Pane; a URL opens as a browser tab there. Older agents send none.
  */
-export type NotifyLink = { label: string; path: string } | { label: string; url: string } | { label: string; approval: string } | NotifyTabLink;
+export type NotifyLink = ({ label: string; path: string; machine?: string } & NotifyLinkAdded) | ({ label: string; url: string } & NotifyLinkAdded) | { label: string; approval: string } | NotifyTabLink;
+
+/**
+ * Who added a link and when, saved by Pane when that isn't the asker: an orchestrator that relayed the card, say.
+ * `addedAt` alone is the asker's own link on a card Autopilot rewrote, which has a later date of its own.
+ * A path's `machine` is the one that holds the file, saved when that isn't the one that holds the card (a worker on
+ * another machine linked it): the same path on the card's machine is another file. Absent on older cards.
+ */
+interface NotifyLinkAdded {
+  addedBy?: string;
+  /** Epoch ms. */
+  addedAt?: number;
+}
 
 /**
  * A link to a tab of a Pane on the asking machine (#1975): the browser tab the person signs in on,
@@ -157,6 +174,11 @@ export interface NotifyTodoLink {
    * the to-do's page. Absent or 0: every attachment is a reference.
    */
   moreAttachments?: number;
+}
+
+/** A card To-dos raised itself (a review, a stuck card, a requester question, a reminder), not a worker's linked question. */
+export function isTodosOwnCard(item: { todo?: NotifyTodoLink }): boolean {
+  return item.todo?.kind !== undefined;
 }
 
 /** Up to this many links per card; a label takes up to NOTIFY_LINK_LABEL_MAX characters. */
@@ -243,6 +265,8 @@ export interface NotifyQuestion {
    * Waiting on you while it waits.
    */
   todo?: NotifyTodoLink;
+  /** `--hard-to-undo`: a pick sent with words is not acted on until the agent has answered them. */
+  hardToUndo?: boolean;
 }
 
 /** A prompt an agent shows in its terminal, asked here too; the first answer from either place wins. */
@@ -259,15 +283,14 @@ export interface NotifyRequest extends Partial<NotifyQuestion> {
   /** Keep waiting on a question an earlier call returned `waiting` for. */
   resume?: string;
   /**
-   * `runpane notify --took <id|Q-n> answer|question`: the reader of the person's reply says how it
-   * took it. A delivered reply is already the answer, so `answer` changes nothing; `question`
-   * reopens the approval and shows "Getting more context…".
+   * `runpane notify --took <id|Q-n> answer|question`: deprecated (D-653), accepted and changes
+   * nothing. A delivered reply is already the answer, and `--update` reopens it for a question.
    */
   took?: string;
   tookAs?: 'answer' | 'question';
   /** `runpane notify --close <id|Q-n>`: the asker withdraws a card it asked that still waits. */
   close?: string;
-  /** --took question: what the reader is doing, shown on the approval. Default "Getting more context…". */
+  /** --took: deprecated, accepted and ignored. */
   status?: string;
   /**
    * `runpane notify --update <id|Q-n> --asked … --what-changed …`: saves a new version of the
@@ -280,8 +303,6 @@ export interface NotifyRequest extends Partial<NotifyQuestion> {
   whatChanged?: string;
   /** A Session orchestrator improves this waiting item (a worker's question) instead of posting a second card. */
   relays?: string;
-  /** Autopilot's own item: the Session it is about (an id or name). Absent: it links to Autopilot's chat. */
-  aboutSession?: string;
   /** Return `waiting` after this long, for clients whose tool calls time out (Cursor's CLI). */
   returnAfterMs?: number;
   /** To-dos (D-408): `--todo T-n`, as typed; Pane resolves it to `todo` on the question. */
@@ -316,16 +337,20 @@ export interface NotifyCheckResult {
 }
 
 export type NotifyResultBody =
-  /** `answers`: one pick per question, when the approval asks several (`answer` joins them with " · "). */
+  /**
+   * `answers`: one per question, in order, when the approval asks several: the pick, the person's own
+   * words, `<pick> — "<words>"`, or "Not answered" for one the person sent their answer without.
+   * `answer` joins them with " · ", with words of their own in quotes.
+   */
   | { answer: string; note?: string; answers?: string[] }
   /**
    * The person typed a reply, and Pane recorded it as the answer. The call ends; when the reply
-   * asks a question instead, run `runpane notify --took <replyId> question` (see `next`), which
-   * reopens the approval. `replyId` is given only to this call, so it lets its agent continue with
-   * --took and --update even from outside a Pane tab (D-294).
+   * asks a question instead, run `runpane notify --update <replyId>` (see `next`), which reopens
+   * the approval. `replyId` is given only to this call, so it lets its agent continue with --update
+   * even from outside a Pane tab (D-294).
    */
   | { reply: string; picks?: string[]; id: string; replyId: string; next: string }
-  /** --took: how the reply was recorded. */
+  /** --took (deprecated): the word it was given back; nothing changed. */
   | { took: 'answer' | 'question'; id: string; next?: string }
   /** --close: the asker withdrew its own card; nothing was sent. */
   | { closed: true; id: string }
@@ -343,7 +368,6 @@ export type NotifyPosition = 'bottom-center' | 'top-right' | 'bottom-right';
 
 export interface NotifySettings {
   enabled: boolean;
-  showOutsidePane: boolean;
   position: NotifyPosition;
   /** An Electron accelerator, such as `Control+Shift+Space`. */
   shortcut: string;
@@ -363,7 +387,6 @@ export interface NotifyCardsOn {
 
 export const DEFAULT_NOTIFY_SETTINGS: NotifySettings = {
   enabled: true,
-  showOutsidePane: false,
   position: 'bottom-center',
   shortcut: 'Control+Shift+Space',
   updatesHideAfterSeconds: 6,
@@ -439,6 +462,8 @@ export interface NotifyCorrection {
   at: number;
 }
 export interface NotifySource {
+  /** The saved machine of a remote worker when it asked, retained across detach and restart. */
+  remoteMember?: { machineId: string; sessionId: string };
   /** The Pane the call came from, when it was linked to one. */
   paneId?: string;
   panelId?: string;
@@ -528,6 +553,8 @@ export interface NotifyItem extends NotifyQuestion {
   delivered?: NotifyDelivered;
   /** The answer can never be typed into the asking tab: why, and since when. Its owner stops trying. */
   undelivered?: { reason: string; at: number };
+  /** Its worker moved on, or its orchestrator dealt with it, before its answer reached the tab: a line about it names it in full. */
+  askedEarlier?: boolean;
   /** The orchestrator recorded the answer as this D-n. */
   decision?: string;
   /** The person's Overrides, oldest first. */
@@ -550,11 +577,59 @@ export interface NotifyItem extends NotifyQuestion {
   readyAgain?: number;
   /** The orchestrator tab that relayed this worker's question: it reads a reply when the worker can't. */
   relayedBy?: { panelId: string; name: string };
+  /**
+   * The person's comments and submissions, and the agent's answers in words alone, oldest first. An
+   * answer that changes the card is a version instead, which takes the words it answers with it.
+   */
+  talk?: NotifyTalkEntry[];
+  /** Done because the agent's turn ended after it read the pick and words, without saying so. */
+  unconfirmed?: true;
+  /** Snapshot only: this machine takes comments on this card. Absent from an older machine. */
+  takesComments?: true;
+  /** Snapshot only: what the agent is doing about the person's latest unanswered words. */
+  talkStatus?: NotifyTalkStatus;
+}
+
+/** One thing said on a card: the person's words, or (with `by`) the agent's answer in words alone. */
+export interface NotifyTalkEntry {
+  /** Each is delivered once, by id. */
+  id: string;
+  /** Empty for a submission that only sends picks after a comment. */
+  text: string;
+  /** Epoch ms. */
+  at: number;
+  /** The agent that said it; absent for the person. */
+  by?: string;
+  /** Sent with Submit: the card is with the agent. */
+  submitted?: true;
+  /** Submitted picks, one label per question, in order. */
+  picks?: string[];
+  /** The person's words: on their way, with the agent, or nobody can read them now. */
+  state?: 'sending' | 'delivered' | 'unread';
+  reader?: NotifyReplyReader;
+  deliveredAt?: number;
+  /** answered: the agent replied. silent, limit: its turn ended (at its usage limit) without a reply. */
+  ended?: 'answered' | 'silent' | 'limit';
+  /** The version that answered it, which shows these words itself (`NotifyRevision.replied`). */
+  version?: number;
+}
+
+/** What an agent's tab is doing, as far as Pane can see. */
+export type NotifyAgentState = 'working' | 'idle' | 'prompt' | 'stopped' | 'limit';
+
+/**
+ * sending: on its way. busy: the agent has other work first. received, working: it has the words.
+ * prompt: it waits on a question in its tab. stopped, limit: it can't get to them now.
+ */
+export interface NotifyTalkStatus {
+  kind: 'sending' | 'busy' | 'received' | 'working' | 'prompt' | 'stopped' | 'limit';
+  /** The agent's tab, when it is on this machine. */
+  panelId?: string;
 }
 
 /**
  * The person's typed reply on an approval (P1 of the approval card): it becomes the answer once
- * the asker's agent (or the next reader) gets it, and the reader reopens it with `--took question`.
+ * the asker's agent (or the next reader) gets it, and the reader reopens it with `--update`.
  */
 export interface NotifyReply {
   /** Each reply is delivered once, by id. */
@@ -565,8 +640,8 @@ export interface NotifyReply {
   /** Epoch ms. */
   at: number;
   /**
-   * reading: on its way to its reader (or waiting for a busy one). answer / question: how it was
-   * taken; delivery takes it as the answer. unread: no agent can read replies right now. sent: a built-in question's
+   * reading: on its way to its reader (or waiting for a busy one). answer: delivered, so taken as
+   * the answer. question: set only by Pane before D-653. unread: no agent can read replies right now. sent: a built-in question's
    * answer, typed into the chat tab's paused turn.
    */
   state: 'reading' | 'answer' | 'question' | 'unread' | 'sent';
@@ -574,9 +649,9 @@ export interface NotifyReply {
   reader?: NotifyReplyReader;
   /** Epoch ms when its line was typed into the reader's tab or returned to its call. */
   deliveredAt?: number;
-  /** --took question: what the reader is doing ("Getting more context…"). */
+  /** Before D-653, --took question: what the reader was doing ("Getting more context…"). */
   status?: string;
-  /** The person's fix of how it was taken, if they made one. */
+  /** Before D-653, the person's fix of how it was taken. */
   fixed?: 'answer' | 'question';
 }
 
@@ -605,8 +680,10 @@ export interface NotifyVersion {
 
 /** Why a version exists: the person's question, and what the asker changed for it. */
 export interface NotifyRevision {
-  /** The person's question, as they typed it. */
+  /** The person's question, as the asker put it (`--asked`): not always their words. */
   asked: string;
+  /** What the person typed, as they typed it. Absent when they typed nothing, and on older cards. */
+  replied?: string;
   /** The asker's own lines, one per change. */
   whatChanged: string[];
   /** Who changed it: the reader's name. */
@@ -637,7 +714,7 @@ export interface NotifySnapshot {
   hidden: string[];
   strip: NotifyStripView | null;
   /** Where the strip shows right now. `pane`: inside Pane's main window. */
-  stripSurface: 'window' | 'pane' | null;
+  stripSurface: 'pane' | null;
   /** Epoch ms; strips and sound are off until then. */
   pausedUntil: number | null;
   /** False when another app holds the answer-all shortcut. */
@@ -697,16 +774,7 @@ export type NotifyRemoteCommand =
   /** The person corrects an answer already sent. */
   | { type: 'override'; id: string; answer: NotifyAnswer }
   /** The person fixes how a reply was taken. A machine too old for it refuses it. */
-  | NotifyFixCommand
-  /** Autopilot on any machine acts on this machine's item, recorded as "by Autopilot" here. */
-  | NotifyAgentAction;
-
-/** What Autopilot does to an item, applied by the machine that holds it (D-165). */
-export type NotifyAgentAction =
-  | { type: 'agent-answer'; id: string; answer: NotifyAnswer; because: string; machine?: string }
-  | { type: 'agent-close'; id: string; reason: string; machine?: string }
-  /** `newId` names the rewrite, so the machine asking knows it without a reply. */
-  | { type: 'agent-rewrite'; id: string; question: NotifyQuestion; reason?: string; machine?: string; newId?: string };
+  | NotifyFixCommand;
 
 export interface NotifyRemoteOpenLink {
   type: 'open-link';
@@ -740,20 +808,51 @@ export type NotifyAnswer =
    * anything typed. Picks alone are an answer; typed text is a reply its reader takes either way.
    */
   | { picks: string[]; text?: string }
+  /**
+   * Deprecated (D-653): typed words for each question, from a phone before one reply box per card.
+   * The machine turns it into one reply that names each question. Only in an answer command that
+   * names its `version`. Accepted for one release; nothing sends it now.
+   */
+  | { answers: NotifyQuestionAnswer[] }
   | { choice: string; note?: string }
   | { approved: boolean; note?: string; lease?: NotifyLeaseGranted }
   | { text: string };
 
+/** The answer to one question: at least one of the two. */
+export interface NotifyQuestionAnswer {
+  pick?: string;
+  words?: string;
+}
+
 /**
  * The person's answer to a waiting item. `version` is the item's version on the screen that sent
  * it: the machine holding the item refuses the answer when the asker has updated the item since
- * (`NOTIFY_CHANGED_CODE`). A sender from before versions were sent leaves it out, and is not checked.
+ * (`NOTIFY_CHANGED_CODE`). Older senders may omit the version on the original card.
+ * Per-question `{ answers }` always require it.
  */
 export interface NotifyAnswerCommand {
   type: 'answer';
   id: string;
   answer: NotifyAnswer;
   version?: number;
+  /** Set by the Pane window that sends an answer on to another computer; absent from a phone's or an agent's. */
+  inWindow?: boolean;
+}
+
+/**
+ * The person's words on a card that `takesComments`. A comment leaves the card with them. With `submit`
+ * the picks go too, and the card waits on the agent: they come without words only over a comment still
+ * open, and are refused as changed once none is. Picks that are the answer go as `NotifyAnswerCommand`.
+ */
+export interface NotifyCommentCommand {
+  type: 'comment';
+  id: string;
+  text: string;
+  /** One label per question, '' for none. */
+  picks?: string[];
+  submit?: true;
+  /** The version on the screen that sent it; a submission for an earlier one is refused. */
+  version: number;
 }
 
 /** The error code of an answer refused because it was given to an earlier version of its item. */
@@ -798,7 +897,7 @@ export type NotifyCommand =
   /** The one-click fix of how a reply was taken: it was a question, or it was the answer. */
   | NotifyFixCommand;
 
-/** "It was a question" on a reply taken as the answer, or "It was my answer" on one taken as a question. */
+/** "It was a question" / "It was my answer" from a screen before D-653: accepted and ignored. */
 export interface NotifyFixCommand {
   type: 'fix-reply';
   id: string;
@@ -820,7 +919,7 @@ export function countsAsWaiting(item: NotifyItem): boolean {
  */
 export type NotifyNavigateTarget = 'inbox' | 'toggle-inbox' | 'settings' | { approval: string } | { askAgent: string } | { resources: string } | { link: string; paneId: string };
 
-/** The floating windows report their card's size so main can fit and place them. */
+/** The round reports its card's size so main can fit and place it. */
 export interface NotifyWindowSize {
   width: number;
   height: number;
@@ -829,9 +928,10 @@ export interface NotifyWindowSize {
 /**
  * `notify:summary-page <id> [{ theme }]`: an approval's Explainer as one HTML page, the same on the
  * Mac, from another machine and on the phone. `page` is the asker's own page; `template` is the
- * one Pane writes from the card and the worker's status file. Either renders with scripts and
- * network off: the html carries a Content-Security-Policy that allows neither, and every viewer
- * also turns scripts off. `missing` says why there is no page (the file was removed, say).
+ * one Pane writes from the card and the worker's status file. The html carries a
+ * Content-Security-Policy that allows no scripts and no network; the desktop replaces it with its
+ * walled-off page's (inline scripts, still no network; D-680), and the web app and phone keep
+ * scripts off. `missing` says why there is no page (the file was removed, say).
  */
 export type NotifySummaryPage =
   | { kind: 'page'; path: string; html: string }

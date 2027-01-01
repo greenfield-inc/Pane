@@ -7,7 +7,7 @@
  * theme's tokens and hand the pair back to the main process.
  *
  * The colours are read from the live cascade rather than a per-theme table, so
- * all 27 themes — and any future one — are covered by whatever
+ * all 28 themes — and any future one — are covered by whatever
  * `--color-bg-primary` and `--color-text-secondary` resolve to.
  */
 

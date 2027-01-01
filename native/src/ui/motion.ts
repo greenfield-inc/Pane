@@ -17,8 +17,6 @@ export const SPRING = {
  * on, each of these is a `crossfade` instead: nothing recedes, slides or docks.
  */
 export const GLASS_MOTION = {
-  /** Home over a Pane on a folded phone: in, out, how far the Pane recedes, and how much of it stays in view (dp). */
-  homeOver: { in: 300, out: 220, scale: 0.92, peek: 48 },
   /** A sheet: the screen behind steps back as it rises, and comes forward as it drops. */
   sheet: { in: 320, out: 240, scale: 0.94 },
   /** Fold unfolded, switching what is open beside Home: the new screen slides in this far (dp). */

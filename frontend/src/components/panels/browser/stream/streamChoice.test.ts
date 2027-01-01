@@ -90,6 +90,14 @@ describe('streamChoice', () => {
 });
 
 describe('View live', () => {
+  it('asks for a local page only from the page itself, never from a link to its tab, until Back to my copy', () => {
+    const linked = streamChoice(initialStreamChoice(false), { kind: 'live' });
+    expect(linked.local).toBeFalsy();
+    const asked = streamChoice(linked, { kind: 'live', local: true });
+    expect(asked).toMatchObject({ stream: true, live: true, local: true });
+    expect(streamChoice(streamChoice(asked, { kind: 'back' }), { kind: 'live' }).local).toBeFalsy();
+  });
+
   const formTab: BrowserPanelState = { currentUrl: 'https://letsencrypt.formstack.com/forms/isrg_sponsorship', agentUse: 'used' };
 
   it('is offered on a tab an agent used while it shows the own copy, and streams it until Back to my copy', () => {

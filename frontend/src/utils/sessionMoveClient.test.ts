@@ -32,7 +32,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('the move client', () => {
   it('calls this host with one object argument', async () => {
-    await expect(checkSessionMove({ kind: 'here' }, 's1', 'studio-b')).resolves.toEqual(preflight);
+    await expect(checkSessionMove({ kind: 'here' }, 's1', { name: 'studio-b' })).resolves.toEqual(preflight);
     await expect(sessionMoveStatus({ kind: 'here' }, 's1', true)).resolves.toBeNull();
     expect(invoked).toEqual([
       { channel: 'runpane:sessions:move-check', args: [{ sessionId: 's1', target: 'studio-b' }] },
@@ -41,14 +41,21 @@ describe('the move client', () => {
   });
 
   it('carries the call to a machine in All machines as a move-session command', async () => {
-    await expect(startSessionMove({ kind: 'machine', machineId: 'build' }, 's1', 'studio-b')).resolves.toEqual(progress);
+    await expect(startSessionMove({ kind: 'machine', machineId: 'build' }, 's1', { name: 'studio-b' })).resolves.toEqual(progress);
     expect(runs).toEqual([{ machineId: 'build', command: { type: 'move-session', channel: 'runpane:sessions:move', request: { sessionId: 's1', target: 'studio-b' } } }]);
   });
 
-  it('throws what a refusing machine said, and peers fall back to none', async () => {
+  it('names a linked computer by its id', async () => {
+    await startSessionMove({ kind: 'here' }, 's1', { name: 'Studio', computerId: 'studio' });
+    expect(invoked).toEqual([{ channel: 'runpane:sessions:move', args: [{ sessionId: 's1', target: 'Studio', computerId: 'studio' }] }]);
+  });
+
+  it('throws what a refusing machine said, and lists no computers for a host that names none', async () => {
     answer = () => ({ success: false, error: 'Session alpha is not on this machine' });
-    await expect(startSessionMove({ kind: 'machine', machineId: 'build' }, 's1', 'studio-b')).rejects.toThrow('Session alpha is not on this machine');
-    await expect(sessionMovePeers({ kind: 'here' })).resolves.toEqual([]);
+    await expect(startSessionMove({ kind: 'machine', machineId: 'build' }, 's1', { name: 'studio-b' })).rejects.toThrow('Session alpha is not on this machine');
+    await expect(sessionMovePeers({ kind: 'here' })).rejects.toThrow('Session alpha is not on this machine');
+    answer = () => ({ peers: ['loop-b'] });
+    await expect(sessionMovePeers({ kind: 'here' })).resolves.toEqual({ peers: ['loop-b'], computers: [] });
   });
 
   it('keeps why a frozen move waits, so the recovery screen can say it (QA r2: the reason line never showed)', async () => {
@@ -66,6 +73,6 @@ describe('the move client', () => {
 
   it('refuses an answer that is not a preflight', async () => {
     answer = () => ({ target: 'studio-b' });
-    await expect(checkSessionMove({ kind: 'here' }, 's1', 'studio-b')).rejects.toThrow(/ready/);
+    await expect(checkSessionMove({ kind: 'here' }, 's1', { name: 'studio-b' })).rejects.toThrow(/ready/);
   });
 });

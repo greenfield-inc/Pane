@@ -3,33 +3,30 @@ import { CHAT_FULL_ACCESS_CONTROL } from './types/chatTab';
 import { RISKY_AGENT_MODES } from './agents';
 
 /**
- * The agent's settings, sorted into the composer's one row: the permission mode
- * on the left, model and effort together on the right, and everything else in
- * the model menu. ACP names each setting's category; an adapter that leaves it
- * out is placed by the usual ids.
+ * The permission mode sits on the left, model and effort together on the right.
+ * ACP names each setting's category. An adapter that omits it is placed by id.
  */
 export interface ComposerControls {
   mode?: AgentChatConfigOption;
   model?: AgentChatConfigOption;
   effort?: AgentChatConfigOption;
-  /** Settings shown only inside the model menu, each under its own name. */
+  /** Other settings the agent offers, each under its own name. */
   more: AgentChatConfigOption[];
 }
 
 /** Where a setting goes: by its ACP category, or by these ids when the adapter sends no category. */
-interface RoleRule { role: 'mode' | 'model' | 'effort'; category: string; ids: readonly string[] }
+interface RoleRule { role: 'mode' | 'model' | 'effort'; ids: readonly string[] }
 
 const ROLES: readonly RoleRule[] = [
-  { role: 'mode', category: 'mode', ids: ['mode'] },
-  { role: 'model', category: 'model', ids: ['model'] },
-  { role: 'effort', category: 'thought_level', ids: ['effort', 'reasoning_effort', 'thought_level'] },
+  { role: 'mode', ids: ['mode'] },
+  { role: 'model', ids: ['model'] },
+  { role: 'effort', ids: ['effort', 'reasoning', 'reasoning_effort', 'thought_level'] },
 ];
 
 export function arrangeComposerControls(controls: readonly AgentChatConfigOption[]): ComposerControls {
   const arranged: ComposerControls = { more: [] };
   for (const control of controls) {
-    const match = ROLES.find(({ role, category, ids }) => !arranged[role]
-      && (control.category ? control.category === category : ids.includes(control.id)));
+    const match = ROLES.find(({ role, ids }) => !arranged[role] && ids.includes(control.category || control.id));
     if (match) arranged[match.role] = control;
     else arranged.more.push(control);
   }

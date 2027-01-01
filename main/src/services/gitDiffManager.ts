@@ -2,6 +2,7 @@ import type { Logger } from '../utils/logger';
 import type { AnalyticsManager } from './analyticsManager';
 import { CommandRunner } from '../utils/commandRunner';
 import type { ExecFileAsyncOptions, ExecFileResult } from '../utils/commandExecutor';
+import { createReadStream } from 'fs';
 import * as fs from 'fs/promises';
 import { isAbsolute } from 'path';
 import type {
@@ -65,6 +66,7 @@ export interface GitDiffDependencies {
   comparisonBase(): Promise<string>;
 }
 
+const diffEnv = { LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' };
 const DEFAULT_DIFF_MAX_BUFFER = 50 * 1024 * 1024;
 
 export class GitDiffManager {
@@ -79,7 +81,7 @@ export class GitDiffManager {
     runner: CommandRunner,
     deps: GitDiffDependencies,
   ): ScopeResolutionDependencies {
-    const env = { LC_ALL: 'C' };
+    const env = diffEnv;
     return {
       comparisonBase: deps.comparisonBase,
       revParse: async ref => {
@@ -117,7 +119,7 @@ export class GitDiffManager {
     const range = resolved.target.kind === 'working-tree'
       ? [baseHash]
       : [baseHash, resolved.target.hash ?? ''];
-    const env = { LC_ALL: 'C' };
+    const env = diffEnv;
     const [names, stats, untracked, unmerged] = await Promise.all([
       runner.execFile('git', ['diff', '-z', '-M', '--name-status', ...range, '--'], worktreePath, { env, silent: true }),
       runner.execFile('git', ['diff', '-z', '-M', '--numstat', ...range, '--'], worktreePath, { env, silent: true }),
@@ -171,7 +173,7 @@ export class GitDiffManager {
     const range = resolved.target.kind === 'working-tree'
       ? [baseHash]
       : [baseHash, resolved.target.hash ?? ''];
-    const options = { env: { LC_ALL: 'C', GIT_LITERAL_PATHSPECS: '1' }, silent: true, maxBuffer: this.maxDiffBuffer };
+    const options = { env: { ...diffEnv, GIT_LITERAL_PATHSPECS: '1' }, silent: true, maxBuffer: this.maxDiffBuffer };
     let validatedPreviousPath: string | undefined;
     let validatedNamesOutput: string | undefined;
     if (request.previousPath) {
@@ -280,15 +282,16 @@ export class GitDiffManager {
       // Get current commit hash
       const beforeHash = await this.getCurrentCommitHash(worktreePath, commandRunner);
 
+      const untrackedFiles = await this.getUntrackedFiles(worktreePath, commandRunner);
       // Get diff of working directory vs HEAD
-      const diff = await this.getGitDiffString(worktreePath, commandRunner);
+      const diff = await this.getGitDiffString(worktreePath, commandRunner, untrackedFiles);
       console.log(`Captured diff length: ${diff.length}`);
 
       // Get changed files
-      const changedFiles = await this.getChangedFiles(worktreePath, commandRunner);
+      const changedFiles = await this.getChangedFiles(worktreePath, commandRunner, untrackedFiles);
 
       // Get diff stats
-      const stats = await this.getDiffStats(worktreePath, commandRunner);
+      const stats = await this.getDiffStats(worktreePath, commandRunner, untrackedFiles);
 
       this.logger?.verbose(`Captured diff: ${stats.filesChanged} files, +${stats.additions} -${stats.deletions}`);
       console.log(`Diff stats:`, stats);
@@ -343,14 +346,13 @@ export class GitDiffManager {
     try {
       // Get commit log with stats for commits in HEAD not in the comparison branch.
       // Two-dot range: commits reachable from HEAD but not from comparisonBranch.
-      const logFormat = '%H|%s|%ai|%an';
-      const gitCommand = `git log --format="${logFormat}" --numstat -n ${limit} ${comparisonBranch}..HEAD --`;
+      const logArgs = ['log', '--format=%H|%s|%ai|%an', '--numstat', '-n', String(limit), '--end-of-options', `${comparisonBranch}..HEAD`, '--'];
 
       console.log(`[GitDiffManager] Getting commit history for worktree: ${worktreePath}`);
       console.log(`[GitDiffManager] Comparison branch: ${comparisonBranch}`);
-      console.log(`[GitDiffManager] Git command: ${gitCommand}`);
+      console.log(`[GitDiffManager] Git command: git ${logArgs.join(' ')}`);
 
-      const logOutput = (await commandRunner.execAsync(gitCommand, worktreePath)).stdout;
+      const logOutput = (await commandRunner.execFile('git', logArgs, worktreePath)).stdout;
       console.log(`[GitDiffManager] Git log output length: ${logOutput.length} characters`);
 
       const commits: GitCommit[] = [];
@@ -446,9 +448,9 @@ export class GitDiffManager {
       // Use %x00 (NUL) as field delimiter since commit messages can contain pipes
       // Use %x01 as record delimiter to separate commits (--shortstat adds extra lines)
       const logFormat = '%x01%h%x00%p%x00%s%x00%ai%x00%an%x00%ae';
-      const gitCommand = `git log --format="${logFormat}" --shortstat -n ${limit} ${comparisonBranch}..HEAD --`;
+      const logArgs = ['log', `--format=${logFormat}`, '--shortstat', '-n', String(limit), '--end-of-options', `${comparisonBranch}..HEAD`, '--'];
 
-      const logOutput = (await commandRunner.execAsync(gitCommand, worktreePath)).stdout;
+      const logOutput = (await commandRunner.execFile('git', logArgs, worktreePath)).stdout;
 
       if (!logOutput.trim()) {
         return [];
@@ -525,7 +527,7 @@ export class GitDiffManager {
    */
   async getCommitDiff(worktreePath: string, commitHash: string, commandRunner: CommandRunner): Promise<GitDiffResult> {
     try {
-      const diff = (await commandRunner.execAsync(`git show --format= ${commitHash}`, worktreePath)).stdout;
+      const diff = (await commandRunner.execFile('git', ['show', '--format=', '--end-of-options', commitHash], worktreePath)).stdout;
 
       const stats = await this.getCommitStats(worktreePath, commitHash, commandRunner);
       const changedFiles = await this.getCommitChangedFiles(worktreePath, commitHash, commandRunner);
@@ -552,7 +554,7 @@ export class GitDiffManager {
    */
   private async getCommitStats(worktreePath: string, commitHash: string, commandRunner: CommandRunner): Promise<GitDiffStats> {
     try {
-      const fullOutput = (await commandRunner.execAsync(`git show --stat --format= ${commitHash}`, worktreePath)).stdout;
+      const fullOutput = (await commandRunner.execFile('git', ['show', '--stat', '--format=', '--end-of-options', commitHash], worktreePath)).stdout;
       // Get the last line manually instead of using tail
       const lines = fullOutput.trim().split('\n');
       const statsOutput = lines[lines.length - 1];
@@ -567,7 +569,7 @@ export class GitDiffManager {
    */
   private async getCommitChangedFiles(worktreePath: string, commitHash: string, commandRunner: CommandRunner): Promise<string[]> {
     try {
-      const output = (await commandRunner.execAsync(`git show --name-only --format= ${commitHash}`, worktreePath)).stdout;
+      const output = (await commandRunner.execFile('git', ['show', '--name-only', '--format=', '--end-of-options', commitHash], worktreePath)).stdout;
       return output.trim().split('\n').filter(Boolean);
     } catch {
       return [];
@@ -599,7 +601,7 @@ export class GitDiffManager {
     return result;
   }
 
-  private async getGitDiffString(worktreePath: string, commandRunner: CommandRunner): Promise<string> {
+  private async getGitDiffString(worktreePath: string, commandRunner: CommandRunner, untrackedFiles: string[]): Promise<string> {
     try {
       // First check if we're in a valid git repository
       try {
@@ -619,7 +621,6 @@ export class GitDiffManager {
       console.log(`Git diff in ${worktreePath}: ${diff.length} characters`);
 
       // Get untracked files and create diff-like output for them
-      const untrackedFiles = await this.getUntrackedFiles(worktreePath, commandRunner);
       if (untrackedFiles.length > 0) {
         console.log(`Found ${untrackedFiles.length} untracked files`);
         const untrackedDiff = await this.createDiffForUntrackedFiles(worktreePath, untrackedFiles, commandRunner);
@@ -638,22 +639,19 @@ export class GitDiffManager {
 
   private async getGitCommitDiff(worktreePath: string, fromCommit: string, toCommit: string, commandRunner: CommandRunner): Promise<string> {
     try {
-      return (await commandRunner.execAsync(`git diff ${fromCommit}..${toCommit}`, worktreePath)).stdout;
+      return (await commandRunner.execFile('git', ['diff', '--end-of-options', `${fromCommit}..${toCommit}`], worktreePath)).stdout;
     } catch {
       this.logger?.warn(`Could not get git commit diff in ${worktreePath}`);
       return '';
     }
   }
 
-  private async getChangedFiles(worktreePath: string, commandRunner: CommandRunner): Promise<string[]> {
+  private async getChangedFiles(worktreePath: string, commandRunner: CommandRunner, untrackedFiles: string[]): Promise<string[]> {
     try {
       // Get tracked changed files
       const trackedOutput = (await commandRunner.execAsync('git diff --name-only HEAD', worktreePath)).stdout;
       const trackedFiles = trackedOutput.trim().split('\n').filter((f: string) => f.length > 0);
 
-      // Get untracked files
-      const untrackedFiles = await this.getUntrackedFiles(worktreePath, commandRunner);
-      
       // Combine both lists
       return [...trackedFiles, ...untrackedFiles];
     } catch {
@@ -664,7 +662,7 @@ export class GitDiffManager {
 
   private async getChangedFilesBetweenCommits(worktreePath: string, fromCommit: string, toCommit: string, commandRunner: CommandRunner): Promise<string[]> {
     try {
-      const output = (await commandRunner.execAsync(`git diff --name-only ${fromCommit}..${toCommit}`, worktreePath)).stdout;
+      const output = (await commandRunner.execFile('git', ['diff', '--name-only', '--end-of-options', `${fromCommit}..${toCommit}`], worktreePath)).stdout;
       return output.trim().split('\n').filter((f: string) => f.length > 0);
     } catch {
       this.logger?.warn(`Could not get changed files between commits in ${worktreePath}`);
@@ -672,14 +670,13 @@ export class GitDiffManager {
     }
   }
 
-  private async getDiffStats(worktreePath: string, commandRunner: CommandRunner): Promise<GitDiffStats> {
+  private async getDiffStats(worktreePath: string, commandRunner: CommandRunner, untrackedFiles: string[]): Promise<GitDiffStats> {
     try {
       const output = (await commandRunner.execAsync('git diff --stat HEAD', worktreePath)).stdout;
 
       const trackedStats = this.parseDiffStats(output);
 
       // Add stats for untracked files
-      const untrackedFiles = await this.getUntrackedFiles(worktreePath, commandRunner);
       if (untrackedFiles.length > 0) {
         let untrackedAdditions = 0;
         for (const file of untrackedFiles) {
@@ -691,8 +688,7 @@ export class GitDiffManager {
           try {
             const cleanFile = file.trim();
             const filePath = `${worktreePath}/${cleanFile}`;
-            const lines = (await commandRunner.execAsync(`wc -l < "${filePath}"`, worktreePath)).stdout;
-            untrackedAdditions += parseInt(lines.trim()) || 0;
+            untrackedAdditions += await this.countLines(filePath, worktreePath, commandRunner);
           } catch {
             // Skip files that can't be counted
           }
@@ -714,7 +710,7 @@ export class GitDiffManager {
 
   private async getCommitDiffStats(worktreePath: string, fromCommit: string, toCommit: string, commandRunner: CommandRunner): Promise<GitDiffStats> {
     try {
-      const output = (await commandRunner.execAsync(`git diff --stat ${fromCommit}..${toCommit}`, worktreePath)).stdout;
+      const output = (await commandRunner.execFile('git', ['diff', '--stat', '--end-of-options', `${fromCommit}..${toCommit}`], worktreePath)).stdout;
       
       return this.parseDiffStats(output);
     } catch {
@@ -744,7 +740,7 @@ export class GitDiffManager {
    */
   async hasChanges(worktreePath: string, commandRunner: CommandRunner): Promise<boolean> {
     try {
-      const output = (await commandRunner.execAsync('git status --porcelain', worktreePath)).stdout;
+      const output = (await commandRunner.execFile('git', ['status', '--porcelain'], worktreePath)).stdout;
       return output.trim().length > 0;
     } catch {
       this.logger?.warn(`Could not check git status in ${worktreePath}`);
@@ -772,6 +768,33 @@ export class GitDiffManager {
   }
 
   /**
+   * Whether Pane reads a new file itself. Git for Windows' `cat` and `wc` rewrite quotes and
+   * brackets in their arguments, so there `it's.txt` or `{a,b}.txt` would not be found.
+   */
+  private readsFilesItself(commandRunner: CommandRunner): boolean {
+    return process.platform === 'win32' && !commandRunner.wslContext;
+  }
+
+  private async countLines(filePath: string, worktreePath: string, commandRunner: CommandRunner): Promise<number> {
+    if (!this.readsFilesItself(commandRunner)) {
+      return parseInt((await commandRunner.execFile('wc', ['-l', filePath], worktreePath)).stdout.trim()) || 0;
+    }
+    let lines = 0;
+    for await (const chunk of createReadStream(filePath, 'latin1')) lines += String(chunk).split('\n').length - 1;
+    return lines;
+  }
+
+  /** The text of a new file, or an error past 1 MB. */
+  private async readNewFile(filePath: string, worktreePath: string, commandRunner: CommandRunner): Promise<string> {
+    const limit = 1024 * 1024;
+    if (!this.readsFilesItself(commandRunner)) {
+      return (await commandRunner.execFile('cat', [filePath], worktreePath, { maxBuffer: limit })).stdout;
+    }
+    if ((await fs.stat(filePath)).size > limit) throw new Error('larger than 1 MB');
+    return fs.readFile(filePath, 'utf8');
+  }
+
+  /**
    * Create diff-like output for untracked files
    */
   private async createDiffForUntrackedFiles(worktreePath: string, untrackedFiles: string[], commandRunner: CommandRunner): Promise<string> {
@@ -786,7 +809,7 @@ export class GitDiffManager {
       try {
         const cleanFile = file.trim();
         const filePath = `${worktreePath}/${cleanFile}`;
-        const fileContent = (await commandRunner.execAsync(`cat "${filePath}"`, worktreePath, { maxBuffer: 1024 * 1024 })).stdout;
+        const fileContent = await this.readNewFile(filePath, worktreePath, commandRunner);
         
         // Create a diff-like format for the new file
         diffOutput += `diff --git a/${cleanFile} b/${cleanFile}\n`;

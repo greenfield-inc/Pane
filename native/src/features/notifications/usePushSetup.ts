@@ -9,7 +9,7 @@ import { boundary, decodeOptionalBoundary } from '@shared/validation/boundaryDec
 import { isReadOnlyProfile } from '@/auth/access';
 import { useHostsStore } from '@/auth/hostsStore';
 import { secureStore } from '@/auth/secureStore';
-import { invokeChannel } from '@/daemon';
+import { invokeChannel, readChannel } from '@/daemon';
 import { createDaemonClient } from '@/daemon/createClient';
 import { isDemoProfile } from '@/features/demo/demoHost';
 
@@ -134,7 +134,11 @@ function isSaved(profileId: string): boolean {
 function pushHost(profile: RemotePaneConnectionProfile): PushHost {
   // Registration needs no workspace stream: each call is one request to that computer.
   const client = createDaemonClient(profile);
-  return gate.host(profile.id, (channel, args) => invokeChannel(client, channel, args), () => isSaved(profile.id));
+  return gate.host(
+    profile.id,
+    (channel, args) => (channel === 'mobile:push-status' ? readChannel(client, channel, args, 8_000) : invokeChannel(client, channel, args)),
+    () => isSaved(profile.id),
+  );
 }
 
 /**
@@ -174,10 +178,33 @@ export function PushRegistrationSync() {
  * `remove` forgets the profile. A registration already on its way lands before the revoke.
  */
 export function signOutPush(profile: RemotePaneConnectionProfile, remove: () => void): Promise<void> {
-  const revoke = async () => {
-    const installationId = await getInstallationId();
-    await invokeChannel(createDaemonClient(profile), 'mobile:push-revoke', [{ platform: devicePush.platform, installationId, hostProfileId: profile.id }]);
+  const bounded = async () => {
+    const controller = new AbortController();
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const revoke = async () => {
+      const installationId = await getInstallationId();
+      await createDaemonClient(profile).invoke(
+        'mobile:push-revoke',
+        [{ platform: devicePush.platform, installationId, hostProfileId: profile.id }],
+        { timeoutMs: 3_000, signal: controller.signal },
+      );
+    };
+    try {
+      await Promise.race([
+        revoke(),
+        new Promise<void>(resolve => {
+          timeout = setTimeout(() => {
+            controller.abort();
+            resolve();
+          }, 3_000);
+        }),
+      ]);
+    } catch {
+      // Best-effort revoke before removing the profile.
+    } finally {
+      if (timeout !== undefined) clearTimeout(timeout);
+      controller.abort();
+    }
   };
-  const bounded = () => Promise.race([revoke(), new Promise(resolve => setTimeout(resolve, 3_000))]).then(() => undefined, () => undefined);
   return gate.close(profile.id, bounded, remove);
 }

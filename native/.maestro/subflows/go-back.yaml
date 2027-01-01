@@ -1,0 +1,17 @@
+# Back one screen: the swipe on iOS (from anywhere on the screen), the system Back on Android.
+appId: com.dcouple.pane.mobile
+---
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - swipe:
+          start: 5%, 50%
+          end: 90%, 50%
+          duration: 400
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- waitForAnimationToEnd

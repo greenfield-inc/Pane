@@ -2,11 +2,16 @@ import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import { PanelStore } from '../types/panelStore';
 import { ToolPanel } from '../../../shared/types/panels';
-import { rollupSessionAgentState } from '../../../shared/utils/agentStatus';
+import { agentRollups, rollupSessionAgentState } from '../../../shared/utils/agentStatus';
 import { cancelPanelUploads } from '../hooks/useHostUploads';
 import { cancelChatCopies } from '../components/chatTab/chatAttachments';
 
 // FIX: Use immer for safe immutable updates
+/** The Pane is marked done, was opened or is gone: none of its agents still waits for it to settle. */
+function dropFinished(state: Pick<PanelStore, 'finishedWhileBusy'>, sessionId: string): void {
+  for (const [panelId, paneId] of Object.entries(state.finishedWhileBusy)) if (paneId === sessionId) delete state.finishedWhileBusy[panelId];
+}
+
 export const usePanelStore = create<PanelStore>()(
   immer((set, get) => ({
     panels: {},
@@ -16,8 +21,10 @@ export const usePanelStore = create<PanelStore>()(
     agentStatusSession: {},
     agentStatusReason: {},
     agentStatusSnapshotVersion: 0,
+    lastFinish: null,
     lastActivityAt: {},
     unviewedCompletedActivity: {},
+    finishedWhileBusy: {},
     layouts: {},
     focusedGroupIds: {},
     activationRequests: {},
@@ -82,6 +89,7 @@ export const usePanelStore = create<PanelStore>()(
         delete state.agentStatusSession[panelId];
         delete state.agentStatusReason[panelId];
         delete state.lastActivityAt[panelId];
+        delete state.finishedWhileBusy[panelId];
       });
     },
 
@@ -118,6 +126,8 @@ export const usePanelStore = create<PanelStore>()(
         state.agentStatus[panelId] = agentState;
         state.agentStatusSession[panelId] = sessionId;
         state.agentStatusReason[panelId] = reason;
+        // At work again: it hasn't finished.
+        if (agentState === 'working') delete state.finishedWhileBusy[panelId];
       });
     },
 
@@ -143,6 +153,7 @@ export const usePanelStore = create<PanelStore>()(
         delete state.agentStatusSession[panelId];
         delete state.agentStatusReason[panelId];
         delete state.lastActivityAt[panelId];
+        delete state.finishedWhileBusy[panelId];
       });
     },
 
@@ -165,18 +176,27 @@ export const usePanelStore = create<PanelStore>()(
           delete state.lastActivityAt[panelId];
         }
         delete state.unviewedCompletedActivity[sessionId];
+        dropFinished(state, sessionId);
+      });
+    },
+
+    noteFinished: (panelId, sessionId) => {
+      set((state) => {
+        state.finishedWhileBusy[panelId] = sessionId;
       });
     },
 
     markUnviewedCompletedActivity: (sessionId, completedAt) => {
       set((state) => {
         state.unviewedCompletedActivity[sessionId] = completedAt ?? new Date().toISOString();
+        dropFinished(state, sessionId);
       });
     },
 
     clearUnviewedCompletedActivity: (sessionId) => {
       set((state) => {
         delete state.unviewedCompletedActivity[sessionId];
+        dropFinished(state, sessionId);
       });
     },
 
@@ -233,3 +253,10 @@ export const usePanelStore = create<PanelStore>()(
     getFocusedGroupId: (sessionId) => get().focusedGroupIds[sessionId],
   }))
 );
+
+// Build once before row subscriptions run, including direct snapshot replacements on host switch.
+usePanelStore.subscribe((state, previous) => {
+  if (state.agentStatus !== previous.agentStatus || state.agentStatusSession !== previous.agentStatusSession) {
+    agentRollups(state.agentStatus, state.agentStatusSession);
+  }
+});

@@ -1,8 +1,15 @@
+import * as Clipboard from 'expo-clipboard';
 import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
+import { useState } from 'react';
+import { Dimensions, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useTheme } from '@/theme';
 import { Icon, ListRow, toastFailure } from '@/ui';
+
+import { describeWindow } from '../duo/duoLayout';
+import { useWideLayout } from '../layout/wideLayout';
 
 import { describeUpdateRow } from './updateRow';
 
@@ -28,6 +35,18 @@ export function AppUpdateRow() {
     failed: Boolean(checkError ?? downloadError),
   });
 
+  // A long press shows what this window reports and the layout it picks, and copies it.
+  const window = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const laidOut = useWideLayout(state => state.window);
+  const wide = useWideLayout(state => state.wide);
+  const [shown, setShown] = useState<string>();
+  const showWindow = () => {
+    const line = describeWindow(laidOut, Dimensions.get('screen'), window.scale, insets, wide);
+    setShown(line);
+    void Clipboard.setStringAsync(line).catch(() => undefined);
+  };
+
   const checkNow = async () => {
     // Failures land in checkError and downloadError, which the row shows.
     const check = await Updates.checkForUpdateAsync().catch(() => null);
@@ -52,8 +71,10 @@ export function AppUpdateRow() {
     <ListRow
       testID="settings-app-version"
       title={row.title}
-      subtitle={row.kind === 'version' ? row.subtitle : undefined}
+      subtitle={shown ?? (row.kind === 'version' ? row.subtitle : undefined)}
+      subtitleLines={0}
       onPress={updatesEnabled && row.kind === 'version' ? () => void checkNow() : undefined}
+      onLongPress={showWindow}
     />
   );
 }

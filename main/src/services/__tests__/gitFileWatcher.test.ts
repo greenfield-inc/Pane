@@ -2,6 +2,7 @@ import os from 'os';
 import { EventEmitter } from 'events';
 import type { spawn } from 'child_process';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { FSWatcher, watch as nodeWatch } from 'node:fs';
 import { GitFileWatcher } from '../gitFileWatcher';
 import type { CommandRunner } from '../../utils/commandRunner';
 import type { Logger } from '../../utils/logger';
@@ -13,6 +14,7 @@ interface GitFileWatcherInternals {
   transitionToPolling(sessionId: string, worktreePath: string, err: Error): Promise<void>;
   pollStatusSnapshot(sessionId: string): Promise<void>;
   handleWatcherFailure(sessionId: string, err: Error): void;
+  handleFileChange(sessionId: string, filename: string, eventType: string): void;
   watchedSessions: Map<string, { mode: string; watcherErrorLogged: boolean; lastStatusSnapshot?: string }>;
 }
 
@@ -71,6 +73,23 @@ describe('GitFileWatcher pure logic', () => {
     expect(internals.watchedSessions.size).toBe(0);
     expect(exec).not.toHaveBeenCalled();
     expect(logger.warns[0]).toContain('home directory');
+  });
+
+  it('names the files that changed, together, and says when it can\'t', async () => {
+    build();
+    internals.watchedSessions.set('pane', { mode: 'native', watcherErrorLogged: false });
+    const changes: Array<string[] | null> = [];
+    watcher.on('files-changed', (_sessionId: string, paths: string[] | null) => changes.push(paths));
+    internals.handleFileChange('pane', 'src\\a.ts', 'change');
+    internals.handleFileChange('pane', 'src\\a.ts', 'change');
+    internals.handleFileChange('pane', 'b.md', 'rename');
+    expect(changes).toEqual([]);
+    await vi.advanceTimersByTimeAsync(100);
+    internals.handleFileChange('pane', 'b.md', 'change');
+    internals.handleFileChange('pane', '', 'change');
+    internals.handleFileChange('pane', 'c.md', 'change');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(changes).toEqual([['src/a.ts', 'b.md'], null]);
   });
 
   describe('isIgnoredEventPath', () => {
@@ -145,6 +164,79 @@ describe('GitFileWatcher pure logic', () => {
       await internals.getGitignoredDirs('/repo');
       expect(exec).toHaveBeenCalledTimes(2);
     });
+  });
+
+  describe('native recursive watcher', () => {
+    const originalPlatform = process.platform;
+    afterEach(() => {
+      Object.defineProperty(process, 'platform', { value: originalPlatform });
+    });
+
+    /** Starts the native watcher on a made-up folder and returns what the OS would call with each changed path. */
+    async function startNative(): Promise<{ change: (filename: string | null) => void; scans: ReturnType<typeof vi.spyOn> }> {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      let change = (_filename: string | null): void => { throw new Error('Watcher not started'); };
+      const watchFolder = (_path: string, _options: { recursive?: boolean }, listener: (event: 'change', filename: string | null) => void): FSWatcher => {
+        change = filename => listener('change', filename);
+        return partialMock<FSWatcher>(Object.assign(new EventEmitter(), { close: vi.fn() }));
+      };
+      watcher = new GitFileWatcher(logger, makeCommandRunner((command) => {
+        if (command.startsWith('git rev-parse')) throw new Error('no metadata watcher in this test');
+        return command.startsWith('git ls-files') ? 'dist/\n' : '';
+      }), undefined, undefined, partialMock<typeof nodeWatch>(watchFolder));
+      internals = watcherInternals(watcher);
+      await watcher.startWatching('pane', '/repo');
+      const scans = vi.spyOn(internals, 'getGitignoredDirs');
+      return { change: filename => change(filename), scans };
+    }
+
+    it('drops changes in ignored folders before looking at .gitignore', async () => {
+      const { change, scans } = await startNative();
+      const refresh = vi.fn();
+      watcher.on('needs-refresh', refresh);
+
+      change('node_modules\\pkg\\index.js');
+      change('apps/web/node_modules/x');
+      change('.git\\index.lock');
+      change('node_modules');
+      await vi.advanceTimersByTimeAsync(2_000);
+
+      expect(scans).not.toHaveBeenCalled();
+      expect(refresh).not.toHaveBeenCalled();
+    });
+
+    it('still checks .gitignore for other folders, and refreshes on tracked and unnamed changes', async () => {
+      const { change, scans } = await startNative();
+      const refresh = vi.fn();
+      watcher.on('needs-refresh', refresh);
+
+      // An ignored folder can stop being ignored, so its events keep that list fresh.
+      change('dist\\main.js');
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(scans).toHaveBeenCalledTimes(1);
+      expect(refresh).not.toHaveBeenCalled();
+
+      change('src\\node_modules_notes.md');
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(refresh).toHaveBeenCalledTimes(1);
+
+      change(null);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(refresh).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it.each([null, { enabled: true, distribution: 'Ubuntu', linuxPath: '/repo' }])('polls git status without the optional index lock (WSL: %j)', async (wslContext) => {
+    const execAsync = vi.fn<CommandRunner['execAsync']>().mockResolvedValue({ stdout: '', stderr: '' });
+    watcher = new GitFileWatcher(logger, partialMock<CommandRunner>({ execAsync, wslContext }));
+    internals = watcherInternals(watcher);
+    internals.watchedSessions.set('pane', { mode: 'polling', watcherErrorLogged: false });
+
+    await internals.pollStatusSnapshot('pane');
+
+    expect(execAsync).toHaveBeenCalledTimes(1);
+    expect(execAsync.mock.calls[0][0]).toMatch(/^git status /);
+    expect(execAsync.mock.calls[0][2]?.env).toEqual({ GIT_OPTIONAL_LOCKS: '0' });
   });
 
   describe('transitionToPolling / handleWatcherFailure', () => {
@@ -290,6 +382,18 @@ describe('GitFileWatcher pure logic', () => {
       expect(emits).toEqual(['s1']);
     });
 
+    it('asks for fresh status when a change leaves the worktree clean', async () => {
+      buildWsl();
+      const emits: string[] = [];
+      watcher.on('needs-refresh', (sid: string) => emits.push(sid));
+      await watcher.startWatching('s1', '/home/me/repo');
+
+      child.stdout.emit('data', '__PANE_WSL_POLL__\n');
+      await vi.advanceTimersByTimeAsync(1_500);
+
+      expect(emits).toEqual(['s1']);
+    });
+
     it('reports a fetch from the git dir, as the in-distro watcher prints it, and ignores the git dir\'s other files', async () => {
       buildWsl();
       const fetched: string[] = [];
@@ -309,14 +413,61 @@ describe('GitFileWatcher pure logic', () => {
       expect(emits).toEqual([]);
     });
 
-    it('degrades to git status polling when the in-distro watcher dies', async () => {
+    it('keeps batches and failures with the child that produced them', async () => {
+      buildWsl();
+      const files = vi.fn();
+      const refresh = vi.fn();
+      watcher.on('files-changed', files);
+      watcher.on('needs-refresh', refresh);
+      await watcher.startWatching('s1', '/old');
+      child.stdout.emit('data', 'old.txt\n');
+      await vi.advanceTimersByTimeAsync(50);
+      const next = Object.assign(new EventEmitter(), { stdout: makeStream(), stderr: makeStream(), kill: vi.fn() });
+      spawnMock.mockReturnValueOnce(next);
+      await watcher.startWatching('s1', '/new');
+      child.emit('error', new Error('late'));
+      child.stdout.emit('data', 'late.txt\n');
+      next.stdout.emit('data', 'new.txt\n');
+      await vi.advanceTimersByTimeAsync(50);
+      expect(files).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(50);
+      expect(files).toHaveBeenCalledWith('s1', ['new.txt']);
+      expect(refresh).not.toHaveBeenCalled();
+    });
+
+    it('invalidates files on fallback even when the status stays unchanged', async () => {
+      buildWsl(() => ' M draft.txt\n');
+      const files = vi.fn();
+      watcher.on('files-changed', files);
+      await watcher.startWatching('s1', '/home/me/repo');
+      child.stdout.emit('data', 'draft.txt\n');
+      await vi.advanceTimersByTimeAsync(50);
+      child.emit('exit', 1, null);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(files).toHaveBeenCalledWith('s1', null);
+    });
+
+    it('refreshes during sustained WSL writes', async () => {
+      buildWsl();
+      const refresh = vi.fn();
+      watcher.on('needs-refresh', refresh);
+      await watcher.startWatching('s1', '/home/me/repo');
+      for (let i = 0; i < 5; i++) {
+        child.stdout.emit('data', 'busy.txt\n');
+        await vi.advanceTimersByTimeAsync(1000);
+      }
+      expect(refresh).toHaveBeenCalledOnce();
+    });
+
+    it.each(['exit', 'error'])('degrades to git status polling on child %s', async event => {
       let status = '';
       buildWsl((command) => (command.startsWith('git status') ? status : ''));
       const emits: string[] = [];
       watcher.on('needs-refresh', (sid: string) => emits.push(sid));
       await watcher.startWatching('s1', '/home/me/repo');
 
-      child.emit('exit', 1, null);
+      if (event === 'error') child.emit('error', new Error('spawn failed'));
+      else child.emit('exit', 1, null);
       await vi.advanceTimersByTimeAsync(0);
       expect(internals.watchedSessions.get('s1')?.mode).toBe('polling');
       expect(emits).toEqual(['s1']);

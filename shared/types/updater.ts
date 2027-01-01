@@ -14,7 +14,7 @@ export interface UpdateCapabilities {
 }
 
 /** What started a restart to update. `runpane` is reserved for runpane's in-app install. */
-export type RestartToUpdateSource = 'toast' | 'pill' | 'tonight' | 'runpane';
+export type RestartToUpdateSource = 'toast' | 'pill' | 'tonight' | 'tray' | 'runpane';
 
 /** The first reason that applies, in this order, when something is still running. */
 export type UpdateBusyReason = 'agents' | 'run-script' | 'archive';

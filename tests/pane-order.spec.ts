@@ -71,6 +71,21 @@ test('agent activity and a renamed Pane move no Pane', async ({ page }) => {
   expect(await rowKeys()).toEqual(['load-test', 'fix-checkout-race', 'add-dark-mode']);
 });
 
+test('Rename Pane… and Move chat to Session… on a Pane\'s menu open their dialogs', async ({ page }) => {
+  await openSidebar(page);
+  const choose = async (item: string) => {
+    await rowFor(page, 'load-test').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: item }).click();
+  };
+  await choose('Rename Pane…');
+  const rename = page.getByRole('dialog', { name: 'Rename Pane' });
+  await expect(rename.getByLabel('Pane name')).toHaveValue('load-test');
+  await page.keyboard.press('Escape');
+  await expect(rename).toHaveCount(0);
+  await choose('Move chat to Session…');
+  await expect(page.getByRole('dialog', { name: 'Choose chat to promote' })).toBeVisible();
+});
+
 test('Sort re-sorts once and dragging afterwards still holds', async ({ page }, testInfo) => {
   await openSidebar(page);
   await page.getByRole('button', { name: 'More' }).click();

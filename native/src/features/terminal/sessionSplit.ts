@@ -1,6 +1,6 @@
-import type { PanelLayoutNode, PanelOpenPlacement, SessionPanelLayout } from '@shared/types/panels';
+import type { PanelLayoutNode, PanelOpenPlacement, SessionPanelLayout, ToolPanel } from '@shared/types/panels';
 
-import type { TabView } from './panels';
+import { phoneTab } from './panels';
 
 /**
  * Two tabs side by side in a wide Pane or Session: `left` is the route's tab, `right` the one
@@ -51,26 +51,18 @@ export function focusedTab(state: SplitState): string | null {
 export type Column = 'left' | 'right';
 
 /**
- * The column a tab opens in where Home is docked, as on the desktop: agents and terminals on the
- * left, and pages, files, Explorer, Diff and every other tab beside them on the right.
- */
-export function homeColumn(view: TabView): Column {
-  return view === 'chat' || view === 'terminal' ? 'left' : 'right';
-}
-
-/**
  * The tab that keeps the left column while a screen's own tab (an approval) shows on the right,
  * where Home is docked: the Session's chat, else the Pane's first chat or terminal. Null when the
  * Pane has neither, and the screen's own tab then shows alone.
  */
-export function besideOwnTab(tabs: ReadonlyArray<{ id: string; view: TabView }>, chatId?: string): string | null {
-  const left = tabs.filter(tab => homeColumn(tab.view) === 'left');
-  return (left.find(tab => tab.id === chatId) ?? left[0])?.id ?? null;
+export function besideOwnTab<Tab extends Pick<ToolPanel, 'id' | 'type' | 'title'>>(tabs: readonly Tab[], chatId?: string): Tab | null {
+  const left = tabs.filter(tab => phoneTab(tab).column === 'left');
+  return left.find(tab => tab.id === chatId) ?? left[0] ?? null;
 }
 
 /**
  * Showing a tab. One already in a column focuses that column, wherever the person put it. Another
- * replaces the tab in `column` (its `homeColumn` where Home is docked) and takes focus; with no
+ * replaces the tab in `column` (its `phoneTab` column where Home is docked) and takes focus; with no
  * column, on a phone, it replaces the focused column's tab. With no left tab (an approval showing
  * its own card, which draws no right column) every tab opens on the left.
  */
@@ -79,6 +71,27 @@ export function selectTab(state: SplitState, id: string, column?: Column): Split
   if (id === state.right) return { ...state, focus: 'right' };
   const side = state.left === null ? 'left' : column ?? (state.focus === 'right' && state.right ? 'right' : 'left');
   return side === 'right' ? { ...state, right: id, focus: 'right' } : { ...state, left: id, focus: 'left' };
+}
+
+/**
+ * On the Duo a row or the rail picks the left side's tab. The tab already on the right swaps over,
+ * and the left one takes its place there.
+ */
+export function pickLeft(state: SplitState, id: string): SplitState {
+  if (id === state.right && state.left) return { left: id, right: state.left, focus: 'left' };
+  return selectTab(state, id, 'left');
+}
+
+/** A column draws its tab, or stays mounted out of sight: its box's recording carries on until it shows again. */
+export type ColumnPart = 'shown' | 'hidden';
+
+/**
+ * What each column of a screen draws: both in a split, else the side on screen (`shownSide`). The
+ * other is hidden rather than removed, since a column owns its box's dictation. No right tab, no right column.
+ */
+export function splitColumns({ right, twoColumns, shownSide }: { right: boolean; twoColumns: boolean; shownSide: Column }): { left: ColumnPart; right: ColumnPart | null } {
+  const part = (side: Column): ColumnPart => (twoColumns || shownSide === side ? 'shown' : 'hidden');
+  return { left: part('left'), right: right ? part('right') : null };
 }
 
 /** Opens a tab in the right column; focus stays where it is. The left tab opened beside itself swaps places with the right one. */

@@ -2,6 +2,7 @@ import type { AttachmentAdapter, CompleteAttachment, PendingAttachment } from '@
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import type { UploadProgress } from '../../../../shared/chunkedUpload';
 import { bytesToBase64 } from '../../../../shared/utils/base64';
+import { restoredImages } from './keptDrafts';
 
 /** Image types an agent takes as image content (ACP image blocks). */
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
@@ -109,7 +110,7 @@ export class ChatAttachmentAdapter implements AttachmentAdapter {
   async *add({ file }: { file: File }): AsyncGenerator<PendingAttachment, void> {
     const id = crypto.randomUUID();
     const image = IMAGE_TYPES.has(file.type);
-    if (image && this.options.images && file.size <= MAX_IMAGE_BYTES) {
+    if (image && (this.options.images || restoredImages.has(file)) && file.size <= MAX_IMAGE_BYTES) {
       yield { id, type: 'image', name: file.name, contentType: file.type, file, status: { type: 'requires-action', reason: 'composer-send' } };
       return;
     }

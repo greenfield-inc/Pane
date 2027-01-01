@@ -269,7 +269,7 @@ describe('remote daemon IPC', () => {
       },
     });
     // The controller requests restoration after the config commit, with an acknowledgement ID.
-    expect(send).not.toHaveBeenCalledWith('remote-daemon:resync-required', { hostChanged: true });
+    expect(send).not.toHaveBeenCalledWith('remote-daemon:resync-required', { hostChanged: true, machineId: 'local' });
 
     await expect(getConfig?.({})).resolves.toEqual({
       success: true,
@@ -596,7 +596,7 @@ describe('remote daemon IPC', () => {
       },
     });
 
-    expect(send).not.toHaveBeenCalledWith('remote-daemon:resync-required', { hostChanged: true });
+    expect(send).not.toHaveBeenCalledWith('remote-daemon:resync-required', { hostChanged: true, machineId: 'local' });
     expect(configManager.getConfig().remoteDaemon?.client).toMatchObject({
       activeProfileId: null,
       mode: 'local',
@@ -778,7 +778,7 @@ describe('remote daemon IPC', () => {
         mode: 'local',
       },
     });
-    expect(send).toHaveBeenCalledWith('remote-daemon:resync-required', { hostChanged: true });
+    expect(send).toHaveBeenCalledWith('remote-daemon:resync-required', { hostChanged: true, machineId: 'local' });
   });
 
   it('does not resync or switch runtime when deleting an inactive connection profile', async () => {
@@ -834,7 +834,7 @@ describe('remote daemon IPC', () => {
       },
     });
     expect(switchToLocalMode).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalledWith('remote-daemon:resync-required', { hostChanged: true });
+    expect(send).not.toHaveBeenCalledWith('remote-daemon:resync-required', { hostChanged: true, machineId: 'local' });
   });
 
   it('switches to local runtime through client state update and resyncs the renderer', async () => {
@@ -887,7 +887,7 @@ describe('remote daemon IPC', () => {
       },
     });
     expect(switchToLocalMode).toHaveBeenCalled();
-    expect(send).toHaveBeenCalledWith('remote-daemon:resync-required', { hostChanged: true });
+    expect(send).toHaveBeenCalledWith('remote-daemon:resync-required', { hostChanged: true, machineId: 'local' });
     expect(configManager.getConfig().remoteDaemon?.client).toMatchObject({
       activeProfileId: null,
       mode: 'local',
@@ -1221,6 +1221,49 @@ describe('remote daemon IPC', () => {
     expect(commit).not.toHaveBeenCalled();
   });
 
+  it('keeps a newer local choice when a cancelled switch rolls back its queued write', async () => {
+    const ipcMain = createIpcMainStub();
+    const configManager = createQueuedConfigManagerStub();
+    registerTestRemoteDaemonHandlers(ipcMain, { configManager });
+    const select = ipcMain.handlers.get('remote-daemon:update-client-state')!;
+    for (const id of ['studio', 'build']) {
+      await ipcMain.handlers.get('remote-daemon:upsert-connection-profile')?.({}, {
+        id, label: id, baseUrl: 'http://127.0.0.1:42137', token: id, transport: 'http+sse',
+      });
+    }
+    vi.spyOn(remotePaneClientController, 'activateProfile').mockImplementation(async profile => ({
+      mode: 'remote', status: 'restoring', activeProfileId: profile.id, activeProfileLabel: profile.label, activeBaseUrl: profile.baseUrl, lastError: null,
+    }));
+    await expect(select({}, { mode: 'remote', activeProfileId: 'studio' })).resolves.toMatchObject({ success: true });
+    const release = configManager.holdWrites();
+    const writes = vi.spyOn(configManager, 'updateConfigWith');
+    const switching = select({}, { mode: 'remote', activeProfileId: 'build' });
+    await vi.waitFor(() => expect(writes).toHaveBeenCalledTimes(1));
+    vi.spyOn(remotePaneClientController, 'takeCancelBeforeCommit').mockReturnValueOnce(true);
+    const local = select({}, { mode: 'local', activeProfileId: null });
+    await vi.waitFor(() => expect(writes).toHaveBeenCalledTimes(2));
+    release();
+    await expect(local).resolves.toMatchObject({ success: true });
+    await expect(switching).resolves.toMatchObject({ success: false, code: 'ERR_REMOTE_SWITCH_CANCELLED' });
+    expect(configManager.getConfig().remoteDaemon?.client).toMatchObject({ mode: 'local', activeProfileId: null });
+  });
+
+  it('cancels a running checklist through IPC without committing a host switch', async () => {
+    const ipcMain = createIpcMainStub();
+    const configManager = createConfigManagerStub();
+    registerTestRemoteDaemonHandlers(ipcMain, { configManager });
+    await ipcMain.handlers.get('remote-daemon:upsert-connection-profile')?.({}, {
+      id: 'build', label: 'Build', baseUrl: 'http://127.0.0.1:1', token: 'test-token', transport: 'http+sse',
+    });
+    const switching = ipcMain.handlers.get('remote-daemon:update-client-state')?.({}, { activeProfileId: 'build', mode: 'remote' });
+    const check = remotePaneClientController.getConnectionState().check!;
+    expect(check).toMatchObject({ outcome: 'running', profileId: 'build' });
+    await expect(ipcMain.handlers.get('remote-daemon:dismiss-check')?.({}, check.id)).resolves.toMatchObject({ success: true });
+    await expect(switching).resolves.toMatchObject({ success: false, code: 'ERR_REMOTE_SWITCH_CANCELLED' });
+    expect(remotePaneClientController.getConnectionState().check).toBeNull();
+    expect(configManager.getConfig().remoteDaemon?.client).toMatchObject({ mode: 'local', activeProfileId: null });
+  });
+
   it('a cancel says whether it stopped the switch, came after it committed, or found nothing (review 1781 R4-SF-1)', async () => {
     const ipcMain = createIpcMainStub();
     registerTestRemoteDaemonHandlers(ipcMain, { configManager: createConfigManagerStub() });
@@ -1345,6 +1388,24 @@ describe('remote daemon IPC', () => {
     });
   });
 
+  it('clears glasses with the phone or computer that paired them, and keeps the owner\'s and those with no maker saved', async () => {
+    const config = createDefaultRemoteDaemonConfig();
+    const createdAt = '2026-11-14T00:00:00.000Z';
+    const glasses = { createdAt, tokenHash: 'h', kind: 'glasses' as const };
+    config.host.clients = [
+      { id: 'phone', label: 'Phone', createdAt, tokenHash: 'h1' },
+      { ...glasses, id: 'by-phone', label: 'G1', phoneId: 'p1', mintedBy: 'phone' },
+      { ...glasses, id: 'before', label: 'G2', phoneId: 'p2' },
+      { ...glasses, id: 'by-owner', label: 'G3', phoneId: 'p3', mintedBy: 'owner' },
+    ];
+    const ipcMain = createIpcMainStub();
+    const configManager = createConfigManagerStub(config);
+    const update = vi.spyOn(configManager, 'updateConfigWith');
+    registerTestRemoteDaemonHandlers(ipcMain, { configManager });
+    await expect(ipcMain.handlers.get('remote-daemon:clear-host-access')?.({})).resolves.toMatchObject({ success: true, data: { clients: [{ id: 'before' }, { id: 'by-owner' }] } });
+    expect(update.mock.lastCall?.[0]({ remoteDaemon: config })).toMatchObject({ workspaces: { glassesRevokedPhoneIds: ['p1'] } });
+  });
+
   it('clears cached remote host access and revokes existing host clients, but not glasses, without disabling the host', async () => {
     const initialConfig = createDefaultRemoteDaemonConfig();
     initialConfig.host.config = {
@@ -1451,5 +1512,63 @@ describe('remote daemon IPC', () => {
       data: [{ id: 'phone-ben' }],
     });
     expect(vi.mocked(disconnectActiveRemoteHostClients).mock.lastCall?.[0]?.toSorted()).toEqual(['link-rogue', 'phone-ana', 'phone-granted']);
+  });
+
+  it.each<[string, PaneCommandValue]>([
+    ['remote-daemon:create-connection-pair', { label: 'New', baseUrl: 'https://new.example' }],
+    ['remote-daemon:create-host-connection-code', {}],
+    ['remote-daemon:update-host-config', { enabled: true }],
+    ['remote-daemon:upsert-client-record', { id: 'new', label: 'New', createdAt: '2026-11-14T00:00:00.000Z', tokenHash: 'h9' }],
+    ['remote-daemon:upsert-connection-profile', { id: 'new', label: 'New', baseUrl: 'https://new.example', token: 'new-token', transport: 'http+sse' }],
+    ['remote-daemon:delete-client-record', 'phone-ben'],
+    ['remote-daemon:setup-host', { label: 'Host', listenPort: 42137 }],
+  ])('keeps a device removed when it was being removed as %s started', async (channel, request) => {
+    const config = createDefaultRemoteDaemonConfig();
+    const createdAt = '2026-11-14T00:00:00.000Z';
+    config.host.clients = [
+      { id: 'phone-ana', label: 'Ana’s iPhone', createdAt, tokenHash: 'h1' },
+      { id: 'phone-ben', label: 'Ben’s Pixel', createdAt, tokenHash: 'h4' },
+    ];
+    vi.mocked(readConfiguredTailscaleServeAccess).mockResolvedValue({
+      ok: true, access: tailscaleAccess('https://host.tail1234.ts.net', '100.65.125.102'), tailnet: 'example.com', reapplied: true,
+    });
+    vi.mocked(setupRemoteHost).mockImplementation(async (options) => {
+      await options.writeConfig?.({ remoteDaemon: { ...config, host: { ...config.host, clients: [...config.host.clients, { id: 'new', label: 'New', createdAt, tokenHash: 'h9' }] } } });
+      return createSetupResult();
+    });
+    const ipcMain = createIpcMainStub();
+    const configManager = createQueuedConfigManagerStub();
+    await configManager.updateConfig({ remoteDaemon: config });
+    registerTestRemoteDaemonHandlers(ipcMain, { configManager });
+    const release = configManager.holdWrites();
+    const removing = ipcMain.handlers.get('remote-daemon:delete-client-record')?.({}, 'phone-ana');
+    const other = ipcMain.handlers.get(channel)?.({}, request);
+    await new Promise((resolve) => { setTimeout(resolve, 5); });
+    release();
+    await expect(removing).resolves.toMatchObject({ success: true });
+    await expect(other).resolves.toMatchObject({ success: true });
+    const ids = configManager.getConfig().remoteDaemon?.host.clients.map((client) => client.id) ?? [];
+    expect(ids).not.toContain('phone-ana');
+    expect(ids.includes('phone-ben')).toBe(channel !== 'remote-daemon:delete-client-record');
+    if (channel === 'remote-daemon:setup-host') expect(ids).toEqual(['phone-ben', 'new']);
+  });
+
+  it.each([['phone-ana', [['Studio', false, '']]], ['link-studio', []]])('keeps a computer turned off with This is my computer listed until its own record is removed: %s', async (clientId, left) => {
+    const config = createDefaultRemoteDaemonConfig();
+    const createdAt = '2026-11-14T00:00:00.000Z';
+    config.host.clients = [
+      { id: 'phone-ana', label: 'Ana’s iPhone', createdAt, tokenHash: 'h1' },
+      { id: 'link-studio', label: 'Studio', createdAt, tokenHash: 'h2', kind: 'computer', computerId: 'studiostudiostud', mintedBy: 'phone-ana' },
+    ];
+    config.client.computers = [{
+      id: 'studio', label: 'Studio', mineOverride: false,
+      routes: [{ id: 'relay:https://studiostudiostud.runpane.net', kind: 'relay', source: 'link', baseUrl: 'https://studiostudiostud.runpane.net', token: 'link-token', relay: { computerId: 'studiostudiostud', fingerprint: 'fp' } }],
+    }];
+    const ipcMain = createIpcMainStub();
+    const configManager = createConfigManagerStub(config);
+    registerTestRemoteDaemonHandlers(ipcMain, { configManager });
+
+    await expect(ipcMain.handlers.get('remote-daemon:delete-client-record')?.({}, clientId)).resolves.toMatchObject({ success: true });
+    expect(configManager.getConfig().remoteDaemon?.client.computers?.map((computer) => [computer.label, computer.mineOverride, computer.routes[0].token])).toEqual(left);
   });
 });

@@ -60,6 +60,18 @@ afterEach(() => {
 
 // Real-Git history capture uses the integration budget, not a latency contract.
 describe('GitDiffManager asynchronous history and execution capture', { timeout: 15000 }, () => {
+  it('uses one untracked listing for the patch, names and totals', async () => {
+    const cwd = repository();
+    write(cwd, 'new.txt', 'new content\n');
+    const { manager, runner } = harness(cwd);
+    const commands = vi.spyOn(runner, 'execAsync');
+    const working = await manager.captureWorkingDirectoryDiff(cwd, runner);
+    expect(working.diff).toContain('+new content');
+    expect(working.changedFiles).toEqual(['new.txt']);
+    expect(working.stats).toEqual({ additions: 1, deletions: 0, filesChanged: 1 });
+    expect(commands.mock.calls.filter(([command]) => command.startsWith('git ls-files'))).toHaveLength(1);
+  });
+
   it('keeps history, graph, commit diffs, and working changes usable through the async runner', async () => {
     const cwd = repository();
     const before = head(cwd);
@@ -155,6 +167,9 @@ describe('GitDiffManager manifests', { timeout: 15000 }, () => {
     const manifest = await manager.getDiffManifest(cwd, { kind: 'session' }, runner, deps);
     const invocations = execFile.mock.calls.map(([file, args]) => [file, [...args]]);
 
+    for (const [, args, , options] of execFile.mock.calls) {
+      if (args[0] === 'diff') expect(options?.env?.GIT_OPTIONAL_LOCKS).toBe('0');
+    }
     expect(sortedPaths(manifest)).toEqual([deceptivePath]);
     expect(manifest.files[0].kind).toBe('added');
     expect(manifest.files.some(file => file.path === 'looks-unmerged.txt')).toBe(false);
@@ -364,6 +379,9 @@ describe('GitDiffManager file diffs', { timeout: 15000 }, () => {
       status: 'changed',
       file: { path: 'untracked.txt', kind: 'added', additions: null, deletions: null },
     });
+    for (const [, args, , options] of execFile.mock.calls) {
+      if (args[0] === 'diff') expect(options?.env?.GIT_OPTIONAL_LOCKS).toBe('0');
+    }
     expect(untracked.patch).toContain('diff --git');
     expect(untracked.patch).toContain('+untracked patch');
     expect(execFile.mock.calls.map(([, args]) => [...args])).toContainEqual([
@@ -498,6 +516,17 @@ describe('NUL parsers', () => {
       { path: '[odd]?.bin', previousPath: undefined, kind: 'modified', additions: null, deletions: null, isBinary: true },
     ]);
     expect(changeKindFromStatus('U')).toBe('unmerged');
+  });
+
+  it('lists changed files first, then each untracked path once in the order given', () => {
+    const files = mergeSummaries(
+      parseNameStatusZ('M\0z.ts\0D\0gone.ts\0'),
+      parseNumstatZ('1\t2\tz.ts\x000\t9\tgone.ts\0'),
+      ['b.ts', 'gone.ts', '__proto__', 'a.ts', 'b.ts'],
+    );
+    expect(files.map(file => [file.path, file.kind])).toEqual([
+      ['z.ts', 'modified'], ['gone.ts', 'deleted'], ['b.ts', 'added'], ['__proto__', 'added'], ['a.ts', 'added'],
+    ]);
   });
 
   it('coalesces duplicate conflict records and prefers the unmerged kind', () => {

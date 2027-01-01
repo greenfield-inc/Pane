@@ -28,9 +28,31 @@ describe('inheritedProcessEnv', () => {
       NO_COLOR: '1',
     });
   });
+
+  it('drops the AppImage runtime variables when Pane runs as an AppImage', () => {
+    const env = inheritedProcessEnv({
+      PATH: '/usr/bin',
+      APPIMAGE: '/home/me/Pane.AppImage',
+      APPDIR: '/tmp/.mount_PaneAb12',
+      ARGV0: '/home/me/Pane.AppImage',
+      OWD: '/home/me/code',
+    });
+    expect(env).toEqual({ PATH: '/usr/bin' });
+  });
+
+  it('keeps variables with those names when Pane is not an AppImage', () => {
+    const env = inheritedProcessEnv({ PATH: '/usr/bin', APPDIR: '/srv/app', ARGV0: 'mytool', OWD: '/home/me' });
+    expect(env).toEqual({ PATH: '/usr/bin', APPDIR: '/srv/app', ARGV0: 'mytool', OWD: '/home/me' });
+  });
 });
 
 describe('interactiveTerminalEnv', () => {
+  it('drops the AppImage runtime variables from terminal tabs', () => {
+    expect(interactiveTerminalEnv({ APPIMAGE: '/home/me/Pane.AppImage', ARGV0: '/home/me/Pane.AppImage', TERM: 'xterm-256color' })).toEqual({
+      TERM: 'xterm-256color',
+    });
+  });
+
   it('does not pass the launcher’s monochrome preference to a color terminal', () => {
     expect(interactiveTerminalEnv({ NO_COLOR: '1', TERM: 'xterm-256color', COLORTERM: 'truecolor' })).toEqual({
       TERM: 'xterm-256color',

@@ -1,6 +1,7 @@
 import { secretLeaseStore } from '../services/paneSecrets';
 import { secretLeaseService } from '../services/secretLeaseRuntime';
 import { allRouteProfiles, primaryProfile, saveProfileRoute } from '../../../shared/types/remoteComputers';
+import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 import { runRemoteSetupCommand } from '../daemon/remote-setup-command';
 import {
   decodePaneRemoteConnection,
@@ -51,6 +52,7 @@ import { getAppDirectory } from '../utils/appDirectory';
 import { ShellDetector } from '../utils/shellDetector';
 import { disconnectActiveRemoteHostClients } from '../daemon/remoteTransportController';
 import { revokeClients } from '../daemon/relay/relayLinks';
+import { savingClients } from '../daemon/glassesAccess';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
 import {
   getConnectedClientCountBucket,
@@ -70,6 +72,7 @@ interface IpcMainHandleLike {
 }
 
 interface RemoteDaemonHandlerServices {
+  orchestrationSessionManager?: { forgetMachine(id: string): Promise<number> };
   app?: Pick<AppServices['app'], 'isPackaged'>;
   getMainWindow?: AppServices['getMainWindow'];
   analyticsManager?: AppServices['analyticsManager'];
@@ -99,6 +102,7 @@ export function registerRemoteDaemonHandlers(
   ipcMain: IpcMainHandleLike,
   {
     configManager,
+    orchestrationSessionManager,
     app,
     getMainWindow,
     analyticsManager,
@@ -110,8 +114,14 @@ export function registerRemoteDaemonHandlers(
   function requestRendererRemoteResync(): void {
     const mainWindow = getMainWindow?.();
     if (mainWindow) {
-      mainWindow.webContents.send('remote-daemon:resync-required', { hostChanged: true });
+      mainWindow.webContents.send('remote-daemon:resync-required', { hostChanged: true, machineId: LOCAL_MACHINE_ID });
     }
+  }
+
+  /** Changes the saved config as it is when the write runs, so a device removed meanwhile stays removed. */
+  async function updateRemote(change: (latest: RemoteDaemonConfig) => RemoteDaemonConfig): Promise<RemoteDaemonConfig> {
+    const written = await configManager.updateConfigWith((latest) => savingClients(latest, normalizeRemoteDaemonConfig(change(getRemoteDaemonConfig(latest.remoteDaemon)))));
+    return getRemoteDaemonConfig(written.remoteDaemon);
   }
 
   /**
@@ -160,7 +170,12 @@ export function registerRemoteDaemonHandlers(
         throw error;
       }
       if (cancelledBeforeCommit()) {
-        await configManager.updateConfigWith(latest => ({ remoteDaemon: stayPut(getRemoteDaemonConfig(latest.remoteDaemon)) }));
+        // A newer choice (including local) may already be queued behind the cancelled write.
+        await configManager.updateConfigWith(latest => {
+          const saved = getRemoteDaemonConfig(latest.remoteDaemon);
+          const stillSelected = saved.client.mode === 'remote' && saved.client.activeProfileId === switchedTo;
+          return { remoteDaemon: stillSelected ? stayPut(saved) : saved };
+        });
         throw refuse();
       }
       if (result.resyncRenderer) {
@@ -244,6 +259,7 @@ export function registerRemoteDaemonHandlers(
       });
       const dataDirectoryMode = request.dataDirectoryMode ?? 'current';
       const useCurrentDataDirectory = dataDirectoryMode === 'current';
+      const clientsBefore = new Set(getRemoteDaemonConfig(configManager.getConfig().remoteDaemon).host.clients.map((client) => client.id));
       const result = await dependencies.setupRemoteHost({
         paneDir: useCurrentDataDirectory ? getAppDirectory() : request.paneDir,
         label: request.label,
@@ -265,9 +281,10 @@ export function registerRemoteDaemonHandlers(
         existingConfig: useCurrentDataDirectory ? configManager.getConfig() : undefined,
         writeConfig: useCurrentDataDirectory
           ? async (nextConfig) => {
-              await configManager.updateConfig({
-                remoteDaemon: normalizeRemoteDaemonConfig(nextConfig.remoteDaemon),
-              });
+              // Setup takes a while: only its own client is added to the ones saved by now.
+              const { host } = normalizeRemoteDaemonConfig(nextConfig.remoteDaemon);
+              const added = host.clients.filter((client) => !clientsBefore.has(client.id));
+              await updateRemote((latest) => ({ ...latest, host: { ...host, clients: added.reduce(upsertById, latest.host.clients) } }));
             }
           : undefined,
       });
@@ -323,20 +340,11 @@ export function registerRemoteDaemonHandlers(
         baseUrl,
       });
 
-      const current = getRemoteDaemonConfig(configManager.getConfig().remoteDaemon);
-      const next = normalizeRemoteDaemonConfig({
-        ...current,
-        host: {
-          ...current.host,
-          clients: upsertById(current.host.clients, pair.client),
-        },
-        client: {
-          ...current.client,
-          computers: saveProfileRoute(current.client.computers, pair.profile),
-        },
-      });
-
-      await configManager.updateConfig({ remoteDaemon: next });
+      await updateRemote((latest) => ({
+        ...latest,
+        host: { ...latest.host, clients: upsertById(latest.host.clients, pair.client) },
+        client: { ...latest.client, computers: saveProfileRoute(latest.client.computers, pair.profile) },
+      }));
       trackRemotePaneEvent(analyticsManager, 'remote_pane_connection_pair_created', {
         surface: 'desktop',
         role: 'host',
@@ -373,11 +381,11 @@ export function registerRemoteDaemonHandlers(
         },
       });
 
-      await configManager.updateConfig({ remoteDaemon: buildNextConfig(current) });
+      await updateRemote(buildNextConfig);
       let persisted = getRemoteDaemonConfig(configManager.getConfig().remoteDaemon);
 
       if (!hasPersistedRemoteHostClient(persisted, pair.client)) {
-        await configManager.updateConfig({ remoteDaemon: buildNextConfig(persisted) });
+        await updateRemote(buildNextConfig);
         persisted = getRemoteDaemonConfig(configManager.getConfig().remoteDaemon);
       }
 
@@ -484,24 +492,12 @@ export function registerRemoteDaemonHandlers(
     try {
       const decodedUpdates = decodeBoundary(updates, boundary.jsonObject);
 
-      const current = getRemoteDaemonConfig(configManager.getConfig().remoteDaemon);
-      const next = normalizeRemoteDaemonConfig({
-        ...current,
-        host: {
-          ...current.host,
-          config: {
-            ...current.host.config,
-            ...decodedUpdates,
-          },
-        },
+      const next = await updateRemote((latest) => {
+        const updated = normalizeRemoteDaemonConfig({ ...latest, host: { ...latest.host, config: { ...latest.host.config, ...decodedUpdates } } });
+        const validationError = getRemoteDaemonHostConfigValidationError(updated.host.config);
+        if (validationError) throw new Error(validationError);
+        return updated;
       });
-
-      const validationError = getRemoteDaemonHostConfigValidationError(next.host.config);
-      if (validationError) {
-        throw new Error(validationError);
-      }
-
-      await configManager.updateConfig({ remoteDaemon: next });
       return { success: true, data: next.host.config };
     } catch (error) {
       return { success: false, error: getErrorMessage(error, 'Failed to update remote daemon host config') };
@@ -510,17 +506,14 @@ export function registerRemoteDaemonHandlers(
 
   ipcMain.handle('remote-daemon:clear-host-access', async () => {
     try {
-      const current = getRemoteDaemonConfig(configManager.getConfig().remoteDaemon);
-      const next = normalizeRemoteDaemonConfig({
-        ...current,
+      const next = await updateRemote((latest) => normalizeRemoteDaemonConfig({
+        ...latest,
         host: {
-          config: current.host.config,
-          // Glasses keep their records: their own Revoke is the one path that also leaves the revoke marker.
-          clients: current.host.clients.filter((client) => client.kind === 'glasses'),
+          config: latest.host.config,
+          // Glasses go with the device that paired them; the owner's own, and ones with no maker saved, stay until revoked.
+          clients: latest.host.clients.filter((client) => client.kind === 'glasses' && !latest.host.clients.some((maker) => maker.id === client.mintedBy)),
         },
-      });
-
-      await configManager.updateConfig({ remoteDaemon: next });
+      }));
       dependencies.disconnectActiveRemoteHostClients();
       trackRemotePaneEvent(analyticsManager, 'remote_pane_host_access_cleared', {
         surface: 'desktop',
@@ -557,17 +550,7 @@ export function registerRemoteDaemonHandlers(
         throw new Error('Remote daemon client record is invalid');
       }
 
-      const current = getRemoteDaemonConfig(configManager.getConfig().remoteDaemon);
-      const clients = upsertById(current.host.clients, record);
-      const next = normalizeRemoteDaemonConfig({
-        ...current,
-        host: {
-          ...current.host,
-          clients,
-        },
-      });
-
-      await configManager.updateConfig({ remoteDaemon: next });
+      const next = await updateRemote((latest) => ({ ...latest, host: { ...latest.host, clients: upsertById(latest.host.clients, record) } }));
       return { success: true, data: next.host.clients };
     } catch (error) {
       return { success: false, error: getErrorMessage(error, 'Failed to save remote daemon client record') };
@@ -578,14 +561,18 @@ export function registerRemoteDaemonHandlers(
     try {
       const decodedClientId = decodeBoundary(clientId, boundary.nonEmptyString);
 
-      const record = getRemoteDaemonConfig(configManager.getConfig().remoteDaemon).host.clients.find((client) => client.id === decodedClientId);
-      if (record?.access === 'read' && record.grantedBy !== undefined) {
-        throw new PaneError('ERR_READ_ONLY_SHARED_ELSEWHERE', `${record.label} is shared by ${record.linkedBy ?? 'another computer'}, so removing it here alone would not last. Nothing was removed.`, `Remove it on ${record.linkedBy ?? 'that computer'}.`);
-      }
-      // A removed phone takes the computer links it minted, and what those computers vouched for, with it.
-      const { remote: next, revoked } = revokeClients(getRemoteDaemonConfig(configManager.getConfig().remoteDaemon), { clients: (client) => client.id === decodedClientId });
-
-      await configManager.updateConfig({ remoteDaemon: next });
+      let revoked: string[] = [];
+      const next = await updateRemote((latest) => {
+        const record = latest.host.clients.find((client) => client.id === decodedClientId);
+        if (record?.access === 'read' && record.grantedBy !== undefined) {
+          throw new PaneError('ERR_READ_ONLY_SHARED_ELSEWHERE', `${record.label} is shared by ${record.linkedBy ?? 'another computer'}, so removing it here alone would not last. Nothing was removed.`, `Remove it on ${record.linkedBy ?? 'that computer'}.`);
+        }
+        // A removed phone takes the computer links it minted, and what those computers vouched for, with it. Only a computer removed itself loses its "off".
+        const named = record?.kind === 'computer' && record.computerId !== undefined ? [record.computerId] : [];
+        const result = revokeClients(latest, { clients: (client) => client.id === decodedClientId, named });
+        revoked = result.revoked;
+        return result.remote;
+      });
       dependencies.disconnectActiveRemoteHostClients([...new Set([decodedClientId, ...revoked])]);
       // Leases a removed desktop pushed here end with it: nothing could end them for it any more.
       await secretLeaseStore().endPushedBy([decodedClientId, ...revoked]).catch((error: Error) => console.warn(`[SecretLeases] Could not end leases of a removed client: ${error.message}`));
@@ -605,16 +592,7 @@ export function registerRemoteDaemonHandlers(
         );
       }
 
-      const current = getRemoteDaemonConfig(configManager.getConfig().remoteDaemon);
-      const next = normalizeRemoteDaemonConfig({
-        ...current,
-        client: {
-          ...current.client,
-          computers: saveProfileRoute(current.client.computers, profile),
-        },
-      });
-
-      await configManager.updateConfig({ remoteDaemon: next });
+      const next = await updateRemote((latest) => ({ ...latest, client: { ...latest.client, computers: saveProfileRoute(latest.client.computers, profile) } }));
       return { success: true, data: next.client.computers.map(primaryProfile) };
     } catch (error) {
       return { success: false, error: getErrorMessage(error, 'Failed to save connection') };
@@ -626,6 +604,7 @@ export function registerRemoteDaemonHandlers(
       const decodedProfileId = decodeBoundary(profileId, boundary.nonEmptyString);
       // End the leases pushed to it while it can still be told; an offline one keeps them until they expire there.
       await secretLeaseService()?.releaseMachine(decodedProfileId);
+      await orchestrationSessionManager?.forgetMachine(decodedProfileId);
 
       const next = await applyRemoteClientTransition(async (current) => {
         const isActiveRemoteProfile = current.client.mode === 'remote' && current.client.activeProfileId === decodedProfileId;
@@ -683,7 +662,7 @@ export function registerRemoteDaemonHandlers(
 
         await remotePaneClientController.activateProfile(activeProfile, options);
       } else {
-        await remotePaneClientController.switchToLocalMode();
+        await remotePaneClientController.switchToLocalMode({ park: true });
       }
 
       return {
@@ -713,6 +692,15 @@ export function registerRemoteDaemonHandlers(
     }
   });
 
+  ipcMain.handle('remote-daemon:dismiss-check', async (_event, checkId: PaneCommandValue) => {
+    try {
+      remotePaneClientController.dismissCheck(decodeBoundary(checkId, boundary.number));
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: getErrorMessage(error, 'Could not close the connection checklist') };
+    }
+  });
+
   // Out of band: a switch waiting on another's probes asks for them to stop, so it runs now (T-128, D-6).
   ipcMain.handle('remote-daemon:cancel-switch', async (_event, computerId: PaneCommandValue) => {
     try {
@@ -730,7 +718,7 @@ export function registerRemoteDaemonHandlers(
       const next = await updateClientState(decodeBoundary(updates, boundary.jsonObject));
       return { success: true, data: next.client };
     } catch (error) {
-      return { success: false, error: getErrorMessage(error, 'Failed to update remote daemon client state') };
+      return { success: false, error: getErrorMessage(error, 'Failed to update remote daemon client state'), code: error instanceof PaneError ? error.code : undefined };
     }
   });
 }

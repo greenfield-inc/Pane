@@ -1,11 +1,13 @@
 ---
 name: pane-manage-and-message-agents
-description: Use when the user asks to start, kick off, spawn, check on, nudge, follow up with, or babysit another coding agent (Claude, Codex, or Cursor) in Pane, or to create a Pane for that work.
+description: Skip in Sessions with a Pane essentials section in AGENTS.md. Use when the user asks to start, kick off, spawn, check on, nudge, follow up with, or babysit another coding agent (Claude, Codex, or Cursor) in Pane, or to create a Pane for that work.
 ---
 
 # Manage and message Pane agents
 
 You coordinate. Another agent in a Pane does the work.
+
+If AGENTS.md has a Pane essentials section, use it and the Session behavior instead of this guide.
 
 If you are already Pane Chat / a Session orchestrator, follow `pane-orchestrator` and `runpane`. To launch, wait on, answer or resume several workers from any harness, follow Pane's orchestrator guide: `runpane docs read --doc skills/pane-orchestration/SKILL.md`.
 

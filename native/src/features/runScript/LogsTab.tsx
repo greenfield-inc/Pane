@@ -1,4 +1,4 @@
-import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
+import type { LegendListRef } from '@legendapp/list/react-native';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -6,6 +6,7 @@ import { StyleSheet, View } from 'react-native';
 import type { LogsPanelState, ToolPanel } from '@shared/types/panels';
 
 import { useDaemon, useDaemonEvent, useDaemonQueryKey, useInvokeQuery } from '@/daemon';
+import { LegendList } from '@/features/layout/scrollBar';
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { ErrorState, LatestButton, SkeletonSwap, Text } from '@/ui';
 
@@ -27,7 +28,8 @@ export function LogsTab({ panel }: { panel: ToolPanel }) {
   const queryClient = useQueryClient();
   const state = panel.state.customState as LogsPanelState | undefined;
   const key = useDaemonQueryKey('sessions:get-logs', [panel.sessionId]);
-  const logs = useInvokeQuery<LogLine[]>('sessions:get-logs', [panel.sessionId]);
+  // A line never changes, so there is nothing to compare: each new line would be held against all the others.
+  const logs = useInvokeQuery<LogLine[]>('sessions:get-logs', [panel.sessionId], { structuralSharing: false });
   useDaemonEvent('session-log', event => {
     const payload = event.args[0] as { sessionId?: string; entry?: unknown } | undefined;
     const entry = payload?.sessionId === panel.sessionId ? decodeLogEntry(payload.entry) : null;

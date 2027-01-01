@@ -13,7 +13,9 @@ function key(code: string, keyName: string, mods: Partial<WebviewKeyInput> = {})
 }
 
 const browserTab: WebviewKeyContext = { config: {}, isBrowserTab: true, findActive: false, platform: 'mac' };
-const docsDialog: WebviewKeyContext = { config: {}, isBrowserTab: false, findActive: false, platform: 'mac' };
+const docsDialog: WebviewKeyContext = { config: {}, isBrowserTab: false, paneFind: false, findActive: false, platform: 'mac' };
+/** A page shown in an approval (a linked HTML file, a PR's web page). */
+const approvalPage: WebviewKeyContext = { config: {}, isBrowserTab: false, paneFind: true, findActive: false, platform: 'mac' };
 const shortcutsOff: WebviewKeyContext = { config: { keyboardShortcutsEnabled: false }, isBrowserTab: true, findActive: true, platform: 'mac' };
 const windowsTab: WebviewKeyContext = { ...browserTab, platform: 'other' };
 
@@ -40,6 +42,15 @@ describe('shouldForwardWebviewKey: find keys', () => {
     for (const input of [cmdF, ctrlF, cmdG, shiftCmdG]) {
       expect(shouldForwardWebviewKey(input, docsDialog)).toBe(false);
     }
+  });
+
+  it('forwards them from a page shown in an approval, which has no find of its own', () => {
+    for (const input of [cmdF, cmdG, shiftCmdG]) {
+      expect(shouldForwardWebviewKey(input, approvalPage)).toBe(true);
+    }
+    // Escape closes the open bar first; with the bar shut it stays with the page (it collapses an expanded page).
+    expect(shouldForwardWebviewKey(escape, { ...approvalPage, findActive: true })).toBe(true);
+    expect(shouldForwardWebviewKey(escape, approvalPage)).toBe(false);
   });
 
   it('leaves them to the page when keyboard shortcuts are off', () => {
@@ -151,7 +162,7 @@ describe('webviewKeysToForward: remapped Find', () => {
     expect(webviewKeysToForward(cmdF, remapped)).toEqual([]);
     // Next and previous keep their defaults; the Docs dialog keeps every key.
     expect(webviewKeysToForward(cmdG, remapped)).toEqual([cmdG]);
-    expect(webviewKeysToForward(newKey, { ...remapped, isBrowserTab: false })).toEqual([]);
+    expect(webviewKeysToForward(newKey, { ...remapped, isBrowserTab: false, paneFind: false })).toEqual([]);
   });
 
   it('takes a two-step Find key from a browser page, both steps together (F-6)', () => {
@@ -168,7 +179,7 @@ describe('webviewKeysToForward: remapped Find', () => {
     webviewKeysToForward(cmdK, twoStep, late, 1_000);
     expect(webviewKeysToForward(cmdH, twoStep, late, 1_000 + WEBVIEW_SEQUENCE_TIMEOUT_MS + 1)).toEqual([]);
     const docs = createWebviewSequenceState();
-    const docsContext = { ...twoStep, isBrowserTab: false };
+    const docsContext = { ...twoStep, isBrowserTab: false, paneFind: false };
     expect(webviewKeysToForward(cmdK, docsContext, docs, 1_000)).toEqual([]);
     expect(webviewKeysToForward(cmdH, docsContext, docs, 1_200)).toEqual([]);
     // ⌘K ⌘M still reaches Maximize alongside the two-step Find.

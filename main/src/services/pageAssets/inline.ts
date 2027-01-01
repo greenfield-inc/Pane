@@ -4,9 +4,10 @@ import os from 'os';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { NOTIFY_PAGE_LIMIT_BYTES } from '../../../../shared/types/notify';
+import { ORIGINAL_IMAGE_ATTRIBUTE } from '../../../../shared/types/approvalPage';
 import { conditionWrap, cssReferences } from './css';
-import { attributeText, htmlParts, MAX_HTML_TAGS, srcsetCandidates, validSrcsetDescriptors, type HtmlAttribute } from './html';
-import { imageSize } from './imageSize';
+import { attributeText, htmlParts, MAX_HTML_TAGS, srcsetCandidates, validSrcsetDescriptors, type HtmlAttribute } from '../../../../shared/utils/html';
+import { imageSize } from '../../../../shared/utils/imageSize';
 import { nativeImageResizer, withTimeout, type ImageResizer } from './resize';
 import { inside, probe, readInside, type Probe, type ReadHooks } from './safeRead';
 
@@ -139,7 +140,8 @@ interface Asset {
 type Part = TextPart | AssetPart | SheetPart;
 interface TextPart { text: string }
 const text = (value: string): TextPart => ({ text: value });
-interface AssetPart { asset: Asset; suffix: string; css: boolean }
+/** `original`: an `<img src>`'s reference as the page wrote it; marked on the tag when the image goes shrunk (D-680). */
+interface AssetPart { asset: Asset; suffix: string; css: boolean; original?: string }
 interface SheetPart { sheet: Sheet; open: string; close: string; fallback: string }
 interface Sheet { ref: string; parts: Part[]; omitted?: boolean }
 
@@ -565,7 +567,7 @@ async function tagParts(html: string, tag: { name: string; start: number; end: n
     let value: Part[] | undefined;
     if (isAsset) {
       const part = await assetPart(entry.value, base, pass, false);
-      if (part) value = [part];
+      if (part) value = [tag.name === 'img' && entry.name === 'src' ? { ...part, original: entry.value } : part];
     } else if (entry.name === 'srcset') {
       // Parsed only as far as the page's reference budget reaches (#1905 review F-2): a huge list
       // is never built in memory, and what's past the cap stays as written.
@@ -719,7 +721,7 @@ function measure(parts: Part[], memo: Map<Sheet, number>): number {
   let size = 0;
   for (const part of parts) {
     if ('text' in part) size += Buffer.byteLength(part.text);
-    else if ('asset' in part) size += assetCost(part.asset) + Buffer.byteLength(part.suffix) + (part.css ? 5 : 0);
+    else if ('asset' in part) size += assetCost(part.asset) + Buffer.byteLength(part.suffix) + (part.css ? 5 : 0) + Buffer.byteLength(originalMark(part));
     else if (part.sheet.omitted) size += Buffer.byteLength(part.fallback);
     else {
       let inner = memo.get(part.sheet);
@@ -881,13 +883,23 @@ function uriOf(asset: Asset, machine: string): string {
   return asset.uri;
 }
 
+/**
+ * After a shrunk `<img src>`'s value: closes it and names the file the page used, so a screen can ask
+ * this machine for the original (PAGE_IMAGE_CHANNEL). Only an image sent shrunk, never a placeholder.
+ */
+function originalMark(part: AssetPart): string {
+  const { asset, original } = part;
+  if (original === undefined || !asset.downscaled || asset.placeholder || asset.dropped) return '';
+  return `" ${ORIGINAL_IMAGE_ATTRIBUTE}="${attributeText(original)}`;
+}
+
 function render(doc: Part[], machine: string): string {
   const memo = new Map<Sheet, string>();
   const emit = (parts: Part[]): string => {
     let out = '';
     for (const part of parts) {
       if ('text' in part) out += part.text;
-      else if ('asset' in part) out += part.css ? `url(${uriOf(part.asset, machine)}${part.suffix})` : `${uriOf(part.asset, machine)}${part.suffix}`;
+      else if ('asset' in part) out += part.css ? `url(${uriOf(part.asset, machine)}${part.suffix})` : `${uriOf(part.asset, machine)}${part.suffix}${originalMark(part)}`;
       else if (part.sheet.omitted) out += part.fallback;
       else {
         let inner = memo.get(part.sheet);

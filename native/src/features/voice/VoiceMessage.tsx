@@ -9,17 +9,19 @@ import { voiceMessageOpensSettings } from './dictationRules';
  * Dictation's error or notice, above the composer box: the message, then
  * "Open Settings" when the phone has no microphone access, then "Dismiss".
  */
-export function VoiceMessage({ message, onDismiss, variant, testID }: {
+export function VoiceMessage({ message, onDismiss, variant, ink, testID }: {
   message: string;
   onDismiss: () => void;
   /** The terminal's colours, or the chat tab's. */
   variant: 'terminal' | 'chat';
+  /** Its actions' colour on a surface of the screen's own (the file viewer's dark). */
+  ink?: string;
   testID: string;
 }) {
   const theme = useTheme();
   const chat = variant === 'chat';
   const danger = chat ? theme.chat.danger : theme.colors.danger;
-  const action = chat ? theme.chat.foreground : theme.colors.text;
+  const action = ink ?? (chat ? theme.chat.foreground : theme.colors.text);
   return (
     <View testID={testID} accessibilityLiveRegion="polite" style={styles.line}>
       <Text variant="footnote" style={[styles.message, { color: danger }]}>{message}</Text>

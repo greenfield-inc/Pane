@@ -105,7 +105,7 @@ export class ApprovalStore {
 
   /** Cards that ended, or updates posted, at or after `since`, oldest first. */
   recentItems(since: number): NotifyItem[] {
-    return this.items(`state NOT IN ('waiting', 'sent', 'report') AND item_json IS NOT NULL AND COALESCE(ended_at, created_at) >= ?`, [since]);
+    return this.items(`state NOT IN ('waiting', 'sent', 'report') AND item_json IS NOT NULL AND (ended_at >= ? OR (ended_at IS NULL AND created_at >= ?))`, [since, since]);
   }
 
   /** Answers on `sessionId`'s workers' questions with no D-n recorded yet, oldest first. */
@@ -148,7 +148,11 @@ export class ApprovalStore {
   }
 
   unackedInboxItems(): RunpaneInboxItem[] {
-    const rows = decodeBoundary(this.db.prepare(`SELECT report_json FROM approvals WHERE report_json IS NOT NULL AND acked_at IS NULL ORDER BY created_at, rowid`).all(), boundary.array(reportRowSchema));
+    // Found through idx_approvals_inbox: a card's acked_at is NULL too, so an index on acked_at finds every card.
+    // The `+` keeps the planner off that one.
+    const rows = decodeBoundary(this.db.prepare(`SELECT report_json FROM approvals
+      WHERE rowid IN (SELECT rowid FROM approvals WHERE inbox_session_id IS NOT NULL AND +acked_at IS NULL) AND report_json IS NOT NULL
+      ORDER BY created_at, rowid`).all(), boundary.array(reportRowSchema));
     return rows.flatMap(row => {
       try {
         // SAFETY: this column is only ever written by this store, from a typed inbox item.
@@ -173,9 +177,9 @@ export class ApprovalStore {
     return this.db.prepare('DELETE FROM approvals WHERE ended_at IS NOT NULL AND ended_at < ?').run(now - APPROVAL_RETENTION_MS).changes;
   }
 
-  /** Runs several writes as one. */
+  /** Runs several writes as one. It takes the write lock first, so another Pane process can't write between a read here and the write that follows. */
   transaction(writes: () => void): void {
-    this.db.transaction(writes)();
+    this.db.transaction(writes).immediate();
   }
 
   /** Every row, for the import's counts and checks. */

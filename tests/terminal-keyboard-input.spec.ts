@@ -7,6 +7,7 @@ declare global {
     __terminalInputMessages: string[];
     __holdFontLoads?: Promise<void>;
     __releaseFontLoads?: () => void;
+    __releaseFirstSnapshot?: () => void;
   }
 }
 
@@ -272,19 +273,20 @@ test('CLI panel alternate-screen refresh restores ?1049h and ?2004h so splash re
     const mock = (window as typeof window & {
       __paneTestElectronMock: { emitPanelTerminalOutput(s: string, p: string, output: string): void };
     }).__paneTestElectronMock;
-    window.electronAPI.invoke = (channel: string, ...args: unknown[]) => {
-      if (channel === 'panels:checkInitialized' && args[0] === panelId) return Promise.resolve(false);
+    window.electronAPI.invoke = async (channel: string, ...args: unknown[]) => {
+      if (channel === 'panels:checkInitialized' && args[0] === panelId) return false;
       if (channel === 'terminal:getState' && args[0] === panelId) {
-        return Promise.resolve({
+        if (!window.__releaseFirstSnapshot) await new Promise<void>(resolve => { window.__releaseFirstSnapshot = resolve; });
+        return {
           isAlternateScreen: true,
           serializedBuffer: '\x1b[?1049h\x1b[Hsplash\x1b[?2004h',
-        });
+        };
       }
-      if (channel === 'terminal:resize' && args[0] === panelId && JSON.stringify(args[3]) === '{"force":true}') {
+      if (channel === 'terminal:resize' && args[0] === panelId && args[3] instanceof Object && 'force' in args[3] && args[3].force === true) {
         mock.emitPanelTerminalOutput(sessionId, panelId, 'SPLASH_LINE_1\r\nSPLASH_LINE_2\r\n');
       }
-      if (channel === 'terminal:getAltScreenState') return Promise.resolve({ isAlternateScreen: false });
-      if (channel === 'terminal:clipboard-paste-image') return Promise.resolve(null);
+      if (channel === 'terminal:getAltScreenState') return { isAlternateScreen: false };
+      if (channel === 'terminal:clipboard-paste-image') return null;
       if (channel === 'terminal:input') window.__terminalInputMessages.push(String(args[1]));
       return invoke(channel, ...args);
     };
@@ -294,6 +296,14 @@ test('CLI panel alternate-screen refresh restores ?1049h and ?2004h so splash re
   const terminal = page.getByRole('tabpanel');
   const input = terminal.locator('.xterm-helper-textarea').first();
   await expect(input).toBeAttached();
+  await expect.poll(() => page.evaluate(() => Boolean(window.__releaseFirstSnapshot))).toBe(true);
+  await input.focus();
+  await dispatchTerminalPaste(page, 'while\nloading');
+  await page.keyboard.press('Enter');
+  expect(await inputMessages(page)).toEqual([]);
+  await page.evaluate(() => { window.__releaseFirstSnapshot?.(); });
+  await expect.poll(() => inputMessages(page)).toEqual(['\x1b[200~while\rloading\x1b[201~', '\r']);
+  await page.evaluate(() => { window.__terminalInputMessages = []; });
   await expect(terminal.getByRole('status', { name: 'Loading terminal' })).toHaveCount(0);
   await input.focus();
 

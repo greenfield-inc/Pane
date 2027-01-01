@@ -1,7 +1,7 @@
 # The Session orchestrator as a chat on the phone (J17): quiet turns fold to one
-# line that opens to its steps, and each worker is one line whose Open goes to
-# its Pane. Needs the chat-tabs dev host (chat-tabs.yaml) and SESSION_ID, a
-# Claude Session created there with chat tabs on and one associated Pane.
+# line that opens to its steps, and its Panes open from the ••• menu. Needs the
+# chat-tabs dev host (chat-tabs.yaml) and SESSION_ID, a Claude Session created
+# there with chat tabs on and one associated Pane.
 appId: com.dcouple.pane.mobile
 name: Session chat
 ---
@@ -24,18 +24,31 @@ name: Session chat
     id: chat-send
 # A finished turn is one line; tapping it shows the steps grouped by kind.
 - extendedWaitUntil:
-    visible: "Worked .* · 12 steps.*"
+    visible: "Worked for .* · .*"
     timeout: 30000
 - assertNotVisible: "Step 1"
-- tapOn:
-    id: chat-fold
+# Only the newest turn shows its time, so an older one is never opened instead.
+- tapOn: "Worked for .* · .*"
 - assertVisible:
     id: chat-step-explore
-- assertVisible:
-    id: "chat-worker-.*"
+# A long press on a message offers Copy and Select text.
+- longPressOn:
+    id: chat-reply
+- assertVisible: "Select text"
+- tapOn: "Copy"
+- assertVisible: "Copied"
+# The Session's Panes open from More.
 - tapOn:
-    id: "chat-worker-open-.*"
+    id: session-switch
+- tapOn:
+    id: terminal-more
 - extendedWaitUntil:
     visible:
-      id: pane-detail-screen
+      id: "session-menu-pane-.*"
+    timeout: 10000
+- tapOn:
+    id: "session-menu-pane-.*"
+- extendedWaitUntil:
+    visible:
+      id: terminal-panel-tabs
     timeout: 20000

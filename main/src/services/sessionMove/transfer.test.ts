@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { gzipSync } from 'zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MoveReceiver, packageFile, sendFile, type ChunkSender } from './transfer';
 
@@ -68,6 +69,18 @@ describe('sendFile', () => {
     };
     await expect(sendFile(tampering, 'move-12345678', 'a.txt', source)).rejects.toThrow(/doesn't match/);
     expect(fs.existsSync(receiver.filePath('move-12345678', 'a.txt'))).toBe(false);
+  });
+
+  it('stops a file that unpacks past the limit, and sends it only once', async () => {
+    const receiver = new MoveReceiver(path.join(dir, 'staging'), { maxFileBytes: 1000 });
+    const bomb = gzipSync(Buffer.alloc(100_000)).toString('base64');
+    await expect(receiver.write({ moveId: 'move-12345678', path: 'a.bin', offset: 0, content: bomb, last: { bytes: 10, sha256: 'x' } })).rejects.toMatchObject({ code: 'ERR_MOVE_FILE_TOO_LARGE' });
+    expect(fs.existsSync(receiver.filePath('move-12345678', 'a.bin'))).toBe(false);
+    const source = path.join(dir, 'big.bin');
+    fs.writeFileSync(source, Buffer.alloc(100_000));
+    const sender = through(receiver);
+    await expect(sendFile(sender, 'move-12345678', 'big.bin', source)).rejects.toMatchObject({ code: 'ERR_MOVE_FILE_TOO_LARGE' });
+    expect(sender.calls).toBe(1);
   });
 
   it('refuses a package path that climbs out of the staging folder', async () => {

@@ -72,17 +72,12 @@ describe('two-column split surfaces', () => {
     // The approvals list leaves the Session beside it 360px.
     ['approvalsList', 1400, 260, 1040, 400],
     ['approvalsList', 620, 260, 260, 260],
-    // The Autopilot chat starts at 44% of the view (380 to 720) and leaves the stack 300px.
-    ['autopilotChat', 1200, 380, 900, 528],
-    ['autopilotChat', 2400, 380, 1600, 720],
-    ['autopilotChat', 800, 380, 500, 380],
   ] as const)('resolves %s at %ipx', (surface, container, floor, cap, effective) => {
     expect(resolveOuterPanelSize(OUTER_PANEL_CONFIGS[surface], container)).toEqual({ floor, cap, effectivePx: effective });
   });
 
   it.each([
     ['approvalsList', 619],
-    ['autopilotChat', 679],
   ] as const)('hands %s back to its own narrow layout below both minimums (%ipx)', (surface, container) => {
     const config = OUTER_PANEL_CONFIGS[surface];
     const policy = resolveOuterPanelRenderPolicy(config, resolveOuterPanelSize(config, container, 500), true);
@@ -92,7 +87,6 @@ describe('two-column split surfaces', () => {
 
   it('sits on the start edge, so dragging toward the end grows it', () => {
     expect(OUTER_PANEL_CONFIGS.approvalsList.edge).toBe('start');
-    expect(OUTER_PANEL_CONFIGS.autopilotChat.edge).toBe('start');
     expect(OUTER_PANEL_CONFIGS.worktreeInspector).not.toHaveProperty('edge');
   });
 });

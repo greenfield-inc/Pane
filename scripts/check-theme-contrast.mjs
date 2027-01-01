@@ -44,6 +44,7 @@ const COLORS_CSS = path.join(here, '..', 'frontend', 'src', 'styles', 'tokens', 
 //   cvd       also gate the colour-vision-deficiency simulation (Okabe-Ito theme)
 const STANDARD = { body: 4.5, ui: 3, terminal: 4.5 };
 const GATED_THEMES = {
+  'graphite': STANDARD,
   // neon (#451)
   'synthwave': STANDARD,
   'acid': STANDARD,

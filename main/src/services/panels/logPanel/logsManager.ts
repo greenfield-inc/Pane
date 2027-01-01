@@ -7,7 +7,7 @@ import { addSessionLog, clearSessionLogs } from '../../session-logs';
 import { getShellPath } from '../../../utils/shellPath';
 import type { AnalyticsManager } from '../../analyticsManager';
 import type { PaneEventArgument } from '../../../core/eventSink';
-import { WSLContext, buildWSLENV } from '../../../utils/wslUtils';
+import { WSLContext, buildWSLENV, escapeForBash } from '../../../utils/wslUtils';
 import { databaseService } from '../../database';
 import { ProjectEnvService } from '../../projectEnvVars';
 import { teammatePaneCaller } from '../../../daemon/commandRegistry';
@@ -146,32 +146,24 @@ export class LogsManager {
     // The project's variables; Pane's own PATH and PANE_* below win over them.
     const projectEnv = await projectEnvService.resolveForSession(sessionId, teammatePaneCaller());
     for (const warning of projectEnv.warnings) {
-      await this.handleOutput(panel.id, sessionId, `${warning}\n`, 'stderr');
+      await this.handleOutput(sessionId, `${warning}\n`, 'stderr');
     }
 
     let childProcess: ChildProcess;
 
+    const env = {
+      ...process.env,
+      ...projectEnv.env,
+      PATH: shellPath,
+      PANE_PORT: panePort,
+      PANE_WORKSPACE_PATH: cwd
+    };
     if (wslContext) {
-      // Env vars set on the wsl.exe Windows process do not cross into the distro shell;
-      // WSLENV tells WSL to copy the listed vars into the Linux env (see buildWSLENV docs)
-      childProcess = this.spawnProcess('wsl.exe', ['-d', wslContext.distribution, '--', 'bash', '-c', `cd '${cwd}' && ${command}`], {
-        env: {
-          ...process.env,
-          ...projectEnv.env,
-          PATH: shellPath,
-          PANE_PORT: panePort,
-          PANE_WORKSPACE_PATH: cwd,
-          WSLENV: buildWSLENV(['PANE_PORT', 'PANE_WORKSPACE_PATH', ...Object.keys(projectEnv.env)])
-        }
+      const WSLENV = buildWSLENV(['PANE_PORT', 'PANE_WORKSPACE_PATH', ...Object.keys(projectEnv.env)], env);
+      childProcess = this.spawnProcess('wsl.exe', ['-d', wslContext.distribution, '--exec', 'bash', '-c', `cd ${escapeForBash(cwd)} && ${command}`], {
+        env: { ...env, WSLENV }
       });
     } else {
-      const env = {
-        ...process.env,
-        ...projectEnv.env,
-        PATH: shellPath,
-        PANE_PORT: panePort,
-        PANE_WORKSPACE_PATH: cwd
-      };
       // On Windows the script's programs come from the PATH, not the project (a script of the
       // project's own, like build.cmd, still runs), and cmd.exe is named by full path.
       const line = process.platform === 'win32'
@@ -194,11 +186,11 @@ export class LogsManager {
       });
       
       childProcess.stdout?.on('data', (data) => {
-        this.handleOutput(panel.id, sessionId, data.toString(), 'stdout');
+        this.handleOutput(sessionId, data.toString(), 'stdout');
       });
       
       childProcess.stderr?.on('data', (data) => {
-        this.handleOutput(panel.id, sessionId, data.toString(), 'stderr');
+        this.handleOutput(sessionId, data.toString(), 'stderr');
       });
       
       childProcess.on('exit', (code) => {
@@ -206,11 +198,11 @@ export class LogsManager {
       });
       
       childProcess.on('error', (error) => {
-        this.handleOutput(panel.id, sessionId, `Process error: ${error.message}`, 'stderr');
+        this.handleOutput(sessionId, `Process error: ${error.message}`, 'stderr');
         this.handleProcessExit(panel.id, sessionId, 1);
       });
     } else {
-      this.handleOutput(panel.id, sessionId, 'Failed to start process', 'stderr');
+      this.handleOutput(sessionId, 'Failed to start process', 'stderr');
       this.handleProcessExit(panel.id, sessionId, 1);
     }
   }
@@ -367,27 +359,9 @@ export class LogsManager {
     }
   }
   
-  private handleOutput(panelId: string, sessionId: string, content: string, type: 'stdout' | 'stderr'): void {
+  private handleOutput(sessionId: string, content: string, type: 'stdout' | 'stderr'): void {
     const level = type === 'stderr' ? 'error' : 'info';
     addSessionLog(sessionId, level, content, 'Script');
-    
-    this.sendRendererEvent('panel:event', {
-      type: 'process:output',
-      source: {
-        panelId,
-        panelType: 'logs',
-        sessionId
-      },
-      data: { content, type },
-      timestamp: new Date().toISOString()
-    });
-
-    // Also send logs-specific output event for the panel
-    this.sendRendererEvent('logs:output', {
-      panelId,
-      content,
-      type
-    });
   }
   
   private async handleProcessExit(panelId: string, sessionId: string, code: number | null): Promise<void> {
@@ -465,6 +439,11 @@ export class LogsManager {
     return this.activeProcesses.get(logsPanel.id);
   }
   
+  /** Run scripts still going, across every Pane. */
+  runningCount(): number {
+    return this.activeProcesses.size;
+  }
+
   async cleanup(): Promise<void> {
     for (const panelId of this.activeProcesses.keys()) {
       await this.stopScript(panelId);

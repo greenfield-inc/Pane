@@ -14,7 +14,7 @@ export interface OpenedPane {
 export interface HoldMenuInput {
   state: WidgetSnapshot['state'];
   counts: WidgetSnapshot['counts'];
-  /** The computer most Panes are on can't be reached: the first item says so in place of counts. */
+  /** A computer that can't be reached, so what needs you isn't known: the first item says so in place of counts. */
   lost: { name: string; since: string } | null;
   /** What waits, oldest first (the order Needs you lists it): the first is the most urgent. */
   waiting: readonly WidgetQuestion[];
@@ -24,7 +24,7 @@ export interface HoldMenuInput {
   pinned: readonly WidgetPaneRow[];
   /** Panes opened lately on any device, newest first: what fills a slot when pins run out. */
   opened: readonly OpenedPane[];
-  /** Where New Pane creates: the computer New was last used on, or null when none can take a new Pane. */
+  /** Where New Session creates: the computer New was last used on, or null when none can take a new Session. */
   newOn: { key: string; name: string } | null;
   clock(at: number): string;
 }
@@ -32,13 +32,13 @@ export interface HoldMenuInput {
 /**
  * The hold menu (D-17, Option 3): the counts, the most urgent approval, the Pane last opened and
  * the top pin. A slot with nothing to show takes the next pin, then the next Pane opened lately,
- * then New Pane, which comes last and only when a slot is free. No Pane appears twice, and the
+ * then New Session, which comes last and only when a slot is free. No Pane appears twice, and the
  * menu is never empty.
  */
 export function buildHoldMenu(input: HoldMenuInput): WidgetMenuItem[] {
   const { state, clock } = input;
   if (state === 'unpaired') return [{ id: 'pane://home', icon: 'pair', status: null, title: 'Pair a computer', subtitle: null, label: 'Pair a computer', link: 'pane://home' }];
-  const create = newPane(input.newOn);
+  const create = newSession(input.newOn);
   if (state === 'loading') return [create ?? needsYou()];
 
   const items: WidgetMenuItem[] = [countsItem(input)];
@@ -61,12 +61,15 @@ export function buildHoldMenu(input: HoldMenuInput): WidgetMenuItem[] {
 
 function countsItem({ counts, lost }: HoldMenuInput): WidgetMenuItem {
   const link = 'pane://home?tile=needs';
+  const totals = `${counts.working ?? 0} working · ${counts.pinned ?? 0} pinned · ${counts.all ?? 0} all`;
   if (lost || counts.needs === null) {
-    const title = lost ? `${lost.name} is offline` : 'Needs you';
-    return { id: link, icon: 'offline', status: null, title, subtitle: lost ? `Last heard ${lost.since}` : null, label: androidLabel(title), link };
+    const title = lost ? `${lost.name} is offline` : 'Needs you: not up to date';
+    // Only what needs you may be unknown: the other counts then still show.
+    const subtitle = counts.needs === null && counts.working !== null ? totals : lost?.since ? `Last heard ${lost.since}` : null;
+    return { id: link, icon: 'offline', status: null, title, subtitle, label: androidLabel(title), link };
   }
   const title = counts.needs === 0 ? 'Nothing needs you' : `${counts.needs} need${counts.needs === 1 ? 's' : ''} you`;
-  const subtitle = `${counts.working ?? 0} working · ${counts.pinned ?? 0} pinned · ${counts.all ?? 0} all`;
+  const subtitle = totals;
   return { id: link, icon: 'counts', status: counts.needs > 0 ? 'needs' : null, title, subtitle, label: `${title} · ${counts.working ?? 0} working`, link };
 }
 
@@ -86,10 +89,10 @@ function pinItem(row: WidgetPaneRow): WidgetMenuItem {
   return paneItem(row, row.machineName ? `Pinned · ${row.machineName}` : 'Pinned', 'pin');
 }
 
-function newPane(on: HoldMenuInput['newOn']): WidgetMenuItem | null {
+function newSession(on: HoldMenuInput['newOn']): WidgetMenuItem | null {
   if (!on) return null;
   const link = `pane://new?host=${encodeURIComponent(on.key)}`;
-  return { id: link, icon: 'new', status: null, title: 'New Pane', subtitle: `On ${on.name}`, label: androidLabel(`New Pane on ${on.name}`), link };
+  return { id: link, icon: 'new', status: null, title: 'New Session', subtitle: `On ${on.name}`, label: androidLabel(`New Session on ${on.name}`), link };
 }
 
 /** Paired with no list read yet and no computer to create on: still one way in. */

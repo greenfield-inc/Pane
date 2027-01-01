@@ -110,10 +110,10 @@ it('keeps the earlier kept copy until the new one is in place (F-2)', async () =
   }
   expect(fs.readFileSync(path.join(kept, 'earlier'), 'utf8')).toBe('from the last move');
   expect(fs.readFileSync(path.join(staging, '.env'), 'utf8')).toBe('SECRET=1\n');
-  expect(fs.existsSync(`${kept}.previous`)).toBe(false);
+  expect(fs.readdirSync(path.dirname(kept)).sort()).toEqual(['pane-1', 'pane-1.incoming']);
 });
 
-it('replaces an earlier kept copy on success and leaves no staging behind', async () => {
+it('never deletes a kept copy that did not go back: a new one leaves it beside it, under its own name', async () => {
   const wt = path.join(dir, 'wt');
   const kept = path.join(dir, 'repo/.git/pane-moved/pane-1');
   fs.mkdirSync(kept, { recursive: true });
@@ -121,9 +121,23 @@ it('replaces an earlier kept copy on success and leaves no staging behind', asyn
   fs.writeFileSync(path.join(wt, '.env'), 'SECRET=2\n');
   expect(await keepIgnoredFiles(wt, 'pane-1', ['.env'])).toEqual(['.env']);
   expect(fs.readFileSync(path.join(kept, '.env'), 'utf8')).toBe('SECRET=2\n');
-  expect(fs.existsSync(path.join(kept, 'earlier'))).toBe(false);
-  expect(fs.existsSync(`${kept}.incoming`)).toBe(false);
-  expect(fs.existsSync(`${kept}.previous`)).toBe(false);
+  const [now, earlier, ...rest] = fs.readdirSync(path.dirname(kept)).sort();
+  expect(now).toBe('pane-1');
+  expect(rest).toEqual([]);
+  expect(fs.readFileSync(path.join(path.dirname(kept), earlier, 'earlier'), 'utf8')).toBe('from the last move');
+});
+
+it('leaves a kept file where it is when the worktree has a different one by that name', async () => {
+  const wt = path.join(dir, 'wt');
+  const kept = path.join(dir, 'repo/.git/pane-moved/pane-1');
+  fs.mkdirSync(kept, { recursive: true });
+  fs.writeFileSync(path.join(kept, '.env'), 'SECRET=mine\n');
+  fs.writeFileSync(path.join(kept, 'local.db'), 'rows');
+  fs.writeFileSync(path.join(wt, '.env'), 'SECRET=from the branch\n');
+  await bringBackIgnoredFiles(wt, 'pane-1');
+  expect(fs.readFileSync(path.join(wt, 'local.db'), 'utf8')).toBe('rows');
+  expect(fs.readFileSync(path.join(wt, '.env'), 'utf8')).toBe('SECRET=from the branch\n');
+  expect(fs.readFileSync(path.join(kept, '.env'), 'utf8')).toBe('SECRET=mine\n');
 });
 
 it.skipIf(process.platform === 'win32')('keeps the whole copy in staging when the source is only partly removed after a copy across volumes (F-2)', async () => {

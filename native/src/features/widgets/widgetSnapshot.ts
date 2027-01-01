@@ -123,8 +123,8 @@ export interface WidgetQuestion {
   open: string | null;
   /**
    * The approval's version (1 until the asker updates it): an answer from a small surface is sent
-   * only for the version it showed. The watch is not sent this field, so each button's `value`
-   * names it too.
+   * only for the version it showed. The watch sends this field with dictation. Each button's
+   * `value` carries its own version.
    */
   revision: number;
   /**
@@ -150,7 +150,7 @@ export interface WidgetMenuItem {
   icon: WidgetMenuIcon;
   /** The colour Android tints the icon: a Pane's status, `needs` for what waits; null for neutral. */
   status: WidgetStatus | null;
-  /** iPhone's first line: "2 need you", the question, a Pane's name, "New Pane". */
+  /** iPhone's first line: "2 need you", the question, a Pane's name, "New Session". */
   title: string;
   /** iPhone's second line: "4 working · 3 pinned · 12 all", "rate-limit-retries · 9:41", "Last opened 9:50". Clock times, never ages: the menu does not redraw by itself. */
   subtitle: string | null;

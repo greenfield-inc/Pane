@@ -6,7 +6,7 @@ import { SESSION_LIST_SUMMARY, type OrchestrationSessionCreateInput, type Sessio
 import { agentFarmProfileListSchema, type AgentFarmProfileList } from '../../../shared/types/agentFarmProfiles';
 import type { CreateSessionRequest } from '../../../shared/types/session';
 import type { MachineEntry, MachineOs } from './machineList';
-import { startOwnPaneCreation } from './ownPaneCreations';
+import { watchOwnPaneCreation } from './ownPaneCreations';
 
 /**
  * The New dialog's machines: which ones it offers, which one it starts on, and how it reads
@@ -106,6 +106,7 @@ const runtimesSchema = boundary.object({
   distributions: boundary.array(boundary.string),
   promptAtLaunch: boundary.optional(boundary.boolean),
   chatTabs: boundary.optional(boundary.boolean),
+  installedAgents: boundary.optional(boundary.array(boundary.string)),
 });
 const sessionNamesSchema = boundary.object({ sessions: boundary.array(boundary.object({ name: boundary.string })) });
 const createdPaneSchema = boundary.object({ id: boundary.nonEmptyString, clientRequestId: boundary.optional(boundary.string) });
@@ -176,14 +177,16 @@ export interface PaneCreation {
   reply: MachineReply;
   /** The new Panes' ids, filled as the machine reports each one created; the host may suffix their names. */
   createdIds: string[];
-  /** Stops listening for more of them. */
+  /** After the switch lands, open later arrivals only while the person stays there. */
+  watch: () => void;
+  /** Stop collecting ids, including when the switch was cancelled. */
   stop: () => void;
 }
 
 /** Creates Panes on the machine and collects their ids, so this desktop opens them once it is on that machine. */
 export async function createPaneOn(machine: Pick<NewMachine, 'id'>, request: CreateSessionRequest): Promise<PaneCreation> {
   const api = machinesApi();
-  const clientRequestId = startOwnPaneCreation();
+  const clientRequestId = crypto.randomUUID();
   const createdIds: string[] = [];
   const stop = api.onEvent((event) => {
     if (event.type !== 'event' || event.machineId !== machine.id || event.channel !== 'session:created') return;
@@ -193,7 +196,7 @@ export async function createPaneOn(machine: Pick<NewMachine, 'id'>, request: Cre
   try {
     const reply = await run(machine.id, { type: 'create-pane', request: { ...request, clientRequestId } });
     if (!reply.success) stop();
-    return { reply, createdIds, stop };
+    return { reply, createdIds, stop, watch: () => watchOwnPaneCreation(clientRequestId) };
   } catch (error) {
     stop();
     throw error;

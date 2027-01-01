@@ -1,3 +1,4 @@
+import { BrowserDownload } from '../../documents/DownloadButton';
 import React, { useState, useRef, useEffect, useCallback, useMemo, useReducer } from 'react';
 import { ArrowLeft, ArrowRight, RotateCw, Loader2, ChevronDown, Copy, Check, FileCode, ExternalLink, Radio } from 'lucide-react';
 import type { ToolPanel, BrowserPanelState } from '../../../../../shared/types/panels';
@@ -10,6 +11,7 @@ import { BROWSER_NAVIGATE_EVENT, browserPageFor, browserPagePhase, browserPageRe
 import { useSessionStore } from '../../../stores/sessionStore';
 import { openFileInEditor } from '../../../services/openFileInEditor';
 import { hasFileProtocol, localTargetOf, loopbackPortOf, remapLoopbackPort, type LocalTarget } from '../../../../../shared/utils/browserUrl';
+import type { ZoomStep } from '../../../../../shared/utils/zoomSteps';
 import { useListeningPorts } from '../../../hooks/useListeningPorts';
 import { useConfigStore } from '../../../stores/configStore';
 import { useRemoteRuntimeState } from '../../../hooks/useRemoteRuntimeState';
@@ -18,12 +20,13 @@ import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../../ui/Skeleton';
 import { PortsList } from './PortsList';
 import { RefusedFilesNotice, type FileRefusal } from './RefusedFilesNotice';
 import { TabNotices, type ShownTabNotice } from './TabNotices';
-import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../../../../shared/types/browser';
+import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../../../../shared/types/browser';
 import { FindBar } from '../../find/FindBar';
 import { usePanelFind } from '../../find/usePanelFind';
 import { closeFind, getFindBar, reportFindResult, setFindQuery, useFindBar } from '../../find/findController';
 import { createBrowserFindAdapter } from './browserFind';
 import { AgentOverlay } from './AgentDriving';
+import { BrowserZoomControls, useBrowserZoomKeys } from './BrowserZoom';
 import { ExpandButton } from '../../expand/ExpandButton';
 import { registerExpandTarget } from '../../expand/expandTargets';
 import { useGuestEscape } from '../../expand/guestEscape';
@@ -69,8 +72,9 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   const [devToolsOpen, setDevToolsOpen] = useState(false);
   const [fileSession, setFileSession] = useState<{ panelId: string; partition: string | null } | null>(null);
   const [copied, setCopied] = useState(false);
-  // The active tab shows the ports: the Ports count, or the list when no page is open.
-  const { snapshot: ports, refresh: refreshPorts } = useListeningPorts({ onScreen: isActive });
+  const [portsMenuOpen, setPortsMenuOpen] = useState(false);
+  // The active tab shows the ports: the Ports count, and the list when no page is open or in the Ports menu.
+  const ports = useListeningPorts({ onScreen: isActive, listed: isActive && (!currentUrlFromPanelState || portsMenuOpen) });
   // Null until the config loads: until then this desktop may be remote.
   const remoteMode = useConfigStore((state) => (state.config ? state.config.remoteDaemon?.client.mode === 'remote' : null));
   const isRemoteMode = remoteMode === true;
@@ -242,6 +246,26 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
     focusFindInput: () => document.querySelector<HTMLInputElement>(`[data-find-input="${CSS.escape(panel.id)}"]`)?.focus(),
   }), [panel.id]);
   usePanelFind(panel.id, findRootRef, findAdapter);
+  // The page's zoom as main last said it; a page that mounts anew starts at 100%.
+  const [zoom, setZoom] = useState(1);
+  useEffect(() => {
+    setZoom(1);
+    const handler = (event: Event) => {
+      // SAFETY: preload dispatches this event with main's payload.
+      const detail = (event as CustomEvent<{ panelId: string; zoom: number }>).detail;
+      if (detail.panelId === panel.id) setZoom(detail.zoom);
+    };
+    window.addEventListener(BROWSER_PAGE_ZOOM_CHANNEL, handler);
+    return () => window.removeEventListener(BROWSER_PAGE_ZOOM_CHANNEL, handler);
+  }, [panel.id, webview]);
+  const zoomUnavailable = pageWcId === null ? '' : pageSize?.mobile ? 'A phone controls this page. Click the page to zoom it here.' : undefined;
+  const zoomPage = useCallback((step: ZoomStep) => {
+    if (pageWcId === null) return;
+    void window.electronAPI.invoke('browser-panel:zoom', pageWcId, step).then((result: { success: boolean; error?: string }) => {
+      if (!result.success) setUrlError(`Unable to zoom this page: ${result.error ?? 'it did not answer'}`);
+    });
+  }, [pageWcId]);
+  useBrowserZoomKeys(findRootRef, panel.id, zoomPage);
   const findOpen = useFindBar(panel.id).open;
   // Main forwards Escape from the page only while this tab's bar is open.
   const syncFindActive = useCallback((open: boolean) => {
@@ -271,7 +295,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
   const devToolsPageRef = useRef<number | null>(null);
 
   const addPanel = usePanelStore((state) => state.addPanel);
-  const setActivePanelInStore = usePanelStore((state) => state.setActivePanel);
+  const requestActivation = usePanelStore(state => state.requestActivation);
 
   // Resizable DevTools column
   const { width: devToolsWidth, startResize: startDevToolsResize } = useResizable({
@@ -614,17 +638,16 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
         type: 'browser',
         title,
         initialState: { customState: { currentUrl: popupUrl, isPopup: true } }
-      }).then(async (newPanel) => {
+      }).then(newPanel => {
         addPanel(newPanel);
-        setActivePanelInStore(panel.sessionId, newPanel.id);
-        await panelApi.setActivePanel(panel.sessionId, newPanel.id);
+        requestActivation({ sessionId: panel.sessionId, panelId: newPanel.id, openerPanelId: panel.id });
       }).catch((err) => {
         console.error('[BrowserPanel] Failed to create popup panel:', err);
       });
     };
     window.addEventListener('browser-panel:popup-requested', handler);
     return () => window.removeEventListener('browser-panel:popup-requested', handler);
-  }, [panel.id, panel.sessionId, addPanel, setActivePanelInStore]);
+  }, [panel.id, panel.sessionId, addPanel, requestActivation]);
 
   // A host file this page asked for and did not get, often a script or stylesheet the page
   // never shows. Main names the file and why, so the person sees what to fix.
@@ -725,17 +748,16 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
       if (action === 'ignore') return;
       if (action === 'reload') webviewRef.current?.reload();
       else navigateTo(request.url);
-      setActivePanelInStore(panel.sessionId, panel.id);
-      panelApi.setActivePanel(panel.sessionId, panel.id).catch(() => {});
+      requestActivation({ sessionId: panel.sessionId, panelId: panel.id });
     };
     window.addEventListener(BROWSER_NAVIGATE_EVENT, handler);
     return () => window.removeEventListener(BROWSER_NAVIGATE_EVENT, handler);
-  }, [panel.sessionId, panel.id, setActivePanelInStore, navigateTo]);
+  }, [panel.sessionId, panel.id, requestActivation, navigateTo]);
 
   return (
     <div ref={findRootRef} className="flex flex-col h-full bg-bg-primary">
-      {/* Browser chrome */}
-      <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border-primary bg-bg-chrome flex-shrink-0">
+      {/* Browser chrome: in a narrow split the last tools wrap to a second row, so the address keeps its room. */}
+      <div className="flex flex-wrap items-center gap-1.5 px-2 py-1.5 border-b border-border-primary bg-bg-chrome flex-shrink-0">
         <button
           onClick={handleBack}
           disabled={!canGoBack}
@@ -792,7 +814,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
         <form
           onSubmit={handleSubmit}
           className={cn(
-            'flex flex-1 min-w-0 items-center rounded bg-bg-primary border border-border-primary',
+            'flex flex-1 min-w-36 items-center rounded bg-bg-primary border border-border-primary',
             'focus-within:border-border-focus',
             urlError && 'border-red-500'
           )}
@@ -813,21 +835,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
             </span>
           )}
         </form>
-        {onViewLive && (
-          <button
-            type="button"
-            onClick={onViewLive}
-            className={cn(
-              'flex flex-shrink-0 items-center gap-1 rounded border border-border-primary px-2 py-1 text-xs text-text-secondary',
-              'transition-colors hover:bg-surface-hover hover:text-text-primary'
-            )}
-            title="Show the page live from the computer the agent works on"
-            data-testid="browser-view-live"
-          >
-            <Radio className="h-3 w-3" />
-            View live
-          </button>
-        )}
+        <BrowserDownload panelId={panel.id} url={shownUrl} />
         <button
           type="button"
           onClick={handleCopyUrl}
@@ -874,7 +882,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
             width="auto"
             menuClassName="w-96"
             items={[]}
-            onOpenChange={open => { if (open) refreshPorts(); }}
+            onOpenChange={setPortsMenuOpen}
             footer={({ close }) => (
               <PortsList
                 snapshot={ports}
@@ -903,9 +911,20 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
             }
           />
         )}
-        <ExpandButton id={expandId} />
+        <div className="ml-auto flex flex-shrink-0 items-center gap-1.5">
+          <BrowserZoomControls zoom={zoom} onZoom={zoomPage} unavailable={zoomUnavailable} />
+          <ExpandButton id={expandId} />
+        </div>
       </div>
 
+      {onViewLive && (
+        <div className="flex flex-shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border-primary bg-bg-chrome px-3 py-1 text-xs text-text-secondary">
+          <span className="min-w-0 basis-56 grow break-words">Sign-ins here stay on this computer. To sign in on {remoteRuntime.connectionState.activeProfileLabel ?? 'the host'}, choose View live, then Take over.</span>
+          <button type="button" onClick={onViewLive} className="flex flex-shrink-0 items-center gap-1 text-interactive hover:text-interactive-hover" data-testid="browser-view-live">
+            <Radio className="h-3 w-3" />View live
+          </button>
+        </div>
+      )}
       {/* Error feedback */}
       {urlError && (
         <div className="text-xs text-red-500 px-2 py-1 bg-bg-primary border-b border-border-primary">
@@ -979,7 +998,7 @@ const BrowserPanel: React.FC<BrowserPanelProps> = ({ panel, isActive, onViewLive
           />}
           </SkeletonSwap>
 
-          <AgentOverlay panelId={panel.id} driver={driver} />
+          {(onHost || driver?.by === 'person') && <AgentOverlay panelId={panel.id} driver={driver} />}
 
           {/* DevTools resize handle + placeholder div (overlaid by WebContentsView from main process) */}
           {devToolsOpen && (

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { load } from 'js-yaml';
 
 import { EXPECTED_JOBS, REPORTED_ONLY_JOBS, SKIP_WHEN_UNCHANGED, evaluate, skipManifest, workflowJobIds } from './ci-gate.mjs';
 
@@ -93,6 +94,15 @@ test('pushes, merge groups and manual runs skip nothing; pull requests skip only
   assert.deepEqual(Object.keys(PR_SKIP).sort(), ['relay-rust', 'relay-tests', 'runpane-wrapper-tests']);
 });
 
+for (const file of ['build.yml', 'notify-website.yml']) {
+  test(`${file} dispatches pane-release to the website repository`, () => {
+    const workflow = load(readFileSync(new URL(`../.github/workflows/${file}`, import.meta.url), 'utf8'));
+    const steps = Object.values(workflow.jobs).flatMap(job => job.steps ?? []);
+    const releases = steps.filter(step => step.with?.['event-type'] === 'pane-release');
+    assert.deepEqual(releases.map(step => step.with.repository), ['greenfield-inc/runpane-website']);
+  });
+}
+
 // The contract with the real workflow file.
 // A required check that never reports on a merge group holds the queue until
 // it times out, so CI result must run on merge groups.
@@ -147,7 +157,7 @@ test('each Electron suite has shards 1/n to n/n, with none missing', () => {
   for (const [suite, lanes] of Object.entries(bySuite)) {
     assert.deepEqual(lanes, lanes.map((_, index) => `${index + 1}/${lanes.length}`), suite);
   }
-  for (const suite of ['journeys', 'switch']) {
+  for (const suite of ['journeys', 'switch', 'remote']) {
     assert.match(block, new RegExp(`matrix\\.suite == '${suite}'[^\\n]*\\n {6}run: [^\\n]*--shard=\\$\\{\\{ matrix\\.shard \\}\\}/\\$\\{\\{ matrix\\.of \\}\\}`), suite);
   }
 });

@@ -6,7 +6,7 @@ import { decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { fixRequestSchema as coordinatorFixSchema, MoveCoordinator, moveRequestSchema, sessionRequestSchema, statusRequestSchema } from '../services/sessionMove/coordinator';
 import { fixRequestSchema, MoveImporter, moveIdRequestSchema, preflightRequestSchema, refuseTeammateMove } from '../services/sessionMove/importer';
 import { writeRequestSchema } from '../services/sessionMove/transfer';
-import { testPeers } from '../services/sessionMove/peer';
+import { linkedMoveComputers, testPeers } from '../services/sessionMove/peer';
 
 /** How long after Pane starts an interrupted move resumes. */
 const RESUME_AFTER_START_MS = 10_000;
@@ -34,7 +34,7 @@ export function registerSessionMoveHandlers(ipcMain: IpcMain, services: AppServi
   register(SESSION_MOVE_CHANNELS.status, async (request: PaneCommandValue) => coordinator.status(decodeBoundary(request, statusRequestSchema)));
   register(SESSION_MOVE_CHANNELS.stopNow, async (request: PaneCommandValue) => coordinator.stopNow(decodeBoundary(request, sessionRequestSchema)));
   register(SESSION_MOVE_CHANNELS.cancel, (request: PaneCommandValue) => coordinator.cancel(decodeBoundary(request, sessionRequestSchema)));
-  register(SESSION_MOVE_CHANNELS.peers, async () => ({ peers: testPeers().map(peer => peer.name) }));
+  register(SESSION_MOVE_CHANNELS.peers, async () => ({ peers: testPeers().map(peer => peer.name), computers: linkedMoveComputers(services.configManager) }));
 
   // Over the tailnet the source's calls arrive here as remote commands. A loopback test peer's come
   // over the local socket instead, so a dev build that has test peers runs them as remote too, and a

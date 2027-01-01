@@ -1,32 +1,36 @@
-/* assistant-ui minimal template zinc palette, scoped to Chat.
- * Source: assistant-ui/assistant-ui@a24d074, templates/minimal/app/globals.css.
- * The approved default theme is deliberately independent of the surrounding shell.
- */
-/* A chat tab message's text, global so other reading surfaces (the Profiles file viewer) match
- * the chat. Pane's text-size setting zooms the window, so these follow it. */
+/* Chat text size is shared by other reading surfaces, including the Profiles file viewer. */
 :root {
   --chat-message-font-size: 16px;
   --chat-message-line-height: 1.5;
+
+  /* Composer menus and tooltips can be portalled outside the card. */
+  --composer-glide: cubic-bezier(0.22, 1, 0.36, 1);
+  --composer-spring: cubic-bezier(0.22, 1.14, 0.36, 1);
+  --composer-press: var(--duration-press, 90ms);
+  --composer-tooltip: 110ms;
+  --composer-menu: 140ms;
+  --composer-focus: var(--duration-200, 200ms);
+  --composer-unfold: 220ms;
 }
-.agent-chat {
-  --chat-background: oklch(1 0 0);
-  --chat-foreground: oklch(0.141 0.005 285.823);
-  --chat-primary: oklch(0.21 0.006 285.885);
-  --chat-primary-foreground: oklch(0.985 0 0);
-  --chat-muted: oklch(0.967 0.001 286.375);
-  --chat-muted-foreground: oklch(0.552 0.016 285.938);
-  --chat-border: oklch(0.92 0.004 286.32);
-  --chat-destructive: #b91c1c;
-  --chat-ring: oklch(0.705 0.015 286.067);
+
+/* Dropdown portals live outside the thread. System colors keep standalone
+   renderers readable when Pane's theme sheet isn't present. */
+.agent-chat, .chat-popover {
+  --chat-background: var(--color-bg-primary, Canvas);
+  --chat-foreground: var(--color-text-primary, CanvasText);
+  --chat-primary: var(--color-interactive-primary, Highlight);
+  --chat-primary-foreground: var(--color-text-on-interactive, HighlightText);
+  --chat-muted: var(--color-bg-hover, color-mix(in srgb, CanvasText 8%, Canvas));
+  --chat-muted-foreground: var(--color-text-tertiary, GrayText);
+  --chat-border: var(--color-border-primary, color-mix(in srgb, CanvasText 16%, transparent));
+  --chat-destructive: var(--color-status-error, MarkText);
+  --chat-ring: var(--color-focus-ring, Highlight);
+  --chat-surface: var(--color-surface-primary, Canvas);
+  --chat-accent: var(--color-interactive-text, Highlight);
+  --chat-shadow: var(--shadow-xs, 0 1px 2px var(--chat-border)), 0 12px 32px -12px color-mix(in srgb, var(--color-modal-overlay, CanvasText) 16%, transparent);
 }
-.dark .agent-chat {
-  --chat-background: oklch(0.141 0.005 285.823);
-  --chat-foreground: oklch(0.985 0 0);
-  --chat-primary: oklch(0.92 0.004 286.32);
-  --chat-primary-foreground: oklch(0.21 0.006 285.885);
-  --chat-muted: oklch(0.274 0.006 286.033);
-  --chat-muted-foreground: oklch(0.705 0.015 286.067);
-  --chat-border: oklch(1 0 0 / 10%);
-  --chat-destructive: oklch(0.704 0.191 22.216);
-  --chat-ring: oklch(0.552 0.016 285.938);
+
+/* Small text needs more contrast on an accent fill than the Send glyph does. */
+@supports (color: contrast-color(Canvas)) {
+  .chat-popover { --chat-primary-foreground: contrast-color(var(--chat-primary)); }
 }

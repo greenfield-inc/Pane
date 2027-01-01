@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { usePortalContainer } from '../../contexts/PortalContainerContext';
-import { filterSessionChoices, type SessionChoice } from '../../utils/sessionChoices';
+import { filterSessionChoices, type SessionChoice } from '../../../../shared/newSession/sessionChoices';
 import { ProfileAvatar } from '../profiles/ProfileAvatar';
 import { isImeComposing } from '../../utils/ime';
 
@@ -66,8 +66,17 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
   }, [open, portal, minListWidth, variant]);
   useEffect(() => { onOpenChange?.(open); }, [open, onOpenChange]);
   const [query, setQuery] = useState('');
+  const [showMoreProfiles, setShowMoreProfiles] = useState(false);
   const [activeKey, setActiveKey] = useState<string | null>(null);
-  const shown = useMemo(() => filterSessionChoices(choices, query), [choices, query]);
+  const filtered = useMemo(() => filterSessionChoices(choices, query), [choices, query]);
+  const hiddenSecondaryCount = useMemo(
+    () => (query || showMoreProfiles ? 0 : filtered.filter(choice => choice.group === 'profiles' && choice.secondary).length),
+    [filtered, query, showMoreProfiles],
+  );
+  const shown = useMemo(
+    () => (query || showMoreProfiles ? filtered : filtered.filter(choice => !(choice.group === 'profiles' && choice.secondary))),
+    [filtered, query, showMoreProfiles],
+  );
   const active = shown.find(choice => choice.key === activeKey) ?? (query ? shown[0] : shown.find(choice => choice.key === value?.key) ?? shown[0]);
   const optionId = (choice: SessionChoice) => `${listboxId}-${choice.key.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
 
@@ -80,8 +89,14 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
   }, [value?.key, value?.label, query]);
 
   useEffect(() => {
-    if (!open || !active) return;
-    listRef.current?.querySelector(`#${CSS.escape(optionId(active))}`)?.scrollIntoView({ block: 'nearest' });
+    if (!open || !active || !listRef.current) return;
+    const container = listRef.current;
+    const target = container.querySelector<HTMLElement>(`#${CSS.escape(optionId(active))}`);
+    if (!target) return;
+    const containerRect = container.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    if (targetRect.top < containerRect.top) container.scrollTop -= containerRect.top - targetRect.top;
+    else if (targetRect.bottom > containerRect.bottom) container.scrollTop += targetRect.bottom - containerRect.bottom;
   });
 
   const close = () => { setOpen(false); setQuery(''); setActiveKey(null); };
@@ -143,7 +158,12 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
       >
         <ProfileAvatar profileRef={choice.profileRef} agent={choice.agent} size={chip ? 32 : 22} />
         <span className="flex min-w-0 flex-1 flex-col leading-[1.3]">
-          <span className={cn('truncate text-text-primary', chip ? 'text-[14px] font-medium' : 'text-[13px]')}>{choice.label}</span>
+          <span className="flex items-center gap-1.5 min-w-0">
+            <span className={cn('truncate text-text-primary', chip ? 'text-[14px] font-medium' : 'text-[13px]')}>{choice.label}</span>
+            {choice.recommended && (
+              <span className="flex-none rounded-full bg-surface-selected px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.03em] text-text-secondary">Recommended</span>
+            )}
+          </span>
           <span className={cn('truncate text-text-tertiary', chip ? 'text-[12.5px]' : 'text-[11.5px]')}>{choice.disabledReason ?? choice.detail}</span>
         </span>
         {choice.key === value?.key && <Check className="h-3.5 w-3.5 flex-none text-text-tertiary" aria-hidden="true" />}
@@ -161,13 +181,41 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
     restRows.push(heading('profiles'), statusRow);
     headed.add('profiles');
   }
+  let moreProfilesInserted = false;
   for (const choice of rest) {
+    if (choice.group !== 'profiles' && hiddenSecondaryCount > 0 && !moreProfilesInserted) {
+      moreProfilesInserted = true;
+      restRows.push(
+        <button
+          key="more-profiles"
+          type="button"
+          data-testid="to-more-profiles"
+          onMouseDown={event => { event.preventDefault(); setShowMoreProfiles(true); }}
+          className={cn('w-full text-left text-text-tertiary hover:text-text-primary transition-colors', chip ? 'px-4 py-1.5 text-[12.5px]' : 'px-3 py-1 text-[11.5px]')}
+        >
+          More profiles ({hiddenSecondaryCount})…
+        </button>,
+      );
+    }
     // One heading per group, so no two rows share a key.
     if (!headed.has(choice.group)) {
       restRows.push(heading(choice.group));
       headed.add(choice.group);
     }
     restRows.push(option(choice));
+  }
+  if (hiddenSecondaryCount > 0 && !moreProfilesInserted) {
+    restRows.push(
+      <button
+        key="more-profiles"
+        type="button"
+        data-testid="to-more-profiles"
+        onMouseDown={event => { event.preventDefault(); setShowMoreProfiles(true); }}
+        className={cn('w-full text-left text-text-tertiary hover:text-text-primary transition-colors', chip ? 'px-4 py-1.5 text-[12.5px]' : 'px-3 py-1 text-[11.5px]')}
+      >
+        More profiles ({hiddenSecondaryCount})…
+      </button>,
+    );
   }
   // Typed before the profiles arrive: say they're still coming rather than that nothing matches.
   if (query && statusRow) restRows.push(statusRow);
@@ -183,6 +231,7 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
       className={cn(
         // The hidden attribute alone loses to a display class.
         open ? 'flex' : 'hidden',
+        chip && 'composer-menu origin-top-left',
         'z-20 flex-col overflow-hidden bg-surface-primary',
         chip ? 'rounded-2xl shadow-[0_16px_48px_rgba(0,0,0,0.16),0_2px_8px_rgba(0,0,0,0.06)] ring-1 ring-border-secondary' : 'rounded-lg border border-border-primary shadow-lg',
         portal ? 'pointer-events-auto absolute' : 'absolute inset-x-0 top-full mt-1 max-h-96',
@@ -251,7 +300,7 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
         // The field keeps Pane's field look (as on main) until the theme pass (T-160); the chip is a quiet,
         // borderless chip above the composer that sizes to its choice (build 17).
         'h-9 focus-within:ring-2 focus-within:ring-interactive',
-        chip ? 'max-w-[28rem] cursor-text rounded-lg pl-1.5 pr-2 hover:bg-surface-hover' : 'rounded-md border border-border-primary bg-bg-primary px-2.5 focus-within:border-interactive',
+        chip ? 'composer-picker max-w-[28rem] cursor-text rounded-lg pl-1.5 pr-2 hover:bg-surface-hover' : 'rounded-md border border-border-primary bg-bg-primary px-2.5 focus-within:border-interactive',
         disabled && 'opacity-60',
       )}>
         {!query && value && <ProfileAvatar profileRef={value.profileRef} agent={value.agent} size={chip ? 22 : 20} />}
@@ -263,7 +312,7 @@ export const ToField = forwardRef<HTMLInputElement, ToFieldProps>(function ToFie
           </span>
         ) : input}
         {plugin && <span className="flex-none truncate text-[13px] text-text-tertiary">{plugin}</span>}
-        {chip && <ChevronDown className="h-4 w-4 flex-none text-text-tertiary" aria-hidden="true" />}
+        {chip && <ChevronDown className="composer-chevron h-4 w-4 flex-none text-text-tertiary" aria-hidden="true" />}
       </div>
       {portal ? createPortal(list, portal) : list}
     </div>

@@ -32,10 +32,10 @@ const claude = {
 };
 
 const codex = {
-  meta: (cwd: string, timestamp: string) => ({
+  meta: (cwd: string, timestamp: string, extra: JsonObject = {}) => ({
     timestamp,
     type: 'session_meta',
-    payload: { id: 'thread', timestamp, cwd, originator: 'codex-tui', base_instructions: { text: 'x'.repeat(2_000) } },
+    payload: { id: 'thread', timestamp, cwd, originator: 'codex-tui', source: 'cli', ...extra, base_instructions: { text: 'x'.repeat(2_000) } },
   }),
   user: (text: string, timestamp: string) => ({
     timestamp,
@@ -262,6 +262,104 @@ describe('lastAssistantMessage', () => {
     await expect(lastAssistantMessage(codexLocator())).resolves.toBe('QUEUED');
     await expect(lastAssistantMessage(claudeLocator())).resolves.toBeUndefined();
   });
+
+  describe('with several Codex tabs in one folder', () => {
+    const at = (time: string) => `2026-09-27T${time}:00.000Z`;
+    const chat = (id: string, startedAt: string, reply: string, extra: JsonObject = {}) =>
+      writeCodex(id, [codex.meta(worktree, at(startedAt), extra), codex.user('Go', at(startedAt)), codex.assistant(reply, at(startedAt))]);
+    let asked = 0;
+    /** What a tab opened at `openedAt` answers with; every question is a new one to the reader's one-second cache. */
+    const answer = (openedAt: string, others: Array<{ openedAt: string; closedAt?: string; threadId?: string }>) => lastAssistantMessage({
+      ...codexLocator(),
+      notBeforeMs: Date.parse(at(openedAt)) + (asked += 1),
+      otherTabs: others.map(other => ({ createdMs: Date.parse(at(other.openedAt)), closedMs: other.closedAt ? Date.parse(at(other.closedAt)) : undefined, threadId: other.threadId })),
+    });
+
+    it('gives each tab its own chat, also while the other still writes', async () => {
+      chat('builder', '18:01', 'Done, PR 12');
+      await expect(answer('18:00', [{ openedAt: '18:30' }])).resolves.toBe('Done, PR 12');
+      await expect(answer('18:30', [{ openedAt: '18:00' }])).resolves.toBeUndefined();
+      chat('reviewer', '18:31', 'Do not merge');
+      await expect(answer('18:00', [{ openedAt: '18:30' }])).resolves.toBe('Done, PR 12');
+      await expect(answer('18:30', [{ openedAt: '18:00' }])).resolves.toBe('Do not merge');
+      // One of them starts a third chat: it can be either's.
+      chat('new', '18:40', 'Hello');
+      await expect(answer('18:00', [{ openedAt: '18:30' }])).rejects.toThrow('more than one Codex tab');
+      await expect(answer('18:30', [{ openedAt: '18:00' }])).rejects.toThrow('more than one Codex tab');
+    });
+
+    it('does not take the only chat when a tab that has none may own it', async () => {
+      chat('one', '18:31', 'Do not merge');
+      await expect(answer('18:00', [{ openedAt: '18:30' }])).rejects.toThrow('more than one Codex tab');
+      // The other tab's chat is known by its id, or that tab closed before this one started.
+      await expect(answer('18:00', [{ openedAt: '18:30', threadId: 'one' }])).resolves.toBeUndefined();
+      await expect(answer('18:00', [{ openedAt: '17:00', closedAt: '17:30' }])).resolves.toBe('Do not merge');
+    });
+
+    it('does not give a chat to a tab left at its empty input box', async () => {
+      chat('builder', '18:01', 'Done, PR 12');
+      chat('after-new', '19:10', 'Hello');
+      await expect(answer('18:00', [{ openedAt: '18:30' }])).rejects.toThrow('more than one Codex tab');
+      await expect(answer('18:30', [{ openedAt: '18:00' }])).rejects.toThrow('more than one Codex tab');
+    });
+
+    it('dates a chat by when it was opened, not by its first message', async () => {
+      // Codex writes the file, and the line's own time, with the first message.
+      const typedLater = (id: string, openedAt: string, typedAt: string, reply: string) => chat(id, typedAt, reply, { timestamp: at(openedAt) });
+      fs.utimesSync(chat('builder', '18:01', 'Done, PR 12'), new Date(at('18:05')), new Date(at('18:05')));
+      typedLater('after-new', '18:20', '18:31', 'Started over');
+      // The tab opened at 18:30 is still at its empty input box.
+      await expect(answer('18:30', [{ openedAt: '18:00' }])).resolves.toBeUndefined();
+      await expect(answer('18:00', [{ openedAt: '18:30' }])).resolves.toBe('Started over');
+      typedLater('reviewer', '18:31', '18:40', 'Do not merge');
+      await expect(answer('18:30', [{ openedAt: '18:00' }])).resolves.toBe('Do not merge');
+      await expect(answer('18:00', [{ openedAt: '18:30' }])).resolves.toBe('Started over');
+    });
+
+    it('dates a chat by its first line when the header names no opening time', async () => {
+      writeCodex('builder', [{ timestamp: at('18:01'), type: 'session_meta', payload: { id: 'thread', cwd: worktree } }, codex.assistant('Done, PR 12', at('18:02'))]);
+      await expect(answer('18:00', [{ openedAt: '18:30' }])).resolves.toBe('Done, PR 12');
+      await expect(answer('18:30', [{ openedAt: '18:00' }])).resolves.toBeUndefined();
+    });
+
+    it('knows that a chat begun with the text Pane sent took it, whichever tabs are open', async () => {
+      chat('one', '18:31', 'On it');
+      const tab: TranscriptLocator = { ...codexLocator(), notBeforeMs: Date.parse(at('18:30')), otherTabs: [{ createdMs: Date.parse(at('18:00')) }] };
+      await expect(findUserTurnSince(tab, Date.parse(at('18:30')), 'Go')).resolves.toMatchObject({ state: 'taken' });
+      await expect(findUserTurnSince(tab, Date.parse(at('18:30')), 'Something else')).rejects.toThrow('more than one Codex tab');
+      await expect(findUserTurnSince(tab, Date.parse(at('18:50')), 'Go')).rejects.toThrow('more than one Codex tab');
+    });
+
+    it('does not take the chat of a tab that was closed', async () => {
+      chat('builder', '18:01', 'Done, PR 12');
+      chat('reviewer', '18:31', 'Do not merge');
+      await expect(answer('18:00', [{ openedAt: '18:30', closedAt: '18:45' }])).resolves.toBe('Done, PR 12');
+    });
+  });
+
+  it('reads the newest chat of the only Codex tab in a folder', async () => {
+    const only = (): TranscriptLocator => ({ ...codexLocator(), notBeforeMs: Date.parse('2026-09-27T18:00:00.000Z') });
+    // Resumed by hand: the chat is older than the tab.
+    const resumed = writeCodex('older', [codex.meta(worktree, '2026-09-26T09:00:00.000Z'), codex.assistant('Resumed', '2026-09-27T18:10:00.000Z')]);
+    await expect(lastAssistantMessage(only())).resolves.toBe('Resumed');
+    // Codex stopped without a word and was started again: a second chat.
+    fs.utimesSync(resumed, new Date('2026-09-27T18:10:00.000Z'), new Date('2026-09-27T18:10:00.000Z'));
+    writeCodex('newer', [codex.meta(worktree, '2026-09-27T18:20:00.000Z'), codex.assistant('Started again', '2026-09-27T18:21:00.000Z')]);
+    // A new question to the reader's one-second cache.
+    await expect(lastAssistantMessage({ ...only(), notBeforeMs: Date.parse('2026-09-27T18:00:00.001Z'), otherTabs: [] })).resolves.toBe('Started again');
+  });
+
+  it.each<[string, JsonObject]>([
+    ['codex exec', { originator: 'codex_exec', source: 'exec' }],
+    ['a run under another client name', { originator: 'my-script', source: 'exec' }],
+    ['an MCP run', { source: 'mcp' }],
+    ['a sub-agent', { source: { subagent: { thread_spawn: { depth: 1 } } } }],
+    ['a chat tab\'s cleared conversation', { originator: 'pane', source: 'vscode' }],
+    ['a chat tab\'s cleared conversation, through its adapter', { originator: '@agentclientprotocol/codex-acp', source: 'vscode' }],
+  ])('skips %s, which is no terminal tab\'s chat', async (_name, meta) => {
+    writeCodex('run', [codex.meta(worktree, '2026-09-27T18:25:00.000Z', meta), codex.assistant('No findings', '2026-09-27T18:26:00.000Z')]);
+    await expect(lastAssistantMessage(codexLocator())).resolves.toBeUndefined();
+  });
 });
 
 describe('readFinishedTurns', () => {
@@ -293,6 +391,49 @@ describe('readFinishedTurns', () => {
     ]);
 
     await expect(readFinishedTurns(claudeLocator(), known(cursor), true)).resolves.toMatchObject({ endedWithText: true });
+  });
+
+  it('gives the whole message the newest turn with a reply ended with, never a working turn\'s text', async () => {
+    const { file, cursor } = await afterEarlierTurn();
+    append(file, [
+      prompt('one', '2026-09-27T18:40:00.000Z'), say('msg_1', 'Older reply.', '2026-09-27T18:40:01.000Z'),
+      prompt('two', '2026-09-27T18:41:00.000Z'), say('msg_2', 'Looking.', '2026-09-27T18:41:01.000Z'), tool('msg_2', '2026-09-27T18:41:02.000Z'),
+      say('msg_3', 'First part.', '2026-09-27T18:41:03.000Z'), say('msg_3', 'Second part.', '2026-09-27T18:41:04.000Z'),
+      prompt('three', '2026-09-27T18:42:00.000Z'), say('msg_4', 'Still working on it.', '2026-09-27T18:42:01.000Z'),
+    ]);
+
+    await expect(readFinishedTurns(claudeLocator(), known(cursor), false)).resolves.toMatchObject({ endedWithText: true, text: 'First part.\nSecond part.' });
+  });
+
+  it('counts a cut-off Claude reply as before, but gives the finished message before it', async () => {
+    const { file, cursor } = await afterEarlierTurn();
+    const stopped = [prompt('two', '2026-09-27T18:41:00.000Z'), say('msg_2', 'Thinking', '2026-09-27T18:41:01.000Z'), claude.user('[Request interrupted by user]', '2026-09-27T18:41:02.000Z', { origin: undefined })];
+    append(file, stopped);
+    const cut = await readFinishedTurns(claudeLocator(), known(cursor), true);
+    expect(cut.endedWithText).toBe(true);
+    expect(cut.text).toBeUndefined();
+
+    append(file, [prompt('three', '2026-09-27T18:42:00.000Z'), say('msg_3', 'All done.', '2026-09-27T18:42:01.000Z'), ...stopped]);
+    await expect(readFinishedTurns(claudeLocator(), known(cut.cursor), true)).resolves.toMatchObject({ endedWithText: true, text: 'All done.' });
+  });
+
+  it('never gives Claude\'s own error text as the agent\'s message', async () => {
+    const { file, cursor } = await afterEarlierTurn();
+    append(file, [prompt('two', '2026-09-27T18:41:00.000Z'), { ...say('msg_2', 'API Error: Can\'t reach the API server', '2026-09-27T18:41:01.000Z'), isApiErrorMessage: true }]);
+    const failed = await readFinishedTurns(claudeLocator(), known(cursor), true);
+    expect(failed.endedWithText).toBe(true);
+    expect(failed.text).toBeUndefined();
+  });
+
+  it('counts a cut-off Codex reply as before, but gives no message for it', async () => {
+    const runStartedAt = writtenAt.getTime() - 60_000;
+    writeCodex('thread', [
+      codex.meta(worktree, '2026-09-27T18:40:00.000Z'), codex.user('go', '2026-09-27T18:40:01.000Z'), codex.assistant('Looking at', '2026-09-27T18:40:02.000Z'),
+      { timestamp: '2026-09-27T18:40:03.000Z', type: 'event_msg', payload: { type: 'turn_aborted', reason: 'interrupted' } },
+    ]);
+    const cut = await readFinishedTurns(codexLocator(), known(undefined), true, runStartedAt);
+    expect(cut.endedWithText).toBe(true);
+    expect(cut.text).toBeUndefined();
   });
 
   it('credits a short turn whose reply was written before Pane even saw it working', async () => {
@@ -413,7 +554,7 @@ describe('readFinishedTurns', () => {
     });
     // A, made this run: its reply bolds, and the person reads it.
     const fileA = writeClaude(sessionId, [prompt('first', '2026-09-27T18:40:00.000Z'), say('msg_1', 'A reply the person read.', '2026-09-27T18:40:01.000Z')]);
-    await expect(probe.turnEnded('panel')).resolves.toBe(true);
+    await expect(probe.turnEnded('panel')).resolves.toEqual({ replied: true, text: 'A reply the person read.' });
     // Eight more conversations push A off the kept cursors.
     for (let index = 0; index < 8; index += 1) {
       const id = `11111111-2222-4333-8444-5555555555${String(10 + index)}`;
@@ -424,10 +565,10 @@ describe('readFinishedTurns', () => {
     // Back on A: a tool-only turn replays nothing.
     locator = claudeLocator();
     append(fileA, [prompt('/resume', '2026-09-27T18:50:00.000Z'), tool('msg_2', '2026-09-27T18:50:01.000Z')]);
-    await expect(probe.turnEnded('panel')).resolves.toBe(false);
+    await expect(probe.turnEnded('panel')).resolves.toEqual({ replied: false });
     // A new reply on A bolds.
     append(fileA, [prompt('more', '2026-09-27T18:51:00.000Z'), say('msg_3', 'A new reply on A.', '2026-09-27T18:51:01.000Z')]);
-    await expect(probe.turnEnded('panel')).resolves.toBe(true);
+    await expect(probe.turnEnded('panel')).resolves.toEqual({ replied: true, text: 'A new reply on A.' });
   });
 
   it('a resumed transcript that existed before this Pane run credits nothing until a fresh prompt', async () => {

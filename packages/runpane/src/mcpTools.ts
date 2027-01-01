@@ -125,7 +125,7 @@ const CONFIRM_DESCRIPTION = 'Confirm this change (the CLI\'s --yes). Pane refuse
 type ContractFlag = McpToolContract['flags'][string][number];
 
 /**
- * The contract as MCP serves it while To-dos is off (T-39): no todos commands, no `--todo` input
+ * The contract as MCP serves it, now that To-dos is removed: no todos commands, no `--todo` input
  * on notify, report and agents start, and no to-do flag descriptions.
  */
 export function mcpContractWithoutTodos(contract: McpToolContract = RUNPANE_CONTRACT): McpToolContract {
@@ -306,8 +306,9 @@ function inlineContractRefs(node: JsonValue | undefined, schemas: JsonObject, de
   if (Array.isArray(node)) return node.map((item) => inlineContractRefs(item, schemas, depth + 1));
   const object = asObject(node);
   if (!object) return node;
-  const ref = asRef(object);
-  if (ref?.startsWith(CONTRACT_REF_PREFIX)) {
+  const ref = object.$ref;
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- A schema node's own JSON; this runs for every node of every tool, so it can't afford a decoder.
+  if (typeof ref === 'string' && ref.startsWith(CONTRACT_REF_PREFIX)) {
     const target = ref.slice(CONTRACT_REF_PREFIX.length).split('/')
       .reduce<JsonValue | undefined>((current, segment) => (Array.isArray(current) ? current[Number(segment)] : asObject(current)?.[segment]), schemas);
     return inlineContractRefs(target, schemas, depth + 1);
@@ -320,18 +321,8 @@ function inlineContractRefs(node: JsonValue | undefined, schemas: JsonObject, de
 }
 
 function asObject(value: JsonValue | undefined): JsonObject | undefined {
-  if (value === undefined || value === null || Array.isArray(value)) return undefined;
-  return value instanceof Object ? value : undefined;
-}
-
-function asRef(value: JsonObject): string | undefined {
-  const ref = value.$ref;
-  if (ref === undefined) return undefined;
-  try {
-    return decodeBoundary(ref, boundary.string);
-  } catch {
-    return undefined;
-  }
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- Tells a JSON object from the other JSON values; decoding it again checked the whole tree under every node.
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : undefined;
 }
 
 /** Builds the argv for one tool call; the result is `runpane <argv>` with `--json`. */

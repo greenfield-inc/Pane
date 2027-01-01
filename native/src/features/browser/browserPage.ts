@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 
 import type { ListeningPortsSnapshot } from '@shared/types/listeningPorts';
-import { phonePage, relayPreview, relayPreviewSrc } from '@shared/utils/phonePage';
+import { phonePage, relayPreview, relayPreviewSrc, type RelayPreview } from '@shared/utils/phonePage';
 
 /**
  * What a page tab shows. `web` loads `src` in the page view (and in Safari); `file` loads an HTML
@@ -72,9 +72,57 @@ export function relayBrowserPage(url: string, read: PortsRead, panelId: string, 
   if ('port' in ask && read.ports) {
     const listening = read.ports.ports.find(candidate => candidate.port === ask.port);
     if (!listening) return { kind: 'refused', address, host, port: ask.port };
-    if (listening.kind !== 'web') return { kind: 'not-web', address, host, port: ask.port };
+    if (listening.kind !== 'web' && !listening.unasked) return { kind: 'not-web', address, host, port: ask.port };
   }
   return ticketUrl ? { kind: 'web', src: relayPreviewSrc(ticketUrl, preview), address } : { kind: 'loading', address, host };
+}
+
+/**
+ * What Open in Safari hands over on a relay computer: a fresh one-time address (`ticketUrl`) for
+ * the page the view shows now (`viewing`, when it is still on the computer's name), else for the tab's
+ * page. The view's own address carries a ticket it already used, and Safari has no cookie yet.
+ */
+export function handOffSrc(ticketUrl: string, preview: RelayPreview, viewing: string | null): string {
+  const fresh = new URL(ticketUrl);
+  let here: URL | null = null;
+  try {
+    here = viewing ? new URL(viewing) : null;
+  } catch {
+    here = null;
+  }
+  if (!here || here.origin !== fresh.origin) return relayPreviewSrc(ticketUrl, preview);
+  fresh.searchParams.forEach((value, key) => here.searchParams.set(key, value));
+  return here.href;
+}
+
+/** Where a page tab was left: what the tab was set to then, and the page the person had gone on to from there. */
+export interface PageLeft {
+  /** The tab's own address, and when an agent last had it load again. */
+  tab: string;
+  reopenedAt: string | undefined;
+  /** What the page view opened, and what it showed last. */
+  src: string;
+  url: string;
+}
+
+/**
+ * The address a tab's page view opens: the page the person was on, unless the tab was sent to another
+ * address or loaded anew since. `relay` is the page's fresh one-time address on a relay computer, whose
+ * addresses are never the same twice; elsewhere another `src` means the old address may no longer answer.
+ */
+export function openingSrc(src: string, tab: Pick<PageLeft, 'tab' | 'reopenedAt'>, left: PageLeft | null, relay: { ticketUrl: string; preview: RelayPreview } | null): string {
+  if (!left || left.tab !== tab.tab || left.reopenedAt !== tab.reopenedAt || !/^https?:/i.test(left.url)) return src;
+  if (relay) return handOffSrc(relay.ticketUrl, relay.preview, left.url);
+  return left.src === src ? left.url : src;
+}
+
+/** Whether `address` is on a tailnet, where nothing answers a phone without Tailscale. */
+export function onTailnet(address: string): boolean {
+  try {
+    return new URL(address).hostname.endsWith('.ts.net');
+  } catch {
+    return false;
+  }
 }
 
 /** The address's host and the rest, so the row can show the path dimmed. A scheme is dropped. */

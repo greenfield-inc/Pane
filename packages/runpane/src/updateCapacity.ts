@@ -13,7 +13,7 @@ const fs: typeof nodeFs = process.versions.electron
 /**
  * Top-level folders of Pane data that hold Pane's own state. The recovery
  * snapshot copies these and every top-level file (config, databases, journals).
- * `profiles` holds files people wrote for a feature Pane no longer has; Pane only preserves it.
+ * `profiles` and `autopilot` hold files people wrote for features Pane no longer has; Pane only preserves them.
  */
 export const PANE_STATE_FOLDERS = [
   'agent-chat', 'agent-logs', 'artifacts', 'autopilot', 'images', 'logs', 'mcp', 'migrate-to-pane', 'notes',
@@ -27,12 +27,16 @@ export const PANE_UNSNAPSHOTTED_FOLDERS = [
   // Chat tab transcript pages, rebuilt from the agent's own session at every start;
   // the scripted test agent's store exists only in development builds.
   'chat-tabs', 'scripted-agent',
+  // The empty folder agent CLIs run in to name a new worktree.
+  'naming',
   // Agents installed from the ACP Registry: downloads Pane can fetch again from the registry.
   'agent-registry',
   // Live IPC endpoints, and the update operations themselves.
   'sockets', 'updates',
   // Repositories Pane clones for the person; no update migrates them.
   'projects',
+  // Files people attached to chats and terminals, of any size; no update changes them.
+  'files',
   // Agents' temporary files ($PANE_SCRATCH_DIR), which can hold whole clones; archive retention deletes them.
   'scratch',
   // A Session move's staging on each machine; a move under way when Pane quits can't be finished.
