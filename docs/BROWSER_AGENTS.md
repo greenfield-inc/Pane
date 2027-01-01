@@ -198,9 +198,9 @@ it out of a page you are in.
 - **A page main loaded stays the tab's page while the agent holds the tab.** When you open that
   tab in the window, the window shows that same page as a live picture you can click and type in,
   at the tab's size, with what the agent typed still there. Once the agent's hold ends (15 minutes
-  after its last call) and the window shows this computer, the tab gets its own view back and
-  reloads once from its URL; a tab nobody looks at sleeps instead
-  ([Background tabs](#background-tabs)). A hidden page hands no links to other apps.
+  after its last call, or 60 minutes when the page holds typed text) and the window shows this
+  computer, the tab gets its own view back and reloads once from its URL; a tab nobody looks at
+  sleeps instead ([Background tabs](#background-tabs)). A hidden page hands no links to other apps.
 - **A page main loaded whose process crashes** is closed, and the agent's next call loads a new one.
 - **Closing Pane's window** hides it on macOS. On Windows and Linux it quits Pane or hides the
   window, as **Settings → General → When I quit Pane** says. While Pane runs, its pages stay.
@@ -250,8 +250,8 @@ wakes it at once with everything on the page as it was:
 - A page main loaded is also frozen. Its hidden window paints (a capture needs that on macOS), so
   nothing else would slow it down.
 
-After 15 minutes with no call the tab sleeps and its page unloads
-([Background tabs](#background-tabs)).
+After 15 minutes with no call (60 minutes when the page holds typed text) the tab sleeps and its
+page unloads ([Background tabs](#background-tabs)).
 
 Measured with Electron 43 on a page main loaded, with a 100 ms timer:
 
@@ -285,7 +285,7 @@ and scrolls keep it). Thirty seconds after the last input by anyone, the screen 
 copy at the page's current URL; **Back to my copy** goes back sooner, and the agent's next action
 streams again. Anything on the page that its URL doesn't hold (a half-filled form, the scroll
 position) stays on the host, so a page the agent typed into (`browser_type`, `browser_fill`, `browser_select`,
-`browser_upload` or `browser_press`) keeps streaming until you press **Back to my copy**, the page
+`browser_upload`, or `browser_press` with a key that types) keeps streaming until you press **Back to my copy**, the page
 loads a new document or the tab goes to sleep; a screen that opens the tab later streams it too. **View live** shows the
 host's page on any tab an agent has used, until **Back to my copy**: it sits next to the address bar
 of the own copy, in the tab's right-click menu and the page's right-click menu on a desktop. In the Pane phone app it is
@@ -369,18 +369,24 @@ page stays alive while you look at another tab, Pane or device: a half-filled fo
 position and the page's own state stay as they were. One agent can drive its held tabs at the
 same time.
 
-- **Up to 4 per agent.** Holding a fifth puts the one idle longest to sleep, and the result's note
-  names it.
-- **Sleep after 15 minutes.** A held tab with no agent action for 15 minutes goes to sleep: its
-  page unloads and `browser_tabs` shows it `asleep`. The next agent call reloads it from its URL
-  and its note says so; selecting the tab yourself reloads it too.
+- **Up to 4 per agent.** Holding a fifth puts a tab without typed text to sleep first, choosing the
+  one idle longest, and the result's note names it. Only when every evictable tab holds typed text
+  does the oldest typed tab go to sleep. A tab with a running call or one a screen shows is never
+  evicted this way.
+- **Sleep after 15 minutes, or 60 with typed text.** A held tab with no agent action for 15 minutes
+  goes to sleep: its page unloads and `browser_tabs` shows it `asleep`. If the page holds text typed
+  into it, by an agent (`browser_type`, `browser_fill`, `browser_select`, `browser_upload`,
+  or `browser_press` with a key that types) or by you, it stays for 60 minutes after the last action instead. Loading a new
+  document clears the typed mark, as do sleeping and closing the tab. The next agent call reloads a
+  slept tab from its URL and its note says so; selecting the tab yourself reloads it too.
 - **When the agent goes.** Closing the agent's tab, or archiving its Pane, puts its held tabs to
   sleep at once.
-- **Tabs you watched stay 15 minutes.** A tab any of your screens showed (this computer's window,
-  another desktop) stays alive while it shows it and for 15 minutes after the last one moves away,
-  then sleeps the same way. At most 8 tabs stay alive this way, not counting agent holds; a ninth
-  puts to sleep the one off screen longest. A screen that stops reporting for 15 seconds (a
-  computer that slept or lost its connection) counts as gone.
+- **Tabs you watched stay 15 minutes, or 60 with typed text.** A tab any of your screens showed
+  (this computer's window, another desktop) stays alive while it shows it and for 15 minutes after
+  the last one moves away, then sleeps the same way. A tab with typed text stays for 60 minutes.
+  At most 8 tabs stay alive this way, not counting agent holds; a ninth puts to sleep a tab without
+  typed text first (the one off screen longest), and only then the oldest typed tab. A screen that
+  stops reporting for 15 seconds (a computer that slept or lost its connection) counts as gone.
 - **Tabs nobody holds** unload when hidden, as before.
 
 While another device watches a tab, its page keeps running at full speed when hidden on the
