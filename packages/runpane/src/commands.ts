@@ -350,6 +350,8 @@ const MAX_LOCK_DURATION_MS = 86_400_000;
 
 const REMOTE_VALUE_FLAGS = new Set<string>(RUNPANE_CONTRACT.flags.remoteValue.map((flag) => flag.name));
 const REMOTE_BOOLEAN_FLAGS = new Set<string>(RUNPANE_CONTRACT.flags.remoteBoolean.map((flag) => flag.name));
+/** The event kinds `runpane watch --kinds` takes. */
+const WATCH_KINDS: readonly string[] = RUNPANE_CONTRACT.jsonSchemas.workspaceEntry.properties.kind.enum;
 /** sessions send-later's and groups' value options, and where each is kept. */
 const GROUP_VALUE_FLAGS = new Map<string, 'at' | 'why' | 'description' | 'icon' | 'color' | 'instructionsFile' | 'before' | 'position' | 'compactMessage' | 'trigger'>([
   ['--at', 'at'], ['--why', 'why'], ['--description', 'description'], ['--icon', 'icon'], ['--color', 'color'],
@@ -424,9 +426,12 @@ const DRY_RUN_COMMANDS = new Set<string>([
 ]);
 const LOCAL_VALUE_FLAGS = createFlagSet(RUNPANE_CONTRACT.flags.localValue);
 const LOCAL_BOOLEAN_FLAGS = createFlagSet(RUNPANE_CONTRACT.flags.localBoolean);
+const WRAPPER_VALUE_FLAGS = RUNPANE_CONTRACT.flags.wrapper.filter((flag) => 'value' in flag).map((flag) => flag.name);
+/** Every flag whose next word is its value, never one of the command's own words. */
+const SPACED_VALUE_FLAGS = new Set<string>([...LOCAL_VALUE_FLAGS, ...WRAPPER_VALUE_FLAGS, ...REMOTE_VALUE_FLAGS]);
 const INLINE_VALUE_FLAGS = new Set<string>([
   ...LOCAL_VALUE_FLAGS,
-  ...RUNPANE_CONTRACT.flags.wrapper.filter((flag) => 'value' in flag).map((flag) => flag.name),
+  ...WRAPPER_VALUE_FLAGS,
   '--command',
   ...BROWSER_VALUE_FLAGS.keys(),
 ]);
@@ -690,10 +695,12 @@ function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs
   if (command.startsWith('todos ')) return { todoArgs: takeTodoWords(args) };
   if (command.startsWith('groups ')) return { groupArgs: takeTodoWords(args) };
   if (command === 'reply' || command.startsWith('messages ')) return { messageArgs: takeTodoWords(args) };
-  if (command === 'link') return args[0] !== undefined && !args[0].startsWith('-') ? { pairingLink: args.shift() ?? '' } : {};
+  if (command === 'link') {
+    const [pairingLink] = takeArguments(args, 1);
+    return pairingLink === undefined ? {} : { pairingLink };
+  }
   if (command === 'inbox ack') {
-    const ids: string[] = [];
-    while (args[0] !== undefined && !args[0].startsWith('-')) ids.push(args.shift() ?? '');
+    const ids = takeArguments(args);
     return ids.length ? { inboxIds: ids } : {};
   }
   // secrets lease takes the names as words before, between or after its options.
@@ -706,8 +713,7 @@ function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs
     return names.length ? { secretNames: names } : {};
   }
   if (command === 'handoff') {
-    const words: string[] = [];
-    while (args[0] !== undefined && !args[0].startsWith('-')) words.push(args.shift() ?? '');
+    const words = takeArguments(args);
     return words.length ? { handoffDestination: words.join(' ') } : {};
   }
   // Every word after `relay` is pane-relay's, --help included.
@@ -727,37 +733,46 @@ function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs
     while (args[start]?.startsWith('-')) start += takesValue(args[start]) ? 2 : 1;
     return start < args.length ? { execCommand: args.splice(start) } : {};
   }
-  if ((command === 'workspace read' || command === 'workspace write') && args[0] && !args[0].startsWith('-')) {
-    return { workspacePath: args.shift() };
+  if (command === 'workspace read' || command === 'workspace write') {
+    const [workspacePath] = takeArguments(args, 1);
+    return workspacePath === undefined ? {} : { workspacePath };
   }
   return {};
 }
 
 /**
- * `runpane todos <verb>` words: every word that is not an option or an option's value, wherever it
- * stands, and everything after `--` (for a title that starts with "-"). They leave `args`.
+ * A command's words: every word that is not an option or an option's value, wherever it stands,
+ * and everything after `--` (for a title that starts with "-"). They leave `args`.
  */
 const OPTION_TOKEN_PATTERN = /^--?[a-zA-Z][a-zA-Z0-9-]*(?:=[\s\S]*)?$/;
 
-function takeTodoWords(args: string[]): string[] {
+function takeTodoWords(args: string[], isOption = (arg: string) => OPTION_TOKEN_PATTERN.test(arg), limit = Infinity): string[] {
   const words: string[] = [];
   const rest: string[] = [];
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (arg === '--') {
-      words.push(...args.slice(index + 1));
+      const after = args.slice(index + 1);
+      words.push(...after.splice(0, limit - words.length));
+      // With its `--`, so a word too many is refused instead of read as an option.
+      if (after.length > 0) rest.push('--', ...after);
       break;
     }
     // Only `-x`, `--flag` or `--flag=value` is an option: text such as "- fix the tests" (an MCP tool's positional input) is a word.
-    if (!OPTION_TOKEN_PATTERN.test(arg)) {
-      words.push(arg);
+    if (!isOption(arg)) {
+      (words.length < limit ? words : rest).push(arg);
       continue;
     }
     rest.push(arg);
-    if (LOCAL_VALUE_FLAGS.has(arg) && index + 1 < args.length) rest.push(args[++index]);
+    if (SPACED_VALUE_FLAGS.has(arg) && index + 1 < args.length) rest.push(args[++index]);
   }
   args.splice(0, args.length, ...rest);
   return words;
+}
+
+/** Ids, a link, a path or a destination: at most `limit`. Anything that starts with `-` is an option, so a mistyped one is refused. */
+function takeArguments(args: string[], limit = Infinity): string[] {
+  return takeTodoWords(args, (arg) => arg.startsWith('-'), limit);
 }
 
 /** Whether runpane itself was asked for JSON: a `--json` inside an exec command belongs to that command. */
@@ -1642,6 +1657,14 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
   }
   if (flag === '--kinds') {
     parsed.watchKinds = value.split(',').map(kind => kind.trim()).filter(Boolean);
+    const unknown = parsed.watchKinds.filter(kind => !WATCH_KINDS.includes(kind));
+    if (unknown.length > 0) {
+      throw new RunpaneError(
+        'ERR_RUNPANE_INVALID_ARGUMENT',
+        `Unknown --kinds ${unknown.map(kind => `"${kind}"`).join(', ')}. Valid kinds: ${WATCH_KINDS.join(', ')}. Nothing was watched.`,
+        'Run it again with valid kinds, separated by commas.',
+      );
+    }
     return;
   }
   if (flag === '--name-contains') {

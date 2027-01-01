@@ -153,6 +153,14 @@ INLINE_VALUE_FLAGS = {
     *(flag["name"] for flag in RUNPANE_CONTRACT["flags"]["wrapper"] if "value" in flag),
     "--command",
 }
+# Every flag whose next word is its value, never one of the command's own words.
+SPACED_VALUE_FLAGS = {
+    *LOCAL_VALUE_FLAGS,
+    *(flag["name"] for flag in RUNPANE_CONTRACT["flags"]["wrapper"] if "value" in flag),
+    *REMOTE_VALUE_FLAGS,
+}
+# The event kinds `runpane watch --kinds` takes.
+WATCH_KINDS: List[str] = RUNPANE_CONTRACT["jsonSchemas"]["workspaceEntry"]["properties"]["kind"]["enum"]
 DEFAULTS = RUNPANE_CONTRACT["defaults"]
 REPORT_STATES = ["working", "ready", "blocked", "failed", "done"]
 NOTIFY_VALUE_FLAGS = {
@@ -776,8 +784,8 @@ def parse_args(argv: List[str]) -> ParsedArgs:
     if parsed.command == "relay":
         # Every word after `relay` is pane-relay's; this package points to npx instead.
         del args[:]
-    if parsed.command == "link" and args and not args[0].startswith("-"):
-        parsed.pairing_link = args.pop(0)
+    if parsed.command == "link":
+        parsed.pairing_link = next(iter(take_arguments(args, 1)), None)
     if parsed.command.startswith("todos "):
         parsed.todo_args = take_todo_words(args)
     if parsed.command.startswith("machines "):
@@ -787,8 +795,7 @@ def parse_args(argv: List[str]) -> ParsedArgs:
     if parsed.command == "reply" or parsed.command.startswith("messages "):
         parsed.message_args = take_todo_words(args)
     if parsed.command == "inbox ack":
-        while args and not args[0].startswith("-"):
-            parsed.inbox_ids.append(args.pop(0))
+        parsed.inbox_ids = take_arguments(args)
     if parsed.command == "install" and args and not args[0].startswith("-"):
         target = args.pop(0)
         if target not in TARGETS:
@@ -845,28 +852,42 @@ def parse_args(argv: List[str]) -> ParsedArgs:
 OPTION_TOKEN_PATTERN = re.compile(r"--?[a-zA-Z][a-zA-Z0-9-]*(?:=.*)?", re.DOTALL)
 
 
-def take_todo_words(args: List[str]) -> List[str]:
-    """`runpane todos <verb>` words: every word that is not an option or an option's value, wherever it
-    stands, and everything after `--` (for a title that starts with "-"). They leave `args`."""
+def is_option_token(arg: str) -> bool:
+    return OPTION_TOKEN_PATTERN.fullmatch(arg) is not None
+
+
+def take_todo_words(args: List[str], is_option: Callable[[str], bool] = is_option_token, limit: Optional[int] = None) -> List[str]:
+    """A command's words: every word that is not an option or an option's value, wherever it stands,
+    and everything after `--` (for a title that starts with "-"). They leave `args`."""
     words: List[str] = []
     rest: List[str] = []
     index = 0
     while index < len(args):
         arg = args[index]
         if arg == "--":
-            words.extend(args[index + 1:])
+            after = args[index + 1:]
+            room = len(after) if limit is None else limit - len(words)
+            words.extend(after[:room])
+            # With its `--`, so a word too many is refused instead of read as an option.
+            if after[room:]:
+                rest.extend(["--", *after[room:]])
             break
         # Only `-x`, `--flag` or `--flag=value` is an option: text such as "- fix the tests" (an MCP tool's positional input) is a word.
-        if not OPTION_TOKEN_PATTERN.fullmatch(arg):
-            words.append(arg)
+        if not is_option(arg):
+            (words if limit is None or len(words) < limit else rest).append(arg)
         else:
             rest.append(arg)
-            if arg in LOCAL_VALUE_FLAGS and index + 1 < len(args):
+            if arg in SPACED_VALUE_FLAGS and index + 1 < len(args):
                 index += 1
                 rest.append(args[index])
         index += 1
     args[:] = rest
     return words
+
+
+def take_arguments(args: List[str], limit: Optional[int] = None) -> List[str]:
+    """Ids or a link: at most `limit`. Anything that starts with "-" is an option, so a mistyped one is refused."""
+    return take_todo_words(args, lambda arg: arg.startswith("-"), limit)
 
 
 def take_secret_names(args: List[str]) -> Optional[List[str]]:
@@ -1644,6 +1665,14 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
         return
     if flag == "--kinds":
         parsed.watch_kinds = [kind.strip() for kind in value.split(",") if kind.strip()]
+        unknown = [kind for kind in parsed.watch_kinds if kind not in WATCH_KINDS]
+        if unknown:
+            quoted = ", ".join(f'"{kind}"' for kind in unknown)
+            raise RunpaneError(
+                "ERR_RUNPANE_INVALID_ARGUMENT",
+                f"Unknown --kinds {quoted}. Valid kinds: {', '.join(WATCH_KINDS)}. Nothing was watched.",
+                "Run it again with valid kinds, separated by commas.",
+            )
         return
     if flag == "--name-contains":
         parsed.name_contains = value

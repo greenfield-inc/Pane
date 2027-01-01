@@ -264,5 +264,6 @@ ${refSec('Relevant links', d.links)}
 ${sec('Settings', null, `<p class="tn">${rich(d.session.settings)}</p>`).replace(' open>', '>')}
 </div></body></html>
 `;
+fs.mkdirSync(path.dirname(outPath), { recursive: true });
 fs.writeFileSync(outPath, html);
 console.log(`wrote ${outPath} (${Math.round(html.length / 1024)} KB)`);
