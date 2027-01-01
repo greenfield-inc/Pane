@@ -392,4 +392,35 @@ describe('page driver', () => {
     expect(agentInputInFlight(79)).toBe(true);
     expect(driverSendingKey(79)).toBe(false);
   });
+
+  it('keeps every secret filled in a page out of its next address, until the page goes', async () => {
+    const { page } = recordingPage();
+    page.debugger.sendCommand = async (method: string, params?: { functionDeclaration?: string }) => {
+      if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'f1', loaderId: 'l1' } } };
+      if (method === 'Page.createIsolatedWorld') return { executionContextId: 2 };
+      if (method === 'Runtime.evaluate') return { result: { objectId: 'w1' } };
+      if (method === 'Runtime.callFunctionOn') return { result: { value: params?.functionDeclaration?.includes('this.check(') ? { origin: SHOP } : {} } };
+      return {};
+    };
+    const SHOP = 'https://shop.example';
+    const driver = new PageDriver(page);
+    const fill = (ref: string, value: string) => driver.fill(ref, {
+      agent: 'Claude', key: `shop/${ref}`, sites: [SHOP], read: async () => ({ value, sites: [SHOP] }), record: async () => undefined,
+    });
+    /** Whether the page may go to `address`. */
+    const goes = (address: string) => {
+      const event = { url: address, preventDefault: vi.fn() };
+      page.emit('will-navigate', event);
+      return event.preventDefault.mock.calls.length === 0;
+    };
+    await fill('e1', 'first-canary');
+    await fill('e2', 'second-canary');
+
+    expect(goes(`${SHOP}/?user=first-canary`)).toBe(false);
+    expect(goes(`${SHOP}/?pin=second-canary`)).toBe(false);
+    expect(goes(`${SHOP}/?page=2`)).toBe(true);
+
+    page.emit('did-navigate');
+    expect(goes(`${SHOP}/?user=first-canary`)).toBe(true);
+  });
 });

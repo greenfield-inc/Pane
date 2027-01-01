@@ -283,8 +283,8 @@ export class PageDriver {
   private filled = false;
   /** What an agent was last asked to confirm: the agent, secret, page load and address. Confirming it counts once. */
   private askedSite: string | undefined;
-  /** Stops the page putting a filled login in an address, until the document that holds it goes. */
-  private addressGuard: ((url: string) => boolean) | undefined;
+  /** What was filled in this document. The page may put none of it in an address, until the document goes. */
+  private readonly filledValues = new Set<string>();
   private guardListening = false;
   /** What an action's result must say about something Pane stopped. */
   private notice: string | undefined;
@@ -1026,19 +1026,19 @@ export class PageDriver {
   }
 
   /**
-   * Stops the page sending the filled value in an address (a form that submits with GET), where the
+   * Stops the page sending a filled value in an address (a form that submits with GET), where the
    * tab, its history and every tool result would show it.
    */
   private guardAddress(value: string): void {
-    this.addressGuard = url => addressHolds(url, value);
+    this.filledValues.add(value);
     if (this.guardListening) return;
     this.guardListening = true;
     this.contents.on('will-navigate', event => {
-      if (!this.addressGuard?.(event.url)) return;
+      if (![...this.filledValues].some(filled => addressHolds(event.url, filled))) return;
       event.preventDefault();
       this.notice = 'Pane stopped the page from opening an address that holds the secret (its form submits in the address). This site\'s sign-in stays with the person.';
     });
-    this.contents.on('did-navigate', () => { this.addressGuard = undefined; });
+    this.contents.on('did-navigate', () => { this.filledValues.clear(); });
   }
 
   private async pressNow(chord: string, ref: string | undefined): Promise<ActionOutcome> {
