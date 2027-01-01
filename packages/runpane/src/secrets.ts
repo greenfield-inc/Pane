@@ -340,15 +340,24 @@ export function childToStart([name, ...args]: string[], env: NodeJS.ProcessEnv, 
     file: path.join(read('SYSTEMROOT') || 'C:\\Windows', 'System32', 'cmd.exe'),
     args: ['/d', '/s', '/c', `"${words.map((word) => `"${word}"`).join(' ')}"`],
     options: {
-      env: find('node', [cwd]) ? withoutFolderLookup(env, onPath) : env,
+      env: runnersOf(found).some((runner) => find(runner, [cwd])) ? withoutFolderLookup(env, onPath) : env,
       windowsVerbatimArguments: true,
     },
   };
 }
 
 /**
- * For a shim, which starts a bare `node`, in a folder that has a `node` of its own: cmd.exe then looks only in
- * the full paths on PATH. Everything the shim starts inherits this, so it is used only for such a folder.
+ * The programs a shim starts by a bare name: `node`, and the one an npm shim (`SET "_prog=node"`) or a pnpm shim
+ * (`node  "%~dp0\\..."`) names.
+ */
+function runnersOf(shim: string): string[] {
+  const named = fs.readFileSync(shim, 'utf8').matchAll(/^.*"_prog=([^"%\\/:]+)"|^\s*@?([^\s"%\\/:@]+)\s.*%~?dp0/gim);
+  return ['node', ...Array.from(named, ([, npm, pnpm]) => npm ?? pnpm)];
+}
+
+/**
+ * For a shim in a folder that has a program of its runner's name: cmd.exe then looks only in the full paths on
+ * PATH. Everything the shim starts inherits this, so it is used only for such a folder.
  */
 function withoutFolderLookup(env: NodeJS.ProcessEnv, onPath: string[]): NodeJS.ProcessEnv {
   const others = Object.entries(env).filter(([key]) => key.toUpperCase() !== 'PATH');

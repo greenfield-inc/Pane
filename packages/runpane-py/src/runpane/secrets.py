@@ -285,6 +285,14 @@ def run_child(command: List[str], env: Mapping[str, str]) -> int:
     return status
 
 
+def shim_runners(shim: str) -> List[str]:
+    """The programs a shim starts by a bare name: `node`, and the one an npm shim (`SET "_prog=node"`) or a
+    pnpm shim (`node  "%~dp0\\..."`) names."""
+    with open(shim, encoding="utf-8", errors="replace") as handle:
+        named = re.findall(r'^.*"_prog=([^"%\\/:]+)"|^\s*@?([^\s"%\\/:@]+)\s.*%~?dp0', handle.read(), re.IGNORECASE | re.MULTILINE)
+    return ["node", *(npm or pnpm for npm, pnpm in named)]
+
+
 def windows_child(command: List[str], env: Mapping[str, str]) -> Tuple[Union[str, List[str]], Mapping[str, str]]:
     """What to start on Windows, and its environment.
 
@@ -327,9 +335,9 @@ def windows_child(command: List[str], env: Mapping[str, str]) -> Tuple[Union[str
             "Remove those characters from the arguments, or run the program the batch file starts directly.",
         )
     child_env = env
-    if find("node", [""]):
-        # A shim starts a bare `node`, and this folder has one of its own: cmd.exe then looks only in the full
-        # paths on PATH. Everything the shim starts inherits this, so it is used only for such a folder.
+    if any(find(runner, [""]) for runner in shim_runners(found)):
+        # This folder has a program of the shim's runner's name: cmd.exe then looks only in the full paths on
+        # PATH. Everything the shim starts inherits this, so it is used only for such a folder.
         child_env = {key: value for key, value in env.items() if key.upper() != "PATH"}
         child_env.update(PATH=";".join(on_path), NoDefaultCurrentDirectoryInExePath="1")
     shell = os.path.join(read("SYSTEMROOT") or "C:\\Windows", "System32", "cmd.exe")

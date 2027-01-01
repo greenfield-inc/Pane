@@ -5709,6 +5709,15 @@ async function checkSecretsParity() {
         assert.deepStrictEqual({ code: run.code, stdout: run.stdout }, { code: 1, stdout: '' }, `${runtime} secrets exec does not run a file in the current folder by its bare name`);
         assert.match(run.stderr, /could not start local-only \(ENOENT\)\. Nothing was run\./);
       }
+      // As npm and pnpm write a shim for a package whose program is not started by node.
+      fs.writeFileSync(path.join(shimDir, 'npm-shim.cmd'), '@ECHO off\r\nSET "_prog=runner-probe"\r\n"%_prog%"  "%~dp0\\probe.js" %*\r\n');
+      fs.writeFileSync(path.join(shimDir, 'pnpm-shim.cmd'), '@SETLOCAL\r\n@IF EXIST "%~dp0\\runner-probe.exe" (\r\n  "%~dp0\\runner-probe.exe"  "%~dp0\\probe.js" %*\r\n) ELSE (\r\n  runner-probe  "%~dp0\\probe.js" %*\r\n)\r\n');
+      fs.writeFileSync(path.join(shimDir, 'runner-probe.cmd'), '@echo from PATH\r\n');
+      fs.writeFileSync(path.join(work, 'runner-probe.cmd'), '@echo current folder\r\n');
+      await expectRuns(['npm-shim'], 'from PATH', 'starts an npm shim whose runner comes from PATH');
+      await expectRuns(['pnpm-shim'], 'from PATH', 'starts a pnpm shim whose runner comes from PATH');
+      fs.writeFileSync(path.join(bin, 'build-tool.cmd'), '@call local-only\r\n');
+      await expectRuns(['build-tool'], 'current folder', 'lets a tool call the project\'s own script');
       for (const name of ['shim-probe.cmd', 'exe-probe.cmd', 'node.cmd']) fs.writeFileSync(path.join(work, name), '@echo current folder\r\n');
       for (const name of ['exe-probe.exe', 'cmd.exe']) fs.copyFileSync(path.join(process.env.SystemRoot, 'System32', 'whoami.exe'), path.join(work, name));
       await expectRuns(['shim-probe'], '{"args":[],"key":"sk_test_canary"}', 'takes a .cmd from PATH');
