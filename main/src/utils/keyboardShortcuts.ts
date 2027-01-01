@@ -222,11 +222,11 @@ export function appZoomForInput(
   return platform === 'mac' ? pageZoomForInput(input, config, platform) : null;
 }
 
-/** Steps Pane's window the way View › Zoom In, Zoom Out and Actual Size do. */
-export function applyAppZoom(contents: { getZoomLevel(): number; setZoomLevel(level: number): void }, zoom: AppZoom): void {
-  if (zoom === 'reset') {
-    contents.setZoomLevel(0);
-    return;
-  }
-  contents.setZoomLevel(contents.getZoomLevel() + (zoom === 'in' ? 0.5 : -0.5));
+/**
+ * The UI scale that View › Zoom In, Zoom Out and Actual Size go to from `scale`: a tenth at a time, within
+ * what Settings offers. It is the same setting, so the size stays through a restart.
+ */
+export function zoomedUiScale(scale: number, zoom: AppZoom): number {
+  if (zoom === 'reset') return 1;
+  return Math.min(1.5, Math.max(0.8, Math.round((scale + (zoom === 'in' ? 0.1 : -0.1)) * 10) / 10));
 }

@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   activePaneChords,
   appZoomForInput,
-  applyAppZoom,
   pageZoomForInput,
+  zoomedUiScale,
   createMenuKeyState,
   menuKeyTakenFromWindow,
   areKeyboardShortcutsEnabled,
@@ -193,15 +193,11 @@ describe('appZoomForInput: View › Zoom keys main answers on Pane\'s window (T-
     expect(pageZoomForInput(press('Equal', '=', { meta: true }), bound, 'mac')).toBeNull();
   });
 
-  it('steps half a zoom level like Electron\'s zoom roles, and Actual Size returns to level 0', () => {
-    let level = 0;
-    const contents = { getZoomLevel: () => level, setZoomLevel: (next: number) => { level = next; } };
-    applyAppZoom(contents, 'in');
-    applyAppZoom(contents, 'in');
-    expect(level).toBe(1);
-    applyAppZoom(contents, 'out');
-    expect(level).toBe(0.5);
-    applyAppZoom(contents, 'reset');
-    expect(level).toBe(0);
+  it('steps the UI scale by a tenth, within what Settings offers, and Actual Size returns to 100%', () => {
+    expect(zoomedUiScale(1, 'in')).toBe(1.1);
+    expect(zoomedUiScale(1.1, 'out')).toBe(1);
+    expect(zoomedUiScale(1.5, 'in')).toBe(1.5);
+    expect(zoomedUiScale(0.8, 'out')).toBe(0.8);
+    expect(zoomedUiScale(1.3, 'reset')).toBe(1);
   });
 });
