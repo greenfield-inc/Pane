@@ -382,10 +382,6 @@ export function registerFileHandlers(
 
       let fullPath = path.join(targetDirPath, finalName);
 
-      if (!await pathResolver.isWithin(basePath, fullPath)) {
-        throw new Error('File path is outside worktree');
-      }
-
       // Auto-rename if file already exists
       if (await fileExists(fullPath)) {
         const ext = path.extname(sanitized);
@@ -396,6 +392,11 @@ export function registerFileHandlers(
           fullPath = path.join(targetDirPath, finalName);
           counter++;
         }
+      }
+
+      // The name that is left can itself be a link.
+      if (!await pathResolver.isWithin(basePath, fullPath)) {
+        throw new Error('File path is outside worktree');
       }
 
       // Write binary content

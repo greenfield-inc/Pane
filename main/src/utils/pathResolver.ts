@@ -1,6 +1,7 @@
 import path from 'path';
 import os from 'os';
 import fs from 'fs/promises';
+import { PaneError } from '../../../shared/paneError';
 import { linuxToUNCPath, parseWSLPath, posixJoin } from './wslUtils';
 
 export type ProjectEnvironment = 'wsl' | 'windows' | 'linux' | 'macos';
@@ -41,6 +42,22 @@ export function expandUserRepoPath(input: string, options: ExpandUserRepoPathOpt
     : path.resolve(homeDir, expanded);
 
   return resolved;
+}
+
+/**
+ * `realpath`, also for a file or folder that isn't there yet. Reads a link as the system does: macOS and Linux
+ * enter each folder before a `..` leaves it, and Windows drops both by their text.
+ */
+export async function follow(name: string, links = 40): Promise<string> {
+  const real = await fs.realpath(name).catch(() => null);
+  const folder = path.dirname(name);
+  if (real !== null || folder === name) return real ?? name;
+  const link = await fs.readlink(name).catch(() => null);
+  const parent = await follow(folder, links);
+  if (link === null) return path.join(parent, path.basename(name));
+  if (links === 0) throw new PaneError('ERR_TOO_MANY_LINKS', `${name} leads through too many links to follow. Nothing was opened or saved.`, 'Point the link straight at its file or folder, then try again.');
+  if (process.platform === 'win32') return follow(path.resolve(parent, link), links - 1);
+  return follow(path.isAbsolute(link) ? link : `${parent}/${link}`, links - 1);
 }
 
 export class PathResolver {
@@ -89,22 +106,9 @@ export class PathResolver {
     return rel;
   }
 
-  /** Check if targetPath is within basePath — resolves symlinks. Both must be filesystem-format paths (UNC for WSL, native for other platforms). */
+  /** Check if targetPath is within basePath, following every link on the way, also one that leads to a file or folder not there yet. Both must be filesystem-format paths (UNC for WSL, native for other platforms). */
   async isWithin(basePath: string, targetPath: string): Promise<boolean> {
-    // Resolve symlinks to prevent escape via symlinked paths
-    const resolvedBase = await fs.realpath(basePath).catch(() => basePath);
-    // For existing paths, resolve fully. For non-existent paths (new files),
-    // resolve the parent directory to catch symlink traversal, then re-append the filename.
-    let resolvedTarget: string;
-    try {
-      resolvedTarget = await fs.realpath(targetPath);
-    } catch {
-      const parentDir = path.dirname(targetPath);
-      const fileName = path.basename(targetPath);
-      const resolvedParent = await fs.realpath(parentDir).catch(() => parentDir);
-      resolvedTarget = path.join(resolvedParent, fileName);
-    }
-    const rel = path.relative(resolvedBase, resolvedTarget);
+    const rel = path.relative(await follow(basePath), await follow(targetPath));
     // rel === '' means paths are equal (base is within itself) — that's valid
     return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
   }
