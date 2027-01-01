@@ -1,4 +1,6 @@
+import fs from 'fs';
 import net from 'net';
+import path from 'path';
 import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
 import { encodePaneDaemonFrame, PaneDaemonFrameDecoder } from '../daemon/socketFraming';
 import { getPaneDaemonEndpoint } from '../daemon/socketPath';
@@ -401,11 +403,16 @@ async function createLinkedSession(commandRegistry: PaneCommandRegistry, name: s
 /**
  * On Windows and Linux the OS starts a new Pane process for a pane:// link. Hand the link to
  * the Pane already running for this data directory, over its daemon socket, so the new
- * process can exit. Returns false when no Pane is listening.
+ * process can exit. Returns false when no Pane of this user is listening.
  */
-export function forwardPaneLinkToRunningPane(link: string, appDirectory: string, timeoutMs = 3_000): Promise<boolean> {
+export async function forwardPaneLinkToRunningPane(link: string, appDirectory: string, timeoutMs = 3_000): Promise<boolean> {
+  const endpoint = getPaneDaemonEndpoint(appDirectory);
+  if (endpoint.transport === 'unix') {
+    // /tmp is shared, so the socket's folder can belong to another user. What listens there is then not this user's Pane.
+    const folder = await fs.promises.lstat(path.dirname(endpoint.path)).catch(() => null);
+    if (folder?.uid !== process.getuid?.()) return false;
+  }
   return new Promise((resolve) => {
-    const endpoint = getPaneDaemonEndpoint(appDirectory);
     const socket = net.createConnection(endpoint.path);
     const decoder = new PaneDaemonFrameDecoder();
     const done = (forwarded: boolean) => {

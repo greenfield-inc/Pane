@@ -1,9 +1,11 @@
 import fs from 'fs';
+import net from 'net';
 import os from 'os';
 import path from 'path';
 import { describe, expect, it, vi } from 'vitest';
 import { PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import { PaneDaemonServer } from '../daemon/server';
+import { getPaneDaemonEndpoint } from '../daemon/socketPath';
 import type { PaneLinkNavigation } from '../../../shared/types/paneLinks';
 import type { ConfiguredAgentId } from '../../../shared/agents';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
@@ -497,6 +499,26 @@ describe('pane:// links', () => {
       expect(focused).toEqual([{ paneId: 'pane-9', panelId: undefined, source: 'user' }]);
     } finally {
       await server.stop();
+      fs.rmSync(appDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('keeps a link from a socket in another user\'s folder', async () => {
+    const appDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-links-'));
+    // This process makes the folder, so a different user id makes it another user's.
+    const user = vi.spyOn(process, 'getuid').mockReturnValue(os.userInfo().uid + 1);
+    const socketPath = getPaneDaemonEndpoint(appDirectory).path;
+    fs.mkdirSync(path.dirname(socketPath), { mode: 0o700 });
+    const connected = vi.fn();
+    const listener = net.createServer((socket) => { connected(); socket.destroy(); });
+    await new Promise<void>((resolve) => listener.listen(socketPath, resolve));
+    try {
+      expect(await forwardPaneLinkToRunningPane('pane://open?pane=pane-9', appDirectory)).toBe(false);
+      expect(connected).not.toHaveBeenCalled();
+    } finally {
+      await new Promise<void>((resolve) => listener.close(() => resolve()));
+      fs.rmSync(path.dirname(socketPath), { recursive: true, force: true });
+      user.mockRestore();
       fs.rmSync(appDirectory, { recursive: true, force: true });
     }
   });
