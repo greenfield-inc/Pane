@@ -122,7 +122,6 @@ export const DAEMON_OWNED_CHANNEL_PREFIXES = [
   'orchestration-sessions:',
   'projects:',
   'relay:',
-  'prompts:',
   // Profile sync between your computers (T-63 PR 6).
   'profile-sync:',
   'resource-monitor:',
