@@ -13,6 +13,7 @@ import { isChatTabsEnabled, isProfilesEnabled } from '../../../stores/configStor
 import { UsageLimitSettings } from '../UsageLimitSettings';
 import { ChatTabKeys } from '../ChatTabKeys';
 import { DEFAULT_PANE_CHAT_AGENT, PANE_CHAT_AGENT_LABELS, type PaneChatAgent } from '../../../../../shared/types/paneChat';
+import { sessionDefaultCommand } from '../../../../../shared/newSession/sessionResume';
 import { SessionLaunchFields } from '../../SessionLaunchFields';
 import { DEFAULT_SESSION_PROFILE } from '../../../../../shared/types/sessionProfile';
 import { visibleAgentPresets } from '../../../utils/agentPresets';
@@ -38,16 +39,17 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
   const [resumeDraft, setResumeDraft] = useState<CustomCommandResume | null>();
   // The agent whose launch command the Session defaults fields edit (#2023), starting on the default agent.
   const [sessionAgent, setSessionAgent] = useState<PaneChatAgent>(config.defaultOrchestratorAgent ?? DEFAULT_PANE_CHAT_AGENT);
-  const [sessionCommand, setSessionCommand] = useState(config.defaultSessionCommands?.[config.defaultOrchestratorAgent ?? DEFAULT_PANE_CHAT_AGENT] ?? '');
+  const [sessionCommand, setSessionCommand] = useState(sessionDefaultCommand(config, sessionAgent));
+  const savedSessionCommand = sessionDefaultCommand(config, sessionAgent);
   const sessionResume = resumeDraft === undefined ? config.defaultSessionResume ?? null : resumeDraft;
   const savedResumeKey = JSON.stringify(config.defaultSessionResume ?? null);
   const claudeDirty = claudePath.trim() !== (config.claudeExecutablePath ?? '');
-  const commandDirty = JSON.stringify(sessionResume) !== savedResumeKey || sessionCommand !== (config.defaultSessionCommands?.[sessionAgent] ?? '');
+  const commandDirty = JSON.stringify(sessionResume) !== savedResumeKey || sessionCommand !== savedSessionCommand;
   const dirty = claudeDirty || commandDirty;
 
   // Saving behavior returns a fresh config object even when the resume settings are unchanged.
   useEffect(() => setResumeDraft(undefined), [savedResumeKey]);
-  useEffect(() => setSessionCommand(config.defaultSessionCommands?.[sessionAgent] ?? ''), [config.defaultSessionCommands, sessionAgent]);
+  useEffect(() => setSessionCommand(savedSessionCommand), [savedSessionCommand, sessionAgent]);
 
   useEffect(() => setClaudePath(config.claudeExecutablePath ?? ''), [config.claudeExecutablePath]);
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
@@ -220,11 +222,15 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
             />
             <div className="flex justify-end">
               <Button type="button" size="sm" disabled={!commandDirty} onClick={() => {
-                // An emptied command clears that agent's default; the other agents' defaults stay (#2023).
+                // An emptied command clears the default the field showed: that agent's own, or a wrapper
+                // saved for every agent. The other agents' own defaults stay (#2023).
                 const commands = { ...config.defaultSessionCommands };
-                if (sessionCommand) commands[sessionAgent] = sessionCommand;
-                else delete commands[sessionAgent];
-                void persistence.saveConfig('session-defaults', { defaultSessionCommands: commands, defaultSessionResume: sessionResume });
+                const clearsWrapper = !sessionCommand && commands[sessionAgent] === undefined && !!config.defaultSessionCommand;
+                if (!sessionCommand) delete commands[sessionAgent];
+                else if (sessionCommand !== savedSessionCommand) commands[sessionAgent] = sessionCommand;
+                void persistence.saveConfig('session-defaults', {
+                  ...(clearsWrapper && { defaultSessionCommand: '' }), defaultSessionCommands: commands, defaultSessionResume: sessionResume,
+                });
               }}>Apply launch command</Button>
             </div>
           </div>

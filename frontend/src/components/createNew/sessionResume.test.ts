@@ -36,17 +36,19 @@ describe('settingsResume: Create New takes a custom command\'s resume from Setti
 });
 
 describe('defaultLaunch: each agent\'s own Session defaults only (#2023)', () => {
-  it('offers an agent its own saved command, never another agent\'s or a legacy global one', () => {
-    const saved = { defaultSessionCommand: 'claude --legacy', defaultSessionCommands: { claude: 'claude --x', codex: 'codex --y' }, customCommands: [] };
+  it('offers an agent its own saved command, never another agent\'s', () => {
+    const saved = { defaultSessionCommands: { claude: 'claude --x', codex: 'codex --y' }, customCommands: [] };
     expect(defaultLaunch(saved, 'claude')).toEqual({ launchCommand: 'claude --x', customResume: null });
     expect(defaultLaunch(saved, 'codex')).toEqual({ launchCommand: 'codex --y', customResume: null });
     expect(defaultLaunch(saved, 'agy')).toEqual({ launchCommand: '', customResume: null });
-    // A legacy global claude command never pre-fills any agent: configManager reads it into the
-    // agent the command runs, and the renderer pre-fills per-agent defaults alone.
-    const legacy = { defaultSessionCommand: 'claude --legacy', customCommands: [] };
-    expect(defaultLaunch(legacy, 'claude')).toEqual({ launchCommand: '', customResume: null });
-    expect(defaultLaunch(legacy, 'agy')).toEqual({ launchCommand: '', customResume: null });
-    expect(defaultLaunch(legacy, 'codex')).toEqual({ launchCommand: '', customResume: null });
+  });
+
+  it('offers a saved wrapper no agent can be named for to agents without their own command', () => {
+    const saved = { defaultSessionCommand: 'agent-farm run acme/orchestrator', defaultSessionCommands: { codex: 'codex --y' } };
+    expect(defaultLaunch(saved, 'claude').launchCommand).toBe('agent-farm run acme/orchestrator');
+    expect(defaultLaunch(saved, 'codex').launchCommand).toBe('codex --y');
+    // OpenCode Sessions refuse wrappers.
+    expect(defaultLaunch(saved, 'opencode').launchCommand).toBe('');
   });
 
   it('pairs a saved default command with the resume template Settings holds for it', () => {

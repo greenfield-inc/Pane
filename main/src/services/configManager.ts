@@ -111,7 +111,8 @@ function normalizeSessionCommands(config: AppConfig): boolean {
  * runs, into the per-agent defaults (#2023). A command no agent can be named for stays global.
  */
 function legacySessionCommandUpdate(updates: Partial<AppConfig>, current: AppConfig): Partial<AppConfig> {
-  if (updates.defaultSessionCommand === undefined) return updates;
+  // A blank one clears the saved wrapper; it is no agent's command.
+  if (updates.defaultSessionCommand === undefined || updates.defaultSessionCommand === '') return updates;
   const legacy = decodeOptionalBoundary(updates.defaultSessionCommand, boundary.string);
   if (legacy === undefined) {
     const withoutMalformed = { ...updates };

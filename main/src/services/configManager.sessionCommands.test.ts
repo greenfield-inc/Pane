@@ -105,6 +105,16 @@ describe('ConfigManager per-agent Session launch commands (#2023)', () => {
     warn.mockRestore();
   });
 
+  it('clears the saved wrapper without touching the agent the resume template names', async () => {
+    const resume = { mode: 'claude', initialTemplate: '{command} {sessionId}', resumeTemplate: '{command} --resume {sessionId}' };
+    await fs.writeFile(configPath, JSON.stringify({ defaultSessionCommand: 'agent-farm run acme/orchestrator', defaultSessionCommands: { claude: 'claude --x' } }));
+    const manager = new ConfigManager();
+    await manager.initialize();
+    const saved = await manager.updateConfig({ defaultSessionCommand: '', defaultSessionResume: resume });
+    expect(saved.defaultSessionCommand ?? '').toBe('');
+    expect(saved.defaultSessionCommands).toEqual({ claude: 'claude --x' });
+  });
+
   it('files a legacy command under its own agent when the update explicitly clears the saved resume', async () => {
     const resume = { mode: 'claude', initialTemplate: '{command} {sessionId}', resumeTemplate: '{command} --resume {sessionId}' };
     const manager = new ConfigManager();

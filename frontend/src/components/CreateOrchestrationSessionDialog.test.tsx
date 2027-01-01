@@ -81,6 +81,14 @@ describe('New Session dialog (#2023)', () => {
     expect(updateConfig.mock.calls).toEqual([[{ defaultOrchestratorAgent: 'codex' }]]);
   });
 
+  it('sends a saved wrapper command when the dialog is left untouched', async () => {
+    useConfigStore.setState({ config: { defaultOrchestratorAgent: 'claude', defaultSessionCommand: 'agent-farm run acme/orchestrator' } });
+    await mount();
+    expect(commandField().value).toBe('agent-farm run acme/orchestrator');
+    await submit();
+    expect(created[0]).toMatchObject({ agent: 'claude', launchCommand: 'agent-farm run acme/orchestrator' });
+  });
+
   it('keeps a cleared launch command from wiping the saved default', async () => {
     const updateConfig = vi.fn(async (_updates: UpdateConfigRequest) => ({}));
     useConfigStore.setState({

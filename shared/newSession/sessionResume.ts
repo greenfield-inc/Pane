@@ -11,12 +11,12 @@ function savedDefaultCommands(config: SessionDefaultsConfig): (string | undefine
 }
 
 /**
- * The launch command Settings saved for `agent`'s new Sessions (#2023). The legacy global
- * default never shows here: configManager reads it into the agent the command runs, and a
- * command no agent can be named for is not any agent's own default.
+ * The launch command Settings saved for `agent`'s new Sessions (#2023). An agent
+ * without its own gets the saved wrapper: configManager moves every legacy global command it can
+ * name an agent for to that agent, so what stays global is a wrapper that suits them all.
  */
-export function sessionDefaultCommand(config: Pick<AppConfig, 'defaultSessionCommands'> | null | undefined, agent: PaneChatAgent): string {
-  return config?.defaultSessionCommands?.[agent] ?? '';
+export function sessionDefaultCommand(config: Pick<AppConfig, 'defaultSessionCommand' | 'defaultSessionCommands'> | null | undefined, agent: PaneChatAgent): string {
+  return config?.defaultSessionCommands?.[agent] ?? config?.defaultSessionCommand ?? '';
 }
 
 /**
@@ -47,8 +47,8 @@ export interface SessionLaunchDefaults {
 }
 
 /**
- * The app's default launch settings as offered for `agent` (#2023): only the command Settings
- * saved for that agent, never another agent's, with the resume template Settings pairs with it.
+ * The app's default launch settings as offered for `agent` (#2023): the command Settings saved
+ * for that agent or a wrapper saved for them all, never another agent's, with the resume template Settings pairs with it.
  * OpenCode Sessions refuse wrappers and custom resume, so such defaults are left out for
  * OpenCode rather than offered and then refused.
  */
