@@ -44,9 +44,11 @@ describe.skipIf(process.platform === 'win32')('settings files that can hold keys
   it('makes files from earlier versions private at startup and leaves every other file alone', async () => {
     // Pane never saves over a file it cannot parse, so only the startup step can change its mode.
     await write('config.json', '{ not json');
+    // A save that never finished leaves its temporary copy behind.
+    await write('config.json.123.1700000000000.abc.tmp', '{}');
     await write('pane-mcp-one.json', '{"mcpServers":{}}');
     await write('pane-base-mcp-two.json', '{"mcpServers":{}}');
-    const others = ['custom-theme.json', 'pane-mcp-one.txt', 'my-pane-mcp-one.json', 'linked.txt'];
+    const others = ['custom-theme.json', 'custom-theme.json.1.2.tmp', 'pane-mcp-one.txt', 'my-pane-mcp-one.json', 'linked.txt'];
     for (const name of others) await write(name, '{}');
     await fs.symlink(file('linked.txt'), file('pane-mcp-link.json'));
     await fs.mkdir(file('pane-mcp-folder.json'));
@@ -56,6 +58,7 @@ describe.skipIf(process.platform === 'win32')('settings files that can hold keys
 
     expect(await mode('config.json')).toBe('600');
     expect(await fs.readFile(file('config.json'), 'utf8')).toBe('{ not json');
+    expect(await mode('config.json.123.1700000000000.abc.tmp')).toBe('600');
     expect(await mode('pane-mcp-one.json')).toBe('600');
     expect(await mode('pane-base-mcp-two.json')).toBe('600');
     for (const name of others) expect(await mode(name)).toBe('644');
