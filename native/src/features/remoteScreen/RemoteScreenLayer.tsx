@@ -8,7 +8,7 @@ import type { WebViewMessageEvent } from 'react-native-webview';
 import { isRelayProfile, relayStatus } from '@shared/remoteClient';
 import { REMOTE_SCREEN_COMMANDS, type RemoteScreenPermissions } from '@shared/types/remoteScreen';
 
-import { streamingFetch } from '@/daemon/createClient';
+import { machineSocketBase, relayStatusFetch } from '@/daemon/direct/checkedAddress';
 import { directBase } from '@/daemon/direct/directRoute';
 import { sameNetworkBase } from '@/daemon/direct/sameNetwork';
 import { useDaemon } from '@/daemon';
@@ -90,17 +90,24 @@ export function RemoteScreenLayer() {
       return;
     }
     const picked = screenRoute(profile, { sameNetwork: sameNetworkBase, direct: directBase });
+    let base;
+    try {
+      base = await machineSocketBase(profile, picked.base);
+    } catch (error) {
+      if (useRemoteScreen.getState().phase !== 'lost') close(refusedCard(error, name));
+      return;
+    }
     const state = useRemoteScreen.getState();
     // Lower sharpness by itself away from home; a tap on Full sharpness keeps full for this screen.
     const nextSharpness = state.phase === 'lost' && state.sharpness === 'full' ? 'full' : autoSharpness(picked.route);
     set({ route: picked.route, sharpness: nextSharpness });
-    command({ t: 'open', url: screenUrl(picked.base, result.ticket), sharpness: nextSharpness, debug: state.readout, route: picked.route });
+    command({ t: 'open', url: screenUrl(base, result.ticket), sharpness: nextSharpness, debug: state.readout, route: picked.route });
   });
 
   /** The screen button: a computer that can't be reached gets its card at once; one that can opens. */
   const start = useEffectEvent(async () => {
     if (connection.status !== 'connected' && connection.status !== 'local') {
-      const status = isRelayProfile(profile) ? await relayStatus(streamingFetch, profile) : null;
+      const status = isRelayProfile(profile) ? await relayStatus(relayStatusFetch, profile) : null;
       set({ card: unreachableCard(status, useRemoteScreen.getState().lastEnd[profile.id] ?? null) });
       return;
     }

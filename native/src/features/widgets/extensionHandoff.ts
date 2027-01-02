@@ -2,7 +2,7 @@ import type { WidgetColor } from './widgetSnapshot';
 
 /**
  * What the app hands the iPhone widget extension so it can read the computers itself while Pane
- * is closed (native/targets/widgets/Refresh.swift): each saved computer's address and token, in
+ * is closed (native/targets/widgets/Refresh.swift): each saved computer's address, token and key fingerprint, in
  * the keychain group the two share. Nothing else of the app's keychain is shared, and no token is
  * ever written to a file. One item per computer plus an index, because a keychain item that
  * grows with the number of computers can fail to save (auth/hosts.ts).
@@ -18,6 +18,8 @@ export interface HandoffComputer {
   readOnly: boolean;
   baseUrl: string;
   token: string;
+  /** The key a computer reached through a relay must show. The extension reads one with a `relay:` id only when it has this. */
+  fingerprint?: string;
 }
 
 /** Which script package the app saved for the extension (extension/widgetScript.generated.json). */
@@ -54,8 +56,8 @@ export const HANDOFF_LARGEST_COUNT = 50;
 const computerKey = (position: number) => `${HANDOFF_COMPUTER_PREFIX}${position}`;
 
 /** One computer's item, as saved. */
-export function handoffComputerItem({ id, name, color, readOnly, baseUrl, token }: HandoffComputer): Record<string, unknown> {
-  return { id, name, color, readOnly, baseUrl, token };
+export function handoffComputerItem({ id, name, color, readOnly, baseUrl, token, fingerprint }: HandoffComputer): Record<string, unknown> {
+  return { id, name, color, readOnly, baseUrl, token, ...(fingerprint ? { fingerprint } : {}) };
 }
 
 /** The index item, as saved. */

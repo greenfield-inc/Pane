@@ -7,7 +7,8 @@ import { demoConnection, isDemoProfile } from '@/features/demo/demoHost';
 import { sendDirect } from '@/features/notify/notifyActions';
 
 import { commandChannel } from './command';
-import { CLIENT_LABEL, createDaemonClient, DEVICE_LABEL, getRuntimeId, streamingFetch } from './createClient';
+import { CLIENT_LABEL, createDaemonClient, DEVICE_LABEL, getRuntimeId } from './createClient';
+import { machineFetch } from './direct/checkedAddress';
 import { useDaemon } from './DaemonProvider';
 import { invokeChannel, readChannel, unwrap } from './invoke';
 import { readUnlessRefused } from './readOnlyReads';
@@ -95,7 +96,7 @@ export type MachineCommand = typeof sendToMachine;
 export async function sendToMachine<T>(machine: RemotePaneConnectionProfile, channel: string, args: unknown[], unconfirmed: string, timeoutMs?: number, requestId?: string): Promise<T> {
   const sender = {
     // The demo's sample machines answer in the app.
-    fetch: isDemoProfile(machine) ? demoConnection().fetch : streamingFetch,
+    fetch: isDemoProfile(machine) ? demoConnection().fetch : machineFetch(machine),
     runtimeId: await getRuntimeId(),
     clientLabel: CLIENT_LABEL,
     deviceLabel: DEVICE_LABEL,

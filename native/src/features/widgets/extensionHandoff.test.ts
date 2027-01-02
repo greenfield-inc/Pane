@@ -44,6 +44,12 @@ describe('saveWidgetHandoff', () => {
     expect([...items.keys()].sort()).toEqual(['computer.0', 'computer.1', 'index']);
   });
 
+  it('hands over the key a relay computer must show', async () => {
+    const { store, items } = memoryStore();
+    await saveWidgetHandoff(store, { ...handoff(), computers: [{ ...computer('studio'), fingerprint: 'studio-key' }] });
+    expect(JSON.parse(items.get('computer.0') ?? '')).toMatchObject({ fingerprint: 'studio-key' });
+  });
+
   it('takes the index away before it changes a computer, and puts it back last', async () => {
     const { store, steps } = memoryStore();
     await saveWidgetHandoff(store, handoff('studio', 'laptop'));
@@ -143,7 +149,7 @@ describe('the Swift side of the handoff (targets/widgets/Refresh.swift)', () => 
     const script = { api: 1, sha256: 'abc' };
     for (const field of Object.keys(handoffIndexItem({ ...handoff('studio'), script }, 1))) expect(refresh).toContain(`index["${field}"]`);
     for (const field of Object.keys(script)) expect(refresh).toContain(`named["${field}"]`);
-    for (const field of Object.keys(handoffComputerItem(computer('studio')))) expect(refresh).toContain(`saved["${field}"]`);
+    for (const field of Object.keys(handoffComputerItem({ ...computer('studio'), fingerprint: 'key' }))) expect(refresh).toContain(`saved["${field}"]`);
     for (const field of Object.keys(computer('studio').color)) expect(refresh).toContain(`color["${field}"]`);
   });
 });

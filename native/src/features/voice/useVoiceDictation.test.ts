@@ -26,6 +26,7 @@ vi.mock('./dictationPreferences', async () => {
     useDictationOwner: readEachRender<{ owner: string | null }>({ owner: null }),
   };
 });
+vi.mock('@/daemon/direct/checkedAddress', () => ({ machineSocketBase: async (_profile: object, base: string) => base }));
 vi.mock('@/daemon', () => ({
   useDaemon: () => ({ client: { whenConnected: () => Promise.resolve() }, profile: { baseUrl: 'http://host', token: 't' } }),
   invokeChannel: (_client: unknown, channel: string, args: unknown[]) => { world.calls.push([channel, args]); return world.transcribe(); },

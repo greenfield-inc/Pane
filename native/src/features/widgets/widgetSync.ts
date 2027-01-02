@@ -53,7 +53,7 @@ const saveHandoff = widgetHandoffSaver({
 async function handOffToExtension(saved: readonly SavedProfile[] | null): Promise<void> {
   if (Platform.OS !== 'ios') return;
   try {
-    const computers = saved?.map(({ id, name, color, profile }) => ({ id, name, color, readOnly: isReadOnlyProfile(profile), baseUrl: profile.baseUrl, token: profile.token })) ?? null;
+    const computers = saved?.map(({ id, name, color, profile }) => ({ id, name, color, readOnly: isReadOnlyProfile(profile), baseUrl: profile.baseUrl, token: profile.token, fingerprint: profile.relay?.fingerprint })) ?? null;
     const script = widgetScriptFiles ? { api: widgetScript.api, sha256: widgetScript.sha256 } : undefined;
     const handoff = handoffFor(computers, { runtimeId: await getRuntimeId(), clientLabel: CLIENT_LABEL, script });
     if (handoff && widgetScriptFiles && savedScript !== widgetScript.sha256) {

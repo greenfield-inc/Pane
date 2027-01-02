@@ -1,8 +1,8 @@
 import ExpoModulesCore
 
-/// Runs pane-direct's `connect` in the app: `connect` returns a loopback port
-/// whose plain HTTP reaches the computer over TLS to its pinned key, through a
-/// direct QUIC path when one works. Each connection reports `onEvent` with its
+/// Runs pane-direct in the app: `connect` returns a loopback port whose plain
+/// HTTP reaches the computer over TLS to its pinned key, at the computer's own
+/// address or through a direct QUIC path. Each connection reports `onEvent` with its
 /// id and the event's JSON.
 public class PaneDirectModule: Module {
   public func definition() -> ModuleDefinition {
@@ -21,6 +21,15 @@ public class PaneDirectModule: Module {
       }
       self.forwardEvents(id)
       return ["id": Double(id), "port": port]
+    }
+
+    // Called before each request, so it is a plain call: it takes a fraction of a millisecond.
+    Function("check") { (id: Double) -> String in
+      takeString(pane_direct_check(UInt64(id))) ?? "{}"
+    }
+
+    Function("loopbackProxied") { () -> Bool in
+      loopbackProxied()
     }
 
     Function("close") { (id: Double) in
@@ -45,6 +54,14 @@ public class PaneDirectModule: Module {
       }
     }
   }
+}
+
+/// Whether the phone's network settings send even a request to this phone through a web proxy,
+/// which would receive it unencrypted.
+private func loopbackProxied() -> Bool {
+  guard let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue(), let url = URL(string: "http://127.0.0.1/") else { return false }
+  let proxies = CFNetworkCopyProxiesForURL(url as CFURL, settings).takeRetainedValue() as? [[String: Any]] ?? []
+  return proxies.contains { $0[kCFProxyTypeKey as String] as? String != kCFProxyTypeNone as String }
 }
 
 /// Copies and frees a string from the library; nil stays nil.

@@ -10,12 +10,15 @@ use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl, endpoint::Connection};
 use n0_future::StreamExt;
 use serde_json::json;
 use tokio::{
-    net::{TcpListener, TcpStream},
+    net::TcpStream,
     sync::watch,
     time::{Instant, sleep, timeout},
 };
 
-use crate::{ALPN, Emit, emit_error, pinned_tls::PinnedTls, pipe, serve::selected_path};
+use crate::{
+    ALPN, Emit, emit_error, local_port::LocalPort, pinned_tls::PinnedTls, pipe,
+    serve::selected_path,
+};
 
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 const DIAL_TIMEOUT: Duration = Duration::from_secs(15);
@@ -28,11 +31,11 @@ pub async fn run(
     node_id: EndpointId,
     direct_addrs: Vec<SocketAddr>,
     relay_urls: Vec<RelayUrl>,
-    listener: TcpListener,
+    listener: LocalPort,
     tls: Option<PinnedTls>,
     emit: Emit,
 ) -> Result<(), String> {
-    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let port = listener.port();
 
     let mut addr = EndpointAddr::new(node_id);
     for a in direct_addrs {
@@ -46,7 +49,7 @@ pub async fn run(
     emit(json!({ "t": "ready", "port": port }));
     let accept = async {
         loop {
-            let (tcp, _) = listener.accept().await.map_err(|e| e.to_string())?;
+            let tcp = listener.accept().await.map_err(|e| e.to_string())?;
             tokio::spawn(forward(tcp, conn_rx.clone(), tls.clone()));
         }
     };

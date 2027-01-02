@@ -4,7 +4,7 @@ import { AppState } from 'react-native';
 import { CONNECTION_GRACE_MS, connectionNotice, connectionPresence, isRelayProfile, relayAsleepSince } from '@shared/remoteClient';
 
 import { useDaemon } from '@/daemon';
-import { streamingFetch } from '@/daemon/createClient';
+import { relayStatusFetch } from '@/daemon/direct/checkedAddress';
 
 /** How often the relay is asked whether an unreachable computer is asleep. */
 const ASLEEP_POLL_MS = 10_000;
@@ -75,7 +75,7 @@ export function useConnectionPresence() {
     const ask = () => {
       if (inFlight || cancelled) return;
       inFlight = true;
-      void relayAsleepSince(streamingFetch, relay, controller.signal)
+      void relayAsleepSince(relayStatusFetch, relay, controller.signal)
         .then(since => { if (!cancelled) setAsleepSince(since); })
         .finally(() => { inFlight = false; });
     };

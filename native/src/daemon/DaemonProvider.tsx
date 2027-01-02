@@ -10,7 +10,8 @@ import { requestSharedCredentialSync } from '@/features/hosts/SharedCredentialSy
 import { AFTER_RETURN_MS, requestPushRegistration } from '@/features/notifications/usePushSetup';
 import { connectionMark, markNextFrame, startJourney } from '@/features/perf/perfMarks';
 
-import { createDaemonClient, streamingFetch } from './createClient';
+import { createDaemonClient } from './createClient';
+import { machineFetch } from './direct/checkedAddress';
 import { startDirectRoute } from './direct/directRoute';
 import { readListsAgain } from './restoreLists';
 
@@ -92,7 +93,7 @@ export function DaemonProvider({ profile, children }: { profile: RemotePaneConne
   }, [client, profile.id, queryClient]);
 
   // A relay computer's direct connection lives as long as its client.
-  useEffect(() => startDirectRoute(binding.profile, client, streamingFetch), [binding.profile, client]);
+  useEffect(() => startDirectRoute(binding.profile, client, machineFetch(binding.profile)), [binding.profile, client]);
 
   // Any client saved settings on the host (shortcuts, voice keys): refetch them once, and share any new key.
   useEffect(() => client.onEvent(event => {

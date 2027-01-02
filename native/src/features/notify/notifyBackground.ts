@@ -5,7 +5,8 @@ import { AppState, Platform } from 'react-native';
 import { isReadOnlyProfile } from '@/auth/access';
 import { loadHosts } from '@/auth/hosts';
 import { secureStore } from '@/auth/secureStore';
-import { CLIENT_LABEL, createDaemonClient, DEVICE_LABEL, getRuntimeId, streamingFetch } from '@/daemon/createClient';
+import { CLIENT_LABEL, createDaemonClient, DEVICE_LABEL, getRuntimeId } from '@/daemon/createClient';
+import { machineFetch } from '@/daemon/direct/checkedAddress';
 import { invokeChannel } from '@/daemon/invoke';
 import { isComputerPush, parseGrantPush, parseNotifyPush, type NotifyPush } from '@/features/links/links';
 import { clearPaneNotifications, devicePush, dismissNotifyAlerts, getInstallationId, LOUD_NOTICE } from '@/features/notifications/device';
@@ -75,7 +76,7 @@ async function answerFromAlert(response: Notifications.NotificationResponse): Pr
     if (!push || !command) return;
     const profile = (await loadHosts(secureStore).catch(() => null))?.profiles.find(candidate => candidate.id === push.host);
     const result: NotifySendResult = profile
-      ? await sendNotifyCommand({ fetch: streamingFetch, runtimeId: await getRuntimeId(), clientLabel: CLIENT_LABEL, deviceLabel: DEVICE_LABEL }, profile, command)
+      ? await sendNotifyCommand({ fetch: machineFetch(profile), runtimeId: await getRuntimeId(), clientLabel: CLIENT_LABEL, deviceLabel: DEVICE_LABEL }, profile, command)
       : { status: 'refused', message: 'Not sent: this phone is no longer paired with that host. Pair with it again in Pane.' };
     done = result.status !== 'retry';
     // A question that may still be waiting keeps its alert, so it can be answered again.

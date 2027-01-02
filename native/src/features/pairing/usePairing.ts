@@ -10,7 +10,7 @@ import { isPersonalProfile } from '@/auth/access';
 import { useHostsStore } from '@/auth/hostsStore';
 import { verifyConnectionCode } from '@/auth/pairing';
 import { exchangeRelayLink, linkWithSavedComputers } from '@/auth/relayPairing';
-import { streamingFetch } from '@/daemon/createClient';
+import { pairingFetch } from '@/daemon/direct/checkedAddress';
 
 /**
  * Pairs with a pairing QR's link (`https://<domain>/pair#…` or `pane://pair#…`) or a
@@ -64,7 +64,7 @@ const PREVIEW_TIMEOUT_MS = 9_900;
 /** What a link pairs, read without spending it. A computer that takes the whole wait is out of reach, so the exchange isn't tried too. */
 export async function previewLink(link: RelayPairingLink): Promise<LinkPreviewAnswer> {
   const started = Date.now();
-  const preview = await readLinkPreview(streamingFetch, link);
+  const preview = await readLinkPreview(pairingFetch(link), link);
   if (!preview && Date.now() - started >= PREVIEW_TIMEOUT_MS) {
     throw new RelayPairingError(`Can’t reach ${link.name}`, `${link.name} didn’t answer, so the code was not used. Check that this phone is online and Pane is open on ${link.name}, then try again.`, 'unreachable', false);
   }

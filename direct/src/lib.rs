@@ -1,11 +1,14 @@
 //! `pane-direct`: carries a Pane computer's TLS byte stream over an iroh QUIC
 //! connection. The `pane-direct` binary runs it as a helper process (see
-//! README.md); the Pane app runs `connect` in-process through [`ffi`].
+//! README.md); the Pane app runs `connect` in-process through [`ffi`], and
+//! [`tunnel`] for the computer's relay and same-network addresses.
 
 pub mod connect;
 pub mod ffi;
+pub mod local_port;
 pub mod pinned_tls;
 pub mod serve;
+pub mod tunnel;
 
 #[cfg(target_os = "android")]
 mod android;

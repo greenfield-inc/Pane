@@ -32,6 +32,11 @@ export interface RelayNoticeContext {
   asleepSince: string | null;
 }
 
+/** A connection's last error when a server with another key answered at the computer's address. */
+export function answeredBySomethingElse(machine: string): string {
+  return `Something else is answering for ${machine}.`;
+}
+
 /** The one-line bar shown under the header once the grace window has passed, or null. */
 export function connectionNotice(
   state: { status: RemotePaneConnectionStatus; lastError: string | null },
@@ -46,6 +51,7 @@ export function connectionNotice(
   if (relay && state.status === 'error') {
     return { message: `${machine} removed this device. To use it again, scan a new code on ${machine}.`, canRetry: false, pairAgain: true };
   }
+  if (relay && state.lastError === answeredBySomethingElse(machine)) return { message: `${state.lastError} Trying again…`, canRetry: true };
   if (relay?.asleepSince) return { message: `${machine}: Asleep since ${relay.asleepSince}`, canRetry: true };
   if (state.status !== 'error') return { message: `Reconnecting to ${machine}…`, canRetry: true };
   // Anything else, such as a rejected connection code, explains itself.

@@ -20,5 +20,8 @@ internal object PaneDirectNative {
   /** The next event's JSON, null on timeout, `{"t":"closed"}` once closed. */
   external fun nextEvent(id: Long, timeoutMs: Int): String?
 
+  /** `{"open","wrongKey"}`. */
+  external fun check(id: Long): String?
+
   external fun close(id: Long)
 }

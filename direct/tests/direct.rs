@@ -10,7 +10,7 @@ use std::{
     thread,
 };
 
-use pane_direct::ffi;
+use pane_direct::{ffi, local_port::LocalPort};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use serde_json::{Value, json};
 
@@ -137,6 +137,9 @@ fn a_request_crosses_the_direct_path() {
 /// sha256 | base64url`) is `COMPUTER_KEY`. Reports the SNI of each handshake.
 const COMPUTER_KEY: &str = "5JI1TmlcHCYNGZO6bPCID6uAGLO5uAkmRFjpN28TwFw";
 
+/// The same computer's id: the first 10 bytes of that hash in lowercase base32.
+const COMPUTER_ID: &str = "4sjdkttjlqocmdiz";
+
 fn computer_tls_server() -> (u16, mpsc::Receiver<String>) {
     let cert = CertificateDer::from(include_bytes!("fixtures/computer-cert.der").to_vec());
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
@@ -191,6 +194,10 @@ fn app_connect(node_id: &str, direct_addr: &str, fingerprint: &str) -> (u64, u16
         "serverName": "c1.pane.localhost",
         "fingerprint": fingerprint,
     });
+    open(config)
+}
+
+fn open(config: Value) -> (u64, u16) {
     let config = CString::new(config.to_string()).unwrap();
     let result = unsafe { ffi::pane_direct_connect(config.as_ptr()) };
     let value: Value = serde_json::from_str(&take_string(result)).unwrap();
@@ -198,6 +205,21 @@ fn app_connect(node_id: &str, direct_addr: &str, fingerprint: &str) -> (u64, u16
         value["id"].as_u64().expect("id"),
         value["port"].as_u64().unwrap() as u16,
     )
+}
+
+/// What the Pane app does for a relay or same-network address: the address
+/// itself, and the key it must show as `pin`.
+fn open_address(tls_port: u16, pin: (&str, &str)) -> (u64, u16) {
+    let mut config = json!({
+        "address": format!("127.0.0.1:{tls_port}"),
+        "serverName": "c1.pane.localhost",
+    });
+    config[pin.0] = pin.1.into();
+    open(config)
+}
+
+fn check(id: u64) -> Value {
+    serde_json::from_str(&take_string(ffi::pane_direct_check(id))).unwrap()
 }
 
 fn take_string(text: *mut std::ffi::c_char) -> String {
@@ -274,4 +296,89 @@ fn the_app_reaches_the_computer_over_tls_to_its_pinned_key() {
     );
     ffi::pane_direct_close(id);
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_request_to_an_address_reaches_the_computer_whose_key_matches() {
+    let (tls_port, names) = computer_tls_server();
+    for pin in [("fingerprint", COMPUTER_KEY), ("computerId", COMPUTER_ID)] {
+        let (id, port) = open_address(tls_port, pin);
+        let response = get_hello(port);
+        assert!(response.ends_with("\r\n\r\nhello"), "{pin:?}: {response}");
+        assert_eq!(names.recv().unwrap(), "c1.pane.localhost");
+        assert_eq!(check(id), json!({ "open": true, "wrongKey": false }));
+        ffi::pane_direct_close(id);
+    }
+}
+
+#[test]
+fn an_address_with_another_key_gets_no_request() {
+    let (tls_port, names) = computer_tls_server();
+    for pin in [
+        ("fingerprint", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+        ("computerId", "aaaaaaaaaaaaaaaa"),
+    ] {
+        let (id, port) = open_address(tls_port, pin);
+        assert_eq!(get_hello(port), "", "{pin:?}");
+        assert!(
+            names.try_recv().is_err(),
+            "{pin:?}: the request was delivered"
+        );
+        assert_eq!(check(id), json!({ "open": true, "wrongKey": true }));
+        ffi::pane_direct_close(id);
+    }
+}
+
+#[test]
+fn an_address_that_does_not_answer_is_not_called_a_wrong_key() {
+    let unused = {
+        let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+        probe.local_addr().unwrap().port()
+    };
+    let (id, port) = open_address(unused, ("fingerprint", COMPUTER_KEY));
+    assert_eq!(get_hello(port), "");
+    assert_eq!(check(id), json!({ "open": true, "wrongKey": false }));
+    ffi::pane_direct_close(id);
+}
+
+/// iOS can close the app's sockets while it sleeps, and another app can then
+/// take the port: the app asks before each request whether the port is its own.
+#[test]
+fn a_port_another_program_took_is_not_open() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let ours = LocalPort::bind("127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap();
+        let (port, check) = (ours.port(), ours.check());
+        let accepting = tokio::spawn(async move { ours.accept().await.map(drop) });
+        assert!(check.is_open().await);
+
+        accepting.abort();
+        accepting.await.ok();
+        assert!(!check.is_open().await, "nothing listens");
+        let _theirs = TcpListener::bind(("127.0.0.1", port)).unwrap();
+        assert!(!check.is_open().await, "another listener took the port");
+    });
+}
+
+#[test]
+fn closing_a_connection_ends_the_requests_it_carries() {
+    let (tls_port, _names) = computer_tls_server();
+    let (id, port) = open_address(tls_port, ("fingerprint", COMPUTER_KEY));
+    let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    // Not /hello, so the server holds the connection open without answering.
+    client
+        .write_all(b"GET /wait HTTP/1.1\r\nhost: x\r\n\r\n")
+        .unwrap();
+    assert_eq!(check(id)["open"], true);
+    ffi::pane_direct_close(id);
+    client
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    let mut rest = Vec::new();
+    match client.read_to_end(&mut rest) {
+        Ok(_) => assert!(rest.is_empty()),
+        Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::ConnectionReset, "{e}"),
+    }
 }

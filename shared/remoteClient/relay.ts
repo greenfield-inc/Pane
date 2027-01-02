@@ -7,6 +7,7 @@ import {
 } from '../types/relay';
 import type { RemotePaneConnectionProfile, RemoteRelayProfile } from '../types/remoteDaemon';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../validation/boundaryDecoder';
+import { answeredBySomethingElse } from './connectionPresence';
 import { RemoteRequestError, type RemoteFetch } from './remoteDaemonClient';
 
 /** Pane's relay domain. A `pane://pair` link without `d=` names a computer under it. */
@@ -91,6 +92,16 @@ export class RelayPairingError extends Error {
   }
 }
 
+/** A server at the computer's address showed another key while pairing, so it was sent nothing. */
+export function pairingKeyRefused(name: string): RelayPairingError {
+  return new RelayPairingError(`Couldn’t confirm this is ${name}`, 'Something else answered, such as a Wi-Fi sign-in page or a network filter. Pane sent nothing, so you can use this code again until it expires. Try another network.', 'ERR_PAIRING_WRONG_KEY', false);
+}
+
+/** A server at a saved computer's address showed another key, so it was sent nothing. `connectionNotice` shows it. */
+export function relayKeyRefused(machine: string): Error {
+  return new Error(answeredBySomethingElse(machine));
+}
+
 const computerSchema = boundary.object({
   id: boundary.nonEmptyString,
   name: boundary.nonEmptyString,
@@ -153,7 +164,7 @@ export async function fetchWithin(fetch: RemoteFetch, url: string, init?: Parame
  * (the browser app's own origin) and returns the scanned computer's profile first, then a profile
  * for each computer linked with it. With `watching`, the person agreed to watch only: an answer with any
  * other token throws and nothing is kept. Throws `RelayPairingError`, also when a different computer
- * answers. Linked computers outside `<id>.<domain>` are dropped.
+ * answers, and passes on one that `fetch` throws. Linked computers outside `<id>.<domain>` are dropped.
  */
 export async function exchangeRelayPairing(
   fetch: RemoteFetch,
@@ -170,7 +181,8 @@ export async function exchangeRelayPairing(
       body: JSON.stringify(request),
       cache: 'no-store',
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof RelayPairingError) throw error;
     throw new RelayPairingError(`Can’t reach ${name}`, `${name} didn’t answer. Check that this device is online, then open Pane › Add a device on ${name}: it shows a code once ${name} is ready for phones, or says why not. Then try again.`, 'unreachable', false);
   }
   const body = response.body;

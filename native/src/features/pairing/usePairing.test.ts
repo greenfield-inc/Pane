@@ -35,7 +35,9 @@ vi.mock('@/auth/pairing', () => ({ verifyConnectionCode: async () => { if (state
 vi.mock('@/daemon/createClient', () => ({
   CLIENT_LABEL: 'Pane', DEVICE_LABEL: 'Phone', getRuntimeId: async () => 'phone',
   createDaemonClient: () => ({ invoke: async () => { state.linked += 1; return { token: 'minted' }; } }),
-  streamingFetch: async (url: string, init: { body: string }) => {
+}));
+vi.mock('@/daemon/direct/checkedAddress', () => ({
+  pairingFetch: () => async (url: string, init: { body: string }) => {
     if (url.endsWith('/pair/preview')) {
       state.previews += 1;
       return Response.json(state.preview);

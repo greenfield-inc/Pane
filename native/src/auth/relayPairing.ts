@@ -7,7 +7,8 @@ import {
 import type { LinkPreviewAnswer } from '@shared/remoteClient/relayLinkPreview';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
-import { CLIENT_LABEL, createDaemonClient, DEVICE_LABEL, getRuntimeId, streamingFetch } from '@/daemon/createClient';
+import { CLIENT_LABEL, createDaemonClient, DEVICE_LABEL, getRuntimeId } from '@/daemon/createClient';
+import { pairingFetch } from '@/daemon/direct/checkedAddress';
 
 import { isReadOnlyProfile } from './access';
 
@@ -21,7 +22,7 @@ export async function exchangeRelayLink(link: RelayPairingLink, saved: readonly 
   const watching = preview?.access === 'read';
   const full = saved.flatMap(profile => (profile.relay && !isReadOnlyProfile(profile) ? [profile.relay.computerId] : []));
   const known = watching ? [] : full;
-  return exchangeRelayPairing(streamingFetch, link, { secret: link.secret, label: DEVICE_LABEL ?? CLIENT_LABEL, phoneId: await getRuntimeId(), known }, { watching });
+  return exchangeRelayPairing(pairingFetch(link), link, { secret: link.secret, label: DEVICE_LABEL ?? CLIENT_LABEL, phoneId: await getRuntimeId(), known }, { watching });
 }
 
 /**

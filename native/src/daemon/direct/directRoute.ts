@@ -28,8 +28,10 @@ interface Route {
   /** `https://<id>.<domain>`, the address requests are written for. */
   relayBase: string;
   pick: PathPick;
-  /** The loopback port while the direct connection is up. */
-  directPort: number | null;
+  /** The direct connection while it is up. */
+  direct: { id: number; port: number } | null;
+  /** Opens the direct connection again after its port was closed. */
+  reopen(): void;
 }
 
 /** Routes by computer id, for every client of that computer (each screen builds its own). */
@@ -38,7 +40,16 @@ const routes = new Map<string, Route>();
 /** `http://127.0.0.1:<port>` while a computer's requests take its direct connection, else null. */
 export function directBase(computerId: string): string | null {
   const route = routes.get(computerId);
-  return route?.pick.path === 'direct' && route.directPort !== null ? `http://127.0.0.1:${route.directPort}` : null;
+  const port = route?.pick.path === 'direct' ? directPort(route) : null;
+  return port === null ? null : `http://127.0.0.1:${port}`;
+}
+
+/** The direct connection's port, once it is known to be still its own; null while the connection is down. */
+function directPort(route: Route): number | null {
+  if (!route.direct || paneDirect.loopbackProxied()) return null;
+  if (paneDirect.check(route.direct.id).open) return route.direct.port;
+  route.reopen();
+  return null;
 }
 
 /**
@@ -50,8 +61,9 @@ export function routedFetch(profile: RemotePaneConnectionProfile, fetch: RemoteF
   const { computerId } = profile.relay;
   return (url, init) => {
     const route = routes.get(computerId);
-    if (route?.pick.path !== 'direct' || route.directPort === null || !url.startsWith(route.relayBase)) return fetch(url, init);
-    const direct = `http://127.0.0.1:${route.directPort}${url.slice(route.relayBase.length)}`;
+    const port = route?.pick.path === 'direct' && url.startsWith(route.relayBase) ? directPort(route) : null;
+    if (!route || port === null) return fetch(url, init);
+    const direct = `http://127.0.0.1:${port}${url.slice(route.relayBase.length)}`;
     return fetch(direct, init).catch((error: unknown) => {
       // A request that failed on the direct path sends the next ones through the relay; the
       // client's own retry rules decide whether this one is sent again.
@@ -72,7 +84,7 @@ export function startDirectRoute(
 ): () => void {
   if (!paneDirect.directAvailable || !isRelayProfile(profile)) return () => undefined;
   const { computerId } = profile.relay;
-  const route: Route = { relayBase: profile.baseUrl, pick: FIRST_PICK, directPort: null };
+  const route: Route = { relayBase: profile.baseUrl, pick: FIRST_PICK, direct: null, reopen };
   routes.set(computerId, route);
   let stopped = false;
   let connection: { id: number; remove(): void } | null = null;
@@ -85,9 +97,16 @@ export function startDirectRoute(
     connection.remove();
     paneDirect.close(connection.id);
     connection = null;
-    route.directPort = null;
+    route.direct = null;
     route.pick = pathFailed(route.pick, 'direct');
   };
+
+  function reopen() {
+    const direct = current;
+    current = null;
+    closeConnection();
+    if (direct) void open(direct);
+  }
 
   const open = async (direct: RelayDirectEndpoint) => {
     if (stopped || sameDirect(direct, current)) return;
@@ -113,9 +132,9 @@ export function startDirectRoute(
       return;
     }
     const subscription = paneDirect.addEventListener(id, event => {
-      if (event.t === 'path') route.directPort = port;
+      if (event.t === 'path') route.direct = { id, port };
       else if (event.t === 'error') {
-        route.directPort = null;
+        route.direct = null;
         route.pick = pathFailed(route.pick, 'direct');
       }
     });
@@ -125,9 +144,10 @@ export function startDirectRoute(
   };
 
   const probe = async () => {
+    const port = directPort(route);
     const [relayMs, directMs] = await Promise.all([
       timeRequest(fetch, `${route.relayBase}/health`),
-      route.directPort === null ? null : timeRequest(fetch, `http://127.0.0.1:${route.directPort}/health`),
+      port === null ? null : timeRequest(fetch, `http://127.0.0.1:${port}/health`),
     ]);
     if (stopped) return;
     route.pick = pickPath(route.pick, { relayMs, directMs });
@@ -143,6 +163,8 @@ export function startDirectRoute(
   // Coming back to the app, the network may have changed: settle again.
   const appState = AppState.addEventListener('change', status => {
     if (status !== 'active') return;
+    // iOS can close the port while the app sleeps.
+    if (connection && !paneDirect.check(connection.id).open) reopen();
     probes = 0;
     schedule(0);
   });
