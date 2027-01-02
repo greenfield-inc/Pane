@@ -22,6 +22,7 @@ import { getAppDirectory } from '../utils/appDirectory';
 import { environmentOptOut } from '../utils/environmentOptOut';
 import { PaneError } from '../../../shared/paneError';
 import { CustomThemeManager } from './customThemeManager';
+import { makeSettingsFilesPrivate } from './privateSettingsFiles';
 import { CUSTOM_THEME_FILE } from '../../../shared/types/customTheme';
 import { clearShellPathCache } from '../utils/shellPath';
 import { restampCardsOn, restampExperimentalSwitches, restampHealthNotifications, restampNotifySwitch, restampSharedCredentials } from './sharedCredentials';
@@ -370,7 +371,10 @@ export class ConfigManager extends EventEmitter {
   }
 
   async initialize(): Promise<void> {
-    const { restamped } = await this.enqueueConfigWrite(() => this.initializeFromDisk('startup'));
+    const { restamped } = await this.enqueueConfigWrite(async () => {
+      await makeSettingsFilesPrivate(this.configDir);
+      return this.initializeFromDisk('startup');
+    });
     // Lets key sharing pick up a key edited by hand.
     if (restamped) this.emit('config-updated', this.config);
     this.customTheme.loadSync();
@@ -630,7 +634,7 @@ export class ConfigManager extends EventEmitter {
     await fs.mkdir(this.configDir, { recursive: true });
     const tmpPath = `${this.configPath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
     try {
-      await fs.writeFile(tmpPath, configJson);
+      await fs.writeFile(tmpPath, configJson, { mode: 0o600 });
       const stamp = await this.fileStamp(tmpPath);
       const now = await this.readConfigFile();
       const unchanged = now.kind === basis.kind && (now.kind !== 'ok' || (basis.kind === 'ok' && now.text === basis.text));
