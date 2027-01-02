@@ -7,12 +7,9 @@ use std::{
 };
 
 use iroh::{EndpointId, SecretKey};
-use pane_direct::{ALPN, Emit, Relays, bind_endpoint, connect, serve};
+use pane_direct::{ALPN, Emit, Relays, bind_endpoint, connect, local_port::LocalPort, serve};
 use serde_json::{Value, json};
-use tokio::{
-    io::{AsyncBufReadExt, BufReader},
-    net::TcpListener,
-};
+use tokio::io::{AsyncBufReadExt, BufReader};
 
 type RunFuture = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
 
@@ -182,7 +179,7 @@ async fn run_main() -> ExitCode {
             direct_addrs,
             listen,
         } => {
-            let listener = match TcpListener::bind(listen).await {
+            let listener = match LocalPort::bind(listen).await {
                 Ok(listener) => listener,
                 Err(e) => {
                     emit_error(format!("--listen {listen}: {e}"));

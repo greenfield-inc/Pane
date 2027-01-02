@@ -4,14 +4,17 @@ import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import org.json.JSONObject
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.URI
 import kotlin.concurrent.thread
 
 private const val CLOSED = """{"t":"closed"}"""
 
 /**
- * Runs pane-direct's `connect` in the app: `connect` returns a loopback port
- * whose plain HTTP reaches the computer over TLS to its pinned key, through a
- * direct QUIC path when one works. Each connection reports `onEvent` with its
+ * Runs pane-direct in the app: `connect` returns a loopback port whose plain
+ * HTTP reaches the computer over TLS to its pinned key, at the computer's own
+ * address or through a direct QUIC path. Each connection reports `onEvent` with its
  * id and the event's JSON.
  */
 class PaneDirectModule : Module() {
@@ -36,6 +39,13 @@ class PaneDirectModule : Module() {
       forwardEvents(id)
       mapOf("id" to id.toDouble(), "port" to value.getInt("port"))
     }
+
+    // Called before each request, so it is a plain call: it takes a fraction of a millisecond.
+    Function("check") { id: Double ->
+      (if (PaneDirectNative.loaded) PaneDirectNative.check(id.toLong()) else null) ?: "{}"
+    }
+
+    Function("loopbackProxied") { loopbackProxied() }
 
     Function("close") { id: Double ->
       if (PaneDirectNative.loaded) PaneDirectNative.close(id.toLong())
@@ -65,6 +75,13 @@ class PaneDirectModule : Module() {
     }
   }
 }
+
+/**
+ * Whether the phone's network settings send even a request to this phone through a web proxy,
+ * which would receive it unencrypted.
+ */
+private fun loopbackProxied(): Boolean =
+  ProxySelector.getDefault()?.select(URI("http://127.0.0.1/"))?.any { it.type() != Proxy.Type.DIRECT } ?: false
 
 internal class DirectConnectException(message: String) :
   CodedException("Pane could not start a direct connection: $message")

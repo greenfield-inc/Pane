@@ -13,6 +13,7 @@ import { NATIVE_APP_WEBSOCKET_ORIGIN } from '@shared/types/remoteDaemon';
 import { pickDictationMode, type DictationPhase } from '@shared/voice/dictationMic';
 
 import { invokeChannel, useDaemon } from '@/daemon';
+import { machineSocketBase } from '@/daemon/direct/checkedAddress';
 
 import { useAffordances } from '../hosts/hostSettings';
 
@@ -149,7 +150,7 @@ export function useVoiceDictation(onText: (text: string, send: boolean) => void,
     sentHeader.current = false;
     dropped.current = null;
     let serverError: string | null = null;
-    const ws = await openSocket(voiceStreamUrl(profile.baseUrl), profile.token, data => {
+    const ws = await openSocket(voiceStreamUrl(await machineSocketBase(profile, profile.baseUrl)), profile.token, data => {
       serverError = live.receive(data, Date.now()) ?? serverError;
       setPreview(live.preview);
     });

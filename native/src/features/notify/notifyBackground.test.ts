@@ -34,9 +34,11 @@ vi.mock('@/auth/hosts', () => ({ loadHosts: () => Promise.resolve({ profiles: na
 vi.mock('@/auth/secureStore', () => ({ secureStore: {} }));
 vi.mock('@/daemon/createClient', () => ({
   CLIENT_LABEL: 'Pane', DEVICE_LABEL: 'Phone', getRuntimeId: () => Promise.resolve('runtime'),
-  // Looked up at each call, so a test can stand in for the computer with vi.stubGlobal.
-  streamingFetch: (...args: Parameters<typeof fetch>) => fetch(...args),
   createDaemonClient: (profile: { id: string }) => ({ profile: profile.id }),
+}));
+vi.mock('@/daemon/direct/checkedAddress', () => ({
+  // Looked up at each call, so a test can stand in for the computer with vi.stubGlobal.
+  machineFetch: () => (...args: Parameters<typeof fetch>) => fetch(...args),
 }));
 vi.mock('@/daemon/invoke', () => ({ invokeChannel: native.invoke }));
 vi.mock('@/features/notifications/usePushSetup', () => ({ requestPushRegistration: native.refresh }));

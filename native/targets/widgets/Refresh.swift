@@ -8,7 +8,7 @@ import os
 /// computers while Pane is closed or was swiped away.
 ///
 /// The app hands over what this needs (native/src/features/widgets/extensionHandoff.ts):
-/// each saved computer's address and token in the keychain group both share, and
+/// each saved computer's address, token and key fingerprint in the keychain group both share, and
 /// in the app group each computer's last answer and when the phone opened its
 /// Panes. A run reads every computer over HTTPS, the same six reads the app's
 /// own refresh makes, and gives the replies to the app's own snapshot builder,
@@ -198,7 +198,7 @@ enum WidgetRefresh {
     configuration.waitsForConnectivity = false
     configuration.httpCookieStorage = nil
     configuration.urlCache = nil
-    let session = URLSession(configuration: configuration)
+    let session = URLSession(configuration: configuration, delegate: PinnedKeys(handoff.computers), delegateQueue: nil)
     defer { session.finishTasksAndInvalidate() }
     let budget = RunBudget(total: largestRun, computers: handoff.computers.map(\.id))
 
@@ -291,6 +291,44 @@ enum WidgetRefresh {
     return nil
   }
 
+  /// Sends nothing to a computer reached through a relay until it has shown its own key: the
+  /// certificate iOS accepted must also hold the key the phone saved when it paired.
+  ///
+  /// It answers the task-level question: `URLSession.bytes(for:)` never asks a session-level one.
+  private final class PinnedKeys: NSObject, URLSessionTaskDelegate {
+    private let fingerprints: [String: String]
+
+    init(_ computers: [Handoff.Computer]) {
+      var fingerprints: [String: String] = [:]
+      for computer in computers {
+        if let host = URL(string: computer.baseUrl)?.host, let fingerprint = computer.fingerprint { fingerprints[host] = fingerprint }
+      }
+      self.fingerprints = fingerprints
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+      let space = challenge.protectionSpace
+      guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let fingerprint = fingerprints[space.host] else {
+        return completionHandler(.performDefaultHandling, nil)
+      }
+      let shown = space.serverTrust.flatMap(Self.fingerprint)
+      completionHandler(shown == fingerprint ? .performDefaultHandling : .cancelAuthenticationChallenge, nil)
+    }
+
+    /// What precedes a P-256 key's point in its SubjectPublicKeyInfo. Every computer's key is P-256
+    /// (relay/src/id.rs); any other kind matches no fingerprint.
+    private static let p256Header = Data([0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00])
+
+    /// base64url SHA-256 of the SubjectPublicKeyInfo of the certificate a server showed.
+    private static func fingerprint(_ trust: SecTrust) -> String? {
+      guard let certificate = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first,
+            let key = SecCertificateCopyKey(certificate),
+            let point = SecKeyCopyExternalRepresentation(key, nil) as Data? else { return nil }
+      return Data(SHA256.hash(data: p256Header + point)).base64EncodedString()
+        .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+  }
+
   // MARK: - Files
 
   fileprivate static func json(at file: URL) -> Any? {
@@ -361,6 +399,8 @@ struct Handoff {
     let readOnly: Bool
     let baseUrl: String
     let token: String
+    /// The key a computer reached through a relay must show; nil for any other computer.
+    let fingerprint: String?
   }
 
   /// Which script package the app saved for this handoff: the version of its
@@ -404,7 +444,10 @@ struct Handoff {
             let dark = color["dark"] as? String,
             let baseUrl = saved["baseUrl"] as? String,
             let token = saved["token"] as? String else { return nil }
-      computers.append(Computer(id: id, name: name, light: light, dark: dark, readOnly: saved["readOnly"] as? Bool ?? false, baseUrl: baseUrl, token: token))
+      let fingerprint = saved["fingerprint"] as? String
+      // Saved by an app from before the key was handed over: the widgets keep their last data until Pane is opened.
+      if id.hasPrefix("relay:"), fingerprint == nil { return nil }
+      computers.append(Computer(id: id, name: name, light: light, dark: dark, readOnly: saved["readOnly"] as? Bool ?? false, baseUrl: baseUrl, token: token, fingerprint: fingerprint))
     }
     var script: Script?
     if let named = index["script"] as? [String: Any], let api = named["api"] as? Int, let sha256 = named["sha256"] as? String {

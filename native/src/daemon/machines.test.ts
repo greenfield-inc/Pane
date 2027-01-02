@@ -6,7 +6,8 @@ const sendDirect = vi.hoisted(() => vi.fn(async (..._sent: unknown[]) => ({ stat
 const whenConnected = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('@/features/notify/notifyActions', () => ({ sendDirect }));
 vi.mock('@/features/demo/demoHost', () => ({ isDemoProfile: () => false }));
-vi.mock('./createClient', () => ({ CLIENT_LABEL: 'phone', DEVICE_LABEL: 'phone', getRuntimeId: async () => 'runtime', streamingFetch: () => undefined }));
+vi.mock('./createClient', () => ({ CLIENT_LABEL: 'phone', DEVICE_LABEL: 'phone', getRuntimeId: async () => 'runtime' }));
+vi.mock('./direct/checkedAddress', () => ({ machineFetch: () => undefined }));
 vi.mock('./DaemonProvider', () => ({ useDaemon: () => ({ profile: { id: 'mac' }, client: { whenConnected } }) }));
 
 const { useRepeatableCommand } = await import('./machines');

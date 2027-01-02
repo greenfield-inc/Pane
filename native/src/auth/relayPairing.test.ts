@@ -5,7 +5,7 @@ import { readOnlyToken } from '@shared/types/accessLevel';
 
 const calls = vi.hoisted((): string[] => []);
 vi.mock('@/daemon/createClient', () => ({
-  CLIENT_LABEL: 'Pane', DEVICE_LABEL: 'Phone', getRuntimeId: () => Promise.resolve('runtime'), streamingFetch: fetch,
+  CLIENT_LABEL: 'Pane', DEVICE_LABEL: 'Phone', getRuntimeId: () => Promise.resolve('runtime'),
   createDaemonClient: (profile: { label: string }) => ({
     invoke: async (channel: string) => {
       calls.push(`${profile.label} ${channel}`);
@@ -13,6 +13,8 @@ vi.mock('@/daemon/createClient', () => ({
     },
   }),
 }));
+
+vi.mock('@/daemon/direct/checkedAddress', () => ({}));
 
 const { linkWithSavedComputers } = await import('./relayPairing');
 

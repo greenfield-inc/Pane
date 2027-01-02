@@ -1,5 +1,4 @@
 import Constants from 'expo-constants';
-import { fetch as expoFetch } from 'expo/fetch';
 import { Platform } from 'react-native';
 
 import {
@@ -14,11 +13,9 @@ import { demoConnection, isDemoProfile } from '@/features/demo/demoHost';
 import { perfFetch } from '@/features/perf/perfFetch';
 import { PERF_BUILD } from '@/features/perf/perfMarks';
 
+import { machineFetch } from './direct/checkedAddress';
 import { routedFetch } from './direct/directRoute';
 import { sameNetworkFetch } from './direct/sameNetwork';
-
-// expo/fetch streams response bodies, which the /events stream needs.
-export const streamingFetch = expoFetch;
 
 export const CLIENT_LABEL = Platform.OS === 'ios' ? 'Pane for iOS' : 'Pane for Android';
 
@@ -39,7 +36,7 @@ export function getRuntimeId(): Promise<string> {
 export function createDaemonClient(profile: RemotePaneConnectionProfile): RemoteDaemonClient {
   // A relay computer's requests take its same-network address when one answers, else its direct
   // connection while that path is picked, else the relay.
-  const routed = sameNetworkFetch(profile, routedFetch(profile, streamingFetch));
+  const routed = sameNetworkFetch(profile, routedFetch(profile, machineFetch(profile)));
   const fetch = PERF_BUILD ? perfFetch(routed, profile.id) : routed;
   return new RemoteDaemonClient({
     profile,

@@ -28,6 +28,7 @@ vi.mock('@/features/voice/dictationPreferences', async () => {
   };
   return { useDictationPreferences: read({ mode: null, sendOnStop: false }), useDictationOwner: read<{ owner: string | null }>({ owner: null }) };
 });
+vi.mock('@/daemon/direct/checkedAddress', () => ({ machineSocketBase: async (_profile: object, base: string) => base }));
 vi.mock('@/daemon', () => ({
   useDaemon: () => ({ client: { whenConnected: () => Promise.resolve() }, profile: { id: 'host-1', baseUrl: 'http://host', token: 't' } }),
   invokeChannel: () => phone.broken ? Promise.reject(new Error('The host could not read the recording.')) : Promise.resolve({ text: phone.heard }),

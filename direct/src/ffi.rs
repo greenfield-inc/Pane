@@ -1,5 +1,6 @@
-//! C ABI for the Pane app: runs `connect` in-process with TLS to the
-//! computer's name and its pinned key. Swift calls these directly; Android
+//! C ABI for the Pane app: runs `connect` (a direct path) or `tunnel` (the
+//! computer's own address) in-process, with TLS to the computer's name and its
+//! pinned key. Swift calls these directly; Android
 //! reaches them through `android.rs`.
 //!
 //! Strings in and out are UTF-8 JSON. Every string this returns is freed with
@@ -8,11 +9,11 @@
 use std::{
     collections::HashMap,
     ffi::{CStr, CString, c_char},
-    net::SocketAddr,
+    net::{Ipv4Addr, SocketAddr},
     panic::catch_unwind,
     sync::{
         Arc, LazyLock, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::{Receiver, RecvTimeoutError, channel},
     },
     time::Duration,
@@ -20,9 +21,14 @@ use std::{
 
 use iroh::{Endpoint, EndpointId};
 use serde_json::{Value, json};
-use tokio::{net::TcpListener, runtime::Runtime, task::JoinHandle};
+use tokio::{runtime::Runtime, task::JoinHandle};
 
-use crate::{Emit, Relays, bind_endpoint, connect, emit_error, pinned_tls::PinnedTls};
+use crate::{
+    Emit, Relays, bind_endpoint, connect, emit_error,
+    local_port::{LocalPort, PortCheck},
+    pinned_tls::{Pin, PinnedTls},
+    tunnel,
+};
 
 static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
@@ -34,7 +40,12 @@ static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
 });
 
 struct Session {
-    endpoint: Endpoint,
+    /// A direct path's QUIC endpoint; a tunnel has none.
+    endpoint: Option<Endpoint>,
+    port: PortCheck,
+    wrong_key: Arc<AtomicBool>,
+    /// Open connections of a tunnel; a direct path doesn't count its own.
+    carried: Arc<AtomicUsize>,
     task: JoinHandle<()>,
     events: Arc<Mutex<Receiver<Value>>>,
 }
@@ -44,10 +55,19 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// What `pane_direct_connect` takes.
 struct Config {
-    node_id: EndpointId,
-    relays: Relays,
-    direct_addrs: Vec<SocketAddr>,
+    target: Target,
     tls: PinnedTls,
+}
+
+enum Target {
+    /// The computer's own address, `host:port`.
+    Address(String),
+    /// Its node, over a direct path.
+    Node {
+        node_id: EndpointId,
+        relays: Relays,
+        direct_addrs: Vec<SocketAddr>,
+    },
 }
 
 fn parse_config(text: &str) -> Result<Config, String> {
@@ -68,7 +88,18 @@ fn parse_config(text: &str) -> Result<Config, String> {
             })
             .unwrap_or_default()
     };
-    Ok(Config {
+    let pin = match value["computerId"].as_str() {
+        Some(id) => Pin::ComputerId(id.into()),
+        None => Pin::Fingerprint(str_field("fingerprint")?.into()),
+    };
+    let tls = PinnedTls::new(str_field("serverName")?, pin)?;
+    if let Some(address) = value["address"].as_str() {
+        return Ok(Config {
+            target: Target::Address(address.into()),
+            tls,
+        });
+    }
+    let target = Target::Node {
         node_id: str_field("nodeId")?
             .parse()
             .map_err(|e| format!("nodeId: {e}"))?,
@@ -84,14 +115,17 @@ fn parse_config(text: &str) -> Result<Config, String> {
             .iter()
             .filter_map(|a| a.parse().ok())
             .collect(),
-        tls: PinnedTls::new(str_field("serverName")?, str_field("fingerprint")?)?,
-    })
+    };
+    Ok(Config { target, tls })
 }
 
 /// Starts a connection. Returns `{"id": n, "port": p}` (requests sent as
 /// plain HTTP to `127.0.0.1:p` reach the computer over TLS) or `{"error"}`.
 ///
-/// `config`: `{nodeId, relayUrls: [url], directAddrs: ["ip:port"], serverName, fingerprint}`.
+/// `config`: `{nodeId, relayUrls: [url], directAddrs: ["ip:port"], serverName, fingerprint}`
+/// for a direct path, or `{address: "host:port", serverName, fingerprint}` for
+/// the computer's own address. `computerId` in place of `fingerprint` accepts
+/// the key that id is made from, for a phone that has only a pairing code.
 ///
 /// # Safety
 /// `config` is a valid NUL-terminated string.
@@ -123,6 +157,31 @@ pub extern "C" fn pane_direct_next_event(id: u64, timeout_ms: u32) -> *mut c_cha
     }
 }
 
+/// Whether the app can send to a connection's port, and why a request on it
+/// failed: `{"open": bool, "wrongKey": bool, "carrying": bool}`. `open` is false once the port is
+/// no longer this connection's (closed here, or by iOS while the app slept), so
+/// call this right before each request. `wrongKey` is true when the last
+/// attempt to reach the address found a server with another key. `carrying` is
+/// true while a request, stream or WebSocket uses a connection to an address, so
+/// closing it now would cut that; a direct path always says false.
+#[unsafe(no_mangle)]
+pub extern "C" fn pane_direct_check(id: u64) -> *mut c_char {
+    let session = SESSIONS.lock().unwrap().get(&id).map(|s| {
+        (
+            s.port.clone(),
+            s.wrong_key.load(Ordering::Acquire),
+            s.carried.load(Ordering::Acquire) > 0,
+        )
+    });
+    let (open, wrong_key, carrying) = match session {
+        Some((port, wrong_key, carrying)) => {
+            (RUNTIME.block_on(port.is_open()), wrong_key, carrying)
+        }
+        None => (false, false, false),
+    };
+    to_c(json!({ "open": open, "wrongKey": wrong_key, "carrying": carrying }))
+}
+
 /// Stops a connection and frees its port. Unknown ids are ignored.
 #[unsafe(no_mangle)]
 pub extern "C" fn pane_direct_close(id: u64) {
@@ -130,11 +189,13 @@ pub extern "C" fn pane_direct_close(id: u64) {
         return;
     };
     session.task.abort();
-    RUNTIME.spawn(async move {
-        tokio::time::timeout(Duration::from_secs(2), session.endpoint.close())
-            .await
-            .ok();
-    });
+    if let Some(endpoint) = session.endpoint {
+        RUNTIME.spawn(async move {
+            tokio::time::timeout(Duration::from_secs(2), endpoint.close())
+                .await
+                .ok();
+        });
+    }
 }
 
 /// # Safety
@@ -153,38 +214,66 @@ fn start(text: &str) -> Result<(u64, u16), String> {
     let emit: Emit = Arc::new(move |event| {
         tx.lock().unwrap().send(event).ok();
     });
-    let (endpoint, listener) = RUNTIME.block_on(async {
-        let listener = TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .map_err(|e| format!("listen: {e}"))?;
-        let endpoint = bind_endpoint(None, Vec::new(), None, &config.relays).await?;
-        Ok::<_, String>((endpoint, listener))
-    })?;
-    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let run = connect::run(
-        endpoint.clone(),
-        config.node_id,
-        config.direct_addrs,
-        config.relays.urls,
-        listener,
-        Some(config.tls),
-        emit.clone(),
-    );
-    let task = RUNTIME.spawn(async move {
-        if let Err(message) = run.await {
-            emit_error(&emit, message);
+    let listener = RUNTIME
+        .block_on(LocalPort::bind((Ipv4Addr::LOCALHOST, 0).into()))
+        .map_err(|e| format!("listen: {e}"))?;
+    let (port, check) = (listener.port(), listener.check());
+    let wrong_key = Arc::new(AtomicBool::new(false));
+    let carried = Arc::new(AtomicUsize::new(0));
+    let (endpoint, task) = match config.target {
+        Target::Address(address) => {
+            let run = tunnel::run(
+                listener,
+                address,
+                config.tls,
+                wrong_key.clone(),
+                carried.clone(),
+            );
+            (None, spawn(run, emit))
         }
-    });
+        Target::Node {
+            node_id,
+            relays,
+            direct_addrs,
+        } => {
+            let endpoint = RUNTIME.block_on(bind_endpoint(None, Vec::new(), None, &relays))?;
+            let run = connect::run(
+                endpoint.clone(),
+                node_id,
+                direct_addrs,
+                relays.urls,
+                listener,
+                Some(config.tls),
+                emit.clone(),
+            );
+            (Some(endpoint), spawn(run, emit))
+        }
+    };
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     SESSIONS.lock().unwrap().insert(
         id,
         Session {
             endpoint,
+            port: check,
+            wrong_key,
+            carried,
             task,
             events: Arc::new(Mutex::new(rx)),
         },
     );
     Ok((id, port))
+}
+
+/// Runs a connection, and says why if it ends by itself.
+fn spawn(
+    run: impl Future<Output = Result<(), String>> + Send + 'static,
+    emit: Emit,
+) -> JoinHandle<()> {
+    RUNTIME.spawn(async move {
+        if let Err(message) = run.await {
+            emit_error(&emit, message);
+        }
+    })
 }
 
 fn to_c(value: Value) -> *mut c_char {

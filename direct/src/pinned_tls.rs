@@ -1,8 +1,9 @@
 //! TLS to a computer's own name, trusting only the key the device paired with.
 //!
-//! The Pane app's requests reach `connect`'s loopback port as plain HTTP, and
-//! this end opens TLS to the computer over the QUIC stream, so the computer's
-//! server and its auth see the same connection as through the relay.
+//! The Pane app's requests reach a loopback port as plain HTTP, and this end
+//! opens TLS to the computer over the QUIC stream ([`crate::connect`]) or a TCP
+//! connection to its address ([`crate::tunnel`]), so the computer's server and
+//! its auth see the same connection on every path.
 
 use std::sync::Arc;
 
@@ -14,7 +15,33 @@ use rustls::{
 };
 use tokio_rustls::TlsConnector;
 
-/// Where `connect` opens TLS: the computer's name (SNI) and its key fingerprint.
+/// The key a computer must show.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pin {
+    /// base64url (no padding) SHA-256 of its SubjectPublicKeyInfo DER, as
+    /// pairing stores it.
+    Fingerprint(String),
+    /// The computer's id, all a pairing code names: the first 10 bytes of that
+    /// hash in lowercase base32 (relay/src/id.rs).
+    ComputerId(String),
+}
+
+impl Pin {
+    fn accepts(&self, cert: &CertificateDer<'_>) -> Result<bool, Error> {
+        let hash = key_hash(cert)?;
+        Ok(match self {
+            Pin::Fingerprint(pinned) => data_encoding::BASE64URL_NOPAD.encode(&hash) == *pinned,
+            Pin::ComputerId(id) => {
+                data_encoding::BASE32_NOPAD
+                    .encode(&hash[..10])
+                    .to_ascii_lowercase()
+                    == *id
+            }
+        })
+    }
+}
+
+/// Where a connection opens TLS: the computer's name (SNI) and its key.
 #[derive(Clone)]
 pub struct PinnedTls {
     pub connector: TlsConnector,
@@ -22,14 +49,12 @@ pub struct PinnedTls {
 }
 
 impl PinnedTls {
-    /// `fingerprint` is the base64url (no padding) SHA-256 of the computer's
-    /// SubjectPublicKeyInfo DER, as pairing stores it.
-    pub fn new(server_name: &str, fingerprint: &str) -> Result<PinnedTls, String> {
+    pub fn new(server_name: &str, pin: Pin) -> Result<PinnedTls, String> {
         let server_name = ServerName::try_from(server_name.to_string())
             .map_err(|e| format!("server name {server_name}: {e}"))?;
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let verifier = PinnedKey {
-            fingerprint: fingerprint.to_string(),
+            pin,
             provider: provider.clone(),
         };
         let mut config = ClientConfig::builder_with_provider(provider)
@@ -46,20 +71,29 @@ impl PinnedTls {
     }
 }
 
-/// base64url SHA-256 of a certificate's SubjectPublicKeyInfo.
-pub fn key_fingerprint(cert: &CertificateDer<'_>) -> Result<String, Error> {
+/// Whether a failed handshake means another server answered: its certificate is
+/// on another key, or it couldn't prove it holds the key it showed.
+pub fn is_wrong_key(error: &std::io::Error) -> bool {
+    error
+        .get_ref()
+        .and_then(|e| e.downcast_ref::<Error>())
+        .is_some_and(|e| matches!(e, Error::InvalidCertificate(_)))
+}
+
+/// SHA-256 of a certificate's SubjectPublicKeyInfo.
+fn key_hash(cert: &CertificateDer<'_>) -> Result<Vec<u8>, Error> {
     let parsed = webpki::EndEntityCert::try_from(cert)
         .map_err(|_| Error::InvalidCertificate(CertificateError::BadEncoding))?;
     let digest = ring::digest::digest(
         &ring::digest::SHA256,
         parsed.subject_public_key_info().as_ref(),
     );
-    Ok(data_encoding::BASE64URL_NOPAD.encode(digest.as_ref()))
+    Ok(digest.as_ref().to_vec())
 }
 
 #[derive(Debug)]
 struct PinnedKey {
-    fingerprint: String,
+    pin: Pin,
     provider: Arc<CryptoProvider>,
 }
 
@@ -72,7 +106,7 @@ impl ServerCertVerifier for PinnedKey {
         _ocsp_response: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
-        if key_fingerprint(end_entity)? == self.fingerprint {
+        if self.pin.accepts(end_entity)? {
             Ok(ServerCertVerified::assertion())
         } else {
             Err(Error::InvalidCertificate(

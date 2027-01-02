@@ -4,6 +4,7 @@ import { use, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import type { ConnectionNotice } from '@shared/remoteClient';
 import { nextNeedsYou, type NeedsYouItem } from '@shared/controller/needsYou';
 
 import { ScreenFocus } from '@/daemon';
@@ -40,7 +41,7 @@ import { bottomBarHeight, HomeBottomBar } from './HomeBottomBar';
 import { FilterChips, FoldedTitle, HomeBar, HomeTitle } from './HomeHeader';
 import { SearchField } from './SearchField';
 import { Empty, OfflineNote, useClock } from './HomeNotes';
-import { filterSessions, homeSessions, noSessions, offlineWords, railCounts, sessionsMissed, workingSessions, type SessionRow } from './homeSessions';
+import { filterSessions, homeSessions, noSessions, offlineWords, railCounts, sessionsMissed, unreachableWords, workingSessions, type SessionRow } from './homeSessions';
 import { useHomeView } from './homeView';
 import { offlineShown, useOfflineDismissed } from './offlineDismissed';
 import { usePublishWaiting } from './seenStore';
@@ -286,7 +287,7 @@ export function HomeScreen() {
               />
             )}
             ListEmptyComponent={none
-              ? <NoSessions none={none} machine={all ? undefined : currentName} canCreate={canCreate} onRetry={() => feeds.forEach(feed => feed.retry())} />
+              ? <NoSessions none={none} machine={all ? undefined : currentName} notice={notice} canCreate={canCreate} onRetry={() => feeds.forEach(feed => feed.retry())} />
               : searching
                 ? <Empty testID="sessions-no-results" title="No matches" message="Try a Session’s name or words from its chat." />
                 : group !== null && filter === 'all'
@@ -338,12 +339,13 @@ export function HomeScreen() {
 const keyOfRow = (row: SessionRow) => row.key;
 
 /** Home with no Session to list, and what to do about it. A failed read already says so above. */
-function NoSessions({ none, machine, canCreate, onRetry }: { none: ReturnType<typeof noSessions>; machine?: string; canCreate: boolean; onRetry: () => void }) {
+function NoSessions({ none, machine, notice, canCreate, onRetry }: { none: ReturnType<typeof noSessions>; machine?: string; notice: ConnectionNotice | null; canCreate: boolean; onRetry: () => void }) {
   const theme = useTheme();
   const open = useOpenFromHome();
   if (none === 'loading' || none === 'failed') return null;
   if (none === 'unreachable') {
-    return <Empty testID="sessions-unreachable" title={machine ? `Can’t reach ${machine}` : 'Can’t reach your machines'} message="Is it awake, with Pane open, and this phone online? Pane keeps trying." action={<Button testID="sessions-retry" pill title="Try again" onPress={onRetry} />} />;
+    const { title, text } = unreachableWords(machine, notice);
+    return <Empty testID="sessions-unreachable" title={title} message={text} action={<Button testID="sessions-retry" pill title="Try again" onPress={onRetry} />} />;
   }
   if (none === 'unsupported') {
     return <Empty testID="sessions-unsupported" title="Update Pane to use Sessions" message={`The Pane on ${machine ?? 'your machines'} is older than Sessions. Its Panes are still here.`} action={<Button testID="sessions-open-panes" pill title="Panes and repositories" onPress={() => open({ pathname: '/panes', params: {} })} />} />;

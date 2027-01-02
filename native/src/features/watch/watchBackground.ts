@@ -11,7 +11,8 @@ import * as Notifications from 'expo-notifications';
 
 import { loadHosts } from '@/auth/hosts';
 import { secureStore } from '@/auth/secureStore';
-import { CLIENT_LABEL, DEVICE_LABEL, getRuntimeId, streamingFetch } from '@/daemon/createClient';
+import { CLIENT_LABEL, DEVICE_LABEL, getRuntimeId } from '@/daemon/createClient';
+import { machineFetch } from '@/daemon/direct/checkedAddress';
 import { LOUD_NOTICE } from '@/features/notifications/device';
 import { sendNotifyCommand } from '@/features/notify/notifyActions';
 import { refreshWidgetsNow } from '@/features/widgets/widgetSync';
@@ -37,7 +38,7 @@ async function send(answer: WatchAnswer): Promise<WatchAnswerResult> {
   if (!target) return WATCH_NOT_AN_ANSWER;
   const profile = (await loadHosts(secureStore).catch(() => null))?.profiles.find(candidate => candidate.id === target.host);
   if (!profile) return WATCH_NOT_PAIRED;
-  const sender = { fetch: streamingFetch, runtimeId: await getRuntimeId(), clientLabel: CLIENT_LABEL, deviceLabel: DEVICE_LABEL };
+  const sender = { fetch: machineFetch(profile), runtimeId: await getRuntimeId(), clientLabel: CLIENT_LABEL, deviceLabel: DEVICE_LABEL };
   return watchResult(await sendNotifyCommand(sender, profile, target.command));
 }
 

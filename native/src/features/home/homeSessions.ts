@@ -1,3 +1,4 @@
+import type { ConnectionNotice } from '@shared/remoteClient';
 import type { OrchestrationSessionSummary } from '@shared/types/orchestrationSession';
 import type { TodosSnapshot } from '@shared/types/todos';
 import { sessionIsUnread } from '@shared/sessionUnread';
@@ -230,6 +231,14 @@ export function offlineWords(feeds: ReadonlyArray<Pick<MachineFeed, 'name' | 'sn
   }
   if (seen === 0) return { title, text: 'Their Sessions show here once they answer.' };
   return { title, text: seen === names.length ? 'Their Sessions show what they last sent.' : 'Their Sessions show what each last sent, if anything.' };
+}
+
+/** What Home says with no list yet and no machine answering: the reason when the phone knows it, else what to check. */
+export function unreachableWords(machine: string | undefined, notice: ConnectionNotice | null): { title: string; text: string } {
+  return {
+    title: machine ? `Can’t reach ${machine}` : 'Can’t reach your machines',
+    text: notice?.knownCause ? notice.message : 'Is it awake, with Pane open, and this phone online? Pane keeps trying.',
+  };
 }
 
 /**

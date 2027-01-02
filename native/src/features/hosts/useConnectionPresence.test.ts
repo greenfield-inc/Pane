@@ -10,7 +10,7 @@ const phone = vi.hoisted(() => ({
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
 vi.mock('react-native', () => ({ AppState: { currentState: 'active', addEventListener: (_name: string, handler: (state: string) => void) => { phone.appState.push(handler); return { remove: () => undefined }; } } }));
 vi.mock('@/daemon', () => ({ useDaemon: () => ({ client: phone.client, profile: { id: 'h', label: 'Studio' }, connection: phone.connection }) }));
-vi.mock('@/daemon/createClient', () => ({}));
+vi.mock('@/daemon/direct/checkedAddress', () => ({}));
 
 const { useConnectionPresence } = await import('./useConnectionPresence');
 

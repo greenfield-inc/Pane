@@ -27,8 +27,8 @@ vi.mock('@/auth/hostsStore', () => {
   const store = { get profiles() { return phone.profiles; } };
   return { useHostsStore: Object.assign((select: (value: typeof store) => unknown) => select(store), { getState: () => store }) };
 });
-vi.mock('@/daemon/createClient', () => ({
-  streamingFetch: async () => (phone.preview ? Response.json(phone.preview) : new Response('no such page', { status: 404 })),
+vi.mock('@/daemon/direct/checkedAddress', () => ({
+  pairingFetch: () => async () => (phone.preview ? Response.json(phone.preview) : new Response('no such page', { status: 404 })),
 }));
 
 const { PairingCamera } = await import('./PairingCamera');

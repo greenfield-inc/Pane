@@ -26,8 +26,8 @@ vi.mock('./createClient', () => ({
     onEvent: () => () => undefined,
     connect: () => Promise.resolve(),
   }),
-  streamingFetch: () => Promise.reject(new Error('no direct route here')),
 }));
+vi.mock('./direct/checkedAddress', () => ({ machineFetch: () => undefined }));
 vi.mock('./direct/directRoute', () => ({ startDirectRoute: () => undefined }));
 vi.mock('./restoreLists', () => ({ readListsAgain: () => Promise.resolve() }));
 vi.mock('@/features/hosts/SharedCredentialSync', () => ({ requestSharedCredentialSync: () => undefined }));

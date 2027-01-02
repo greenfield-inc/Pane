@@ -58,6 +58,16 @@ pub extern "system" fn Java_expo_modules_panedirect_PaneDirectNative_nextEvent(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_expo_modules_panedirect_PaneDirectNative_check(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: jlong,
+) -> jstring {
+    let result = ffi::pane_direct_check(id as u64);
+    into_jstring(&mut env, result)
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_expo_modules_panedirect_PaneDirectNative_close(
     _env: JNIEnv,
     _class: JClass,

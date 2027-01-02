@@ -75,7 +75,7 @@ export function linkJoin(
   return join;
 }
 
-/** What a link pairs, read without spending it; null when the computer can't say. */
+/** What a link pairs, read without spending it; null when the computer can't say. Passes on a `RelayPairingError` from `fetch`. */
 export async function readLinkPreview(fetch: RemoteFetch, link: Pick<RelayPairingLink, 'secret' | 'computerId' | 'domain'>) {
   try {
     const response = await fetchWithin(fetch, `${relayComputerAddress(link)}/pair/preview`, {
@@ -85,7 +85,8 @@ export async function readLinkPreview(fetch: RemoteFetch, link: Pick<RelayPairin
       cache: 'no-store',
     });
     return response.ok ? decodeOptionalBoundary(response.body, previewSchema) ?? null : null;
-  } catch {
+  } catch (error) {
+    if (error instanceof RelayPairingError) throw error;
     return null;
   }
 }
