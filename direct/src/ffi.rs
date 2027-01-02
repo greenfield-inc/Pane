@@ -13,7 +13,7 @@ use std::{
     panic::catch_unwind,
     sync::{
         Arc, LazyLock, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::{Receiver, RecvTimeoutError, channel},
     },
     time::Duration,
@@ -44,6 +44,8 @@ struct Session {
     endpoint: Option<Endpoint>,
     port: PortCheck,
     wrong_key: Arc<AtomicBool>,
+    /// Open connections of a tunnel; a direct path doesn't count its own.
+    carried: Arc<AtomicUsize>,
     task: JoinHandle<()>,
     events: Arc<Mutex<Receiver<Value>>>,
 }
@@ -156,22 +158,28 @@ pub extern "C" fn pane_direct_next_event(id: u64, timeout_ms: u32) -> *mut c_cha
 }
 
 /// Whether the app can send to a connection's port, and why a request on it
-/// failed: `{"open": bool, "wrongKey": bool}`. `open` is false once the port is
+/// failed: `{"open": bool, "wrongKey": bool, "carrying": bool}`. `open` is false once the port is
 /// no longer this connection's (closed here, or by iOS while the app slept), so
 /// call this right before each request. `wrongKey` is true when the last
-/// attempt to reach the address found a server with another key.
+/// attempt to reach the address found a server with another key. `carrying` is
+/// true while a request, stream or WebSocket uses a connection to an address, so
+/// closing it now would cut that; a direct path always says false.
 #[unsafe(no_mangle)]
 pub extern "C" fn pane_direct_check(id: u64) -> *mut c_char {
-    let session = SESSIONS
-        .lock()
-        .unwrap()
-        .get(&id)
-        .map(|s| (s.port.clone(), s.wrong_key.load(Ordering::Acquire)));
-    let (open, wrong_key) = match session {
-        Some((port, wrong_key)) => (RUNTIME.block_on(port.is_open()), wrong_key),
-        None => (false, false),
+    let session = SESSIONS.lock().unwrap().get(&id).map(|s| {
+        (
+            s.port.clone(),
+            s.wrong_key.load(Ordering::Acquire),
+            s.carried.load(Ordering::Acquire) > 0,
+        )
+    });
+    let (open, wrong_key, carrying) = match session {
+        Some((port, wrong_key, carrying)) => {
+            (RUNTIME.block_on(port.is_open()), wrong_key, carrying)
+        }
+        None => (false, false, false),
     };
-    to_c(json!({ "open": open, "wrongKey": wrong_key }))
+    to_c(json!({ "open": open, "wrongKey": wrong_key, "carrying": carrying }))
 }
 
 /// Stops a connection and frees its port. Unknown ids are ignored.
@@ -211,9 +219,16 @@ fn start(text: &str) -> Result<(u64, u16), String> {
         .map_err(|e| format!("listen: {e}"))?;
     let (port, check) = (listener.port(), listener.check());
     let wrong_key = Arc::new(AtomicBool::new(false));
+    let carried = Arc::new(AtomicUsize::new(0));
     let (endpoint, task) = match config.target {
         Target::Address(address) => {
-            let run = tunnel::run(listener, address, config.tls, wrong_key.clone());
+            let run = tunnel::run(
+                listener,
+                address,
+                config.tls,
+                wrong_key.clone(),
+                carried.clone(),
+            );
             (None, spawn(run, emit))
         }
         Target::Node {
@@ -241,6 +256,7 @@ fn start(text: &str) -> Result<(u64, u16), String> {
             endpoint,
             port: check,
             wrong_key,
+            carried,
             task,
             events: Arc::new(Mutex::new(rx)),
         },

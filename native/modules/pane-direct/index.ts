@@ -35,6 +35,8 @@ export interface ConnectionCheck {
   open: boolean;
   /** The last attempt to reach the address found a server with another key, which was sent nothing. */
   wrongKey: boolean;
+  /** A request, stream or WebSocket still uses a connection to an address. A direct path always says false. */
+  carrying: boolean;
 }
 
 /** `path`: the QUIC connection is up, on a direct or relayed path. `error`: it is down or redialing. */
@@ -64,7 +66,7 @@ export function connect(config: DirectConnectConfig | AddressConnectConfig): Pro
 
 /** Call right before each request to a connection's port, and after one failed to learn why. */
 export function check(id: number): ConnectionCheck {
-  if (!native) return { open: false, wrongKey: false };
+  if (!native) return { open: false, wrongKey: false, carrying: false };
   // SAFETY: the native side forwards the library's own JSON (direct/src/ffi.rs).
   return JSON.parse(native.check(id)) as ConnectionCheck;
 }

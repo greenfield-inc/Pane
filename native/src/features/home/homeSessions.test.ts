@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { connectionNotice } from '@shared/remoteClient';
 import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
 import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSession';
 import type { TodosSnapshot } from '@shared/types/todos';
@@ -7,7 +8,7 @@ import type { TodosSnapshot } from '@shared/types/todos';
 import { buildAllMachinesList, type MachineFeed } from '@/features/allMachines/allMachinesList';
 import { activityNow } from '@/features/allMachines/machineSnapshotRead';
 
-import { filterSessions, homeSessions, latestMessage, noSessions, offlineWords, railCounts, rowPreview, rowSpoken, rowTime, workingSessions } from './homeSessions';
+import { filterSessions, homeSessions, latestMessage, noSessions, offlineWords, railCounts, rowPreview, rowSpoken, rowTime, unreachableWords, workingSessions } from './homeSessions';
 import { boardCounts } from './statusBoard';
 
 const NOW = new Date(2026, 11, 12, 14, 0).getTime();
@@ -277,5 +278,22 @@ describe('noSessions', () => {
     expect(noSessions([{ key: 'm', name: 'M', snapshot: { projects: [], missed: ['sessions'] } }])).toBe('failed');
     expect(noSessions([{ ...empty, offlineSince: 1 }])).toBe('unreachable');
     expect(noSessions([{ key: 'm', name: 'M', snapshot: { projects: [] } }])).toBe('unsupported');
+  });
+});
+
+describe('Home with no list yet and no computer answering', () => {
+  const notice = (lastError: string) => connectionNotice({ status: 'reconnecting', lastError }, 10_000, 'Studio Mac', { asleepSince: null });
+
+  it('gives the real reason when the phone knows it', () => {
+    expect(unreachableWords('Studio Mac', notice('Something else is answering for Studio Mac.')))
+      .toEqual({ title: 'Can’t reach Studio Mac', text: 'Something else is answering for Studio Mac. Trying again…' });
+    expect(unreachableWords('Studio Mac', notice('This phone’s web proxy blocks the relay. Turn the proxy off for this network, or connect over Tailscale.')).text)
+      .toBe('This phone’s web proxy blocks the relay. Turn the proxy off for this network, or connect over Tailscale.');
+  });
+
+  it('asks about the computer when it is simply off', () => {
+    const text = 'Is it awake, with Pane open, and this phone online? Pane keeps trying.';
+    expect(unreachableWords('Studio Mac', notice('The network connection was lost.'))).toEqual({ title: 'Can’t reach Studio Mac', text });
+    expect(unreachableWords(undefined, null)).toEqual({ title: 'Can’t reach your machines', text });
   });
 });

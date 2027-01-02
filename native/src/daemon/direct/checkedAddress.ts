@@ -1,7 +1,7 @@
 import { fetch as expoFetch } from 'expo/fetch';
 import { AppState } from 'react-native';
 
-import { isRelayProfile, pairingKeyRefused, relayKeyRefused, type RelayPairingLink, type RemoteFetch } from '@shared/remoteClient';
+import { isRelayProfile, pairingKeyRefused, pairingProxyRefused, relayKeyRefused, WEB_PROXY_BLOCKS_RELAY, type RelayPairingLink, type RemoteFetch } from '@shared/remoteClient';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
 import * as paneDirect from '../../../modules/pane-direct';
@@ -23,13 +23,20 @@ interface Opened {
 /** Open connections, by key and address. */
 const opened = new Map<string, Promise<Opened>>();
 
-/** A replaced connection finishes the requests it carries: the longest wait is a create's, 130 s. */
-const RETIRE_MS = 3 * 60_000;
+/** How often a replaced connection is asked whether it is idle. */
+const RETIRE_CHECK_MS = 60_000;
 
+/** Opens a new connection for the next request. The old one closes once it is idle: a live screen or dictation may still use it. */
 function retire(name: string): void {
   const connection = opened.get(name);
   opened.delete(name);
-  void connection?.then(({ id }) => setTimeout(() => paneDirect.close(id), RETIRE_MS), () => undefined);
+  void connection?.then(({ id }) => {
+    const timer = setInterval(() => {
+      if (paneDirect.check(id).carrying) return;
+      clearInterval(timer);
+      paneDirect.close(id);
+    }, RETIRE_CHECK_MS);
+  }, () => undefined);
 }
 
 // iOS can close the app's sockets while it sleeps, and the network may be another one by now: the
@@ -46,7 +53,7 @@ AppState.addEventListener('change', status => {
 /** The connection to `origin` (`https://host[:port]`) that accepts only `key`. */
 async function connectionTo(origin: string, key: ComputerKey): Promise<Opened> {
   if (paneDirect.loopbackProxied()) {
-    throw new Error('This phone sends its traffic through a web proxy, so Pane can’t check the computer’s key and sent nothing. Turn the proxy off for this network, or connect over Tailscale.');
+    throw 'computerId' in key ? pairingProxyRefused() : new Error(WEB_PROXY_BLOCKS_RELAY);
   }
   const host = /^https:\/\/([a-z0-9.-]+(?::\d+)?)$/iu.exec(origin)?.[1];
   if (!host) throw new Error(`${origin} is not a computer’s address. Nothing was sent.`);

@@ -24,6 +24,8 @@ export interface ConnectionNotice {
   canRetry: boolean;
   /** The computer removed this device: only a new pairing helps. */
   pairAgain?: boolean;
+  /** The phone knows why, and it isn't the computer being off: say `message` where the advice would be to check the computer. */
+  knownCause?: boolean;
 }
 
 /** What a computer reached through a relay adds: whether it is one, and when the relay says it went to sleep. */
@@ -36,6 +38,9 @@ export interface RelayNoticeContext {
 export function answeredBySomethingElse(machine: string): string {
   return `Something else is answering for ${machine}.`;
 }
+
+/** A connection's last error when the phone's web proxy would receive what it sends a relay computer. */
+export const WEB_PROXY_BLOCKS_RELAY = 'This phone’s web proxy blocks the relay. Turn the proxy off for this network, or connect over Tailscale.';
 
 /** The one-line bar shown under the header once the grace window has passed, or null. */
 export function connectionNotice(
@@ -51,7 +56,8 @@ export function connectionNotice(
   if (relay && state.status === 'error') {
     return { message: `${machine} removed this device. To use it again, scan a new code on ${machine}.`, canRetry: false, pairAgain: true };
   }
-  if (relay && state.lastError === answeredBySomethingElse(machine)) return { message: `${state.lastError} Trying again…`, canRetry: true };
+  if (relay && state.lastError === answeredBySomethingElse(machine)) return { message: `${state.lastError} Trying again…`, canRetry: true, knownCause: true };
+  if (relay && state.lastError === WEB_PROXY_BLOCKS_RELAY) return { message: state.lastError, canRetry: true, knownCause: true };
   if (relay?.asleepSince) return { message: `${machine}: Asleep since ${relay.asleepSince}`, canRetry: true };
   if (state.status !== 'error') return { message: `Reconnecting to ${machine}…`, canRetry: true };
   // Anything else, such as a rejected connection code, explains itself.

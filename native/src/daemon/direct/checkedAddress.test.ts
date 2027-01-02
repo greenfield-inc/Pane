@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { connectionNotice, parseRelayPairingLink, type RelayConnectionProfile } from '@shared/remoteClient';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
@@ -12,7 +12,7 @@ const phone = vi.hoisted(() => ({
   servers: new Map<string, { fingerprint: string; computerId: string }>(),
   received: [] as string[],
   unchecked: [] as string[],
-  ports: new Map<number, { address: string; key: { fingerprint?: string; computerId?: string }; open: boolean; wrongKey: boolean }>(),
+  ports: new Map<number, { address: string; key: { fingerprint?: string; computerId?: string }; open: boolean; wrongKey: boolean; carrying: boolean }>(),
   available: true,
   proxied: false,
   appState: [] as ((state: string) => void)[],
@@ -39,11 +39,11 @@ vi.mock('../../../modules/pane-direct', () => ({
   connect: async ({ address, ...config }: { address: string; fingerprint?: string; computerId?: string }) => {
     if (!phone.available) throw new Error('This build of Pane can’t check a computer’s key, so it doesn’t connect.');
     const port = 50_000 + phone.ports.size;
-    phone.ports.set(port, { address, key: config, open: true, wrongKey: false });
+    phone.ports.set(port, { address, key: config, open: true, wrongKey: false, carrying: false });
     return { id: port, port };
   },
-  check: (id: number) => ({ open: phone.ports.get(id)?.open ?? false, wrongKey: phone.ports.get(id)?.wrongKey ?? false }),
-  close: () => undefined,
+  check: (id: number) => ({ open: phone.ports.get(id)?.open ?? false, wrongKey: phone.ports.get(id)?.wrongKey ?? false, carrying: phone.ports.get(id)?.carrying ?? false }),
+  close: (id: number) => { const port = phone.ports.get(id); if (port) port.open = false; },
 }));
 vi.mock('expo/fetch', () => ({
   fetch: async (url: string, init?: { body?: string }) => {
@@ -162,6 +162,35 @@ describe('a computer reached through a relay', () => {
   });
 });
 
+describe('a connection replaced after a return from the background', () => {
+  const MINUTE = 60_000;
+  const replaced = async () => {
+    const before = phone.ports.get(Number(new URL(await machineSocketBase(studio(), `https://${HOST}`)).port))!;
+    return { before, leaveAndReturn: () => phone.appState.forEach(listener => { listener('background'); listener('active'); }) };
+  };
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('stays open as long as it carries a live screen or dictation', async () => {
+    const { before, leaveAndReturn } = await replaced();
+    before.carrying = true;
+    leaveAndReturn();
+    await vi.advanceTimersByTimeAsync(20 * MINUTE);
+    expect(before.open).toBe(true);
+
+    before.carrying = false;
+    await vi.advanceTimersByTimeAsync(3 * MINUTE);
+    expect(before.open).toBe(false);
+  });
+
+  it('closes within three minutes when nothing uses it', async () => {
+    const { before, leaveAndReturn } = await replaced();
+    leaveAndReturn();
+    await vi.advanceTimersByTimeAsync(3 * MINUTE);
+    expect(before.open).toBe(false);
+  });
+});
+
 it('says something else answered, and that the code still works', async () => {
   phone.servers.set(`${HOST}:443`, impostor);
   await expect(exchangeRelayLink(link, [], null)).rejects.toMatchObject({
@@ -177,7 +206,31 @@ it('says in the connection bar that something else answers for a paired computer
   phone.servers.set(`${HOST}:443`, impostor);
   const error = await read(studio()).then(() => null, (cause: Error) => cause);
   const notice = connectionNotice({ status: 'reconnecting', lastError: error?.message ?? null }, 10_000, 'Studio Mac', { asleepSince: '9:40' });
-  expect(notice).toEqual({ message: 'Something else is answering for Studio Mac. Trying again…', canRetry: true });
+  expect(notice).toMatchObject({ message: 'Something else is answering for Studio Mac. Trying again…', canRetry: true });
+});
+
+describe('behind a web proxy', () => {
+  beforeEach(() => {
+    phone.servers.set(`${HOST}:443`, real);
+    phone.proxied = true;
+  });
+
+  it.each([
+    ['reading a code', () => readLinkPreview(pairingFetch(link), link)],
+    ['pairing', () => exchangeRelayLink(link, [], null)],
+  ])('%s names the proxy and suggests Tailscale', async (_way, pair) => {
+    await expect(pair()).rejects.toMatchObject({
+      message: 'This phone’s web proxy blocks the relay',
+      detail: 'Pane sent nothing, so you can use this code again until it expires. Turn the proxy off for this network, or connect over Tailscale.',
+      scanAgain: false,
+    });
+  });
+
+  it('the connection bar names the proxy and suggests Tailscale', async () => {
+    const error = await read(studio()).then(() => null, (cause: Error) => cause);
+    const notice = connectionNotice({ status: 'reconnecting', lastError: error?.message ?? null }, 10_000, 'Studio Mac', { asleepSince: '9:40' });
+    expect(notice).toMatchObject({ message: 'This phone’s web proxy blocks the relay. Turn the proxy off for this network, or connect over Tailscale.', canRetry: true });
+  });
 });
 
 it('leaves a computer on Tailscale to the phone’s own certificate check, also when this build can’t check keys', async () => {

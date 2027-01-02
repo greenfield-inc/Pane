@@ -177,6 +177,9 @@ fn computer_tls_server() -> (u16, mpsc::Receiver<String>) {
                     .ok();
                     tls.conn.send_close_notify();
                     tls.flush().ok();
+                } else {
+                    // Any other request is held open, unanswered, until the phone goes.
+                    while tls.read(&mut request).is_ok_and(|read| read > 0) {}
                 }
             });
         }
@@ -306,7 +309,8 @@ fn a_request_to_an_address_reaches_the_computer_whose_key_matches() {
         let response = get_hello(port);
         assert!(response.ends_with("\r\n\r\nhello"), "{pin:?}: {response}");
         assert_eq!(names.recv().unwrap(), "c1.pane.localhost");
-        assert_eq!(check(id), json!({ "open": true, "wrongKey": false }));
+        assert_eq!(check(id)["open"], true);
+        assert_eq!(check(id)["wrongKey"], false);
         ffi::pane_direct_close(id);
     }
 }
@@ -324,7 +328,8 @@ fn an_address_with_another_key_gets_no_request() {
             names.try_recv().is_err(),
             "{pin:?}: the request was delivered"
         );
-        assert_eq!(check(id), json!({ "open": true, "wrongKey": true }));
+        assert_eq!(check(id)["open"], true);
+        assert_eq!(check(id)["wrongKey"], true);
         ffi::pane_direct_close(id);
     }
 }
@@ -337,7 +342,8 @@ fn an_address_that_does_not_answer_is_not_called_a_wrong_key() {
     };
     let (id, port) = open_address(unused, ("fingerprint", COMPUTER_KEY));
     assert_eq!(get_hello(port), "");
-    assert_eq!(check(id), json!({ "open": true, "wrongKey": false }));
+    assert_eq!(check(id)["open"], true);
+    assert_eq!(check(id)["wrongKey"], false);
     ffi::pane_direct_close(id);
 }
 
@@ -360,6 +366,29 @@ fn a_port_another_program_took_is_not_open() {
         let _theirs = TcpListener::bind(("127.0.0.1", port)).unwrap();
         assert!(!check.is_open().await, "another listener took the port");
     });
+}
+
+/// A replaced connection is closed once it is idle, so a live stream on it is not cut.
+#[test]
+fn a_connection_says_whether_it_still_carries_anything() {
+    let (tls_port, names) = computer_tls_server();
+    let (id, port) = open_address(tls_port, ("fingerprint", COMPUTER_KEY));
+    assert_eq!(check(id)["carrying"], false);
+
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .write_all(b"GET /wait HTTP/1.1\r\nhost: x\r\n\r\n")
+        .unwrap();
+    names.recv().unwrap();
+    assert_eq!(check(id)["carrying"], true);
+
+    drop(stream);
+    let idle = (0..100).any(|_| {
+        thread::sleep(std::time::Duration::from_millis(20));
+        check(id)["carrying"] == false
+    });
+    assert!(idle, "nothing uses the connection any more");
+    ffi::pane_direct_close(id);
 }
 
 #[test]

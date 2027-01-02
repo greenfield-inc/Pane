@@ -394,8 +394,8 @@ it again.
   key, such as a Wi-Fi sign-in page or a company filter that opens encrypted
   traffic. Pane sent it nothing. Try another network, or use
   [Tailscale](RUNPANE_WORKSPACES.md).
-- **The phone can't connect through the relay on a network with a web proxy:**
-  the Pane app doesn't use the proxy. Turn it off for that network, or use
+- **"This phone's web proxy blocks the relay":** the Pane app sends nothing
+  through the proxy. Turn it off for that network, or use
   Tailscale.
 - **"Phone access is off on this computer":** on the computer that opens the
   link, open **Add a device › Computer** once, then open the link again.

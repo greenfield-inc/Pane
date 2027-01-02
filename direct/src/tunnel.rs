@@ -8,7 +8,7 @@ use std::{
     net::{IpAddr, UdpSocket},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -30,12 +30,14 @@ const NETWORK_CHECK: Duration = Duration::from_secs(2);
 
 /// Carries connections to `address` (`host:port`) until the listener fails.
 /// Dropping this ends every connection it carries. `wrong_key` says whether
-/// the last attempt reached a server with another key.
+/// the last attempt reached a server with another key, and `carried` how many
+/// connections are open now.
 pub async fn run(
     port: LocalPort,
     address: String,
     tls: PinnedTls,
     wrong_key: Arc<AtomicBool>,
+    carried: Arc<AtomicUsize>,
 ) -> Result<(), String> {
     let mut open = JoinSet::new();
     loop {
@@ -46,6 +48,7 @@ pub async fn run(
             }
             Some(_) = open.join_next() => {}
         }
+        carried.store(open.len(), Ordering::Release);
     }
 }
 

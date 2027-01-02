@@ -97,6 +97,11 @@ export function pairingKeyRefused(name: string): RelayPairingError {
   return new RelayPairingError(`Couldn’t confirm this is ${name}`, 'Something else answered, such as a Wi-Fi sign-in page or a network filter. Pane sent nothing, so you can use this code again until it expires. Try another network.', 'ERR_PAIRING_WRONG_KEY', false);
 }
 
+/** The phone's web proxy would receive what it sends, so it sends nothing while pairing. */
+export function pairingProxyRefused(): RelayPairingError {
+  return new RelayPairingError('This phone’s web proxy blocks the relay', 'Pane sent nothing, so you can use this code again until it expires. Turn the proxy off for this network, or connect over Tailscale.', 'ERR_PAIRING_WEB_PROXY', false);
+}
+
 /** A server at a saved computer's address showed another key, so it was sent nothing. `connectionNotice` shows it. */
 export function relayKeyRefused(machine: string): Error {
   return new Error(answeredBySomethingElse(machine));

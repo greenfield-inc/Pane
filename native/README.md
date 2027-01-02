@@ -152,8 +152,8 @@ To add projects and panes to the dev host, use the RunPane CLI against its data 
 Everything the app sends a computer reached through a relay, over the relay or the same Wi-Fi, goes through `modules/pane-direct` (`direct/src/tunnel.rs`). The module listens on a loopback port and opens TLS to the computer's own name. It passes a request on only after the computer shows the key whose fingerprint the phone saved at pairing. While pairing, it accepts the key the scanned computer id is made from. Another key gets nothing: pairing says it couldn't confirm the computer, and a paired phone's bar says something else is answering and keeps trying.
 
 - Get `fetch` from `machineFetch(profile)` or, while pairing, `pairingFetch(link)`. Get a WebSocket's address from `machineSocketBase` right before opening it (`src/daemon/direct/checkedAddress.ts`). Never import `expo/fetch` to call a computer. Tailscale computers, public URLs and connection codes keep the phone's own certificate check.
-- iOS can close the app's port while it sleeps. So the app asks the module whether the port is still its own before each request, and opens a fresh one after a return from the background.
-- There is no fallback. A build without the module can't use the relay. Neither can a phone whose web proxy also receives requests to the phone itself. Tailscale works on both.
+- iOS can close the app's port while it sleeps. So the app asks the module whether the port is still its own before each request, and opens a fresh one after a return from the background. The old one closes once nothing uses it, so a live screen or dictation goes on.
+- There is no fallback. A build without the module can't use the relay. Neither can a phone whose web proxy also receives requests to the phone itself. Pairing, the connection bar and Home say so and suggest Tailscale, which works on both.
 - The iPhone widgets run outside the app and check the same fingerprint themselves (`PinnedKeys` in `targets/widgets/Refresh.swift`).
 
 ## Direct connections
