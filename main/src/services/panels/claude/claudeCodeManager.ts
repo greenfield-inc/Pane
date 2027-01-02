@@ -44,6 +44,15 @@ const READY_TIMEOUT_MS = 30000;
 const mcpStorage: Record<string, string | undefined> = {};
 
 /**
+ * Write MCP servers, which can hold tokens, to a file only its owner can read.
+ * A file already there is replaced, not rewritten: it would keep its own mode.
+ */
+function writeMcpConfig(file: string, config: { mcpServers: JsonObject }): void {
+  fs.rmSync(file, { force: true });
+  fs.writeFileSync(file, JSON.stringify(config, null, 2), { mode: 0o600, flag: 'wx' });
+}
+
+/**
  * The part of `pty.IPty` this manager touches. Two things satisfy it at
  * runtime: `pty.IPty` itself (ptyHost off or no supervisor) and the
  * `PtyHandle` wrapper from `spawnViaHost()`, whose methods are async. `pid`
@@ -1638,13 +1647,7 @@ export class ClaudeCodeManager extends EventEmitter {
     this.logger?.verbose(`[MCP] Creating MCP config at: ${mcpConfigPath}`);
 
     try {
-      fs.writeFileSync(mcpConfigPath, JSON.stringify(mcpConfig, null, 2));
-
-      if (fs.existsSync(mcpConfigPath)) {
-        fs.chmodSync(mcpConfigPath, 0o644);
-      } else {
-        throw new Error('MCP config file was not created');
-      }
+      writeMcpConfig(mcpConfigPath, mcpConfig);
     } catch (error) {
       this.logger?.error(`[MCP] Failed to create MCP config file: ${error}`);
       throw failed(`Failed to create MCP config: ${reasonOf(error)}`);
@@ -1704,8 +1707,7 @@ export class ClaudeCodeManager extends EventEmitter {
       const mcpConfig = { mcpServers: baseProjectMcp.mcpServers };
 
       try {
-        fs.writeFileSync(mcpConfigPath, JSON.stringify(mcpConfig, null, 2));
-        fs.chmodSync(mcpConfigPath, 0o644);
+        writeMcpConfig(mcpConfigPath, mcpConfig);
         this.logger?.info(`[MCP] Created base project MCP config with ${Object.keys(baseProjectMcp.mcpServers).length} servers: ${mcpConfigPath}`);
 
         // Store for cleanup
