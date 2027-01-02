@@ -17,6 +17,11 @@ android {
   }
 }
 
+dependencies {
+  // PaneDirectPackage.kt: the app's OkHttp client.
+  implementation 'com.facebook.react:react-android'
+}
+
 // Builds libpane_direct.so from the direct/ crate with cargo-ndk for the ABIs
 // this build targets (reactNativeArchitectures) that pane-direct supports.
 // Without Rust the app still builds, and the module reports it is unavailable, which
