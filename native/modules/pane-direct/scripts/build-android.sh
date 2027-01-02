@@ -2,7 +2,7 @@
 # Gradle task buildPaneDirect (android/build.gradle): builds libpane_direct.so
 # from the direct/ crate for each ABI given, into build/android/jniLibs. Needs
 # cargo-ndk and the Rust targets aarch64-linux-android / x86_64-linux-android;
-# without them it warns and the app builds without direct connections.
+# without them it warns and the app builds without the relay and direct connections.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -11,7 +11,7 @@ out="$here/build/android/jniLibs"
 export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:$PATH"
 
 if ! command -v cargo-ndk > /dev/null; then
-  echo "warning: pane-direct: cargo-ndk is not installed, so this build reaches computers only through the relay. Install Rust, then: cargo install cargo-ndk; rustup target add aarch64-linux-android x86_64-linux-android" >&2
+  echo "warning: pane-direct: cargo-ndk is not installed, so this build can't reach computers through the relay or a direct connection. Install Rust, then: cargo install cargo-ndk; rustup target add aarch64-linux-android x86_64-linux-android" >&2
   exit 0
 fi
 

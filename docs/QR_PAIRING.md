@@ -389,6 +389,14 @@ it again.
 
 - **"This code was already used" or "This code expired":** scan the new code
   the computer shows, or copy a new link.
+- **"Couldn't confirm this is &lt;computer&gt;" or "Something else is answering for
+  &lt;computer&gt;":** the phone reached a server that doesn't have that computer's
+  key, such as a Wi-Fi sign-in page or a company filter that opens encrypted
+  traffic. Pane sent it nothing. Try another network, or use
+  [Tailscale](RUNPANE_WORKSPACES.md).
+- **The phone can't connect through the relay on a network with a web proxy:**
+  the Pane app doesn't use the proxy. Turn it off for that network, or use
+  Tailscale.
 - **"Phone access is off on this computer":** on the computer that opens the
   link, open **Add a device › Computer** once, then open the link again.
 - **"&lt;computer&gt; is already linked here with a different key":** that

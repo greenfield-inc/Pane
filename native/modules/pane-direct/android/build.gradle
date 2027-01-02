@@ -19,7 +19,8 @@ android {
 
 // Builds libpane_direct.so from the direct/ crate with cargo-ndk for the ABIs
 // this build targets (reactNativeArchitectures) that pane-direct supports.
-// Without Rust the app still builds, and the module reports it is unavailable.
+// Without Rust the app still builds, and the module reports it is unavailable, which
+// turns the relay off.
 def paneDirectAbis = ['arm64-v8a', 'x86_64']
 def buildPaneDirect = tasks.register('buildPaneDirect', Exec) {
   def requested = (findProperty('reactNativeArchitectures') ?: paneDirectAbis.join(',')).split(',').collect { it.trim() }
