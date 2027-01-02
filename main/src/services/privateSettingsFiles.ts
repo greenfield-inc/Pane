@@ -4,7 +4,7 @@ import path from 'path';
 import { decodeOptionalBoundary, boundary } from '../../../shared/validation/boundaryDecoder';
 
 /** Pane's own settings file, a temporary copy of it from a save that never finished, and the MCP settings it writes for a Claude session (claudeCodeManager.ts). */
-const HOLDS_KEYS = /^(?:config\.json(?:\..+\.tmp)?|pane-(?:base-)?mcp-.+\.json)$/u;
+const HOLDS_KEYS = /^(?:config\.json(?:(?:\..+)?\.tmp)?|(?:pane|foozol)-(?:base-)?mcp-.+\.json)$/u;
 
 /**
  * Makes the settings files in `dir` that can hold keys readable only by their owner. New ones are

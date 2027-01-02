@@ -371,8 +371,10 @@ export class ConfigManager extends EventEmitter {
   }
 
   async initialize(): Promise<void> {
-    await makeSettingsFilesPrivate(this.configDir);
-    const { restamped } = await this.enqueueConfigWrite(() => this.initializeFromDisk('startup'));
+    const { restamped } = await this.enqueueConfigWrite(async () => {
+      await makeSettingsFilesPrivate(this.configDir);
+      return this.initializeFromDisk('startup');
+    });
     // Lets key sharing pick up a key edited by hand.
     if (restamped) this.emit('config-updated', this.config);
     this.customTheme.loadSync();
