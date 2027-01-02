@@ -145,6 +145,11 @@ describe('the Swift side of the handoff (targets/widgets/Refresh.swift)', () => 
     expect(refresh).toContain(`static let largestCount = ${HANDOFF_LARGEST_COUNT}`);
   });
 
+  it('checks a computer’s key where iOS asks: URLSession.bytes(for:) asks only the task-level delegate', () => {
+    expect(refresh).toContain('session.bytes(for: request)');
+    expect(refresh).toContain('urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge');
+  });
+
   it('reads every field that is saved', () => {
     const script = { api: 1, sha256: 'abc' };
     for (const field of Object.keys(handoffIndexItem({ ...handoff('studio'), script }, 1))) expect(refresh).toContain(`index["${field}"]`);

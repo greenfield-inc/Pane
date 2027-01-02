@@ -293,7 +293,9 @@ enum WidgetRefresh {
 
   /// Sends nothing to a computer reached through a relay until it has shown its own key: the
   /// certificate iOS accepted must also hold the key the phone saved when it paired.
-  private final class PinnedKeys: NSObject, URLSessionDelegate {
+  ///
+  /// It answers the task-level question: `URLSession.bytes(for:)` never asks a session-level one.
+  private final class PinnedKeys: NSObject, URLSessionTaskDelegate {
     private let fingerprints: [String: String]
 
     init(_ computers: [Handoff.Computer]) {
@@ -304,7 +306,7 @@ enum WidgetRefresh {
       self.fingerprints = fingerprints
     }
 
-    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
       let space = challenge.protectionSpace
       guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let fingerprint = fingerprints[space.host] else {
         return completionHandler(.performDefaultHandling, nil)
