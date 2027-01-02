@@ -277,7 +277,11 @@ older Pane saving here names no base, so the last text any older Pane read is us
   Pane runs: every save re-reads the file and writes only the keys it changes,
   a watcher reloads outside edits and emits `config-updated`, and a file that
   does not parse is never written over. Until it parses, a bar says where the
-  file is and what is wrong (`settingsFileProblem`).
+  file is and what is wrong (`settingsFileProblem`). On macOS and Linux it is
+  readable only by its owner (mode 0600): every save creates it that way, and
+  startup tightens one left by an earlier version, along with the
+  `pane-mcp-*.json` and `pane-base-mcp-*.json` files Pane writes for Claude
+  (`main/src/services/privateSettingsFiles.ts`).
 - Worktrees go in `<repo>/worktrees/` unless the project sets another folder
   (`worktreeManager.ts`). A worktree on a remote-tracking base fetches that
   branch first (`worktreeBaseRefresh.ts`: capped at about 10 s, shared by

@@ -410,7 +410,7 @@ async function writeConfigFileAtomically(
   await fs.mkdir(paneDir, { recursive: true });
   const tmpPath = `${configPath}.${process.pid}.${Date.now()}.tmp`;
   try {
-    await fs.writeFile(tmpPath, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
+    await fs.writeFile(tmpPath, `${JSON.stringify(config, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
     await fs.rename(tmpPath, configPath);
   } catch (error) {
     await fs.unlink(tmpPath).catch(() => {});
