@@ -322,7 +322,11 @@ export function OrchestrationSessionNav({
   // The window's chosen Session Group filters the list; snoozed Sessions wait under Snoozed.
   const chosenGroupId = useChosenGroupId();
   const chosenGroupName = useSessionGroupsStore(state => state.groups.find(group => group.id === chosenGroupId)?.name);
-  const activeSessions = useMemo(() => visibleOrchestrationSessions(sessions, { groupId: chosenGroupId }), [sessions, chosenGroupId]);
+  const [hideRepeating, setHideRepeating] = useState(() => localStorage.getItem('hide-repeating-sessions') === 'true');
+  const activeSessions = useMemo(
+    () => visibleOrchestrationSessions(sessions, { groupId: chosenGroupId, hideRepeating }),
+    [sessions, chosenGroupId, hideRepeating],
+  );
   const snoozedSessions = useMemo(() => snoozedOrchestrationSessions(sessions, { groupId: chosenGroupId }), [sessions, chosenGroupId]);
   const pinnedSessions = useMemo(
     () => activeSessions.filter(session => session.isPinned === true),
@@ -883,6 +887,20 @@ export function OrchestrationSessionNav({
           </button>
           <button
             type="button"
+            aria-label="Hide Sessions with repeating triggers"
+            aria-pressed={hideRepeating}
+            title={hideRepeating ? 'Show repeating Sessions' : 'Hide repeating Sessions. Triggers keep running. Pins and failures stay visible.'}
+            onClick={() => {
+              setHideRepeating(!hideRepeating);
+              localStorage.setItem('hide-repeating-sessions', String(!hideRepeating));
+            }}
+            className={cn('flex h-6 w-6 items-center justify-center rounded hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-interactive',
+              hideRepeating ? 'bg-surface-selected text-interactive' : 'text-text-tertiary')}
+          >
+            <Zap className={cn("h-3.5 w-3.5", hideRepeating && "fill-current")} />
+          </button>
+          <button
+            type="button"
             data-testid="new-orchestration-session"
             aria-label="New Session"
             title="New Session"
@@ -911,10 +929,10 @@ export function OrchestrationSessionNav({
             {actionError}
           </div>
         )}
-        {availability === 'ready' && activeSessions.length === 0 && !chosenGroupId && (
+        {availability === 'ready' && !hideRepeating && activeSessions.length === 0 && !chosenGroupId && (
           <p className="px-4 py-1 text-[11px] text-text-muted">Create a Session to keep intent and discussion together.</p>
         )}
-        {availability === 'ready' && activeSessions.length === 0 && chosenGroupName && <EmptyGroupNote name={chosenGroupName} />}
+        {availability === 'ready' && !hideRepeating && activeSessions.length === 0 && chosenGroupName && <EmptyGroupNote name={chosenGroupName} />}
         {activeSessions.map(session => renderSessionRow(session, 'sessions'))}
         </div>
       </div>}
